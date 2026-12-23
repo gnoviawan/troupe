@@ -176,6 +176,18 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
     let Some(source) = automation.event() else {
         return;
     };
+    if Scope::member(&automation.project_id).is_none() {
+        issues.push(Issue {
+            node_id: None,
+            code: IssueCode::EventOutsideCrew,
+            message: "only a crew member's routine starts from an app".to_string(),
+        });
+    }
+    check_source(source, issues);
+}
+
+/// [`check`] for what is asked of the app, whoever asks.
+pub(super) fn check_source(source: &AppItems, issues: &mut Vec<Issue>) {
     let mut push = |code, message: String| {
         issues.push(Issue {
             node_id: None,
@@ -183,12 +195,6 @@ pub(super) fn check(automation: &Automation, issues: &mut Vec<Issue>) {
             message,
         });
     };
-    if Scope::member(&automation.project_id).is_none() {
-        push(
-            IssueCode::EventOutsideCrew,
-            "only a crew member's routine starts from an app".to_string(),
-        );
-    }
     if !(MIN_EVERY_MS..=MAX_EVERY_MS).contains(&source.every_ms) {
         push(
             IssueCode::EventCadenceOutOfRange,
@@ -338,29 +344,37 @@ pub(super) fn unwrap_text(output: Value) -> Value {
     }
 }
 
-/// The items of a check's `result`, in its order. Strict on purpose: a
-/// result that is not a list, read as an empty one, would make everything on
-/// the next list look new.
-pub(super) fn read_found(source: &AppItems, result: &Value) -> Result<Vec<Found>, &'static str> {
-    let Some(Value::Array(items)) = read(&source.items, "result", result) else {
-        return Err(ITEMS_INVALID);
-    };
-    if items.len() > MAX_LISTED {
-        return Err(TOO_MANY_ITEMS);
+/// The list `items` names in a check's `result`. Strict on purpose: a result
+/// that is not a list, read as an empty one, would make everything on the
+/// next list look new.
+pub(super) fn read_list(items: &Template, result: &Value) -> Result<Vec<Value>, &'static str> {
+    match read(items, "result", result) {
+        Some(Value::Array(items)) if items.len() > MAX_LISTED => Err(TOO_MANY_ITEMS),
+        Some(Value::Array(items)) => Ok(items),
+        _ => Err(ITEMS_INVALID),
     }
+}
+
+/// What tells `item` from others, when it has that.
+pub(super) fn item_key(key: &Template, item: &Value) -> Option<String> {
+    read(key, "item", item)
+        .as_ref()
+        .and_then(key_text)
+        .filter(|key| key.len() <= MAX_KEY_BYTES)
+}
+
+/// When `item` arrived, epoch ms.
+pub(super) fn item_time(time: &Template, item: &Value) -> Option<i64> {
+    read(time, "item", item).as_ref().and_then(time_ms)
+}
+
+/// The items of a check's `result`, in its order.
+pub(super) fn read_found(source: &AppItems, result: &Value) -> Result<Vec<Found>, &'static str> {
+    let items = read_list(&source.items, result)?;
     let mut found = Vec::with_capacity(items.len());
     for item in items {
-        let key = read(&source.key, "item", &item)
-            .as_ref()
-            .and_then(key_text)
-            .filter(|key| key.len() <= MAX_KEY_BYTES)
-            .ok_or(ITEMS_INVALID)?;
-        let at = source
-            .time
-            .as_ref()
-            .and_then(|time| read(time, "item", &item))
-            .as_ref()
-            .and_then(time_ms);
+        let key = item_key(&source.key, &item).ok_or(ITEMS_INVALID)?;
+        let at = source.time.as_ref().and_then(|time| item_time(time, &item));
         found.push(Found {
             key_hash: format!("{:x}", Sha256::digest(key.as_bytes())),
             key,

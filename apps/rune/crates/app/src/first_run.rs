@@ -10,6 +10,7 @@
 
 use client::Config;
 use client::http::{HttpError, HttpRequest, Method};
+use model::privacy::StepOutcome;
 use model::setup::{self, Answers, AuthGate, Decision, Facts, HostRead, Submit, Writes};
 use rune::{TextEdit, Waker};
 use serde_json::{Value, json};
@@ -69,6 +70,8 @@ pub struct Wizard {
     pub form_error: Option<String>,
     pub submitting: bool,
     pub advanced: bool,
+    /// The two telemetry questions, sent with the apply alone.
+    pub privacy: model::privacy::Answers,
     pub applied: Option<Applied>,
     /// The answers passed the dry run and the last card, "Open Troupe from your phone", shows
     /// (#2840 D15); it decides remote writes in place of the old switch.
@@ -632,8 +635,9 @@ impl State {
         answers.allow_remote_writes = writes && answers.host == setup::ALL && !locked;
         self.first_run.wizard.submitting = true;
         self.first_run.wizard.form_error = None;
-        let body = Some(answers.to_request());
-        self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body, command_id: None });
+        let mut body = answers.to_request();
+        body["privacy"] = self.first_run.wizard.privacy.setup_body();
+        self.first_run_send(Ask::Apply, HttpRequest { method: Method::Post, path: "/setup/apply".into(), body: Some(body), command_id: None });
     }
 
     pub(crate) fn apply_replied(&mut self, result: Result<Value, HttpError>) {
@@ -715,8 +719,10 @@ impl State {
     pub(crate) fn onboarding_step(&mut self, step: usize) {
         self.first_run.step = step.min(setup::STEPS.len() - 1);
         log::info!("[onboarding] Step {} ({})", self.first_run.step + 1, setup::STEPS[self.first_run.step]);
-        if self.first_run.step == 1 {
-            self.onboarding_agents_opened();
+        match self.first_run.step {
+            setup::AGENTS_STEP => self.onboarding_agents_opened(),
+            setup::PRIVACY_STEP => self.privacy_step_opened(),
+            _ => {}
         }
     }
 
@@ -742,6 +748,7 @@ impl State {
             return;
         }
         self.first_run.landing = true;
+        self.leave_onboarding_step(StepOutcome::picked(project_id.is_some()));
         if self.onboarding_land_agent() {
             // `landOnboarding` awaits the pick's save before it leaves; Skip and Continue stay off.
             self.first_run.agents_step.land_after_save = Some(project_id);

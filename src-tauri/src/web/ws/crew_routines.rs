@@ -11,7 +11,8 @@ use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
 use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
-use crate::crew::routine_chat::{self, StartError};
+use crate::crew::post::{host_agent, StartError};
+use crate::crew::routine_chat;
 use crate::crew::routine_watch::{routine_view, routines};
 use crate::crew::{CrewStore, MemberId};
 
@@ -89,8 +90,8 @@ struct AskPayload {
 }
 
 /// A refused request: the code, the message and what else the client needs.
-struct Refusal {
-    code: &'static str,
+pub(super) struct Refusal {
+    pub(super) code: &'static str,
     message: String,
     details: Option<Value>,
 }
@@ -112,7 +113,7 @@ impl Refusal {
         Self::new("not_found", format!("no crew member is named {id}"))
     }
 
-    fn reply(self, id: String) -> WsReply {
+    pub(super) fn reply(self, id: String) -> WsReply {
         let mut reply = WsReply::err_with_code(id, self.code, self.message);
         if let Some(error) = reply.err.as_mut() {
             error.details = self.details;
@@ -165,7 +166,7 @@ pub(super) fn unavailable(id: String) -> WsReply {
     )
 }
 
-fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
     // The error may quote what was sent, so it goes back and is not logged.
     serde_json::from_value(payload.clone())
         .map_err(|error| Refusal::invalid(format!("malformed routine request: {error}")))
@@ -176,7 +177,7 @@ fn member_id(id: &str) -> Result<MemberId, Refusal> {
 }
 
 /// `id` as a member who is on the crew now.
-fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
+pub(super) fn on_crew(crew: &CrewStore, id: &str) -> Result<MemberId, Refusal> {
     let member = member_id(id)?;
     if crew.state().member(id).is_none() {
         return Err(Refusal::unknown_member(id));
@@ -413,7 +414,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         &env.relay,
         crew,
         &member,
-        &routine_chat::host_agent,
+        &host_agent,
         &asked.text,
         routine_chat::ASK_BUSY_WAIT,
     )

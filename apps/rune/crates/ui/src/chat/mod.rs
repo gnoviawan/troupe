@@ -18,6 +18,9 @@ pub mod attachments;
 pub mod audio;
 pub mod page;
 pub mod playable;
+pub mod prompt_card;
+pub mod question;
+mod question_card;
 pub mod background;
 mod cache;
 pub mod comu_consent;
@@ -32,6 +35,7 @@ pub mod lightbox;
 pub mod notice;
 pub mod plan;
 mod older_status;
+mod past_agents;
 mod reveal;
 mod rows;
 pub mod user_chips;
@@ -62,6 +66,8 @@ mod agents_tray_tests;
 #[cfg(test)]
 mod agents_tray_view_tests;
 #[cfg(test)]
+mod agents_tray_nest_tests;
+#[cfg(test)]
 mod approvals_tests;
 #[cfg(test)]
 mod attachments_tests;
@@ -81,6 +87,12 @@ mod plan_motion_tests;
 mod plan_tests;
 #[cfg(test)]
 mod older_status_tests;
+#[cfg(test)]
+mod past_agents_tests;
+#[cfg(test)]
+mod phone_lines_tests;
+#[cfg(test)]
+mod prompt_card_tests;
 #[cfg(test)]
 mod row_cache_tests;
 #[cfg(test)]
@@ -176,6 +188,8 @@ pub struct Reader {
     subagent_stacks: BTreeMap<String, Vec<(String, Vec<String>)>>,
     /// Per session, the list the open panel's row sat in (`siblings`).
     subagent_siblings: BTreeMap<String, Vec<String>>,
+    /// Per session, the key of the chat row the open detail came from, which takes focus back.
+    subagent_openers: BTreeMap<String, String>,
     /// The panel the next subagent open stacks over, set by a row inside a panel.
     subagent_nesting: Option<(String, String)>,
     /// Subagent prompts (the task and follow-ups) the reader expanded, by session and turn key:
@@ -278,8 +292,25 @@ impl Reader {
         }
         log::info!("[subagents] showing subagent {}", model::acp::js::head(tool_call_id, 128));
         self.subagent_steps.remove(session_id);
+        self.subagent_openers.remove(session_id);
         self.subagent_panels.insert(session_id.to_owned(), tool_call_id.to_owned());
         self.subagent_siblings.insert(session_id.to_owned(), siblings.to_vec());
+    }
+
+    /// [`Reader::open_subagent`] from the chat's own row keyed `opener` (a sub-agent update).
+    pub fn open_subagent_from(&mut self, session_id: &str, tool_call_id: &str, siblings: &[String], opener: &str) {
+        self.open_subagent(session_id, tool_call_id, siblings);
+        self.subagent_openers.insert(session_id.to_owned(), opener.to_owned());
+    }
+
+    /// Hands over the row a closed detail came from, which takes focus back.
+    pub fn take_subagent_opener(&mut self, session_id: &str) -> Option<String> {
+        self.subagent_openers.remove(session_id)
+    }
+
+    /// The chat row the open detail came from; None when the tray or its sheet opened it.
+    pub fn subagent_opener(&self, session_id: &str) -> Option<&str> {
+        self.subagent_openers.get(session_id).map(String::as_str)
     }
 
     /// The next [`Reader::open_subagent`] in `session_id` opens from the panel of `parent`.
@@ -766,9 +797,15 @@ pub(crate) struct Ctx<S> {
     pub phone: bool,
     /// Each tinted row's note colour, by row key ([`Lenses::note_marks`]).
     pub marks: std::collections::HashMap<String, model::notes::NoteColor>,
+    /// The subagents the transcript lists itself, found when a turn first asks ([`Ctx::past`]).
+    pub past: std::cell::OnceCell<past_agents::Past>,
 }
 
 impl<S> Ctx<S> {
+    fn past(&self, s: &S) -> &past_agents::Past {
+        self.past.get_or_init(|| past_agents::Past::of((self.lenses.acp)(s), &self.session))
+    }
+
     pub fn messages<'s>(&self, s: &'s S) -> &'s [acp::types::ChatMessage] {
         (self.lenses.acp)(s).messages.get(&self.session).map_or(&[], Vec::as_slice)
     }
@@ -891,7 +928,7 @@ pub fn transcript_mode_on<S: 'static>(
     let marks = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
     // Cached rows ask the hooks through this recorder, so a row knows what it showed.
     let hooks = crate::markdown::probe::recording(&hooks);
-    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks });
+    let ctx = Rc::new(Ctx { t, session: session_id.to_owned(), rows: listed.rows, lenses, hooks, phone, marks, past: Default::default() });
     // `useEnterTracker` over the whole timeline, so only rows that arrived live rise in.
     (lenses.reader)(state).track_enter(session_id, &listed.enter);
     let (keys, build, visible) = (ctx.clone(), ctx.clone(), ctx.clone());

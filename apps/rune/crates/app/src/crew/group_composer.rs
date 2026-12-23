@@ -11,9 +11,12 @@ use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
-use ui::composer::view::{chat_field_style, phone_newline};
+use ui::composer::view::{STOP, card_surface, chat_field_style, phone_newline};
 use ui::overlay::FieldMenu;
-use ui::type_::{TEXT_BASE, sans};
+use ui::overlay::menu::{MENU_HIGHLIGHT, PANEL_PAD, PANEL_ROW_PX, PANEL_ROW_RADIUS, panel_label};
+use ui::paint::pad;
+use ui::pointer::TOUCH_TARGET;
+use ui::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS, sans};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::group_transcript::{column, portrait};
@@ -124,9 +127,13 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             row().w_full().gap(8.0).items_end().child(field.grow(1.0).min_w(0.0).my(6.0)).child(end),
         )
     } else {
-        col().gap(8.0).pt(14.0).pr(10.0).pb(10.0).pl(16.0).child(field).children(error).child(end)
+        col()
+            .child(pad(col().w_full().child(field), [14.0, 16.0, 4.0, 16.0]))
+            .children(error.map(|error| pad(row().w_full(), [4.0, 16.0, 4.0, 16.0]).child(error.grow(1.0).min_w(0.0))))
+            .child(pad(row().w_full(), [4.0, 8.0, 8.0, 8.0]).child(end))
     };
-    let card = card.key("crew-group-composer-card").w_full().radius(20.0).fill(c.card).border(0.5, c.border);
+    let busy = s.running_group_request(&group.id).is_some();
+    let card = card_surface(t, FIELD.to_owned(), busy, card.key("crew-group-composer-card").w_full());
     let lead = s.group_lead(group);
     let paused = s.crew.paused_at(crate::ids::now_ms() as u64);
     // A phone has no line to spare for what goes without saying.
@@ -134,26 +141,26 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         row()
             .key("crew-group-foot")
             .w_full()
-            .min_h(36.0)
-            .px(16.0)
+            .min_h(if phone { 36.0 } else { 32.0 })
+            .px(if phone { 2.0 } else { 6.0 })
             .gap(6.0)
             .items_center()
             .children(lead.filter(|_| !paused).map(|m| super::member_view::avatar(s, m, 16.0, ui::crew_face::Motion::Still)))
             .child(
                 text(words::foot(lead.map(|m| m.name.as_str()), paused))
-                    .font(if phone { sans(14.0, 400.0, 18.0) } else { sans(12.0, 400.0, 16.0) })
+                    .font(if phone { TEXT_TOUCH } else { TEXT_XS })
                     .color(c.muted_foreground)
                     .wrap()
                     .min_w(0.0),
             )
     });
-    let tray = col().key("crew-group-composer").w_full().radius(20.0).fill(c.muted).child(card).children(foot);
+    let stack = col().key("crew-group-composer").w_full().gap(if phone { 4.0 } else { 6.0 }).child(card).children(foot);
     col()
         .w_full()
         .items_center()
         .px(if phone { 12.0 } else { 24.0 })
         .pb(if phone { 12.0 } else { 18.0 })
-        .child(col().w_full().max_w(column(s)).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(tray))
+        .child(col().w_full().max_w(column(s)).children(menu(s, group, room).map(|menu| mention_menu(s, t, group, room, menu, phone))).child(stack))
 }
 
 fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {
@@ -190,20 +197,22 @@ fn field(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom,
         .on_submit(move |s: &mut State, tx: &mut rune::Tx| send(s, &submit, tx));
     // An empty field keeps its hint on one line.
     let input = if room.draft.text.is_empty() { input.nowrap() } else { input };
-    rune::auto_grow(input, 1, 8).min_h(26.0).max_h(if phone { 120.0 } else { 22.75 * 6.0 })
+    rune::auto_grow(input, 1, 8).min_h(24.0).max_h(if phone { 120.0 } else { 22.75 * 6.0 })
 }
 
 /// Stop while the last message is worked on, and Send. With nothing written, Stop is alone.
 fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, blocked: Option<&str>, phone: bool) -> El {
-    let side = if phone { 36.0 } else { 32.0 };
+    let (side, reach) = if phone { (36.0, TOUCH_TARGET) } else { (32.0, 32.0) };
     let running = s.running_group_request(&group.id);
     let nothing = room.draft.text.trim().is_empty();
     let stop = running.as_ref().map(|request| {
         let id = group.id.clone();
-        Button::icon_only(&i::SQUARE, "Stop what they are doing", ButtonSize::IconSm)
+        Button::icon_only(&STOP, "Stop what they are doing", ButtonSize::IconSm)
             .variant(if nothing { ButtonVariant::Composer } else { ButtonVariant::Secondary })
             .disabled(s.stopping_group_request(request))
             .side(side)
+            .reach(reach)
+            .glyph(12.0)
             .build(t)
             .key("crew-group-stop-all")
             .on_press(move |s: &mut State| s.stop_group_request(&id))
@@ -214,6 +223,8 @@ fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoo
             .variant(ButtonVariant::Composer)
             .disabled(blocked.is_some() || room.is_sending())
             .side(side)
+            .reach(reach)
+            .glyph(if phone { 20.0 } else { 18.0 })
             .build(t)
             .key("crew-group-send")
             .on_press(move |s: &mut State, tx: &mut rune::Tx| send(s, &id, tx));
@@ -229,21 +240,21 @@ fn buttons(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoo
 /// The group's members with their jobs, then the rest of the crew, who a mention does not reach.
 fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, menu: Menu<'_>, phone: bool) -> El {
     let c = &t.colors;
-    let font = |weight: f32| if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) };
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
     let line = |m: &CrewMemberView, side: String| {
         row()
             .key(format!("crew-group-mention-member-{}", m.id))
             .role("option")
             .w_full()
             .min_h(if phone { 44.0 } else { 32.0 })
-            .px(8.0)
-            .gap(8.0)
+            .px(PANEL_ROW_PX)
+            .gap(10.0)
             .items_center()
-            .radius(8.0)
+            .radius(PANEL_ROW_RADIUS)
             .child(super::member_view::avatar(s, m, 20.0, ui::crew_face::Motion::Still))
-            .child(text(m.name.clone()).font(font(500.0)).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
+            .child(text(m.name.clone()).font(font).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
             .child(el().grow(1.0))
-            .child(text(side).font(font(400.0)).color(c.muted_foreground).single_line().truncate().min_w(0.0))
+            .child(text(side).font(font).color(c.muted_foreground).single_line().truncate().min_w(0.0))
     };
     let at = room.highlight.min(menu.inside.len().saturating_sub(1));
     let mut list = col()
@@ -251,11 +262,11 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
         .w_full()
         .max_h(256.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(row().h(28.0).px(8.0).items_center().child(text("Crew").font(font(400.0)).color(c.muted_foreground)));
+        .child(panel_label(t, "Crew".to_owned(), phone));
     if menu.full {
         let words = format!("A message can mention {MAX_MENTIONS} people.");
         list = list.child(
-            text(words).key("crew-group-mention-full").role("status").font(font(400.0)).color(c.muted_foreground).wrap().px(8.0).py(6.0),
+            text(words).key("crew-group-mention-full").role("status").font(font).color(c.muted_foreground).wrap().px(PANEL_ROW_PX).py(6.0),
         );
     }
     for (n, m) in menu.inside.iter().enumerate() {
@@ -263,12 +274,12 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
         let row = line(m, m.job.clone())
             .label(m.name.clone())
             .a11y_selected(n == at)
-            .hover(c.foreground.alpha(0.06))
+            .hover(c.foreground.alpha(MENU_HIGHLIGHT))
             .on_press(move |s: &mut State, tx: &mut rune::Tx| {
                 s.pick_group_mention(&group, &member);
                 tx.focus(FIELD, false);
             });
-        list = list.child(if n == at { row.fill(c.foreground.alpha(0.06)) } else { row });
+        list = list.child(if n == at { row.fill(c.foreground.alpha(MENU_HIGHLIGHT)) } else { row });
     }
     for m in &menu.outside {
         let side = if m.job.is_empty() { "not in this group".to_owned() } else { format!("{} · not in this group", m.job) };
@@ -276,14 +287,14 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
     }
     let surface = ui::overlay::popover_surface(
         t,
-        col().key("crew-group-mention-menu").role("listbox").label("Who to ask").padding(4.0).child(list),
+        col().key("crew-group-mention-menu").role("listbox").label("Who to ask").padding(PANEL_PAD).child(list),
         12.0,
     );
     let surface = if phone {
-        surface.pin(Some(0.0), None, Some(0.0), Some(6.0))
+        surface.pin(Some(0.0), None, Some(0.0), Some(12.0))
     } else {
-        surface.w(280.0).pin(Some(16.0), None, None, Some(4.0))
+        surface.w(280.0).pin(Some(0.0), None, None, Some(12.0))
     };
-    // A row of no height over the tray, so the menu covers the conversation and moves nothing.
+    // A row of no height over the card, so the menu covers the conversation and moves nothing.
     row().key("crew-group-mention-anchor").w_full().h(0.0).child(surface)
 }

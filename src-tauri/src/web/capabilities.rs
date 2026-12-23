@@ -501,6 +501,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_routines"
         | "crew_routine_runs"
         | "crew_list"
+        | "crew_group_messages"
+        | "crew_handoffs"
         | "crew_member_memory"
         | "store_read"
         | "mark_chat_read" => Requirement::View,

@@ -51,7 +51,7 @@ mod reach_tests;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Align, Anim, Color, Curve, Edge, El, Side, Transition, Vec2, el};
+use rune::{Align, Anim, Color, Curve, Edge, El, HelpLook, OverlayTarget, Side, Transition, Vec2, el};
 use theme::Tokens;
 
 pub use command::{Command, CommandItem};
@@ -68,11 +68,17 @@ pub use text_menu::FieldMenu;
 pub use toast::{Hold, Toast, ToastKind, Toasts};
 
 use crate::paint::shadows;
+use crate::type_::TEXT_XS;
+
+/// Where a surface built deep inside a clipped pane mounts (`El::portal`): over the whole window's
+/// content and under what [`root`]'s layer holds.
+pub const PANELS: OverlayTarget = OverlayTarget::new("panels");
 
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
     let point = el().key(CORNER_POINT).pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)).a11y_hidden();
-    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).children(layer)
+    let panels = el().key("overlay-panels").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).overlay_target(PANELS);
+    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).child(panels).children(layer)
 }
 
 /// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).
@@ -270,9 +276,27 @@ pub(crate) fn centred_layer(key: String, card: El, fit: Option<f32>) -> El {
     }
 }
 
-/// The popover surface (`bg-popover border shadow-md`) at `radius`.
+/// The theme's popover shadow without the 1px line some themes put in it: a popover draws its edge.
+fn popover_shadow(t: &Tokens) -> Vec<rune::Shadow> {
+    t.shadows.elevation_md.iter().filter(|s| s.blur > 0.0).copied().collect()
+}
+
+/// The popover surface at `radius`, with a 0.5 edge.
 pub fn popover_surface(t: &Tokens, e: El, radius: f32) -> El {
-    shadows(e.radius(radius).fill(t.colors.popover).border(1.0, t.colors.border), &t.shadows.elevation_md)
+    shadows(e.radius(radius).fill(t.colors.popover).border(0.5, t.colors.popover_edge), &popover_shadow(t))
+}
+
+/// Every tooltip: a small popover, 28 high on one line.
+pub fn help_look(t: &Tokens) -> HelpLook {
+    let c = &t.colors;
+    HelpLook::system(true)
+        .fill(c.popover)
+        .ink(c.popover_foreground)
+        .ring(0.5, c.popover_edge)
+        .radius(8.0)
+        .padding(8.0, 6.0)
+        .font(TEXT_XS)
+        .shadows(popover_shadow(t))
 }
 
 /// A close request in the two places a surface takes it: as its modal's dismissal (Escape and

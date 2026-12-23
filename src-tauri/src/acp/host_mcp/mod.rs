@@ -30,6 +30,7 @@ pub mod canvas_tools;
 pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
+pub mod crew_tools;
 pub mod mcp_install;
 pub mod parent;
 pub mod presence;
@@ -230,6 +231,8 @@ pub enum FrameKind {
     SendToChat,
     /// `list_started_chats`: the caller's worker chats and their status.
     ListStartedChats,
+    /// `crew_hand_off`: a crew member asks another one to do something.
+    Crew,
     /// A `subagent_*` tool call, answered by the host orchestrator engine
     /// for the calling chat.
     Subagent,
@@ -450,6 +453,9 @@ pub struct FrameRequest {
     /// The chat and message of a `SendToChat` frame.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_to_chat: Option<worker_chats::SendToChatInput>,
+    /// What a `Crew` frame hands off, and to whom.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_hand_off: Option<crew_tools::HandOffInput>,
     /// The tool a `Subagent` frame serves.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent_tool: Option<subagent_tools::SubagentTool>,

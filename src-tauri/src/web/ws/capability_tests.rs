@@ -48,6 +48,10 @@ const MUTATIONS: &[&str] = &[
     "crew_member_memory_remove",
     "crew_member_let_go",
     "crew_member_open_chat",
+    "crew_group_send",
+    "crew_turn_stop",
+    "crew_turn_retry",
+    "crew_turn_continue",
 ];
 
 /// A view-only peer on the `/ws` carrier: non-loopback, no opt-in.
@@ -91,6 +95,9 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("list_agents", json!({})),
         ("list_sessions", json!({ "agentId": "a1" })),
         ("list_persisted_sessions", json!({})),
+        ("crew_group_messages", json!({ "groupId": "launch" })),
+        ("crew_handoffs", json!({})),
+        ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),
         ("subscribe", json!({ "sessionId": "missing" })),
         ("watch", json!({ "watch": "fs", "scope": "missing" })),

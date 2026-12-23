@@ -685,6 +685,22 @@ pub fn rest_sections(
     out
 }
 
+/// The option and the value one step of effort away from the one in use, if there is one: a
+/// refused level is stepped over. With no level picked yet, a step takes the first.
+#[must_use]
+pub fn step_effort(edit: &[ChoiceSection], more: bool) -> Option<(&str, &OptionChoice)> {
+    let ChoiceSection::Radio { option_id, value, choices, .. } = edit.iter().find(|s| s.id() == "thinking")? else {
+        return None;
+    };
+    let at = choices.iter().position(|c| value.as_deref() == Some(c.value.as_str()));
+    let next = match (at, more) {
+        (None, _) => choices.iter().find(|c| !c.unavailable),
+        (Some(at), true) => choices[at + 1..].iter().find(|c| !c.unavailable),
+        (Some(at), false) => choices[..at].iter().rfind(|c| !c.unavailable),
+    }?;
+    Some((option_id, next))
+}
+
 /// `sheetOptions` (`MobileSheetOptions.tsx`): Effort, Mode, Fast, Context window, then rest.
 #[must_use]
 pub fn sheet_options(

@@ -1,6 +1,5 @@
 //! Subagent records (`subagent-strip.ts`): status, elapsed time, chips, the detail line, the
-//! avatar fallback, and that a dispatch draws nothing in the transcript (its row is the agents
-//! tray's).
+//! avatar fallback, and that a dispatch the agents tray lists draws nothing in the transcript.
 
 use model::acp;
 use rune::{Cx, El, Env, Runtime};
@@ -70,6 +69,9 @@ fn the_detail_line_shows_progress_errors_and_results() {
     assert!(!line.contains("Codex") && !line.contains("gpt-5.5"), "no child agent or model: {line}");
     assert!(line.ends_with(" · 1 tool"), "{line}");
     assert!(!red);
+
+    let heredoc = obj(json!({ "toolCallId": "k", "parentToolCallId": "a", "kind": "execute", "status": "in_progress", "rawInput": { "command": "cat <<'EOF'\n  {\r\n\t\"a\": 1\n  }\nEOF" } }));
+    assert_eq!(detail(&running, Status::Running, &[&heredoc], false), Some(("Running cat <<'EOF' { \"a\": 1 } EOF · 1 tool".to_owned(), false)), "a command of many lines reads as one");
 
     let mut chatty = dispatch("b", json!({}));
     chatty.insert("subagentMessages".into(), json!([{ "text": "first\nlooking at the parser\n" }, { "text": "follow up", "sender": "parent" }]));
@@ -257,7 +259,7 @@ const HEADER: &str = "4 subagents: 3 done, 1 failed";
 
 
 #[test]
-fn a_dispatch_draws_nothing_in_the_transcript_folded_or_open() {
+fn a_dispatch_the_tray_lists_draws_nothing_in_the_transcript_folded_or_open() {
     let mut rt = chat();
     let shown = labels(&rt);
     assert!(!shown.iter().any(|l| l.contains("subagents:") || l.starts_with("Task ")), "no group and no row in a folded turn: {shown:?}");
@@ -269,9 +271,11 @@ fn a_dispatch_draws_nothing_in_the_transcript_folded_or_open() {
 }
 
 #[test]
-fn a_turn_of_dispatches_alone_has_no_steps_to_count() {
-    let rows = super::super::rows::units(&[super::super::Item::Tool(0), super::super::Item::Tool(1)], |_| true);
-    assert!(rows.is_empty(), "dispatches are not steps: {rows:?}");
+fn dispatches_the_tray_lists_are_no_step_and_a_group_the_transcript_lists_is_one() {
+    let items = [super::super::Item::Tool(0), super::super::Item::Tool(1)];
+    let rows = super::super::rows::units(&items, |_| true, |_| false);
+    assert!(rows.is_empty(), "dispatches in the tray are not steps: {rows:?}");
+    assert_eq!(super::super::rows::units(&items, |_| true, |_| true).len(), 1, "one line, however many it holds");
 }
 
 #[test]

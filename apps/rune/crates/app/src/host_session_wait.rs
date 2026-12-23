@@ -117,3 +117,6 @@ pub(crate) fn follow<H: GatedHost>(host: &mut H, outputs: &[Output], now: f64) {
 #[cfg(test)]
 #[path = "host_session_wait_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "host_session_wait_props_tests.rs"]
+mod props_tests;

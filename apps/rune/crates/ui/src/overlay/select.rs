@@ -162,7 +162,7 @@ impl Select {
             .justify_between()
             .radius(8.0)
             .fill(c.card)
-            .border(1.0, c.border.alpha(0.6))
+            .border(1.0, if self.disabled { c.border } else { c.field_border })
             .focusable(!self.disabled)
             .focus_ring(2.0, 0.0, c.focus_ring)
             .child(text(value).key("value").font(font).color(ink).truncate().shrink())
@@ -170,8 +170,8 @@ impl Select {
         if self.disabled {
             trigger = trigger.disabled(true).opacity(0.5);
         } else {
-            // The field's edge firms up and a wash comes in under the pointer; a press deepens it.
-            trigger = trigger.hover(c.foreground.alpha(0.04)).hover_border(c.border).press(c.foreground.alpha(0.04));
+            // A wash comes in under the pointer; a press deepens it.
+            trigger = trigger.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.04));
             if let Some(toggle) = self.toggle {
                 trigger = toggle(trigger);
             }

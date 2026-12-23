@@ -3,7 +3,7 @@
 //! chat with its confirm (`useReloadChat`, `ReloadChatConfirmDialog`), the pending-restart
 //! banner's new chat, and when the reconnect pill and the prompt re-check show.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::acp::Event;
 use model::acp::types::SessionStatus;
@@ -19,6 +19,8 @@ pub const CODEX_SIGNED_OUT: &str = model::chat_activity::CODEX_SIGNED_OUT;
 pub const RELOAD_CONFIRM: &str = "reload-chat-confirm";
 /// `RECONNECT_GRACE_MS`: a reconnect shorter than this shows nothing.
 pub const RECONNECT_GRACE_S: f64 = 1.5;
+/// A reopen shorter than this shows nothing.
+pub const RESUME_GRACE_S: f64 = 0.3;
 /// Resume request ids start here, apart from the launch holds.
 const RESUME_BASE: u64 = 1 << 41;
 
@@ -41,13 +43,17 @@ pub struct Lifecycle {
     pub down_since: Option<f64>,
     /// Per chat, since when a prompt has waited to be confirmed.
     pub unconfirmed_since: BTreeMap<String, f64>,
+    /// Per stopped chat, since when it reopens.
+    reopening_since: BTreeMap<String, f64>,
     /// Configs whose pending-restart "Open new chat" waits for the chat's project to show its
     /// launcher ("Opening…"); cleared once no launcher waits.
     /// Config → the project whose launcher it waits for.
     pub opening: BTreeMap<String, String>,
-    /// What the last tick showed: the reconnect pill, and the chats with a prompt re-check.
+    /// What the last tick showed: the reconnect pill, the chats with a prompt re-check and the
+    /// chats that say they resume.
     pill_shown: bool,
-    reconcile_shown: std::collections::BTreeSet<String>,
+    reconcile_shown: BTreeSet<String>,
+    resuming_shown: BTreeSet<String>,
 }
 
 impl State {
@@ -251,8 +257,9 @@ impl State {
         self.session.chat.lifecycle.opening.get(config).is_some_and(|project| self.new_chat.when_shown.as_ref() == Some(project))
     }
 
-    /// Notes when the link went down and when each chat's prompt started waiting, for the
-    /// grace before the reconnect pill and the re-check show. Answers whether what shows
+    /// Notes when the link went down, when each chat's prompt started waiting and when each
+    /// stopped chat started to reopen, for the grace before the reconnect pill, the re-check and
+    /// "Resuming chat…" show. Answers whether what shows
     /// changed, and when the next grace runs out.
     pub(crate) fn lifecycle_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let live = self.session.status == client::link::Status::Live;
@@ -275,15 +282,27 @@ impl State {
         for id in waiting {
             ui.unconfirmed_since.entry(id).or_insert(now);
         }
+        let reopening: BTreeSet<String> = self.session.chat.acp.sessions.keys().filter(|id| self.chat_reopening(id)).cloned().collect();
+        let ui = &mut self.session.chat.lifecycle;
+        ui.reopening_since.retain(|id, _| reopening.contains(id));
+        for id in reopening {
+            ui.reopening_since.entry(id).or_insert(now);
+        }
+        let resuming: BTreeSet<String> = ui.reopening_since.iter().filter(|(_, since)| now >= **since + RESUME_GRACE_S).map(|(id, _)| id.clone()).collect();
+        if resuming.len() > ui.resuming_shown.len() {
+            log::info!("[chat] a stopped chat still reopens after the grace; its composer says so");
+        }
+        let resuming_changed = resuming != ui.resuming_shown;
+        ui.resuming_shown = resuming;
         let pill = self.transport_pill_shown().is_some();
-        let reconcile: std::collections::BTreeSet<String> =
+        let reconcile: BTreeSet<String> =
             self.session.chat.lifecycle.unconfirmed_since.keys().filter(|id| self.reconcile_shown(id).is_some()).cloned().collect();
         let waiting = self.new_chat.when_shown.clone();
         let ui = &mut self.session.chat.lifecycle;
         let before = ui.opening.len();
         ui.opening.retain(|_, project| waiting.as_ref() == Some(project));
         let opened = ui.opening.len() != before;
-        let changed = opened || pill != ui.pill_shown || reconcile != ui.reconcile_shown;
+        let changed = opened || resuming_changed || pill != ui.pill_shown || reconcile != ui.reconcile_shown;
         ui.pill_shown = pill;
         ui.reconcile_shown = reconcile;
         let next = ui
@@ -291,9 +310,29 @@ impl State {
             .into_iter()
             .chain(ui.unconfirmed_since.values().copied())
             .map(|since| since + RECONNECT_GRACE_S)
+            .chain(ui.reopening_since.values().map(|since| since + RESUME_GRACE_S))
             .filter(|due| *due > now)
             .reduce(f64::min);
         (changed, next)
+    }
+
+    /// The stopped chat is on its way back: its history opens, or its restart runs.
+    pub(crate) fn chat_reopening(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.sessions.get(session_id).is_some_and(|s| s.status == SessionStatus::Closed)
+            && (acp.history_opening(session_id) || acp.is_reloading(session_id) || acp.is_retrying_crashed(session_id))
+    }
+
+    /// Whether the chat's composer says it resumes: it still reopens past the grace.
+    pub(crate) fn chat_resuming_shown(&self, session_id: &str) -> bool {
+        self.chat_reopening(session_id) && self.session.chat.lifecycle.resuming_shown.contains(session_id)
+    }
+
+    /// The chat stopped and takes no prompt until Resume chat: not a clean stop, which a draft
+    /// resumes, nor a reopen from the history, which queues a send.
+    pub(crate) fn chat_waits_for_resume(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.sessions.get(session_id).is_some_and(|s| s.status == SessionStatus::Closed) && !self.resumable_stop(session_id) && !acp.history_opening(session_id)
     }
 
     /// The reconnect pill: the link has been down past the grace, or the host is offline.

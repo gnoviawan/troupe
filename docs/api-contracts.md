@@ -616,11 +616,19 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
+| `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
+| `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
-| `crew_group_upsert` | idempotent | Payload `{ group }` (`{ id, name, members, lead?, brief, hopCap }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. Replies the new view. |
-| `crew_group_delete` | idempotent | Payload `{ groupId }`. A group already gone is not an error. Replies the new view. |
+| `crew_group_upsert` | idempotent | Payload `{ group }` (`{ id, name, members, lead?, brief, hopCap, approvals?, archived? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll`; it is stored and has no effect yet. An `archived` group takes no new messages. Leaving out `approvals` or `archived` keeps the stored value. From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
+| `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. A group already gone is not an error. Replies the new view. |
+| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
+| `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
+| `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
+| `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
+| `crew_turn_continue` | command | Write access and `command_id`; `{turnId}` of a turn with `canContinue` lets the members hand off again after they reached the limit and returns the new `{turn}`. |
+| `crew_handoffs` | read | `{memberId?, before?, limit?}` → `{turns}`: hand-offs and reached limits, in groups and outside them, newest first; `before` is epoch ms, `limit` is 1 to 100, default 50. |
 | `crew_set_paused` | idempotent | Payload `{ pausedUntil }` (epoch ms, or `null` to resume). Replies the new view. Every Crew change also reaches each `crew` watcher; a change to a read-only record is `CREW_READ_ONLY`, a failed write `CREW_WRITE_FAILED`. |
 | `crew_member_memory` | read | `{memberId}`: reads MEMORY.md afresh as `{notes:[{id,text,addedAt?}],file:"MEMORY.md",truncated}`. `addedAt` is Unix seconds. Unmarked nonblank lines (including headings) are notes with a stable text-derived id and no timestamp. Ids are normalized in one pass over the file, so every id in the view is unique; a repeated marker or text-derived id receives the first free `<id>#<n>` suffix. Reads and injected memory are capped at 64 KiB; when the file is longer, `truncated` is true and the view and injection use its newest end. Unknown members return `not_found`; unsafe files return `CREW_WRITE_FAILED`. |
 | `crew_member_memory_add` | command, payload | `{memberId,text}`: appends `- <text> <!-- crew-note:<id> added:<unix secs> -->` atomically; returns the memory view. Text is trimmed, 1..=500 characters, and control characters, CR/LF and Unicode line/paragraph separators are rejected. Oversized files refuse edits rather than losing their tail; an add that would cross 64 KiB returns `VALIDATION_ERROR` and leaves the file unchanged. Requires write access. |
@@ -1033,7 +1041,7 @@ Every session subscription holds a bounded channel (256 items, plus room for the
 
 The project list, the chat-history index, the agent roster, a project's file changes, shared store keys and a project's terminal set are state, not session logs. They reach a client through `watch` instead of `seq = 0` broadcasts, which a client could miss, receive twice or never receive on a socket without a session subscription.
 
-- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope is always `""`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
+- `watch{watch, scope?}` with `watch` one of `projects`, `chat_history`, `agents`, `chat_activity`, `crew` (scope `""` for the crew itself, `requests`, `routines`, `groups` or `group:<groupId>`), `fs` and `terminals` (scope = a project id) or `store` (scope = a store key: `shared/...`, or `device/<deviceId>/...` of the connection's own device; any other key is refused with `STORE_KEY_SCOPE`). The host queues one top-level frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n":1},"reset":true,"state":...}` and then replies `{watch, scope, revision}`, so the client holds the state when the reply arrives. `unwatch{watch, scope?}` is idempotent. View-only connections may watch. An unknown watch or scope is `unsupported`; an `fs` watch of an unknown or archived project is `not_found`; a `store` watch on a host without a store is `STORE_UNAVAILABLE`; a full connection queue is `rate_limited`. `watch_project` and `unwatch_project` no longer exist.
 - Each change is a delta frame `{"type":"watch","watch","scope","revision":{"hostEpoch","n"},"delta":...}`. `n` counts per connection and watch, and a socket receives each watch once, whatever sessions it subscribed to. A second `watch` of the same watch replaces the subscription and restarts at `n = 1` with fresh state.
 - State and deltas: `projects` — state `{projects, defaultProjectId}` (what `GET /projects` returns), delta the replacement state; `chat_history` — state the persisted-session index (what `list_persisted_sessions` returns, empty without durable history), delta `{changed: [sessionId]}` (empty list: changed in bulk) which the client answers by refetching; `agents` — state the live agent summaries, delta `{event, payload}` for `agent_spawned`, `agent_crashed`, `agent_error` and `agent_disconnected` (a kill or an idle reap arrives as `agent_disconnected` with a `reason`; applying one is idempotent). `agents` also carries the transient `{event: "browser_open_request", payload: {agentId, url}}`, which is not roster state, so a delta lost to a gap is lost. `chat_history` also carries `{changed: [], event: "worktree_branch_renamed", payload: {worktreePath, oldBranch, newBranch}}` for a branch rename. `fs` — state `{root}` (a state after the first one tells the client to refresh its trees), delta `{root, paths}` for one debounced batch of changes, and a last delta `{ended: true, reason}` when the project is no longer watchable (the host then releases the subscription; the client asks again). `store` — state and delta `{exists, value?}`, the value the key holds after a write or delete from any connection. `terminals` — state and delta `{terminals: [{terminalId, projectId, cwd, attached}]}`, the project's terminals including detached ones, replaced after each spawn, kill, reap, first attach or last detach, with no claim credential (`list_preserved` still issues claims). `chat_activity` — state `{sessions: {sessionId: {busy, needsYou, unread, turnEnd, projectId}}}`, delta `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one chat's record as it stands. The relay derives the record from the session events it numbers, so a connection with no subscription to the session gets it too: `busy` while a prompt turn is open (`user_prompt` without its `prompt_complete`) or `agent_working` is true, cleared by `session_closed` and by the agent's `agent_crashed` or `agent_disconnected`; `needsYou` while the relay holds a pending permission, question or elicitation of the session (host `host:` tickets are not counted); `unread` while the newest `prompt_complete` the host saw (`turnEnd`, `{seq, logEpoch}`) is past the session's last-read marker (`mark_chat_read`); `projectId` is the project in the session's persisted record (`null` without one), so a surface counts a chat it never opened under its project. A record with every flag false means the chat has nothing to show and leaves the state (a read turn end is not kept, so `turnEnd` is `null` then). Records live in memory, and a deleted session's record is dropped along with any later event of it. A host restart starts with no records: the agents it ran are gone, so nothing is busy or needs the user, and the New activity of turns that ended before the restart is lost, because the last-read markers it is compared with live in memory too (rebuilding the turn ends from the session logs without them would flag every chat ever answered). Every chat list (the desktop Chats panel and tab chrome, the phone drawer) and every project-level count (the rail's Needs you badges and activity marks, the status bar pill, the phone's Needs you count and its screen-reader announcements) reads this watch; a surface showing an unread chat sends `mark_chat_read` at `turnEnd`. `crew` — state and delta the Crew view (what `crew_list` returns), the whole view after each change.
 - The host never waits to queue a delta. A delta that finds the connection queue full is dropped but keeps its `n`, so the next frame shows the hole. A `{"resync":true}` marker then takes the next `n` and is queued as soon as there is room, so a hole shows even when no later change comes.
@@ -1311,6 +1319,52 @@ Turning one on (save, approve or set enabled) asks the app first. The refusals a
 for again. The rules that need no app give `event_cadence_out_of_range`,
 `invalid_active_hours` and `invalid_template`.
 
+**What can be watched.** An editor offers the two requests below. Both need Write
+access, take no `command_id`, save nothing and mark nothing as seen.
+
+`crew_app_checks {memberId}` lists the member's apps now, which can take 10 seconds.
+It answers `{apps: [{serverId, name, status, tools, notCheckable}]}`:
+
+- `status` is `ready`, `sign_in_needed` or `unavailable`. An app that fails has no
+  tools and hides no other app. What the app said is not sent.
+- `tools` are `{name, description?, inputSchema?}`, only those with
+  `readOnlyHint: true` and at most 100 per app. `description` is cut at 300
+  characters. `inputSchema` is left out when it is over 16 KiB.
+- `notCheckable` counts the tools without that hint.
+
+`crew_app_sample {memberId, serverId, tool, arguments, items?, key?, time?}` calls the
+tool once, under the same rules and limits as a check. It can take up to about 75
+seconds: 5 for another sample of the member, 10 to list the tools and 60 for the
+call. Neither request holds up the other `crew_*` requests of the connection. It
+answers
+`{lists: [{items, count, keys, times, preview}]}`, the best list first:
+
+- `items`, `keys` and `times` are paths a routine can save as they are, such as
+  `{{result.messages}}` and `{{item.id}}`, the best key first. A field whose name has
+  a dot or a space cannot be used and is left out.
+- A list is an array of objects at most 4 fields down in the result. At most 5 are
+  sent. A key is text or a number that every item has and no two share. A list of
+  one item offers only names of an id: those that end in `id`, `key` or `url`.
+- A time is one that every item has, between the years 2000 and 2100. Names of an id
+  are never offered. Names that say when an item came (`created_at`, `receivedAt`,
+  `date`) are first, and those of another time (`due_at`, `end`, `updated_at`) last.
+- `count: 0` has no keys: wait for a first item. A `count` over 200 has none either:
+  ask the app for fewer. Any other list without keys cannot be watched.
+- `preview` shows the first 5 items as `{title, key?, at?}`. `title` is at most 80
+  characters, with words that look like a secret taken out. `key` is left out when it
+  looks like one; a UUID is shown.
+- With `items`, only that list is answered, after `key` and `time` were tried on it.
+  They come first in `keys` and `times`. `key` and `time` need `items`. Without `key`
+  the best one found is used. A chosen `key` may repeat, for example to run once per
+  thread: only the first item with a value starts a run. The answer does not say so
+  apart from equal `key`s in `preview`.
+
+The refusals are those of turning a routine on, and `app_check_failed` (the tool
+answered with an error, or more than 256 KiB), `app_items_invalid` (`items`, `key` or
+`time` do not fit the answer, or it has more than 200 items) and `invalid_template`.
+A member has one sample at a time. Another one waits up to 5 seconds and is then
+`VALIDATION_ERROR` without issues. `not_found` is an unknown member.
+
 - **First look:** the first check after turning on, within about 30 seconds, only
   takes note of what is there. So does the first one after a change of the server,
   tool, arguments, `items`, `key` or `time`. An edit of anything else keeps what
@@ -1362,6 +1416,229 @@ for again. The rules that need no app give `event_cadence_out_of_range`,
   approval, answers the first.
 - An event `when` with a field that is not listed here is refused, unless it is `null`.
 
+### Crew group chats (C7)
+
+A group has a conversation but no agent of its own. A person writes a message; the
+members it mentions answer, or the group's lead when it mentions nobody. A member
+answers in its own home chat, with its role, memory, apps and approval rules, and
+what it said there is copied into the group. One piece of work by one member is a
+turn.
+
+`crew_group_messages` and `crew_handoffs` need View access, the others Write. The three
+commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
+envelope `command_id` and replay through the command ledger with their reply;
+clients should send one with `crew_turn_stop` too. The same command sent again after a
+host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
+twice either: it answers the stored message with its turns, or the stored new turn, in the
+state they have by then:
+
+```json
+{
+  "id": "req-1",
+  "type": "crew_group_send",
+  "command_id": "cmd-1",
+  "payload": {
+    "groupId": "launch",
+    "text": "Draft the launch post, please.",
+    "mentions": ["ben"]
+  }
+}
+```
+
+```json
+{ "id": "req-2", "type": "crew_group_messages", "command_id": "cmd-2", "payload": { "groupId": "launch", "before": 120, "limit": 50 } }
+```
+
+```json
+{ "id": "req-3", "type": "crew_turn_stop", "command_id": "cmd-3", "payload": { "requestId": "<message id>" } }
+```
+
+```json
+{ "id": "req-4", "type": "crew_turn_retry", "command_id": "cmd-4", "payload": { "turnId": "<turn id>" } }
+```
+
+```json
+{ "id": "req-5", "type": "crew_turn_continue", "command_id": "cmd-5", "payload": { "turnId": "<turn id>" } }
+```
+
+```json
+{ "id": "req-6", "type": "crew_handoffs", "command_id": "cmd-6", "payload": { "memberId": "ben", "before": 1766102400000, "limit": 50 } }
+```
+
+An entry is a message or a turn. `seq` orders a conversation and never changes.
+`rev` rises with every change of an entry; keep the entry with the higher one.
+
+```json
+{
+  "kind": "message", "id": "<uuid>", "seq": 1, "rev": 1, "groupId": "launch",
+  "at": 1766102400000, "text": "Draft the launch post, please.", "mentions": ["ben"]
+}
+```
+
+```json
+{
+  "kind": "turn", "id": "<uuid>", "seq": 2, "rev": 5, "groupId": "launch",
+  "requestId": "<message id>", "memberId": "ben", "memberName": "Ben",
+  "fromTurnId": null, "fromMemberId": null, "fromMemberName": null,
+  "cause": "message", "hop": 0, "hopCap": 0, "title": null, "ask": null,
+  "text": "Here is a first draft.", "truncated": false,
+  "state": "done", "waiting": null, "reason": null,
+  "question": null, "canContinue": false, "retryOf": null,
+  "chatId": "<chat id>", "chatTurnId": "crew-<turn id>", "fromChatTurnId": null,
+  "createdAt": 1766102400000, "startedAt": 1766102400500, "finishedAt": 1766102460000
+}
+```
+
+- `state` is `queued`, `running`, `done`, `failed`, `stopped` or `refused`. Show a state,
+  `cause` or `reason` you do not know in plain words.
+- `memberName` is the name when the turn was made. `text` is the reply once the turn
+  is `done`, or `null` when the member said nothing. It is at most 64 KiB;
+  `truncated` says it was cut.
+- `reason` of a failed turn: `member_gone`, `group_deleted`, `not_in_group`,
+  `waited_too_long`, `still_working`, `turn_failed`, `host_stopped`, `account_move_failed`
+  (the host cut the turn off to change the account and could not go on), `agent_not_installed`,
+  `agent_did_not_start`, `chat_did_not_open`, `chat_unavailable`,
+  `chat_refused_the_turn` or `crew_unavailable`.
+- `reason` of a `refused` hand-off: `not_in_group`, `not_teammate`, `turn_cap`, `hop_cap`
+  or `request_cap`.
+- `cause` says why the turn exists: `message` (a person wrote), `handoff` (another member
+  asked), `replies` (the answers to this member's hand-offs), `cap` (the members reached
+  the hand-off limit) or `continue` (a person let them go on).
+- `fromTurnId`, `fromMemberId`, `fromMemberName` and `fromChatTurnId` name the turn that
+  asked and its member. A `replies` turn has the member's own earlier turn there, a
+  `continue` turn the `cap` turn (without a member), and a `cap` turn has none.
+- `title` and `ask` are what a hand-off asks. `hop` counts the hand-offs in a row and
+  `hopCap` is their limit; both are 0 for a `message` turn of a group.
+- `canContinue` is true on a `cap` turn until somebody continues. `question` is `null`
+  for now.
+- `groupId` is `null` for work handed over outside a group.
+
+How it runs:
+
+- **Message:** 1 byte to 16 KiB after trimming, at most 5 different `mentions`, all in
+  the group (`VALIDATION_ERROR` otherwise). With no mention and no lead it is
+  `CREW_GROUP_NEEDS_MENTION`. It is sent while the member or the crew is paused too.
+- **Order:** a member works on one turn at a time, oldest first; different members work
+  at the same time. While the member's chat is busy the turn stays `queued` with
+  `waiting: "busy"` and starts when the chat gets free. After 24 hours it fails with
+  `waited_too_long`.
+- **In the member's chat** the turn has the id `crew-<turn id>` (`chatTurnId`) and shows
+  the line `Group · <group name>`, a blank line and the message. The agent also gets a
+  hidden `<troupe-group>` block: the brief, the members, and what was posted since its
+  last turn in the group (at most 20 messages and 8 KiB).
+- **Long work:** after 2 hours the turn fails with `still_working`. The chat goes on, but
+  its reply no longer reaches the group.
+- **Stop** ends the turn at once and cancels it in the member's chat; `turnId` also stops
+  every turn it led to. Cancelling in the member's own chat stops the turn in the group.
+- **Retry** makes a new turn with `retryOf`. The member must still be in the group.
+- **Restart:** a turn that ran when the host stopped is `failed` with `host_stopped` and
+  is not sent again by itself. So is one whose agent was still starting. Queued turns
+  go on.
+- **Account change:** when the host cuts a turn off to move the chat to another account, the
+  turn stays `running` while the chat goes on in a new turn. That turn's end and reply count.
+  A turn that had already ended with the account's limit error stays ended, and what the
+  chat says after the change does not reach the group; it can be retried.
+- **Taking a member out of the group** fails its queued turns with `not_in_group`. A turn
+  that already runs goes on, and its reply is posted.
+- **Letting a member go** fails its open turns with `member_gone`. **Deleting the group**
+  stops its turns and deletes its entries. An **archived** group refuses messages and
+  retries; open turns go on.
+- A group keeps its newest 5000 entries, and a message for as long as one of its turns.
+
+Members hand work to each other:
+
+- **Tool:** a member calls the host MCP tool `crew_hand_off` with `{to, title, message}`:
+  a member's id or exact name, one line of 1 to 80 characters, and 1 byte to 8 KiB. It
+  answers at once with `{turnId, to, state: "queued", hop, hopCap, handOffsLeft, note}`.
+  Nothing waits, so two members can ask each other.
+- **Refused calls** answer `{code, message}`. In a chat that is no member's:
+  `not_a_member_chat`. With no running turn: `no_turn`. An unknown target, the member
+  itself or bad text: `VALIDATION_ERROR`. These store nothing. The checks after them store
+  a `refused` turn with the code as its `reason`, at most 5 per asking turn: `not_in_group`
+  (in a group, anyone may ask anyone in it), `not_teammate` (outside a group, only members
+  in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
+  row, 3 outside a group) and `request_cap` (12 per request).
+- **Outside a group:** when a member hands off from a turn that somebody started in its own
+  chat, the host keeps a turn row for that turn with `groupId: null` and
+  `cause: "message"`. It ends with the chat's turn and is not in `crew_handoffs`.
+- **Answers:** a hand-off is finished when its whole chain is: its own turn has ended, and
+  nothing below it is `queued`, `running` or still to be answered with a `replies` turn.
+  Once every hand-off of a turn is finished, and the turn has ended too, its member gets one
+  `replies` turn with the last answer of each one, or why there is none. The last answer is
+  what the member said in its own latest `replies` turn for that hand-off, or else in the
+  hand-off itself. The `hop` of a `replies` turn is the highest one below the asking turn. A
+  hand-off that is tried again later is reported in another `replies` turn. There is none
+  when the asking turn or the whole request was stopped, when the member was let go or left
+  the group, or when the request reached its limit.
+- **Showing a chain:** a hand-off's own `state` is that of its one turn, so it is `done` as
+  soon as that turn ends, also while colleagues below it still work. To show whether the
+  asker still waits for it, look for turns below it (`fromTurnId`, over as many steps as it
+  takes) that are `queued` or `running`.
+- **Turns the host starts to go on** in a member's chat, after a sub-agent reported or after
+  an account change, belong to the turn they continue: a hand-off from one has that turn as
+  its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
+  When the host does not know that turn any more, because it restarted since, a hand-off is
+  refused with `no_turn`.
+- **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
+  replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
+  the group's lead, or to the member with the request's first turn. It tells the user what
+  is unclear and cannot hand off. When the user stops the rest of the request first, there is
+  no `cap` turn.
+- **Retry at a limit:** the hand-offs and `replies` of a request at its limit cannot be
+  retried until somebody continues, and the `cap` turn cannot be retried after that.
+- **`crew_turn_continue`** allows `hopCap` more hand-offs in a row (3 outside a group) and
+  12 more in all, and queues one `continue` turn for the member of the `cap` turn. Once per
+  limit: after that it is `CREW_TURN_STATE`.
+- **Pause:** hand-offs, `replies` and `cap` turns wait while the member or the crew is
+  paused. A `continue` turn is a person's and runs.
+- **Stop:** stopping a turn, here or in the member's chat, stops everything it handed off.
+  A turn the host started to go on with a stopped or ended turn is cancelled as well; it
+  does not count in `stopped`.
+  The host cutting a turn off to change the account is not a stop: what it handed off goes on.
+- **In the member's chat** the first line is `From <asker> · <group>` for a hand-off (then
+  the title and the message), and `Replies · <group>` for the answers and for a reached
+  limit (then one line per answer). Outside a group it is `From <asker>` and
+  `Replies · <names>`. A `continue` turn has the `Group · <group>` line. What other members
+  answered is in hidden `<troupe-teammate name="…" title="…">` blocks, at most 8 KiB each
+  and 32 KiB together; what the host says about hand-offs is in `<troupe-hand-offs>`.
+
+Errors: `VALIDATION_ERROR`, `not_found` (group, turn or request),
+`CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`, `CREW_TURN_STATE` (a retry of a turn
+that is not `failed` or `stopped`, of one from a member's own chat, or at a limit as above;
+a continue of a turn without `canContinue`), `CREW_READ_ONLY`, `CREW_WRITE_FAILED` and
+`CREW_ROOMS_UNAVAILABLE` (the host could not open its conversations, or, for a message, a
+retry or a continue, it could not yet save the end of the turns that a restart cut off; it
+tries again every 30 seconds). A host that saves no chat history could not keep a member's
+answer: it refuses messages, retries, continues and hand-offs with it too, and keeps queued
+turns for a host that does.
+
+`watch {watch:"crew", scope:"groups"}` sends every group as its initial state and as each
+replacement delta:
+
+```json
+{
+  "groups": [
+    {
+      "groupId": "launch", "running": 1, "lastAt": 1766102400000,
+      "last": { "memberId": null, "line": "Draft the launch post, please." }
+    }
+  ],
+  "handoffsRev": 0
+}
+```
+
+`handoffsRev` is another number after a hand-off or a reached limit was stored or changed;
+read `crew_handoffs` again then. A burst of changes is one delta, at most one every 500 ms.
+
+`running` counts the turns that run. `last` is the newest message or reply, one line of at
+most 160 characters, with `memberId: null` for a person. A group with no messages has no
+`last` and `lastAt: 0`.
+
+`watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
+`{groupId, entries, hasMore}`. A delta is `{groupId, entries}` with only new and changed
+entries. When the group is deleted the watch ends with one last delta
+`{groupId, entries: [], deleted: true}`. An unknown group is `not_found`.
+
 ### Devices that may not approve
 
 A signed full-control device whose approving is off keeps write access, but the host refuses with `APPROVE_NOT_ALLOWED` a change that lets an agent act with fewer questions. It refuses before anything is saved and does not record the refusal in the command ledger, so the same `command_id` works once approving is on. Changes that make approval stricter, or leave it alone, stay open.
@@ -1370,6 +1647,7 @@ A signed full-control device whose approving is off keeps write access, but the 
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
+| `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
 | `set_mode`, `set_config_option` | a mode or approval option that asks less | one that asks as much or more, and options that are not about approval |
 | `connect.link`, `POST /connect/link` | always | `connect.unlink`, `connect.settings` |

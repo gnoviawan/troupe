@@ -1,7 +1,11 @@
+pub mod agent_usage;
 pub mod catalog;
 pub mod crash;
+pub mod debug_image;
 pub mod exception;
 pub mod heartbeat;
+pub mod model_kind;
+mod once;
 pub mod policy;
 pub mod scrub;
 pub mod sender;
@@ -9,13 +13,21 @@ pub mod spool;
 pub mod state;
 
 #[cfg(test)]
+mod agent_usage_tests;
+#[cfg(test)]
 mod catalog_tests;
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
+mod debug_image_tests;
+#[cfg(test)]
+mod delivery_tests;
+#[cfg(test)]
 mod exception_tests;
 #[cfg(test)]
 mod heartbeat_tests;
+#[cfg(test)]
+mod model_kind_tests;
 #[cfg(test)]
 mod policy_tests;
 #[cfg(test)]
@@ -37,8 +49,10 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
+use agent_usage::{FinishedTurn, UsageLog};
 use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
 use heartbeat::{Tally, Tick};
+use once::Once;
 use policy::{DisabledBy, EnvSwitches};
 use sender::{Backoff, Limiter, Queued, SendOutcome, Transport};
 use state::{Choice, InstallId, Reached, TelemetryState};
@@ -56,55 +70,23 @@ pub struct Telemetry {
     pending: Mutex<Pending>,
     tally: Mutex<Tally>,
     tally_dirty: AtomicBool,
+    /// `state.json` misses a change, because writing it failed.
+    state_dirty: AtomicBool,
     heartbeat_forced: AtomicBool,
+    agent_usage: Mutex<UsageLog>,
+    agent_usage_file: Mutex<()>,
+    agent_usage_forced: AtomicBool,
     wake: Notify,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Once {
-    InstallFirstSeen,
-    FirstChat,
-    FirstTurn,
-    ActiveDay(i64),
-}
-
-impl Once {
-    fn of(queued: &Queued) -> Option<Self> {
-        match queued.event {
-            TelemetryEvent::InstallFirstSeen { .. } => Some(Self::InstallFirstSeen),
-            TelemetryEvent::FirstChat => Some(Self::FirstChat),
-            TelemetryEvent::FirstTurn => Some(Self::FirstTurn),
-            TelemetryEvent::ActiveDay => Some(Self::ActiveDay(utc_day(queued.timestamp))),
-            _ => None,
-        }
-    }
-
-    fn sent(self, state: &TelemetryState) -> bool {
-        let reached = state.reached.unwrap_or_default();
-        match self {
-            Self::InstallFirstSeen => reached.install_first_seen,
-            Self::FirstChat => reached.first_chat,
-            Self::FirstTurn => reached.first_turn,
-            Self::ActiveDay(day) => state.last_active_day == Some(day),
-        }
-    }
-
-    fn mark_sent(self, state: &mut TelemetryState) {
-        let reached = state.reached.get_or_insert_with(Reached::default);
-        match self {
-            Self::InstallFirstSeen => reached.install_first_seen = true,
-            Self::FirstChat => reached.first_chat = true,
-            Self::FirstTurn => reached.first_turn = true,
-            Self::ActiveDay(day) => state.last_active_day = Some(day),
-        }
-    }
+    /// Wakes a send in progress when consent goes or the install ID is reset.
+    withdrawn: Arc<Notify>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Flushed {
     Empty,
     Delivered,
-    Spooled,
+    /// Not delivered. The batch waits in the spool, or in the queue.
+    Kept,
 }
 
 #[derive(Default)]
@@ -125,6 +107,8 @@ pub struct TelemetryView {
     pub usage: Choice,
     pub errors: Choice,
     pub noticed_at_ms: Option<i64>,
+    /// Consent changes this host has taken. Send it back with a grant.
+    pub consent_count: u64,
     /// Set when an off switch overrides every choice.
     pub disabled_by: Option<DisabledBy>,
     /// The variable that switched telemetry off, such as `DO_NOT_TRACK`,
@@ -149,6 +133,27 @@ pub struct ConsentChange {
     /// whatever still carries the old one.
     #[serde(default)]
     pub reset_install_id: Option<bool>,
+    /// The `consent_count` of the view this change acted on. A grant of a
+    /// field refused after it is ignored. Absent: every answer applies.
+    #[serde(default)]
+    pub consent_count: Option<u64>,
+}
+
+/// A client reports that the user left an onboarding step forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardingStepReport {
+    pub step: catalog::OnboardingStep,
+    pub outcome: catalog::StepOutcome,
+}
+
+impl OnboardingStepReport {
+    pub fn event(self) -> TelemetryEvent {
+        TelemetryEvent::OnboardingStep {
+            step: self.step,
+            outcome: self.outcome,
+        }
+    }
 }
 
 pub const SERVER_NOTICE: &str = "Troupe sends an anonymous daily ping. Usage stats \
@@ -168,7 +173,7 @@ pub fn start(
         .get_or_init(|| {
             Arc::new(Telemetry::open(
                 state::telemetry_dir(state_dir),
-                sessions_dir,
+                || had_chats(state_dir, sessions_dir),
                 surface,
                 config_off,
             ))
@@ -208,17 +213,31 @@ pub fn record_agent_failure(
 }
 
 pub fn chat_started(agent: AgentKind) {
-    if let Some(telemetry) = installed() {
-        telemetry.record(TelemetryEvent::ChatStarted { agent });
-        telemetry.record(TelemetryEvent::FirstChat);
-        telemetry.count(Tick::ChatStarted(agent));
-    }
+    record(TelemetryEvent::ChatStarted { agent });
+    record(TelemetryEvent::FirstChat);
+    count(Tick::ChatStarted(agent));
 }
 
 pub fn user_turn() {
-    if let Some(telemetry) = installed() {
-        telemetry.record(TelemetryEvent::ActiveDay);
-        telemetry.record(TelemetryEvent::FirstTurn);
+    record(TelemetryEvent::ActiveDay);
+    record(TelemetryEvent::FirstTurn);
+}
+
+/// Every turn passed to [`agent_turn`] in this test process. Agents run on
+/// their own threads, so [`RECORDED`] cannot see them.
+#[cfg(test)]
+pub(crate) static FINISHED_TURNS: Mutex<Vec<FinishedTurn>> = Mutex::new(Vec::new());
+
+/// Counts a turn that an agent finished. The caller is that agent's driver
+/// thread, so the disk write happens on a blocking thread.
+pub fn agent_turn(turn: FinishedTurn) {
+    #[cfg(test)]
+    FINISHED_TURNS.lock().push(turn.clone());
+    let Some(telemetry) = installed() else {
+        return;
+    };
+    if telemetry.count_agent_turn(turn, Utc::now()) {
+        tokio::task::spawn_blocking(move || telemetry.save_agent_usage());
     }
 }
 
@@ -266,10 +285,19 @@ fn remove_or_warn(path: &Path) {
     }
 }
 
-/// Whether a queued or spooled event may still leave after a consent change.
-/// The final `telemetry_opted_out` always may; it exists because a tier went off.
-fn may_still_leave(spec: &EventSpec, state: &TelemetryState, env: &EnvSwitches) -> bool {
-    spec.name == TelemetryEvent::TelemetryOptedOut.name() || policy::allowed(spec.tier, state, env)
+/// Whether a queued or spooled event may still leave after a consent change or
+/// an install ID reset. The final `telemetry_opted_out` needs no consent; it
+/// exists because a tier went off.
+fn may_still_leave(
+    spec: &EventSpec,
+    distinct_id: &str,
+    state: &TelemetryState,
+    env: &EnvSwitches,
+) -> bool {
+    let current = spec.tier == Tier::Anonymous || distinct_id == state.install_id.to_wire();
+    current
+        && (spec.name == TelemetryEvent::TelemetryOptedOut.name()
+            || policy::allowed(spec.tier, state, env))
 }
 
 /// Chat history keeps one directory per chat, named by a UUID.
@@ -282,6 +310,29 @@ fn has_saved_chats(sessions_dir: &Path) -> bool {
     })
 }
 
+/// Also looks at the older history: its import into `sessions_dir` may not have
+/// run yet.
+fn had_chats(state_dir: &Path, sessions_dir: &Path) -> bool {
+    has_saved_chats(sessions_dir)
+        || crate::web::desktop_mode::legacy_chat_history_dir(state_dir)
+            .is_some_and(|dir| crate::acp::ChatHistoryStore::holds_chats(&dir))
+}
+
+/// Replaces `file` in `dir` in one step, so a crash leaves the old or the new
+/// content.
+fn write_owner_only(dir: &Path, file: &str, content: &impl Serialize) -> std::io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!("{file}.tmp"));
+    let text = serde_json::to_vec(content).map_err(std::io::Error::other)?;
+    std::fs::write(&tmp, text)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, dir.join(file))
+}
+
 fn process_var(name: &str) -> Option<String> {
     std::env::var(name)
         .ok()
@@ -289,21 +340,23 @@ fn process_var(name: &str) -> Option<String> {
 }
 
 impl Telemetry {
-    pub fn open(dir: PathBuf, sessions_dir: &Path, surface: Surface, config_off: bool) -> Self {
+    pub fn open(
+        dir: PathBuf,
+        had_chats: impl FnOnce() -> bool,
+        surface: Surface,
+        config_off: bool,
+    ) -> Self {
         let state::Loaded {
             mut state,
             writable,
         } = state::load_or_create(&dir);
-        if state.reached.is_none() {
-            state.reached = Some(Reached::at_first_open(has_saved_chats(sessions_dir)));
-            if writable {
-                if let Err(error) = state::save(&dir, &state) {
-                    tracing::warn!(target: "telemetry", %error, "could not write state.json");
-                }
-            }
+        let milestones_begin = state.reached.is_none();
+        if milestones_begin {
+            state.reached = Some(Reached::at_first_open(had_chats()));
         }
         let tally = heartbeat::load(&dir);
-        Self {
+        let agent_usage = agent_usage::load(&dir);
+        let telemetry = Self {
             dir,
             surface,
             config_off,
@@ -312,9 +365,18 @@ impl Telemetry {
             pending: Mutex::new(Pending::default()),
             tally: Mutex::new(tally),
             tally_dirty: AtomicBool::new(false),
+            state_dirty: AtomicBool::new(false),
             heartbeat_forced: AtomicBool::new(process_var(heartbeat::FORCE_ENV).is_some()),
+            agent_usage: Mutex::new(agent_usage),
+            agent_usage_file: Mutex::new(()),
+            agent_usage_forced: AtomicBool::new(process_var(agent_usage::FORCE_ENV).is_some()),
             wake: Notify::new(),
+            withdrawn: Arc::default(),
+        };
+        if milestones_begin && writable {
+            telemetry.save_state(&telemetry.state.lock());
         }
+        telemetry
     }
 
     fn spool_dir(&self) -> PathBuf {
@@ -330,6 +392,7 @@ impl Telemetry {
             usage: state.usage,
             errors: state.errors,
             noticed_at_ms: state.noticed_at_ms,
+            consent_count: state.consent_count,
             disabled_by: off.map(policy::OffSwitch::disabled_by),
             disabled_by_var: off
                 .and_then(policy::OffSwitch::variable)
@@ -346,15 +409,21 @@ impl Telemetry {
         policy::allowed(Tier::Errors, &state, &env).then_some(state.install_id)
     }
 
-    fn errors_allowed(&self) -> bool {
-        policy::allowed(Tier::Errors, &self.state.lock(), &self.env.lock())
+    /// The ID a crash report must carry to leave now. `None` while error
+    /// reports are off.
+    fn error_reports_id(&self) -> Option<InstallId> {
+        let state = self.state.lock();
+        policy::allowed(Tier::Errors, &state, &self.env.lock()).then_some(state.install_id)
     }
 
-    fn spooled_event_allowed(&self, name: &str) -> bool {
+    /// The check right before a send. An event no catalog entry names stays.
+    fn may_leave_now(&self, name: &str, distinct_id: &str) -> bool {
         catalog::CATALOG
             .iter()
             .find(|spec| spec.name == name)
-            .is_some_and(|spec| may_still_leave(spec, &self.state.lock(), &self.env.lock()))
+            .is_some_and(|spec| {
+                may_still_leave(spec, distinct_id, &self.state.lock(), &self.env.lock())
+            })
     }
 
     /// Whether an event of this tier may leave now.
@@ -386,7 +455,11 @@ impl Telemetry {
         }
         pending.once_queued.extend(once);
         pending.queue.push(queued);
-        if pending.queue.len() >= sender::BATCH_FLUSH_AT {
+        // Not `>=`: a batch that could not leave waits in the queue, and every
+        // event after it would send again at once.
+        if pending.queue.len() == sender::BATCH_FLUSH_AT
+            || once.is_some_and(Once::follows_a_user_action)
+        {
             self.wake.notify_one();
         }
         true
@@ -394,8 +467,8 @@ impl Telemetry {
 
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
-        self.errors_allowed()
-            && exception::ExceptionReport::frontend(error)
+        self.allows(Tier::Errors)
+            && exception::ExceptionReport::frontend(error, exception::source_maps_uploaded())
                 .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 
@@ -425,31 +498,27 @@ impl Telemetry {
     pub fn update(&self, change: &ConsentChange) -> std::io::Result<TelemetryView> {
         let env = *self.env.lock();
         let mut state = self.state.lock();
-        let usage_before = policy::allowed(Tier::Usage, &state, &env);
-        let errors_before = policy::allowed(Tier::Errors, &state, &env);
+        let before = state.clone();
         let mut next = state.clone();
-        if let Some(anonymous) = change.anonymous {
-            next.anonymous = anonymous;
-        }
-        if let Some(usage) = change.usage {
-            next.usage = usage;
-        }
-        if let Some(errors) = change.errors {
-            next.errors = errors;
-        }
-        if change.noticed == Some(true) && next.noticed_at_ms.is_none() {
-            next.noticed_at_ms = Some(Utc::now().timestamp_millis());
-        }
+        let stale_grant = next.apply(change, Utc::now().timestamp_millis());
         let reset = change.reset_install_id == Some(true);
         if reset {
             next.reset_install_id();
         }
         state::save(&self.dir, &next)?;
+        self.state_dirty.store(false, Ordering::Relaxed);
         *state = next.clone();
         if reset {
             self.forget_old_install_id();
         }
         drop(state);
+        let turned_off =
+            |tier| policy::allowed(tier, &before, &env) && !policy::allowed(tier, &next, &env);
+        let usage_off = turned_off(Tier::Usage);
+        let errors_off = turned_off(Tier::Errors);
+        if reset || usage_off || errors_off || turned_off(Tier::Anonymous) {
+            self.withdrawn.notify_waiters();
+        }
         tracing::info!(
             target: "telemetry",
             anonymous = next.anonymous,
@@ -457,14 +526,15 @@ impl Telemetry {
             errors = ?next.errors,
             noticed = next.noticed_at_ms.is_some(),
             install_id_reset = reset,
+            consent_count = next.consent_count,
+            stale_grant_ignored = stale_grant,
             "consent changed"
         );
         let mut pending = self.pending.lock();
         let mut dropped_ping = false;
         let mut dropped_once = Vec::new();
         pending.queue.retain(|queued| {
-            let keep = queued.is_current(next.install_id)
-                && may_still_leave(queued.event.spec(), &next, &env);
+            let keep = may_still_leave(queued.event.spec(), &queued.distinct_id, &next, &env);
             dropped_ping |= !keep && matches!(queued.event, TelemetryEvent::DailyPing(_));
             if !keep {
                 dropped_once.extend(Once::of(queued));
@@ -480,7 +550,7 @@ impl Telemetry {
         if dropped_ping {
             pending.ping_queued_for = None;
         }
-        if usage_before && !policy::allowed(Tier::Usage, &next, &env) {
+        if usage_off {
             pending.queue.push(Queued::new(
                 TelemetryEvent::TelemetryOptedOut,
                 next.install_id,
@@ -489,9 +559,10 @@ impl Telemetry {
             self.wake.notify_one();
         }
         drop(pending);
-        if errors_before && !policy::allowed(Tier::Errors, &next, &env) {
+        if errors_off {
             crash::clear(&self.spool_dir());
         }
+        self.prune_agent_usage(Utc::now());
         Ok(self.view())
     }
 
@@ -499,7 +570,7 @@ impl Telemetry {
     /// the old ID back after this.
     fn forget_old_install_id(&self) {
         let spool_dir = self.spool_dir();
-        spool::retain(&spool_dir, |name| {
+        spool::retain(&spool_dir, |name, _| {
             catalog::CATALOG
                 .iter()
                 .any(|spec| spec.name == name && spec.tier == Tier::Anonymous)
@@ -529,10 +600,11 @@ impl Telemetry {
             tracing::info!(target: "telemetry", "disabled by {}", off.label());
             self.pending.lock().queue.clear();
             spool::clear(&self.spool_dir());
+            self.prune_agent_usage(Utc::now());
             return;
         }
         let transport = match Transport::from_env() {
-            Ok(transport) => transport,
+            Ok(transport) => transport.stopped_by(Arc::clone(&self.withdrawn)),
             Err(error) => {
                 tracing::warn!(target: "telemetry", %error, "no HTTP client, nothing will be sent");
                 return;
@@ -547,13 +619,18 @@ impl Telemetry {
                 first_version: Version::current(),
             });
             self.tick_heartbeat(at);
+            self.queue_agent_usage(at);
+            self.save_state_if_dirty();
             let now = tokio::time::Instant::now();
-            match self.flush(&transport).await {
-                Flushed::Spooled => next_spool_try = now + backoff.next_delay(),
+            let flushed = self.flush(&transport).await;
+            self.save_tally();
+            match flushed {
+                Flushed::Kept => next_spool_try = now + backoff.next_delay(),
                 flushed if flushed == Flushed::Delivered || now >= next_spool_try => {
-                    let keep = |name: &str| self.spooled_event_allowed(name);
+                    let keep = |name: &str, id: &str| self.may_leave_now(name, id);
                     let crashes =
-                        crash::drain(&self.spool_dir(), &transport, || self.errors_allowed()).await;
+                        crash::drain(&self.spool_dir(), &transport, || self.error_reports_id())
+                            .await;
                     if crashes.stalled
                         || spool::drain(&self.spool_dir(), &transport, keep)
                             .await
@@ -602,43 +679,73 @@ impl Telemetry {
     async fn flush(&self, transport: &Transport) -> Flushed {
         let mut flushed = Flushed::Empty;
         loop {
-            let batch: Vec<Queued> = sender::take_batch(&mut self.pending.lock().queue);
+            let mut batch: Vec<Queued> = sender::take_batch(&mut self.pending.lock().queue);
             if batch.is_empty() {
                 return flushed;
             }
-            let body = sender::batch_body(&batch);
-            let ok = match transport.post(&body).await {
-                SendOutcome::Delivered => true,
-                SendOutcome::Retry(reason) => {
-                    match self.spool_unsent(&batch) {
-                        Ok(()) => {
-                            tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled")
-                        }
-                        Err(error) => {
-                            tracing::warn!(target: "telemetry", %reason, %error, "send failed and the spool is unwritable, batch dropped")
-                        }
-                    }
-                    false
-                }
+            let mut withheld = Vec::new();
+            let outcome = transport
+                .post(|| {
+                    let (leaving, stale): (Vec<Queued>, Vec<Queued>) =
+                        std::mem::take(&mut batch).into_iter().partition(|queued| {
+                            self.may_leave_now(queued.event.name(), &queued.distinct_id)
+                        });
+                    batch = leaving;
+                    withheld.extend(stale);
+                    (!batch.is_empty()).then(|| sender::batch_body(&batch))
+                })
+                .await;
+            self.release(&withheld);
+            match outcome {
+                SendOutcome::Withheld => continue,
+                SendOutcome::Delivered => {}
                 SendOutcome::Drop(reason) => {
                     tracing::warn!(target: "telemetry", %reason, "batch rejected, dropped");
-                    true
                 }
-            };
-            self.mark_sent(&batch);
-            if !ok {
-                return Flushed::Spooled;
+                SendOutcome::Retry(reason) => {
+                    if let Err(error) = self.spool_unsent(&batch) {
+                        tracing::warn!(target: "telemetry", %reason, %error, "send failed and the spool is unwritable, batch kept in memory");
+                        let mut pending = self.pending.lock();
+                        batch.append(&mut pending.queue);
+                        pending.queue = batch;
+                    } else {
+                        tracing::warn!(target: "telemetry", %reason, "send failed, batch spooled");
+                        self.mark_sent(&batch);
+                    }
+                    return Flushed::Kept;
+                }
             }
+            self.mark_sent(&batch);
             flushed = Flushed::Delivered;
         }
     }
 
-    /// Leaves out events whose install ID was reset while they were in flight.
+    /// Lets a milestone or ping that consent kept from leaving be queued again.
+    fn release(&self, withheld: &[Queued]) {
+        let state = self.state.lock();
+        let mut pending = self.pending.lock();
+        for queued in withheld {
+            if !queued.is_current(state.install_id) {
+                continue;
+            }
+            if matches!(queued.event, TelemetryEvent::DailyPing(_)) {
+                pending.ping_queued_for = None;
+            }
+            let once = Once::of(queued);
+            pending.once_queued.retain(|kept| Some(*kept) != once);
+        }
+    }
+
+    /// Leaves out events that a consent change or a reset stopped while they
+    /// were in flight.
     fn spool_unsent(&self, batch: &[Queued]) -> std::io::Result<()> {
         let state = self.state.lock();
+        let env = *self.env.lock();
         let current: Vec<Queued> = batch
             .iter()
-            .filter(|queued| queued.is_current(state.install_id))
+            .filter(|queued| {
+                may_still_leave(queued.event.spec(), &queued.distinct_id, &state, &env)
+            })
             .cloned()
             .collect();
         if current.is_empty() {
@@ -660,20 +767,52 @@ impl Telemetry {
             changed = true;
             self.record(TelemetryEvent::Heartbeat(totals));
         }
-        if !(self.tally_dirty.swap(false, Ordering::Relaxed) || changed) {
+        if changed {
+            self.tally_dirty.store(true, Ordering::Relaxed);
+        }
+        self.save_tally();
+    }
+
+    /// Writes nothing while a heartbeat waits in the queue: until it is
+    /// delivered or spooled, `heartbeat.json` is the only lasting copy of its
+    /// week.
+    fn save_tally(&self) {
+        let is_heartbeat = |queued: &Queued| matches!(queued.event, TelemetryEvent::Heartbeat(_));
+        if self.pending.lock().queue.iter().any(is_heartbeat)
+            || !self.tally_dirty.swap(false, Ordering::Relaxed)
+        {
             return;
         }
         let tally = self.tally.lock().clone();
         if let Err(error) = heartbeat::save(&self.dir, &tally) {
+            self.tally_dirty.store(true, Ordering::Relaxed);
             tracing::warn!(target: "telemetry", %error, "could not write heartbeat.json");
         }
     }
 
+    /// The caller holds the state lock, so writes keep their order.
+    fn save_state(&self, state: &TelemetryState) {
+        let saved = state::save(&self.dir, state);
+        self.state_dirty.store(saved.is_err(), Ordering::Relaxed);
+        if let Err(error) = saved {
+            tracing::warn!(target: "telemetry", %error, "could not write state.json");
+        }
+    }
+
+    /// A restart with an old `state.json` would send its milestones again.
+    fn save_state_if_dirty(&self) {
+        if self.state_dirty.load(Ordering::Relaxed) {
+            self.save_state(&self.state.lock());
+        }
+    }
+
     fn mark_sent(&self, batch: &[Queued]) {
+        self.forget_sent_agent_usage(batch, Utc::now());
         let ping_day = batch
             .iter()
-            .find(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
-            .map(|queued| utc_day(queued.timestamp));
+            .filter(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))
+            .map(|queued| utc_day(queued.timestamp))
+            .max();
         let mut state = self.state.lock();
         let once: Vec<Once> = batch
             .iter()
@@ -689,9 +828,7 @@ impl Telemetry {
         for sent in &once {
             sent.mark_sent(&mut state);
         }
-        if let Err(error) = state::save(&self.dir, &state) {
-            tracing::warn!(target: "telemetry", %error, "could not write state.json");
-        }
+        self.save_state(&state);
         drop(state);
         self.pending
             .lock()

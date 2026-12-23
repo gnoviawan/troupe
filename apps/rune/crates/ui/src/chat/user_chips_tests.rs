@@ -186,7 +186,7 @@ fn an_openable_chip_drops_its_static_tooltip() {
 fn painted_bubble(pill: &Pill, _: &mut rune::Cx<Pill>) -> rune::El {
     let t = t();
     let Inline { text, spans, links, chips } = inline(t, &display(vec![pill.clone()]), &Hooks::<()>::default());
-    let bubble = crate::Bubble::new(text).spans(spans).links(links).chips(chips).variant(crate::BubbleVariant::Tinted).build(t);
+    let bubble = crate::Bubble::new(text).spans(spans).links(links).chips(chips).variant(crate::BubbleVariant::Muted).build(t);
     rune::col().px(20.0).py(20.0).child(bubble.key("bubble"))
 }
 
