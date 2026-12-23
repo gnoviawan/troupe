@@ -334,7 +334,13 @@ impl PlaintextGate {
                 }
             }
             None => {
-                self.verdict = PlaintextHttp::Unknown;
+                // A refusal the relay gave while this probe was out is newer evidence than no
+                // answer: it stands until it lapses.
+                let refusal_stands =
+                    self.refused_by_edge && self.refused_until_ms.is_some_and(|until| now_ms < until);
+                if !refusal_stands {
+                    self.verdict = PlaintextHttp::Unknown;
+                }
                 self.backoff_delay_ms = if self.backoff_delay_ms > 0.0 {
                     (self.backoff_delay_ms * 2.0).min(PROBE_BACKOFF_MAX_MS)
                 } else {

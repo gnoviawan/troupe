@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use super::subagents::one_line;
+
 /// One command (`BackgroundCommand`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Command {
@@ -13,6 +15,20 @@ pub struct Command {
     pub running: bool,
     pub started_ms: f64,
     pub ended_ms: Option<f64>,
+}
+
+impl Command {
+    /// The command line as a row shows it.
+    #[must_use]
+    pub fn line(&self) -> Option<String> {
+        self.command.as_deref().map(one_line)
+    }
+
+    /// The row's title: the command's own, else its command line.
+    #[must_use]
+    pub fn name(&self) -> String {
+        if self.title.is_empty() { self.line().unwrap_or_else(|| "Command".to_owned()) } else { one_line(&self.title) }
+    }
 }
 
 /// `sessionBackgroundCommands`: the held list, when it is the agent's the chat runs on now and

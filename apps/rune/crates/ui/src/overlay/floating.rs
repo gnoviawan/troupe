@@ -118,6 +118,7 @@ pub struct Popover {
     placement: Placement,
     width: f32,
     padding: f32,
+    end_at: Option<f32>,
     close: Option<Close>,
 }
 
@@ -132,6 +133,7 @@ impl Popover {
             placement: Placement::Bottom,
             width: 288.0,
             padding: 16.0,
+            end_at: None,
             close: None,
         }
     }
@@ -162,6 +164,12 @@ impl Popover {
         self.padding = p;
         self
     }
+    /// Takes `x` of the window for the trigger's right edge, for a surface that stays in place
+    /// while what it changes moves its trigger.
+    pub fn end_at(mut self, x: Option<f32>) -> Self {
+        self.end_at = x;
+        self
+    }
     pub fn on_close<S: 'static>(mut self, f: impl Fn(&mut S) + Clone + 'static) -> Self {
         self.close = Some(Close::new(f));
         self
@@ -183,7 +191,14 @@ impl Popover {
         }
         let grow = OverlayMotion::Popper { anchor: placement_anchor(self.placement) };
         let surface = close.surface(animate(popover_surface(t, surface, SURFACE_RADIUS), grow, t));
-        layer.push(anchor(surface, &anchor_key, self.placement, 4.0));
+        let held = self.end_at.and_then(|x| rune::memo::window_layout_with(&anchor_key, |[_, y, _, h]| (y, h)).map(|(y, h)| (x, y, h)));
+        if let Some((x, y, h)) = held {
+            let point = format!("{}-end", self.key);
+            layer.push(rune::el().key(point.clone()).absolute(x, y).size(0.0, h));
+            layer.push(anchor(surface, &point, self.placement, 4.0));
+        } else {
+            layer.push(anchor(surface, &anchor_key, self.placement, 4.0));
+        }
         trigger
     }
 

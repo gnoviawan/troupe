@@ -23,6 +23,11 @@ fn owner_link_reported(dir: &TempDir) -> bool {
     ConnectConfigFile::load(dir.path()).unwrap().unwrap().owner_link_reported
 }
 
+fn links_recorded() -> usize {
+    crate::telemetry::RECORDED
+        .with_borrow(|events| events.iter().filter(|event| **event == TelemetryEvent::ConnectLinked).count())
+}
+
 fn mark_owner_link_reported(dir: &TempDir) {
     let mut cfg = ConnectConfigFile::load(dir.path()).unwrap().unwrap();
     cfg.owner_link_reported = true;
@@ -363,6 +368,7 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
     assert_eq!(err3, "CONNECT_PROTOCOL_ERROR");
     assert!(PendingHeadlessRequest::load(dir.path()).is_some());
     assert!(!ConnectConfigFile::load_or_default(dir.path()).linked);
+    assert_eq!(links_recorded(), 0);
 
     // Subsequent approval completes linking, clears pending file, and caches /v1/meta appPublicUrl
     let approved = poll_headless_link_once(
@@ -376,6 +382,7 @@ async fn headless_request_persists_pending_file_retries_transient_errors_and_cac
     .expect("status present");
     assert!(approved.linked);
     assert!(PendingHeadlessRequest::load(dir.path()).is_none());
+    assert_eq!(links_recorded(), 1);
     assert!(is_linked_connect_app_origin("https://app-custom.usetroupe.dev"));
 
     unlink_host(dir.path()).await.unwrap();
@@ -1174,6 +1181,35 @@ async fn a_computer_linked_before_the_event_existed_reports_its_owner_once() {
     beat().await;
     assert_eq!(queued_names(&telemetry), vec!["install_owner_observed"], "once per link");
     assert_eq!(last_write(), reported_at, "a beat after the report must not write");
+}
+
+#[tokio::test]
+async fn a_link_made_by_the_command_line_is_counted_once_by_the_running_server() {
+    let spki = issuer_spki();
+    let connect = start_scripted_link(spki.clone(), "thl_ok", spki).await;
+    let beats = serve_heartbeat((StatusCode::OK, json!({ "ok": true }))).await;
+    let workspaces = TempDir::new().unwrap();
+    for (usage, counted) in [(Choice::Granted, vec!["connect_linked"]), (Choice::Denied, vec![])] {
+        let dir = TempDir::new().unwrap();
+        // Tests install no process-wide telemetry, like the command line.
+        link_host(dir.path(), None, link_input(&connect, &workspaces, "d")).await.expect("linked");
+        let mut cfg = ConnectConfigFile::load_or_default(dir.path());
+        assert!(cfg.link_uncounted);
+        cfg.connect_url = beats.clone();
+        cfg.save(dir.path()).unwrap();
+
+        let telemetry_dir = TempDir::new().unwrap();
+        let telemetry = open_without_off_switch(telemetry_dir.path());
+        telemetry
+            .update(&ConsentChange { usage: Some(usage), noticed: Some(true), ..Default::default() })
+            .unwrap();
+        for _ in 0..2 {
+            send_heartbeat_inner(dir.path(), None, Some(&telemetry)).await.expect("heartbeat");
+        }
+
+        assert_eq!(queued_names(&telemetry), counted);
+        assert!(!ConnectConfigFile::load_or_default(dir.path()).link_uncounted);
+    }
 }
 
 #[test]

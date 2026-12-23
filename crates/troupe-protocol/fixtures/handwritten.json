@@ -3399,7 +3399,12 @@
               "kind": "app_items",
               "server_id": "srv-mail",
               "tool": "search_mail",
-              "arguments": [{ "name": "query", "value": "to:support" }],
+              "arguments": [
+                {
+                  "name": "query",
+                  "value": "to:support"
+                }
+              ],
               "items": "{{result.messages}}",
               "key": "{{item.id}}",
               "time": "{{item.received_at}}",
@@ -3837,6 +3842,434 @@
             "updatedAt": 1766000000000
           }
         ]
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_messages",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_messages",
+      "type": "crew_group_messages",
+      "payload": {
+        "groupId": "launch",
+        "before": 120,
+        "limit": 50
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_send",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_send",
+      "type": "crew_group_send",
+      "payload": {
+        "groupId": "launch",
+        "text": "Draft the launch post, please.",
+        "mentions": ["ben"]
+      },
+      "command_id": "cmd-crew_group_send"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_turn_stop",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_stop",
+      "type": "crew_turn_stop",
+      "payload": {
+        "turnId": "turn-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_turn_retry",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_retry",
+      "type": "crew_turn_retry",
+      "payload": {
+        "turnId": "turn-1"
+      },
+      "command_id": "cmd-crew_turn_retry"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_messages",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_messages",
+      "ok": true,
+      "payload": {
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 5,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": "Here is a first draft.",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-1",
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": 1766102400500,
+            "finishedAt": 1766102460000
+          }
+        ],
+        "hasMore": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_send",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_send",
+      "ok": true,
+      "payload": {
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 2,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "queued",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": null,
+            "chatTurnId": null,
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": null,
+            "finishedAt": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_stop",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_stop",
+      "ok": true,
+      "payload": {
+        "stopped": 1
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_retry",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_retry",
+      "ok": true,
+      "payload": {
+        "turn": {
+          "kind": "turn",
+          "id": "turn-2",
+          "seq": 3,
+          "rev": 6,
+          "groupId": "launch",
+          "requestId": "msg-1",
+          "memberId": "ben",
+          "memberName": "Ben",
+          "fromTurnId": null,
+          "fromMemberId": null,
+          "fromMemberName": null,
+          "cause": "message",
+          "hop": 0,
+          "hopCap": 0,
+          "title": null,
+          "ask": null,
+          "text": null,
+          "truncated": false,
+          "state": "queued",
+          "waiting": null,
+          "reason": null,
+          "question": null,
+          "canContinue": false,
+          "retryOf": "turn-1",
+          "chatId": null,
+          "chatTurnId": null,
+          "fromChatTurnId": null,
+          "createdAt": 1766102520000,
+          "startedAt": null,
+          "finishedAt": null
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.groups.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "groups",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "groups": [
+          {
+            "groupId": "launch",
+            "running": 0,
+            "lastAt": 1766102460000,
+            "last": {
+              "memberId": "ben",
+              "line": "Here is a first draft."
+            }
+          },
+          {
+            "groupId": "support",
+            "running": 0,
+            "lastAt": 0
+          }
+        ],
+        "handoffsRev": 0
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.groups.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "groups",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "groups": [
+          {
+            "groupId": "launch",
+            "running": 1,
+            "lastAt": 1766102400000,
+            "last": {
+              "memberId": null,
+              "line": "Draft the launch post, please."
+            }
+          }
+        ],
+        "handoffsRev": 0
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "groupId": "launch",
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 2,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "queued",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": null,
+            "chatTurnId": null,
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": null,
+            "finishedAt": null
+          }
+        ],
+        "hasMore": false
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "groupId": "launch",
+        "entries": [
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 4,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "running",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-1",
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": 1766102400500,
+            "finishedAt": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.delta.deleted",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 3
+      },
+      "delta": {
+        "groupId": "launch",
+        "entries": [],
+        "deleted": true
       }
     }
   }

@@ -69,6 +69,7 @@ pub struct Segmented<'a> {
     counts: Option<&'a [Option<String>]>,
     options: Option<&'a [bool]>,
     helps: Option<&'a [Option<&'a str>]>,
+    touch: Option<rune::TextStyle>,
 }
 
 impl<'a> Segmented<'a> {
@@ -81,6 +82,7 @@ impl<'a> Segmented<'a> {
             counts: None,
             options: None,
             helps: None,
+            touch: None,
         }
     }
 
@@ -115,6 +117,12 @@ impl<'a> Segmented<'a> {
         self
     }
 
+    /// A track as tall as a finger needs, its names in `font`.
+    pub fn touch(mut self, font: rune::TextStyle) -> Self {
+        self.touch = Some(font);
+        self
+    }
+
     /// The track; segment `i` is keyed `"{key}/{i}"`, and pressing it calls `on_pick(state, i)`.
     pub fn build<S: 'static>(
         self,
@@ -129,6 +137,7 @@ impl<'a> Segmented<'a> {
         // the 1 px border joins the padding here: 3, not 2. A page's track has no border: 2.
         let page = self.counts.is_some();
         let (seg_h, seg_px, inset) = if page { (24.0, 10.0, 2.0) } else { (SEGMENT_H, 8.0, TRACK_INSET) };
+        let (seg_h, font) = self.touch.map_or((seg_h, TEXT_XS_MEDIUM), |font| (TOUCH_TARGET - 2.0 * inset, font));
         let mut track = row()
             .role(if self.options.is_some() { "radiogroup" } else { "tablist" })
             .label(self.label)
@@ -172,7 +181,7 @@ impl<'a> Segmented<'a> {
             }
             let mut label = match glyph {
                 Some(g) => icon(g, 14.0).color(ink),
-                None => text(name).font(TEXT_XS_MEDIUM).color(ink).single_line(),
+                None => text(name).font(font).color(ink).single_line(),
             };
             if self.options.is_some() {
                 seg = seg.grow(1.0).flex_basis(0.0).min_w(0.0).px(4.0);
@@ -187,7 +196,7 @@ impl<'a> Segmented<'a> {
             }
             seg = seg.child(label);
             if let Some(n) = count {
-                seg = seg.child(text(n.to_owned()).font(TEXT_XS_MEDIUM).color(c.muted_foreground));
+                seg = seg.child(text(n.to_owned()).font(font).color(c.muted_foreground));
             }
             if active {
                 seg = shadows(seg.fill(c.keycap_fill), &t.shadows.keycap_shadow);

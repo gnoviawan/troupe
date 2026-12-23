@@ -560,6 +560,7 @@ fn main() -> ExitCode {
         let (antigravity_limit, antigravity_limit_inbox) =
             termul_manager_lib::antigravity_limit::AntigravityLimitHandle::channel();
         let orchestrator_wake = termul_manager_lib::orchestrator::wake_sink();
+        let crew_rooms = termul_manager_lib::crew::rooms::RoomsSink::new();
         let acp = Arc::new(
             AcpManager::with_persistence_and_host_agents(
                 vec![
@@ -568,6 +569,7 @@ fn main() -> ExitCode {
                     codex_limit.sink(),
                     antigravity_limit.sink(),
                     orchestrator_wake.clone(),
+                    crew_rooms.clone(),
                 ],
                 Arc::clone(&persistence),
                 claude_agent,
@@ -739,6 +741,12 @@ fn main() -> ExitCode {
         // The Crew record: members, groups and their home folders, in the
         // same state dir as the orchestrator settings.
         termul_manager_lib::crew::install(&cfg.service_account_state_dir(), Arc::clone(&ws_relay));
+        termul_manager_lib::crew::rooms::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&acp),
+            Arc::clone(&ws_relay),
+            crew_rooms,
+        );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.

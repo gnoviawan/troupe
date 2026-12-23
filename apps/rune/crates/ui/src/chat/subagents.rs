@@ -106,12 +106,16 @@ pub fn dispatches<'a>(state: &'a model::acp::State, session_id: &str) -> Vec<Dis
         .collect()
 }
 
+/// `words` with every run of whitespace as one space, as CSS `white-space: nowrap` shows it.
+/// `single_line()` only turns wrapping off: a newline in the text still starts a line, and the
+/// row grows by it.
+pub(super) fn one_line(words: &str) -> String {
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// `subagentTitle`.
 pub fn title(tool: &model::acp::types::Object) -> String {
-    record_str(tool, &["title"])
-        .or_else(|| tool.get("title").and_then(Value::as_str))
-        .unwrap_or("Subagent")
-        .to_owned()
+    one_line(record_str(tool, &["title"]).or_else(|| tool.get("title").and_then(Value::as_str)).unwrap_or("Subagent"))
 }
 
 /// The record's id, which `stop_subagent` names.
@@ -401,7 +405,7 @@ pub fn detail(tool: &model::acp::types::Object, status: Status, children: &[&mod
         }
     }
     parts.retain(|p| !p.is_empty());
-    (!parts.is_empty()).then(|| (parts.join(" · "), failed))
+    (!parts.is_empty()).then(|| (one_line(&parts.join(" · ")), failed))
 }
 
 /// The dispatch that started this subagent (`parentToolCallId`), for one another subagent runs.

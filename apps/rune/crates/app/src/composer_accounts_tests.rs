@@ -100,7 +100,7 @@ pub(crate) fn claude_chat() -> Runtime<State> {
     rt
 }
 
-/// The chat's model chip, and the account row of the panel it opens.
+/// The chat's model chip, and the account in the panel it opens.
 const CHIP: &str = "composer-chat-chat-1-agent";
 const ACCOUNT: &str = "composer-chat-chat-1-account";
 
@@ -182,7 +182,7 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
     assert!(rt.state.session.composer.account_chips.restarts.is_empty(), "the restart finished");
 }
 
-/// The model panel's account row and its list do all the toolbar chip did.
+/// The model panel's account and its list do all the toolbar chip did.
 #[test]
 fn the_model_panel_picks_and_manages_the_chats_account() {
     let mut rt = claude_chat();
@@ -190,7 +190,7 @@ fn the_model_panel_picks_and_manages_the_chats_account() {
     assert_eq!(chip_label(&rt, ACCOUNT).as_deref(), Some("Claude account: Personal, 5-hour 42% used. Change account"));
     crate::tests::tap(&mut rt, ACCOUNT);
     let work = format!("{ACCOUNT}-row-work");
-    assert!(crate::tests::present(&rt, &work), "the list takes the panel's place");
+    assert!(crate::tests::present(&rt, &work), "the accounts take the models' place");
     crate::tests::tap(&mut rt, &work);
     let (_, set) = calls(&rt.state, WsRequestType::SetChatClaudeAccount).pop().expect("the pick goes to the host");
     assert_eq!(set["accountId"], "work");

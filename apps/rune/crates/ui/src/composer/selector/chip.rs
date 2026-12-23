@@ -1,21 +1,21 @@
-//! The model chip that opens the panel, the panel's search field and agent tabs, and the line
-//! that says who gets the next message after a switch.
+//! The model chip that opens the panel, the panel's search field, and the line that says who
+//! gets the next message after a switch.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::overlay::FieldMenu as _;
-use model::selector::PanelView;
 use rune::{El, KeyEvent, Span, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
 
 use super::account::chip_dot;
 use super::panel::{PANEL_WIDTH, selector_panel};
-use super::rows::agent_glyph_or_bot;
+use super::rows::{Scale, agent_glyph_or_bot};
 use crate::composer::account_chip::ChipDot;
 use crate::composer::controls::{chevron, chip};
 use crate::composer::foot_fit::{Name, text_width};
 use super::{NavKey, SelectorAct, SelectorHooks, SelectorSpec};
-use crate::Spinner;
-use crate::base::diff_stat_counts::tabular;
 use crate::base::{IconActionButton, IconActionSize};
 use crate::overlay::{PANELS, Placement, Popover};
 use crate::type_::{TEXT_BASE, TEXT_TOUCH, TEXT_XS};
@@ -43,6 +43,25 @@ pub(in crate::composer) fn chip_size(spec: &SelectorSpec<'_>) -> (Name, f32) {
     let armed = if spec.armed { 6.0 } else { 0.0 };
     let most = if spec.phone_sheet { f32::INFINITY } else { CHIP_MAX_W - 52.0 - effort - dot };
     (Name::chip(&spec.pill_label, font, most, dot + armed), effort)
+}
+
+/// Tells `keep` where the panel of the chip keyed `key` opens ([`SelectorSpec::pinned`]).
+pub fn pin_panel<S: 'static>(key: &str, tx: &mut Tx, keep: impl FnOnce(&mut S, [i32; 2]) + 'static) {
+    let right = Rc::new(Cell::new(None));
+    let seen = right.clone();
+    tx.read_layout(format!("{key}-agent-menu-trigger"), move |_: &mut S, chip, _| seen.set(chip.map(|[x, _, w, _]| x + w)));
+    tx.read_layout("overlay-root", move |s: &mut S, window, _| {
+        if let (Some(right), Some([_, _, width, _])) = (right.get(), window) {
+            keep(s, [right.round() as i32, width.round() as i32]);
+        }
+    });
+}
+
+/// Where the open panel's right edge stays; a window of another width lets it follow its chip.
+fn pinned_end(spec: &SelectorSpec<'_>) -> Option<f32> {
+    let [right, width] = spec.pinned?;
+    let [now, _] = rune::memo::layout_size("overlay-root")?;
+    (now.round() as i32 == width).then_some(right as f32)
 }
 
 /// The composer's agent and model chip with its panel (on the phone it opens the sheet), and the
@@ -150,10 +169,11 @@ pub fn selector_chip<S: 'static>(
         let panel = selector_panel(t, spec, hooks, &mut flyouts);
         let trigger = Popover::new(format!("{}-agent-menu", spec.key), pill)
             .label("Agent and model selector")
-            .width(PANEL_WIDTH)
+            .width(PANEL_WIDTH + 2.0)
             .padding(0.0)
             .placement(if spec.opens_below { Placement::BottomEnd } else { Placement::TopEnd })
             .open(spec.open)
+            .end_at(pinned_end(spec).filter(|_| spec.open))
             .child(panel)
             .on_close(on_close)
             .build(t, &mut mounted);
@@ -205,72 +225,56 @@ pub fn handoff_line(t: &Tokens, spec: &SelectorSpec<'_>) -> Option<El> {
     )
 }
 
-/// The search field with the refresh of the viewed agent's list, or the number of matches.
+/// The search over every provider's models. It keeps focus while the panel is open, so its keys
+/// drive the rest: Up and Down the rows, with Alt the providers, and Left and Right the effort
+/// while there is no text to move in.
 pub(super) fn search_bar<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
+    let scale = Scale::of(spec);
     let edit_access = hooks.search_edit.clone();
     let on_change = hooks.act.clone();
     let on_key = hooks.act.clone();
-    let input = text_input(
-        spec.search_edit,
-        if spec.touch { TEXT_BASE } else { TEXT_XS },
-    )
-    .key(format!("{}-selector-search", spec.key))
-    .label("Search models and agents")
-    .placeholder("Search models…", c.muted_foreground)
-    .color(c.foreground)
-    .w_full()
-    .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)))
-    .on_input_change(move |s: &mut S, tx: &mut Tx| {
-        on_change(s, SelectorAct::SearchChanged, tx);
-    })
-    .on_input_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
-        let nav = match k.key {
-            rune::Key::Enter => NavKey::Enter,
-            rune::Key::Down => NavKey::Down,
-            rune::Key::Up => NavKey::Up,
-            rune::Key::Escape => NavKey::Escape,
-            _ => return false,
-        };
-        on_key(s, SelectorAct::SearchKey(nav), tx);
-        true
-    });
-
-    let refresh_key = format!("{}-selector-refresh", spec.key);
-    let mut bar = row()
+    let no_text = spec.search_edit.text.is_empty();
+    let mut input = text_input(spec.search_edit, if scale.touch { TEXT_BASE } else { TEXT_XS })
+        .key(format!("{}-selector-search", spec.key))
+        .label("Search all providers")
+        .placeholder("Search all providers…", c.muted_foreground)
+        .color(c.foreground)
+        .w_full()
+        .on_edit_menu(rune::edit_access(move |s: &mut S| edit_access(s)))
+        .on_input_change(move |s: &mut S, tx: &mut Tx| {
+            on_change(s, SelectorAct::SearchChanged, tx);
+        });
+    if !scale.phone {
+        input = input.on_input_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {
+            let plain = k.mods == rune::Mods::default();
+            let nav = match k.key {
+                rune::Key::Enter => NavKey::Enter,
+                rune::Key::Down if k.mods.alt => NavKey::NextProvider,
+                rune::Key::Up if k.mods.alt => NavKey::PreviousProvider,
+                rune::Key::Down => NavKey::Down,
+                rune::Key::Up => NavKey::Up,
+                rune::Key::Left if no_text && plain => NavKey::LessEffort,
+                rune::Key::Right if no_text && plain => NavKey::MoreEffort,
+                rune::Key::Escape => NavKey::Escape,
+                _ => return false,
+            };
+            on_key(s, SelectorAct::SearchKey(nav), tx);
+            true
+        });
+    }
+    let field = row()
         .key(format!("{}-selector-search-band", spec.key))
-        .mx(4.0)
-        .mt(2.0)
-        .h(if spec.touch { 44.0 } else { 32.0 })
-        .pl(10.0)
-        .pr(4.0)
+        .w_full()
+        .h(if scale.touch { 44.0 } else { 30.0 })
+        .px(10.0)
         .gap(8.0)
         .items_center()
         .radius(8.0)
         .fill(c.card)
         .border(1.0, c.field_border)
         .focus_within_ring(1.0, -1.0, c.focus_ring)
-        .focus_within_ring_except(refresh_key.clone())
-        .child(icon(&i::SEARCH, if spec.touch { 16.0 } else { 14.0 }).color(c.muted_foreground).a11y_hidden())
+        .child(icon(&i::SEARCH, if scale.touch { 16.0 } else { 14.0 }).color(c.muted_foreground).a11y_hidden())
         .child(col().grow(1.0).min_w(0.0).child(input));
-
-    if spec.can_refresh_models {
-        let name = spec.projection.view_tab.as_ref().map_or_else(|| "this agent".to_owned(), |tab| tab.name.clone());
-        let on = hooks.act.clone();
-        let off = spec.disabled || spec.models_refreshing;
-        let mut refresh = IconActionButton::new(&i::REFRESH_CW, format!("Refresh {name} models")).size(IconActionSize::Sm).disabled(off);
-        // An empty list shows its own spinner.
-        if spec.models_refreshing && !matches!(spec.projection.view, PanelView::Loading { .. }) {
-            refresh = refresh.icon_element(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
-        }
-        let mut refresh = refresh.build(t).key(refresh_key);
-        if !off {
-            refresh = refresh.on_press(move |s: &mut S, tx: &mut Tx| on(s, SelectorAct::RefreshModels, tx));
-        }
-        bar = bar.child(refresh);
-    }
-    if let PanelView::Search { count, .. } = &spec.projection.view {
-        bar = bar.child(text(count.to_string()).key(format!("{}-selector-count", spec.key)).font(tabular(TEXT_XS)).color(c.muted_foreground).pr(6.0));
-    }
-    bar
+    row().w_full().padding(6.0).child(field)
 }

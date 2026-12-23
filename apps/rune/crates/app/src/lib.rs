@@ -1253,6 +1253,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     changed |= state.selector_flyout_focus_tick(focused.as_deref());
     changed |= state.selector_setup_tick();
+    changed |= state.selector_search_tick();
     changed |= state.drain_attachments();
     // A web picker answered this poll: the prompt takes focus back now that the browser has
     // closed it, as React's add menu does when it closes.
