@@ -105,9 +105,9 @@ pub const MENU_HIGHLIGHT: f32 = 0.06;
 pub const MENU_PICKED: f32 = 0.1;
 
 /// A panel's edge, and a row's inset inside it: text starts 16 px in.
-pub(crate) const PANEL_PAD: f32 = 6.0;
-pub(crate) const PANEL_ROW_PX: f32 = 10.0;
-pub(crate) const PANEL_ROW_RADIUS: f32 = 6.0;
+pub const PANEL_PAD: f32 = 6.0;
+pub const PANEL_ROW_PX: f32 = 10.0;
+pub const PANEL_ROW_RADIUS: f32 = 6.0;
 /// A panel row with a second line.
 pub(crate) const PANEL_ROW_TALL: f32 = 44.0;
 
@@ -119,7 +119,7 @@ fn label_font(touch: bool) -> rune::TextStyle {
     if touch { TEXT_TOUCH_MEDIUM } else { LABEL_SECTION }
 }
 
-pub(crate) fn panel_label(t: &Tokens, label: String, touch: bool) -> El {
+pub fn panel_label(t: &Tokens, label: String, touch: bool) -> El {
     row().h(28.0).px(PANEL_ROW_PX).items_center().child(text(label).font(label_font(touch)).color(t.colors.muted_foreground).single_line().truncate().min_w(0.0))
 }
 
