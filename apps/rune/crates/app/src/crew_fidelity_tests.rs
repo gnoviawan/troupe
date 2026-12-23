@@ -74,18 +74,19 @@ fn the_hire_page_marks_no_place_in_the_rail() {
     let fill = |rt: &Runtime<State>, key: &str| {
         rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key}")).fill.a
     };
-    let mut s = State::default();
-    crew::members_scene(&mut s);
-    s.open_crew_page(CrewPage::Today);
-    let mut rt = runtime_with(s, (1440.0, 900.0));
+    let today = || {
+        let mut s = State::default();
+        crew::members_scene(&mut s);
+        s.open_crew_page(CrewPage::Today);
+        s
+    };
+    let rt = runtime_with(today(), (1440.0, 900.0));
     assert!(fill(&rt, "crew-nav-Today") > 0.0);
     assert_eq!(fill(&rt, "crew-hire-add"), 0.0);
-    rt.update_if(|s, _| {
-        s.edit_crew_member(None);
-        true
-    });
-    rt.frame(0.1);
-    rt.settle_all();
+    // Opened before the first frame: the marks fade out when it opens on screen.
+    let mut s = today();
+    s.edit_crew_member(None);
+    let rt = runtime_with(s, (1440.0, 900.0));
     assert!(present(&rt, "crew-hire-dialog"));
     for key in ["crew-nav-Today", "crew-nav-Schedule", "crew-nav-Activity", "crew-member-mia", "crew-nav-Settings"] {
         assert_eq!(fill(&rt, key), 0.0, "{key}");
