@@ -42,6 +42,7 @@ pub(crate) fn entry(id: &str, state: LedgerState, started_at: u64) -> LedgerEntr
         error: (state == LedgerState::Failed).then(|| "boom".to_string()),
         continued_boot: None,
         resumes: 0,
+        wake_owed: false,
     }
 }
 

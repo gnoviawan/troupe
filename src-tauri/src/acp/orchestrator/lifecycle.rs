@@ -399,7 +399,7 @@ impl OrchestratorEngine {
                 RunEnd::Failed(_) | RunEnd::Interrupted => TaskRunOutcome::Failed { at_ms },
             };
             let wake_draft = (should_wake && entry.parent_run.is_none())
-                .then(|| (root.clone(), settled_notice(entry, summary)));
+                .then(|| (root.clone(), settled_notice(entry, summary, None)));
             let graph_effects = self.note_task_graph_settle(&root, run, graph_outcome);
             ledger.evict_settled(&root);
             // A full idle window starts at the settle, not at the parent's
@@ -637,6 +637,7 @@ impl OrchestratorEngine {
             (ledger.live_runs_of_root(root), starts)
         };
         self.wake.dispose_root(root);
+        self.clear_owed_wakes(|entry| entry.root_chat_id == root);
         self.drop_task_graph(root);
         let interrupted = self.cancel_interrupted_of_root(root).await;
         if interrupted > 0 {

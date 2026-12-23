@@ -9,7 +9,9 @@
 //! `subagent_send` resume path: its child session is reloaded and sent
 //! [`continue_prompt`], once per boot (claimed on disk before it goes out).
 //! A run that cannot be resumed is failed with the reason, and its parent
-//! chat is woken through the usual wake path so it learns the outcome.
+//! chat is woken through the usual wake path so it learns the outcome. That
+//! wake is owed in the ledger, saved with the end, until the chat took it:
+//! the next boot sends one a crash dropped, under the same turn id.
 //!
 //! Every end is persisted, then applied ([`PendingEnd`]): its ledger entry
 //! is written while the run in memory keeps its earlier state, and only
@@ -31,7 +33,7 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::orchestrator::send::HostResume;
 use crate::acp::orchestrator::tasks::TaskRunOutcome;
-use crate::acp::orchestrator::wake::{WakeNotice, WakeRun};
+use crate::acp::orchestrator::wake::{WakeNotice, WakeRun, WAKE_TURN_PREFIX};
 use crate::acp::subagents::Subagent;
 
 /// The prompt an interrupted run is resumed with. It repeats the task: a
@@ -104,6 +106,44 @@ impl OrchestratorEngine {
                 engine.resume_when_owned(run).await;
             });
         }
+    }
+
+    /// Boot: queue the wakes the last host still owed. They go out after the
+    /// first retry delay, once the rest of the host is up, or with the chat's
+    /// own next turn end.
+    pub(crate) fn resend_owed_wakes(self: &Arc<Self>) {
+        let owed = self.durable.entries();
+        for entry in owed.iter().filter(|entry| entry.wake_owed) {
+            let run = RunId(entry.run_id.clone());
+            let notice = {
+                let ledger = self.ledger.lock();
+                ledger.runs.get(&run).map(|restored| {
+                    let turn = owed_wake_turn(&run, entry.ended_at.unwrap_or(entry.started_at));
+                    let summary = restored.summary(self.durable.on_disk());
+                    settled_notice(restored, summary, Some(turn))
+                })
+            };
+            let Some(notice) = notice else { continue };
+            log::info!(
+                "[orchestrator] run {} failed before the restart and its chat was not told; \
+                 sending the wake again",
+                crate::logging::redact_session_id(run.as_str())
+            );
+            self.enqueue_for_retry(entry.root_chat_id.clone(), notice);
+        }
+    }
+
+    /// The parent chat knows the outcome of the runs `told` picks.
+    pub(super) fn clear_owed_wakes(&self, told: impl Fn(&LedgerEntry) -> bool) {
+        if let Some(write) = self.durable.stage_told(told) {
+            self.durable.commit_logged(write);
+        }
+    }
+
+    /// The parent read `run`'s outcome with a tool: no wake reports it.
+    pub(super) fn outcome_read(&self, root: &str, run: &RunId) {
+        self.wake.acknowledge(root, run);
+        self.clear_owed_wakes(|entry| entry.run_id == run.0);
     }
 
     async fn resume_when_owned(self: Arc<Self>, run: RunId) {
@@ -289,9 +329,10 @@ impl OrchestratorEngine {
                 PendingEnd::begin(entry, end, now_millis(), result)
             })
         };
-        let Some((pending, record)) = begun else {
+        let Some((pending, mut record)) = begun else {
             return;
         };
+        record.wake_owed = record.parent_run_id.is_none();
         let warning = self.save_ends(vec![record]).await;
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
@@ -301,10 +342,10 @@ impl OrchestratorEngine {
             let Some(entry) = ledger.runs.get(run) else {
                 return;
             };
-            let notice = entry
-                .parent_run
-                .is_none()
-                .then(|| settled_notice(entry, applied.summary.clone()));
+            let notice = entry.parent_run.is_none().then(|| {
+                let turn = owed_wake_turn(run, pending.at_ms);
+                settled_notice(entry, applied.summary.clone(), Some(turn))
+            });
             let staged = (entry.root.clone(), entry.record(), notice);
             applied.wake();
             staged
@@ -328,8 +369,18 @@ impl OrchestratorEngine {
     }
 }
 
-/// The wake notice of a run that just ended.
-pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotice {
+/// The turn id of the wake owed for `run`'s end at `ended_at`. It is the same
+/// in every boot, so a chat that already took the wake does not run it again.
+fn owed_wake_turn(run: &RunId, ended_at: u64) -> String {
+    format!("{WAKE_TURN_PREFIX}{}-{ended_at}", run.as_str())
+}
+
+/// The wake notice of a run that ended.
+pub(super) fn settled_notice(
+    entry: &ChildRun,
+    summary: RunSummary,
+    owed_turn: Option<String>,
+) -> WakeNotice {
     WakeNotice::Settled {
         run: WakeRun {
             run_id: entry.run.clone(),
@@ -343,6 +394,7 @@ pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotic
         error: summary.error,
         workspace: summary.workspace,
         graph_line: None,
+        owed_turn,
     }
 }
 

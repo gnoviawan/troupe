@@ -81,6 +81,9 @@ pub(crate) enum WakeNotice {
         workspace: Option<SubagentWorkspace>,
         /// Plain-text task-graph transition line; never part of the structured meta.
         graph_line: Option<String>,
+        /// The turn id of a wake the run ledger owes until the chat took it
+        /// (see `durable.rs`). Such a notice goes out alone, under this id.
+        owed_turn: Option<String>,
     },
     /// A message the run sent its orchestrator with `message_parent`.
     Message { run: WakeRun, message: String },
@@ -104,6 +107,13 @@ impl WakeNotice {
 
     fn is_settled(&self) -> bool {
         matches!(self, Self::Settled { .. })
+    }
+
+    fn owed_turn(&self) -> Option<&str> {
+        match self {
+            Self::Settled { owed_turn, .. } => owed_turn.as_deref(),
+            Self::Message { .. } | Self::Question { .. } => None,
+        }
     }
 
     fn question_id(&self) -> Option<&str> {
@@ -176,9 +186,10 @@ impl RootMailbox {
     }
 }
 
-/// Notices claimed for one wake turn, with the streak metadata needed for
-/// logging and rollback if submission fails.
+/// Notices claimed for the wake turn `turn_id`, with the streak metadata
+/// needed for logging and rollback if submission fails.
 pub(crate) struct TakenBatch {
+    pub(crate) turn_id: String,
     pub(crate) notices: Vec<WakeNotice>,
     pub(crate) streak: u32,
     pub(crate) streak_epoch: u64,
@@ -306,10 +317,12 @@ impl WakeRegistry {
         }
     }
 
-    /// Transition `Starting -> InFlight { turn_id }` and drain ALL currently
-    /// pending notices into one batch. Returns `None` (returning to `Idle`) if
-    /// the mailbox was closed, emptied, or hit the wake cap during the probe.
-    pub(crate) fn take_for_delivery(&self, root: &str, turn_id: String) -> Option<TakenBatch> {
+    /// Transition `Starting -> InFlight { turn_id }` and drain the pending
+    /// notices into one batch: an owed one alone under its own turn id, the
+    /// others together up to the next owed one. Returns `None` (returning to
+    /// `Idle`) if the mailbox was closed, emptied, or hit the wake cap during
+    /// the probe.
+    pub(crate) fn take_for_delivery(&self, root: &str) -> Option<TakenBatch> {
         let mut mailboxes = self.mailboxes.lock();
         let mailbox = mailboxes.get_mut(root)?;
         if !matches!(mailbox.delivery, DeliveryState::Starting { .. }) {
@@ -330,15 +343,28 @@ impl WakeRegistry {
             mailbox.delivery = DeliveryState::Idle;
             return None;
         }
-        let notices: Vec<WakeNotice> = mailbox.pending.drain(..).collect();
+        let owed = |notice: &WakeNotice| notice.owed_turn().map(str::to_string);
+        let (turn_id, count) = match mailbox.pending.front().and_then(owed) {
+            Some(turn_id) => (turn_id, 1),
+            None => (
+                format!("{WAKE_TURN_PREFIX}{}", uuid::Uuid::new_v4()),
+                mailbox
+                    .pending
+                    .iter()
+                    .position(|notice| notice.owed_turn().is_some())
+                    .unwrap_or(mailbox.pending.len()),
+            ),
+        };
+        let notices: Vec<WakeNotice> = mailbox.pending.drain(..count).collect();
         mailbox.streak += 1;
         let streak = mailbox.streak;
         let streak_epoch = mailbox.streak_epoch;
         mailbox.delivery = DeliveryState::InFlight {
-            turn_id,
+            turn_id: turn_id.clone(),
             recheck: false,
         };
         Some(TakenBatch {
+            turn_id,
             notices,
             streak,
             streak_epoch,
@@ -664,6 +690,20 @@ impl OrchestratorEngine {
         queued
     }
 
+    /// Queue a notice and leave its delivery to the retry timer.
+    pub(super) fn enqueue_for_retry(self: &Arc<Self>, root: String, notice: WakeNotice) {
+        if self.wake.enqueue(&root, notice) {
+            self.schedule_retry(root);
+        }
+    }
+
+    /// The chat took a wake turn with `notices`: the owed ones are settled.
+    fn note_told(&self, notices: &[WakeNotice]) {
+        for notice in notices.iter().filter(|notice| notice.owed_turn().is_some()) {
+            self.clear_owed_wakes(|entry| entry.run_id == notice.run_id().0);
+        }
+    }
+
     /// Flush queued wakes after a root chat turn ends.
     pub(crate) fn on_root_prompt_complete(self: &Arc<Self>, root: &str, turn_id: Option<&str>) {
         if self.wake.on_prompt_complete(root, turn_id) {
@@ -750,10 +790,10 @@ impl OrchestratorEngine {
                 }
                 return;
             };
-            let turn_id = format!("{WAKE_TURN_PREFIX}{}", uuid::Uuid::new_v4());
-            let Some(taken) = self.wake.take_for_delivery(&root, turn_id.clone()) else {
+            let Some(taken) = self.wake.take_for_delivery(&root) else {
                 return;
             };
+            let turn_id = taken.turn_id.clone();
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
             let record_content = vec![ContentBlock::Text(
@@ -776,6 +816,7 @@ impl OrchestratorEngine {
                         taken.notices.len(),
                         taken.streak
                     );
+                    self.note_told(&taken.notices);
                     let engine = Arc::clone(&self);
                     let acp = Arc::clone(&self.manager);
                     let root_done = root.clone();
@@ -796,6 +837,7 @@ impl OrchestratorEngine {
                     return;
                 }
                 Ok(PromptAdmission::Receipt(_)) => {
+                    self.note_told(&taken.notices);
                     if self.wake.clear_if_in_flight(&root, &turn_id) {
                         continue;
                     }
@@ -974,6 +1016,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
                 error,
                 workspace,
                 graph_line,
+                owed_turn: _,
             } => {
                 let _ = write!(
                     out,
@@ -1059,3 +1102,7 @@ mod wake_tests;
 #[cfg(test)]
 #[path = "wake_reopen_tests.rs"]
 mod wake_reopen_tests;
+
+#[cfg(test)]
+#[path = "wake_owed_tests.rs"]
+mod wake_owed_tests;

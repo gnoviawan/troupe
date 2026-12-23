@@ -96,6 +96,10 @@ pub(crate) struct LedgerEntry {
     /// Continue prompts sent so far, one per host restart.
     #[serde(default)]
     pub(crate) resumes: u32,
+    /// The run could not be resumed and its parent chat was not told yet:
+    /// saved with the end, so the next boot sends the wake a crash dropped.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) wake_owed: bool,
 }
 
 impl LedgerEntry {
@@ -131,6 +135,7 @@ impl LedgerEntry {
             error,
             continued_boot: None,
             resumes: 0,
+            wake_owed: false,
         }
     }
 
@@ -409,6 +414,20 @@ impl RunLedgerStore {
         let before = runs.entries.len();
         runs.entries.retain(|_, entry| entry.root_chat_id != root);
         (runs.entries.len() != before).then(|| self.snapshot(&mut runs))
+    }
+
+    /// The parent chats of the owed wakes `told` picks know the outcome:
+    /// nothing is owed for them any more. `None` when nothing changed.
+    pub(crate) fn stage_told(&self, told: impl Fn(&LedgerEntry) -> bool) -> Option<LedgerWrite> {
+        let mut runs = self.runs.lock();
+        let mut changed = false;
+        for entry in runs.entries.values_mut() {
+            if entry.wake_owed && told(entry) {
+                entry.wake_owed = false;
+                changed = true;
+            }
+        }
+        changed.then(|| self.snapshot(&mut runs))
     }
 
     /// The generation of the newest snapshot on disk.

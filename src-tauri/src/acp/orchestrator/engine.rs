@@ -704,7 +704,7 @@ impl OrchestratorEngine {
 
     fn settled(&self, root: &str, summary: RunSummary) -> WaitOutcome {
         if summary.state.is_terminal() {
-            self.wake.acknowledge(root, &summary.run);
+            self.outcome_read(root, &summary.run);
         }
         WaitOutcome::Settled(Box::new(summary))
     }
@@ -744,7 +744,7 @@ impl OrchestratorEngine {
         };
         for summary in &summaries {
             if summary.state.is_terminal() {
-                self.wake.acknowledge(&root, &summary.run);
+                self.outcome_read(&root, &summary.run);
             }
         }
         Ok(summaries)
