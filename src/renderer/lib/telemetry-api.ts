@@ -7,6 +7,7 @@ import type {
   TelemetryStepOutcome,
   TelemetryView
 } from '@shared/types/telemetry.types'
+import { hostKey } from './host-context'
 import { getJson, postJson, putJson } from './ipc/http'
 import { invokeIpc } from './ipc/tauri'
 import { logFrontendError } from './log-api'
@@ -105,6 +106,39 @@ export const unsavedOnboardingAnswers = {
   },
   clear(): void {
     unsaved = null
+  }
+}
+
+const UNSAVED_REFUSAL_KEY = 'troupe.telemetry.unsavedUsageRefusal'
+
+/** Refusals that storage did not take. They last until the page reloads. */
+const refusalsInMemory = new Set<string>()
+
+function refusalStorage(use: (storage: Storage, key: string) => void): boolean {
+  try {
+    use(window.localStorage, hostKey(UNSAVED_REFUSAL_KEY))
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** The user's last usage answer was No and the host has not confirmed it. Survives a reload. */
+export const unsavedUsageRefusal = {
+  keep(): void {
+    const stored = refusalStorage((storage, key) => storage.setItem(key, '1'))
+    if (!stored) refusalsInMemory.add(hostKey(UNSAVED_REFUSAL_KEY))
+  },
+  read(): boolean {
+    let kept = refusalsInMemory.has(hostKey(UNSAVED_REFUSAL_KEY))
+    refusalStorage((storage, key) => {
+      kept ||= storage.getItem(key) !== null
+    })
+    return kept
+  },
+  clear(): void {
+    refusalsInMemory.delete(hostKey(UNSAVED_REFUSAL_KEY))
+    refusalStorage((storage, key) => storage.removeItem(key))
   }
 }
 

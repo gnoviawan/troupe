@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 /// Settings → Privacy (`PRIVACY_PAGE_ID`).
 pub const PAGE: &str = "privacy";
 pub const ROUTE: &str = "/api/telemetry";
+/// Where this device keeps that the user's last usage answer was No and the host has not
+/// confirmed it, React's `localStorage` key (`UNSAVED_REFUSAL_KEY`), one per computer.
+pub const UNSAVED_REFUSAL_KEY: &str = "troupe.telemetry.unsavedUsageRefusal";
 
 pub const PRIVACY_COPY: &[(&str, &str)] = &[
     ("docs.url", "https://usetroupe.dev/docs/telemetry"),
@@ -101,6 +104,9 @@ pub struct View {
     pub usage: Choice,
     pub errors: Choice,
     pub noticed_at_ms: Option<i64>,
+    /// Consent changes the host has taken. Absent on an older host.
+    #[serde(default)]
+    pub consent_count: Option<u64>,
     pub disabled_by: Option<DisabledBy>,
     pub disabled_by_var: Option<String>,
 }
@@ -118,6 +124,17 @@ pub struct Change {
     pub noticed: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_install_id: Option<bool>,
+    /// The count of the view a grant acted on. An older host rejects this field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub consent_count: Option<u64>,
+}
+
+/// The host's consent count as this client knows it. `elsewhere` grows when the count moved by
+/// more than this client's own save (`changesElsewhere`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    pub count: Option<u64>,
+    pub elsewhere: u64,
 }
 
 /// A consent answer the host keeps (`ConsentField`).
@@ -141,6 +158,24 @@ impl Change {
             Field::Usage => self.usage.map(|c| c == Choice::Denied),
             Field::Errors => self.errors.map(|c| c == Choice::Denied),
         }
+    }
+
+    /// `fieldsStarted`: recording the notice alone starts usage sharing by default, so it counts
+    /// as a grant.
+    #[must_use]
+    pub fn starts(&self, field: Field) -> bool {
+        self.refuses(field) == Some(false) || (field == Field::Usage && self.noticed == Some(true) && self.usage.is_none())
+    }
+
+    /// `withCount`: a grant tells the host which count it acted on, so the host can ignore it
+    /// after a newer refusal. This client's own saves in between do not make it older.
+    #[must_use]
+    pub fn with_count(self, acted_on: Known, now: Known) -> Self {
+        if !Field::ALL.into_iter().any(|field| self.refuses(field) == Some(false)) {
+            return self;
+        }
+        let known = if acted_on.elsewhere == now.elsewhere { now } else { acted_on };
+        Self { consent_count: known.count, ..self }
     }
 
     /// A change that refuses `fields` and sets nothing else.
@@ -196,9 +231,13 @@ impl LastWords {
     }
 
     #[must_use]
+    pub fn heard_after(&self, at: u64, field: Field) -> bool {
+        self.0[field as usize].at > at
+    }
+
+    #[must_use]
     pub fn refused_after(&self, at: u64, field: Field) -> bool {
-        let word = self.0[field as usize];
-        word.refused && word.at > at
+        self.0[field as usize].refused && self.heard_after(at, field)
     }
 }
 
@@ -260,6 +299,14 @@ impl View {
             Field::Usage => self.usage == Choice::Denied,
             Field::Errors => self.errors == Choice::Denied,
         }
+    }
+
+    /// Whether the host took a change that is not this client's `change` since `before`. The
+    /// host counts each change that answers a field once.
+    #[must_use]
+    pub fn moved_elsewhere(&self, before: Option<&View>, change: Option<&Change>) -> bool {
+        let own = change.is_some_and(|change| Field::ALL.into_iter().any(|field| change.refuses(field).is_some()));
+        self.consent_count != before.and_then(|view| view.consent_count).map(|count| count + u64::from(own))
     }
 
     /// `recordedAnswers`.

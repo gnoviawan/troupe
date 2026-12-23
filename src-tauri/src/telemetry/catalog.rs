@@ -208,7 +208,7 @@ const CHAT_STARTED: EventSpec = usage(
 );
 const MCP_INSTALLED: EventSpec = usage(
     "mcp_installed",
-    "Each time you install an MCP server",
+    "Each time you install an MCP server from the catalog or from a chat",
     false,
     &[("source", PropType::OneOf(McpSource::VALUES))],
 );

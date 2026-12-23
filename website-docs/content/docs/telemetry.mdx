@@ -65,7 +65,7 @@ A report contains an error message and a stack trace. Before a report leaves you
 | `heartbeat` | Usage stats | Once a week | `agents_used`, `chats_7d`, `idle_rss_mb`, `subagents_7d`, `terminals_7d` |
 | `install_first_seen` | Usage stats | Once, the first time usage stats are on | `first_version` |
 | `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |
-| `mcp_installed` | Usage stats | Each time you install an MCP server | `source` (`registry` or `custom`) |
+| `mcp_installed` | Usage stats | Each time you install an MCP server from the catalog or from a chat | `source` (`registry` or `custom`) |
 | `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
 | `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |

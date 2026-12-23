@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::privacy::{Answers, Change, Choice, Field, LastWords, ROUTE, StepOutcome, View};
+use model::privacy::{Answers, Change, Choice, Field, Known, LastWords, ROUTE, StepOutcome, UNSAVED_REFUSAL_KEY, View};
 use model::settings::policy::Failure;
 use model::setup::{self, Decision, PRIVACY_STEP};
 use serde_json::{Value, json};
@@ -50,6 +50,7 @@ pub enum Purpose {
 struct Asked {
     at: u64,
     change: Option<Change>,
+    acted_on: Known,
     purpose: Purpose,
 }
 
@@ -108,10 +109,14 @@ pub struct PrivacyUi {
     applied: u64,
     asks: u64,
     last_words: LastWords,
+    /// See [`Known::elsewhere`].
+    elsewhere: u64,
     /// Requests that gave up waiting. Their answers may still come.
     stalled: Vec<Out>,
     /// Fields that a save granted after its stall and no save has set since.
     late_grants: Vec<Field>,
+    /// An unsaved No that this device's storage did not take. It lasts until the app closes.
+    refusal_in_memory: bool,
     #[cfg(test)]
     pub sent: Vec<HttpRequest>,
 }
@@ -146,9 +151,13 @@ impl PrivacyUi {
         if !late {
             return Vec::new();
         }
-        let granted: Vec<Field> = Field::ALL.into_iter().filter(|field| change.refuses(*field) == Some(false)).collect();
+        let granted: Vec<Field> = Field::ALL.into_iter().filter(|field| change.starts(*field)).collect();
         self.late_grants.extend(&granted);
         granted.into_iter().filter(|field| self.last_words.refused_after(asked, *field)).collect()
+    }
+
+    fn known(&self) -> Known {
+        Known { count: self.view.as_ref().and_then(|v| v.consent_count), elsewhere: self.elsewhere }
     }
 
     fn noticed(&self) -> bool {
@@ -181,14 +190,69 @@ impl State {
         }
     }
 
+    fn usage_refusal_key(&self) -> String {
+        crate::push_storage::host_key(UNSAVED_REFUSAL_KEY, Some(&self.host_switcher.active_host_id))
+    }
+
+    /// `unsavedUsageRefusal`: the user's last usage answer was No and the host has not
+    /// confirmed it. Kept on this device, so it survives a restart.
+    fn usage_refusal_unsaved(&self) -> bool {
+        self.session.privacy.refusal_in_memory || self.push.store.get_item(&self.usage_refusal_key()).is_some()
+    }
+
+    fn keep_usage_refusal(&mut self, keep: bool) {
+        if keep == self.usage_refusal_unsaved() {
+            return;
+        }
+        let key = self.usage_refusal_key();
+        let written = if keep { self.push.store.set_item(&key, "1") } else { self.push.store.remove_item(&key) };
+        if let Err(e) = written {
+            log::warn!("[privacy-notice] could not note the unsaved usage answer on this device: {e}");
+        }
+        self.session.privacy.refusal_in_memory = keep && self.push.store.get_item(&key).is_none();
+    }
+
+    fn remember_usage_answer(&mut self, change: &Change) {
+        if let Some(refused) = change.refuses(Field::Usage) {
+            self.keep_usage_refusal(refused);
+        }
+    }
+
+    /// Recording the notice alone starts sharing by default, so it takes an unsaved No along.
+    fn with_unsaved_refusal(&self, change: Change) -> Change {
+        let records_notice = change.noticed == Some(true) && !self.session.privacy.noticed();
+        if records_notice && change.usage.is_none() && self.usage_refusal_unsaved() {
+            return Change { usage: Some(Choice::Denied), ..change };
+        }
+        change
+    }
+
+    /// After a restart the notice stands where a switch-off that failed left it.
+    fn restore_failed_refusal(&mut self) {
+        let p = &self.session.privacy;
+        let onboarding_says_no = p.unsaved_pending().is_some_and(|answers| !answers.usage);
+        if p.notice.pressed.is_some() || onboarding_says_no || !self.usage_refusal_unsaved() {
+            return;
+        }
+        log::info!("[privacy-notice] reopened with a switch-off that was not saved");
+        let notice = &mut self.session.privacy.notice;
+        notice.pressed = Some(false);
+        notice.not_saved = true;
+    }
+
     fn privacy_ask(&mut self, change: Option<Change>, purpose: Purpose) {
+        let change = change.map(|change| self.with_unsaved_refusal(change));
+        if let Some(change) = &change {
+            self.remember_usage_answer(change);
+        }
         let p = &mut self.session.privacy;
         p.asks += 1;
         let at = p.asks;
         if let Some(change) = &change {
             p.last_words.hear_change(at, change);
         }
-        p.waiting.push_back(Asked { at, change, purpose });
+        let acted_on = p.known();
+        p.waiting.push_back(Asked { at, change, acted_on, purpose });
         self.privacy_send_next();
     }
 
@@ -198,7 +262,7 @@ impl State {
         if p.out.is_some() {
             return;
         }
-        let Some(Asked { at, change, purpose }) = p.waiting.pop_front() else { return };
+        let Some(Asked { at, change, acted_on, purpose }) = p.waiting.pop_front() else { return };
         p.issued += 1;
         let seq = p.issued;
         p.out = Some(Out { seq, asked: at, sent_at: now, change, purpose });
@@ -207,7 +271,7 @@ impl State {
             Some(change) => HttpRequest {
                 method: Method::Put,
                 path: ROUTE.into(),
-                body: Some(json!(change)),
+                body: Some(json!(change.with_count(acted_on, p.known()))),
                 command_id: None,
             },
         };
@@ -232,17 +296,23 @@ impl State {
         let answered = p.out.filter(|out| out.seq == seq);
         let late = p.stalled.iter().position(|out| out.seq == seq).map(|i| p.stalled.remove(i));
         let mut again = false;
+        let mut refusal_saved = false;
         let mut undone = Vec::new();
         let outcome = reply.map(|view| {
             let Some(request) = answered.or(late) else { return };
             if seq > p.applied {
                 p.applied = seq;
+                p.elsewhere += u64::from(view.moved_elsewhere(p.view.as_ref(), request.change.as_ref()));
                 p.last_words.hear_view(request.asked, p.view.as_ref(), &view);
                 p.view = Some(view);
             } else {
                 again = true;
             }
             if let Some(change) = request.change {
+                // Replies to late saves can cross, so the newest one may carry an older state. A
+                // late read is not repeated: a slow host would be read forever.
+                again |= late.is_some();
+                refusal_saved = change.refuses(Field::Usage) == Some(true) && !p.last_words.heard_after(request.asked, Field::Usage);
                 undone = p.saved(&change, request.asked, late.is_some());
             }
         });
@@ -252,14 +322,19 @@ impl State {
         {
             undone = p.saved(&change, asked, true);
         }
-        if let Some(out) = answered {
+        if answered.is_some() {
             p.out = None;
+        }
+        if refusal_saved {
+            self.keep_usage_refusal(false);
+        }
+        if let Some(out) = answered {
             self.privacy_settled(out.purpose, outcome.map_err(|failure| failure.code));
         }
+        self.privacy_refuse_again(&undone);
         if again {
             self.privacy_ask(None, Purpose::Resync);
         }
-        self.privacy_refuse_again(&undone);
         self.privacy_send_next();
     }
 
@@ -288,6 +363,7 @@ impl State {
                 if outcome.is_ok() && needs_notice {
                     log::info!("[privacy-notice] shown");
                     p.notice.open = true;
+                    self.restore_failed_refusal();
                 }
             }
             Purpose::PageChange => {
@@ -413,7 +489,8 @@ impl State {
     pub(crate) fn privacy_notice_close(&mut self, reason: &str) {
         let p = &self.session.privacy;
         let noticed = p.noticed();
-        let pressed = p.notice.pressed.filter(|_| !noticed);
+        // A switch-on that failed is not sent again: the switch shows Off by now.
+        let pressed = p.notice.pressed.filter(|usage| !noticed && (!*usage || p.notice.saving.is_some()));
         let shown = p.notice_answers();
         let answers = Answers { usage: pressed.unwrap_or(shown.usage), ..shown };
         if !noticed {
@@ -486,6 +563,7 @@ impl State {
         p.asks += 1;
         p.last_words.hear_change(p.asks, &change);
         let undone: Vec<Field> = p.late_grants.iter().copied().filter(|field| change.refuses(*field) == Some(true)).collect();
+        self.remember_usage_answer(&change);
         self.privacy_refuse_again(&undone);
     }
 

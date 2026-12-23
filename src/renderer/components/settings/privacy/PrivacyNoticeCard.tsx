@@ -20,7 +20,8 @@ import {
   needsNotice,
   recordedAnswers,
   refusedAnswers,
-  unsavedOnboardingAnswers
+  unsavedOnboardingAnswers,
+  unsavedUsageRefusal
 } from '@/lib/telemetry-api'
 import { cn } from '@/lib/utils'
 import { useSettingsModalStore } from '@/stores/settings-modal-store'
@@ -47,6 +48,15 @@ function isFrontToastOnScreen(element: HTMLElement | null): boolean {
   return element.closest('[data-sonner-toast]')?.getAttribute('data-front') === 'true'
 }
 
+/** After a reload the notice stands where a switch-off that failed left it. */
+function restoreFailedRefusal(): void {
+  const { noticePress } = useTelemetryConsentStore.getState()
+  const onboardingSaysNo = unsavedOnboardingAnswers.read()?.usage === false
+  if (noticePress || onboardingSaysNo || !unsavedUsageRefusal.read()) return
+  useTelemetryConsentStore.setState({ noticePress: { usage: false, failed: true } })
+  log('info', 'reopened with a switch-off that was not saved')
+}
+
 export function PrivacyNoticeCard(): null {
   const writes = useWritesAdmitted()
   const [open, setOpen] = useState(false)
@@ -58,7 +68,9 @@ export function PrivacyNoticeCard(): null {
       .getState()
       .load()
       .then((result) => {
-        if (live && result.success && needsNotice(result.data)) setOpen(true)
+        if (!live || !result.success || !needsNotice(result.data)) return
+        restoreFailedRefusal()
+        setOpen(true)
       })
     return () => {
       live = false
@@ -140,11 +152,11 @@ function PrivacyNotice(): React.JSX.Element {
   }, [record])
 
   const close = (reason: string): void => {
-    if (!noticedNow) {
-      if (press) saveUsagePress(press.usage)
-      else record(answersChange(answers))
-    }
-    const usage = !noticedNow && press ? press.usage : answers.usage
+    // A switch-on that failed is not sent again: the switch shows Off by now.
+    const again = !noticedNow && press && !(press.failed && press.usage) ? press : null
+    if (again) saveUsagePress(again.usage)
+    else if (!noticedNow) record(answersChange(answers))
+    const usage = again ? again.usage : answers.usage
     log('info', `${reason}: usage=${usage ? 'on' : 'off'}`)
     toast.dismiss(PRIVACY_NOTICE_TOAST_ID)
   }

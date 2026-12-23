@@ -66,6 +66,7 @@ fn a_consent_change_is_persisted_and_survives_a_restart() {
             usage: Choice::Granted,
             errors: Choice::Granted,
             noticed_at_ms: Some(noticed_at),
+            consent_count: 1,
             disabled_by: None,
             disabled_by_var: None,
         }
@@ -710,6 +711,132 @@ fn reset_install_id_mints_a_new_id_and_persists_it() {
             .unwrap();
     assert_eq!(on_disk["install_id"], after.as_str());
     assert_eq!(open_without_off_switch(dir.path()).view().install_id, after);
+}
+
+fn usage(choice: Choice, consent_count: Option<u64>) -> ConsentChange {
+    ConsentChange {
+        usage: Some(choice),
+        consent_count,
+        ..ConsentChange::default()
+    }
+}
+
+#[test]
+fn a_grant_older_than_the_last_refusal_is_ignored_and_a_newer_one_applies() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    let refused = telemetry.update(&usage(Choice::Denied, None)).unwrap();
+
+    let late = telemetry
+        .update(&usage(Choice::Granted, Some(acted_on)))
+        .unwrap();
+    assert_eq!(late.usage, Choice::Denied);
+    record_activation(&telemetry);
+    assert_eq!(queued_names(&telemetry), vec!["telemetry_opted_out"]);
+
+    let restarted = open_without_off_switch(dir.path());
+    let late = restarted
+        .update(&usage(Choice::Granted, Some(acted_on)))
+        .unwrap();
+    assert_eq!(late.usage, Choice::Denied, "the count survives a restart");
+
+    let asked_after = restarted
+        .update(&usage(Choice::Granted, Some(refused.consent_count)))
+        .unwrap();
+    assert_eq!(asked_after.usage, Choice::Granted);
+}
+
+#[test]
+fn a_stale_grant_is_ignored_for_the_refused_field_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    telemetry
+        .update(&ConsentChange {
+            anonymous: Some(false),
+            errors: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+
+    let view = telemetry
+        .update(&ConsentChange {
+            anonymous: Some(true),
+            usage: Some(Choice::Granted),
+            errors: Some(Choice::Granted),
+            noticed: Some(true),
+            consent_count: Some(acted_on),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+
+    assert_eq!(
+        (view.anonymous, view.usage, view.errors),
+        (false, Choice::Granted, Choice::Denied)
+    );
+}
+
+#[test]
+fn a_refusal_applies_whatever_count_it_carries() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.update(&usage(Choice::Denied, None)).unwrap();
+    telemetry.update(&usage(Choice::Granted, None)).unwrap();
+    let view = telemetry.update(&usage(Choice::Denied, Some(0))).unwrap();
+    assert_eq!(view.usage, Choice::Denied);
+}
+
+#[test]
+fn a_grant_without_a_count_applies_as_older_apps_expect() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.update(&usage(Choice::Denied, None)).unwrap();
+    let view = telemetry.update(&usage(Choice::Granted, None)).unwrap();
+    assert_eq!(view.usage, Choice::Granted);
+}
+
+#[test]
+fn a_reset_keeps_the_last_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    let refused = telemetry.update(&usage(Choice::Denied, None)).unwrap();
+    reset_install_id(&telemetry);
+
+    let view = telemetry
+        .update(&usage(Choice::Granted, Some(acted_on)))
+        .unwrap();
+
+    assert_eq!(view.usage, Choice::Denied);
+    assert_eq!(view.consent_count, refused.consent_count + 1);
+}
+
+#[test]
+fn only_a_change_that_answers_a_field_is_counted_and_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    reset_install_id(&telemetry);
+    telemetry.update(&ConsentChange::default()).unwrap();
+    assert_eq!(telemetry.view().consent_count, 0);
+    let view = telemetry
+        .update(&ConsentChange {
+            anonymous: Some(false),
+            usage: Some(Choice::Denied),
+            errors: Some(Choice::Granted),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+    assert_eq!(view.consent_count, 1);
+}
+
+#[test]
+fn a_count_read_before_the_state_file_was_replaced_does_not_outrank_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    telemetry.update(&usage(Choice::Denied, None)).unwrap();
+    let view = telemetry.update(&usage(Choice::Granted, Some(57))).unwrap();
+    assert_eq!(view.usage, Choice::Denied);
 }
 
 fn files_holding(dir: &Path, needle: &str) -> usize {

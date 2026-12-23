@@ -16,7 +16,8 @@ vi.mock('./tauri-runtime', async (importOriginal) => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
 vi.mock('./log-api', () => ({ logFrontendError: mockLog }))
 
-import { answersChange, needsNotice, telemetryApi } from './telemetry-api'
+import { setActiveHostId } from './host-context'
+import { answersChange, needsNotice, telemetryApi, unsavedUsageRefusal } from './telemetry-api'
 
 const FRESH: TelemetryView = {
   install_id: '3f9c2e71-8a4d-4b0e-9d6a-1c5f7e0ba21b',
@@ -161,5 +162,23 @@ describe('needsNotice', () => {
     expect(needsNotice(FRESH)).toBe(true)
     expect(needsNotice({ ...FRESH, noticed_at_ms: 1 })).toBe(false)
     expect(needsNotice({ ...FRESH, disabled_by: 'ci', disabled_by_var: 'CI' })).toBe(false)
+  })
+})
+
+describe('unsavedUsageRefusal', () => {
+  afterEach(() => {
+    setActiveHostId('local')
+    localStorage.clear()
+  })
+
+  it('belongs to one computer and lasts until it is cleared', () => {
+    setActiveHostId('desk')
+    unsavedUsageRefusal.keep()
+    setActiveHostId('laptop')
+    expect(unsavedUsageRefusal.read()).toBe(false)
+    setActiveHostId('desk')
+    expect(unsavedUsageRefusal.read()).toBe(true)
+    unsavedUsageRefusal.clear()
+    expect(unsavedUsageRefusal.read()).toBe(false)
   })
 })

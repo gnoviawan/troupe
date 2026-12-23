@@ -4419,9 +4419,21 @@ describe('Privacy consent parity (React, Rune)', () => {
   it('Rune reads and changes consent through /api/telemetry with the same fields', () => {
     const model = readFileSync(RUNE_PRIVACY, 'utf-8')
     expect(model).toContain('ROUTE: &str = "/api/telemetry"')
-    for (const field of ['noticed', 'usage', 'errors', 'anonymous', 'reset_install_id']) {
+    for (const field of [
+      'noticed',
+      'usage',
+      'errors',
+      'anonymous',
+      'reset_install_id',
+      'consent_count'
+    ]) {
       expect(model).toMatch(new RegExp(`pub ${field}: Option<`))
     }
+    const key = '"troupe.telemetry.unsavedUsageRefusal"'
+    expect(model).toContain(`UNSAVED_REFUSAL_KEY: &str = ${key}`)
+    expect(readFileSync(join(LIB_DIR, 'telemetry-api.ts'), 'utf-8')).toContain(
+      `UNSAVED_REFUSAL_KEY = ${key.replaceAll('"', "'")}`
+    )
     const app = readFileSync(join(RUNE_APP, 'privacy.rs'), 'utf-8')
     expect(app).toContain('HttpRequest::get(ROUTE)')
     expect(app).toContain('method: Method::Put')
