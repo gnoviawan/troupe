@@ -1862,6 +1862,7 @@ pub fn run() {
             let (antigravity_limit, antigravity_limit_inbox) =
                 acp::antigravity_limit::AntigravityLimitHandle::channel();
             let orchestrator_wake = acp::orchestrator::wake_sink();
+            let crew_rooms = crew::rooms::RoomsSink::new();
             let (ws_relay, acp_manager) = match &session_persistence {
                 Some(persistence) => {
                     let relay = Arc::new(WsRelaySink::with_persistence(
@@ -1876,6 +1877,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(persistence),
                             Arc::clone(&claude_agent_service),
@@ -1895,6 +1897,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(&claude_agent_service),
                             Arc::clone(&codex_agent_service),
@@ -2005,6 +2008,13 @@ pub fn run() {
             // The Crew record lives beside the orchestrator settings; the
             // shared-live web server reuses this store.
             crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            crew::rooms::install(
+                &app_data_dir,
+                Arc::clone(&acp_manager),
+                Arc::clone(&ws_relay),
+                crew_rooms,
+                tauri::async_runtime::handle().inner(),
+            );
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));

@@ -11,7 +11,8 @@ use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
 use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
-use crate::crew::routine_chat::{self, StartError};
+use crate::crew::post::{host_agent, StartError};
+use crate::crew::routine_chat;
 use crate::crew::routine_watch::{routine_view, routines};
 use crate::crew::{CrewStore, MemberId};
 
@@ -413,7 +414,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         &env.relay,
         crew,
         &member,
-        &routine_chat::host_agent,
+        &host_agent,
         &asked.text,
         routine_chat::ASK_BUSY_WAIT,
     )

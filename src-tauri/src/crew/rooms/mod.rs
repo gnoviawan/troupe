@@ -1,0 +1,104 @@
+//! Group conversations. A group has no agent of its own: it is a
+//! [`CrewGroup`](crate::crew::CrewGroup), a transcript the host keeps
+//! ([`store`]) and an engine that runs its turns ([`engine`]).
+//!
+//! A member answers in its own home chat, so its role, memory, apps and
+//! approval rules apply there; what it said is copied into the transcript.
+//! A turn is one piece of work by one member.
+//!
+//! Clients read and change it over `/ws` (`crew_group_messages`,
+//! `crew_group_send`, `crew_turn_stop`, `crew_turn_retry`; see
+//! `web::ws::crew_rooms`) and follow it on the `groups` and `group:<id>`
+//! scopes of the `crew` watch ([`watch`]).
+
+pub mod engine;
+pub mod model;
+pub mod sink;
+pub mod store;
+pub mod text;
+pub mod watch;
+
+use std::path::Path;
+use std::sync::{Arc, OnceLock};
+
+pub use engine::RoomsEngine;
+pub use sink::RoomsSink;
+
+use crate::acp::AcpManager;
+use crate::web::WsRelaySink;
+
+static INSTALLED: OnceLock<Arc<RoomsEngine>> = OnceLock::new();
+
+/// Opens the transcripts in `data_dir` and starts on their queue, for the
+/// installed crew. `sink` is one of the sinks `acp` was made with. When the
+/// store does not open the rest of Crew works without groups.
+pub fn install(
+    data_dir: &Path,
+    acp: Arc<AcpManager>,
+    relay: Arc<WsRelaySink>,
+    sink: Arc<RoomsSink>,
+    runtime: &tokio::runtime::Handle,
+) {
+    let Some(crew) = super::installed() else {
+        log::error!("[crew-rooms] no crew to open the groups of");
+        return;
+    };
+    if INSTALLED.get().is_some() {
+        log::warn!("[crew-rooms] already installed");
+        return;
+    }
+    let store = match store::RoomStore::open(&data_dir.join(store::DB_FILE_NAME)) {
+        Ok(store) => store,
+        Err(error) => {
+            log::error!("[crew-rooms] unavailable: {error}");
+            return;
+        }
+    };
+    let resolve = Box::new(super::post::host_agent);
+    let engine = RoomsEngine::start(store, crew, acp, relay, sink, resolve, runtime);
+    if INSTALLED.set(engine).is_err() {
+        log::warn!("[crew-rooms] already installed");
+    }
+}
+
+/// The host's group conversations, when their store opened.
+#[must_use]
+pub fn installed() -> Option<Arc<RoomsEngine>> {
+    #[cfg(test)]
+    if let Some(engine) = test_install::current() {
+        return Some(engine);
+    }
+    INSTALLED.get().cloned()
+}
+
+/// An installed engine for one test, seen only on the test's own thread. Use
+/// a current-thread runtime.
+#[cfg(test)]
+pub(crate) mod test_install {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    use super::RoomsEngine;
+
+    thread_local! {
+        static CURRENT: RefCell<Option<Arc<RoomsEngine>>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn current() -> Option<Arc<RoomsEngine>> {
+        CURRENT.with(|current| current.borrow().clone())
+    }
+
+    /// Uninstalls when dropped.
+    pub(crate) struct Installed;
+
+    impl Drop for Installed {
+        fn drop(&mut self) {
+            CURRENT.with(|current| current.borrow_mut().take());
+        }
+    }
+
+    pub(crate) fn install(engine: Arc<RoomsEngine>) -> Installed {
+        CURRENT.with(|current| *current.borrow_mut() = Some(engine));
+        Installed
+    }
+}

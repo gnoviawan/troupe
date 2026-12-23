@@ -44,6 +44,8 @@ fn group(id: &str, members: &[&str]) -> CrewGroup {
         lead: None,
         brief: String::new(),
         hop_cap: 3,
+        approvals: crate::acp::orchestrator::SubagentApprovals::Ask,
+        archived: false,
     }
 }
 

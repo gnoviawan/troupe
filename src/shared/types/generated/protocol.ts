@@ -1824,6 +1824,10 @@ export type WsRequestType =
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
+  | 'crew_group_messages'
+  | 'crew_group_send'
+  | 'crew_turn_stop'
+  | 'crew_turn_retry'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
   | 'crew_member_memory'
@@ -2009,6 +2013,10 @@ export const WsRequestTypeValues = [
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
+  'crew_group_messages',
+  'crew_group_send',
+  'crew_turn_stop',
+  'crew_turn_retry',
   'crew_set_paused',
   'crew_member_open_chat',
   'crew_member_memory',

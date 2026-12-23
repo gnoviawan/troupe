@@ -1,0 +1,706 @@
+//! Runs the turns of every group. A turn is queued in the store, taken when
+//! its member is free, run in that member's home chat, and ended with what
+//! the member said there.
+//!
+//! Nothing polls. The queue is looked at when a turn is queued, a member's
+//! chat gets free, the crew changes or a pause passes; a slow round catches
+//! the rest.
+//!
+//! Lock order: the crew's writer lock, then `active`, then the store. The
+//! watch hub reads both the crew and the store, so nothing is sent while
+//! `active` is held.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::StopReason;
+use parking_lot::Mutex;
+use tokio::sync::Notify;
+use tokio_util::sync::CancellationToken;
+
+use super::model::{
+    chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
+    MAX_MESSAGE_BYTES,
+};
+use super::sink::RoomsSink;
+use super::store::{RoomStore, Scope};
+use super::{text, watch};
+use crate::acp::host_mcp::chat_reader::turn_reply;
+use crate::acp::AcpManager;
+use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
+use crate::crew::store::now_ms;
+use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
+use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
+use crate::web::WsRelaySink;
+
+/// The longest the queue goes without a look while turns are open.
+const ROUND: Duration = Duration::from_secs(30);
+/// How long a turn may wait for its member.
+const MAX_WAIT_MS: i64 = 24 * 60 * 60 * 1000;
+/// How long the transcript waits for a turn; the chat goes on after it.
+const MAX_RUN: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The turn a member is on.
+struct Active {
+    turn: String,
+    /// Stops the turn in the member's chat. The row is ended by whoever
+    /// cancels it.
+    cancel: CancellationToken,
+}
+
+/// What became of one try at a turn.
+enum Outcome {
+    Ended(End),
+    /// The chat never got it.
+    Wait(Waiting),
+}
+
+pub struct RoomsEngine {
+    acp: Arc<AcpManager>,
+    relay: Arc<WsRelaySink>,
+    crew: Arc<CrewStore>,
+    store: RoomStore,
+    sink: Arc<RoomsSink>,
+    resolve: OwnedResolver,
+    /// The queue may have a turn to start.
+    due: Arc<Notify>,
+    /// By member id.
+    active: Mutex<HashMap<String, Active>>,
+    /// The groups of the last crew change, to see which ones went.
+    groups: Mutex<HashSet<String>>,
+}
+
+impl RoomsEngine {
+    /// Ends what a host that is gone left running and starts on the queue.
+    /// With a crew that is kept as found nothing starts and nothing is lost.
+    pub(crate) fn start(
+        store: RoomStore,
+        crew: Arc<CrewStore>,
+        acp: Arc<AcpManager>,
+        relay: Arc<WsRelaySink>,
+        sink: Arc<RoomsSink>,
+        resolve: OwnedResolver,
+        runtime: &tokio::runtime::Handle,
+    ) -> Arc<Self> {
+        let mut ready = crew.writable().is_ok();
+        match store.fail_running("host_stopped", now()) {
+            Ok(0) => {}
+            Ok(cut_off) => log::info!("[crew-rooms] {cut_off} turns were cut off by a restart"),
+            Err(error) => {
+                log::error!("[crew-rooms] the queue stays closed: {error}");
+                ready = false;
+            }
+        }
+        let engine = Arc::new(Self {
+            groups: Mutex::new(group_ids(&crew.state())),
+            acp,
+            relay,
+            crew,
+            store,
+            sink,
+            resolve,
+            due: Arc::default(),
+            active: Mutex::default(),
+        });
+        engine.sink.attach(&engine);
+        let weak = Arc::downgrade(&engine);
+        engine.crew.on_change(move |view| {
+            if let Some(engine) = weak.upgrade() {
+                engine.crew_changed(view);
+            }
+        });
+        if ready {
+            runtime.spawn(keep_starting(
+                Arc::downgrade(&engine),
+                Arc::clone(&engine.due),
+            ));
+        }
+        engine
+    }
+
+    #[must_use]
+    pub fn store(&self) -> &RoomStore {
+        &self.store
+    }
+
+    pub(super) fn is_member_chat(&self, chat: &str) -> bool {
+        self.crew.member_of_chat(chat).is_some()
+    }
+
+    /// Looks at the queue again.
+    pub(super) fn wake(&self) {
+        self.due.notify_one();
+    }
+
+    /// Posts a person's message and queues a turn for everyone it is for:
+    /// those it mentions, or else who leads the group. Answers the message
+    /// and its turns.
+    pub fn send(
+        &self,
+        group_id: &str,
+        text: &str,
+        mentions: &[String],
+    ) -> Result<Vec<Entry>, RoomError> {
+        self.crew.writable()?;
+        let crew = self.crew.state();
+        let group = crew
+            .group(group_id)
+            .ok_or_else(|| CrewError::UnknownGroup(group_id.to_string()))?;
+        if group.archived {
+            return Err(RoomError::Archived);
+        }
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(RoomError::Invalid("the message is empty".to_string()));
+        }
+        if text.len() > MAX_MESSAGE_BYTES {
+            return Err(RoomError::Invalid(format!(
+                "a message may hold {MAX_MESSAGE_BYTES} bytes"
+            )));
+        }
+        let mut mentioned: Vec<String> = Vec::new();
+        for id in mentions {
+            if !group.members.contains(id) {
+                return Err(RoomError::Invalid(
+                    "a mentioned member is not in the group".to_string(),
+                ));
+            }
+            if !mentioned.contains(id) {
+                mentioned.push(id.clone());
+            }
+        }
+        if mentioned.len() > MAX_MENTIONS {
+            return Err(RoomError::Invalid(format!(
+                "a message may mention {MAX_MENTIONS} members"
+            )));
+        }
+        let answering = if mentioned.is_empty() {
+            vec![group.lead.clone().ok_or(RoomError::NeedsMention)?]
+        } else {
+            mentioned.clone()
+        };
+        let targets = answering
+            .iter()
+            .map(|id| target(&crew, id))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let entries = self
+            .store
+            .post(group_id, text, &mentioned, targets, now())?;
+        self.keep_only_in_a_group(group_id)?;
+        for entry in &entries {
+            if let Entry::Turn(turn) = entry {
+                log_turn("queued", turn);
+            }
+        }
+        let ids: Vec<String> = entries.iter().map(|entry| entry.id().to_string()).collect();
+        watch::send_entries(&self.relay, &self.store, group_id, &ids);
+        watch::send_groups(&self.relay, &self.crew, &self.store);
+        self.wake();
+        Ok(entries)
+    }
+
+    /// Queues the work of a turn that failed or was stopped again.
+    pub fn retry(&self, id: &str) -> Result<Turn, RoomError> {
+        self.crew.writable()?;
+        let turn = self.store.turn(id)?.ok_or(RoomError::TurnNotFound)?;
+        if !matches!(turn.state, TurnState::Failed | TurnState::Stopped) {
+            return Err(RoomError::TurnState(
+                "only a turn that failed or was stopped can be tried again",
+            ));
+        }
+        let crew = self.crew.state();
+        if let Some(group_id) = &turn.group_id {
+            let group = crew
+                .group(group_id)
+                .ok_or_else(|| CrewError::UnknownGroup(group_id.clone()))?;
+            if group.archived {
+                return Err(RoomError::Archived);
+            }
+            if !group.members.contains(&turn.member_id) {
+                return Err(RoomError::Invalid(
+                    "the member is no longer in the group".to_string(),
+                ));
+            }
+        }
+        let again = NewTurn::again(&turn, target(&crew, &turn.member_id)?);
+        let queued = self.store.queue(&again, now())?;
+        if let Some(group_id) = &turn.group_id {
+            self.keep_only_in_a_group(group_id)?;
+        }
+        log_turn("queued", &queued);
+        self.send_changes(std::slice::from_ref(&queued));
+        self.wake();
+        Ok(queued)
+    }
+
+    /// Stops the turn `id` and every turn it led to. Answers how many were
+    /// open.
+    pub fn stop_turn(&self, id: &str) -> Result<usize, RoomError> {
+        if self.store.turn(id)?.is_none() {
+            return Err(RoomError::TurnNotFound);
+        }
+        Ok(self.end_open(Scope::Turn(id), |_| Some(End::Stopped))?)
+    }
+
+    /// Stops everything a message or turn began.
+    pub fn stop_request(&self, id: &str) -> Result<usize, RoomError> {
+        if !self.store.has_request(id)? {
+            return Err(RoomError::TurnNotFound);
+        }
+        Ok(self.end_open(Scope::Request(id), |_| Some(End::Stopped))?)
+    }
+
+    /// What was just stored for a group that was deleted meanwhile goes.
+    fn keep_only_in_a_group(&self, group: &str) -> Result<(), RoomError> {
+        if self.crew.state().group(group).is_some() {
+            return Ok(());
+        }
+        self.store.delete_group(group)?;
+        Err(CrewError::UnknownGroup(group.to_string()).into())
+    }
+
+    /// Ends the open turns of `scope` that `end` has an end for, and stops
+    /// the chats that run one. Holding `active` keeps a queued turn from
+    /// starting in between.
+    fn end_open(
+        &self,
+        scope: Scope<'_>,
+        end: impl Fn(&Turn) -> Option<End>,
+    ) -> rusqlite::Result<usize> {
+        let mut ended = Vec::new();
+        let mut result = Ok(());
+        {
+            let active = self.active.lock();
+            for turn in self.store.open_turns(scope)? {
+                let Some(end) = end(&turn) else {
+                    continue;
+                };
+                match self.store.finish(&turn.id, turn.state, end, now()) {
+                    Ok(changed) => ended.extend(changed),
+                    Err(error) => {
+                        result = Err(error);
+                        break;
+                    }
+                }
+                if let Some(running) = active.get(&turn.member_id) {
+                    if running.turn == turn.id {
+                        running.cancel.cancel();
+                    }
+                }
+            }
+        }
+        for turn in &ended {
+            log_turn("ended", turn);
+        }
+        self.send_changes(&ended);
+        result.map(|()| ended.len())
+    }
+
+    /// Follows a change of the crew. Runs under the crew's writer lock.
+    fn crew_changed(&self, view: &CrewView) {
+        let crew = &view.state;
+        let now_there = group_ids(crew);
+        let before = std::mem::replace(&mut *self.groups.lock(), now_there.clone());
+        for group in before.difference(&now_there) {
+            self.group_deleted(group);
+        }
+        for group in now_there.difference(&before) {
+            // A group that had this id and went while no host ran.
+            if let Err(error) = self.store.delete_group(group) {
+                log::warn!("[crew-rooms] old entries of {group} are left: {error}");
+            }
+        }
+        let let_go = self.end_open(Scope::All, |turn| {
+            hired(crew, turn)
+                .is_none()
+                .then_some(End::Failed("member_gone"))
+        });
+        if let Err(error) = let_go {
+            log::warn!("[crew-rooms] turns of a let-go member are left: {error}");
+        }
+        if before != now_there {
+            watch::send_groups(&self.relay, &self.crew, &self.store);
+        }
+        self.wake();
+    }
+
+    fn group_deleted(&self, group: &str) {
+        let gone = self
+            .end_open(Scope::Group(group), |_| Some(End::Stopped))
+            .and_then(|_| self.store.delete_group(group));
+        match gone {
+            Ok(entries) => {
+                log::info!("[crew-rooms] group {group} is gone with its {entries} entries");
+            }
+            Err(error) => log::warn!("[crew-rooms] entries of {group} are left: {error}"),
+        }
+        watch::send_deleted(&self.relay, group);
+    }
+
+    /// Starts every queued turn that can start now. Answers how long the
+    /// queue may be left alone; `None` until something wakes it.
+    fn start_due(self: &Arc<Self>) -> Option<Duration> {
+        if self.is_shutting_down() {
+            return Some(ROUND);
+        }
+        let queued = match self.store.queued() {
+            Ok(queued) => queued,
+            Err(error) => {
+                log::warn!("[crew-rooms] the queue could not be read: {error}");
+                return Some(ROUND);
+            }
+        };
+        if queued.is_empty() && self.active.lock().is_empty() {
+            return None;
+        }
+        let crew = self.crew.state();
+        let mut changed = Vec::new();
+        for turn in &queued {
+            match self.step(&crew, turn) {
+                Ok(turn) => changed.extend(turn),
+                Err(error) => {
+                    log::warn!("[crew-rooms] turn {} could not be saved: {error}", turn.id);
+                }
+            }
+        }
+        self.send_changes(&changed);
+        let pause = crew
+            .paused_until
+            .and_then(|until| until.checked_sub(now_ms()))
+            .map(|left| Duration::from_millis(left.saturating_add(1)));
+        Some(pause.map_or(ROUND, |pause| pause.min(ROUND)))
+    }
+
+    /// Starts, ends or marks one queued turn. Answers the turn when it
+    /// changed.
+    fn step(self: &Arc<Self>, crew: &CrewState, turn: &Turn) -> rusqlite::Result<Option<Turn>> {
+        let Some(member) = hired(crew, turn) else {
+            return self.give_up(turn, "member_gone");
+        };
+        if turn
+            .group_id
+            .as_ref()
+            .is_some_and(|id| crew.group(id).is_none())
+        {
+            return self.give_up(turn, "group_deleted");
+        }
+        if now().saturating_sub(turn.created_at) > MAX_WAIT_MS {
+            return self.give_up(turn, "waited_too_long");
+        }
+        if turn.cause.origin() == TurnOrigin::Host && is_paused(crew, &member.id) {
+            return self.store.set_waiting(&turn.id, Waiting::Paused);
+        }
+        let chat = member.chat_id.as_deref();
+        if chat.is_some_and(|chat| self.sink.is_busy(chat)) {
+            return self.store.set_waiting(&turn.id, Waiting::Busy);
+        }
+        let cancel = CancellationToken::new();
+        let taken = {
+            let mut active = self.active.lock();
+            if active.contains_key(&turn.member_id) {
+                return self.store.set_waiting(&turn.id, Waiting::Busy);
+            }
+            // Under the lock: a let-go from here on finds the turn running
+            // and stops it.
+            if hired(&self.crew.state(), turn).is_none() {
+                return Ok(None);
+            }
+            let Some(taken) = self.store.claim(&turn.id, now())? else {
+                return Ok(None);
+            };
+            active.insert(
+                turn.member_id.clone(),
+                Active {
+                    turn: turn.id.clone(),
+                    cancel: cancel.clone(),
+                },
+            );
+            taken
+        };
+        tokio::spawn(Arc::clone(self).run(taken.clone(), cancel));
+        Ok(Some(taken))
+    }
+
+    fn give_up(&self, turn: &Turn, reason: &'static str) -> rusqlite::Result<Option<Turn>> {
+        let failed = self
+            .store
+            .finish(&turn.id, TurnState::Queued, End::Failed(reason), now())?;
+        if let Some(failed) = &failed {
+            log_turn("ended", failed);
+        }
+        Ok(failed)
+    }
+
+    /// Runs a taken turn to its end and frees its member.
+    async fn run(self: Arc<Self>, turn: Turn, cancel: CancellationToken) {
+        let freed = self.sink.times_freed();
+        let outcome = self.deliver(&turn, &cancel).await;
+        let look_again = match &outcome {
+            Outcome::Ended(_) => true,
+            // The chat got free while this tried, and that wake is spent.
+            Outcome::Wait(Waiting::Busy) => self.sink.times_freed() != freed,
+            Outcome::Wait(Waiting::Paused) => !is_paused(&self.crew.state(), &turn.member_id),
+        };
+        let changed = {
+            let mut active = self.active.lock();
+            active.remove(&turn.member_id);
+            match outcome {
+                Outcome::Ended(end) => self.store.finish(&turn.id, TurnState::Running, end, now()),
+                Outcome::Wait(waiting) => self.store.requeue(&turn.id, waiting),
+            }
+        };
+        match changed {
+            // Stopped meanwhile, or its group was deleted.
+            Ok(None) => {}
+            Ok(Some(turn)) => {
+                let what = match turn.state {
+                    TurnState::Queued => "waits",
+                    _ => "ended",
+                };
+                log_turn(what, &turn);
+                self.send_changes(&[turn]);
+            }
+            Err(error) => log::error!(
+                "[crew-rooms] the end of turn {} was not saved: {error}",
+                turn.id
+            ),
+        }
+        if look_again {
+            self.wake();
+        }
+    }
+
+    async fn deliver(&self, turn: &Turn, cancel: &CancellationToken) -> Outcome {
+        let started = match self.post(turn, cancel).await {
+            Ok(started) => started,
+            Err(outcome) => return outcome,
+        };
+        let Some(running) = started.running else {
+            log::warn!("[crew-rooms] the chat already had turn {}", turn.id);
+            return Outcome::Ended(End::Failed("turn_failed"));
+        };
+        let chat = &started.chat.0;
+        match self.store.accepted(&turn.id, chat) {
+            Ok(Some(turn)) => {
+                log_turn("started", &turn);
+                self.send_changes(&[turn]);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!(
+                    "[crew-rooms] the chat of turn {} was not saved: {error}",
+                    turn.id
+                );
+            }
+        }
+        // Detached: a turn that outlives the wait still ends and frees the
+        // chat.
+        let acp = Arc::clone(&self.acp);
+        let mut ending = tokio::spawn(async move { complete_prompt_turn(&acp, running).await });
+        let time_limit = tokio::time::sleep(MAX_RUN);
+        tokio::pin!(time_limit);
+        let mut asked_to_stop = false;
+        let ended = loop {
+            tokio::select! {
+                // A turn that ended is not cancelled: the chat may already
+                // run the next one.
+                biased;
+                ended = &mut ending => break ended,
+                () = cancel.cancelled(), if !asked_to_stop => {
+                    asked_to_stop = true;
+                    self.stop_chat(turn, &started.agent, &started.chat).await;
+                }
+                () = &mut time_limit => return Outcome::Ended(End::Failed("still_working")),
+            }
+        };
+        Outcome::Ended(match ended {
+            Ok(Ok(reason)) if reason != StopReason::Cancelled => {
+                End::Done(self.reply(turn, chat).await)
+            }
+            _ if self.is_shutting_down() => End::Failed("host_stopped"),
+            // Someone stopped it, here or in the chat itself.
+            Ok(Ok(_)) => End::Stopped,
+            Ok(Err(_)) | Err(_) => End::Failed("turn_failed"),
+        })
+    }
+
+    /// Hands the turn to the member's chat, with one try at a busy one.
+    async fn post(&self, turn: &Turn, cancel: &CancellationToken) -> Result<Started, Outcome> {
+        let failed = |reason| Outcome::Ended(End::Failed(reason));
+        let member = MemberId::parse(&turn.member_id).map_err(|_| failed("member_gone"))?;
+        let (content, record) = self.texts(turn).map_err(failed)?;
+        let request = post::Turn {
+            content,
+            record,
+            turn_id: chat_turn_id(&turn.id),
+            origin: turn.cause.origin(),
+            max_wait: Duration::ZERO,
+        };
+        post::start(
+            &self.acp,
+            &self.relay,
+            &self.crew,
+            &member,
+            self.resolve.as_ref(),
+            request,
+            cancel,
+        )
+        .await
+        .map_err(|error| match error {
+            StartError::Busy => Outcome::Wait(Waiting::Busy),
+            StartError::Paused => Outcome::Wait(Waiting::Paused),
+            StartError::Cancelled => Outcome::Ended(End::Stopped),
+            StartError::MemberGone => failed("member_gone"),
+            StartError::Unavailable(reason) => failed(reason),
+        })
+    }
+
+    /// What the agent reads, and what the chat's transcript keeps.
+    fn texts(&self, turn: &Turn) -> Result<(String, String), &'static str> {
+        let unreadable = |error: rusqlite::Error| {
+            log::warn!("[crew-rooms] turn {} could not be read: {error}", turn.id);
+            "turn_failed"
+        };
+        let message = match &turn.ask {
+            Some(ask) => ask.clone(),
+            None => self
+                .store
+                .message_text(&turn.request_id)
+                .map_err(unreadable)?
+                .ok_or("turn_failed")?,
+        };
+        let Some(group_id) = &turn.group_id else {
+            return Ok((message.clone(), message));
+        };
+        let crew = self.crew.state();
+        let group = crew.group(group_id).ok_or("group_deleted")?;
+        let recent = self
+            .store
+            .recent(turn, text::MAX_RECENT)
+            .map_err(unreadable)?;
+        let record = text::message_text(&group.name, &message);
+        let block = text::group_block(group, &crew, &recent);
+        Ok((format!("{block}\n{record}"), record))
+    }
+
+    /// Cancels the turn in its chat, when that is what the chat runs.
+    async fn stop_chat(
+        &self,
+        turn: &Turn,
+        agent: &crate::acp::AgentId,
+        chat: &crate::acp::SessionId,
+    ) {
+        if self.sink.running_turn(&chat.0) != Some(chat_turn_id(&turn.id)) {
+            return;
+        }
+        if self.acp.cancel_prompt(agent, chat.clone()).await.is_err() {
+            log::warn!("[crew-rooms] turn {} did not take the cancel", turn.id);
+        }
+    }
+
+    /// What this turn said in the chat, not an earlier one.
+    async fn reply(&self, turn: &Turn, chat: &str) -> Option<String> {
+        let persistence = self.acp.persistence()?;
+        match turn_reply(&persistence, chat, chat_turn_id(&turn.id)).await {
+            Ok(reply) => reply.filter(|text| !text.trim().is_empty()),
+            Err(_) => {
+                log::warn!(
+                    "[crew-rooms] the reply of turn {} could not be read",
+                    turn.id
+                );
+                None
+            }
+        }
+    }
+
+    /// The host is going down and takes its agents with it.
+    fn is_shutting_down(&self) -> bool {
+        self.acp
+            .persistence()
+            .is_some_and(|persistence| persistence.is_process_shutdown())
+    }
+
+    /// Sends turns that changed to the watchers of their groups.
+    fn send_changes(&self, turns: &[Turn]) {
+        let mut by_group: HashMap<&str, Vec<String>> = HashMap::new();
+        for turn in turns {
+            if let Some(group) = turn.group_id.as_deref() {
+                by_group.entry(group).or_default().push(turn.id.clone());
+            }
+        }
+        if by_group.is_empty() {
+            return;
+        }
+        for (group, ids) in by_group {
+            watch::send_entries(&self.relay, &self.store, group, &ids);
+        }
+        watch::send_groups(&self.relay, &self.crew, &self.store);
+    }
+}
+
+/// Starts due turns until the engine is gone.
+async fn keep_starting(engine: Weak<RoomsEngine>, due: Arc<Notify>) {
+    loop {
+        let left_alone = match engine.upgrade() {
+            Some(engine) => engine.start_due(),
+            None => return,
+        };
+        match left_alone {
+            Some(left_alone) => {
+                tokio::select! {
+                    () = due.notified() => {}
+                    () = tokio::time::sleep(left_alone) => {}
+                }
+            }
+            None => due.notified().await,
+        }
+    }
+}
+
+/// The member `turn` was made for, unless that hire was let go.
+fn hired<'a>(crew: &'a CrewState, turn: &Turn) -> Option<&'a CrewMember> {
+    crew.member(&turn.member_id)
+        .filter(|member| hire(member) == turn.hire)
+}
+
+fn hire(member: &CrewMember) -> i64 {
+    i64::try_from(member.created_at).unwrap_or(i64::MAX)
+}
+
+fn target(crew: &CrewState, id: &str) -> Result<Target, RoomError> {
+    let member = crew
+        .member(id)
+        .ok_or_else(|| CrewError::UnknownMember(id.to_string()))?;
+    Ok(Target {
+        member_id: member.id.clone(),
+        name: member.name.clone(),
+        hire: hire(member),
+    })
+}
+
+fn group_ids(crew: &CrewState) -> HashSet<String> {
+    crew.groups.iter().map(|group| group.id.clone()).collect()
+}
+
+fn now() -> i64 {
+    i64::try_from(now_ms()).unwrap_or(i64::MAX)
+}
+
+fn log_turn(what: &str, turn: &Turn) {
+    log::info!(
+        "[crew-rooms] turn {} of {} {what} (state {:?}, cause {:?}, hop {}, request {}, reason {})",
+        turn.id,
+        turn.member_id,
+        turn.state,
+        turn.cause,
+        turn.hop,
+        turn.request_id,
+        turn.reason.as_deref().unwrap_or("none"),
+    );
+}
+
+#[cfg(test)]
+#[path = "engine_tests.rs"]
+mod tests;

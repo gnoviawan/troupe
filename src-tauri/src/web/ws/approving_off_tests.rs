@@ -125,6 +125,39 @@ async fn a_member_can_be_edited_and_made_stricter_but_not_looser() {
 }
 
 #[tokio::test]
+async fn a_group_can_be_edited_and_made_stricter_but_not_looser() {
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    let approvals = |id: &str| store.state().group(id).map(|group| group.approvals);
+    let upsert = |id: &str, approvals: Option<&str>| {
+        let mut group = json!({ "id": id, "name": "Desk" });
+        if let Some(approvals) = approvals {
+            group["approvals"] = json!(approvals);
+        }
+        json!({ "group": group })
+    };
+    let env = &phone.env;
+    let kind = "crew_group_upsert";
+    assert!(refused(send(env, kind, "g1", upsert("gate-group", Some("allowAll"))).await));
+    assert_eq!(approvals("gate-group"), None, "nothing of a refused group is saved");
+    assert_eq!(send(env, kind, "g2", upsert("gate-group", None)).await, None);
+    assert_eq!(approvals("gate-group"), Some(SubagentApprovals::Ask));
+    assert!(refused(send(env, kind, "g3", upsert("gate-group", Some("allowAll"))).await));
+    assert_eq!(approvals("gate-group"), Some(SubagentApprovals::Ask));
+
+    // Allowed by the owner before: an edit keeps it, and it can be undone.
+    let mut group = store.state().group("gate-group").cloned().unwrap();
+    group.approvals = SubagentApprovals::AllowAll;
+    group.archived = true;
+    store.upsert_group(group).unwrap();
+    assert_eq!(send(env, kind, "g4", upsert("gate-group", None)).await, None);
+    assert_eq!(approvals("gate-group"), Some(SubagentApprovals::AllowAll));
+    assert!(store.state().group("gate-group").unwrap().archived);
+    assert_eq!(send(env, kind, "g5", upsert("gate-group", Some("ask"))).await, None);
+    assert_eq!(approvals("gate-group"), Some(SubagentApprovals::Ask));
+}
+
+#[tokio::test]
 async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
     use crate::crew::requests::{ApprovalRequest, RequestState};
     let phone = phone();
