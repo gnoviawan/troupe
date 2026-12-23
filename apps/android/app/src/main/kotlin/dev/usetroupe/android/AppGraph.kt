@@ -5,7 +5,9 @@ import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.core.data.domain.OfflineChats
 import dev.usetroupe.android.core.data.session.AppearanceSettings
 import dev.usetroupe.android.core.data.session.ConnectionSettings
+import dev.usetroupe.android.core.data.session.DictationSettings
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
+import dev.usetroupe.android.core.data.session.InMemoryDictationSettings
 import dev.usetroupe.android.hosts.HostsPort
 import dev.usetroupe.android.nav.LastPlaceStore
 import dev.usetroupe.android.session.SessionPort
@@ -41,9 +43,13 @@ interface AppGraph {
     /** Light or dark, from Preferences. */
     val appearance: AppearanceSettings get() = DefaultAppearance
 
+    /** The language the user dictates in. */
+    val dictation: DictationSettings get() = DefaultDictation
+
     /** The name this phone gives a computer when it pairs (connect-relay §1.3), at most 80 characters. */
     val deviceName: String get() = (Build.MODEL ?: "Android").take(80)
 }
 
 /** The benchmark graphs keep the default dark theme. */
 private val DefaultAppearance = InMemoryAppearanceSettings()
+private val DefaultDictation = InMemoryDictationSettings()

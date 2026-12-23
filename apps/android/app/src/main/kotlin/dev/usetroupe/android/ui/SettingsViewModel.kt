@@ -68,6 +68,8 @@ class SettingsViewModel(
     private val computers: Flow<List<SettingsComputer>> = flowOf(emptyList()),
     private val workspace: StateFlow<HostWorkspace?> = MutableStateFlow(null),
     private val connectionReport: () -> String,
+    /** The dictation language by name; null when the phone has no recognizer. */
+    dictationLanguage: Flow<String?> = flowOf(null),
 ) : ViewModel() {
     private val local = MutableStateFlow(Local())
 
@@ -88,8 +90,10 @@ class SettingsViewModel(
         )
     }
 
-    val state: StateFlow<SettingsUiState> = combine(base, local) { s, l ->
+    val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage) { s, l, language ->
         s.copy(
+            dictationLanguage = language,
+            choosingDictationLanguage = l.choosingDictationLanguage,
             logCopied = l.logCopied,
             signingOut = l.signingOut,
             projectRename = l.projectRename,
@@ -123,6 +127,8 @@ class SettingsViewModel(
             SettingsEvent.OpenComputers -> _nav.tryEmit(SettingsNav.Computers)
             is SettingsEvent.AllowCleartextDirect -> viewModelScope.launch { settings.setAllowCleartextDirect(event.allowed) }
             is SettingsEvent.SetTheme -> viewModelScope.launch { appearance.setMode(event.theme.mode) }
+            SettingsEvent.OpenDictationLanguage -> local.update { it.copy(choosingDictationLanguage = true) }
+            SettingsEvent.CloseDictationLanguage -> local.update { it.copy(choosingDictationLanguage = false) }
             SettingsEvent.CopyConnectionLog -> {
                 _clipboard.tryEmit(connectionReport())
                 local.update { it.copy(logCopied = true) }
@@ -212,6 +218,7 @@ class SettingsViewModel(
     }
 
     private data class Local(
+        val choosingDictationLanguage: Boolean = false,
         val logCopied: Boolean = false,
         val signingOut: Boolean = false,
         val projectRename: ProjectRename? = null,

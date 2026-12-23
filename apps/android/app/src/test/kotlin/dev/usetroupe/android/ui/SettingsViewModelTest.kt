@@ -80,6 +80,25 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun theDictationLanguageFollowsItsSettingAndTheSheetOpensAndCloses() = runTest(main.dispatcher) {
+        val language = MutableStateFlow("English")
+        val vm = SettingsViewModel(
+            InMemoryConnectionSettings(), FakeHostsPort(), InMemoryAppearanceSettings(), about,
+            connectionReport = { "" }, dictationLanguage = language,
+        )
+        runCurrent()
+        assertEquals("English", vm.state.value.dictationLanguage)
+        language.value = "Indonesian"
+        vm.onEvent(SettingsEvent.OpenDictationLanguage)
+        runCurrent()
+        assertEquals("Indonesian", vm.state.value.dictationLanguage)
+        assertTrue(vm.state.value.choosingDictationLanguage)
+        vm.onEvent(SettingsEvent.CloseDictationLanguage)
+        runCurrent()
+        assertFalse(vm.state.value.choosingDictationLanguage)
+    }
+
+    @Test
     fun systemFollowsThePhoneAndTheStoredWordsReadBack() {
         assertTrue(AppearanceMode.System.isDark(systemDark = true))
         assertFalse(AppearanceMode.System.isDark(systemDark = false))

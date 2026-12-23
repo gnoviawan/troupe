@@ -40,7 +40,13 @@ class PickerScreenshotTest {
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle) =
-        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice)) }
+        capture(name, dark) { ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages)) }
+
+    private fun languageSheet(name: String, languages: VoiceLanguages, all: Boolean = false, dark: Boolean = true) = capture(name, dark) {
+        val voice = StaticVoiceInput(listening.copy(text = "Now do the same", partial = "for the tablet"), languages)
+        ComposerScreen(PickerFakes.idle, onEvent = {}, voice = voice)
+        DictationLanguageSheetContent(voice, visible = true, onDismiss = {}, initiallyAll = all)
+    }
 
     @Test fun newChat() = launcher("c-new-chat", PickerFakes.newChat)
 
@@ -73,11 +79,32 @@ class PickerScreenshotTest {
     @Test fun pillBypass() = composer("pill-bypass", PickerFakes.idle.copy(picker = PickerFakes.bypass))
     @Test fun pillArmed() = composer("pill-armed", PickerFakes.armed)
 
-    @Test fun h1Listening() = composer(
-        "h1-listening",
-        PickerFakes.idle,
-        voice = VoicePhase.Listening(elapsedMs = 7_000L, levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] }, text = "Now do the same"),
-    )
+    private val listening = VoicePhase.Listening(elapsedMs = 7_000L, levels = List(VOICE_BARS) { i -> listOf(0.2f, 0.5f, 0.9f, 0.35f, 0.7f)[i % 5] })
+
+    @Test fun h1Listening() = composer("h1-listening", PickerFakes.idle, voice = listening)
+
+    @Test fun h1Partial() = composer("h1-partial", PickerFakes.idle, voice = listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"))
+
+    @Test fun h1PartialLight() =
+        composer("h1-partial-light", PickerFakes.idle, dark = false, voice = listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"))
+
+    @Test fun voiceLanguages() = languageSheet("voice-languages", PickerFakes.dictationLanguages)
+
+    @Test fun voiceLanguagesMixed() =
+        languageSheet("voice-languages-mixed", PickerFakes.dictationLanguages.copy(downloadable = emptyList(), mixed = listOf("en-US")), dark = false)
+
+    @Test fun voiceLanguagesMore() = languageSheet("voice-languages-more", PickerFakes.dictationLanguages, all = true)
+
+    @Test fun voiceNoSpeech() = problem("voice-no-speech", VoiceProblem.NoSpeech, text = "")
+
+    @Test fun voiceNotInstalled() = problem("voice-not-installed", VoiceProblem.NotInstalled, text = "")
+
+    @Test fun voiceOffline() = problem("voice-offline", VoiceProblem.Offline)
+
+    @Test fun voiceBusy() = problem("voice-busy", VoiceProblem.Busy)
+
+    private fun problem(name: String, problem: VoiceProblem, text: String = "Perbaiki footer di halaman login") =
+        composer(name, PickerFakes.idle, voice = listening.copy(text = text, problem = problem))
 
     @Test fun h2Dictated() = composer("h2-dictated", PickerFakes.idle.copy(draft = ComposerDraft("Now do the same for the tablet layout and run the tests")))
 

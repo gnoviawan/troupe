@@ -127,6 +127,11 @@ fun SettingsScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
                 Section(SettingsCopy.APPEARANCE)
                 Group(padding = 6.dp) { ThemeSegments(state.theme) { onEvent(SettingsEvent.SetTheme(it)) } }
 
+                state.dictationLanguage?.let { language ->
+                    Section(SettingsCopy.DICTATION)
+                    Group { ActionRow(SettingsCopy.DICTATION_LANGUAGE, value = language, chevron = true) { onEvent(SettingsEvent.OpenDictationLanguage) } }
+                }
+
                 Section(SettingsCopy.NOTIFICATIONS)
                 Group {
                     SwitchRow(SettingsCopy.NOTIFY_NEEDS_YOU, checked = false, enabled = false) {}

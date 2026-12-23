@@ -13,6 +13,19 @@ appId: ${APP_ID}
 - assertVisible: "Light"
 - takeScreenshot: settings
 - scrollUntilVisible:
+    element: "Dictation"
+    direction: DOWN
+- tapOn: "(?s)Language.*"
+- extendedWaitUntil:
+    visible: "Dictation language"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: settings-dictation
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Dictation language"
+    timeout: 5000
+- scrollUntilVisible:
     element: "A chat needs you"
     direction: DOWN
 - assertVisible: "Notifications"

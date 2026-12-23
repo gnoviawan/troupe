@@ -49,7 +49,7 @@ fun ComposerScreen(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
-    voice: VoiceInput = rememberVoiceInput(),
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
     dock: @Composable () -> Unit = {},
 ) {
@@ -75,7 +75,7 @@ fun ChatComposer(
     onEvent: (ComposerEvent) -> Unit,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
-    voice: VoiceInput = rememberVoiceInput(),
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
     dock: @Composable () -> Unit = {},
 ) {
     Column(
@@ -103,11 +103,7 @@ fun ChatComposer(
         val listening = voice.phase as? VoicePhase.Listening
         if (listening != null) {
             DockedComposerCard(dock) {
-                VoiceWaveRow(listening)
-                VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
-                    val words = voice.use()
-                    if (words.isNotBlank()) onEvent(ComposerEvent.DraftChanged(state.draft.insertDictation(words)))
-                })
+                DictationPanel(voice, listening) { words -> onEvent(ComposerEvent.DraftChanged(state.draft.insertDictation(words))) }
             }
             return@Column
         }

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -121,6 +122,54 @@ class AgentSheetVoiceTest {
         tap("voice-use")
         assertEquals(listOf<ComposerEvent>(ComposerEvent.DraftChanged(ComposerDraft("Now run the tests"))), events)
         assertTrue(events.none { it == ComposerEvent.Send })
+    }
+
+    /** A recognizer the test can watch: the calls it got, in order. */
+    private class RecordingVoice(override val phase: VoicePhase, override val languages: VoiceLanguages) : VoiceInput {
+        val calls = mutableListOf<String>()
+        override fun start() = call("start")
+        override fun cancel() = call("cancel")
+        override fun use(): String = ""
+        override fun allow() = call("allow")
+        override fun retry() = call("retry")
+        override fun showLanguages() = call("showLanguages")
+        override fun pick(tag: String) = call("pick $tag")
+        override fun download(tag: String) = call("download $tag")
+        private fun call(name: String) { calls += name }
+    }
+
+    private fun dictate(voice: VoiceInput) = composeRule.setContent {
+        TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(PickerFakes.idle, onEvent = { events += it }, voice = voice) }
+    }
+
+    @Test
+    fun theLanguageChipOpensTheSheetAndAPickClosesIt() {
+        val voice = RecordingVoice(VoicePhase.Listening(), PickerFakes.dictationLanguages)
+        dictate(voice)
+        composeRule.onAllNodesWithText("ID", useUnmergedTree = true).assertCountEquals(1)
+        tap("voice-language")
+        composeRule.waitForIdle()
+        tap("voice-language-en-US")
+        composeRule.mainClock.advanceTimeBy(1_000)
+        assertEquals(listOf("showLanguages", "pick en-US"), voice.calls)
+        composeRule.onNodeWithTag("voice-language-en-US", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun thePartialWordsAreOnScreenWhileListening() {
+        show(PickerFakes.idle, VoicePhase.Listening(text = "Buka file", partial = "composer"))
+        composeRule.onNodeWithText("Buka file composer", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aProblemSaysWhatHappenedAndKeepsTheRow() {
+        val voice = RecordingVoice(VoicePhase.Listening(problem = VoiceProblem.NoSpeech), PickerFakes.dictationLanguages)
+        dictate(voice)
+        composeRule.onNodeWithText("No speech heard.", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("voice-use").assertIsNotEnabled()
+        composeRule.onNodeWithTag("voice-cancel").assertExists()
+        tap("voice-action")
+        assertEquals(listOf("retry"), voice.calls)
     }
 
     @Test

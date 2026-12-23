@@ -71,6 +71,33 @@ appId: ${APP_ID}
     timeout: 5000
 - assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
 - takeScreenshot: pill-plan-high
+# Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
+# the language it listens in, the sheet offers the phone's own, and the row stays through the
+# silence (a pause used to close it) until the user cancels.
+- tapOn: "Dictate"
+- extendedWaitUntil:
+    visible: "Dictation language, English"
+    timeout: 10000
+- takeScreenshot: voice-listening
+- tapOn: "Dictation language, English"
+- extendedWaitUntil:
+    visible: "English"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: voice-languages
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "United States"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Try again|Change language|Download"
+    timeout: 40000
+- assertVisible: "Cancel dictation"
+- takeScreenshot: voice-silence
+- tapOn: "Cancel dictation"
+- extendedWaitUntil:
+    visible: "Dictate"
+    timeout: 5000
 # Voice: refuse the microphone, then the banner offers Allow (H3). launchApp grants every
 # permission by default (common/workspace.yaml), so relaunch with the microphone revoked, and
 # come back to the chat whether the app reopens it or lands on Home.

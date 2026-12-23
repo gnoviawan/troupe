@@ -63,6 +63,9 @@ data class SettingsUiState(
     val project: SettingsProject? = null,
     val projectRename: ProjectRename? = null,
     val theme: ThemeChoice = ThemeChoice.Dark,
+    /** The dictation language by name; null hides the row, on a phone with no recognizer. */
+    val dictationLanguage: String? = null,
+    val choosingDictationLanguage: Boolean = false,
     /** "Allow plain LAN connections", stored in core:data's `ConnectionSettings`. */
     val allowCleartextDirect: Boolean = false,
     val version: String = "",
@@ -82,6 +85,11 @@ sealed interface SettingsEvent {
     data object OpenComputers : SettingsEvent
 
     data class SetTheme(val theme: ThemeChoice) : SettingsEvent
+
+    /** The sheet itself is the composer's, drawn by the caller. */
+    data object OpenDictationLanguage : SettingsEvent
+
+    data object CloseDictationLanguage : SettingsEvent
 
     data class AllowCleartextDirect(val allowed: Boolean) : SettingsEvent
 
@@ -141,6 +149,9 @@ object SettingsCopy {
     const val PROJECT_NAME_EMPTY = "Give the project a name."
 
     const val APPEARANCE = "Appearance"
+
+    const val DICTATION = "Dictation"
+    const val DICTATION_LANGUAGE = "Language"
 
     const val NOTIFICATIONS = "Notifications"
     const val NOTIFY_NEEDS_YOU = "A chat needs you"
