@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.pressScale
@@ -91,6 +92,7 @@ fun ChatComposer(
         }
         DockedComposerCard(dock) {
             state.notice?.let { NoticeDock(it, onEvent) }
+            if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp))
             AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(ComposerEvent.Assist(it)) }
             ComposerInput(
                 draft = state.draft,

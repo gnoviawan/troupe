@@ -4,9 +4,7 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MdBlockquote
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdCodeBlock
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdHeading
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdParagraph
-import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdText
-import dev.usetroupe.android.feature.chat.transcript.markdown.MdThematicBreak
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableLayout
 import dev.usetroupe.android.feature.chat.transcript.markdown.WordFade
 import dev.usetroupe.android.feature.chat.transcript.markdown.blockGap
@@ -86,7 +84,19 @@ class TranscriptLogicTest {
         assertEquals(OlderBanner.Error, TranscriptFollow.banner(history.copy(phase = OlderHistoryPhase.Error), atLiveEdge = true))
         assertEquals(OlderBanner.StartOfChat, TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = false))
         assertNull(TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = true))
+        // A list that scrolls loads older pages itself at the top: no pill over the rows it scrolls.
         assertNull(TranscriptFollow.banner(history, atLiveEdge = false))
+        assertNull(TranscriptFollow.banner(history, atLiveEdge = true))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = true, fits = true))
+        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = false, fits = true))
+    }
+
+    @Test
+    fun jumpPillWords() {
+        assertEquals("Latest", TranscriptFollow.jumpText(0))
+        assertEquals("1 new message", TranscriptFollow.jumpText(1))
+        assertEquals("3 new messages", TranscriptFollow.jumpText(3))
+        assertEquals("99+ new messages", TranscriptFollow.jumpText(120))
     }
 
     @Test
@@ -143,18 +153,16 @@ class TranscriptLogicTest {
     }
 
     @Test
-    fun blockGapsFollowScreenshot06() {
+    fun blockGapsFollowMockupV2() {
         val p = MdParagraph(listOf(MdText("a")))
-        val h = MdHeading(2, listOf(MdText("h")), "h")
+        val h = MdHeading(3, listOf(MdText("h")), "h")
         val code = MdCodeBlock("ts", "x", closed = true)
         val quote = MdBlockquote(listOf(p))
-        val table = MdTable(emptyList(), emptyList(), emptyList(), emptyList(), emptyList())
-        assertEquals(16.dp, blockGap(p, p))
-        assertEquals(24.dp, blockGap(p, h))
-        assertEquals(8.dp, blockGap(h, p))
-        assertEquals(24.dp, blockGap(p, MdThematicBreak))
-        assertEquals(32.dp, blockGap(code, quote))
-        assertEquals(4.dp, blockGap(quote, table))
+        assertEquals(10.dp, blockGap(p, p))
+        assertEquals(14.dp, blockGap(p, h))
+        assertEquals(10.dp, blockGap(h, p))
+        assertEquals(10.dp, blockGap(h, h))
+        assertEquals(10.dp, blockGap(code, quote))
     }
 
     @Test
@@ -184,14 +192,19 @@ class TranscriptLogicTest {
         val user = TranscriptRow.User("u", "u", "hi")
         val reply = TranscriptRow.Assistant("a", "a", "done", retryOffered = true)
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes, SheetAction.Edit),
+            listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes),
             sheetActions(user, notesEnabled = true),
         )
-        assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.Edit), sheetActions(user, notesEnabled = false))
+        assertEquals(listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share), sheetActions(user, notesEnabled = false))
         // A subagent's prompt has no composer to go back to: no Edit.
         assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share), sheetActions(user, notesEnabled = false, editEnabled = false))
+        // The chat's last prompt can be sent again from its own menu.
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes, SheetAction.Retry),
+            listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.Retry, SheetAction.SelectText, SheetAction.Share),
+            sheetActions(user.copy(retryOffered = true), notesEnabled = false),
+        )
+        assertEquals(
+            listOf(SheetAction.Copy, SheetAction.Retry, SheetAction.SelectText, SheetAction.Share, SheetAction.SaveToNotes),
             sheetActions(reply, notesEnabled = true),
         )
         assertEquals("done", copyTextOf(reply))

@@ -15,7 +15,7 @@ appId: ${APP_ID}
     notVisible: "Cancel turn"
     timeout: 60000
 - extendedWaitUntil:
-    visible: "(?s).*Worked for (8|9|1[01])s.*"
+    visible: "(?s).*Worked (for )?(8|9|1[01])s.*"
     timeout: 10000
 - takeScreenshot: restored-live
 - stopApp
@@ -26,6 +26,6 @@ appId: ${APP_ID}
 # it from its row.
 - runFlow: common/open-seeded-chat.yaml
 - extendedWaitUntil:
-    visible: "(?s).*Worked for (8|9|1[01])s.*"
+    visible: "(?s).*Worked (for )?(8|9|1[01])s.*"
     timeout: 30000
 - takeScreenshot: restored

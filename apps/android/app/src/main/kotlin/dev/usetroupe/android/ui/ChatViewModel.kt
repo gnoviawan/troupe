@@ -47,6 +47,7 @@ import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
 import dev.usetroupe.android.feature.chat.work.SubagentStatus
@@ -110,6 +111,15 @@ sealed interface ChatNav {
     /** A changed-file row: that file's diff, among the files of [subagentId] when set. */
     data class OpenDiff(val chatId: String, val path: String, val subagentId: String?) : ChatNav
 
+    /** A file path or file chip in a reply: the file viewer at [line] when set. */
+    data class OpenFile(val path: String, val line: Int?) : ChatNav
+
+    /** The lightbox's Save: the reply's image, video or audio into the device's media. */
+    data class SaveMedia(val item: ReplyMediaItem) : ChatNav
+
+    /** The lightbox's Share: the reply's media file to the system share sheet. */
+    data class ShareMedia(val item: ReplyMediaItem) : ChatNav
+
     /** The chat on screen switched agents and continues as [chatId]: that chat takes its place. */
     data class Continue(val chatId: String) : ChatNav
 
@@ -152,6 +162,8 @@ private data class ComposerLocal(
     /** The open question's picks, paging and submit state; the wire card only says what was asked. */
     val question: AgentQuestion? = null,
     val assist: AssistLocal = AssistLocal(),
+    /** A sent message is back in the draft for Edit and resend (v2 G2). */
+    val editing: Boolean = false,
 )
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
@@ -262,7 +274,15 @@ class ChatViewModel(
         LinkView(link, id?.let { changes[it] })
     }
 
-    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older, link) { p, open, olderPhase, linkState ->
+    /** The transcript's link cards ask the shown host (`POST /link/preview`). */
+    val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
+
+    /** Reply images, posters and durations, cached across chats; built on first draw. */
+    val mediaLoader: ReplyMediaLoader by lazy { ReplyMediaLoader() }
+
+    private val editing = local.map { it.editing }.distinctUntilChanged()
+
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
         ChatMapping.transcript(
@@ -276,7 +296,7 @@ class ChatViewModel(
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
-        )
+        ).copy(editing = isEditing)
     }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
@@ -497,7 +517,7 @@ class ChatViewModel(
     fun onTranscript(event: TranscriptEvent) {
         when (event) {
             is TranscriptEvent.Copy -> _nav.tryEmit(ChatNav.Copy(event.text))
-            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft(event.text)) }
+            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft(event.text), editing = true) }
             is TranscriptEvent.Retry -> retryLastTurn()
             TranscriptEvent.LoadOlder -> loadOlder()
             is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
@@ -505,12 +525,15 @@ class ChatViewModel(
             TranscriptEvent.CloseChat -> _nav.tryEmit(ChatNav.CloseChat)
             is TranscriptEvent.Share -> _nav.tryEmit(ChatNav.Share(event.text))
             is TranscriptEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat(event.draft))
-            // A web image opens in the browser, as a link does; this client has no image viewer.
-            is TranscriptEvent.OpenImage -> event.urls.getOrNull(event.index)
-                ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
-                ?.let { _nav.tryEmit(ChatNav.OpenUrl(it)) }
-            // Notes and file links are off in this client (`notesEnabled`, `filePathLinks`).
-            TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes, is TranscriptEvent.OpenFilePath -> Unit
+            is TranscriptEvent.SaveMedia -> _nav.tryEmit(ChatNav.SaveMedia(event.item))
+            is TranscriptEvent.ShareMedia -> _nav.tryEmit(ChatNav.ShareMedia(event.item))
+            is TranscriptEvent.OpenFilePath -> {
+                val id = chatId.value ?: return
+                val cwd = sessions.workspace.value?.chats?.value?.firstOrNull { it.id.value == id }?.cwd.orEmpty()
+                _nav.tryEmit(ChatNav.OpenFile(WorkMapping.resolveFilePath(event.path, cwd), event.line))
+            }
+            // Notes are off in this client (`notesEnabled`).
+            TranscriptEvent.ReachedLiveEdge, is TranscriptEvent.SaveToNotes -> Unit
         }
     }
 
@@ -624,6 +647,7 @@ class ChatViewModel(
                 localError = if (event == ComposerEvent.DismissError) null else l.localError,
                 question = next.question ?: l.question,
                 assist = next.assist.local,
+                editing = next.editing,
             )
         }
         val ws = sessions.workspace.value ?: return
@@ -777,7 +801,7 @@ class ChatViewModel(
             is SwitchState.Running -> return
             is SwitchState.Armed, is SwitchState.Failed -> return switchAndSend(ws, id, prompt, restore)
         }
-        local.update { it.copy(draft = ComposerDraft(), sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
+        local.update { it.copy(draft = ComposerDraft(), editing = false, sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
         viewModelScope.launch {
             val agent = ensureAgent(ws, id)
             if (agent == null) {
@@ -800,7 +824,7 @@ class ChatViewModel(
      */
     private fun switchAndSend(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
         switchDrafts[id.value] = restore
-        local.update { it.copy(draft = ComposerDraft(), localError = null, dismissedError = null) }
+        local.update { it.copy(draft = ComposerDraft(), editing = false, localError = null, dismissedError = null) }
         ws.runSwitch(id, prompt, gateInputs(ws, id))
     }
 
@@ -925,6 +949,7 @@ class ChatViewModel(
             sheet = l.sheet,
             agentName = armed?.name ?: agentName,
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
+            editing = l.editing && !viewOnly,
             assist = ComposerAssist(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,

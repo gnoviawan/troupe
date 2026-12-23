@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -68,7 +70,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,11 +84,14 @@ import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
-/** `CHAT_GUTTER_X` at 412dp: 20dp each side (`chat-layout.ts`, `@[400px]:px-5`). */
-internal val ChatGutter = 20.dp
+/** The transcript's side gutter: v2 `.tx` pads 16dp each side (measured on flow-05 E1: text at 16dp). */
+internal val ChatGutter = 16.dp
 
 /** The thinking row's list key; never a row key (row keys come from the transcript). */
 internal const val THINKING_ROW_KEY = "transcript:thinking"
+
+/** The Edit and resend notice's list key. */
+internal const val EDITING_ROW_KEY = "transcript:editing"
 
 /** The reader's place relative to the live edge. Plain state, owned by the list. */
 @Stable
@@ -206,10 +213,20 @@ internal fun TranscriptList(
     }
     val unread = if (follow.pinned) 0 else TranscriptFollow.unread(rows.size, follow.rowsWhenUnpinned)
 
+    val baseTopPx = with(density) { ListTop.roundToPx() }
+    val fits by remember(listState, baseTopPx) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo, baseTopPx) } }
+    val banner = TranscriptFollow.banner(state.olderHistory, atLiveEdge = follow.pinned, fits = fits)
+
     Box(modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(start = ChatGutter, end = ChatGutter, top = 24.dp, bottom = 24.dp),
+            // "Load more" sits in the flow above the first row (v2 G3), so it covers none of them.
+            contentPadding = PaddingValues(
+                start = ChatGutter,
+                end = ChatGutter,
+                top = if (banner == OlderBanner.LoadMore) LoadMoreTop else ListTop,
+                bottom = 24.dp,
+            ),
             modifier = Modifier
                 .fillMaxSize()
                 // No live region: the shell announces turn events itself (`aria-live="off"` on the phone).
@@ -219,11 +236,18 @@ internal fun TranscriptList(
             state.thinking?.let { thinking ->
                 item(key = THINKING_ROW_KEY, contentType = THINKING_ROW_KEY) { ThinkingRow(thinking, state.agent) }
             }
+            if (state.editing) {
+                item(key = EDITING_ROW_KEY, contentType = EDITING_ROW_KEY) { EditingNotice(Modifier.padding(top = 8.dp)) }
+            }
         }
         EdgeFade(Modifier.align(Alignment.TopCenter), top = true, color = colors.terminalBg)
         EdgeFade(Modifier.align(Alignment.BottomCenter), top = false, color = colors.terminalBg)
-        TranscriptFollow.banner(state.olderHistory, atLiveEdge = follow.pinned)?.let { banner ->
-            OlderHistoryBanner(banner, onRetry = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
+        banner?.let { shown ->
+            if (shown == OlderBanner.LoadMore) {
+                LoadMoreBanner(onLoad = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
+            } else {
+                OlderHistoryBanner(shown, onRetry = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
+            }
         }
         JumpToLatest(
             visible = showJump,
@@ -282,7 +306,44 @@ internal fun OlderHistoryBanner(banner: OlderBanner, onRetry: () -> Unit, modifi
                 OutlineXsButton("Try again", onRetry)
             }
             OlderBanner.StartOfChat -> Text("Start of this chat", style = text, color = colors.mutedForeground)
+            OlderBanner.LoadMore -> Unit
         }
+    }
+}
+
+/** The list's top padding; with "Load more" shown, the pill's 16dp inset, 44dp and an 8dp gap. */
+private val ListTop = 24.dp
+private val LoadMoreTop = 68.dp
+
+/**
+ * v2 G3 "Older messages · Load more": the history glyph and muted 14/20 words with "Load more"
+ * in the foreground, on a `terminal-bg` pill so it reads over the rows it floats on. The whole
+ * pill is the 44dp tap target.
+ */
+@Composable
+internal fun LoadMoreBanner(onLoad: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = TroupeTheme.colors
+    val text = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
+    Row(
+        modifier
+            .padding(top = 16.dp)
+            .heightIn(min = 44.dp)
+            .clip(TroupeRadii.Full)
+            .background(colors.terminalBg)
+            .clickable(role = Role.Button, onClickLabel = "Load older messages", onClick = onLoad)
+            .padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(TroupeIcons.History, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(16.dp))
+        Text(
+            buildAnnotatedString {
+                append("Older messages · ")
+                withStyle(SpanStyle(color = colors.foreground)) { append("Load more") }
+            },
+            style = text,
+            color = colors.mutedForeground,
+        )
     }
 }
 
@@ -307,10 +368,11 @@ private fun OutlineXsButton(label: String, onClick: () -> Unit) {
 }
 
 /**
- * `MessageScrollerButton`: a 44dp round `background` button with a `border` ring and
- * `shadow-md`, ArrowDown 16dp. With unread rows the ring is `foreground/40`, a ping ring pulses and
- * a count badge sits 6dp above. Enters with opacity, 0.96 scale and 8dp rise on the chat spring
- * (stiffness 520, damping 30, mass 0.8).
+ * The jump pill (v2 G3 `.jump`): 36dp tall, 18dp radius, `popover` with the large shadow, the
+ * ArrowDown 16dp then "3 new messages" at 14sp (or "Latest" with nothing unread), 10dp before the
+ * glyph and 14dp after the words; the touch target is 48dp. Enters with opacity, 0.96 scale and an
+ * 8dp rise on the chat spring (stiffness 520, damping 30, mass 0.8); with unread rows a ping ring
+ * pulses behind it.
  */
 @Composable
 internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -332,33 +394,30 @@ internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, mo
     ) {
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
-        Box(contentAlignment = Alignment.Center) {
-            if (unread > 0 && !reduced) PingRing(colors.foreground.copy(alpha = 0.3f))
-            Box(
-                Modifier
-                    .size(44.dp)
-                    .troupeShadow(TroupeTheme.shadows.md, TroupeRadii.Full, if (pressed) colors.muted else colors.background)
-                    .border(1.dp, if (unread > 0) colors.foreground.copy(alpha = 0.4f) else colors.border, TroupeRadii.Full)
-                    .clip(TroupeRadii.Full)
-                    .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-                    .semantics { contentDescription = TranscriptFollow.jumpLabel(unread) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(TroupeIcons.ArrowDown, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(16.dp))
-            }
-            if (unread > 0) {
-                Box(
+        val pill = RoundedCornerShape(18.dp)
+        Box(
+            Modifier
+                .heightIn(min = 48.dp)
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+                .semantics(mergeDescendants = true) { contentDescription = TranscriptFollow.jumpLabel(unread) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                if (unread > 0 && !reduced) PingRing(colors.foreground.copy(alpha = 0.2f), pill)
+                Row(
                     Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = (-6).dp)
-                        .clip(TroupeRadii.Full)
-                        .background(colors.foreground)
-                        .padding(horizontal = 6.dp),
+                        .height(36.dp)
+                        .troupeShadow(TroupeTheme.shadows.md, pill, if (pressed) colors.muted else colors.popover)
+                        .padding(start = 10.dp, end = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    Icon(TroupeIcons.ArrowDown, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(16.dp))
                     Text(
-                        TranscriptFollow.badge(unread),
-                        style = TroupeTheme.typography.numeric.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
-                        color = colors.background,
+                        TranscriptFollow.jumpText(unread),
+                        style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp, fontFeatureSettings = "tnum"),
+                        color = colors.foreground,
+                        maxLines = 1,
                     )
                 }
             }
@@ -366,9 +425,9 @@ internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, mo
     }
 }
 
-/** Tailwind `animate-ping`: scale 1 -> 2 and fade out, 1s, forever. */
+/** A softer `animate-ping` for a wide pill: scale 1 -> 1.3 and fade out, 1s, forever. */
 @Composable
-private fun PingRing(color: Color) {
+private fun androidx.compose.foundation.layout.BoxScope.PingRing(color: Color, shape: androidx.compose.ui.graphics.Shape) {
     val t by rememberInfiniteTransition(label = "ping").animateFloat(
         initialValue = 0f,
         targetValue = 1f,
@@ -377,13 +436,13 @@ private fun PingRing(color: Color) {
     )
     Box(
         Modifier
-            .size(44.dp)
+            .matchParentSize()
             .graphicsLayer {
-                val s = 1f + t
+                val s = 1f + 0.3f * t
                 scaleX = s
                 scaleY = s
                 alpha = 1f - t
             }
-            .background(color, TroupeRadii.Full),
+            .background(color, shape),
     )
 }

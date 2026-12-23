@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.design.AgentLogoSpec
+import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 
 /**
  * Everything the chat transcript draws. Plain immutable data: the wiring unit maps the session
@@ -39,6 +40,11 @@ data class ChatTranscriptUiState(
     val newChatDraft: String? = null,
     /** The computer the chat runs on, for "This chat ended on <computer>"; null reads "your computer". */
     val hostName: String? = null,
+    /**
+     * A message is back in the composer for Edit and resend (v2 G2): the transcript's foot says
+     * what sending it does.
+     */
+    val editing: Boolean = false,
 )
 
 /** The agent a chat runs (`ChatSummary.agentConfigId` resolved against the agent list). */
@@ -101,6 +107,8 @@ sealed interface TranscriptRow {
         val editText: String = text,
         /** Another agent wrote it: a subagent's prompt reads "From Claude Code" (mockup `d-subagent-detail`). */
         val from: String? = null,
+        /** The chat's last prompt on a writable, idle chat: its menu offers "Retry from here". */
+        val retryOffered: Boolean = false,
     ) : TranscriptRow
 
     /**
@@ -178,8 +186,11 @@ sealed interface TranscriptEvent {
     /** A file-path link was tapped: open it in the editor. */
     data class OpenFilePath(val path: String, val line: Int?) : TranscriptEvent
 
-    /** An image in a reply was tapped: open the viewer at [index]. */
-    data class OpenImage(val urls: List<String>, val index: Int) : TranscriptEvent
+    /** The lightbox's Save: keep [item] in the device's Pictures or Movies. */
+    data class SaveMedia(val item: ReplyMediaItem) : TranscriptEvent
+
+    /** The lightbox's Share: hand [item]'s file to the system share sheet. */
+    data class ShareMedia(val item: ReplyMediaItem) : TranscriptEvent
 
     /** Hand [text] to the system share sheet. */
     data class Share(val text: String) : TranscriptEvent

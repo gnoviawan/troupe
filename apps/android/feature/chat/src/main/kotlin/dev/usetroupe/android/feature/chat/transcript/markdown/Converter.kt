@@ -11,7 +11,7 @@ internal class Converter(options: MarkdownOptions) {
             val inlines = inline.parse(b.text, tail)
             MdHeading(b.level, inlines, slug(inlines.plainText()))
         }
-        is PCode -> MdCodeBlock(b.language, b.code, b.closed)
+        is PCode -> MdCodeBlock(b.language, b.code, b.closed, b.title)
         is PHr -> MdThematicBreak
         is PQuote -> MdBlockquote(blocks(b.children, tail))
         is PList -> MdList(

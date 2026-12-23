@@ -6,7 +6,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** Which actions the long-press sheet offers, and what Copy, Copy as Markdown and Share hand over. */
+/** Which actions the long-press menu offers, where it opens, and what Copy, Copy as Markdown and Share hand over. */
 class MessageActionsTest {
     private val reply = TranscriptRow.Assistant(
         key = "a1",
@@ -18,21 +18,32 @@ class MessageActionsTest {
     private val prompt = TranscriptRow.User(key = "u1", messageId = "t1", text = "Why does the login test fail?")
 
     @Test
-    fun aReplyOffersTheSafeActionsThenRetryUnderTheDivider() {
+    fun aReplyOffersCopyAndRetryAboveTheDividerAndSelectTextBelow() {
         val actions = sheetActions(reply, notesEnabled = false)
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.CopyMarkdown, SheetAction.Share, SheetAction.Retry),
+            listOf(SheetAction.Copy, SheetAction.CopyMarkdown, SheetAction.Retry, SheetAction.SelectText, SheetAction.Share),
             actions,
         )
-        assertEquals(listOf(SheetAction.Retry), actions.filter { it.changesChat })
+        assertEquals(listOf(SheetAction.SelectText, SheetAction.Share), actions.filter { it.belowDivider })
+        assertEquals(listOf("Copy", "Copy as Markdown", "Retry from here", "Select text", "Share"), actions.map { it.label })
     }
 
     @Test
-    fun aPromptOffersEditInsteadOfRetryAndNoMarkdownCopy() {
+    fun aPromptOffersEditAndResendAndNoMarkdownCopy() {
         assertEquals(
-            listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share, SheetAction.Edit),
+            listOf(SheetAction.Copy, SheetAction.Edit, SheetAction.SelectText, SheetAction.Share),
             sheetActions(prompt, notesEnabled = false, editEnabled = true),
         )
+        assertEquals("Edit and resend", SheetAction.Edit.label)
+    }
+
+    @Test
+    fun theMenuOpensAboveTheMessageOnItsSideElseBelow() {
+        val message = androidx.compose.ui.geometry.Rect(0f, 1200f, 1000f, 1400f)
+        assertEquals(MenuPosition(x = 1080 - 48 - 720, y = 1200 - 24 - 600), menuPosition(1080, 2400, 720, 600, message, alignEnd = true, gap = 24, margin = 48))
+        assertEquals(MenuPosition(x = 48, y = 1200 - 24 - 600), menuPosition(1080, 2400, 720, 600, message, alignEnd = false, gap = 24, margin = 48))
+        val nearTop = androidx.compose.ui.geometry.Rect(0f, 100f, 1000f, 300f)
+        assertEquals(MenuPosition(x = 48, y = 300 + 24), menuPosition(1080, 2400, 720, 600, nearTop, alignEnd = false, gap = 24, margin = 48))
     }
 
     @Test
@@ -43,6 +54,7 @@ class MessageActionsTest {
         assertFalse(SheetAction.Retry in replyActions)
         assertFalse(SheetAction.Edit in promptActions)
         assertEquals(listOf(SheetAction.Copy, SheetAction.SelectText, SheetAction.Share), promptActions)
+        assertFalse(SheetAction.Retry in sheetActions(prompt.copy(retryOffered = false), notesEnabled = false))
     }
 
     @Test

@@ -1,0 +1,104 @@
+# C4: reading a reply (v2 flows E and G). Against the fake agent (tests/e2e/fake-longrun-agent.ts),
+# `[READ]` answers with one markdown reply: a heading, a code block whose fence names
+# `login.css`, a table of numbers, four inline images, a path in inline code and a long bare URL
+# on its own line. The flow checks:
+# - the code card's header names the file and its copy button puts the code on the clipboard;
+# - the table and the link card render (the card shows the page title, or the full URL when the
+#   host can't preview it);
+# - an image tile opens the full-screen viewer with Close, Save and Share;
+# - a long press on the reply opens its menu: Copy, Retry from here, Select text.
+# The list follows the live edge, so the reply lands scrolled to its end (images, link card); the
+# flow checks that end first, then scrolls up to the heading and back down.
+# Pass screenshots: reply-media, reply, copied, lightbox, menu.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: C4-reading
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[READ] C4 reading"
+- extendedWaitUntil:
+    visible: "Checked against:"
+    timeout: 30000
+# hideKeyboard presses Back, which leaves the chat when no keyboard is up, so it only runs when
+# the keyboard's "Switch input method" key shows.
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- assertVisible: "(?s).*example\\.com.*"
+- assertVisible: "Footer before"
+- takeScreenshot: reply-media
+- scrollUntilVisible:
+    element: "Footer fix"
+    direction: UP
+- assertVisible: "(?s).*short screens lose the form.*"
+- assertVisible: "login.css"
+- takeScreenshot: reply
+- scrollUntilVisible:
+    element: "Copy code"
+    direction: DOWN
+# The button shows its tick ("Copied") for 1.5 s, as the web does; Maestro's wait after a tap
+# outlasts that, so the flow reads the clipboard instead: it pastes into the composer.
+- tapOn: "Copy code"
+- longPressOn: "Message"
+- tapOn: "Paste"
+# The code card shows the same text, so the composer is picked by its focus.
+- extendedWaitUntil:
+    visible:
+      text: "(?s).*margin-top: auto;.*"
+      focused: true
+    timeout: 10000
+- takeScreenshot: copied
+# Clear the draft. Paste from the selection toolbar usually leaves the keyboard down and the list
+# where it was; if the keyboard came up, the list went back to the live edge, below the table, so
+# the table is looked for upward either way.
+- longPressOn:
+    text: "(?s).*margin-top: auto;.*"
+    focused: true
+- tapOn: "Select all"
+- pressKey: Backspace
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- scrollUntilVisible:
+    element: "38.9 s"
+    direction: UP
+- assertVisible: "visual"
+# Centred, so the "Latest" pill at the foot of the list never sits under the tap.
+- scrollUntilVisible:
+    element: "Footer before"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Footer before"
+- extendedWaitUntil:
+    visible: "Close"
+    timeout: 10000
+- assertVisible: "1 of 4"
+- assertVisible: "Save"
+- assertVisible: "Share"
+- takeScreenshot: lightbox
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "1 of 4"
+    timeout: 10000
+- scrollUntilVisible:
+    element: "Checked against:"
+    direction: DOWN
+    centerElement: true
+- longPressOn: "Checked against:"
+- extendedWaitUntil:
+    visible: "Select text"
+    timeout: 10000
+- assertVisible: "Retry from here"
+- takeScreenshot: menu
+- back
+- extendedWaitUntil:
+    notVisible: "Select text"
+    timeout: 10000
+- stopRecording
