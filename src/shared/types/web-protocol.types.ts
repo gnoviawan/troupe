@@ -366,6 +366,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_routine_cancel_run: ['idempotent', null],
   crew_routine_delete: ['idempotent', null],
   crew_routine_ask: ['command', 'payload'],
+  crew_app_checks: ['read', null],
+  crew_app_sample: ['read', null],
   crew_list: ['read', null],
   crew_member_upsert: ['idempotent', null],
   crew_member_let_go: ['command', 'payload'],
