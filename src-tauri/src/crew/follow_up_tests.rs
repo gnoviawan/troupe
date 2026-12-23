@@ -397,7 +397,7 @@ fn a_set_aside_ledger_copy_loses_its_edited_text_after_a_day() {
     let old_moved = copy("unreadable-1", &with_text, 25);
     let recent = copy("corrupt-2-0.bak", &with_text, 23);
     let without_text = copy("corrupt-3-0.bak", r#"{"requests":["#, 25);
-    CrewStore::open(dir.path());
+    drop(CrewStore::open(dir.path()));
     assert!(!old.exists() && !old_moved.exists());
     assert!(recent.exists() && without_text.exists());
 }

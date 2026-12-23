@@ -545,7 +545,11 @@ async fn an_automation_of_a_newer_build_does_not_stop_the_others() {
             "edges": [edge("trigger", "out", "only")]
         });
         let when = json!({ "kind": "every", "every_ms": 10_000, "anchor_ms": 0 });
-        approved(&f.te, graph, json!({ "kind": "schedule", "schedule": when }))
+        approved(
+            &f.te,
+            graph,
+            json!({ "kind": "schedule", "schedule": when }),
+        )
     };
     let (newer, a) = (every_10s(), every_10s());
     f.te.store.raw_sql(&format!(
