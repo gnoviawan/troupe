@@ -122,7 +122,10 @@ fn a_public_post_asks_past_a_rule_and_allow_everything() {
         assert_eq!(store.approve_request(&mut named, &context, &registry()).unwrap(), None);
         assert_eq!(named.always_asks.as_deref(), Some("public_posting"), "{tool} {action}");
     }
-    assert_ne!(ask(json!({"text": "post"})), Some("public_posting"), "text is not an action");
+    assert_eq!(ask(json!({"text": "read"})), Some("public_posting"), "text is not an action");
+    managed.tool_name = Some("manage_posts".into());
+    let context = GuardContext::from_raw(Some(&json!({"text": "create"})));
+    assert_ne!(fired_guard(&store.state().members[0], &managed, &context, &registry()), Some("public_posting"));
 }
 
 #[test]

@@ -130,6 +130,26 @@ async fn a_crash_before_the_wake_leaves_it_to_the_next_boot() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_owed_wake_goes_out_past_many_newer_runs() {
+    let h = WakeHarness::with_turns(vec![]);
+    died_before_the_wake(&h).await;
+    let mut file: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(ledger_file(&h)).unwrap()).unwrap();
+    let runs = file["runs"].as_array_mut().unwrap();
+    let newer = runs[0]["endedAt"].as_u64().unwrap() + 1;
+    for at in 0..70 {
+        let mut entry = old_entry(&format!("sub-0000000001{at:02}"), "Newer run", "failed");
+        entry["endedAt"] = newer.into();
+        runs.push(entry);
+    }
+    std::fs::write(ledger_file(&h), file.to_string()).unwrap();
+
+    let engine = restarted(&h, None);
+    assert!(!engine.ledger.lock().runs.contains_key(&run()));
+    assert_eq!(engine.wake.pending_count(CHAT), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_crash_after_the_wake_was_accepted_does_not_send_it_twice() {
     let h = WakeHarness::with_turns(vec![]);
     died_before_the_wake(&h).await;

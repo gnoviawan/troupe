@@ -1855,16 +1855,20 @@ content, or in a tool or action whose name does not say it.
 A call posts publicly when its tool name, or an action in the arguments of a
 generic tool, says it publishes to an audience: `publish`, a new post, tweet or
 reel (`create_post`, `LINKEDIN_CREATE_POST`), or `post`/`share` of an update,
-status or story. When the tool's name or its MCP server names a public network
-(LinkedIn, YouTube, Reddit and similar), an upload, a submission or anything else
-that is created or shared there counts too (`youtube_upload_video`). An action is
-read together with the tool's name and its server: `manage` on such a server with
-`{action: "create"}` or `{action: "upload_video"}`, or `medium_api` on any server
+status or story. An action is read together with the tool's name: `manage_posts`
 with `{action: "create"}`. A name with several operations asks when one of them
-posts (`create_post_and_send_message`). A message to a person, a channel or a thread, a
-comment, an HTTP `post_request`, a draft, and reading or removing a post are not
-public posts. The host cannot recognize a post on a network it does not know, or one
-whose name does not say it.
+posts (`create_post_and_send_message`). A message to a person, a channel or a
+thread, a comment, an HTTP `post_request`, a draft, and reading or removing a post
+are not public posts.
+
+When the tool's name or its MCP server names a public network (LinkedIn, YouTube,
+Reddit and similar), it is the other way around: every call counts as a public
+post unless it is clearly a read or a direct message. A read starts with a word
+such as `get`, `list` or `search` and has no posting word. So a comment, a draft,
+a like and an unknown name ask there too, and so does `manage` without an action
+or with any action but a read or a direct message. An action does not excuse a
+tool whose name says something else (`reply` with `{action: "get"}`). The host
+cannot recognize a post on a network it does not know whose name does not say it.
 
 Guard summaries are cached under the original ACP session before child traffic
 is re-addressed to its root. Sparse requests also recover their title and

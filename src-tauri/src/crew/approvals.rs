@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{setup_asks_less, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -124,7 +124,9 @@ impl GuardContext {
     }
 
     fn posts(&self, tool_name: &str) -> bool {
-        self.actions.iter().any(|action| posts_as(action, tool_name))
+        // On a public network the action says what a generic tool does.
+        let by_name = self.actions.is_empty() || !on_public_network(tool_name);
+        (by_name && posts_publicly(tool_name)) || self.actions.iter().any(|action| posts_as(action, tool_name))
     }
 }
 
@@ -321,7 +323,7 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
-    if posts_publicly(tool_name) || context.posts(tool_name) { return Some("public_posting"); }
+    if context.posts(tool_name) { return Some("public_posting"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
     if app == App::NotGiven { return Some("unassigned_app"); }
     let unverified = app == App::Unknown

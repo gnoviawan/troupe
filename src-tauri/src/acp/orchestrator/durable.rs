@@ -120,15 +120,13 @@ impl OrchestratorEngine {
     pub(crate) fn resend_owed_wakes(self: &Arc<Self>) {
         let mut chats: BTreeMap<String, Vec<WakeNotice>> = BTreeMap::new();
         for entry in self.durable.entries() {
+            // Not from the engine's own ledger, which keeps few ended runs.
+            let run = entry.to_run();
             let Some(owed) = entry.owed_wake else {
                 continue;
             };
-            let ledger = self.ledger.lock();
-            let Some(restored) = ledger.runs.get(&RunId(entry.run_id)) else {
-                continue;
-            };
-            let summary = restored.summary(self.durable.on_disk());
-            let notice = settled_notice(restored, summary, Some(owed));
+            let summary = run.summary(self.durable.on_disk());
+            let notice = settled_notice(&run, summary, Some(owed));
             chats.entry(entry.root_chat_id).or_default().push(notice);
         }
         for (root, notices) in chats {
