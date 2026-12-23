@@ -3,7 +3,11 @@
 
 use chrono_tz::Tz;
 
-use super::events::{day_start, summary, AppItems};
+use super::engine::poll::{
+    APP_NOT_CONNECTED, APP_SIGN_IN_NEEDED, APP_TOOL_MISSING, APP_TOOL_NOT_READ_ONLY,
+    APP_UNAVAILABLE,
+};
+use super::events::{day_start, summary, AppItems, ITEMS_INVALID, MAX_LISTED, TOO_MANY_ITEMS};
 use super::mcp::{Listing, McpFailure};
 use super::model::{Automation, Issue, IssueCode};
 use super::policy::trigger_summary;
@@ -13,65 +17,89 @@ use super::service::{argument_issues, AutomationService, ServiceError, ServiceRe
 use super::suggest::host_timezone;
 use crate::crew::model::MemberId;
 
+pub(super) fn one_issue(code: IssueCode, message: String) -> ServiceError {
+    ServiceError::HasIssues(vec![Issue {
+        node_id: None,
+        code,
+        message,
+    }])
+}
+
+/// Why `tool` of `app` cannot be checked, for a person. `reason` is the stop
+/// reason a check would fail with. Never what the app said.
+pub(super) fn refusal(reason: &str, app: &str, tool: &str) -> ServiceError {
+    let (code, message) = match reason {
+        APP_NOT_CONNECTED => (
+            IssueCode::UnknownMcpServer,
+            format!("{app:?} is not one of this member's apps"),
+        ),
+        APP_SIGN_IN_NEEDED => (
+            IssueCode::McpServerUnavailable,
+            format!("{app} needs a sign-in; sign in to it in the MCP settings"),
+        ),
+        APP_UNAVAILABLE => (
+            IssueCode::McpServerUnavailable,
+            format!("{app} did not answer; try again when it works"),
+        ),
+        APP_TOOL_MISSING => (
+            IssueCode::UnknownMcpTool,
+            format!("{app} has no tool {tool:?}"),
+        ),
+        APP_TOOL_NOT_READ_ONLY => (
+            IssueCode::McpToolNotReadOnly,
+            format!("{app} does not mark {tool:?} as read-only, so a routine cannot check with it"),
+        ),
+        ITEMS_INVALID => (
+            IssueCode::AppItemsInvalid,
+            format!("{app} answered, but not with items that these fields fit"),
+        ),
+        TOO_MANY_ITEMS => (
+            IssueCode::AppItemsInvalid,
+            format!("{app} answered more than {MAX_LISTED} items; ask it for fewer"),
+        ),
+        _ => (
+            IssueCode::AppCheckFailed,
+            format!(
+                "{app} gave no answer that can be read; the arguments may be wrong, or the answer too long"
+            ),
+        ),
+    };
+    one_issue(code, message)
+}
+
 impl AutomationService {
     /// Asks the app now whether `source` can be checked: it is one of the
     /// member's, it answers, and the tool is there, takes these arguments and
     /// says that it only reads. A person turns on no routine without this.
     pub async fn check_app(&self, member: &MemberId, source: &AppItems) -> ServiceResult<()> {
         let scope = Scope::member_key(member);
-        let refuse = |code, message: String| {
-            Err(ServiceError::HasIssues(vec![Issue {
-                node_id: None,
-                code,
-                message,
-            }]))
-        };
         let mcp = self.engine().mcp();
         let Some(server) = mcp.server(&scope, &source.server_id) else {
-            return refuse(
-                IssueCode::UnknownMcpServer,
-                format!("{:?} is not one of this member's apps", source.server_id),
-            );
+            return Err(refusal(APP_NOT_CONNECTED, &source.server_id, &source.tool));
         };
-        let app = &server.name;
+        let refuse = |reason| Err(refusal(reason, &server.name, &source.tool));
         let tools = match mcp.list(&scope, &server).await {
             Listing::Ready { tools, .. } => tools,
             Listing::Failed {
                 failure: McpFailure::AuthRequired,
                 ..
-            } => {
-                return refuse(
-                    IssueCode::McpServerUnavailable,
-                    format!("{app} needs a sign-in; sign in to it in the MCP settings"),
-                )
-            }
-            Listing::Failed { .. } | Listing::Pending => {
-                return refuse(
-                    IssueCode::McpServerUnavailable,
-                    format!("{app} did not answer; try again when it works"),
-                )
-            }
+            } => return refuse(APP_SIGN_IN_NEEDED),
+            Listing::Failed { .. } | Listing::Pending => return refuse(APP_UNAVAILABLE),
         };
         let Some(tool) = tools.iter().find(|tool| tool.name == source.tool) else {
-            return refuse(
-                IssueCode::UnknownMcpTool,
-                format!("{app} has no tool {:?}", source.tool),
-            );
+            return refuse(APP_TOOL_MISSING);
         };
         if !tool.read_only {
-            return refuse(
-                IssueCode::McpToolNotReadOnly,
-                format!(
-                    "{app} does not mark {:?} as read-only, so a routine cannot check with it",
-                    source.tool
-                ),
-            );
+            return refuse(APP_TOOL_NOT_READ_ONLY);
         }
         let problems = argument_issues(tool, &source.arguments);
         if problems.is_empty() {
             Ok(())
         } else {
-            refuse(IssueCode::InvalidMcpArguments, problems.join("; "))
+            Err(one_issue(
+                IssueCode::InvalidMcpArguments,
+                problems.join("; "),
+            ))
         }
     }
 

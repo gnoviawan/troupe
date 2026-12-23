@@ -12,7 +12,7 @@ mod http;
 mod mcp;
 mod nodes;
 mod park;
-mod poll;
+pub(super) mod poll;
 mod workdir;
 
 use std::collections::HashMap;

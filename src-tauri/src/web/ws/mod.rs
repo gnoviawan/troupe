@@ -77,6 +77,7 @@ mod codex_accounts;
 mod commands;
 mod connect;
 mod crew;
+mod crew_app_checks;
 mod crew_approvals;
 mod crew_rooms;
 mod crew_routines;
