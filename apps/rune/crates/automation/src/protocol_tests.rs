@@ -233,36 +233,26 @@ fn covered_view(s: &Pressed, _: &mut Cx<Pressed>) -> El {
         .children(s.covered.then_some(over))
 }
 
-#[test]
-fn a_click_by_key_waits_for_what_covers_it() {
-    let click = |key: &str| Command::Click(ClickAt::Key { key: key.into() });
-    let covered = Pressed {
-        covered: true,
+/// Clicks `key` and runs the frame that calls the handlers a click queues. Returns the reply and
+/// how often each button was pressed.
+fn click_covered(covered: bool, key: &str) -> (Result<(), String>, usize, usize) {
+    let state = Pressed {
+        covered,
         ..Pressed::default()
     };
-    let mut rt = Runtime::new(covered, covered_view, (100.0, 40.0), Env::new(true, 1.0));
+    let mut rt = Runtime::new(state, covered_view, (100.0, 40.0), Env::new(true, 1.0));
     rt.frame(0.0);
-    assert_eq!(
-        act(&mut rt, &click("under")),
-        Err("under is covered by over".into())
-    );
-    assert_eq!(
-        (rt.state.under, rt.state.over),
-        (0, 0),
-        "nothing was pressed"
-    );
+    let reply = act(&mut rt, &Command::Click(ClickAt::Key { key: key.into() }));
+    rt.frame(1.0 / 60.0);
+    (reply.map(|_| ()), rt.state.under, rt.state.over)
+}
 
-    let mut rt = Runtime::new(
-        Pressed::default(),
-        covered_view,
-        (100.0, 40.0),
-        Env::new(true, 1.0),
-    );
-    rt.frame(0.0);
-    assert!(act(&mut rt, &click("under")).is_ok());
-    assert!(
-        act(&mut rt, &click("around")).is_ok(),
-        "what is inside it takes the press"
-    );
-    assert_eq!(rt.state.under, 2);
+#[test]
+fn a_click_by_key_waits_for_what_covers_it() {
+    let refused = Err("under is covered by over".into());
+    assert_eq!(click_covered(true, "under"), (refused, 0, 0));
+    assert_eq!(click_covered(true, "over"), (Ok(()), 0, 1));
+    assert_eq!(click_covered(false, "under"), (Ok(()), 1, 0));
+    // What is inside the keyed element takes its press.
+    assert_eq!(click_covered(false, "around"), (Ok(()), 1, 0));
 }
