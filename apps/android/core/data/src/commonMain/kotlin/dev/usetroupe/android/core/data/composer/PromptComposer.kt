@@ -35,74 +35,99 @@ sealed interface PendingAttachment {
     ) : PendingAttachment
 }
 
-/**
- * A project file picked from the `@` menu. The draft shows `@[display]`; a send turns each one
- * still in the text into `([display])` plus a `resource_link` to [absPath]
- * (`lib/skill-tokens.ts` `fileToken`, `lib/composer/retry-wire.ts` `fileMentionBlocks`).
- */
+/** A project file or folder, as the `@` menu lists it. */
 data class FileMention(val display: String, val absPath: String) {
-    val token: String get() = "@$display"
-
     /** A folder (`isFolderTokenPath`): the send writes its bare path and links nothing. */
     val isFolder: Boolean get() = absPath.endsWith("/")
+
+    val token: PromptToken.File get() = PromptToken.File(display, absPath)
 }
+
+/** A skill a send cites: the agent reads its body from [path] (`lib/skills-prompt.ts` `FramedSkill`). */
+data class SkillRef(val name: String, val path: String)
 
 /**
- * An agent skill picked from the `/` menu (`GET /skills`, `AgentSkillSummary`). The draft shows
- * `/[name]`; a send frames the prompt with the skill's [path] (`lib/skills-prompt.ts`).
+ * What one send carries. [text] is the user's own words in display form (pill tokens included), and
+ * when the prompt is more than plain text, [blocks] is what goes out.
  */
-data class SkillRef(val name: String, val path: String) {
-    val token: String get() = "/$name"
-}
+data class OutgoingPrompt(val text: String, val blocks: PromptBlocks? = null)
 
-/** What one send carries: the user's [text] and, when the draft holds more than text, its ACP blocks. */
-data class OutgoingPrompt(val text: String, val blocks: PromptBlocks? = null) {
-    /** The queue's Edit can put it back into the draft only when nothing but text would be lost. */
-    val textOnly: Boolean get() = blocks == null
-}
+/** What [composePrompt] and [resendPrompt] made of a draft. */
+sealed interface ComposeResult {
+    /** Nothing to send. */
+    data object Empty : ComposeResult
 
-/** The draft parts a send reads. */
-data class PromptDraft(
-    val text: String,
-    val attachments: List<PendingAttachment> = emptyList(),
-    val mentions: List<FileMention> = emptyList(),
-    val skills: List<SkillRef> = emptyList(),
-)
-
-/**
- * The prompt a draft sends, or null when there is nothing to send
- * (`components/chat/composer-send-blocks.ts` `buildComposerSend`):
- * - text alone goes as plain text;
- * - attachments add one block each after the text block; with no mention or skill the wire is
- *   also what the bubble shows, so no display copy goes;
- * - each mention whose `@display` is still in the text reads `(display)` on the wire and adds a
- *   `resource_link`, deduped by uri (`dedupeAttachmentBlocks`);
- * - skills frame the wire text (`formatPromptWithSkills`).
- * With a mention or a skill the display keeps the user's own text (`displayContent`,
- * `src-tauri/src/web/ws/prompts.rs`: it becomes the recorded `user_prompt`).
- */
-fun composePrompt(draft: PromptDraft): OutgoingPrompt? {
-    val display = draft.text.trim()
-    val mentions = draft.mentions.filter { containsToken(draft.text, it.token) }.distinctBy { it.absPath }
-    val skills = draft.skills.filter { containsToken(draft.text, it.token) }.distinctBy { it.name }
-    val attachmentBlocks = draft.attachments.map(::attachmentBlock)
-    if (mentions.isEmpty() && skills.isEmpty()) {
-        if (attachmentBlocks.isEmpty()) return display.takeIf { it.isNotEmpty() }?.let { OutgoingPrompt(it) }
-        return OutgoingPrompt(display, PromptBlocks(textBlock(display) + attachmentBlocks))
+    /** No path is known for this skill, so the agent could not read it. The draft stays. */
+    data class MissingSkill(val name: String) : ComposeResult {
+        /** The PWA's own words (`use-chat-composer.ts` `buildPromptParts`). */
+        val message: String get() = "Skill '$name' is missing a path"
     }
-    var inline = draft.text
-    for (skill in skills) inline = replaceToken(inline, skill.token, "(${skill.name})")
-    for (mention in mentions) inline = replaceToken(inline, mention.token, if (mention.isFolder) mention.display else "(${mention.display})")
-    val wireText = frameSkills(skills, inline.trim())
-    val wire = dedupeLinks(textBlock(wireText) + attachmentBlocks + mentions.filterNot { it.isFolder }.map(::mentionBlock))
-    val shown = dedupeLinks(textBlock(display) + attachmentBlocks)
-    return OutgoingPrompt(display, PromptBlocks(wire, shown))
+
+    data class Ready(val prompt: OutgoingPrompt) : ComposeResult
 }
+
+/**
+ * The prompt a draft sends: `buildPromptParts` (`components/chat/use-chat-composer.ts:381-435`)
+ * followed by `buildComposerSend` (`components/chat/composer-send-blocks.ts:29-93`). [display] is the
+ * draft in display form, its pills as sentinel tokens. `ComposerVectorsTest` holds the two clients to
+ * the same bytes.
+ */
+fun composePrompt(display: String, attachments: List<PendingAttachment> = emptyList(), skillPaths: Map<String, String> = emptyMap()): ComposeResult {
+    val tokens = promptTokens(display)
+    val skills = resolveSkills(tokens, skillPaths) { return ComposeResult.MissingSkill(it) }
+    val wireText = composerWireText(display, skills)
+    val files = fileBlocks(tokens)
+    if (wireText.isEmpty() && attachments.isEmpty() && files.isEmpty()) return ComposeResult.Empty
+    val trimmed = display.jsTrim()
+    // A folder rides as text only, so on its own it is a plain prompt in both clients.
+    val pills = tokens.filterNot { it is PromptToken.File && it.isFolder }
+    val blocks = when {
+        attachments.isNotEmpty() -> {
+            val added = attachments.map(::attachmentBlock)
+            PromptBlocks(
+                wire = dedupeLinks(textBlock(wireText) + added + files),
+                display = if (pills.isNotEmpty()) dedupeLinks(textBlock(display) + added) else null,
+            )
+        }
+        pills.isEmpty() -> null
+        // `buildComposerSend` trims the display only when every pill is a command, a quote or a tool.
+        pills.all { it is PromptToken.Command || it is PromptToken.Context || it is PromptToken.Tool } ->
+            PromptBlocks(textBlock(wireText), textBlock(trimmed))
+        else -> PromptBlocks(dedupeLinks(textBlock(wireText) + files), textBlock(display))
+    }
+    return ComposeResult.Ready(OutgoingPrompt(if (blocks == null) wireText else trimmed, blocks))
+}
+
+/**
+ * A sent prompt again, from the blocks its bubble shows (`retryWireBlocks`,
+ * `lib/composer/retry-wire.ts:102-121`). The display goes back unchanged, so the new bubble keeps
+ * its pills and attachments.
+ */
+fun resendPrompt(display: List<ContentBlock>, skillPaths: Map<String, String>): ComposeResult {
+    val text = display.filterIsInstance<ContentBlock.Text>().joinToString("") { it.text }
+    val tokens = promptTokens(text)
+    val skills = resolveSkills(tokens, skillPaths) { return ComposeResult.MissingSkill(it) }
+    val wireText = composerWireText(text, skills)
+    val wire = dedupeLinks(textBlock(wireText) + display.filterNot { it is ContentBlock.Text } + fileBlocks(tokens))
+    if (wire.isEmpty()) return ComposeResult.Empty
+    val plain = tokens.isEmpty() && display.all { it is ContentBlock.Text }
+    return ComposeResult.Ready(if (plain) OutgoingPrompt(wireText) else OutgoingPrompt(text.jsTrim(), PromptBlocks(wire, display)))
+}
+
+private inline fun resolveSkills(tokens: List<PromptToken>, paths: Map<String, String>, missing: (String) -> Nothing): List<SkillRef> =
+    tokens.filterIsInstance<PromptToken.Skill>().map { it.name }.distinct()
+        .map { name -> SkillRef(name, paths[name]?.takeIf { it.isNotEmpty() } ?: missing(name)) }
+
+/** `fileMentionBlocks`: one `resource_link` per file, by path. A folder links nothing. */
+private fun fileBlocks(tokens: List<PromptToken>): List<ContentBlock> = tokens.filterIsInstance<PromptToken.File>()
+    .filterNot { it.isFolder }
+    .distinctBy { it.absPath }
+    .map { ContentBlock.ResourceLink(uri = pathToFileUrl(it.absPath), name = it.display, mimeType = guessMimeType(it.display)) }
 
 /** `formatPromptWithSkills`: `# Agent Skills`, one `name: path` line per skill, `---`, then the text. */
 fun frameSkills(skills: List<SkillRef>, userText: String): String {
     val lines = skills.filter { it.name.isNotBlank() && it.path.isNotBlank() }.distinctBy { it.name }
-        .map { "${it.name.trim()}: ${it.path.trim()}" }
+        .map { "${it.name.jsTrim()}: ${it.path.jsTrim()}" }
     if (lines.isEmpty()) return userText
     val section = "# Agent Skills\n\n${lines.joinToString("\n")}"
     return if (userText.isEmpty()) section else "$section\n\n---\n\n$userText"
@@ -120,52 +145,13 @@ fun attachmentBlock(attachment: PendingAttachment): ContentBlock = when (attachm
     )
 }
 
-/** `attachmentToBlock` for a `file-ref`: `{type:"resource_link", uri:"file://…", name, mimeType}`. */
-fun mentionBlock(mention: FileMention): ContentBlock =
-    ContentBlock.ResourceLink(uri = pathToFileUrl(mention.absPath), name = mention.display, mimeType = guessMimeType(mention.display))
-
 /** `dedupeAttachmentBlocks`: a second `resource_link` to the same uri is dropped. */
 fun dedupeLinks(blocks: List<ContentBlock>): List<ContentBlock> {
     val seen = HashSet<String>()
     return blocks.filter { it !is ContentBlock.ResourceLink || seen.add(it.uri) }
 }
 
-private fun textBlock(text: String): List<ContentBlock> = if (text.isBlank()) emptyList() else listOf(ContentBlock.Text(text))
-
-/**
- * True when [token] stands as its own word in [text]: at the start or after whitespace, and
- * before the end, whitespace or closing punctuation. `@src/a.ts` does not match `@src/a.tsx`.
- */
-fun containsToken(text: String, token: String): Boolean = tokenStarts(text, token).any()
-
-/** Every standalone [token] in [text] replaced by [with]. */
-fun replaceToken(text: String, token: String, with: String): String {
-    val starts = tokenStarts(text, token).toList()
-    if (starts.isEmpty()) return text
-    val out = StringBuilder()
-    var last = 0
-    for (start in starts) {
-        out.append(text, last, start).append(with)
-        last = start + token.length
-    }
-    return out.append(text, last, text.length).toString()
-}
-
-private fun tokenStarts(text: String, token: String): Sequence<Int> = sequence {
-    if (token.isEmpty()) return@sequence
-    var from = 0
-    while (true) {
-        val at = text.indexOf(token, from)
-        if (at < 0) break
-        val end = at + token.length
-        val before = at == 0 || text[at - 1].isWhitespace()
-        val after = end == text.length || text[end].isWhitespace() || text[end] in TOKEN_TRAILERS
-        if (before && after) yield(at)
-        from = at + 1
-    }
-}
-
-private const val TOKEN_TRAILERS = ".,;:!?)"
+private fun textBlock(text: String): List<ContentBlock> = if (text.jsTrim().isEmpty()) emptyList() else listOf(ContentBlock.Text(text))
 
 /** The PWA's `MAX_IMAGE_BYTES`: a bigger image is refused. */
 const val MAX_IMAGE_BYTES: Long = 10L * 1024 * 1024

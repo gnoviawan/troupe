@@ -18,9 +18,6 @@ data class MentionTrigger(val start: Int, val end: Int, val query: String)
  */
 data class SlashTrigger(val start: Int, val end: Int, val filter: String)
 
-/** A text edit's result: the new text and where the caret goes. */
-data class TextEdit(val text: String, val caret: Int)
-
 fun findMentionTrigger(text: String, caret: Int): MentionTrigger? {
     if (caret <= 0 || caret > text.length) return null
     var at = caret - 1
@@ -39,40 +36,6 @@ fun findSlashTrigger(text: String, caret: Int): SlashTrigger? {
     while (start > 0 && !text[start - 1].isWhitespace()) start--
     if (text[start] != '/') return null
     return SlashTrigger(start, caret, text.substring(start + 1, caret))
-}
-
-/** Replaces the `@word` with `@[display] ` and puts the caret after the space. */
-fun applyMention(text: String, trigger: MentionTrigger, display: String): TextEdit {
-    val insert = "@$display "
-    val rest = text.substring(trigger.end).let { if (it.startsWith(" ")) it.substring(1) else it }
-    return TextEdit(text.substring(0, trigger.start) + insert + rest, trigger.start + insert.length)
-}
-
-/**
- * Writes `/[name] ` for a pick (`slash-menu-model.ts` `applyCommandToInput`). From the `/` menu it
- * replaces the [trigger] word where it is; from the sheet ([trigger] null) it replaces a leading
- * `/word` or goes before the text, since a command only runs as the first word. The caret goes
- * after the space.
- */
-fun applySlash(text: String, name: String, trigger: SlashTrigger? = null): TextEdit {
-    val insert = "/$name "
-    if (trigger != null) {
-        val rest = text.substring(trigger.end).let { if (it.startsWith(" ")) it.substring(1) else it }
-        return TextEdit(text.substring(0, trigger.start) + insert + rest, trigger.start + insert.length)
-    }
-    val rest = if (text.startsWith("/")) {
-        val end = text.indexOfFirst { it.isWhitespace() }.let { if (it < 0) text.length else it }
-        text.substring(end).trimStart(' ')
-    } else {
-        text
-    }
-    return TextEdit(insert + rest, insert.length)
-}
-
-/** Removes the [trigger] word, as a pick that writes no text does (a Model or Mode row). */
-fun clearSlash(text: String, trigger: SlashTrigger): TextEdit {
-    val rest = text.substring(trigger.end).removePrefix(" ")
-    return TextEdit(text.substring(0, trigger.start) + rest, trigger.start)
 }
 
 /** One row of the `/` menu and of the sheet's Commands list. */

@@ -2,20 +2,30 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
+import dev.usetroupe.android.core.data.composer.isPromptSentinel
+import dev.usetroupe.android.core.data.domain.PromptBlocks
+import dev.usetroupe.android.core.data.domain.PromptState
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.ContentBlock
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.ComposerNotice
 import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.InlineMenu
-import dev.usetroupe.android.feature.chat.composer.SlashRow
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.SlashRow
+import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -89,7 +99,7 @@ class ComposerMenusViewModelTest {
         vm.onComposer(ComposerEvent.Assist(AssistEvent.PickFile(guide)))
         vm.onComposer(ComposerEvent.Send)
         runCurrent()
-        assertEquals("read @docs/guide.md", ws.submitted.single().third)
+        assertEquals("read ${guide.token.raw}", ws.submitted.single().third)
         val wire = ws.submittedBlocks.single()!!.wire
         assertEquals(ContentBlock.Text("read (docs/guide.md)"), wire.first())
         assertEquals("file:///src/troupe-web/docs/guide.md", (wire.last() as ContentBlock.ResourceLink).uri)
@@ -139,5 +149,93 @@ class ComposerMenusViewModelTest {
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("@a")))
         runCurrent()
         assertNull(vm.state.value.menu)
+    }
+
+    private val command = "\uE004review\uE005"
+    private val skillPill = "\uE000bmad-build\uE001\uE002\u2007\uE003"
+
+    private fun FakeWorkspace.says(display: String) {
+        val user = TranscriptItem.UserMessage("turn:t9", 90, TurnId("t9"), listOf(ContentBlock.Text(display)), display)
+        transcript("c1", transcriptOf("c1").value.copy(items = listOf(user)))
+    }
+
+    private fun text(value: String): List<ContentBlock> = listOf(ContentBlock.Text(value))
+
+    @Test
+    fun editAndResendSendsTheSamePillsAgain() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = openChat(ws)
+        vm.onTranscript(TranscriptEvent.Edit("t9", "$command the diff"))
+        runCurrent()
+        assertEquals("/review the diff", vm.composer.value.draft.text)
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals(PromptBlocks(text("/review the diff"), text("$command the diff")), ws.submittedBlocks.single())
+    }
+
+    @Test
+    fun theQueueShowsWordsAndEditBringsThePillsBack() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = openChat(ws)
+        val display = "$command the whole of a prompt that is a good deal longer than the eighty characters its row shows\nand a second line"
+        val queued = QueuedPrompt("q1", display, 1, PromptBlocks(text("wire"), text(display)))
+        (ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>).value = PromptState(running = true, queued = listOf(queued))
+        runCurrent()
+        val row = vm.composer.value.queue.single()
+        assertTrue(row.summary.startsWith("/review the whole"))
+        assertTrue(row.summary.none(::isPromptSentinel))
+        vm.onComposer(ComposerEvent.EditQueued("q1"))
+        runCurrent()
+        assertEquals(display, vm.composer.value.draft.displayText())
+    }
+
+    @Test
+    fun retrySendsTheCommandsWireAndKeepsTheBubble() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            live("c1")
+            says("$command the diff")
+        }
+        val vm = openChat(ws)
+        vm.onTranscript(TranscriptEvent.Retry("t9"))
+        runCurrent()
+        assertEquals(PromptBlocks(text("/review the diff"), text("$command the diff")), ws.submittedBlocks.single())
+    }
+
+    @Test
+    fun aSkillWithNoPathStopsTheSendAndKeepsTheDraft() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = openChat(ws)
+        vm.onTranscript(TranscriptEvent.Edit("t9", "$skillPill now"))
+        runCurrent()
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertTrue(ws.submittedBlocks.isEmpty())
+        assertEquals("$skillPill now", vm.composer.value.draft.displayText())
+        assertEquals("Skill 'bmad-build' is missing a path", (vm.composer.value.notice as ComposerNotice.TurnError).message)
+    }
+
+    @Test
+    fun newChatSendsAPickedSkillThroughTheSameComposer() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { files.skillList = listOf(skill) }
+        val vm = LauncherViewModel(FakeSessions(ws))
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("/bm")))
+        runCurrent()
+        val menu = vm.state.value.menu as InlineMenu.Slash
+        val row = menu.rows.filterIsInstance<SlashRow.Item>().single()
+        vm.onEvent(LauncherEvent.Assist(AssistEvent.PickSlash(row.item, menu.trigger)))
+        runCurrent()
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        val blocks = ws.newChatBlocks.single()!!
+        assertEquals(text("# Agent Skills\n\nbmad-build: ${skill.path}\n\n---\n\n(bmad-build)"), blocks.wire)
+        assertEquals(text("$skillPill "), blocks.display)
+    }
+
+    @Test
+    fun theTitleAndTheNewChatDraftNeverShowAPillsHiddenCharacters() {
+        val draft = ChatMapping.newChatDraft("$command it", "$command the diff with $skillPill")!!
+        assertEquals("Pick up from the chat \"/review it\". Its last prompt was:\n\n> /review the diff with (bmad-build)\n\n", draft)
     }
 }

@@ -1,47 +1,47 @@
-package dev.usetroupe.android.feature.chat.work
+package dev.usetroupe.android.core.data.composer
 
 /*
- * The composer's inline pill tokens and their wire forms, ported for the handoff summary:
- * `sanitizeDisplayText` (`lib/skill-tokens.ts` with `lib/composer/{tool,canvas,note}-tokens.ts`)
- * and `serializeSelectionContexts` (`lib/composer/selection-context.ts`). A token is
- * `start<payload>end` with private-use sentinels; malformed tokens stay as text, exactly as the
- * PWA parsers leave them.
+ * The composer's inline pill tokens and their readable forms: `sanitizeDisplayText`
+ * (`lib/skill-tokens.ts` with `lib/composer/{tool,canvas,note}-tokens.ts`) and
+ * `serializeSelectionContexts` (`lib/composer/selection-context.ts`). A token is
+ * `start<payload>end` with private-use sentinels; malformed tokens stay as text here, exactly as
+ * the PWA parsers leave them. `PromptSegments.kt` is the parser a screen draws from.
  */
 
-private const val SKILL_START = '\uE000'
-private const val SKILL_END = '\uE001'
-private const val SKILL_PAD_START = '\uE002'
-private const val SKILL_PAD_END = '\uE003'
-private const val CMD_START = '\uE004'
-private const val CMD_END = '\uE005'
-private const val FILE_START = '\uE006'
-private const val FILE_END = '\uE007'
-private const val CONTEXT_START = '\uE008'
-private const val CONTEXT_END = '\uE009'
-private const val CONV_START = '\uE00A'
-private const val CONV_END = '\uE00B'
-private const val TOOL_START = '\uE00C'
-private const val TOOL_END = '\uE00D'
-private const val CANVAS_START = '\uE00E'
-private const val CANVAS_END = '\uE00F'
-private const val NOTE_START = '\uE010'
-private const val NOTE_END = '\uE011'
-private const val UNIT_SEP = '\u001F'
+internal const val SKILL_START = '\uE000'
+internal const val SKILL_END = '\uE001'
+internal const val SKILL_PAD_START = '\uE002'
+internal const val SKILL_PAD_END = '\uE003'
+internal const val CMD_START = '\uE004'
+internal const val CMD_END = '\uE005'
+internal const val FILE_START = '\uE006'
+internal const val FILE_END = '\uE007'
+internal const val CONTEXT_START = '\uE008'
+internal const val CONTEXT_END = '\uE009'
+internal const val CONV_START = '\uE00A'
+internal const val CONV_END = '\uE00B'
+internal const val TOOL_START = '\uE00C'
+internal const val TOOL_END = '\uE00D'
+internal const val CANVAS_START = '\uE00E'
+internal const val CANVAS_END = '\uE00F'
+internal const val NOTE_START = '\uE010'
+internal const val NOTE_END = '\uE011'
+internal const val UNIT_SEP = '\u001F'
 
 /** JavaScript's `\s` class and `String.prototype.trim` set; Kotlin's `isWhitespace` differs both ways. */
-internal fun Char.isJsWhitespace(): Boolean = when (this) {
+fun Char.isJsWhitespace(): Boolean = when (this) {
     '\t', '\n', '\u000B', '\u000C', '\r', ' ', '\u00A0', '\u1680',
     '\u2028', '\u2029', '\u202F', '\u205F', '\u3000', '\uFEFF',
     -> true
     else -> this in '\u2000'..'\u200A'
 }
 
-internal fun String.jsTrim(): String = trim { it.isJsWhitespace() }
+fun String.jsTrim(): String = trim { it.isJsWhitespace() }
 
 private fun String.jsTrimStart(): String = trimStart { it.isJsWhitespace() }
 
 /** `value.replace(/\s+/g, ' ')`. */
-internal fun String.collapseJsWhitespace(): String {
+fun String.collapseJsWhitespace(): String {
     val out = StringBuilder(length)
     var inRun = false
     for (c in this) {
@@ -57,7 +57,7 @@ internal fun String.collapseJsWhitespace(): String {
 }
 
 /** Every pill token in its readable wire form (`sanitizeDisplayText`, `skill-tokens.ts:461-471`). */
-internal fun sanitizeDisplayText(value: String): String =
+fun sanitizeDisplayText(value: String): String =
     replaceNoteTokens(
         replaceCanvasTokens(
             replaceToolTokens(replaceConversationTokens(replaceFileTokens(replaceSkillTokens(replaceCommandTokens(value))))),
@@ -65,7 +65,7 @@ internal fun sanitizeDisplayText(value: String): String =
     )
 
 /** `\uE004name\uE005` becomes `/name`; every leftover command sentinel is dropped (`replaceCommandTokensInline`). */
-private fun replaceCommandTokens(value: String): String {
+internal fun replaceCommandTokens(value: String): String {
     val out = StringBuilder(value.length)
     var i = 0
     while (i < value.length) {
@@ -87,7 +87,7 @@ private fun replaceCommandTokens(value: String): String {
 }
 
 /** `\uE000name\uE001` plus an optional `\uE002pad\uE003` block becomes `(name)` (`replaceSkillTokensInline`). */
-private fun replaceSkillTokens(value: String): String {
+internal fun replaceSkillTokens(value: String): String {
     val out = StringBuilder(value.length)
     var i = 0
     while (i < value.length) {
@@ -119,7 +119,7 @@ private fun replaceSkillTokens(value: String): String {
 }
 
 /** `\uE006display\u001Fpath\uE007` becomes `(display)`, or the bare display for a folder (`replaceFileTokensInline`). */
-private fun replaceFileTokens(value: String): String {
+internal fun replaceFileTokens(value: String): String {
     val out = StringBuilder(value.length)
     var i = 0
     while (i < value.length) {
@@ -168,16 +168,20 @@ private inline fun replacePairs(value: String, start: Char, end: Char, label: (i
     return out.toString()
 }
 
-/** `\uE00Atitle\u001Fid\uE00B` becomes `(conversation: title)` (`replaceConversationTokensInline`). */
-private fun replaceConversationTokens(value: String): String = replacePairs(value, CONV_START, CONV_END) { inner ->
+/** `\uE00Atitle\u001Fid\uE00B` becomes its [label] (`replaceConversationTokensInline`). */
+internal fun replaceConversationTokens(
+    value: String,
+    label: (PromptToken.Conversation) -> String = { "(conversation: ${it.title})" },
+): String = replacePairs(value, CONV_START, CONV_END) { inner -> decodeConversation(inner)?.let(label) }
+
+internal fun decodeConversation(inner: String): PromptToken.Conversation? {
     val sep = inner.indexOf(UNIT_SEP)
-    val title = if (sep == -1) "" else inner.substring(0, sep)
-    val sessionId = if (sep == -1) "" else inner.substring(sep + 1)
-    if (title.isEmpty() || sessionId.isEmpty()) null else "(conversation: $title)"
+    if (sep <= 0 || sep == inner.length - 1) return null
+    return PromptToken.Conversation(inner.substring(0, sep), inner.substring(sep + 1))
 }
 
 /** `TERMUL_TOOLS` wire text by id (`lib/composer/termul-tools.ts`). */
-private val TOOL_WIRE_TEXT = mapOf(
+internal val TOOL_WIRE_TEXT = mapOf(
     "browser" to "the browser tool",
     "canvas" to "the canvas tools",
     "comu" to "the computer use tools",
@@ -185,11 +189,20 @@ private val TOOL_WIRE_TEXT = mapOf(
     "orchestrate" to "the subagent tools",
 ).mapValues { (_, tools) -> "(Use $tools from the troupe MCP server)" }
 
+/** `TERMUL_TOOLS` labels by id: what a tool pill and a chat title show. */
+internal val TOOL_LABELS = mapOf(
+    "browser" to "Browser",
+    "canvas" to "Canvas",
+    "comu" to "Computer Use",
+    "automations" to "Automations",
+    "orchestrate" to "Orchestrate",
+)
+
 /**
- * `\uE00Cid\uE00D` becomes the tool's wire text; an unknown id stays as text, and a start with no
+ * `\uE00Cid\uE00D` becomes the tool's [text]; an unknown id stays as text, and a start with no
  * end before the next start is dropped (`replaceToolTokensInline`, `tool-tokens.ts`).
  */
-private fun replaceToolTokens(value: String): String {
+internal fun replaceToolTokens(value: String, text: Map<String, String> = TOOL_WIRE_TEXT): String {
     if (TOOL_START !in value && TOOL_END !in value) return value
     val out = StringBuilder(value.length)
     var i = 0
@@ -204,7 +217,7 @@ private fun replaceToolTokens(value: String): String {
             continue
         }
         val id = value.substring(start + 1, end)
-        out.append(TOOL_WIRE_TEXT[id] ?: id)
+        out.append(text[id] ?: id)
         i = end + 1
     }
     out.append(value, i, value.length)
@@ -219,33 +232,38 @@ private fun isAsciiDigits(value: String, maxLength: Int): Boolean =
 private fun isCanvasId(id: String): Boolean =
     isAsciiDigits(id, 20) && (id == "0" || !id.startsWith('0')) && id.toULongOrNull() != null
 
-/** `\uE00Elabel\u001Fids\uE00F` becomes its label (`replaceCanvasTokensInline`, `canvas-tokens.ts`). */
-private fun replaceCanvasTokens(value: String): String {
+/** `\uE00Elabel\u001Fids\uE00F` becomes its [label] (`replaceCanvasTokensInline`, `canvas-tokens.ts`). */
+internal fun replaceCanvasTokens(value: String, label: (PromptToken.Canvas) -> String = { it.label }): String {
     if (CANVAS_START !in value) return value
-    return replacePairs(value, CANVAS_START, CANVAS_END) { inner ->
-        val sep = inner.lastIndexOf(UNIT_SEP)
-        if (sep <= 0) return@replacePairs null
-        val rawIds = inner.substring(sep + 1).split(',')
-        val ids = rawIds.map { it.jsTrim() }.filter(::isCanvasId).distinct()
-        if (ids.isEmpty() || ids.size != rawIds.size) null else inner.substring(0, sep)
-    }
+    return replacePairs(value, CANVAS_START, CANVAS_END) { inner -> decodeCanvas(inner)?.let(label) }
+}
+
+internal fun decodeCanvas(inner: String): PromptToken.Canvas? {
+    val sep = inner.lastIndexOf(UNIT_SEP)
+    if (sep <= 0) return null
+    val rawIds = inner.substring(sep + 1).split(',')
+    val ids = rawIds.map { it.jsTrim() }.filter(::isCanvasId).distinct()
+    if (ids.isEmpty() || ids.size != rawIds.size) return null
+    return PromptToken.Canvas(inner.substring(0, sep), ids)
 }
 
 private fun isNoteId(id: String): Boolean =
     id.length in 1..64 && id.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '-' }
 
-/** `\uE010label\u001Fid\uE011` becomes its label (`replaceNoteTokensInline`, `note-tokens.ts`). */
-private fun replaceNoteTokens(value: String): String {
+/** `\uE010label\u001Fid\uE011` becomes its [label] (`replaceNoteTokensInline`, `note-tokens.ts`). */
+internal fun replaceNoteTokens(value: String, label: (PromptToken.Note) -> String = { it.label }): String {
     if (NOTE_START !in value) return value
-    return replacePairs(value, NOTE_START, NOTE_END) { inner ->
-        val sep = inner.lastIndexOf(UNIT_SEP)
-        if (sep <= 0 || !isNoteId(inner.substring(sep + 1))) null else inner.substring(0, sep)
-    }
+    return replacePairs(value, NOTE_START, NOTE_END) { inner -> decodeNote(inner)?.let(label) }
 }
 
-private class SelectionContext(val text: String, val language: String?)
+internal fun decodeNote(inner: String): PromptToken.Note? {
+    val sep = inner.lastIndexOf(UNIT_SEP)
+    if (sep <= 0) return null
+    val id = inner.substring(sep + 1)
+    return if (isNoteId(id)) PromptToken.Note(inner.substring(0, sep), id) else null
+}
 
-private const val CONTEXT_LABEL_SUFFIX = " (selected from the conversation):"
+internal const val CONTEXT_LABEL_SUFFIX = " (selected from the conversation):"
 
 private val ANY_TOKEN = Regex(
     "[\uE000\uE002\uE004\uE006\uE008\uE00A\uE00C\uE00E\uE010]" +
@@ -305,16 +323,20 @@ private fun decodeUriComponent(s: String): String? {
             else -> 0x10000
         }
         if (codePoint < min || codePoint > 0x10FFFF || codePoint in 0xD800..0xDFFF) return null
-        out.appendCodePoint(codePoint)
+        if (codePoint < 0x10000) {
+            out.append(codePoint.toChar())
+        } else {
+            out.append((0xD7C0 + (codePoint shr 10)).toChar()).append((0xDC00 + (codePoint and 0x3FF)).toChar())
+        }
     }
     return out.toString()
 }
 
-private fun decodeContext(inner: String): SelectionContext? {
+internal fun decodeContext(inner: String): PromptToken.Context? {
     val sep = inner.indexOf(UNIT_SEP)
     val text = decodeUriComponent(if (sep == -1) inner else inner.substring(sep + 1)) ?: return null
     if (text.isEmpty()) return null
-    return SelectionContext(text, if (sep == -1) null else inner.substring(0, sep))
+    return PromptToken.Context(text, if (sep == -1) null else inner.substring(0, sep))
 }
 
 private fun escapeMarkers(text: String): String =
@@ -336,7 +358,7 @@ private fun fenceFor(code: String): String {
     return "`".repeat(maxOf(3, longest + 1))
 }
 
-private fun quoteBlock(context: SelectionContext, index: Int): String {
+private fun quoteBlock(context: PromptToken.Context, index: Int): String {
     val body = if (context.language == null) {
         context.text
     } else {
@@ -347,13 +369,19 @@ private fun quoteBlock(context: SelectionContext, index: Int): String {
     return "Context $index$CONTEXT_LABEL_SUFFIX\n$quoted"
 }
 
+/** Each selection context becomes its `[Context N]` marker (`replaceSelectionContextsWithMarkers`). */
+internal fun replaceSelectionContextsWithMarkers(value: String): String {
+    var n = 0
+    return replacePairs(value, CONTEXT_START, CONTEXT_END) { inner -> decodeContext(inner)?.let { "[Context ${++n}]" } }
+}
+
 /**
  * The prompt text for a display string: one quoted block per selection-context chip, each chip a
  * `[Context N]` marker in the sentence, other pill tokens kept (`serializeSelectionContexts`).
  */
-internal fun serializeSelectionContexts(value: String): String {
+fun serializeSelectionContexts(value: String): String {
     val sentence = StringBuilder()
-    val contexts = ArrayList<SelectionContext>()
+    val contexts = ArrayList<PromptToken.Context>()
     val text = StringBuilder()
     fun flushText() {
         if (text.isNotEmpty()) sentence.append(escapeTypedMarkers(text.toString()))

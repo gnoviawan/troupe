@@ -1,59 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
-import dev.usetroupe.android.core.data.composer.FileMention
-import dev.usetroupe.android.core.data.composer.OutgoingPrompt
-import dev.usetroupe.android.core.data.composer.PendingAttachment
-import dev.usetroupe.android.core.data.composer.PromptDraft
-import dev.usetroupe.android.core.data.composer.SkillRef
-import dev.usetroupe.android.core.data.composer.composePrompt
 import dev.usetroupe.android.core.design.AgentLogoSpec
-
-/**
- * The composer draft: plain text with a selection, plus what the `+` sheet and the `@` and `/`
- * menus added. [mentions] and [skills] are the picks whose `@path` or `/name` the text holds; a
- * send keeps only those still in the text ([prompt]).
- */
-@Immutable
-data class ComposerDraft(
-    val text: String = "",
-    val selectionStart: Int = text.length,
-    val selectionEnd: Int = selectionStart,
-    val attachments: List<PendingAttachment> = emptyList(),
-    val mentions: List<FileMention> = emptyList(),
-    val skills: List<SkillRef> = emptyList(),
-) {
-    /** Nothing to send: no text and no attachment. */
-    val isBlank: Boolean get() = text.isBlank() && attachments.isEmpty()
-
-    /** The caret, or null while a range is selected (no menu opens on a selection). */
-    val caret: Int? get() = selectionEnd.takeIf { it == selectionStart }
-
-    /** What a send carries, or null when there is nothing to send. */
-    fun prompt(): OutgoingPrompt? = composePrompt(PromptDraft(text, attachments, mentions, skills))
-
-    /** The text and caret after a typed or picked edit, everything else kept. */
-    fun withText(text: String, selectionStart: Int = text.length, selectionEnd: Int = selectionStart): ComposerDraft =
-        copy(text = text, selectionStart = selectionStart, selectionEnd = selectionEnd)
-
-    /** [insert] at the selection, replacing it, with the caret after it. */
-    fun insert(insert: String): ComposerDraft {
-        val start = selectionStart.coerceIn(0, text.length)
-        val end = selectionEnd.coerceIn(start, text.length)
-        val caret = start + insert.length
-        return withText(text.substring(0, start) + insert + text.substring(end), caret)
-    }
-
-    /** Dictated [words] at the selection, spaced from the word before (chat spec v2 H2). */
-    fun insertDictation(words: String): ComposerDraft {
-        val start = selectionStart.coerceIn(0, text.length)
-        return insert(if (start > 0 && !text[start - 1].isWhitespace()) " $words" else words)
-    }
-
-    /** [extra] appended after the draft on a new line (the queue's Edit). */
-    fun appendBlock(extra: String): ComposerDraft =
-        withText(if (text.isBlank()) extra else text.trimEnd() + "\n" + extra)
-}
 
 /** One agent row of the sheet (B1). */
 @Immutable
@@ -210,6 +158,8 @@ data class QueuedPrompt(
     val summary: String,
     /** Edit shows only for text-only prompts. */
     val textOnly: Boolean = true,
+    /** The whole prompt in display form, pill tokens included: what Edit puts back into the draft. */
+    val editText: String = summary,
 )
 
 /** A tool approval waiting on the user (`PermissionPrompt`), drawn as the decision card. */
