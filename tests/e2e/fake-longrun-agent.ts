@@ -48,6 +48,11 @@
  * external markdown link (link-safety confirm), an inline image (lightbox)
  * and a subagent tool call (details dialog) — then ends it at once.
  *
+ * `[READ]` (Android reading suite): one markdown reply with a heading, a
+ * code block whose fence names its file, a table of numbers, a run of four
+ * inline `data:` images, a path in inline code and a long bare URL on its
+ * own line, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -327,6 +332,39 @@ function replyRichTurn(id: number | string | undefined, sessionId: string): void
       description: 'Review the overlay change',
       prompt: 'Review the overlay change for dead back presses.'
     }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[READ]` turn: one reply with every block the Android reader draws, then `end_turn`. */
+function replyReadingTurn(id: number | string | undefined, sessionId: string): void {
+  const image = `data:image/png;base64,${TINY_PNG_BASE64}`
+  const md = [
+    '### Footer fix',
+    '',
+    'The footer is `position: fixed`, so short screens lose the form. I moved it into the page flow in `src/styles/login.css`.',
+    '',
+    '```css login.css',
+    '.footer {',
+    '  position: static;',
+    '  margin-top: auto;',
+    '}',
+    '```',
+    '',
+    '| Suite | Before | After |',
+    '| --- | --- | --- |',
+    '| visual | 41.2 s | 38.9 s |',
+    '| login | 6.4 s | 6.1 s |',
+    '',
+    `![Footer before](${image}) ![Footer after](${image}) ![Signup before](${image}) ![Signup after](${image})`,
+    '',
+    'Checked against:',
+    '',
+    'https://example.com/docs/a-very-long-path/that-keeps-going/footer-position-behaviour-on-short-screens.html#fixed'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
   })
   respond(id, { stopReason: 'end_turn' })
 }
@@ -1472,6 +1510,10 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
         replyRichTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[READ]')) {
+        replyReadingTurn(id, sessionId)
         return
       }
       const chars = replyChars(p.prompt)

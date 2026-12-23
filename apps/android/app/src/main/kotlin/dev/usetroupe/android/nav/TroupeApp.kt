@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +51,7 @@ import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
@@ -121,6 +123,11 @@ import dev.usetroupe.android.ui.SubagentRows
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import android.widget.Toast
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
+import dev.usetroupe.android.ui.ReplyMediaLoader
+import dev.usetroupe.android.ui.saveMedia
+import dev.usetroupe.android.ui.shareMedia
 
 /** The screen models the app shows; one of each per activity. */
 class AppViewModels(
@@ -236,6 +243,14 @@ fun TroupeApp(
                     is ChatNav.OpenSubagent -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.Subagent(nav.chatId, nav.toolCallId)) }
                     is ChatNav.OpenDiff ->
                         tabs = tabs.edit(Tab.Chats) { BackStack.openDiff(it, Route.Diff(nav.chatId, nav.path, nav.subagentId)) }
+                    is ChatNav.OpenFile -> tabs = tabs.edit(Tab.Chats) { BackStack.push(it, Route.FileView(nav.path, nav.line)) }
+                    is ChatNav.SaveMedia -> launch {
+                        val saved = saveMedia(context, nav.item)
+                        Toast.makeText(context, if (saved) "Saved to your device" else "Couldn't save this file", Toast.LENGTH_SHORT).show()
+                    }
+                    is ChatNav.ShareMedia -> launch {
+                        if (!shareMedia(context, nav.item)) Toast.makeText(context, "Couldn't share this file", Toast.LENGTH_SHORT).show()
+                    }
                     ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
                     // The switched chat's new session replaces it on screen, so Back skips the old one.
                     is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.openChat(it, nav.chatId) }
@@ -637,6 +652,7 @@ private fun ChatPane(chat: ChatViewModel) {
             ) { strip ->
                 // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
                 // transcript must not pad for it again. The live strip sits right above it.
+                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalMediaLoader provides chat.mediaLoader) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
@@ -644,6 +660,7 @@ private fun ChatPane(chat: ChatViewModel) {
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
                     composer = { ChatComposer(composer, chat::onComposer, dock = strip) },
                 )
+                }
             }
         }
     }
@@ -679,6 +696,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                     onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
                     subagentRow = SubagentChatRow,
                 ) { strip ->
+                    CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalMediaLoader provides chat.mediaLoader) {
                     ChatTranscriptScreen(
                         state = s.transcript,
                         onEvent = chat::onTranscript,
@@ -692,6 +710,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                             }
                         },
                     )
+                    }
                 }
             }
         }

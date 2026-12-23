@@ -165,13 +165,13 @@ class WorkScreenshotTest {
 
     /** The finished turn opens on a tap; the earlier one stays folded. */
     @Test fun longTurn() = chat("d-long-turn", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
-        composeRule.onNodeWithText("Worked for 4m 10s").performClick()
+        composeRule.onNodeWithText("Worked 4m 10s", substring = true).performClick()
     }
 
     @Test fun longTurnFolded() = chat("d-long-turn_folded", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings")
 
     @Test fun longTurnEdits() = chat("d-long-turn_edits", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
-        composeRule.onNodeWithText("Worked for 4m 10s").performClick()
+        composeRule.onNodeWithText("Worked 4m 10s", substring = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Edited 3 files", substring = true).performClick()
     }
