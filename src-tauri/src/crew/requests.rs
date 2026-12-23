@@ -3,6 +3,7 @@
 //! the chat. A pending request also holds the member's draft, in memory only.
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize, Serializer};
@@ -188,6 +189,27 @@ fn load(path: &Path) -> Ledger {
     }
 }
 
+/// Remove set-aside copies of the ledger that may still hold the text of an
+/// edit, once no edit in them could be sent any more. The other copies stay.
+fn drop_old_copies(dir: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.flatten().map(|entry| entry.path()) {
+        let is_copy = path.file_name().and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with("crew-requests.json.corrupt-") || name.starts_with("crew-requests.json.unreadable-"));
+        if !is_copy { continue; }
+        let age = std::fs::metadata(&path).and_then(|meta| meta.modified()).ok()
+            .and_then(|written| now.duration_since(written).ok());
+        if age.is_none_or(|age| age.as_millis() < u128::from(MAX_EDIT_AGE_MS)) { continue; }
+        let holds_edits = std::fs::read(&path)
+            .is_ok_and(|bytes| String::from_utf8_lossy(&bytes).contains("\"edits\""));
+        if !holds_edits { continue; }
+        match std::fs::remove_file(&path) {
+            Ok(()) => log::info!("[crew-approvals] removed an old ledger copy that held edited text"),
+            Err(_) => log::warn!("[crew-approvals] an old ledger copy that held edited text could not be removed"),
+        }
+    }
+}
+
 /// Ledgers of earlier builds were created readable by other users.
 fn make_private(path: &Path) {
     #[cfg(unix)]
@@ -244,6 +266,7 @@ impl RequestStore {
     pub fn open(dir: &Path) -> Self {
         let path = dir.join("crew-requests.json");
         make_private(&path);
+        drop_old_copies(dir, SystemTime::now());
         let mut ledger = load(&path);
         let mut expired = 0;
         for entry in &mut ledger.requests {
