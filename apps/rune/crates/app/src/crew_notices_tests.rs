@@ -1,9 +1,11 @@
 //! Crew's system notifications: a request that starts waiting pings once, and a click opens the
 //! member it is about.
 
+use client::ws::Command;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use model::notify::Target;
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
 
 use crate::crew_approvals_tests::{ledger, requests_frame};
 use crate::tests::connected;
@@ -50,6 +52,7 @@ fn a_chat_that_loads_later_does_not_ping_again() {
     s.apply(requests_frame(ledger(&s)));
     let more = one_more(&s);
     s.apply(requests_frame(more));
+    assert!(s.notify.ledger_pinged.iter().eq(["perm-new"]), "the ledger's notice was for the new request");
     let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
     let acp = &mut s.session.chat.acp;
     acp.sessions.insert("crew-leo".into(), serde_json::from_value(session).expect("a session"));
@@ -115,8 +118,19 @@ fn an_about_page_does_not_count_as_the_chat_it_covers() {
 #[test]
 fn a_click_opens_the_member_from_code() {
     let mut s = waiting();
+    s.open_crew_member("raka");
     s.switch_workspace(WorkspaceMode::Code);
+    s.crew.member_chat = MemberChat::Idle;
+    let sent = s.session.sync.sent.len();
     s.notification_clicked(&Target::Chat("crew-leo".into()).encode());
     assert!(s.in_crew());
     assert_eq!(s.crew.crew_page, CrewPage::Member { id: "leo".into() });
+    let opened: Vec<&Value> = s.session.sync.sent[sent..]
+        .iter()
+        .filter_map(|c| match c {
+            Command::Call { kind: WsRequestType::CrewMemberOpenChat, payload, .. } => Some(payload),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(opened, [&json!({ "memberId": "leo" })], "the member open before stays closed");
 }

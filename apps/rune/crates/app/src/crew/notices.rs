@@ -76,6 +76,9 @@ impl State {
         }
         log::info!("[crew] a notification click opens {}", if member.is_some() { "its member" } else { "Today" });
         self.route = crate::Route::Workspace;
+        // Coming from Code, the switch opens Crew's last page: another member's would open their
+        // chat on the way.
+        self.crew.last_crew_page = member.as_ref().map_or(CrewPage::Today, |id| CrewPage::Member { id: id.clone() });
         self.switch_workspace(WorkspaceMode::Crew);
         match member {
             Some(id) => self.open_crew_member(&id),

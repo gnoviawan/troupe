@@ -213,14 +213,17 @@ fn permission_of(permission: rune_notify::Permission) -> NotificationPermission 
     }
 }
 
-/// Windows shows notifications only for an app it knows: registers Troupe once.
+/// Windows shows notifications only for an app it knows: registers Troupe once, and tries again
+/// after a failure.
 #[cfg(target_os = "windows")]
 fn registered() -> bool {
-    static REGISTERED: OnceLock<bool> = OnceLock::new();
-    *REGISTERED.get_or_init(|| {
+    static REGISTERED: Mutex<bool> = Mutex::new(false);
+    let mut done = REGISTERED.lock().unwrap_or_else(|e| e.into_inner());
+    if !*done {
         let identity = rune_notify::Identity::new("com.termul-manager.rune", "Troupe Rune");
-        rune_notify::register(&identity).inspect_err(|e| log::warn!("[notify] {e}")).is_ok()
-    })
+        *done = rune_notify::register(&identity).inspect_err(|e| log::warn!("[notify] {e}")).is_ok();
+    }
+    *done
 }
 
 /// Per click target, the id of the Linux notice on screen and waited on. Its newer ping replaces

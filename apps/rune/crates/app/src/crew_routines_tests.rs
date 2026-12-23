@@ -65,7 +65,7 @@ pub(crate) fn frame(s: &mut State, routines: &[Value]) {
     });
 }
 
-fn with(routines: &[Value]) -> State {
+pub(crate) fn with(routines: &[Value]) -> State {
     let mut s = tab();
     frame(&mut s, routines);
     s.crew_routines_tick();
@@ -110,7 +110,7 @@ pub(crate) fn set_message(s: &mut State, words: &str) {
     s.crew_ui.routines.dialog.as_mut().expect("the dialog").message = TextEdit::new(words);
 }
 
-fn dialog(s: &State) -> &Draft {
+pub(crate) fn dialog(s: &State) -> &Draft {
     s.crew_ui.routines.dialog.as_ref().expect("the dialog")
 }
 
@@ -331,7 +331,7 @@ fn trying_a_new_routine_saves_it_off_then_runs_it() {
     let mut saved = routine("new");
     saved["enabled"] = json!(false);
     answer(&mut s, "crew_routine_save", Ok(json!({ "routine": saved })));
-    assert_eq!(calls(&s, "crew_routine_run_now")[0].1, json!({"routineId": "new"}));
+    assert_eq!(calls(&s, "crew_routine_run_now")[0].1, json!({"routineId": "new", "revision": 4}));
     assert!(!dialog(&s).tried, "the host has not started it yet");
     answer(&mut s, "crew_routine_run_now", Ok(json!({"run": {}})));
     assert!(dialog(&s).tried, "the dialog stays");
@@ -891,7 +891,7 @@ fn a_replaced_link_keeps_the_dialog_and_watches_again() {
 
 #[test]
 fn every_scene_draws_on_a_desktop_and_a_phone() {
-    let scenes: [(fn(&mut State), &str); 16] = [
+    let scenes: [(fn(&mut State), &str); 18] = [
         (crew::routines_scene, "crew-routines-card"),
         (crew::routines_empty_scene, "crew-routines-empty"),
         (crew::routines_proposal_scene, "crew-routine-look-friday"),
@@ -905,6 +905,8 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         (crew::routines_paused_scene, "crew-routine-paused-note"),
         (crew::today_all_scene, "crew-today-done-d0"),
         (crew::panel_scene, "crew-routine-panel-stop"),
+        (crew::routines_failing_scene, "crew-routine-failing-orders-fix"),
+        (crew::panel_sign_in_scene, "crew-routine-panel-failing-fix"),
         (crew::once_failed_scene, "crew-routine-panel-new-time"),
         (crew::today_columns_scene, "crew-today-done-more"),
         (crew::marker_simple_scene, "crew-routine-marker-routine"),
