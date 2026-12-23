@@ -126,7 +126,7 @@ impl RoomsEngine {
             );
         }
 
-        let (from, opened, handed) = {
+        let (from, handed) = {
             // A stop of the asking turn from here on finds the hand-off.
             let _active = self.active.lock();
             if running.stopping || self.sink.running(chat).as_ref() != Some(&running) {
@@ -153,6 +153,13 @@ impl RoomsEngine {
                     now(),
                 )?,
             };
+            // Before anything else can fail: its end is not missed then.
+            let over = (goes_on || from.is_own()) && !self.sink.follow(chat, &root);
+            if opened && over {
+                self.store
+                    .finish(&from.id, TurnState::Running, End::Stopped, now())?;
+                return Err(HandOffError::NoTurn);
+            }
             let group = group_of(&crew, &from)?;
             let ask = Ask {
                 target: target(&crew, &to.id)?,
@@ -162,7 +169,7 @@ impl RoomsEngine {
                 barred: barred(group, asker, to),
             };
             let handed = self.store.hand_off(&from, ask, hop_cap(group), now())?;
-            (from, opened, handed)
+            (from, handed)
         };
         if let Some(group) = &from.group_id {
             self.keep_only_in_a_group(group)?;
@@ -175,12 +182,6 @@ impl RoomsEngine {
         }
         let changed: Vec<Turn> = handed.turn.iter().chain(&handed.dropped).cloned().collect();
         self.send_changes(&changed);
-        let over = (goes_on || from.is_own()) && !self.sink.follow(chat, &root);
-        if opened && over {
-            // It ended before its end could be waited for.
-            self.stop(Scope::Turn(&from.id))?;
-            return Err(HandOffError::NoTurn);
-        }
         self.wake();
         Ok(handed)
     }
@@ -227,16 +228,19 @@ impl RoomsEngine {
 
     /// Stops the open turns in `scope` and what the chats still do for its
     /// ended ones, and nobody is told how the hand-offs below them ended.
-    /// Answers how many turns were open.
+    /// Answers how many turns were open. The chats are cancelled also when
+    /// something could not be saved.
     pub(super) fn stop(&self, scope: Scope<'_>) -> rusqlite::Result<usize> {
-        let works = self.stop_works(scope)?;
-        self.store.forget(scope)?;
-        let stopped = self.end_open(scope, |_| Some(End::Stopped))?;
-        for (chat, root) in works {
-            self.cancel_work(&chat, &root);
+        let works = self.stop_works(scope);
+        let forgot = self.store.forget(scope);
+        let stopped = self.end_open(scope, |_| Some(End::Stopped));
+        for (chat, root) in works.iter().flatten() {
+            self.cancel_work(chat, root);
         }
         self.wake();
-        Ok(stopped)
+        works?;
+        forgot?;
+        stopped
     }
 
     /// Marks the work in `scope` that [`Self::end_open`] does not cancel: that
@@ -251,7 +255,10 @@ impl RoomsEngine {
             let Some(turn) = self.turn_of(&chat, &root)? else {
                 continue;
             };
-            let waited_for = turn.state == TurnState::Running && !turn.is_own();
+            // Its end may not be saved yet while the chat goes on with it.
+            let waited_for = turn.state == TurnState::Running
+                && !turn.is_own()
+                && !self.sink.goes_on(&chat, &root);
             if !waited_for && self.store.is_in(scope, &turn)? {
                 self.sink.stop(&chat, &root);
                 works.push((chat, root));
@@ -309,17 +316,22 @@ impl RoomsEngine {
     fn end_own_turns(&self) -> rusqlite::Result<()> {
         let mut done = Ok(());
         for ended in self.sink.take_ended() {
-            if let Err(error) = self.end_work(&ended) {
-                self.sink.keep_ended(ended);
-                done = Err(error);
+            match self.end_work(&ended) {
+                Ok(true) => {}
+                Ok(false) => self.sink.keep_ended(ended),
+                Err(error) => {
+                    self.sink.keep_ended(ended);
+                    done = Err(error);
+                }
             }
         }
         done
     }
 
-    fn end_work(&self, ended: &EndedWork) -> rusqlite::Result<()> {
+    /// Answers `false` when it has to wait for the end of the turn itself.
+    fn end_work(&self, ended: &EndedWork) -> rusqlite::Result<bool> {
         let Some(turn) = self.turn_of(&ended.chat, &ended.root)? else {
-            return Ok(());
+            return Ok(true);
         };
         if turn.is_own() {
             let end = match ended.how {
@@ -335,13 +347,14 @@ impl RoomsEngine {
                 log_turn("ended", turn);
             }
         } else if turn.state == TurnState::Running {
-            // The engine waits for this one itself.
-            return Ok(());
+            // The engine saves the end of this one itself, and wakes the
+            // queue then.
+            return Ok(ended.how != How::Cancelled);
         }
         if ended.how == How::Cancelled {
             self.stop(Scope::Turn(&turn.id))?;
         }
-        Ok(())
+        Ok(true)
     }
 
     /// `turn` was ended by its chat. When it was cancelled there, what it

@@ -28,7 +28,7 @@ const BELOW: &str = "WITH RECURSIVE below(id) AS (
      SELECT ?1
      UNION SELECT entry.id FROM entry JOIN below ON entry.from_turn_id = below.id)";
 /// Hand-offs whose own turn ended and that nobody was told about yet.
-const UNREPORTED: &str =
+pub(super) const UNREPORTED: &str =
     "cause = 'handoff' AND reported_to IS NULL AND state IN ('done', 'failed', 'stopped')";
 
 /// What a member asks another one to do.

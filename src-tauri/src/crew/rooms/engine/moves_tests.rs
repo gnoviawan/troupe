@@ -270,6 +270,46 @@ async fn a_stop_reaches_what_goes_on_after_a_turn_ended() {
     assert!(host.because(Cause::Replies).is_empty());
 }
 
+/// Ben's turn is over and could not be saved as such when a sub-agent of his
+/// wakes him.
+#[tokio::test]
+async fn a_wake_is_stopped_also_while_the_turn_before_it_is_not_saved() {
+    for in_the_chat in [false, true] {
+        let host = host(&["ana", "ben", "cleo"], Some("ana"));
+        let (turns, _ana_ends) = holds(1);
+        host.agent("ana", turns);
+        let (turns, mut ben_ends) = holds(2);
+        host.agent("ben", turns);
+        let cleo = host.agent("cleo", vec![]);
+        let asker = host.send("Go", &[]).remove(0);
+        host.runs(&asker).await;
+        let asked = host.asked("ana", "ben");
+        host.runs(&asked).await;
+        let disk = fill_disk(host.dir.path());
+        release(&mut ben_ends);
+        let unsaved = || !host.engine.unsaved.lock().is_empty();
+        host.wait("the end that is not saved", unsaved).await;
+        host.goes_on("ben", "subagent-wake-1").await;
+        let to_cleo = host.asked("ben", "cleo");
+        assert_eq!(host.turn(&asked.id).state, TurnState::Running);
+
+        if in_the_chat {
+            let chat = SessionId(chat_of("ben"));
+            let cancelled = host.acp.cancel_prompt(&agent_of("ben"), chat).await;
+            cancelled.unwrap();
+        } else {
+            assert!(host.engine.stop_turn(&asker.id).is_err());
+        }
+        host.wait("ben's chat", || !host.engine.sink.is_busy(&chat_of("ben")))
+            .await;
+        free_disk(&disk);
+        host.engine.wake();
+        host.ended(&asked.id).await;
+        assert_eq!(host.ended(&to_cleo.id).await.state, TurnState::Stopped);
+        assert!(cleo.lock().is_empty());
+    }
+}
+
 #[tokio::test]
 async fn only_wakes_and_moves_go_on_with_earlier_work() {
     let host = host(&["ana"], None);

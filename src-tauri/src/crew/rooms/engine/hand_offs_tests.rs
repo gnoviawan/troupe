@@ -611,6 +611,65 @@ async fn a_stop_after_the_limit_brings_no_limit_turn() {
     assert_eq!(ana.lock().len(), 1);
 }
 
+#[tokio::test]
+async fn a_stop_that_cannot_be_saved_still_cancels_the_chats() {
+    let host = host(&["ana", "ben"], Some("ana"));
+    let (turns, _ana_ends) = holds(1);
+    host.agent("ana", turns);
+    let (turns, _ben_ends) = holds(1);
+    host.agent("ben", turns);
+    let asker = host.send("Go", &[]).remove(0);
+    host.runs(&asker).await;
+    let asked = host.asked("ana", "ben");
+    host.runs(&asked).await;
+
+    let disk = fill_disk(host.dir.path());
+    assert!(host.engine.stop_turn(&asker.id).is_err());
+    host.wait("both chats", || {
+        let sink = &host.engine.sink;
+        !sink.is_busy(&chat_of("ana")) && !sink.is_busy(&chat_of("ben"))
+    })
+    .await;
+    assert_eq!(host.turn(&asked.id).state, TurnState::Running);
+    free_disk(&disk);
+    host.engine.wake();
+    assert_eq!(host.ended(&asker.id).await.state, TurnState::Stopped);
+    assert_eq!(host.ended(&asked.id).await.state, TurnState::Stopped);
+    host.quiet().await;
+    assert!(host.because(Cause::Replies).is_empty());
+}
+
+#[tokio::test]
+async fn an_own_turn_ends_also_when_its_hand_off_was_not_saved() {
+    let host = host(&["ana", "ben"], None);
+    host.let_ask("ana", &["ben"]);
+    let (turns, mut ends) = holds(1);
+    host.agent("ana", turns);
+    host.own_turn("ana");
+    host.wait("ana's own turn", || {
+        host.engine.sink.running_turn(&chat_of("ana")).is_some()
+    })
+    .await;
+    // The row of ana's turn is saved, the hand-off is not.
+    let db = rusqlite::Connection::open(host.dir.path().join(DB_FILE_NAME)).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER no_request BEFORE INSERT ON request
+         BEGIN SELECT RAISE(ABORT, 'full'); END;",
+    )
+    .unwrap();
+    let failed = host.engine.hand_off(&chat_of("ana"), "ben", TITLE, "Hi");
+    assert!(matches!(
+        failed,
+        Err(HandOffError::Room(RoomError::Store(_)))
+    ));
+    let open = host.engine.store.open_turns(Scope::All).unwrap();
+    assert_eq!(open.len(), 1);
+    assert!(open[0].is_own());
+
+    release(&mut ends);
+    assert_eq!(host.ended(&open[0].id).await.state, TurnState::Done);
+}
+
 /// Ben's hand-off was taken, his chat turned out to be busy, and the request
 /// reached its limit in between.
 #[tokio::test]

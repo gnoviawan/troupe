@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::crew::rooms::model::{End, TurnState, Waiting, OWN_HOP_CAP};
-use crate::crew::rooms::store::{DB_FILE_NAME, MIGRATIONS};
+use crate::crew::rooms::store::{DB_FILE_NAME, MAX_ENTRIES, MIGRATIONS};
 
 const GROUP: &str = "launch";
 
@@ -365,6 +365,48 @@ fn answers_wait_when_their_chain_goes_on_again() {
     let to_ana = tell(&store, &ana);
     let to_ana = run(&store, &to_ana.id);
     assert_eq!(ids(&store.reported_by(&to_ana).unwrap()), [&ben.id]);
+}
+
+/// More old messages than a group keeps.
+fn fill(store: &RoomStore) {
+    let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+         INSERT INTO entry (id, rev, kind, group_id, request_id, text, created_at)
+         SELECT 'old-' || i, 0, 'message', ?2, 'old-' || i, 'old', 1 FROM n";
+    let db = store.db.lock();
+    db.execute(sql, params![MAX_ENTRIES, GROUP]).unwrap();
+}
+
+#[test]
+fn what_is_still_to_be_told_is_not_pruned() {
+    let (store, _dir) = store();
+    let ana = asker(&store, "ana");
+    let ben = run(&store, &asked(&store, &ana, "ben").id);
+    let dan = asker(&store, "dan");
+    let mut deep = dan.clone();
+    deep.hop = 3;
+    let refused = hand_off(&store, &deep, "ben").refused;
+    assert_eq!(refused, Some(Refused::HopCap));
+    for turn in [&ana, &ben, &dan] {
+        done(&store, turn);
+    }
+    fill(&store);
+
+    let post = || store.post(GROUP, "New", &[], vec![], None, 3).unwrap();
+    post();
+    assert!(store.turn("old-1").unwrap().is_none());
+    assert_eq!(ids(&store.caps_due().unwrap()), [&dan.id]);
+    let replies = tell(&store, &ana);
+    let replies = run(&store, &replies.id);
+    assert_eq!(ids(&store.reported_by(&replies).unwrap()), [&ben.id]);
+
+    done(&store, &replies);
+    store.queue_cap(&dan, None, 11).unwrap();
+    for _ in 0..10 {
+        post();
+    }
+    for told in [&ana, &ben, &dan] {
+        assert!(store.turn(&told.id).unwrap().is_none(), "nothing to tell");
+    }
 }
 
 #[test]
