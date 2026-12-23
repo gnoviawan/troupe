@@ -94,6 +94,7 @@ fn view_only_connection_keeps_reads_ping_and_subscribe() {
         ("list_agents", json!({})),
         ("list_sessions", json!({ "agentId": "a1" })),
         ("list_persisted_sessions", json!({})),
+        ("crew_turn_steps", json!({ "turnId": "missing" })),
         ("crew_group_messages", json!({ "groupId": "launch" })),
         ("watch", json!({ "watch": "crew", "scope": "group:launch" })),
         ("store_read", json!({ "key": "settings/theme" })),

@@ -61,9 +61,10 @@ impl Call {
 
     fn step(self, id: String) -> Step {
         let title = self.title.unwrap_or_else(|| {
-            let what = match self.subagent {
-                true => "subagent",
-                false => self.kind.as_deref().unwrap_or("other"),
+            let what = if self.subagent {
+                "subagent"
+            } else {
+                self.kind.as_deref().unwrap_or("other")
             };
             let paths = self.paths.iter().map(String::as_str);
             let words: Vec<&str> = std::iter::once(what).chain(paths).collect();

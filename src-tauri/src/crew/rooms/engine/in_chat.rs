@@ -132,7 +132,3 @@ fn question(request: &Value) -> Value {
         "allowFreeText": request["allowFreeText"].as_bool().unwrap_or(false),
     })
 }
-
-#[cfg(test)]
-#[path = "in_chat_tests.rs"]
-mod tests;

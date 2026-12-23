@@ -80,6 +80,7 @@ mod crew;
 mod crew_approvals;
 mod crew_rooms;
 mod crew_routines;
+mod crew_steps;
 mod devices;
 mod http_invoke;
 mod push;

@@ -57,3 +57,7 @@ impl McpCall {
                 .any(|server| exposed_name(&server.name) == HOST_SERVER)
     }
 }
+
+#[cfg(test)]
+#[path = "host_tools_tests.rs"]
+mod tests;

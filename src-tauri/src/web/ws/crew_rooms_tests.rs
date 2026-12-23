@@ -11,6 +11,9 @@ use crate::crew::{CrewStore, MemberId};
 use crate::web::ws::tests::{test_env, test_outbound};
 use crate::web::ws::OutboundReceiver;
 
+#[path = "crew_rooms_turn_tests.rs"]
+mod turn_tests;
+
 struct Host {
     env: HandlerEnv,
     crew: Arc<CrewStore>,

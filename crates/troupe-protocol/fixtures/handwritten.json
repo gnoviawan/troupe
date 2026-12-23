@@ -3749,6 +3749,19 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_turn_steps",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_steps.rs",
+    "frame": {
+      "id": "req-crew_turn_steps",
+      "type": "crew_turn_steps",
+      "payload": {
+        "turnId": "turn-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_group_messages",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_rooms.rs",
@@ -3803,6 +3816,35 @@
         "turnId": "turn-1"
       },
       "command_id": "cmd-crew_turn_retry"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_steps",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_steps.rs",
+    "frame": {
+      "id": "req-crew_turn_steps",
+      "ok": true,
+      "payload": {
+        "steps": [
+          {
+            "id": "call-1",
+            "title": "edit posts/launch.md",
+            "kind": "edit",
+            "status": "completed",
+            "startedAt": 1766102401000,
+            "finishedAt": 1766102402000
+          },
+          {
+            "id": "call-2",
+            "title": "execute",
+            "kind": "execute",
+            "status": "in_progress",
+            "startedAt": 1766102403000
+          }
+        ]
+      }
     }
   },
   {

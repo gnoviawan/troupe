@@ -258,11 +258,13 @@ wire_enum! {
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
         // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
         // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
         // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
         // `crew_turn_retry` `{ turnId }` → `{ turn }`.
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
         // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
+        CrewTurnSteps = "crew_turn_steps",
         CrewGroupSend = "crew_group_send",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",

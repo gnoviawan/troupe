@@ -141,6 +141,8 @@ mod native_subagents_tests;
 #[cfg(test)]
 mod subagent_settle_tests;
 #[cfg(test)]
+mod crew_approvals_loop_tests;
+#[cfg(test)]
 mod orchestrated_cards_tests;
 #[cfg(test)]
 mod orchestrated_origin_tests;

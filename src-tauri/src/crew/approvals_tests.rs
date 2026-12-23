@@ -2,7 +2,7 @@
 use super::*;
 use crate::crew::requests::{preview, RequestStore};
 
-fn request() -> ApprovalRequest {
+pub(super) fn request() -> ApprovalRequest {
     ApprovalRequest {
         request_id: "permission-one".into(), agent_id: "agent".into(), session_id: "chat".into(), turn_id: None,
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
@@ -12,13 +12,13 @@ fn request() -> ApprovalRequest {
     }
 }
 
-fn member() -> CrewMember {
+pub(super) fn member() -> CrewMember {
     let mut member = crate::crew::test_member("ana");
     member.mcp_servers = vec!["mail-id".into()];
     member
 }
 
-fn registry() -> Vec<crate::automation::mcp::McpServerEntry> {
+pub(super) fn registry() -> Vec<crate::automation::mcp::McpServerEntry> {
     crate::automation::mcp::parse_registry(&json!({"_version":1,"data":[
         {"id":"mail-id","name":"mail","command":"mail-mcp"}, {"id":"crm-id","name":"My CRM","command":"crm-mcp"},
     ]}))
