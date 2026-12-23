@@ -19,7 +19,7 @@ async fn a_malformed_payload_is_a_validation_error() {
         handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp, None).await,
         handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp, None).await,
         handle_crew_member_let_go("c3".into(), &json!({ "id": "ana" })),
-        handle_crew_group_upsert("c4".into(), &json!({})),
+        handle_crew_group_upsert("c4".into(), &json!({}), None),
         handle_crew_group_delete("c5".into(), &json!({ "groupId": 7 })),
         handle_crew_set_paused("c6".into(), &json!({ "pausedUntil": "soon" })),
     ];
@@ -41,7 +41,7 @@ fn the_payloads_parse_with_only_their_required_fields() {
         "group": { "id": "desk", "name": "Desk" }
     }))
     .unwrap();
-    assert_eq!(group.group.hop_cap, crate::crew::model::DEFAULT_HOP_CAP);
+    assert_eq!(group.group.group.hop_cap, crate::crew::model::DEFAULT_HOP_CAP);
     let resume: SetPausedPayload = serde_json::from_value(json!({ "pausedUntil": null })).unwrap();
     assert_eq!(resume.paused_until, None);
 }

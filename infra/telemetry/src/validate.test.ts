@@ -433,6 +433,44 @@ describe('parseCatalog', () => {
     expect(catalog.get('app_started')?.get('os')).toEqual(['linux'])
   })
 
+  test('accepts daily agent usage only for a listed agent and a listed model', () => {
+    const usage = (properties: Record<string, unknown>) =>
+      parseBatch(
+        body(
+          ping({
+            event: 'agent_usage_daily',
+            properties: {
+              agent: 'claude-acp',
+              model: 'claude-opus-5-5',
+              turns: 3,
+              tokens_reported: false,
+              ...properties
+            }
+          })
+        ),
+        NOW
+      )
+    expect(usage({}).ok).toBe(true)
+    expect(
+      usage({
+        model: 'custom',
+        tokens_reported: true,
+        input_tokens: 101,
+        output_tokens: 42,
+        cache_tokens: 1150,
+        thought_tokens: Number.MAX_SAFE_INTEGER
+      }).ok
+    ).toBe(true)
+    for (const bad of [
+      { model: 'acme/secret-finetune' },
+      { agent: '/usr/bin/my-agent' },
+      { turns: '3' },
+      { tokens_reported: 'yes' }
+    ]) {
+      expect(usage(bad)).toEqual({ ok: false, reason: 'invalid_property', index: 0 })
+    }
+  })
+
   test('reads a list type and rejects an empty or malformed one', () => {
     const catalog = parseCatalog({ heartbeat: { agents_used: { list: ['gemini'] } } })
     expect(catalog.get('heartbeat')?.get('agents_used')).toEqual({ list: ['gemini'] })

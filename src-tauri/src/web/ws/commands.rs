@@ -69,6 +69,8 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         class,
         fingerprint: Fingerprint::of(kind, &request.payload),
     };
+    let stored = matches!(kind, "crew_group_send" | "crew_turn_retry")
+        .then(|| request.payload.clone());
     let job_env = env.clone();
     // The ledger keeps a refusal's code and message only, so the request
     // that ran it gets `err.details` past the ledger; a replay has none.
@@ -95,6 +97,17 @@ pub(super) async fn execute_request(request: WsRequest, env: &HandlerEnv) -> WsR
         },
     )
     .await;
+    // The ledger keeps no large reply and forgets old ones. The conversation
+    // still has what the command stored.
+    if let (
+        Some(payload),
+        CommandResult::Done(Settled::Accepted { payload: None, .. }) | CommandResult::Unknown,
+    ) = (stored, &result)
+    {
+        if let Some(reply) = super::crew_rooms::stored_reply(kind, &payload, &command_id) {
+            return WsReply::ok(id, Some(reply));
+        }
+    }
     let mut reply = reply_of(id, kind, result);
     if let Some(error) = reply.err.as_mut() {
         error.details = details.get().cloned();

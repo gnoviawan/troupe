@@ -6,7 +6,8 @@
 //! answered and records each outcome (`followUp`), so one that never went out
 //! is visible instead of silently dropped. After a restart [`resume_queued`]
 //! goes on with what is still queued. The turn id is the same each time, so a
-//! chat that already took an edit does not run it again.
+//! chat that already took an edit does not run it again. A turn the crew
+//! starts in that chat, for a group or a routine, waits for the edit.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +18,7 @@ use super::requests::{ApprovalRequest, FollowUp};
 use super::store::now_ms;
 use super::CrewStore;
 use crate::acp::{AcpManager, SessionId};
-use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin};
+use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
 const RETRY: Duration = Duration::from_millis(250);
@@ -91,9 +92,12 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                     return Some(FollowUp::Delivered);
                 }
                 Ok(PromptAdmission::Receipt(_)) => return Some(FollowUp::Delivered),
+                // Another agent takes the chat over; it is found by the next try.
+                Err(PromptTurnError::NotOwned) => {}
                 Err(error) if refused || crate::acp::chat_turn::is_busy(&error) => {}
                 Err(error) => {
                     refused = true;
+                    store.requests.edit_refused(&entry.session_id);
                     log::warn!("[crew-approvals] edited follow-up refused ({}); it is tried again", error.kind());
                 }
             }

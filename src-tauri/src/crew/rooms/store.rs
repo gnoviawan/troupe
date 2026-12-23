@@ -1,0 +1,692 @@
+//! The transcripts of every group, in `crew-rooms.sqlite` next to the crew
+//! record: messages and turns in one table, and the queue of turns that have
+//! not started.
+//!
+//! Each change of a turn's state names the state it starts from, so two
+//! callers that race end it once. `rev` comes from one counter for the whole
+//! store: a higher one is a later change, of any row.
+//!
+//! A message and a retry keep the id of the command that made them. The
+//! command ledger forgets it when the host restarts; a client that sends the
+//! command again then gets what is stored here, not a second copy.
+
+use std::path::Path;
+
+use parking_lot::Mutex;
+use rusqlite::types::Type;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use super::model::{
+    chat_turn_id, Cause, End, Entry, Message, NewTurn, Target, Turn, TurnState, Waiting,
+    MAX_REPLY_BYTES,
+};
+use crate::automation::model::wire_name;
+
+pub const DB_FILE_NAME: &str = "crew-rooms.sqlite";
+/// Entries one group keeps; past it the oldest finished ones go.
+const MAX_ENTRIES: i64 = 5000;
+
+/// Each entry upgrades `user_version` N to N+1. Append only.
+const MIGRATIONS: &[&str] = &[r#"
+CREATE TABLE room_rev (
+    id INTEGER PRIMARY KEY CHECK (id = 0),
+    value INTEGER NOT NULL
+);
+INSERT INTO room_rev (id, value) VALUES (0, 0);
+CREATE TABLE entry (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    rev INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    group_id TEXT,
+    request_id TEXT NOT NULL,
+    text TEXT,
+    mentions_json TEXT,
+    member_id TEXT,
+    member_name TEXT,
+    hire INTEGER,
+    from_turn_id TEXT,
+    from_member_id TEXT,
+    from_member_name TEXT,
+    from_chat_turn_id TEXT,
+    cause TEXT,
+    hop INTEGER NOT NULL DEFAULT 0,
+    hop_cap INTEGER NOT NULL DEFAULT 0,
+    title TEXT,
+    ask TEXT,
+    truncated INTEGER NOT NULL DEFAULT 0,
+    state TEXT,
+    waiting TEXT,
+    reason TEXT,
+    question_json TEXT,
+    can_continue INTEGER NOT NULL DEFAULT 0,
+    retry_of TEXT,
+    chat_id TEXT,
+    chat_turn_id TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER,
+    start_rev INTEGER NOT NULL DEFAULT 0,
+    command_id TEXT
+);
+CREATE UNIQUE INDEX idx_entry_command ON entry(command_id);
+CREATE INDEX idx_entry_group ON entry(group_id, seq);
+CREATE INDEX idx_entry_group_rev ON entry(group_id, rev);
+CREATE INDEX idx_entry_member ON entry(member_id, state);
+CREATE INDEX idx_entry_state ON entry(state);
+CREATE INDEX idx_entry_request ON entry(request_id);
+CREATE INDEX idx_entry_from ON entry(from_turn_id);
+"#];
+
+type Result<T> = rusqlite::Result<T>;
+
+/// One page of a transcript, oldest first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Page {
+    pub entries: Vec<Entry>,
+    /// Older entries are left.
+    pub has_more: bool,
+}
+
+/// Which open turns a stop is for.
+#[derive(Debug, Clone, Copy)]
+pub enum Scope<'a> {
+    /// The turn and every turn it led to.
+    Turn(&'a str),
+    Request(&'a str),
+    Group(&'a str),
+    All,
+}
+
+/// The last thing posted in a group, and how many members work in it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Summary {
+    pub running: i64,
+    pub last: Option<Posted>,
+}
+
+/// Something everyone in the group can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posted {
+    pub at: i64,
+    /// `None` for a person's message.
+    pub member: Option<PostedBy>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedBy {
+    pub id: String,
+    pub name: String,
+}
+
+pub struct RoomStore {
+    db: Mutex<Connection>,
+}
+
+impl RoomStore {
+    pub fn open(path: &Path) -> Result<Self> {
+        let db = Connection::open(path)?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        migrate(&db)?;
+        log::info!("[crew-rooms] store opened");
+        Ok(Self { db: Mutex::new(db) })
+    }
+
+    /// Stores a person's message and one queued turn per target, in order, or
+    /// answers what `command` already stored in the group.
+    pub fn post(
+        &self,
+        group: &str,
+        text: &str,
+        mentions: &[String],
+        targets: Vec<Target>,
+        command: Option<&str>,
+        now: i64,
+    ) -> Result<Vec<Entry>> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        if let Some(command) = command {
+            let sent = read_sent(&tx, group, command)?;
+            if !sent.is_empty() {
+                return Ok(sent);
+            }
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        tx.execute(
+            "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id)
+             VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7)",
+            params![
+                id,
+                next_rev(&tx)?,
+                group,
+                text,
+                Value::from(mentions.to_vec()).to_string(),
+                now,
+                command
+            ],
+        )?;
+        let mut ids = vec![id.clone()];
+        for target in targets {
+            ids.push(insert_turn(
+                &tx,
+                &NewTurn::on_message(group, &id, target),
+                now,
+            )?);
+        }
+        prune(&tx, group)?;
+        let entries = read_ids(&tx, &ids)?;
+        tx.commit()?;
+        Ok(entries)
+    }
+
+    /// The message `command` posted in `group` and the turns it queued. Empty
+    /// when it posted none.
+    pub fn sent(&self, group: &str, command: &str) -> Result<Vec<Entry>> {
+        read_sent(&self.db.lock(), group, command)
+    }
+
+    /// The turn `command` queued to try `turn` again.
+    pub fn retried(&self, turn: &str, command: &str) -> Result<Option<Turn>> {
+        read_retried(&self.db.lock(), turn, command)
+    }
+
+    /// Queues one turn, or answers the retry its command already queued.
+    pub fn queue(&self, turn: &NewTurn, now: i64) -> Result<Turn> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        if let (Some(tried), Some(command)) = (&turn.retry_of, &turn.command_id) {
+            if let Some(retried) = read_retried(&tx, tried, command)? {
+                return Ok(retried);
+            }
+        }
+        let id = insert_turn(&tx, turn, now)?;
+        if let Some(group) = &turn.group_id {
+            prune(&tx, group)?;
+        }
+        let queued = read_turn(&tx, &id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        tx.commit()?;
+        Ok(queued)
+    }
+
+    /// The newest `limit` entries of `group`, or those before `before`.
+    pub fn page(&self, group: &str, before: Option<i64>, limit: usize) -> Result<Page> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE group_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3",
+        )?;
+        let fetch = i64::try_from(limit.saturating_add(1)).unwrap_or(i64::MAX);
+        let mut entries = query
+            .query_map(
+                params![group, before.unwrap_or(i64::MAX), fetch],
+                read_entry,
+            )?
+            .collect::<Result<Vec<_>>>()?;
+        let has_more = entries.len() > limit;
+        entries.truncate(limit);
+        entries.reverse();
+        Ok(Page { entries, has_more })
+    }
+
+    /// The entries of `ids` that still exist, oldest first.
+    pub fn entries(&self, ids: &[String]) -> Result<Vec<Entry>> {
+        read_ids(&self.db.lock(), ids)
+    }
+
+    pub fn turn(&self, id: &str) -> Result<Option<Turn>> {
+        read_turn(&self.db.lock(), id)
+    }
+
+    /// The text of the message `id`.
+    pub fn message_text(&self, id: &str) -> Result<Option<String>> {
+        self.db
+            .lock()
+            .query_row(
+                "SELECT text FROM entry WHERE id = ?1 AND kind = 'message'",
+                params![id],
+                |row| row.get(0),
+            )
+            .optional()
+    }
+
+    /// Every queued turn in the order they should start: a person's first,
+    /// then the oldest.
+    pub fn queued(&self) -> Result<Vec<Turn>> {
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE state = 'queued'
+             ORDER BY cause NOT IN ('message', 'continue'), seq",
+        )?;
+        let turns = query.query_map([], read_turn_row)?.collect();
+        turns
+    }
+
+    /// The queued and running turns in `scope`.
+    pub fn open_turns(&self, scope: Scope<'_>) -> Result<Vec<Turn>> {
+        const OPEN: &str = "state IN ('queued', 'running')";
+        let (sql, key) = match scope {
+            Scope::Turn(id) => (
+                format!(
+                    "WITH RECURSIVE below(id) AS (
+                         SELECT ?1
+                         UNION SELECT entry.id FROM entry JOIN below ON entry.from_turn_id = below.id
+                     )
+                     SELECT * FROM entry WHERE id IN (SELECT id FROM below) AND {OPEN} ORDER BY seq"
+                ),
+                Some(id),
+            ),
+            Scope::Request(id) => (
+                format!("SELECT * FROM entry WHERE request_id = ?1 AND {OPEN} ORDER BY seq"),
+                Some(id),
+            ),
+            Scope::Group(id) => (
+                format!("SELECT * FROM entry WHERE group_id = ?1 AND {OPEN} ORDER BY seq"),
+                Some(id),
+            ),
+            Scope::All => (
+                format!("SELECT * FROM entry WHERE {OPEN} ORDER BY seq"),
+                None,
+            ),
+        };
+        let db = self.db.lock();
+        let mut query = db.prepare_cached(&sql)?;
+        let turns = query
+            .query_map(rusqlite::params_from_iter(key), read_turn_row)?
+            .collect();
+        turns
+    }
+
+    /// Whether anything belongs to the request `id`.
+    pub fn has_request(&self, id: &str) -> Result<bool> {
+        self.db.lock().query_row(
+            "SELECT EXISTS (SELECT 1 FROM entry WHERE request_id = ?1)",
+            params![id],
+            |row| row.get(0),
+        )
+    }
+
+    /// Takes a queued turn to run it: saved before the chat gets it, so a
+    /// host that stops in between never sends it twice. `None` when it is no
+    /// longer queued.
+    pub fn claim(&self, id: &str, now: i64) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "state = 'running', waiting = NULL, started_at = ?3, start_rev = ?2",
+            "state = 'queued'",
+            &[&now],
+        )
+    }
+
+    /// The member's chat took a running turn.
+    pub fn accepted(&self, id: &str, chat: &str) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "chat_id = ?3, chat_turn_id = ?4",
+            "state = 'running'",
+            &[&chat, &chat_turn_id(id)],
+        )
+    }
+
+    /// Puts a running turn that never reached the chat back.
+    pub fn requeue(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "state = 'queued', waiting = ?3, started_at = NULL",
+            "state = 'running'",
+            &[&wire_name(&waiting)],
+        )
+    }
+
+    pub fn set_waiting(&self, id: &str, waiting: Waiting) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "waiting = ?3",
+            "state = 'queued' AND waiting IS NOT ?3",
+            &[&wire_name(&waiting)],
+        )
+    }
+
+    /// Ends a turn that is in `from`. `None` when it already left it.
+    pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
+        let (state, text, reason) = match end {
+            End::Done(text) => (TurnState::Done, text, None),
+            End::Failed(reason) => (TurnState::Failed, None, Some(reason)),
+            End::Stopped => (TurnState::Stopped, None, None),
+        };
+        let whole = text.as_deref();
+        let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
+        self.change(
+            id,
+            "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL",
+            "state = ?8",
+            &[
+                &wire_name(&state),
+                &kept,
+                &(kept != whole),
+                &reason,
+                &now,
+                &wire_name(&from),
+            ],
+        )
+    }
+
+    pub fn delete_group(&self, group: &str) -> Result<usize> {
+        self.db
+            .lock()
+            .execute("DELETE FROM entry WHERE group_id = ?1", params![group])
+    }
+
+    pub fn summary(&self, group: &str) -> Result<Summary> {
+        let db = self.db.lock();
+        let running = db.query_row(
+            "SELECT COUNT(*) FROM entry WHERE state = 'running' AND group_id = ?1",
+            params![group],
+            |row| row.get(0),
+        )?;
+        let last = db
+            .query_row(
+                "SELECT * FROM entry WHERE group_id = ?1
+                 AND (kind = 'message' OR (state = 'done' AND text IS NOT NULL))
+                 ORDER BY rev DESC LIMIT 1",
+                params![group],
+                read_posted,
+            )
+            .optional()?;
+        Ok(Summary { running, last })
+    }
+
+    /// What was posted in the group of `turn`, which was claimed, since its
+    /// member last had a turn there: the newest `limit`, oldest first. The
+    /// message it answers, those it still has to answer and its own replies
+    /// are left out.
+    pub fn recent(&self, turn: &Turn, limit: usize) -> Result<Vec<Posted>> {
+        let db = self.db.lock();
+        let seen: i64 = db.query_row(
+            "SELECT COALESCE(MAX(start_rev), 0) FROM entry
+             WHERE group_id = ?1 AND member_id = ?2 AND hire = ?3 AND id <> ?4
+             AND chat_turn_id IS NOT NULL",
+            params![turn.group_id, turn.member_id, turn.hire, turn.id],
+            |row| row.get(0),
+        )?;
+        let mut query = db.prepare_cached(
+            "SELECT * FROM entry WHERE group_id = ?1 AND rev > ?2 AND rev < ?3 AND id <> ?4
+             AND ((kind = 'message' AND id NOT IN (
+                       SELECT request_id FROM entry WHERE member_id = ?5 AND state = 'queued'))
+                  OR (state = 'done' AND text IS NOT NULL AND member_id <> ?5))
+             ORDER BY rev DESC LIMIT ?6",
+        )?;
+        let mut posted = query
+            .query_map(
+                params![
+                    turn.group_id,
+                    seen,
+                    turn.start_rev,
+                    turn.request_id,
+                    turn.member_id,
+                    i64::try_from(limit).unwrap_or(i64::MAX)
+                ],
+                read_posted,
+            )?
+            .collect::<Result<Vec<_>>>()?;
+        posted.reverse();
+        Ok(posted)
+    }
+
+    /// Changes the turn `id` when it matches `when`, under a new `rev`.
+    /// `?1` is the id, `?2` the rev, and `values` follow from `?3`.
+    fn change(
+        &self,
+        id: &str,
+        set: &str,
+        when: &str,
+        values: &[&dyn rusqlite::ToSql],
+    ) -> Result<Option<Turn>> {
+        let db = self.db.lock();
+        let tx = db.unchecked_transaction()?;
+        let rev = next_rev(&tx)?;
+        let mut all: Vec<&dyn rusqlite::ToSql> = vec![&id, &rev];
+        all.extend_from_slice(values);
+        let changed = tx.execute(
+            &format!("UPDATE entry SET rev = ?2, {set} WHERE id = ?1 AND kind = 'turn' AND {when}"),
+            all.as_slice(),
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        let turn = read_turn(&tx, id)?;
+        tx.commit()?;
+        Ok(turn)
+    }
+}
+
+fn migrate(db: &Connection) -> Result<()> {
+    let version: usize = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    for (i, sql) in MIGRATIONS.iter().enumerate().skip(version) {
+        let target = i + 1;
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(sql)?;
+        tx.pragma_update(None, "user_version", target)?;
+        tx.commit()?;
+        log::info!("[crew-rooms] store migrated to schema {target}");
+    }
+    Ok(())
+}
+
+fn next_rev(tx: &Transaction<'_>) -> Result<i64> {
+    tx.query_row(
+        "UPDATE room_rev SET value = value + 1 RETURNING value",
+        [],
+        |row| row.get(0),
+    )
+}
+
+fn insert_turn(tx: &Transaction<'_>, turn: &NewTurn, now: i64) -> Result<String> {
+    let id = uuid::Uuid::new_v4().to_string();
+    tx.execute(
+        "INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
+             from_turn_id, from_member_id, from_member_name, from_chat_turn_id, cause, hop,
+             hop_cap, title, ask, state, retry_of, command_id, created_at)
+         VALUES (?1, ?2, 'turn', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16,
+             'queued', ?17, ?18, ?19)",
+        params![
+            id,
+            next_rev(tx)?,
+            turn.group_id,
+            turn.request_id,
+            turn.target.member_id,
+            turn.target.name,
+            turn.target.hire,
+            turn.from_turn_id,
+            turn.from_member_id,
+            turn.from_member_name,
+            turn.from_chat_turn_id,
+            wire_name(&turn.cause),
+            turn.hop,
+            turn.hop_cap,
+            turn.title,
+            turn.ask,
+            turn.retry_of,
+            turn.command_id,
+            now
+        ],
+    )?;
+    Ok(id)
+}
+
+/// Drops the oldest entries past the cap. A turn that is not over stays. A
+/// message goes with the last of its turns, which need it to be tried again,
+/// so a few entries more than the cap may be left.
+fn prune(tx: &Transaction<'_>, group: &str) -> Result<()> {
+    let held: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM entry WHERE group_id = ?1",
+        params![group],
+        |row| row.get(0),
+    )?;
+    if held <= MAX_ENTRIES {
+        return Ok(());
+    }
+    let dropped = tx.execute(
+        "WITH old AS (
+             SELECT seq FROM entry WHERE group_id = ?1
+             AND (state IS NULL OR state NOT IN ('queued', 'running'))
+             AND id NOT IN (SELECT request_id FROM entry
+                            WHERE state IN ('queued', 'running') AND group_id = ?1)
+             ORDER BY seq LIMIT ?2)
+         DELETE FROM entry WHERE seq IN (SELECT seq FROM old)
+         AND NOT (kind = 'message' AND EXISTS (
+             SELECT 1 FROM entry AS turn WHERE turn.request_id = entry.id
+             AND turn.kind = 'turn' AND turn.seq NOT IN (SELECT seq FROM old)))",
+        params![group, held - MAX_ENTRIES],
+    )?;
+    log::info!("[crew-rooms] dropped the {dropped} oldest entries of {group}");
+    Ok(())
+}
+
+fn read_ids(db: &Connection, ids: &[String]) -> Result<Vec<Entry>> {
+    let mut query = db.prepare_cached("SELECT * FROM entry WHERE id = ?1")?;
+    let mut entries = Vec::with_capacity(ids.len());
+    for id in ids {
+        entries.extend(query.query_row(params![id], read_entry).optional()?);
+    }
+    entries.sort_by_key(Entry::seq);
+    Ok(entries)
+}
+
+fn read_sent(db: &Connection, group: &str, command: &str) -> Result<Vec<Entry>> {
+    let mut query = db.prepare_cached(
+        "SELECT * FROM entry WHERE request_id = (
+             SELECT id FROM entry WHERE command_id = ?1 AND kind = 'message' AND group_id = ?2)
+         AND (kind = 'message' OR (cause = 'message' AND retry_of IS NULL))
+         ORDER BY seq",
+    )?;
+    let entries = query
+        .query_map(params![command, group], read_entry)?
+        .collect();
+    entries
+}
+
+fn read_retried(db: &Connection, turn: &str, command: &str) -> Result<Option<Turn>> {
+    db.query_row(
+        "SELECT * FROM entry WHERE command_id = ?1 AND kind = 'turn' AND retry_of = ?2",
+        params![command, turn],
+        read_turn_row,
+    )
+    .optional()
+}
+
+fn read_turn(db: &Connection, id: &str) -> Result<Option<Turn>> {
+    db.query_row(
+        "SELECT * FROM entry WHERE id = ?1 AND kind = 'turn'",
+        params![id],
+        read_turn_row,
+    )
+    .optional()
+}
+
+fn read_entry(row: &Row<'_>) -> Result<Entry> {
+    let kind: String = row.get("kind")?;
+    if kind == "message" {
+        return Ok(Entry::Message(Message {
+            id: row.get("id")?,
+            seq: row.get("seq")?,
+            rev: row.get("rev")?,
+            group_id: row.get("group_id")?,
+            at: row.get("created_at")?,
+            text: row.get("text")?,
+            mentions: parse(row, "mentions_json")?.unwrap_or_default(),
+        }));
+    }
+    Ok(Entry::Turn(Box::new(read_turn_row(row)?)))
+}
+
+fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
+    Ok(Turn {
+        id: row.get("id")?,
+        seq: row.get("seq")?,
+        rev: row.get("rev")?,
+        group_id: row.get("group_id")?,
+        request_id: row.get("request_id")?,
+        member_id: row.get("member_id")?,
+        member_name: row.get("member_name")?,
+        from_turn_id: row.get("from_turn_id")?,
+        from_member_id: row.get("from_member_id")?,
+        from_member_name: row.get("from_member_name")?,
+        cause: word(row, "cause")?.unwrap_or(Cause::Message),
+        hop: row.get("hop")?,
+        hop_cap: row.get("hop_cap")?,
+        title: row.get("title")?,
+        ask: row.get("ask")?,
+        text: row.get("text")?,
+        truncated: row.get("truncated")?,
+        state: word(row, "state")?.unwrap_or(TurnState::Failed),
+        waiting: word(row, "waiting")?,
+        reason: row.get("reason")?,
+        question: parse(row, "question_json")?,
+        can_continue: row.get("can_continue")?,
+        retry_of: row.get("retry_of")?,
+        chat_id: row.get("chat_id")?,
+        chat_turn_id: row.get("chat_turn_id")?,
+        from_chat_turn_id: row.get("from_chat_turn_id")?,
+        created_at: row.get("created_at")?,
+        started_at: row.get("started_at")?,
+        finished_at: row.get("finished_at")?,
+        hire: row.get("hire")?,
+        start_rev: row.get("start_rev")?,
+    })
+}
+
+/// A message, or a turn that ended with a reply.
+fn read_posted(row: &Row<'_>) -> Result<Posted> {
+    let finished: Option<i64> = row.get("finished_at")?;
+    let member: Option<String> = row.get("member_id")?;
+    Ok(Posted {
+        at: finished.map_or_else(|| row.get("created_at"), Ok)?,
+        member: member
+            .map(|id| -> Result<PostedBy> {
+                Ok(PostedBy {
+                    id,
+                    name: row.get("member_name")?,
+                })
+            })
+            .transpose()?,
+        text: row.get("text")?,
+    })
+}
+
+/// A column that holds the wire name of a unit enum.
+fn word<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>> {
+    let name: Option<String> = row.get(column)?;
+    name.map(|name| serde_json::from_value(Value::String(name)).map_err(corrupt))
+        .transpose()
+}
+
+/// A column that holds JSON.
+fn parse<T: DeserializeOwned>(row: &Row<'_>, column: &str) -> Result<Option<T>> {
+    let json: Option<String> = row.get(column)?;
+    json.map(|json| serde_json::from_str(&json).map_err(corrupt))
+        .transpose()
+}
+
+fn corrupt(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::FromSqlConversionFailure(0, Type::Text, Box::new(error))
+}
+
+/// The start of `text` that fits `max` bytes, cut at a character boundary.
+#[must_use]
+pub(super) fn cut(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

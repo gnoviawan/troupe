@@ -7,11 +7,13 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::acp::manager::FakeTurn;
 use crate::acp::{AgentId, SessionPersistence, SessionRegistration};
 use crate::crew::requests::RequestState;
+use crate::crew::{post, test_member, MemberId};
 
 const TEXT: &str = "Hello Mia, the invoice is attached.";
 const FILE: &str = "crew-requests.json";
@@ -325,6 +327,68 @@ async fn the_edits_of_a_chat_are_sent_in_the_order_they_were_answered() {
         .collect();
     let expected = edits.map(|id| edit_text(&format!("text of {id}")));
     assert_eq!(texts, expected);
+}
+
+/// The crew's queue is woken when a chat gets free, before the edit's next try.
+#[tokio::test]
+async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let chat = "edit-first-chat";
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let store = Arc::new(CrewStore::open(dir.path()));
+    let ana = MemberId::parse("ana").unwrap();
+    let view = store.upsert_member(test_member("ana"), None).unwrap();
+    let hire = view.state.member("ana").unwrap().created_at;
+    store.set_member_chat(&ana, hire, Some(chat)).unwrap();
+    answer_with_an_edit(&store, "edit-first", chat, TEXT);
+    queue_edit(&acp, &relay, &store, chat);
+    // The first try finds no agent; the next one comes 250 ms later.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let sent = acp.install_approval_test_agent(AgentId("edit-first-agent".into()), chat);
+
+    let cancel = CancellationToken::new();
+    let group_turn = |max_wait| post::Turn {
+        content: "Group turn".into(),
+        record: "Group turn".into(),
+        turn_id: "group-turn-1".into(),
+        origin: TurnOrigin::User,
+        max_wait,
+    };
+    let once = group_turn(Duration::ZERO);
+    let tried = post::start(&acp, &relay, &store, &ana, &|_| None, once, &cancel).await;
+    assert_eq!(tried.err(), Some(post::StartError::Busy));
+    let patient = group_turn(Duration::from_secs(10));
+    let started = post::start(&acp, &relay, &store, &ana, &|_| None, patient, &cancel).await;
+    let running = started.ok().and_then(|started| started.running);
+    complete_prompt_turn(&acp, running.expect("the turn starts after the edit"))
+        .await
+        .unwrap();
+
+    assert_eq!(follow_up(&store), "delivered");
+    let sent = sent.lock();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["prompt"][0]["text"], edit_text(TEXT));
+    assert!(sent[1].to_string().contains("Group turn"));
+}
+
+#[test]
+fn an_edit_its_chat_refused_holds_up_no_other_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let chat = "refusing-chat";
+    assert!(!store.requests.edit_goes_first(chat));
+    answer_with_an_edit(&store, "refused-edit", chat, TEXT);
+    assert!(store.requests.claim_edits(chat) && !store.requests.claim_edits(chat));
+    assert!(store.requests.edit_goes_first(chat));
+    store.requests.edit_refused(chat);
+    assert!(!store.requests.edit_goes_first(chat));
+
+    store
+        .requests
+        .set_follow_up("refused-edit", FollowUp::NotDelivered);
+    assert!(store.requests.next_edit(chat).is_none());
+    assert!(store.requests.claim_edits(chat), "the claim is free again");
 }
 
 #[tokio::test]

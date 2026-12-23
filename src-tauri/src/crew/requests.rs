@@ -1,7 +1,8 @@
 //! Durable approval history. Never persist raw tool arguments; the only free
 //! text kept is the redacted title, and the text of an edit until it reached
 //! the chat. A pending request also holds the member's draft, in memory only.
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -130,9 +131,10 @@ pub struct RequestStore {
     ledger: Mutex<Ledger>,
     writer: Mutex<()>,
     listeners: Mutex<Vec<Listener>>,
-    /// The chats that have a task sending their queued edits. Locked before
+    /// The chats that have a task sending their queued edits, and whether the
+    /// edit goes before the turns the crew starts there. Locked before
     /// `ledger`, never while holding it.
-    sending: Mutex<HashSet<String>>,
+    sending: Mutex<HashMap<String, bool>>,
 }
 
 const LEDGER_VERSION: u32 = 1;
@@ -277,7 +279,7 @@ impl RequestStore {
             }
         }
         let lost = give_up_edits(&mut ledger, now_ms());
-        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashSet::new()) };
+        let store = Self { path, ledger: Mutex::new(ledger), writer: Mutex::new(()), listeners: Mutex::new(vec![]), sending: Mutex::new(HashMap::new()) };
         if expired > 0 || lost > 0 {
             if store.change(|_| Ok(())).is_err() {
                 log::warn!("[crew-approvals] boot expiry could not be saved");
@@ -369,7 +371,23 @@ impl RequestStore {
     /// Become the one task that sends the queued edits of chat `session`.
     /// False while another one is: it takes an edit queued before this call.
     pub(super) fn claim_edits(&self, session: &str) -> bool {
-        self.sending.lock().insert(session.to_string())
+        match self.sending.lock().entry(session.to_string()) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(free) => { free.insert(true); true }
+        }
+    }
+
+    /// Whether a group's or a routine's turn has to wait for an edit of chat
+    /// `session`: the edit belongs to the work the chat just did, and a queue
+    /// that is woken by each free chat would always be there first.
+    pub(super) fn edit_goes_first(&self, session: &str) -> bool {
+        self.sending.lock().get(session).copied().unwrap_or(false)
+    }
+
+    /// Chat `session` refused its edit for another reason than a running
+    /// turn: the crew's turns no longer wait for that one.
+    pub(super) fn edit_refused(&self, session: &str) {
+        if let Some(goes_first) = self.sending.lock().get_mut(session) { *goes_first = false; }
     }
 
     /// The edit of chat `session` that was answered first, with its text. The
@@ -381,7 +399,11 @@ impl RequestStore {
             .filter_map(|r| Some((r.edit_deadline()?, r, ledger.edits.get(&r.request_id)?)))
             .min_by_key(|(deadline, ..)| *deadline)
             .map(|(_, request, text)| (request.clone(), text.clone()));
-        if next.is_none() { sending.remove(session); }
+        if next.is_none() {
+            sending.remove(session);
+        } else if let Some(goes_first) = sending.get_mut(session) {
+            *goes_first = true;
+        }
         next
     }
 
