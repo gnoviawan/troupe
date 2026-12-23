@@ -21,6 +21,8 @@ use crate::web::prompt_turn::{run_prompt_turn, PromptTurnRequest};
 use crate::web::watch::WatchKind;
 use crate::web::ws::{outbound_channel, Outbound};
 
+#[path = "engine/clean_up_tests.rs"]
+mod clean_up_tests;
 #[path = "engine/queue_tests.rs"]
 mod queue_tests;
 
@@ -132,11 +134,15 @@ fn host(members: &[&str], lead: Option<&str>) -> Host {
 
 /// Lets no change of a saved turn through, as a full disk does.
 fn fill_disk(dir: &std::path::Path) -> rusqlite::Connection {
+    fail_updates(dir, "UPDATE")
+}
+
+fn fail_updates(dir: &std::path::Path, which: &str) -> rusqlite::Connection {
     let db = rusqlite::Connection::open(dir.join(DB_FILE_NAME)).unwrap();
-    db.execute_batch(
-        "CREATE TRIGGER disk_full BEFORE UPDATE ON entry
-         BEGIN SELECT RAISE(ABORT, 'full'); END;",
-    )
+    db.execute_batch(&format!(
+        "CREATE TRIGGER disk_full BEFORE {which} ON entry
+         BEGIN SELECT RAISE(ABORT, 'full'); END;"
+    ))
     .unwrap();
     db
 }
