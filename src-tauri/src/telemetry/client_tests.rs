@@ -151,7 +151,7 @@ fn a_report_from_a_clock_that_was_set_back_is_dropped() {
 }
 
 #[tokio::test]
-async fn a_crash_a_client_hands_over_does_not_wait_for_the_next_batch() {
+async fn an_error_does_not_wait_for_the_next_batch() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = granted_for(dir.path(), Duration::hours(1));
     let woken = || async {
@@ -160,18 +160,19 @@ async fn a_crash_a_client_hands_over_does_not_wait_for_the_next_batch() {
             .await
             .is_ok()
     };
-    woken().await;
     let uncaught = FrontendError {
         client: Some(ClientKind::RuneWeb),
         source: Some("window.onerror"),
         message: "boom",
         ..FrontendError::default()
     };
+    woken().await;
 
-    assert!(telemetry.record_frontend(&uncaught, None));
-    assert!(!woken().await, "an error in a page that stays open can wait");
+    assert!(!woken().await);
     assert!(telemetry.record_frontend(&rune_panic(), at(Utc::now())));
-    assert!(woken().await);
+    assert!(woken().await, "a crash that a client handed over");
+    assert!(telemetry.record_frontend(&uncaught, None));
+    assert!(woken().await, "an error in a page");
 }
 
 #[test]

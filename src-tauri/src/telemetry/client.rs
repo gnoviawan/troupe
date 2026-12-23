@@ -73,7 +73,7 @@ impl Telemetry {
         error: &FrontendError<'_>,
         occurrence: Option<Occurrence>,
     ) -> bool {
-        let recorded = self.allows(Tier::Errors)
+        self.allows(Tier::Errors)
             && ExceptionReport::frontend(error, exception::source_maps_uploaded())
                 .is_some_and(|report| {
                     // A stored crash without its age could be from any time.
@@ -83,13 +83,7 @@ impl Telemetry {
                             TelemetryEvent::Exception(report),
                             occurrence,
                         )
-                });
-        // The client deletes its stored crash once the host has it, and the user
-        // may quit before the next batch.
-        if recorded && occurrence.is_some() {
-            self.send_soon();
-        }
-        recorded
+                })
     }
 }
 

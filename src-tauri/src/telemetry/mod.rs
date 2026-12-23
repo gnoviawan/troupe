@@ -529,7 +529,10 @@ impl Telemetry {
         pending.queue.push(queued);
         // Not `>=`: a batch that could not leave waits in the queue, and every
         // event after it would send again at once.
+        // An error does not wait: the client that reported it keeps no copy, and
+        // the user may quit before the next batch. The limiter bounds how often.
         if pending.queue.len() == sender::BATCH_FLUSH_AT
+            || spec.tier == Tier::Errors
             || once.is_some_and(Once::follows_a_user_action)
         {
             self.wake.notify_one();
