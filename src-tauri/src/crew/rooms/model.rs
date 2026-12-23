@@ -19,10 +19,19 @@ pub const MAX_PAGE: usize = 100;
 /// Entries a page holds when none is asked for, and a watch starts with.
 pub const DEFAULT_PAGE: usize = 50;
 
+/// Starts the id of a turn in the member's chat.
+const CHAT_TURN: &str = "crew-";
+
 /// The id a turn has in the member's chat.
 #[must_use]
 pub fn chat_turn_id(turn: &str) -> String {
-    format!("crew-{turn}")
+    format!("{CHAT_TURN}{turn}")
+}
+
+/// The turn a chat knows as `id`, when it has the form of [`chat_turn_id`].
+#[must_use]
+pub fn turn_of_chat_turn(id: &str) -> Option<&str> {
+    id.strip_prefix(CHAT_TURN)
 }
 
 /// Why a turn exists.

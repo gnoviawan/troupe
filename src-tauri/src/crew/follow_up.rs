@@ -16,6 +16,8 @@ use crate::web::WsRelaySink;
 
 /// How long a busy chat is retried before the follow-up gives up.
 pub const MAX_WAIT: Duration = Duration::from_secs(120);
+/// Starts the id of the turn that hands the user's version over.
+pub(super) const EDIT_TURN: &str = "crew-edit-";
 const RETRY: Duration = Duration::from_millis(250);
 
 pub fn edit_text(text: &str) -> String {
@@ -46,7 +48,7 @@ pub(crate) async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, ent
         let request = PromptTurnRequest {
             agent_id, session_id,
             content: blocks.clone(), record_content: blocks.clone(),
-            turn_id: Some(format!("crew-edit-{}", entry.request_id)), origin: TurnOrigin::User,
+            turn_id: Some(format!("{EDIT_TURN}{}", entry.request_id)), origin: TurnOrigin::User,
         };
         match accept_prompt_turn(acp, relay, request).await {
             Ok(PromptAdmission::Running(running)) => {

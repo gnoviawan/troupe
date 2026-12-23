@@ -21,6 +21,9 @@ use parking_lot::Mutex;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
+mod in_chat;
+pub(crate) use in_chat::{asks_first, chat_turn_of};
+
 use super::model::{
     chat_turn_id, End, Entry, NewTurn, RoomError, Target, Turn, TurnState, Waiting, MAX_MENTIONS,
     MAX_MESSAGE_BYTES,
@@ -73,6 +76,8 @@ pub struct RoomsEngine {
     store: RoomStore,
     sink: Arc<RoomsSink>,
     resolve: OwnedResolver,
+    /// Held to read what a chat waits on and store it.
+    questions: Mutex<()>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
     /// The queue may have a turn to start.
@@ -104,6 +109,7 @@ impl RoomsEngine {
             store,
             sink,
             resolve,
+            questions: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
             active: Mutex::default(),

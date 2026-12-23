@@ -615,12 +615,22 @@ impl DriverState {
     /// Capture before native-child traffic is re-addressed to its root chat.
     pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
         use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
+        use crate::crew::host_tools::McpCall;
         let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
         let session = notification.session_id.0.as_ref();
-        match &notification.update {
-            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
-            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref()),
-            _ => {}
+        let (id, mcp_call) = match &notification.update {
+            SessionUpdate::ToolCall(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
+                (call.tool_call_id.0.as_ref(), McpCall::from_marked(call.meta.as_ref(), call.raw_input.as_ref()))
+            }
+            SessionUpdate::ToolCallUpdate(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref());
+                (call.tool_call_id.0.as_ref(), McpCall::from_marked(call.meta.as_ref(), call.fields.raw_input.as_ref()))
+            }
+            _ => return,
+        };
+        if let Some(call) = mcp_call {
+            self.tool_policies.note_crew_mcp_call(session, id, call);
         }
     }
 

@@ -205,19 +205,42 @@ pub async fn turn_reply(
         Err(error) => return Err(ReadChatError::Failed(error.to_string())),
     };
     tokio::task::spawn_blocking(move || {
-        let start = chat.records.iter().rposition(|record| {
-            record.type_ == "user_prompt"
-                && record.payload.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
-        })?;
-        let after = &chat.records[start + 1..];
-        let len = after
-            .iter()
-            .position(|record| record.type_ == "user_prompt")
-            .unwrap_or(after.len());
-        newest_reply(&chat.metadata, &after[..len])
+        let turn = place_of_turn(&chat.records, &turn_id)?;
+        newest_reply(&chat.metadata, &chat.records[turn])
     })
     .await
     .map_err(|error| ReadChatError::Failed(error.to_string()))
+}
+
+/// What `chat_id` saved of the turn `turn_id` after its prompt, so far. Empty
+/// when the chat has no such turn.
+pub async fn turn_records(
+    persistence: &Arc<SessionPersistence>,
+    chat_id: &str,
+    turn_id: &str,
+) -> Result<Vec<PersistedEventRecord>, ReadChatError> {
+    let mut chat = match load(persistence, chat_id).await {
+        Ok(chat) => chat,
+        Err(SessionPersistenceError::SessionNotFound) => return Err(ReadChatError::NotFound),
+        Err(error) => return Err(ReadChatError::Failed(error.to_string())),
+    };
+    let turn = place_of_turn(&chat.records, turn_id).unwrap_or_default();
+    Ok(chat.records.drain(turn).collect())
+}
+
+/// The records of the turn `turn_id`: those after its prompt, up to the next
+/// prompt.
+fn place_of_turn(
+    records: &[PersistedEventRecord],
+    turn_id: &str,
+) -> Option<std::ops::Range<usize>> {
+    let is_prompt = |record: &PersistedEventRecord| record.type_ == "user_prompt";
+    let prompt = records.iter().rposition(|record| {
+        is_prompt(record) && record.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
+    })?;
+    let start = prompt + 1;
+    let len = records[start..].iter().position(is_prompt);
+    Some(start..len.map_or(records.len(), |len| start + len))
 }
 
 /// The last assistant message with text in `records`.

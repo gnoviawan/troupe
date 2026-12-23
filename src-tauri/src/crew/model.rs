@@ -181,8 +181,9 @@ pub struct CrewGroup {
     /// How many hand-offs a request may take inside the group.
     #[serde(default = "default_hop_cap")]
     pub hop_cap: u8,
-    /// Whether its members ask before they act in the group's turns. Stored
-    /// only, not enforced yet.
+    /// Whether its members ask before they act in the group's turns. `Ask`
+    /// overrules a member that is allowed everything; `AllowAll` changes
+    /// nothing for one that asks.
     #[serde(default)]
     pub approvals: SubagentApprovals,
     /// Takes no new messages; everything else stays.

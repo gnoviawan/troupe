@@ -14,6 +14,7 @@
 pub mod engine;
 pub mod model;
 pub mod sink;
+pub mod steps;
 pub mod store;
 pub mod text;
 pub mod watch;
@@ -22,6 +23,7 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 pub use engine::RoomsEngine;
+pub(crate) use engine::{asks_first, chat_turn_of};
 pub use sink::RoomsSink;
 
 use crate::acp::AcpManager;

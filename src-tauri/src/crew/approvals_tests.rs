@@ -4,7 +4,7 @@ use crate::crew::requests::{preview, RequestStore};
 
 fn request() -> ApprovalRequest {
     ApprovalRequest {
-        request_id: "permission-one".into(), agent_id: "agent".into(), session_id: "chat".into(),
+        request_id: "permission-one".into(), agent_id: "agent".into(), session_id: "chat".into(), turn_id: None,
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
@@ -73,9 +73,9 @@ fn rules_match_all_fields_and_never_cross_members() {
         assert!(!rule.matches(&changed));
     }
     store.change_rule(&rule.id, Some(false)).unwrap();
-    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap(), None);
     store.change_rule(&rule.id, Some(true)).unwrap();
-    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap().as_deref(), Some("once"));
     let reopened = CrewStore::open(dir.path());
     assert_eq!(reopened.state().rules[0].uses, 1);
     assert_eq!(reopened.state().rules[0].created_by_device.as_deref(), Some("phone"));
@@ -89,9 +89,9 @@ fn allow_all_is_host_enforced_and_still_meets_guard() {
     let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
     let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
     store.upsert_member(member, None).unwrap();
-    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap().as_deref(), Some("once"));
     let mut entry = request(); entry.kind = Some("delete".into());
-    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap(), None);
     assert_eq!(store.requests.view()["requests"][0]["state"], "auto_allowed");
 }
 
@@ -282,7 +282,7 @@ fn unsynced_automatic_history_expires_before_manual_fallback() {
     crate::acp::atomic_file::sync_fault::during(dir.path(), || {
         // Force only the request-ledger sync to fail by pre-saving unchanged
         // rule state: AllowAll needs no Crew record mutation.
-        assert!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).is_err());
+        assert!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry(), false).is_err());
         assert!(store.requests.is_expired(&entry.request_id));
     });
     assert_eq!(store.requests.view()["requests"][0]["state"], "expired");
@@ -408,15 +408,15 @@ fn kind_other_needs_a_rule_for_that_kind_or_allow_all() {
     let context = GuardContext::from_raw(Some(&json!({})));
     let mut edit_rule_request = request();
     store.rule_from_request(&request(), Some("Reply"), None).unwrap();
-    assert_eq!(store.approve_request(&mut edit_rule_request, &context, &registry()).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut edit_rule_request, &context, &registry(), false).unwrap().as_deref(), Some("once"));
     // A rule without a kind would otherwise cover every kind of this tool.
     let mut kindless = request(); kindless.kind = None;
     store.rule_from_request(&kindless, Some("Any reply"), None).unwrap();
     let mut other = request(); other.request_id = "other".into(); other.kind = Some("other".into());
-    assert_eq!(store.approve_request(&mut other, &context, &registry()).unwrap(), None);
+    assert_eq!(store.approve_request(&mut other, &context, &registry(), false).unwrap(), None);
     store.rule_from_request(&other, Some("Other reply"), None).unwrap();
     let mut again = other.clone(); again.request_id = "other-again".into();
-    assert_eq!(store.approve_request(&mut again, &context, &registry()).unwrap().as_deref(), Some("once"));
+    assert_eq!(store.approve_request(&mut again, &context, &registry(), false).unwrap().as_deref(), Some("once"));
 }
 
 #[test]
@@ -443,7 +443,7 @@ fn a_members_subagent_start_children_stay_under_its_guard() {
         assert_eq!(found.as_deref(), Some("ana"));
         let mut delete = request(); delete.session_id = "chat-ana".into(); delete.member_id = found;
         delete.request_id = format!("delete-{session}"); delete.kind = Some("delete".into());
-        assert_eq!(store.approve_request(&mut delete, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+        assert_eq!(store.approve_request(&mut delete, &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap(), None);
     }
     assert_eq!(store.member_for_chats(&DriverState::new().crew_chat_candidates("stranger")), None);
 }
@@ -455,7 +455,7 @@ fn a_request_names_the_guard_that_sent_it_to_the_user() {
     store.upsert_member(member, None).unwrap();
     let ids: Vec<String> = always_asks().as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap().to_string()).collect();
     let fired = |mut entry: ApprovalRequest, context: &GuardContext| {
-        let option = store.approve_request(&mut entry, context, &registry()).unwrap();
+        let option = store.approve_request(&mut entry, context, &registry(), false).unwrap();
         assert_eq!(option.is_none(), entry.always_asks.is_some());
         if let Some(id) = &entry.always_asks { assert!(ids.contains(id), "{id} is listed"); }
         entry.always_asks
@@ -492,7 +492,7 @@ fn asking_without_a_guard_names_none() {
     store.upsert_member(member(), None).unwrap();
     let mut entry = request();
     // No rule and no AllowAll: the user is asked, but no guard forced it.
-    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry()).unwrap(), None);
+    assert_eq!(store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap(), None);
     assert_eq!(entry.always_asks, None);
 }
 
@@ -552,7 +552,7 @@ fn an_apps_delete_tool_always_asks() {
         // Kind `other` is what the host sees for every MCP tool.
         let mut entry = request(); entry.kind = Some("other".into()); entry.tool_name = Some(tool.into());
         entry.title = "Mail".into();
-        let option = store.approve_request(&mut entry, &context, &registry()).unwrap();
+        let option = store.approve_request(&mut entry, &context, &registry(), false).unwrap();
         (option, entry.always_asks)
     };
     // A rule for exactly this tool does not get around it either.

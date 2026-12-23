@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::host_tools::McpCall;
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
@@ -67,6 +68,8 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    /// The MCP call, for an adapter that gives no tool name.
+    pub mcp_call: Option<McpCall>,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
@@ -295,7 +298,7 @@ fn app_of(member: &CrewMember, tool_name: &str, name: Option<&str>, registry: &[
     if !unsure && registry.iter().any(same) { App::NotGiven } else { App::Unknown }
 }
 
-fn exposed_name(name: &str) -> String {
+pub(super) fn exposed_name(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).collect()
 }
 
@@ -387,14 +390,22 @@ impl CrewStore {
     }
 
     /// None means ask the user. Persistence failure also fails closed.
-    pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Result<Option<String>, CrewError> {
+    /// `asks_first` is the group's word on the turn (`rooms::asks_first`): it
+    /// takes the member's `AllowAll` away, not its rules. One of the host's own
+    /// tools is allowed without a ledger entry and leaves the request pending.
+    pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
+        let call = request.tool_name.as_deref().map_or_else(|| context.mcp_call.clone(), McpCall::from_name);
+        if let Some(option) = request.option("allow_once").filter(|_| call.is_some_and(|call| call.never_asks(registry))) {
+            log::debug!("[crew-approvals] one of the host's own tools allowed once");
+            return Ok(Some(option));
+        }
         // Before `prepare`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() { return Ok(None); }
         let mut next = self.prepare()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll;
+        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
         let other = request.kind.as_deref() == Some("other");

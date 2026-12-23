@@ -169,6 +169,7 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
         request_id: "perm-ledger".into(),
         agent_id: "agent-1".into(),
         session_id: "chat-1".into(),
+        turn_id: None,
         member_id: None,
         created_at: 1,
         tool_call_id: "tool-1".into(),
