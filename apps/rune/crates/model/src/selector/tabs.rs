@@ -652,6 +652,42 @@ pub fn stable_agent_tabs(source: &AgentTabSource<'_>, capacity: usize) -> TabSpl
     split_agent_tabs(&ordered, capacity, group_of)
 }
 
+/// The desktop panel's tab row: how wide it is, and what each tab takes of it.
+#[derive(Clone, Copy)]
+pub struct TabRoom<'a> {
+    pub width: f32,
+    pub gap: f32,
+    /// The "More agents" button.
+    pub more: f32,
+    /// A tab with its whole name.
+    pub tab: &'a dyn Fn(&AgentTab) -> f32,
+}
+
+/// The composer's own agent and the viewed one, then as many other ready agents as fit with
+/// their whole names, all in [`order_agent_tabs`]'s order; the rest wait behind "More agents".
+#[must_use]
+pub fn fit_agent_tabs(source: &AgentTabSource<'_>, room: TabRoom<'_>) -> TabSplit {
+    let group_of = |tab: &AgentTab| agent_group(tab, source.agent_configs, source.current_config_id);
+    let ordered = order_agent_tabs(&all_agent_tabs(source), group_of);
+    let own = |tab: &AgentTab| {
+        [source.current_config_id, source.view_config_id].iter().any(|id| id.is_some() && agent_tab_selected(tab, *id))
+    };
+    let width = |tab: &AgentTab| (room.tab)(tab) + room.gap;
+    let all_ready = ordered.iter().all(|tab| group_of(tab) == AgentGroup::Ready);
+    if all_ready && ordered.iter().map(width).sum::<f32>() - room.gap <= room.width {
+        return TabSplit { visible: ordered, overflow: Vec::new() };
+    }
+    let mut left = room.width - room.more - ordered.iter().filter(|tab| own(tab)).map(width).sum::<f32>();
+    let (visible, overflow) = ordered.into_iter().partition(|tab| {
+        let fits = own(tab) || (group_of(tab) == AgentGroup::Ready && width(tab) <= left);
+        if fits && !own(tab) {
+            left -= width(tab);
+        }
+        fits
+    });
+    TabSplit { visible, overflow }
+}
+
 /// `tabTrackCapacity`.
 #[must_use]
 pub fn tab_track_capacity(length: usize, pitch: usize, padding: usize) -> usize {

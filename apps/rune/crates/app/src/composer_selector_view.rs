@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{
     self as sel, AgentGroup, AgentRail, AgentTab, CatalogSource, ChoiceSection, ModelCatalog, ModelStatus, PanelInputs, PrepareError,
-    PanelProjection, StoredConfig, SupportedEntry,
+    PanelProjection, PanelView, StoredConfig, SupportedEntry,
 };
 use serde_json::{Value, json};
 use ui::composer::controls::UsageView;
@@ -337,11 +337,11 @@ impl State {
     }
 
     /// The open panel's projection for `host` (`useSelectorPanelState`).
-    pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx, touch: bool) -> PanelProjection {
+    pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx, phone: bool) -> PanelProjection {
         let empty = sel::PanelUiState::default();
         let ui = self.draft(host).map_or(&empty, |d| &d.selector);
         let model_status = self.launcher_model_status(host, ctx);
-        self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref(), touch)
+        self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref(), phone)
     }
 
     /// `useSelectorPanelState` over any selector: a composer's or a sub-agent profile's, each
@@ -352,7 +352,7 @@ impl State {
         ui: &sel::PanelUiState,
         blocked: bool,
         model_status: Option<&ModelStatus>,
-        touch: bool,
+        phone: bool,
     ) -> PanelProjection {
         let controls = ctx.controls();
         let catalog = ctx.catalog();
@@ -367,6 +367,7 @@ impl State {
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.session.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
+        let tab_width = |tab: &AgentTab| ui::composer::selector::tab_width(&tab.name, sel::agent_tab_selected(tab, ctx.current.as_deref()));
         let other_catalog = other.and_then(known);
         let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
         project(
@@ -388,7 +389,8 @@ impl State {
                 other_catalog,
                 other_error: other_error.as_ref(),
                 favorites: &favorites,
-                stable_tab_capacity: Some(sel::agent_track_capacity(AgentRail::Top, touch, None)),
+                tab_room: (!phone).then(|| ui::composer::selector::tab_room(&tab_width)),
+                stable_tab_capacity: phone.then(|| sel::agent_track_capacity(AgentRail::Top, true, None)),
                 reserve_more_tab: false,
                 update_agent_ids: &updates,
                 known_catalog: &known,
@@ -415,9 +417,9 @@ impl State {
             return None;
         }
         let draft = self.draft(host).unwrap_or(&self.session.composer.empty);
-        let touch = place == Place::Phone;
+        let phone = place == Place::Phone;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, touch);
+        let projection = self.selector_projection(host, &ctx, phone);
         let pill = self.selector_pill(&ctx, &projection, None);
         let (_, turn_busy) = self.selector_gate(host);
         let capabilities = match host {
@@ -439,18 +441,29 @@ impl State {
         let models_refreshing = refresh_target
             .as_ref()
             .is_some_and(|target| self.session.chat.acp.prepare_status(target, &ctx.cwd).preparing);
+        // Another agent asks for a sign-in: the panel opens its setup (the phone sheet has its own
+        // way there).
+        let other_sign_in = match &projection.view {
+            PanelView::Error { sign_in_tab: Some(tab), .. } if !phone => {
+                self.sign_in_view(host, &tab.config_id, &tab.name, &ctx.cwd, draft)
+            }
+            _ => None,
+        };
         Some(SelectorSpec {
             key: host.key(),
             open: draft.agent_open,
             disabled,
-            touch,
+            touch: phone || ui::pointer::coarse(),
             search_edit: &draft.selector_search,
             model_value: pill.model_value,
             effort_name: pill.effort_name,
             pill_label: pill.label,
             pill_aria: pill.aria,
             armed: pill.armed_name.is_some(),
-            pending: false,
+            armed_name: pill.armed_name,
+            current_config_id: ctx.current.clone(),
+            opens_below: place == Place::Start,
+            account: self.account_view(host),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             // `shouldShowSessionUsage`: the ring's own rule.
@@ -460,7 +473,8 @@ impl State {
             starred_ids: pill.starred_ids,
             open_flyout: draft.selector.open_flyout.clone(),
             setup: self.selector_setup_view(host, draft),
-            other_sign_in: None,
+            confirm_model: draft.selector.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
+            other_sign_in,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
@@ -471,7 +485,7 @@ impl State {
             turn_busy,
             current_agent_name: pill.agent_name.unwrap_or_else(|| "The agent".to_owned()),
             // `AgentModelSelector` on a phone: the chat's and the launcher's pill open the sheet.
-            phone_sheet: place == Place::Phone,
+            phone_sheet: phone,
             agent_icons: Some(&self.agent_icons),
             chip_icon: crate::agent_icons::shown_data(self, host),
             projection,
@@ -540,8 +554,8 @@ pub(crate) struct SelectorPill {
     pub not_set_up: BTreeSet<String>,
 }
 
-/// `SelectorFooter`'s two groups: the active model's Thinking, Context and Fast mode (its Edit
-/// flyout), and the remaining session options, each showing its [`SelectorCtx::effective_value`].
+/// `SelectorFooter`'s two groups: the active model's Thinking, Context and Fast mode,
+/// and the remaining session options, each showing its [`SelectorCtx::effective_value`].
 pub(crate) fn option_sections(ctx: &SelectorCtx) -> (Vec<ChoiceSection>, Vec<ChoiceSection>) {
     let rejected = |option: &str, value: &str| ctx.rejected.contains(&(option.to_owned(), value.to_owned()));
     let controls = ctx.controls();

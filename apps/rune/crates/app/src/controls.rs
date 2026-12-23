@@ -245,6 +245,7 @@ impl State {
             modes: rows,
             agent_name: self.shown_agent_name(host),
             open: self.draft(host).is_some_and(|d| d.mode_open),
+            disabled: false,
         })
     }
 

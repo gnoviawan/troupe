@@ -50,6 +50,8 @@ pub const MONO_TOUCH: TextStyle = mono(15.0, 400.0, 24.0);
 pub const TITLE: TextStyle = sans(BASE, 600.0, 24.0);
 /// 18/28 at 600: the largest overlay title (shortcuts, onboarding).
 pub const TITLE_LG: TextStyle = sans(18.0, 600.0, 28.0);
+/// Paper Mono 18/28 at 600: a one-time code the reader types on another device.
+pub const MONO_CODE: TextStyle = mono(18.0, 600.0, 28.0);
 /// 12/16 at 600: a dense row's emphasised name or count.
 pub const TEXT_XS_SEMIBOLD: TextStyle = sans(XS, 600.0, 16.0);
 /// 14/20 at 600: small headings inside cards and panels.

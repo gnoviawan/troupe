@@ -14,6 +14,7 @@
 
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
+import { PRIVACY_PAGE_ID } from '../../../src/renderer/components/settings/privacy/privacy-copy'
 import type { ScreenKind } from '../types'
 
 export const RENDERER = path.resolve(import.meta.dir, '../../../src/renderer')
@@ -103,6 +104,8 @@ export function measureScreens(): Record<ScreenKind, string[]> {
       .sort(),
     settings: [
       ...settings('pages/app-preferences/categories.tsx', 'app'),
+      // Its id is a constant there, which the pattern does not match.
+      `app:${PRIVACY_PAGE_ID}`,
       ...settings('pages/project-settings/categories.tsx', 'project')
     ].sort()
   }

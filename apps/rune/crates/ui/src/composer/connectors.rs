@@ -8,6 +8,9 @@ use rune::{El, Image, SurfaceFit, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::controls::{chevron, chip, off};
+use super::foot_fit::text_width;
+use crate::base::diff_stat_counts::tabular;
 use crate::overlay::{Menu, MenuItem, Placement};
 use crate::type_::{TEXT_XS, sans};
 
@@ -39,6 +42,8 @@ pub struct Connectors {
     pub rows: Vec<ConnectorRow>,
     pub footnote: Footnote,
     pub open: bool,
+    /// The chat is starting on the list as it is.
+    pub disabled: bool,
 }
 
 impl Connectors {
@@ -59,9 +64,6 @@ pub enum ConnectorsAct {
 
 pub type OnConnectors<S> = Rc<dyn Fn(&mut S, ConnectorsAct)>;
 
-/// Logos on the button before the rest are summed up (`MAX_FOOT_LOGOS`).
-const MAX_FOOT_LOGOS: usize = 3;
-
 /// A connector with a known logo (`ConnectorBrand`), matched on the server name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Brand {
@@ -69,10 +71,6 @@ pub enum Brand {
     Github,
     Notion,
 }
-
-/// Sample logos on the button while no server is on (`SAMPLE_CONNECTOR_BRANDS`): decoration
-/// only, so the button reads as "connect apps".
-pub const SAMPLE_BRANDS: [Brand; 3] = [Brand::Gmail, Brand::Github, Brand::Notion];
 
 /// `connectorBrand`: the brand a connector name points to, or none for a letter tile.
 pub fn brand_of(name: &str) -> Option<Brand> {
@@ -132,16 +130,27 @@ pub fn server_mark(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> E
             .a11y_hidden()
             .pixels_fit(image.pixels(), SurfaceFit::Fit);
     }
-    let c = &t.colors;
-    let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
     row()
         .w(size)
         .h(size)
         .center()
         .radius(4.0)
-        .fill(c.muted)
+        .fill(t.colors.muted)
         .a11y_hidden()
-        .child(text(initial).font(sans(12.0, 600.0, size)).color(c.muted_foreground))
+        .child(letter(t, name, size))
+}
+
+fn letter(t: &Tokens, name: &str, line: f32) -> El {
+    let initial = name.trim().chars().next().map_or_else(|| "?".to_owned(), |ch| ch.to_uppercase().collect());
+    text(initial).font(sans(12.0, 600.0, line)).color(t.colors.muted_foreground)
+}
+
+const TILE: f32 = 20.0;
+
+/// A server's mark in the menu: its logo or letter on a small tile, so every row starts alike.
+fn server_tile(t: &Tokens, name: &str, icon: Option<&Image>) -> El {
+    let mark = server_logo(t, name, icon, 14.0).unwrap_or_else(|| letter(t, name, 16.0).color(t.colors.foreground));
+    row().size(TILE, TILE).center().radius(6.0).fill(t.colors.muted).border(0.5, t.colors.border).child(mark)
 }
 
 /// Brand logo or resolved icon, and none when the row would be a letter tile.
@@ -153,59 +162,50 @@ pub fn server_logo(t: &Tokens, name: &str, icon: Option<&Image>, size: f32) -> O
     Some(server_mark(t, name, icon, size))
 }
 
+/// How wide [`button`] draws.
+pub(super) fn button_width(model: &Connectors) -> f32 {
+    52.0 + text_width(&model.on_count().to_string(), tabular(TEXT_XS))
+}
+
 pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: &OnConnectors<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let key = format!("{key}-connectors");
-    let lit: Vec<&ConnectorRow> = model.rows.iter().filter(|r| r.on).collect();
-    let mut trigger = row()
-        .key(key.clone())
-        .role("button")
-        .label(format!("Connectors, {} on", lit.len()))
-        .focusable(true)
-        .h(24.0)
-        .px(8.0)
-        .gap(10.0)
-        .items_center()
-        .radius(6.0)
-        .hover(c.muted)
-        .child(text("Connectors").font(TEXT_XS).color(c.muted_foreground));
-    if !lit.is_empty() {
-        let mut logos = row().gap(6.0).items_center().children(
-            lit.iter().take(MAX_FOOT_LOGOS).map(|r| server_mark(t, &r.name, r.icon.as_ref(), 14.0)),
-        );
-        if lit.len() > MAX_FOOT_LOGOS {
-            logos = logos.child(text(format!("+{}", lit.len() - MAX_FOOT_LOGOS)).font(TEXT_XS).color(c.muted_foreground));
-        }
-        trigger = trigger.child(logos);
+    let on_count = model.on_count();
+    let ink = if model.open { c.foreground } else { c.muted_foreground };
+    let trigger = chip(t, key.clone(), format!("Connectors, {on_count} on"), model.open)
+        .help("Connectors")
+        .child(icon(&i::PLUG, 14.0).color(ink))
+        .child(text(on_count.to_string()).font(tabular(TEXT_XS)).color(ink))
+        .child(chevron(ink));
+    let trigger = if model.disabled {
+        off(trigger)
     } else {
-        trigger = trigger.child(row().key(format!("{key}-samples")).gap(6.0).items_center().children(SAMPLE_BRANDS.iter().map(|b| logo(t, *b, 14.0))));
-    }
-    let trigger = trigger.child(icon(&i::CHEVRON_DOWN, 12.0).color(c.muted_foreground).ml(-4.0)).on_press({
         let (on, next) = (on.clone(), !model.open);
-        move |s: &mut S| on(s, ConnectorsAct::Open(next))
-    });
+        trigger.on_press(move |s: &mut S| on(s, ConnectorsAct::Open(next)))
+    };
     let act = |a: ConnectorsAct| {
         let on = on.clone();
         move |s: &mut S| on(s, a.clone())
     };
     let mut menu = Menu::new(key.clone())
         .name("Connectors")
-        .width(288.0)
+        .width(320.0)
+        .panel()
         .max_height(416.0)
         .placement(Placement::TopEnd)
-        .label(format!("MCP servers · {} on", lit.len()));
+        .label(format!("MCP servers · {on_count} on"));
     if model.rows.is_empty() {
-        menu = menu.label("No connectors yet");
+        menu = menu.note("No connectors yet");
     }
     for r in &model.rows {
         menu = menu.item(
             MenuItem::new(r.name.clone())
-                .leading(server_mark(t, &r.name, r.icon.as_ref(), 16.0))
+                .leading(server_tile(t, &r.name, r.icon.as_ref()))
                 .switch(r.on)
                 .on_select(act(ConnectorsAct::Toggle(r.id.clone(), !r.on))),
         );
         if r.needs_sign_in {
-            menu = menu.item(MenuItem::new("Needs sign-in").shortcut("Sign in").on_select(act(ConnectorsAct::Manage)));
+            menu = menu.item(MenuItem::new("Needs sign-in").inset(TILE).shortcut("Sign in").on_select(act(ConnectorsAct::Manage)));
         }
     }
     menu = menu.separator().item(
@@ -215,7 +215,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
     );
     match &model.footnote {
         Footnote::None => {}
-        Footnote::NextChat => menu = menu.label("Changes apply to the next chat you start."),
+        Footnote::NextChat => menu = menu.note("Changes apply to the next chat you start."),
         Footnote::ReloadChat { blocked } => {
             let mut reload = MenuItem::new("Reload this chat")
                 .icon(theme::icons::named("RefreshCw").expect("bundled icon"))
@@ -223,7 +223,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
             if let Some(reason) = blocked {
                 reload = reload.help(reason.clone());
             }
-            menu = menu.label("This chat still uses the previous servers.").item(reload.on_select(act(ConnectorsAct::Reload)));
+            menu = menu.note("This chat still uses the previous servers.").item(reload.on_select(act(ConnectorsAct::Reload)));
         }
     }
     menu.open(model.open).on_close(act(ConnectorsAct::Open(false))).build(t, layer, trigger)

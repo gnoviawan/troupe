@@ -7,9 +7,10 @@ use rune::{El, Shadow, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
-use super::subagents::{Glyph, Status, glyph_of};
+use super::agents_tray::Nest;
+use super::subagents::{Glyph, Status, glyph_of, title};
 use super::{Lenses, tray_motion};
-use crate::type_::sans;
+use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 /// Longest avatar stack before "+N" (`TRAY_STACK_MAX`).
 pub const STACK_MAX: usize = 3;
@@ -112,12 +113,16 @@ pub fn glyph<S: 'static>(t: &Tokens, state: &S, session: &str, tool: &model::acp
     }
 }
 
+/// How far a tile of the header's stack covers the one before it. With its ring that is the 3 points
+/// between a tile's edge and its glyph, so no glyph is cut.
+const STACK_OVERLAP: f32 = 1.5;
+
 /// One avatar of the header's stack (`STACK_AVATAR`): 16 points, a 4 radius on `muted`, ringed
 /// 1.5 points by the popover so the overlap reads.
 fn stack_avatar(t: &Tokens, key: String, overlap: bool, inner: El) -> El {
     let c = &t.colors;
     let well = row().key(key).size(16.0, 16.0).center().radius(4.0).fill(c.muted).box_shadow(ring(1.5, c.popover)).child(inner);
-    if overlap { well.ml(-3.0) } else { well }
+    if overlap { well.ml(-STACK_OVERLAP) } else { well }
 }
 
 /// What the stack shows: each subagent's glyph (three at most, then "+N") and the terminal for
@@ -154,8 +159,8 @@ pub fn avatar_stack(t: &Tokens, stack: Stack<'_>) -> El {
             .radius(4.0)
             .fill(c.muted)
             .box_shadow(ring(1.5, c.popover))
-            .child(text(format!("+{more}")).font(sans(12.0, 400.0, 12.0)).color(c.muted_foreground).single_line());
-        out = out.child(if index > 0 { chip.ml(-3.0) } else { chip });
+            .child(text(format!("+{more}")).font(TEXT_XS).color(c.muted_foreground).single_line());
+        out = out.child(if index > 0 { chip.ml(-STACK_OVERLAP) } else { chip });
         index += 1;
     }
     if stack.commands {
@@ -211,6 +216,96 @@ pub fn stop_button(t: &Tokens, key: String, label: String, stopping: bool, look:
     // The hit area overhangs the ring and takes no room in the row.
     let button = if pad > 0.0 { button.ml(-pad).mr(-pad) } else { button };
     if stopping { button.opacity(0.6).disabled(true) } else { button.hover(c.foreground.alpha(STOP_HOVER)).press(c.foreground.alpha(STOP_PRESS)).focusable(true) }
+}
+
+/// How a nested row steps in: the inset of one level, and where a level's guide line stands and
+/// how far its elbow reaches toward the avatar.
+#[derive(Clone, Copy, Debug)]
+pub struct Indent {
+    pub step: f32,
+    pub line: f32,
+    pub elbow: f32,
+}
+
+/// The desktop tray's: 32 points a level, the line under the parent avatar's middle.
+pub const DESKTOP_INDENT: Indent = Indent { step: 32.0, line: 24.0, elbow: 12.0 };
+/// The phone sheet's: 28 points, so the fourth level still has room for its words at 390.
+pub const PHONE_INDENT: Indent = Indent { step: 28.0, line: 30.0, elbow: 8.0 };
+
+/// The guide lines of a nested row, pinned over its left inset: the lines of the levels above that
+/// run on past it, then its own with an elbow at the row's middle.
+pub fn guides(t: &Tokens, key: &str, nest: &Nest<'_>, indent: Indent) -> Vec<El> {
+    let ink = t.colors.field_border;
+    (1..=nest.depth)
+        .filter_map(|level| {
+            let own = level == nest.depth;
+            let runs_on = nest.runs_on[level - 1];
+            if !own && !runs_on {
+                return None;
+            }
+            let left = indent.line + indent.step * (level - 1) as f32;
+            let half = |ink: rune::Color| el().w(1.0).grow(1.0).fill(ink);
+            let upright = col().h_full().child(half(ink)).child(half(if runs_on { ink } else { rune::Color::TRANSPARENT }));
+            let elbow = own.then(|| el().w(indent.elbow - 1.0).h(1.0).fill(ink));
+            Some(row().key(format!("{key}-guide-{level}")).items_center().a11y_hidden().child(upright).children(elbow).pin(Some(left), Some(0.0), None, Some(0.0)))
+        })
+        .collect()
+}
+
+/// A row's title, with how many subagents it started beside it.
+#[must_use]
+pub fn title_line(t: &Tokens, title: El, id: &str, children: usize, ground: Ground) -> El {
+    let c = &t.colors;
+    let (fill, font) = match ground {
+        Ground::Popover => (c.muted, TEXT_XS),
+        Ground::Muted => (c.popover, TEXT_TOUCH),
+    };
+    let line = row().w_full().min_w(0.0).gap(8.0).items_center().child(title.min_w(0.0));
+    if children == 0 {
+        return line;
+    }
+    line.child(
+        row()
+            .key(format!("subagent-{id}-children"))
+            .h(18.0)
+            .px(6.0)
+            .gap(4.0)
+            .items_center()
+            .radius(4.0)
+            .fill(fill)
+            .a11y_hidden()
+            .child(icon(&i::BOT, 11.0).color(c.muted_foreground))
+            .child(text(children.to_string()).font(font).color(c.muted_foreground).single_line()),
+    )
+}
+
+/// A row's accessible name: its title and its state, which the row itself may only show as a mark.
+#[must_use]
+pub fn named(title: &str, status: Status, waiting: bool, stopping: bool) -> String {
+    let state = match (waiting, stopping) {
+        (true, _) => "Needs input",
+        (_, true) => "Stopping",
+        _ => status.word(),
+    };
+    format!("{title}, {state}")
+}
+
+/// [`named`] for a background command.
+#[must_use]
+pub fn named_command(title: &str, running: bool) -> String {
+    format!("{title}, {}", if running { "Running" } else { "Ended" })
+}
+
+/// What a screen reader adds to a row's name: who started it and how many it started.
+#[must_use]
+pub fn nest_words(nest: &Nest<'_>) -> String {
+    let under = nest.under.map(|parent| format!("Subagent of {}", title(parent)));
+    let started = match nest.children {
+        0 => None,
+        1 => Some("Started 1 subagent".to_owned()),
+        n => Some(format!("Started {n} subagents")),
+    };
+    under.into_iter().chain(started).collect::<Vec<_>>().join(". ")
 }
 
 /// A column that holds a row's words: a title over a detail.

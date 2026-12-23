@@ -59,7 +59,7 @@ fn the_mode_chip_switches_the_chat_mode_through_the_model() {
     let mut rt = chat_with_options();
     assert!(present(&rt, "composer-chat-chat-1-mode"), "the chat shows its mode chip");
     tap(&mut rt, "composer-chat-chat-1-mode");
-    tap(&mut rt, "composer-chat-chat-1-mode-acceptEdits");
+    tap(&mut rt, "composer-chat-chat-1-mode-item3");
     assert_eq!(
         sent(&rt.state, WsRequestType::SetMode),
         [json!({ "agentId": "agent-1", "sessionId": "chat-1", "modeId": "acceptEdits" })]
@@ -288,9 +288,8 @@ fn an_older_chats_composer_is_disabled_and_reads_read_only() {
     rt.frame(0.1);
     assert!(!info(&rt).focusable, "an older chat's field is disabled");
     // The placeholder outranks a stopped chat's and the launcher's.
-    use ui::composer::view::Place;
-    for place in [Place::Chat, Place::Phone] {
-        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), place), "This older chat is read-only");
+    for short in [false, true] {
+        assert_eq!(crate::composer_view::placeholder(true, true, Some(true), true, short), "This older chat is read-only");
     }
-    assert_ne!(crate::composer_view::placeholder(false, false, None, Place::Chat), "This older chat is read-only");
+    assert_ne!(crate::composer_view::placeholder(false, false, None, false, false), "This older chat is read-only");
 }

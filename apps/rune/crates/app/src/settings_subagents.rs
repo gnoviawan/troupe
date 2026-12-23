@@ -307,7 +307,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
         .on_press(move |s: &mut State| s.subagents_toggle(&toggle_id));
     let mut tools = row().key("tools").gap(8.0).items_center();
     if installed {
-        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all, layer));
+        tools = tools.child(crate::settings_subagent_picker::profile_chip(s, t, p, all));
     }
     if skips {
         tools = tools.child(rune::icon(glyph("ShieldAlert"), 13.0).color(c.warning).key("shield").a11y_hidden());
