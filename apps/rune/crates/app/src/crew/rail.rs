@@ -482,7 +482,7 @@ pub(super) fn member_row(
     e.on_press(on_press)
 }
 
-/// The right side of a member row: Paused, how many things need you, or a busy spinner.
+/// The right side of a member row: Paused, how many things need you, a busy spinner, or New.
 fn member_badge(
     s: &State,
     t: &'static Tokens,
@@ -506,20 +506,22 @@ fn member_badge(
             phone,
         ));
     }
-    let chat = member.chat_id.as_deref()?;
-    s.rail
-        .live
-        .activity
-        .sessions
-        .get(chat)
-        .is_some_and(|a| a.busy)
-        .then(|| {
+    let activity = &s.rail.live.activity;
+    if member.chat_id.as_deref().and_then(|chat| activity.get(chat)).is_some_and(|a| a.busy) {
+        return Some(
             ui::Spinner::new()
                 .size(12.0)
                 .label(format!("{} is working", member.name))
                 .build(t.colors.muted_foreground, false)
-                .key(format!("crew-member-{}-busy", member.id))
-        })
+                .key(format!("crew-member-{}-busy", member.id)),
+        );
+    }
+    model::crew_intro::is_new(member, activity, crate::ids::now_ms() as u64).then(|| {
+        text("New")
+            .key(format!("crew-member-{}-new", member.id))
+            .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
+            .color(t.colors.muted_foreground)
+    })
 }
 
 /// This member's share of [`super::today::things_waiting`]: their requests, plus their home

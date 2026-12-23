@@ -57,6 +57,10 @@ pub struct PromptSettled {
 pub struct SendOptions {
     #[serde(default)]
     pub display_blocks: Option<Vec<Value>>,
+    /// Record `display_blocks` on the host as the prompt, so a reload and every other client
+    /// show them too and never the wire text.
+    #[serde(default)]
+    pub record_display: bool,
 }
 
 /// Who started a send, which decides how a failure is reported.
@@ -83,6 +87,7 @@ pub struct Dispatch {
     pub(crate) session_id: String,
     user_blocks: Vec<Value>,
     display_blocks: Option<Vec<Value>>,
+    record_display: bool,
     queued_origin: Option<Value>,
     previous_open_turn_id: Option<String>,
     pub(crate) open_turn_id: String,
@@ -115,6 +120,7 @@ struct Turn {
     caller: Caller,
     blocks: Vec<Value>,
     display: Option<Vec<Value>>,
+    record_display: bool,
     queued_origin: Option<Value>,
 }
 
@@ -131,6 +137,7 @@ impl State {
             caller: Caller::User,
             blocks,
             display: options.display_blocks,
+            record_display: options.record_display,
             queued_origin: None,
         };
         self.run_prompt_turn(session_id, turn, env, fx);
@@ -149,6 +156,7 @@ impl State {
         let turn = Turn {
             caller: Caller::Resend,
             display: Some(display),
+            record_display: true,
             blocks,
             queued_origin: None,
         };
@@ -170,6 +178,7 @@ impl State {
             caller: Caller::Switch(switch),
             blocks,
             display: Some(display),
+            record_display: true,
             queued_origin: None,
         };
         self.run_prompt_turn(session_id, turn, env, fx);
@@ -248,7 +257,7 @@ impl State {
             let drain = !busy && !awaiting_agent && !retry_armed;
             let item = match turn.queued_origin {
                 Some(origin) => Some((origin, true)),
-                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), env), false)),
+                None => Some((queue_item(&turn.blocks, turn.display.as_ref(), turn.record_display, env), false)),
             };
             if let Some((item, front)) = item {
                 let queue = self.prompt_queues.entry(session_id.to_owned()).or_default();
@@ -343,13 +352,8 @@ impl State {
             }
             None => (
                 turn.blocks.clone(),
-                // A send-now and a handoff pass their display blocks to the
-                // host; a summary-only handoff passes none.
-                turn.display.clone().filter(|display| match turn.caller {
-                    Caller::SendNow | Caller::Resend => true,
-                    Caller::Switch(_) => !display.is_empty(),
-                    Caller::User | Caller::QueueFlush => false,
-                }),
+                // A summary-only handoff has no display blocks to pass to the host.
+                turn.display.clone().filter(|display| turn.record_display && !display.is_empty()),
             ),
         };
         // The host records this override as the prompt, and every reader reads a recorded prompt
@@ -373,6 +377,7 @@ impl State {
                 session_id: session_id.to_owned(),
                 user_blocks: turn.blocks,
                 display_blocks: turn.display,
+                record_display: turn.record_display,
                 queued_origin: turn.queued_origin,
                 previous_open_turn_id,
                 open_turn_id,
@@ -503,7 +508,13 @@ impl State {
         let item = match &dispatch.queued_origin {
             Some(origin) => (origin.clone(), true),
             None => (
-                queue_item(&dispatch.user_blocks, dispatch.display_blocks.as_ref(), env),
+                queue_item(
+                    &dispatch.user_blocks,
+                    dispatch.display_blocks.as_ref(),
+                    // Only a send that asked for it: a handoff's item stays as React writes it.
+                    dispatch.record_display && dispatch.caller == Caller::User,
+                    env,
+                ),
                 false,
             ),
         };
@@ -630,6 +641,7 @@ impl State {
             caller: Caller::QueueFlush,
             blocks: item_blocks(&next, "blocks"),
             display: next.get("displayBlocks").and_then(Value::as_array).cloned(),
+            record_display: next.get(RECORD_DISPLAY) == Some(&json!(true)),
             queued_origin: Some(next),
         };
         self.run_prompt_turn(session_id, turn, env, fx);
@@ -750,6 +762,7 @@ impl State {
             caller: Caller::SendNow,
             blocks: item_blocks(&item, "blocks"),
             display: item.get("displayBlocks").and_then(Value::as_array).cloned(),
+            record_display: true,
             queued_origin: Some(item),
         };
         let dispatches = self.book.dispatches.len();
@@ -836,11 +849,22 @@ fn item_blocks(item: &Value, key: &str) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// A queued item's mark that the host records its display blocks ([`SendOptions::record_display`]).
+pub const RECORD_DISPLAY: &str = "recordDisplay";
+
 /// `appendQueuedPrompt`'s item.
-fn queue_item(blocks: &[Value], display: Option<&Vec<Value>>, env: &mut Env<'_>) -> Value {
+fn queue_item(
+    blocks: &[Value],
+    display: Option<&Vec<Value>>,
+    record_display: bool,
+    env: &mut Env<'_>,
+) -> Value {
     let mut item = json!({ "id": env.new_id("queue"), "blocks": blocks, "createdAt": env.now });
     if let Some(display) = display {
         item["displayBlocks"] = json!(display);
+        if record_display {
+            item[RECORD_DISPLAY] = json!(true);
+        }
     }
     item
 }

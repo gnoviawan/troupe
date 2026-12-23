@@ -5,7 +5,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, Sheet, SheetSide};
 use ui::type_::sans;
-use ui::{Button, ButtonVariant, Input, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
 
 /// Overlay key of the "Runs on" agent menu.
 pub const RUNS_MENU: &str = "crew-runs-on-menu";
@@ -111,10 +111,16 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
     let locked = e.saving || s.crew.read_only;
     let role_locked = e.role_locked;
     let size = if phone { 15.0 } else { 14.0 };
-    let label = |title: &str| {
-        text(title.to_owned())
-            .font(sans(size, 500.0, 20.0))
-            .color(t.colors.foreground)
+    let field = |title: &str, control: El| {
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(
+                text(title.to_owned())
+                    .font(sans(if phone { 15.0 } else { 12.0 }, 500.0, 18.0))
+                    .color(t.colors.secondary_foreground),
+            )
+            .child(control)
     };
     let note = |words: String| {
         text(words)
@@ -147,22 +153,35 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(8.0)
+        .gap(16.0)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(super::face_picker::header(
-            s,
-            phone,
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(label("Name"))
-                .child(name_input),
-        ));
-    body = body.child(label(&format!("What {shown} will do")).pt(8.0));
+        .child(super::face_picker::header(s, field("Name", name_input)));
+    let role_input = Textarea::new(&e.role)
+        .label("Role")
+        .rows(3)
+        .coarse(phone)
+        .disabled(locked || role_locked)
+        .build(t)
+        .key("crew-hire-role")
+        .max_len(model::crew::MAX_ROLE_BYTES)
+        .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").role)
+        .on_input_change(|s: &mut State, _| {
+            if let Some(e) = &mut s.crew_ui.editor {
+                e.clip_role();
+            }
+        })
+        .on_input_key(|s: &mut State, key, _| {
+            if key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd) {
+                s.save_crew_member(false);
+                return true;
+            }
+            false
+        });
+    let mut role = field(&format!("What {shown} will do"), role_input);
     if role_locked {
-        body = body.child(
+        role = role.child(
             text(super::members::ROLE_TOO_LONG)
                 .font(sans(size, 400.0, 20.0))
                 .color(t.colors.muted_foreground)
@@ -170,33 +189,9 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                 .key("crew-hire-role-locked"),
         );
     }
-    body = body
-        .child(
-            Textarea::new(&e.role)
-                .label("Role")
-                .rows(4)
-                .coarse(phone)
-                .disabled(locked || role_locked)
-                .build(t)
-                .key("crew-hire-role")
-                .max_len(model::crew::MAX_ROLE_BYTES)
-                .on_edit_menu(|s: &mut State| {
-                    &mut s.crew_ui.editor.as_mut().expect("open editor").role
-                })
-                .on_input_change(|s: &mut State, _| {
-                    if let Some(e) = &mut s.crew_ui.editor {
-                        e.clip_role();
-                    }
-                })
-                .on_input_key(|s: &mut State, key, _| {
-                    if key.key == rune::Key::Enter && (key.mods.ctrl || key.mods.cmd) {
-                        s.save_crew_member(false);
-                        return true;
-                    }
-                    false
-                }),
-        )
-        .child(
+    // The cap is far past any role a person writes, so the count shows only close to it.
+    if e.role.text.len() * 10 >= model::crew::MAX_ROLE_BYTES * 9 {
+        role = role.child(
             row().w_full().justify_end().child(
                 text(model::crew::role_bytes_counter(&e.role.text))
                     .key("crew-hire-role-counter")
@@ -207,21 +202,29 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                         t.colors.muted_foreground
                     }),
             ),
-        )
-        .child(label("Runs on").pt(8.0))
-        .child(runs_on(s, t, phone, locked));
-    let agent = s.session.composer.agents.iter().find(|a| a.id == e.agent);
-    body = body.child(note(match agent {
-        Some(a) => format!(
+        );
+    }
+    let agents = &s.session.composer.agents;
+    let hint = match agents.iter().find(|a| a.id == e.agent) {
+        Some(a) => note(format!(
             "Uses {}'s sign-in on this computer. Any installed agent works too.",
             a.name
+        )),
+        None if agents.is_empty() => row().w_full().child(
+            Button::new("Install an agent to get started")
+                .variant(ButtonVariant::Secondary)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Sm })
+                .build(t)
+                .key("crew-hire-install-agent")
+                .on_press(|s: &mut State| s.open_settings(Some(model::settings::agents::PAGE))),
         ),
-        None => "Install an agent in Settings, then pick it here.".to_owned(),
-    }));
+        None => note("Pick the agent this teammate runs on.".to_owned()),
+    };
+    body = body.child(role).child(field("Runs on", runs_on(s, t, phone, locked)).child(hint));
     let editing = e.id.is_some();
     if !editing {
         let open = s.crew_ui.more_open;
-        body = body.child(
+        body = body.child(field("Apps", super::hire::apps(s, t, phone, locked))).child(
             row()
                 .key("crew-hire-more")
                 .role("button")
@@ -246,40 +249,34 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
                 )
                 .child(
                     text("More options")
-                        .font(sans(size, 400.0, 20.0))
-                        .color(t.colors.muted_foreground),
+                        .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 18.0))
+                        .color(t.colors.secondary_foreground),
                 )
                 .child(note("Title, model".to_owned()))
                 .on_press(|s: &mut State| s.crew_ui.more_open = !s.crew_ui.more_open),
         );
     }
     if editing || s.crew_ui.more_open {
-        body = body
-            .child(label("Title"))
-            .child(
-                Input::new(&e.title)
-                    .label("Title")
-                    .coarse(phone)
-                    .disabled(locked)
-                    .build(t)
-                    .key("crew-hire-title")
-                    .on_edit_menu(|s: &mut State| {
-                        &mut s.crew_ui.editor.as_mut().expect("open editor").title
-                    }),
-            )
-            .child(label("Model"))
-            .child(
-                Input::new(&e.model)
-                    .label("Model")
-                    .placeholder("Agent default")
-                    .coarse(phone)
-                    .disabled(locked)
-                    .build(t)
-                    .key("crew-hire-model")
-                    .on_edit_menu(|s: &mut State| {
-                        &mut s.crew_ui.editor.as_mut().expect("open editor").model
-                    }),
-            );
+        let title = Input::new(&e.title)
+            .label("Title")
+            .coarse(phone)
+            .disabled(locked)
+            .build(t)
+            .key("crew-hire-title")
+            .on_edit_menu(|s: &mut State| {
+                &mut s.crew_ui.editor.as_mut().expect("open editor").title
+            });
+        let model = Input::new(&e.model)
+            .label("Model")
+            .placeholder("Agent default")
+            .coarse(phone)
+            .disabled(locked)
+            .build(t)
+            .key("crew-hire-model")
+            .on_edit_menu(|s: &mut State| {
+                &mut s.crew_ui.editor.as_mut().expect("open editor").model
+            });
+        body = body.child(field("Title", title)).child(field("Model", model));
     }
     if let Some(error) = &e.error {
         body = body.child(
@@ -309,23 +306,24 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
     } else {
         format!("Hire {name}")
     };
+    let foot = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     let footer = row()
         .w_full()
         .gap(8.0)
         .justify_end()
         .child(
             Button::new("Cancel")
-                .variant(ButtonVariant::Outline)
+                .variant(ButtonVariant::Secondary)
+                .size(foot)
                 .disabled(e.saving)
                 .build(t)
-                .min_h(44.0)
                 .on_press(close_editor),
         )
         .child(
             Button::new(save)
+                .size(foot)
                 .disabled(locked)
                 .build(t)
-                .min_h(44.0)
                 .key("crew-hire-save")
                 .on_press(|s: &mut State| s.save_crew_member(false)),
         );
@@ -356,13 +354,18 @@ fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
         .focusable(!locked)
         .disabled(locked)
         .w_full()
-        .h(44.0)
+        .h(if phone { 44.0 } else { 40.0 })
         .px(12.0)
         .gap(8.0)
         .items_center()
         .radius(8.0)
-        .border(1.0, t.colors.border)
+        .fill(t.colors.card)
+        .border(1.0, t.colors.border.alpha(0.6))
         .hover(t.colors.row_hover)
+        .children(agent.map(|a| {
+            let data = crate::agent_icons::agent_ref_data(s, &a.id, Some(a.name.as_str()));
+            crate::agent_icons::glyph(s, t, &data, 16.0)
+        }))
         .child(
             text(words)
                 .font(sans(size, 400.0, 20.0))
@@ -377,7 +380,7 @@ fn runs_on(s: &State, t: &'static Tokens, phone: bool, locked: bool) -> El {
                 .font(sans(size, 400.0, 20.0))
                 .color(t.colors.muted_foreground)
         }))
-        .child(icon(&i::CHEVRON_DOWN, 14.0).color(t.colors.muted_foreground))
+        .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(t.colors.muted_foreground))
         .on_press(|s: &mut State| {
             if s.overlays.is_open(RUNS_MENU) {
                 s.close(RUNS_MENU);

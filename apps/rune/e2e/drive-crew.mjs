@@ -354,6 +354,23 @@ async function waitForComposerReady() {
   return key.replace(/-field$/, '')
 }
 
+const TURN_END = { contains: '[DONE after' }
+
+const countElements = async (match) =>
+  (await tree()).filter((el) => findElement([el], match)).length
+
+// A new hire speaks first: the chat opens on the "Hired" marker and the agent's first turn, with
+// nothing typed.
+async function firstTurn(who) {
+  await waitForComposerReady()
+  await poll(`${who}'s hired marker`, { keyPrefix: 'crew-hired-marker-' }, 30_000)
+  await poll(`the end of ${who}'s first turn`, TURN_END, 90_000)
+  // The reply fades in after it lands in the tree; the shot waits it out.
+  await sleep(1_500)
+  const markers = await countElements({ keyPrefix: 'crew-hired-marker-' })
+  if (markers !== 1) throw new Error(`${who} was greeted ${markers} times`)
+}
+
 async function sendComposer(base, text) {
   await typeInto(`${base}-field`, text)
   await clickKey(`${base}-send`)
@@ -435,19 +452,25 @@ async function run() {
     return await snap('member-in-rail')
   })
 
-  await step("open Ana's home chat", async () => {
-    await waitForComposerReady()
-    return await snap('member-chat')
+  await step("open Ana's home chat, where she speaks first", async () => {
+    await firstTurn('Ana')
+    return await snap('first-chat')
   })
 
   await step('send “hello” and receive the fake agent reply', async () => {
     const base = await waitForComposerReady()
+    // Her first turn already ended in this chat, so its end line must not count as this reply's.
+    const before = await countElements(TURN_END)
     await sendComposer(base, 'hello')
     // The tree is the last painted frame, and a debug build under software
     // rendering paints each streamed chunk slowly, so the reply can trail the
     // agent by many seconds. Wait for it; never click Send again on a stale
     // tree, which would stack a click behind the busy frame.
-    await poll('the completed fake-agent reply', { contains: '[DONE after' }, 90_000)
+    const deadline = Date.now() + 90_000
+    while ((await countElements(TURN_END)) <= before) {
+      if (Date.now() >= deadline) throw new Error('timed out waiting for the reply to “hello”')
+      await sleep(150)
+    }
     // The new reply fades in after it lands in the tree; the shot waits it out.
     await sleep(1_500)
     return await snap('member-chat-reply')
@@ -661,7 +684,7 @@ async function run() {
   await step('retry with the suggested id so a member exists for the phone pass', async () => {
     await clickKey('crew-hire-retry-id')
     await poll('Ana in the rail after the suggested-id retry', { key: 'crew-member-ana-2' }, 20_000)
-    await waitForComposerReady()
+    await firstTurn('the rehired Ana')
     return await snap('member-rehired')
   })
 

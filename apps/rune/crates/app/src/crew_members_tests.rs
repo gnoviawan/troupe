@@ -98,10 +98,15 @@ fn over_limit_role_input_clips_at_a_whole_character() {
 }
 
 #[test]
-fn the_role_byte_counter_is_visible_in_the_editor() {
+fn the_role_byte_counter_shows_only_near_the_cap() {
     let mut s = State::default();
     crate::crew::members_scene(&mut s);
     s.edit_crew_member(Some("mia"));
+    let rt = runtime_with(s, (1280.0, 800.0));
+    assert!(!present(&rt, "crew-hire-role-counter"));
+    let mut s = rt.state;
+    let long = "r ".repeat(model::crew::MAX_ROLE_BYTES / 2 - 8);
+    s.crew_ui.editor.as_mut().unwrap().role = rune::TextEdit::new(long);
     let expected = model::crew::role_bytes_counter(&s.crew_ui.editor.as_ref().unwrap().role.text);
     let rt = runtime_with(s, (1280.0, 800.0));
     assert!(present(&rt, "crew-hire-role-counter"));

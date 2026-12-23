@@ -40,6 +40,7 @@ pub fn view(
         .map_or(&[][..], Vec::as_slice);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
+    let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let waiting = item.as_ref().is_some_and(|i| i.asked.is_some());
@@ -61,13 +62,22 @@ pub fn view(
             .collect::<Vec<_>>()
             .join("\n");
         // The host posts a routine as text alone, so a message with a file in it is the user's.
-        if message.role == Role::User
-            && message.blocks.iter().all(|b| b.get("text").is_some())
-            && let Some((name, body)) = model::crew_routines::chat_marker(&words)
-        {
-            let time = clock(message.timestamp);
-            content = content.child(routine_marker(s, t, &message.id, name, body, &time, phone));
-            continue;
+        if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
+            if let Some((name, body)) = model::crew_routines::chat_marker(&words) {
+                let time = clock(message.timestamp);
+                content = content.child(routine_marker(s, t, &message.id, name, body, &time, phone));
+                continue;
+            }
+            if model::crew_intro::hired_marker(&words).is_some() {
+                // A Retry puts the marker on record again, but they were hired once.
+                if std::mem::replace(&mut hired, true) {
+                    continue;
+                }
+                let words = hired_on(message.timestamp as i64, crate::ids::now_ms() as i64);
+                let marker = marker_row(t, &i::USER_PLUS, words, phone);
+                content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
+                continue;
+            }
         }
         let prose = ui::markdown::prose(
             t,
@@ -130,17 +140,13 @@ pub fn view(
         .sessions
         .get(session)
         .is_some_and(model::acp::types::Session::turn_busy);
-    // Nothing is being worked on while the card waits for the user.
-    if busy && !waiting {
+    let asked = s.session.chat.acp.pending_questions.values().any(|q| q.session_id == session);
+    // Nothing is being worked on while the card or a question waits for the user.
+    if busy && !waiting && !asked {
         content = content.child(working(s, t, member, session, phone));
     }
     if messages.is_empty() && !busy && !waiting {
-        content = content.child(
-            text(format!("Message {} to get started.", member.name))
-                .key("crew-chat-empty")
-                .font(sans(16.0, 400.0, 24.0))
-                .color(t.colors.muted_foreground),
-        );
+        content = content.child(super::intro::empty_chat(s, t, member, phone));
     }
     let id = session.to_owned();
     let list = col()
@@ -216,6 +222,34 @@ fn clock(ms: f64) -> String {
     }
 }
 
+/// "Hired today", or "Hired 17 Dec" on a later day.
+fn hired_on(at: i64, now: i64) -> String {
+    if super::local_time::days_from(at, now) == 0 {
+        "Hired today".to_owned()
+    } else {
+        format!("Hired {}", super::local_time::day_date(at))
+    }
+}
+
+/// A work row that stands in for a message nobody typed.
+fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool) -> El {
+    row()
+        .w_full()
+        .min_h(20.0)
+        .gap(6.0)
+        .items_center()
+        .child(icon(glyph, 14.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(
+            text(words)
+                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+                .color(t.colors.muted_foreground)
+                .single_line()
+                .truncate()
+                .shrink()
+                .min_w(0.0),
+        )
+}
+
 /// The start of a routine's run: a work row in place of the message the host posted. Detailed
 /// shows what it asked under it.
 fn routine_marker(
@@ -227,30 +261,13 @@ fn routine_marker(
     time: &str,
     phone: bool,
 ) -> El {
-    let size = if phone { 13.0 } else { 12.0 };
     // The detailed view names the kind of turn too (mockup 13).
     let lead = if s.crew.detailed { "Routine · " } else { "" };
-    let mut out = col().key(format!("crew-routine-marker-{id}")).w_full().gap(4.0).child(
-        row()
-            .w_full()
-            .min_h(20.0)
-            .gap(6.0)
-            .items_center()
-            .child(
-                icon(&i::CALENDAR_CLOCK, 14.0)
-                    .color(t.colors.muted_foreground)
-                    .a11y_hidden(),
-            )
-            .child(
-                text(format!("{lead}{name} · {time}"))
-                    .font(sans(size, 400.0, 16.0))
-                    .color(t.colors.muted_foreground)
-                    .single_line()
-                    .truncate()
-                    .shrink()
-                    .min_w(0.0),
-            ),
-    );
+    let mut out = col()
+        .key(format!("crew-routine-marker-{id}"))
+        .w_full()
+        .gap(4.0)
+        .child(marker_row(t, &i::CALENDAR_CLOCK, format!("{lead}{name} · {time}"), phone));
     if s.crew.detailed && !body.trim().is_empty() {
         out = out.child(
             text(body.trim().to_owned())

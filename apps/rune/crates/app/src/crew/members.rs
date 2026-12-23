@@ -62,6 +62,8 @@ pub struct Ui {
     pub(crate) routines: super::routines::RoutinesUi,
     /// What Schedule and Activity show of the week.
     pub(crate) feeds: Feeds,
+    /// The first message a member's chat gets, and Today's field.
+    pub(crate) intro: super::intro::IntroUi,
     pub mutation_pending: bool,
     /// How wide the desktop main pane is this frame, for a page that splits only with room.
     pub(crate) pane_width: std::cell::Cell<f32>,
@@ -92,6 +94,8 @@ pub struct Editor {
     pub face_opened: model::crew_face::Face,
     /// The job card the hire started from, for the page's title bar and selected card.
     pub job: Option<&'static str>,
+    /// Registry ids of the apps a hire starts with. An edit leaves apps to Abilities.
+    pub apps: Vec<String>,
     pub error: Option<String>,
     pub suggestion: Option<String>,
     pub saving: bool,
@@ -292,10 +296,14 @@ impl State {
             face,
             face_opened: face,
             job: None,
+            apps: Vec::new(),
             error: None,
             suggestion: None,
             saving: false,
         });
+        if id.is_none() {
+            self.retry_about_abilities();
+        }
         log::info!("[crew] opened member editor");
     }
 
@@ -350,6 +358,9 @@ impl State {
                 .unwrap_or_else(|| json!({"id": id, "brain": {"agentId": e.agent}}));
         if e.id.is_none() || e.face != e.face_opened {
             member["avatar"] = json!(e.face.encode());
+        }
+        if e.id.is_none() {
+            member["mcpServers"] = json!(e.apps);
         }
         member["name"] = json!(e.name.text.trim());
         member["title"] = json!(e.title.text.trim());
@@ -560,8 +571,12 @@ impl State {
                                 &self.crew.crew_page,
                                 CrewPage::Member { id: open } if open == &id
                             );
+                        let hired = self.crew_ui.editor.as_ref().is_some_and(|e| e.id.is_none());
                         super::editor::close_editor(self);
                         self.open_crew_member(&id);
+                        if hired {
+                            self.greet_new_hire(&id);
+                        }
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {

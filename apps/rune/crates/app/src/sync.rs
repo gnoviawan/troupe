@@ -477,6 +477,7 @@ impl State {
         };
         routines.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
+        let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))
@@ -493,6 +494,7 @@ impl State {
             memory,
             routines,
             feeds,
+            intro,
             approvals,
             approval,
             ..Default::default()
