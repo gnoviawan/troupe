@@ -11,6 +11,7 @@ use client::CallId;
 use client::link::Status;
 use client::ws::{Command, Output};
 use model::chats::Chat;
+use model::crew_rooms;
 use model::persistence;
 use model::prefs::Record;
 use model::projects::{Event as ProjectEvent, ProjectList};
@@ -478,6 +479,8 @@ impl State {
         routines.relink();
         let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
         groups.relink();
+        let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
+        rooms.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
@@ -495,6 +498,7 @@ impl State {
             memory,
             routines,
             groups,
+            rooms,
             feeds,
             approvals,
             approval,
@@ -1009,10 +1013,17 @@ impl State {
                     }
                 }
             }
+            Output::WatchState { watch: WsWatchName::Crew, scope, state } if crew_rooms::scope_group(&scope).is_some() => {
+                self.crew_room_watched(&scope, &state, false);
+            }
+            Output::WatchDelta { watch: WsWatchName::Crew, scope, delta } if crew_rooms::scope_group(&scope).is_some() => {
+                self.crew_room_watched(&scope, &delta, true);
+            }
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
+                crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
                 _ => self.crew_watched(state),
             },
             Output::WatchState {
@@ -1109,6 +1120,10 @@ impl State {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
+                        // Only the crew's own watch says that there is no crew.
+                        scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {
+                            self.crew_room_refused(scope, &error);
+                        }
                         _ => self.crew_watch_failed(&error),
                     }
                 }

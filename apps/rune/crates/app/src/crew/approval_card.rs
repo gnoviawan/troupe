@@ -72,6 +72,11 @@ pub(super) fn chat_item(s: &State, t: &'static Tokens, session: &str, phone: boo
     Some(ChatItem { at: at as f64, asked: None, el: result_line(s, t, r, phone, Place::Chat) })
 }
 
+/// One request where a group's turn made it: the member chat's card while it waits, then its line.
+pub(super) fn turn_card(s: &State, t: &'static Tokens, r: &ApprovalRequest, phone: bool) -> El {
+    if r.is_pending() { chat_card(s, t, r, phone) } else { result_line(s, t, r, phone, Place::Chat) }
+}
+
 fn face(s: &State, t: &Tokens, r: &ApprovalRequest, side: f32) -> El {
     match s.crew_approval_member(r) {
         Some(m) => super::member_view::avatar(s, m, side, ui::crew_face::Motion::Still),

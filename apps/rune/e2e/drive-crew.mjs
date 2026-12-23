@@ -665,6 +665,64 @@ async function run() {
     return about
   })
 
+  // A host without group conversations says so on the group's page; the steps that need them are
+  // skipped with that reason.
+  let rooms = false
+  const NO_ROOMS = 'this host has no group chat commands yet'
+
+  await step('open the conversation of Shop team', async () => {
+    await clickKey('crew-nav-Today')
+    await clickKey('crew-group-shop-team')
+    const unsupported = { contains: 'Group chats need a newer Troupe server' }
+    await pollAny("the group's conversation", [{ key: 'crew-group-empty' }, unsupported], 15_000)
+    rooms = Boolean(findElement(await tree(), { key: 'crew-group-empty' }))
+    if (!rooms) return skipped(NO_ROOMS)
+    return await snapSettled('group-empty')
+  })
+
+  await step('send hello and see the lead reply', async () => {
+    if (!rooms) return skipped(NO_ROOMS)
+    await typeInto('crew-group-field', 'hello')
+    await clickKey('crew-group-send')
+    await poll("the lead's turn", { keyPrefix: 'crew-group-turn-' }, 30_000)
+    await poll("the lead's reply", { contains: '[DONE after' }, 90_000)
+    await pollGone('the Stop button', { key: 'crew-group-stop-all' }, 15_000)
+    return await snapSettled('group-reply')
+  })
+
+  await step('ask Bo with an @ and see Bo reply', async () => {
+    if (!rooms) return skipped(NO_ROOMS)
+    await typeInto('crew-group-field', '@')
+    await poll('Bo in the @ menu', { key: 'crew-group-mention-bo' }, 10_000)
+    const menu = await snapSettled('group-mention-menu')
+    await clickKey('crew-group-mention-bo')
+    await pollGone('the @ menu', { key: 'crew-group-mention-menu' }, 10_000)
+    await poll('the field with focus again', { key: 'crew-group-field', focused: true }, 10_000)
+    await type('[REPLY:80] how many beans are left?')
+    await clickKey('crew-group-send')
+    await poll("Bo's reply", { contains: 'the reader scrolls back' }, 60_000)
+    await pollGone('the Stop button', { key: 'crew-group-stop-all' }, 15_000)
+    return `${menu}, ${await snapSettled('group-mention')}`
+  })
+
+  await step("find the group's marker in Bo's own chat", async () => {
+    if (!rooms) return skipped(NO_ROOMS)
+    await clickKey('crew-member-bo')
+    await waitForComposerReady()
+    await poll('the group marker', { contains: 'Group · Shop team' }, 15_000)
+    return await snapSettled('group-marker')
+  })
+
+  await step('show the group in detail', async () => {
+    if (!rooms) return skipped(NO_ROOMS)
+    await clickKey('crew-group-shop-team')
+    await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
+    await clickKey('crew-mode/1')
+    const shot = await snapSettled('group-detailed')
+    await clickKey('crew-mode/0')
+    return shot
+  })
+
   await step("go back to Ana's Job tab", async () => {
     await clickKey('crew-member-ana')
     await waitForComposerReady()
@@ -753,6 +811,20 @@ async function run() {
       return `${today}, ${week}, ${feed}, ${await snapSettled('phone-member-list')}`
     }
   )
+
+  await step('open the group at phone width', async () => {
+    if (!rooms) return skipped(NO_ROOMS)
+    await clickKey('crew-group-shop-team')
+    await pollGone('the phone drawer', { key: 'crew-drawer' }, 10_000)
+    await poll('the phone group header', { key: 'crew-group-back' }, 10_000)
+    await poll('the conversation', { keyPrefix: 'crew-group-turn-' }, 15_000)
+    const shot = await snapSettled('phone-group')
+    // The next step starts from the open list.
+    await clickKey('crew-group-back')
+    await clickKey('crew-phone-tab-Crew')
+    await poll('the member list again', { key: 'crew-member-ana-2' }, 10_000)
+    return shot
+  })
 
   await step('open the member chat at phone width', async () => {
     await clickKey('crew-member-ana-2')

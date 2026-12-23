@@ -15,22 +15,34 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod editor;
 mod face_picker;
+mod group_composer;
 mod group_faces;
 mod group_new;
 mod group_page;
 mod group_parts;
+mod group_plan;
 mod group_rail;
 mod group_scenes;
 pub use group_scenes::{
     group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
 };
 mod group_settings;
+mod group_side;
+mod group_transcript;
+mod group_turn;
 pub(crate) mod groups;
 mod hire;
 mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod rail;
+mod room_scenes;
+pub use room_scenes::{
+    group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
+    group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
+    group_waiting_scene,
+};
+pub(crate) mod rooms;
 pub(crate) mod routine_ask;
 mod routine_dialog;
 pub(crate) mod routine_draft;

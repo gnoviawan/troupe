@@ -191,6 +191,8 @@ mod crew_fidelity_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
+mod crew_rooms_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1331,6 +1333,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_routines_tick();
+    changed |= state.crew_rooms_tick();
     changed |= state.crew_approvals_tick(now, tx);
     state.crew_approval_settings_tick();
     let waits = [
@@ -1495,6 +1498,17 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-group-about", crew::group_about_scene),
             ("crew-group-about-phone", crew::group_about_phone_scene),
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
+            ("crew-group", crew::group_chat_scene),
+            ("crew-group-phone", crew::group_chat_phone_scene),
+            ("crew-group-detailed", crew::group_detailed_scene),
+            ("crew-group-mention", crew::group_mention_scene),
+            ("crew-group-limit", crew::group_limit_scene),
+            ("crew-group-limit-phone", crew::group_limit_phone_scene),
+            ("crew-group-approval", crew::group_approval_scene),
+            ("crew-group-waiting", crew::group_waiting_scene),
+            ("crew-group-failed", crew::group_failed_scene),
+            ("crew-group-empty", crew::group_empty_scene),
+            ("crew-group-unsupported", crew::group_unsupported_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

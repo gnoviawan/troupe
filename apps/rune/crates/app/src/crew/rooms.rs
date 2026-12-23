@@ -1,0 +1,623 @@
+//! Group conversations in the app: the lazy watches, older pages, and every host command a
+//! group's page sends. The host owns the conversation; a command's reply or the next watch frame
+//! is what changes it.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use model::acp::Event;
+use model::acp::answer::Answer;
+use model::acp::approvals::PendingQuestion;
+use model::crew::{CrewMemberView, CrewPage};
+use model::crew_groups::CrewGroupView;
+use model::crew_mentions;
+use model::crew_requests::{ApprovalRequest, unknown_command};
+use model::crew_rooms::{self, GROUPS_SCOPE, MAX_MENTIONS, MAX_TEXT_BYTES, Question, Room, Step, Turn, TurnState};
+use model::crew_routines::Status;
+use rune::TextEdit;
+use serde_json::{Value, json};
+use troupe_protocol::ws::{WsError, WsWatchName};
+
+use super::members::Call;
+use super::routines::{RETRY_MS, fingerprint};
+use crate::State;
+use crate::ids::now_ms;
+use crate::sync::{CLOSED, Pending};
+
+/// How many entries one older page has.
+const PAGE: u32 = 50;
+/// How many reads of tool steps run at once.
+const STEP_READS: usize = 4;
+const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
+
+/// What a request about a group is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RoomCall {
+    Older { group: String, before: i64 },
+    Steps { group: String, turn: String, open: bool },
+    Send(String),
+    Act(String, Act),
+}
+
+/// What a person does to a turn, or to a whole request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Stop,
+    Retry,
+    Continue,
+}
+
+/// What a turn did in the member's chat, as far as it was read.
+#[derive(Default)]
+pub(crate) struct Steps {
+    pub rows: Vec<Step>,
+    reading: bool,
+    /// Whether the turn still ran when it was last read.
+    read: Option<bool>,
+}
+
+/// One group's conversation and what is open or half typed in it.
+pub(crate) struct GroupRoom {
+    pub room: Room,
+    pub status: Status,
+    /// The `before` of the older page on the wire.
+    older: Option<i64>,
+    pub older_failed: bool,
+    /// Lives as long as this window, never stored.
+    pub draft: TextEdit,
+    /// The draft as it went to the host, until the host answers.
+    sending: Option<String>,
+    /// Why the last message was not taken.
+    pub error: Option<String>,
+    /// Hand-offs open in a plan card, by turn id.
+    pub open_rows: BTreeSet<String>,
+    /// Limit turns whose chain of hand-offs is open.
+    pub open_chains: BTreeSet<String>,
+    steps: BTreeMap<String, Steps>,
+    /// The highlighted row of the @ menu.
+    pub highlight: usize,
+    /// The @ whose menu Escape closed.
+    pub dismissed: Option<usize>,
+}
+
+impl Default for GroupRoom {
+    fn default() -> Self {
+        Self {
+            room: Room::default(),
+            status: Status::Loading,
+            older: None,
+            older_failed: false,
+            draft: TextEdit::new("").rich(),
+            sending: None,
+            error: None,
+            open_rows: BTreeSet::new(),
+            open_chains: BTreeSet::new(),
+            steps: BTreeMap::new(),
+            highlight: 0,
+            dismissed: None,
+        }
+    }
+}
+
+impl GroupRoom {
+    pub fn is_sending(&self) -> bool {
+        self.sending.is_some()
+    }
+
+    pub fn reading_older(&self) -> bool {
+        self.older.is_some()
+    }
+
+    pub fn steps(&self, turn: &str) -> &[Step] {
+        self.steps.get(turn).map_or(&[], |steps| steps.rows.as_slice())
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct RoomsUi {
+    groups: BTreeMap<String, GroupRoom>,
+    /// The group this link watches.
+    watching: Option<String>,
+    /// This link watches how busy the groups are.
+    watching_all: bool,
+    running: BTreeMap<String, u32>,
+    /// This host has no group conversations.
+    pub unsupported: bool,
+    /// This host does not list a turn's steps.
+    no_steps: bool,
+    /// Commands on the wire, by fingerprint.
+    busy: BTreeSet<u64>,
+    /// The command id each action went out with, until the host answers it.
+    commands: BTreeMap<u64, (String, f64)>,
+    /// Questions answered here whose turn the host has not changed yet.
+    answered: BTreeSet<String>,
+    /// Takes a key press that lands after its field closed.
+    scratch: TextEdit,
+}
+
+impl RoomsUi {
+    /// The link was replaced. A read on the old one never answers.
+    pub fn relink(&mut self) {
+        self.watching = None;
+        self.watching_all = false;
+        self.unsupported = false;
+        self.no_steps = false;
+        for group in self.groups.values_mut() {
+            group.older = None;
+            if group.status != Status::Ready {
+                group.status = Status::Loading;
+            }
+            for steps in group.steps.values_mut() {
+                steps.reading = false;
+            }
+        }
+    }
+
+    pub fn group(&self, id: &str) -> Option<&GroupRoom> {
+        self.groups.get(id)
+    }
+
+    pub fn group_mut(&mut self, id: &str) -> &mut GroupRoom {
+        self.groups.entry(id.to_owned()).or_default()
+    }
+
+    /// How many turns of a group run now.
+    pub fn running(&self, group: &str) -> u32 {
+        self.running.get(group).copied().unwrap_or(0)
+    }
+
+    fn busy(&self, kind: &str, payload: &Value) -> bool {
+        self.busy.contains(&fingerprint(kind, payload))
+    }
+}
+
+/// The host does not have the command or the watch.
+fn unknown(error: &WsError) -> bool {
+    error.code == "unsupported" || unknown_command(&error.code, &error.message)
+}
+
+fn words(error: &WsError) -> String {
+    match error.code.as_str() {
+        CLOSED => NOT_ANSWERED.to_owned(),
+        "forbidden" => "This device can only look.".to_owned(),
+        "CREW_GROUP_NEEDS_MENTION" => "@mention who should answer.".to_owned(),
+        "CREW_GROUP_ARCHIVED" => "This group is archived. Bring it back to write here.".to_owned(),
+        "CREW_ROOMS_UNAVAILABLE" => "Group messages can't be read or written on this computer right now.".to_owned(),
+        "CREW_TURN_STATE" => "It has changed since. Look at it again.".to_owned(),
+        code if error.message.is_empty() => code.to_owned(),
+        _ => error.message.clone(),
+    }
+}
+
+impl Act {
+    fn kind(self) -> &'static str {
+        match self {
+            Act::Stop => "crew_turn_stop",
+            Act::Retry => "crew_turn_retry",
+            Act::Continue => "crew_turn_continue",
+        }
+    }
+
+    fn refused(self) -> &'static str {
+        match self {
+            Act::Stop => "Could not stop it",
+            Act::Retry => "Could not try again",
+            Act::Continue => "Could not let them go on",
+        }
+    }
+}
+
+impl State {
+    /// The group whose page is on screen, once the host has listed it.
+    fn room_on_screen(&self) -> Option<String> {
+        let CrewPage::Group { id } = &self.crew.crew_page else { return None };
+        (self.in_crew() && self.crew.groups.iter().any(|group| group.id == *id)).then(|| id.clone())
+    }
+
+    /// Watch what is on screen, once per link, and read the steps of the turns shown in detail.
+    /// Boot never watches a group.
+    pub(crate) fn crew_rooms_tick(&mut self) -> bool {
+        if self.session.status != client::link::Status::Live || !self.crew.loaded {
+            return false;
+        }
+        if !self.crew_ui.rooms.watching_all && self.in_crew() && !self.crew.groups.is_empty() {
+            self.crew_ui.rooms.watching_all = true;
+            self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: GROUPS_SCOPE.to_owned() });
+        }
+        let shown = self.room_on_screen();
+        let mut changed = false;
+        if self.crew_ui.rooms.watching != shown {
+            if let Some(closed) = self.crew_ui.rooms.watching.take() {
+                self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(&closed) });
+            }
+            if let Some(id) = &shown {
+                log::info!("[crew.rooms] watching group {id}");
+                let group = self.crew_ui.rooms.group_mut(id);
+                if !matches!(group.status, Status::Ready | Status::Loading) {
+                    group.status = Status::Loading;
+                }
+                self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: crew_rooms::scope(id) });
+            }
+            self.crew_ui.rooms.watching.clone_from(&shown);
+            changed = true;
+        }
+        if let Some(id) = shown {
+            self.read_shown_steps(&id);
+        }
+        changed
+    }
+
+    /// Ask again for a conversation that could not be read.
+    pub(crate) fn reload_room(&mut self, id: &str) {
+        if self.crew_ui.rooms.watching.as_deref() == Some(id) {
+            self.crew_ui.rooms.watching = None;
+            self.send(client::ws::Command::Unwatch { watch: WsWatchName::Crew, scope: crew_rooms::scope(id) });
+        }
+        self.crew_ui.rooms.group_mut(id).status = Status::Loading;
+    }
+
+    /// The `groups` scope: which groups work now.
+    pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
+        let rows = crew_rooms::parse_activity(value);
+        self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
+    }
+
+    /// A frame of one group's conversation: its newest page, or with `delta` what changed.
+    pub(crate) fn crew_room_watched(&mut self, scope: &str, value: &Value, delta: bool) {
+        let Some(id) = crew_rooms::scope_group(scope) else { return };
+        let rooms = &mut self.crew_ui.rooms;
+        if value.get("entries").is_none() {
+            // An older host answers a scope it does not know with the Crew view.
+            log::warn!("[crew.rooms] the group frame has no entries; no group conversations here");
+            rooms.unsupported = true;
+            return;
+        }
+        if value.get("deleted").and_then(Value::as_bool) == Some(true) {
+            log::info!("[crew.rooms] group {id} is deleted");
+            rooms.groups.remove(id);
+            return;
+        }
+        let group = rooms.group_mut(id);
+        if delta {
+            group.room.changed(value);
+        } else {
+            group.room.newest(value);
+            group.status = Status::Ready;
+        }
+    }
+
+    pub(crate) fn crew_room_refused(&mut self, scope: &str, error: &WsError) {
+        log::warn!("[crew.rooms] watch of {scope} refused: {}", error.code);
+        let Some(id) = crew_rooms::scope_group(scope) else { return };
+        if unknown(error) {
+            self.crew_ui.rooms.unsupported = true;
+            return;
+        }
+        let group = self.crew_ui.rooms.group_mut(id);
+        // What is on screen stays; the client asks again by itself.
+        if group.status != Status::Ready {
+            group.status = Status::Error(words(error));
+        }
+    }
+
+    /// Read the page before what is shown. True when a read began.
+    pub(crate) fn read_older_messages(&mut self, id: &str) -> bool {
+        let live = self.session.status == client::link::Status::Live;
+        let group = self.crew_ui.rooms.group_mut(id);
+        if !live || group.older.is_some() || !group.room.has_more {
+            return false;
+        }
+        let Some(before) = group.room.oldest_seq() else { return false };
+        group.older = Some(before);
+        group.older_failed = false;
+        let payload = json!({"groupId": id, "before": before, "limit": PAGE});
+        let call = RoomCall::Older { group: id.to_owned(), before };
+        self.raw_call_with("crew_group_messages", payload, |_| Pending::Crew(Call::Room(call, 0)));
+        true
+    }
+
+    /// Detailed shows every turn's steps, Simple only those of an open hand-off. Each is read
+    /// when it shows, and again once its turn ended.
+    fn read_shown_steps(&mut self, id: &str) {
+        let detailed = self.crew.detailed;
+        let rooms = &mut self.crew_ui.rooms;
+        if rooms.no_steps || rooms.unsupported {
+            return;
+        }
+        let Some(group) = rooms.groups.get_mut(id) else { return };
+        let free = STEP_READS.saturating_sub(group.steps.values().filter(|steps| steps.reading).count());
+        let due = |turn: &&Turn| {
+            turn.started_at.is_some()
+                && (detailed || group.open_rows.contains(&turn.id))
+                && group.steps.get(&turn.id).is_none_or(|s| !s.reading && (s.read.is_none() || (s.read == Some(true) && !turn.open())))
+        };
+        let reads: Vec<(String, bool)> =
+            group.room.turns().filter(due).take(free).map(|turn| (turn.id.clone(), turn.open())).collect();
+        for (turn, _) in &reads {
+            group.steps.entry(turn.clone()).or_default().reading = true;
+        }
+        for (turn, open) in reads {
+            let payload = json!({"turnId": turn});
+            let call = RoomCall::Steps { group: id.to_owned(), turn, open };
+            self.raw_call_with("crew_turn_steps", payload, |_| Pending::Crew(Call::Room(call, 0)));
+        }
+    }
+
+    /// Who answers in a group when nobody is mentioned, if that member is still here.
+    pub(super) fn group_lead(&self, group: &CrewGroupView) -> Option<&CrewMemberView> {
+        let lead = group.lead.as_ref().filter(|id| group.members.contains(id))?;
+        self.crew.members.iter().find(|m| m.id == *lead)
+    }
+
+    /// The members a group has now, in its own order.
+    pub(super) fn group_people(&self, group: &CrewGroupView) -> Vec<&CrewMemberView> {
+        group.members.iter().filter_map(|id| self.crew.members.iter().find(|m| m.id == *id)).collect()
+    }
+
+    /// What Send would send: the text and who it names.
+    pub(super) fn group_message(&self, group: &CrewGroupView) -> (String, Vec<String>) {
+        let Some(room) = self.crew_ui.rooms.group(&group.id) else { return Default::default() };
+        let picked: Vec<_> = room.draft.pills().map(|(range, id)| (range, id.to_owned())).collect();
+        crew_mentions::message(&room.draft.text, &picked, &self.group_people(group))
+    }
+
+    /// Why this message cannot go, when there is one. An empty one needs no words.
+    pub(crate) fn group_send_blocked(&self, group: &CrewGroupView, text: &str, mentions: &[String]) -> Option<String> {
+        if let Some(why) = self.groups_locked() {
+            return Some(why);
+        }
+        if text.is_empty() {
+            return Some(String::new());
+        }
+        if mentions.len() > MAX_MENTIONS {
+            return Some(format!("Mention up to {MAX_MENTIONS} people in one message."));
+        }
+        if text.len() > MAX_TEXT_BYTES {
+            return Some(format!("Too long by {} bytes. Shorten it to send.", text.len() - MAX_TEXT_BYTES));
+        }
+        (mentions.is_empty() && self.group_lead(group).is_none()).then(|| "@mention who should answer".to_owned())
+    }
+
+    /// Send the draft. It stays in the field until the host took it. True when it went out.
+    pub(crate) fn send_group_message(&mut self, id: &str) -> bool {
+        let Some(group) = self.shown_group(id).filter(|group| !group.archived) else { return false };
+        let (text, mentions) = self.group_message(&group);
+        if self.crew_ui.rooms.unsupported || self.group_send_blocked(&group, &text, &mentions).is_some() {
+            return false;
+        }
+        let room = self.crew_ui.rooms.group_mut(id);
+        if room.sending.is_some() {
+            return false;
+        }
+        room.sending = Some(room.draft.text.clone());
+        room.error = None;
+        let payload = json!({"groupId": id, "text": text, "mentions": mentions});
+        self.room_command("crew_group_send", payload, RoomCall::Send(id.to_owned()));
+        true
+    }
+
+    /// Stop, try again or go on with one turn.
+    pub(crate) fn turn_act(&mut self, group: &str, turn: &str, act: Act) {
+        if self.groups_locked().is_none() {
+            self.room_command(act.kind(), json!({"turnId": turn}), RoomCall::Act(group.to_owned(), act));
+        }
+    }
+
+    pub(super) fn turn_acting(&self, turn: &str, act: Act) -> bool {
+        self.crew_ui.rooms.busy(act.kind(), &json!({"turnId": turn}))
+    }
+
+    /// Stop everything the last message set off.
+    pub(crate) fn stop_group_request(&mut self, id: &str) {
+        let Some(request) = self.running_group_request(id) else { return };
+        if self.groups_locked().is_none() {
+            self.room_command(Act::Stop.kind(), json!({"requestId": request}), RoomCall::Act(id.to_owned(), Act::Stop));
+        }
+    }
+
+    pub(super) fn running_group_request(&self, id: &str) -> Option<String> {
+        self.crew_ui.rooms.group(id)?.room.running_request().map(str::to_owned)
+    }
+
+    pub(super) fn stopping_group_request(&self, request: &str) -> bool {
+        self.crew_ui.rooms.busy(Act::Stop.kind(), &json!({"requestId": request}))
+    }
+
+    /// Send one command. The same one again while it is unanswered does nothing, and a retry
+    /// after a dropped link reuses its command id, so the host runs it once.
+    fn room_command(&mut self, kind: &'static str, payload: Value, call: RoomCall) {
+        let print = fingerprint(kind, &payload);
+        let now = now_ms();
+        let rooms = &mut self.crew_ui.rooms;
+        if !rooms.busy.insert(print) {
+            return;
+        }
+        let id = match rooms.commands.get(&print) {
+            Some((id, at)) if now - at < RETRY_MS => id.clone(),
+            _ => crate::ids::uuid(),
+        };
+        rooms.commands.insert(print, (id.clone(), now));
+        log::info!("[crew.rooms] {kind}");
+        self.raw_call_with_command_id(kind, payload, id, |_| Pending::Crew(Call::Room(call, print)));
+    }
+
+    /// Settle a request. `print` is a command's fingerprint.
+    pub(crate) fn crew_room_reply(&mut self, call: RoomCall, print: u64, result: Result<Option<Value>, WsError>) {
+        let closed = matches!(&result, Err(e) if e.code == CLOSED);
+        if matches!(call, RoomCall::Send(_) | RoomCall::Act(..)) {
+            self.crew_ui.rooms.busy.remove(&print);
+            // An unanswered command may have reached the host: its next try is the same command.
+            if !closed {
+                self.crew_ui.rooms.commands.remove(&print);
+            }
+        }
+        if let Err(e) = &result
+            && !closed
+        {
+            log::warn!("[crew.rooms] refused: {}", e.code);
+        }
+        match call {
+            RoomCall::Older { group, before } => self.older_read(&group, before, result, closed),
+            RoomCall::Steps { group, turn, open } => self.steps_read(&group, &turn, open, result, closed),
+            RoomCall::Send(group) => self.group_message_sent(&group, result),
+            RoomCall::Act(group, act) => match result {
+                Ok(value) => {
+                    // Stop answers with a count; the watch brings the stopped turns.
+                    if let Some(turn) = value.as_ref().and_then(|v| v.get("turn")).filter(|turn| turn.is_object()) {
+                        self.crew_ui.rooms.group_mut(&group).room.changed(&json!({"entries": [turn]}));
+                    }
+                }
+                Err(e) => {
+                    self.note_view_only(&e);
+                    self.toast_error(act.refused(), &words(&e));
+                }
+            },
+        }
+    }
+
+    fn note_view_only(&mut self, error: &WsError) {
+        self.crew_ui.groups.view_only |= error.code == "forbidden";
+    }
+
+    fn older_read(&mut self, id: &str, before: i64, result: Result<Option<Value>, WsError>, closed: bool) {
+        let group = self.crew_ui.rooms.group_mut(id);
+        if group.older != Some(before) {
+            return;
+        }
+        group.older = None;
+        match result {
+            // A newer page may have replaced what this one goes in front of.
+            Ok(Some(page)) if group.room.oldest_seq() == Some(before) => group.room.older(&page),
+            Ok(_) => {}
+            Err(_) => group.older_failed = !closed,
+        }
+    }
+
+    fn steps_read(&mut self, id: &str, turn: &str, open: bool, result: Result<Option<Value>, WsError>, closed: bool) {
+        let rooms = &mut self.crew_ui.rooms;
+        // A host without the command shows no steps, and no error.
+        rooms.no_steps |= matches!(&result, Err(e) if unknown(e) || e.code == "forbidden");
+        let Some(group) = rooms.groups.get_mut(id) else { return };
+        let steps = group.steps.entry(turn.to_owned()).or_default();
+        steps.reading = false;
+        if !closed {
+            steps.read = Some(open);
+        }
+        if let Ok(Some(value)) = result {
+            steps.rows = crew_rooms::parse_steps(&value);
+        }
+    }
+
+    fn group_message_sent(&mut self, id: &str, result: Result<Option<Value>, WsError>) {
+        let rooms = &mut self.crew_ui.rooms;
+        let group = rooms.group_mut(id);
+        let sent = group.sending.take();
+        match result {
+            Ok(value) => {
+                // What was typed since stays.
+                if sent.as_ref() == Some(&group.draft.text) {
+                    group.draft.clear();
+                }
+                if let Some(value) = value {
+                    group.room.changed(&value);
+                }
+            }
+            Err(e) => {
+                group.error = Some(words(&e));
+                rooms.unsupported |= unknown(&e);
+                self.note_view_only(&e);
+            }
+        }
+    }
+
+    /// The approval requests one turn made: those that wait, and those answered while this
+    /// window watched.
+    pub(super) fn turn_requests<'a>(&'a self, turn: &'a Turn) -> impl Iterator<Item = &'a ApprovalRequest> {
+        let of = move |r: &&ApprovalRequest| r.turn_id.is_some() && r.turn_id == turn.chat_turn_id;
+        self.crew_ui.approvals.requests.iter().filter(of).filter(move |r| r.is_pending() || self.crew_result_shown(&r.request_id))
+    }
+
+    /// Requests of this group's turns that no loaded entry holds. The host names a group turn's
+    /// chat turn after it; a turn another open conversation knows is that one's.
+    pub(super) fn stray_requests<'a>(&'a self, group: &'a CrewGroupView) -> impl Iterator<Item = &'a ApprovalRequest> {
+        let rooms = &self.crew_ui.rooms;
+        let known = move |id: &str| rooms.groups.values().any(|room| room.room.turn(id).is_some());
+        let works = rooms.running(&group.id) > 0;
+        self.crew_ui.approvals.pending().filter(move |r| {
+            let turn = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-"));
+            works
+                && turn.is_some_and(|id| !known(id))
+                && self.crew_approval_member(r).is_some_and(|m| group.members.contains(&m.id))
+        })
+    }
+
+    /// The question a turn waits on, until it is answered here.
+    pub(super) fn turn_question<'a>(&self, turn: &'a Turn) -> Option<&'a Question> {
+        let asks = turn.question.as_ref().filter(|_| turn.open())?;
+        (!self.crew_ui.rooms.answered.contains(&asks.question_id)).then_some(asks)
+    }
+
+    /// The turn's chat waits for something only that chat can show.
+    pub(super) fn turn_blocked(&self, turn: &Turn) -> bool {
+        let asked = turn.question.is_some() || self.turn_requests(turn).any(ApprovalRequest::is_pending);
+        turn.state == TurnState::Running
+            && !asked
+            && turn.chat_id.as_deref().is_some_and(|chat| self.chat_needs_you(chat, false))
+    }
+
+    /// Whether a turn waits for the user, in whatever way.
+    pub(super) fn turn_needs(&self, turn: &Turn) -> bool {
+        self.turn_requests(turn).any(ApprovalRequest::is_pending)
+            || self.turn_question(turn).is_some()
+            || self.turn_blocked(turn)
+    }
+
+    /// Answer a member's question through the way every chat's question is answered.
+    pub(crate) fn answer_turn_question(&mut self, chat: Option<&str>, question: &Question, values: Vec<String>) {
+        if values.is_empty() || self.groups_locked().is_some() {
+            return;
+        }
+        let id = question.question_id.clone();
+        if !self.crew_ui.rooms.answered.insert(id.clone()) {
+            return;
+        }
+        self.session.chat.reader.picks.forget(&id);
+        log::info!("[crew.rooms] answer question {id}");
+        // The member's chat may be loaded here too: answering through it drops its own card.
+        if self.session.chat.acp.pending_questions.contains_key(&id) {
+            self.acp_step(Event::AnswerQuestion(id, values));
+            return;
+        }
+        let options: Vec<Value> = question
+            .options
+            .iter()
+            .map(|o| json!({"value": o.answer(), "label": o.label, "description": o.description}))
+            .collect();
+        let pending = PendingQuestion {
+            question_id: id,
+            agent_id: question.agent_id.clone(),
+            session_id: chat.unwrap_or_default().to_owned(),
+            question: json!(question.text),
+            options: Value::Array(options),
+            allow_free_text: Some(question.allow_free_text),
+            multi_select: Some(question.multi_select),
+        };
+        self.send_answer(Answer::Question { pending, values });
+    }
+
+    /// An answer did not get through: the question is back.
+    pub(crate) fn turn_answer_refused(&mut self, question: &str) {
+        self.crew_ui.rooms.answered.remove(question);
+    }
+
+    /// The message field's text, or a spare one when the group closed under a key press.
+    pub(crate) fn group_draft(&mut self) -> &mut TextEdit {
+        let rooms = &mut self.crew_ui.rooms;
+        match &self.crew.crew_page {
+            CrewPage::Group { id } => match rooms.groups.get_mut(id) {
+                Some(group) => &mut group.draft,
+                None => &mut rooms.scratch,
+            },
+            _ => &mut rooms.scratch,
+        }
+    }
+}

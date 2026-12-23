@@ -39,6 +39,20 @@ When a group asks first but a member's agent is in a mode that never asks, About
 
 Groups arrive with the crew. Nothing is read for them at boot. Snapshot scenes: `crew-group-new`, `crew-group-about`, `crew-group-empty-rail`.
 
+### The group conversation
+
+The host owns the conversation. A page watches its group (`group:<id>`) while it is open, once per connection, and leaves the watch when it closes. The rail watches `groups` once Crew shows a group, for the spinner on a group that works. Both start from the app's tick, never at boot. A page keeps entries by id and the higher `rev` wins. Messages stand where they were written and turns where they started, so a reply never moves when its text arrives.
+
+**Simple** shows what was said. Under a member who handed work to others is a plan card: a row each with a face, the title and one word (Done, Needs you, Writing, Waiting, Stopped, Didn't finish). A row opens what was asked, the steps, Stop or Try again, and the way to that member's chat. The hand-offs that ran into the limit fold into one line. **Detailed** adds the agent and model, the tool rows and every hand-off with its number and time, refused ones too. Steps are read when they show and once more when the turn ends; a host without them shows none.
+
+A member's approval request and question are drawn in the turn that made them, with the same card and the same answer path as the member's chat. A request whose turn is not loaded comes last. When a member waits for something this page cannot show, the turn says "Raka needs you" and opens the chat.
+
+The composer takes text and mentions only. `@` lists the group, then the rest of the crew greyed out as not in this group. Send is off when nobody leads and nobody is mentioned. The text stays in the field until the host took the message, a retry after a lost answer is the same command, and a draft is kept in memory only. One Stop ends everything the last message set off.
+
+A window of 1100 px or more has "About this group" beside the conversation, with who needs you, who works, and the three settings. A narrower one has a button to the settings page, and so has a phone, where the group is a page with its own header and no tab bar. An archived group has "Bring back" in place of the composer. A view-only device has no composer. A host without group conversations says "Group chats need a newer Troupe server".
+
+Snapshot scenes: `crew-group`, `crew-group-detailed`, `crew-group-mention`, `crew-group-limit`, `crew-group-approval`, `crew-group-waiting`, `crew-group-failed`, `crew-group-empty`, `crew-group-unsupported`, and `crew-group-phone` and `crew-group-limit-phone` for a narrow window.
+
 ## Shortcuts
 
 Ctrl+Shift+1 opens Code. Ctrl+Shift+2 opens Crew. Cmd replaces Ctrl on macOS.

@@ -262,6 +262,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         scope,
         href_as_written: false,
         body_font: None,
+        mentions: None,
     }
 }
 

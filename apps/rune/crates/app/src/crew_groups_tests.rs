@@ -142,7 +142,7 @@ fn a_new_group_is_sent_once_and_its_page_opens() {
     assert!(rt.state.crew_ui.groups.draft.is_none());
     assert!(present(&rt, "crew-group-shop-team"), "it is in the rail");
     assert!(says(&rt, "2 members · Raka leads"));
-    assert!(says(&rt, "Messages in groups are coming soon."));
+    assert!(says(&rt, "Loading messages…"), "the conversation is asked for");
 }
 
 #[test]
@@ -462,7 +462,7 @@ fn a_phone_group_has_one_header_with_its_name() {
     let mut rt = runtime_with(s, PHONE);
     assert!(present(&rt, "crew-group-head") && !present(&rt, "crew-phone-header"));
     assert!(!present(&rt, "crew-phone-tabs"), "a conversation takes the screen");
-    assert!(says(&rt, "4 members · Nina leads"));
+    assert!(!says(&rt, "4 members · Nina leads"), "a phone's header has the name alone");
     tap(&mut rt, "crew-group-about");
     assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-group-about-back");

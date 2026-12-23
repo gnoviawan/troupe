@@ -61,6 +61,8 @@ pub struct Ui {
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
     pub(crate) groups: super::groups::GroupsUi,
+    /// The groups' conversations.
+    pub(crate) rooms: super::rooms::RoomsUi,
     /// What Schedule and Activity show of the week.
     pub(crate) feeds: Feeds,
     pub mutation_pending: bool,
@@ -142,6 +144,8 @@ pub(crate) enum Call {
     Routine(super::routines::Act, u64),
     Approval(super::approvals::ApprovalCall),
     Group(super::groups::GroupCall),
+    /// A request about a group's conversation, with a command's fingerprint.
+    Room(super::rooms::RoomCall, u64),
 }
 
 impl State {
@@ -468,6 +472,10 @@ impl State {
             }
             Call::Group(group) => {
                 self.crew_group_reply(group.clone(), result);
+                return;
+            }
+            Call::Room(room, print) => {
+                self.crew_room_reply(room.clone(), *print, result);
                 return;
             }
             _ => {}

@@ -83,6 +83,15 @@ fn model_label(s: &State, m: &CrewMemberView) -> String {
     model.to_owned()
 }
 
+/// The agent a member runs on, then its model when one is set, for a turn's header.
+pub(in crate::crew) fn runs_on(s: &State, m: &CrewMemberView) -> Vec<String> {
+    let id = brain_agent(m);
+    let agent = s.session.composer.agents.iter().find(|a| a.id == id).map_or(id, |a| a.name.as_str());
+    let picked = brain(m).get("model").and_then(Value::as_str).is_some_and(|model| !model.is_empty());
+    let model = picked.then(|| model_label(s, m));
+    std::iter::once(agent.to_owned()).filter(|agent| !agent.is_empty()).chain(model).collect()
+}
+
 /// The agent row and, when the agent exposes one, the thinking level row.
 fn runs_card(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;

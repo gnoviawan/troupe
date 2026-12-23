@@ -21,7 +21,7 @@ use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
 /// How long a retry of an unanswered command counts as the same action.
-const RETRY_MS: f64 = 10.0 * 60_000.0;
+pub(super) const RETRY_MS: f64 = 10.0 * 60_000.0;
 /// How long after a sentence a member's proposal still counts as the answer to it.
 const ANSWER_MS: f64 = 30.0 * 60_000.0;
 const CANNOT_CHANGE: &str = "This device can't change routines";
@@ -231,7 +231,7 @@ fn past(error: &WsError) -> bool {
     error.code == "VALIDATION_ERROR" && routines::time_has_passed(&error.message)
 }
 
-fn fingerprint(kind: &str, payload: &Value) -> u64 {
+pub(super) fn fingerprint(kind: &str, payload: &Value) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     kind.hash(&mut hasher);
     payload.to_string().hash(&mut hasher);

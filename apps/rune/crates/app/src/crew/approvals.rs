@@ -322,6 +322,12 @@ impl State {
                 && self.crew_ui.approvals.get(request_id).is_some_and(|r| !r.is_pending()))
     }
 
+    /// Whether an answered request still has its line: it resolved while this window watched, and
+    /// nobody put it away.
+    pub(crate) fn crew_result_shown(&self, id: &str) -> bool {
+        self.crew_ui.approval.results.iter().any(|x| x.id == id && !x.dismissed)
+    }
+
     pub(crate) fn crew_result_dismiss(&mut self, id: &str) {
         for x in &mut self.crew_ui.approval.results {
             x.dismissed |= x.id == id;
