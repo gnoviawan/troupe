@@ -478,7 +478,6 @@ fn a_device_that_only_watches_sees_the_page_with_its_controls_off() {
 }
 
 #[test]
-#[ignore = "needs C6-B14 on this branch: the host saves apps without a project, and the project block goes"]
 fn adding_needs_no_project() {
     let rt = runtime_with(scene(crew::apps_all_scene), DESKTOP);
     assert!(!is_disabled(&rt, "crew-app-add-com.example/notion"));
