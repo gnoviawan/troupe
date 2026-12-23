@@ -24,6 +24,9 @@
 //! - a late tick fails the link only after an earlier late tick since its last frame (the
 //!   #2920 bug failed it on the first).
 //!
+//! Every ping and lifecycle frame must go to the live socket, and going live itself must ask to
+//! wake at the silence deadline and, on a hidden page, send `background`.
+//!
 //! A `CloseOnly` link never pings, never fails on a tick and sends no lifecycle frame.
 
 use proptest::prelude::*;
@@ -50,10 +53,13 @@ enum Kind {
 /// What one step did.
 #[derive(Clone, Debug, PartialEq)]
 struct Seen {
+    /// Pings on the live socket.
     pings: usize,
     failed: bool,
     wake: Option<f64>,
     lifecycle: Option<bool>,
+    /// Pings and lifecycle frames aimed at any other socket.
+    stray: usize,
 }
 
 fn kind() -> impl Strategy<Value = Kind> {
@@ -103,6 +109,7 @@ impl Model {
             failed: false,
             wake: None,
             lifecycle: None,
+            stray: 0,
         };
         match kind {
             Kind::Heard => {
@@ -153,19 +160,24 @@ impl Model {
 }
 
 /// What the machine did on one step.
-fn seen(effects: impl IntoIterator<Item = LinkEffect>) -> Seen {
+fn seen(effects: impl IntoIterator<Item = LinkEffect>, live: Attempt) -> Seen {
     let mut seen = Seen {
         pings: 0,
         failed: false,
         wake: None,
         lifecycle: None,
+        stray: 0,
     };
     for effect in effects {
         match effect {
-            LinkEffect::Ping(_) => seen.pings += 1,
+            LinkEffect::Ping(socket) if socket == live => seen.pings += 1,
+            LinkEffect::Ping(_) => seen.stray += 1,
             LinkEffect::Down => seen.failed = true,
             LinkEffect::WakeAt(at) if !seen.failed => seen.wake = Some(at),
-            LinkEffect::Lifecycle { background, .. } => seen.lifecycle = Some(background),
+            LinkEffect::Lifecycle { socket, background } => {
+                seen.stray += usize::from(socket != live);
+                seen.lifecycle = Some(background);
+            }
             _ => {}
         }
     }
@@ -173,7 +185,8 @@ fn seen(effects: impl IntoIterator<Item = LinkEffect>) -> Seen {
 }
 
 /// A machine live at [`LIVE_AT`] on socket `.1`, hidden first when `hidden`.
-fn live(liveness: Liveness, hidden: bool) -> (LinkMachine, Attempt) {
+/// Also what going live did.
+fn live(liveness: Liveness, hidden: bool) -> (LinkMachine, Attempt, Seen) {
     let mut link = LinkMachine::new(7, liveness);
     if hidden {
         link.step(LinkEvent::Visibility { hidden: true }, 0.0);
@@ -181,9 +194,9 @@ fn live(liveness: Liveness, hidden: bool) -> (LinkMachine, Attempt) {
     link.step(LinkEvent::Start, 0.0);
     let socket = link.socket().expect("an opening socket");
     link.step(LinkEvent::Opened(socket), 0.1);
-    link.step(LinkEvent::AuthOk(socket), LIVE_AT);
+    let went_live = seen(link.step(LinkEvent::AuthOk(socket), LIVE_AT), socket);
     assert_eq!(link.live(), Some(socket));
-    (link, socket)
+    (link, socket, went_live)
 }
 
 fn stale_socket(live: Attempt) -> Attempt {
@@ -212,8 +225,18 @@ proptest! {
         hidden in any::<bool>(),
         steps in proptest::collection::vec((gap(), kind()), 0..40),
     ) {
-        let (mut link, socket) = live(Liveness::Heartbeat, hidden);
+        let (mut link, socket, went_live) = live(Liveness::Heartbeat, hidden);
         let stale = stale_socket(socket);
+        // Going live asks to wake at the silence deadline (before the first keepalive), and on
+        // a hidden page tells the host.
+        let first = Seen {
+            pings: 0,
+            failed: false,
+            wake: Some(LIVE_AT + SILENCE_S.min(PING_EVERY_S)),
+            lifecycle: hidden.then_some(true),
+            stray: 0,
+        };
+        prop_assert_eq!(&went_live, &first);
         let mut model = Model {
             heard: LIVE_AT,
             next_ping: LIVE_AT + PING_EVERY_S,
@@ -227,11 +250,11 @@ proptest! {
         let mut last_frame = LIVE_AT;
         let mut pings_since_frame: Vec<f64> = Vec::new();
         let mut late_since_frame = false;
-        let mut wake = Some(LIVE_AT + SILENCE_S);
+        let mut wake = went_live.wake;
         for (i, (gap, kind)) in steps.iter().enumerate() {
             let previous = now;
             now = advance(now, *gap, wake);
-            let got = seen(link.step(event(*kind, socket, stale), now));
+            let got = seen(link.step(event(*kind, socket, stale), now), socket);
             let want = model.step(*kind, now);
             prop_assert_eq!(&got, &want, "step {} ({:?} at {}) of {:?}", i, kind, now, steps);
 
@@ -271,15 +294,19 @@ proptest! {
         hidden in any::<bool>(),
         steps in proptest::collection::vec((gap(), kind()), 0..40),
     ) {
-        let (mut link, socket) = live(Liveness::CloseOnly, hidden);
+        let (mut link, socket, went_live) = live(Liveness::CloseOnly, hidden);
         let stale = stale_socket(socket);
+        prop_assert_eq!(
+            went_live,
+            Seen { pings: 0, failed: false, wake: None, lifecycle: None, stray: 0 }
+        );
         let mut now = LIVE_AT;
         for (gap, kind) in &steps {
             now = advance(now, *gap, None);
-            let got = seen(link.step(event(*kind, socket, stale), now));
+            let got = seen(link.step(event(*kind, socket, stale), now), socket);
             prop_assert_eq!(
                 got,
-                Seen { pings: 0, failed: false, wake: None, lifecycle: None },
+                Seen { pings: 0, failed: false, wake: None, lifecycle: None, stray: 0 },
                 "{:?} at {}: {:?}", kind, now, steps
             );
             prop_assert_eq!(link.live(), Some(socket));
