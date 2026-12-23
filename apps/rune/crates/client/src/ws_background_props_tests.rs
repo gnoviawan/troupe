@@ -16,10 +16,15 @@
 //! After every step, on the frames the machine sent:
 //! - while the page is hidden and the link is live, the last frame on the live socket is
 //!   `background`;
-//! - a shown page sends no `background`, and a hidden page sends no `foreground`;
-//! - showing the page sends `foreground` once on a live socket, and only then.
+//! - a hidden page sends at most one `background`, and a shown page none;
+//! - showing the page sends `foreground` once on a live socket, and only then;
+//! - every lifecycle frame goes to the live socket;
+//! - the machine's visibility is what the page last said, on a live link or not.
+
+use std::cell::Cell;
 
 use proptest::prelude::*;
+use proptest::test_runner::TestRunner;
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
@@ -156,45 +161,76 @@ fn kind(frame: &Value) -> &str {
     frame["type"].as_str().unwrap_or_default()
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+/// One run, checked after every step. Returns how many steps ended hidden and live.
+fn check(steps: &[Step]) -> Result<u32, TestCaseError> {
+    let mut host = Host {
+        client: WsClient::new(config()),
+        now: 0.0,
+        socket: None,
+        sent: Vec::new(),
+        calls: 0,
+        sessions: 0,
+    };
+    host.connect();
+    // What the page last said, kept apart from what the machine believes.
+    let mut hidden = false;
+    let mut hidden_and_live = 0;
+    for (i, step) in steps.iter().enumerate() {
+        let hidden_before = hidden;
+        if let Step::Visibility(now) = step {
+            hidden = *now;
+        }
+        let live_before = host.client.link().live();
+        let mark = host.sent.len();
+        host.play(step);
+        let live = host.client.link().live();
+        let new = &host.sent[mark..];
+        let kinds: Vec<&str> = new.iter().map(|(_, f)| kind(f)).collect();
+        let at = format!("step {i} ({step:?}) sent {kinds:?}; run {steps:?}");
+        prop_assert_eq!(host.client.link().hidden(), hidden, "{}", at);
 
-    #[test]
-    fn a_hidden_page_ends_every_send_with_background(
-        steps in proptest::collection::vec(step(), 0..40),
-    ) {
-        let mut host = Host {
-            client: WsClient::new(config()),
-            now: 0.0,
-            socket: None,
-            sent: Vec::new(),
-            calls: 0,
-            sessions: 0,
-        };
-        host.connect();
-        for (i, step) in steps.iter().enumerate() {
-            let hidden_before = host.client.link().hidden();
-            let live_before = host.client.link().live();
-            let mark = host.sent.len();
-            host.play(step);
-            let hidden = host.client.link().hidden();
-            let live = host.client.link().live();
-            let new: Vec<&str> = host.sent[mark..].iter().map(|(_, f)| kind(f)).collect();
-            let at = format!("step {i} ({step:?}) sent {new:?}; run {steps:?}");
-
-            if hidden {
-                prop_assert!(!new.contains(&"foreground"), "a hidden page sent foreground: {}", at);
-            } else {
-                prop_assert!(!new.contains(&"background"), "a shown page sent background: {}", at);
-            }
-            let shown_now = hidden_before && !hidden;
-            let foregrounds = new.iter().filter(|k| **k == "foreground").count();
-            let want = usize::from(shown_now && live_before.is_some());
-            prop_assert_eq!(foregrounds, want, "{}", at);
-            if let (true, Some(live)) = (hidden, live) {
-                let last = host.sent.iter().rev().find(|(on, _)| *on == live).map(|(_, f)| kind(f));
-                prop_assert_eq!(last, Some("background"), "{}", at);
+        let count = |want: &str| kinds.iter().filter(|k| **k == want).count();
+        let shown_live = hidden_before && !hidden && live_before.is_some();
+        prop_assert_eq!(count("foreground"), usize::from(shown_live), "{}", at);
+        prop_assert!(count("background") <= usize::from(hidden), "{}", at);
+        for (on, frame) in new {
+            if matches!(kind(frame), "background" | "foreground") {
+                prop_assert_eq!(
+                    Some(*on),
+                    live,
+                    "a lifecycle frame off the live socket: {}",
+                    at
+                );
             }
         }
+        if let (true, Some(live)) = (hidden, live) {
+            let last = host
+                .sent
+                .iter()
+                .rev()
+                .find(|(on, _)| *on == live)
+                .map(|(_, f)| kind(f));
+            prop_assert_eq!(last, Some("background"), "{}", at);
+            hidden_and_live += 1;
+        }
     }
+    Ok(hidden_and_live)
+}
+
+#[test]
+fn a_hidden_page_ends_every_send_with_background() {
+    let mut runner = TestRunner::new(ProptestConfig {
+        cases: 256,
+        source_file: Some(file!()),
+        ..ProptestConfig::default()
+    });
+    let reached = Cell::new(0);
+    runner
+        .run(&proptest::collection::vec(step(), 0..40), |steps| {
+            reached.set(reached.get() + check(&steps)?);
+            Ok(())
+        })
+        .unwrap_or_else(|failure| panic!("{failure}"));
+    // One run may never be hidden and live, but the whole test must be, or it checks nothing.
+    assert!(reached.get() > 0, "no step ended hidden and live");
 }
