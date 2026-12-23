@@ -64,6 +64,21 @@ pub fn is_new(member: &CrewMemberView, activity: &ChatActivity, now_ms: u64) -> 
     now_ms.saturating_sub(hired) < NEW_FOR_MS && !answered
 }
 
+/// Nobody has spoken to them yet: no chat, or a new hire's chat where nothing has started.
+#[must_use]
+pub fn unspoken(member: &CrewMemberView, activity: &ChatActivity, now_ms: u64) -> bool {
+    let Some(chat) = member.chat_id.as_deref() else {
+        return true;
+    };
+    is_new(member, activity, now_ms) && !activity.get(chat).is_some_and(|record| record.busy || record.needs_you)
+}
+
+/// Whether these words came from an idea, so another idea may take their place.
+#[must_use]
+pub fn is_idea(words: &str) -> bool {
+    JOB_IDEAS.iter().any(|(_, idea)| idea.words == words)
+}
+
 /// Every member is new, so Today reads as the crew's first day.
 #[must_use]
 pub fn first_day(crew: &State, activity: &ChatActivity, now_ms: u64) -> bool {

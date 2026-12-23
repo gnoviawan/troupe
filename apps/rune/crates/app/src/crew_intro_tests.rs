@@ -5,7 +5,7 @@ use client::ws::{Command, Output};
 use model::crew::CrewPage;
 use rune::TextEdit;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{DeviceAccess, WsError, WsRequestType};
+use troupe_protocol::ws::{DeviceAccess, WsError, WsEvent, WsEventType, WsRequestType};
 
 use crate::crew::members::Call;
 use crate::sync::Pending;
@@ -72,6 +72,42 @@ fn hired() -> State {
 fn chat_loaded(s: &mut State) {
     open_answered(s, "sari", Ok("crew-sari"));
     s.install_new_chat("crew-sari", "agent-1");
+}
+
+/// The host put the newest prompt on record and says so.
+fn echo(s: &mut State) {
+    let sent = prompts(s).pop().expect("a prompt");
+    let content = sent.get("displayContent").unwrap_or(&sent["content"]).clone();
+    s.chat_event(WsEvent {
+        sid: Some("crew-sari".into()),
+        seq: 1,
+        kind: WsEventType::UserPrompt,
+        payload: json!({
+            "agentId": "agent-1", "sessionId": "crew-sari", "turnId": sent["turnId"], "content": content
+        }),
+    });
+}
+
+fn refuse(s: &mut State) {
+    answer(s, |p| matches!(p, Pending::Prompt { .. }), Err("internal"));
+}
+
+/// Sari's hello is on record, and her first turn failed after that.
+fn hello_failed_midway() -> State {
+    let mut s = hired();
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    echo(&mut s);
+    refuse(&mut s);
+    s
+}
+
+fn hidden() -> Value {
+    json!([{"type": "text", "text": model::crew_intro::first_prompt("Writer")}])
+}
+
+fn markers(rt: &rune::Runtime<State>) -> usize {
+    rt.elements().iter().filter(|e| e.key.as_deref().is_some_and(|k| k.starts_with("crew-hired-marker-"))).count()
 }
 
 fn said(role: &str, words: &str) -> model::acp::types::ChatMessage {
@@ -206,7 +242,7 @@ fn a_refused_hello_leaves_an_empty_chat_with_a_way_to_try_again() {
     let mut s = hired();
     chat_loaded(&mut s);
     s.crew_intro_tick();
-    answer(&mut s, |p| matches!(p, Pending::Prompt { .. }), Err("internal"));
+    refuse(&mut s);
     s.crew_intro_tick();
     assert_eq!(prompts(&s).len(), 1, "it never loops");
     assert!(s.session.chat.acp.messages["crew-sari"].is_empty());
@@ -216,6 +252,65 @@ fn a_refused_hello_leaves_an_empty_chat_with_a_way_to_try_again() {
     let sent = prompts(&rt.state);
     assert_eq!(sent.len(), 2);
     assert_ne!(sent[0]["turnId"], sent[1]["turnId"]);
+}
+
+#[test]
+fn a_hello_the_host_took_stays_when_its_turn_fails() {
+    let s = hello_failed_midway();
+    let messages = &s.session.chat.acp.messages["crew-sari"];
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].blocks, [json!({"type": "text", "text": "Hired · Writer"})]);
+    let error = &s.session.chat.acp.sessions["crew-sari"].last_error;
+    assert!(matches!(error, Some(Some(_))), "the chat says what went wrong: {error:?}");
+    let rt = runtime_with(s, DESKTOP);
+    assert_eq!(markers(&rt), 1);
+    assert!(!present(&rt, "crew-say-hello"));
+}
+
+#[test]
+fn retry_sends_the_hidden_prompt_under_its_marker() {
+    let mut s = hello_failed_midway();
+    s.retry_last_turn("crew-sari");
+    let sent = prompts(&s);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["content"], hidden());
+    assert_eq!(sent[1]["displayContent"], json!([{"type": "text", "text": "Hired · Writer"}]));
+    assert_eq!(markers(&runtime_with(s, DESKTOP)), 1, "she was hired once");
+}
+
+#[test]
+fn a_stopped_chats_retry_sends_the_hidden_prompt_too() {
+    let s = hello_failed_midway();
+    let retry = s.stopped_retry_wire("crew-sari", None).expect("something to send");
+    assert_eq!(json!(retry.wire), hidden());
+    assert_eq!(json!(retry.display), json!([{"type": "text", "text": "Hired · Writer"}]));
+}
+
+#[test]
+fn a_queued_hello_keeps_its_hidden_prompt_and_offers_no_edit() {
+    let mut s = hired();
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    answer(&mut s, |p| matches!(p, Pending::Prompt { .. }), Err("rate_limited"));
+    let item = &s.session.chat.acp.prompt_queues["crew-sari"][0];
+    assert_eq!(item["blocks"], hidden());
+    assert_eq!(item["recordDisplay"], true);
+    let rows = s.queue_rows(&crate::composer::Host::Chat("crew-sari".into()));
+    assert_eq!(rows.len(), 1);
+    assert!(!rows[0].editable, "Edit would send the marker as words");
+}
+
+#[test]
+fn a_hire_left_before_the_hello_is_offered_it_on_today() {
+    let mut s = today();
+    let mut crew = view();
+    crew["members"][1]["chatId"] = json!("crew-sari");
+    s.crew.apply_watch(crew).expect("a crew view");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-today-hello-sari"));
+    let mut s = rt.state;
+    s.session.chat.acp.messages.insert("crew-sari".into(), vec![said("agent", "Hi")]);
+    assert!(!present(&runtime_with(s, DESKTOP), "crew-today-hello-sari"));
 }
 
 #[test]
@@ -255,9 +350,25 @@ fn what_is_typed_on_today_reaches_the_member_it_names() {
     assert_eq!(sent[0].get("displayContent"), None);
     assert!(s.crew_ui.intro.ask.text.is_empty());
 
-    answer(&mut s, |p| matches!(p, Pending::Prompt { .. }), Err("internal"));
+    refuse(&mut s);
     assert_eq!(s.crew_ui.intro.ask.text, "Write a caption", "a refusal gives the words back");
     assert!(s.crew_ui.intro.ask_failed);
+}
+
+#[test]
+fn an_ask_the_host_took_is_not_offered_again() {
+    let mut s = today();
+    s.crew.last_member = Some("sari".into());
+    s.crew_ui.intro.ask = TextEdit::new("Write a caption");
+    s.send_today_ask();
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    echo(&mut s);
+    refuse(&mut s);
+    assert!(s.crew_ui.intro.ask.text.is_empty(), "she already has the words");
+    assert!(!s.crew_ui.intro.ask_failed);
+    assert_eq!(s.session.chat.acp.messages["crew-sari"][0].blocks[0]["text"], "Write a caption");
+    assert!(matches!(s.session.chat.acp.sessions["crew-sari"].last_error, Some(Some(_))));
 }
 
 #[test]
@@ -283,6 +394,28 @@ fn an_idea_fills_the_field_and_sends_nothing() {
     tap(&mut rt, "crew-today-try-0");
     assert_eq!(rt.state.crew_ui.intro.ask.text, "Sort this week's email");
     assert!(opens(&rt.state).is_empty());
+    tap(&mut rt, "crew-today-try-1");
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "A post for this week", "one idea gives way to another");
+}
+
+#[test]
+fn an_idea_never_replaces_typed_words() {
+    let mut s = State::default();
+    crew::today_first_day_scene(&mut s);
+    s.crew_ui.intro.ask = TextEdit::new("Call the baker");
+    let mut rt = runtime_with(s, DESKTOP);
+    let _ = rt.try_click("crew-today-try-0");
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "Call the baker");
+}
+
+#[test]
+fn an_app_nobody_checked_shows_no_status() {
+    let mut s = State::default();
+    crew::hire_apps_scene(&mut s);
+    s.session.chat.acp.mcp_probe_status.remove("drive");
+    let rt = runtime_with(s, (1440.0, 1200.0));
+    assert!(present(&rt, "crew-hire-app-drive-switch"));
+    assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Not checked")));
 }
 
 #[test]

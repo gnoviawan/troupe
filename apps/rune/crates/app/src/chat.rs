@@ -447,6 +447,11 @@ impl State {
             self.prompt_suggestions_event(&event);
             return;
         }
+        if event.kind == WsEventType::UserPrompt
+            && let Some(turn) = event.payload.get("turnId").and_then(Value::as_str)
+        {
+            self.first_send_accepted(turn);
+        }
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();

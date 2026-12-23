@@ -58,6 +58,18 @@ fn a_member_who_finished_a_turn_is_not_new() {
 }
 
 #[test]
+fn a_new_hire_stays_unspoken_until_something_starts() {
+    let mut activity = ChatActivity::default();
+    let mut fresh = sari(NOW - HOUR);
+    assert!(unspoken(&fresh, &activity, NOW), "the chat opened and nothing was said");
+    assert!(!unspoken(&sari(NOW - 25 * HOUR), &activity, NOW));
+    activity.replace(json!({"sessions": {"crew-sari": {"busy": true}}})).expect("activity");
+    assert!(!unspoken(&fresh, &activity, NOW));
+    fresh.chat_id = None;
+    assert!(unspoken(&fresh, &activity, NOW));
+}
+
+#[test]
 fn it_is_the_first_day_only_while_everyone_is_new() {
     let quiet = ChatActivity::default();
     let both = |leo: u64| {

@@ -42,6 +42,8 @@ pub(crate) struct Pending {
 pub(crate) struct Sent {
     chat: String,
     first: First,
+    /// The host put the prompt on record, so a later failure is the turn's and not the send's.
+    accepted: bool,
 }
 
 #[derive(Default)]
@@ -56,6 +58,15 @@ pub(crate) struct IntroUi {
 
 fn text_block(words: String) -> Value {
     json!({ "type": "text", "text": words })
+}
+
+/// The hidden prompt behind a hello's marker, for a Retry that has only the marker to go by.
+/// `None` for any other message, or outside a member's chat.
+pub(crate) fn hidden_wire(s: &State, session: &str, display: &[Value]) -> Option<Vec<Value>> {
+    s.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(session)).or_else(|| s.crew_member_for_chat(session))?;
+    let [block] = display else { return None };
+    let title = crew_intro::hired_marker(block.get("text")?.as_str()?)?;
+    Some(vec![text_block(crew_intro::first_prompt(title))])
 }
 
 impl State {
@@ -150,6 +161,12 @@ impl State {
             && !acp.sessions.get(chat).is_some_and(Session::turn_busy)
     }
 
+    /// An idea would replace what the user typed, or nothing may be sent from here.
+    fn idea_blocked(&self) -> bool {
+        let typed = self.crew_ui.intro.ask.text.trim();
+        self.routines_locked() || !(typed.is_empty() || crew_intro::is_idea(typed))
+    }
+
     fn latest_turn(&self, chat: &str) -> Option<String> {
         let session = self.session.chat.acp.sessions.get(chat)?;
         session.rest.get("latestPromptTurnId").and_then(Value::as_str).map(str::to_owned)
@@ -180,13 +197,24 @@ impl State {
             }
         }
         if let Some(turn) = self.latest_turn(&chat).filter(|turn| before.as_ref() != Some(turn)) {
-            self.crew_ui.intro.sent.insert(turn, Sent { chat, first });
+            self.crew_ui.intro.sent.insert(turn, Sent { chat, first, accepted: false });
         }
     }
 
-    /// The host refused a first message. The words go back to Today, and a hello leaves the chat
-    /// as empty as it was, with its Say hello button.
+    /// The host echoed a prompt: it is on record there.
+    pub(crate) fn first_send_accepted(&mut self, turn: &str) {
+        if let Some(sent) = self.crew_ui.intro.sent.get_mut(turn) {
+            sent.accepted = true;
+        }
+    }
+
+    /// A first message failed. One the host never took is undone: the words go back to Today, and
+    /// a hello leaves the chat as empty as it was, with its Say hello button. One it took keeps
+    /// its place in the chat, with the chat's own error and Retry.
     pub(crate) fn first_send_failed(&mut self, turn: &str, sent: Sent) {
+        if sent.accepted {
+            return;
+        }
         if let First::Ask(words) = sent.first {
             self.crew_ui.intro.ask_failed = true;
             if self.crew_ui.intro.ask.text.trim().is_empty() {
@@ -252,9 +280,16 @@ fn section_head(t: &Tokens, title: &str, count: usize, phone: bool) -> El {
         .children(count)
 }
 
-/// Members nobody has spoken to yet. Each starts only when pressed.
+/// Members nobody has spoken to yet, or whose hello never went out. Each starts only when pressed.
 pub(super) fn hello_list(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
-    let quiet: Vec<&CrewMemberView> = s.crew.members.iter().filter(|m| m.chat_id.is_none()).collect();
+    let now = now_ms() as u64;
+    let quiet: Vec<&CrewMemberView> = s
+        .crew
+        .members
+        .iter()
+        .filter(|m| crew_intro::unspoken(m, &s.rail.live.activity, now))
+        .filter(|m| m.chat_id.as_deref().is_none_or(|chat| s.chat_untouched(chat)))
+        .collect();
     if quiet.is_empty() {
         return None;
     }
@@ -324,7 +359,7 @@ pub(super) fn or_try(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, phone: bool) -> El {
     let c = &t.colors;
     let side = if phone { 44.0 } else { 32.0 };
-    let locked = s.routines_locked();
+    let locked = s.idea_blocked();
     let chip = row()
         .key(format!("crew-today-try-{n}"))
         .role("button")
@@ -346,7 +381,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, phone: bool) -> El 
                 .single_line(),
         )
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
-            if s.routines_locked() {
+            if s.idea_blocked() {
                 return;
             }
             s.crew_ui.intro.ask = TextEdit::new(idea.words);

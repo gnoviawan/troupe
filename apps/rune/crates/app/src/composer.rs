@@ -1283,7 +1283,8 @@ impl State {
 }
 
 /// A queued prompt's typed text (its display blocks, else its blocks), and whether it is
-/// text only, so Edit can take it back.
+/// text only, so Edit can take it back. A prompt recorded under other words cannot: Edit would
+/// send those words in its place.
 fn queued_text(item: &Value) -> (String, bool) {
     let blocks = item
         .get("displayBlocks")
@@ -1296,6 +1297,7 @@ fn queued_text(item: &Value) -> (String, bool) {
         .filter_map(|b| b.get("text").and_then(Value::as_str))
         .collect();
     let editable = !blocks.is_empty()
+        && item.get(model::acp::prompt::RECORD_DISPLAY) != Some(&Value::Bool(true))
         && blocks
             .iter()
             .all(|b| b.get("type").and_then(Value::as_str) == Some("text"));

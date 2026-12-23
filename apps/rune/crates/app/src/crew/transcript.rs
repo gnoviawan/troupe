@@ -40,6 +40,7 @@ pub fn view(
         .map_or(&[][..], Vec::as_slice);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
+    let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
     let waiting = item.as_ref().is_some_and(|i| i.asked.is_some());
@@ -68,6 +69,10 @@ pub fn view(
                 continue;
             }
             if model::crew_intro::hired_marker(&words).is_some() {
+                // A Retry puts the marker on record again, but they were hired once.
+                if std::mem::replace(&mut hired, true) {
+                    continue;
+                }
                 let words = hired_on(message.timestamp as i64, crate::ids::now_ms() as i64);
                 let marker = marker_row(t, &i::USER_PLUS, words, phone);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));

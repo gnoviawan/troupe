@@ -511,7 +511,8 @@ impl State {
                 queue_item(
                     &dispatch.user_blocks,
                     dispatch.display_blocks.as_ref(),
-                    dispatch.record_display,
+                    // Only a send that asked for it: a handoff's item stays as React writes it.
+                    dispatch.record_display && dispatch.caller == Caller::User,
                     env,
                 ),
                 false,
@@ -849,7 +850,7 @@ fn item_blocks(item: &Value, key: &str) -> Vec<Value> {
 }
 
 /// A queued item's mark that the host records its display blocks ([`SendOptions::record_display`]).
-const RECORD_DISPLAY: &str = "recordDisplay";
+pub const RECORD_DISPLAY: &str = "recordDisplay";
 
 /// `appendQueuedPrompt`'s item.
 fn queue_item(

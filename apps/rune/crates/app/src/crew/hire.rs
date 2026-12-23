@@ -264,26 +264,32 @@ fn app_row(
     let on = s.crew_ui.editor.as_ref().is_some_and(|e| e.apps.contains(&id));
     let enabled = crate::settings_mcp::enabled(server);
     let probe = acp.mcp_probe_status.get(&id).and_then(Value::as_str);
+    let checking = s.mcp_flag(&acp.mcp_probing, &id);
     let state = if enabled && probe == Some("authRequired") {
         let connecting = s.mcp_flag(&acp.mcp_oauth_connecting, &id);
         let target = id.clone();
-        Button::new(if connecting { "Connecting…" } else { "Sign in" })
-            .variant(ButtonVariant::Secondary)
-            .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
-            .disabled(connecting)
-            .build(t)
-            .label(format!("Sign in to {name}"))
-            .key(format!("crew-hire-app-{id}-sign-in"))
-            .on_press(move |s: &mut State| s.connect_mcp(&target))
+        Some(
+            Button::new(if connecting { "Connecting…" } else { "Sign in" })
+                .variant(ButtonVariant::Secondary)
+                .size(if phone { ButtonSize::Touch } else { ButtonSize::Xs })
+                .disabled(connecting)
+                .build(t)
+                .label(format!("Sign in to {name}"))
+                .key(format!("crew-hire-app-{id}-sign-in"))
+                .on_press(move |s: &mut State| s.connect_mcp(&target)),
+        )
+    } else if enabled && !checking && probe.is_none() {
+        // This page never probes, and "Not checked" is nothing a person hiring can act on.
+        None
     } else {
-        let status = rules::status(enabled, s.mcp_flag(&acp.mcp_probing, &id), probe);
+        let status = rules::status(enabled, checking, probe);
         let tone = match status.tone {
             Tone::Success => StatusTone::Success,
             Tone::Warning => StatusTone::Warning,
             Tone::Danger => StatusTone::Danger,
             Tone::Muted => StatusTone::Muted,
         };
-        if phone {
+        Some(if phone {
             text(status.label)
                 .key("status")
                 .role("status")
@@ -291,7 +297,7 @@ fn app_row(
                 .color(t.colors.muted_foreground)
         } else {
             status_word(t, "status", tone, status.label, status.pending)
-        }
+        })
     };
     let toggle = id.clone();
     line(&format!("crew-hire-app-{id}"))
@@ -305,7 +311,7 @@ fn app_row(
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(state)
+        .children(state)
         .child(
             Switch::new(on)
                 .label(format!("Use {name}"))
