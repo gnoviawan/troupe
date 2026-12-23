@@ -2,7 +2,7 @@
 //! an idea send. The host owns the ideas; a command's reply or the next watch frame is what
 //! changes them. Drawing is in `today_ideas`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::CrewPage;
 use model::crew_initiative::{self as initiative, CrewIdea, IdeaState, Initiative, MAX_TEXT_BYTES, Status};
@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
 use ui::overlay::ToastKind;
 
+use super::idea_places::IdeaPlaces;
 use super::members::Call;
 use super::routines::unknown_read;
 use crate::State;
@@ -18,7 +19,10 @@ use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};
 
 /// How long the line in place of an answered idea stays, in seconds: the time to press Undo.
+/// It stays longer while someone is at the list (`idea_places`).
 pub(crate) const NOTE_SECS: f64 = 10.0;
+/// The section's key.
+pub(crate) const IDEAS: &str = "crew-ideas";
 pub(crate) const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
 const CANNOT_ANSWER: &str = "This device can't answer ideas";
 
@@ -66,8 +70,10 @@ struct Sent {
     command: String,
     /// The link closed before an answer came, so it may have happened.
     lost: bool,
-    /// It repeats one the link lost.
+    /// It repeats a start the link lost: the same words under the same command id.
     retry: bool,
+    /// The link lost a start of this idea before it, and that one may have happened.
+    after_start: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,9 +83,39 @@ pub(crate) enum Said {
     /// Put away here, with Undo.
     Away { muted: bool },
     Elsewhere,
+    /// It ran out, or its member is not on the crew any more.
+    Gone,
 }
 
-/// The line that takes an answered idea's place, so the rows under it stay where they are.
+/// Why the host did not take an answer. The error's code decides. `CREW_IDEA_CLOSED` has three
+/// causes, and the code that reads replies drops the host's `details.state`, so there the
+/// message tells them apart; one nobody here knows reads as answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Refused {
+    /// The link closed: it may have happened.
+    Lost,
+    TooOld,
+    /// Its start is under way.
+    Starting,
+    Answered,
+    NotFound,
+    /// The idea still waits.
+    Other,
+}
+
+fn refused(error: &WsError) -> Refused {
+    match error.code.as_str() {
+        CLOSED => Refused::Lost,
+        "not_found" => Refused::NotFound,
+        "CREW_IDEA_CLOSED" if error.message.contains("too old") => Refused::TooOld,
+        "CREW_IDEA_CLOSED" if error.message.contains("being started") => Refused::Starting,
+        "CREW_IDEA_CLOSED" => Refused::Answered,
+        _ => Refused::Other,
+    }
+}
+
+/// The line that takes an answered idea's place, at the height its row had, so the rows under
+/// it stay where they are.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Note {
     pub said: Said,
@@ -102,6 +138,8 @@ pub(crate) struct InitiativeUi {
     view_only: bool,
     /// The ideas on screen, in the order they came to it.
     order: Vec<String>,
+    /// Where their rows stand.
+    pub places: IdeaPlaces,
     sent: BTreeMap<String, Sent>,
     notes: BTreeMap<String, Note>,
     /// Why an answer did not go through, by idea.
@@ -130,6 +168,11 @@ impl InitiativeUi {
         self.sent.get(id).filter(|sent| !sent.lost).map(|sent| sent.doing)
     }
 
+    /// Whether the link lost a start of this idea, which may have happened.
+    fn lost_start(&self, id: &str) -> bool {
+        self.sent.get(id).is_some_and(|sent| sent.after_start || (sent.lost && sent.doing == Doing::Start))
+    }
+
     pub fn note(&self, id: &str) -> Option<Said> {
         self.notes.get(id).map(|note| note.said)
     }
@@ -141,21 +184,52 @@ impl InitiativeUi {
 
     /// An idea has a row while it waits, while its answer is on the wire, and while a line
     /// stands in its place.
-    fn has_row(&self, idea: &CrewIdea) -> bool {
-        idea.waits() || self.doing(&idea.id).is_some() || self.notes.contains_key(&idea.id)
+    fn has_row(&self, id: &str) -> bool {
+        let waits = self.list.idea(id).is_some_and(|idea| idea.waits() || self.doing(id).is_some());
+        waits || self.notes.contains_key(id)
     }
 
     /// The rows of "Ideas from your crew": the ones already on screen where they are, then what
-    /// came since.
-    pub fn rows(&self) -> Vec<&CrewIdea> {
-        let listed = self.order.iter().filter_map(|id| self.list.idea(id));
-        let new = self.list.ideas().iter().filter(|idea| !self.order.contains(&idea.id));
-        listed.chain(new).filter(|idea| self.has_row(idea)).collect()
+    /// came since. One the host does not list any more has no idea to show.
+    pub fn rows(&self) -> Vec<(&str, Option<&CrewIdea>)> {
+        let new = self.list.ideas().iter().map(|idea| &idea.id).filter(|id| !self.order.contains(id));
+        let ids = self.order.iter().chain(new).filter(|id| self.has_row(id));
+        ids.map(|id| (id.as_str(), self.list.idea(id))).collect()
     }
 
     /// Keep the rows on screen where they are, whatever the next frame brings.
     fn pin(&mut self) {
-        self.order = self.rows().into_iter().map(|idea| idea.id.clone()).collect();
+        self.order = self.rows().into_iter().map(|(id, _)| id.to_owned()).collect();
+        self.places.keep(&self.order);
+    }
+
+    /// Whether no row may leave its place now.
+    fn held(&self, now: f64) -> bool {
+        self.places.held(now) || self.menu.is_some() || self.edit.is_some()
+    }
+
+    /// Take the lines away that have had their time, unless someone is at the list.
+    fn release(&mut self, now: f64) -> bool {
+        if self.held(now) {
+            return false;
+        }
+        let over: Vec<String> =
+            self.notes.iter().filter(|(_, note)| note.until <= now).map(|(id, _)| id.clone()).collect();
+        for id in &over {
+            self.notes.remove(id);
+            self.errors.remove(id);
+            self.places.forget(id);
+        }
+        !over.is_empty()
+    }
+
+    /// Today is closed: the next visit lists the newest first again.
+    fn leave_page(&mut self) {
+        self.order.clear();
+        self.notes.clear();
+        self.places = IdeaPlaces::default();
+        self.edit = None;
+        self.menu = None;
     }
 
     fn forget(&mut self, id: &str) {
@@ -176,16 +250,37 @@ impl InitiativeUi {
         self.notes.insert(id.to_owned(), Note { said, until: now + NOTE_SECS });
     }
 
+    /// Nobody can answer the idea any more. A line keeps its place if it had one on screen.
+    fn gone(&mut self, id: &str, now: f64) {
+        self.forget(id);
+        if self.places.seen(id) {
+            self.notes.insert(id.to_owned(), Note { said: Said::Gone, until: now + NOTE_SECS });
+        } else {
+            self.notes.remove(id);
+        }
+    }
+
     /// Take the host's view. An idea on screen that someone answered says what became of it.
     fn replace(&mut self, value: &Value, now: f64) {
         self.pin();
         let shown: Vec<String> = self.list.ideas().iter().filter(|i| i.waits()).map(|i| i.id.clone()).collect();
         self.list.replace(value);
+        if self.list.status == Status::Unsupported {
+            // An older build answers on this link: nothing here can be started any more.
+            self.leave_page();
+            self.sent.clear();
+            self.errors.clear();
+            return;
+        }
         for id in shown {
             let Some(state) = self.list.idea(&id).map(|idea| idea.state) else {
-                self.forget(&id);
+                self.gone(&id, now);
                 continue;
             };
+            if state == IdeaState::Starting {
+                // The row says "Starting…"; what the link lost is under way after all.
+                self.errors.remove(&id);
+            }
             // An answer on the wire says it itself.
             if matches!(state, IdeaState::New | IdeaState::Starting) || self.doing(&id).is_some() {
                 continue;
@@ -198,16 +293,40 @@ impl InitiativeUi {
                 }
                 (IdeaState::Started | IdeaState::Dismissed | IdeaState::Muted, _) => Said::Elsewhere,
                 _ => {
-                    self.forget(&id);
+                    self.gone(&id, now);
                     continue;
                 }
             };
             self.settle(&id, state, said, now);
         }
+        let mut back = Vec::new();
+        for (id, note) in &mut self.notes {
+            match self.list.idea(id) {
+                None => note.said = Said::Gone,
+                Some(idea) if idea.waits() => back.push(id.clone()),
+                // A refusal made us think that our own start had happened.
+                Some(idea) if matches!(idea.state, IdeaState::Dismissed | IdeaState::Muted) => {
+                    if note.said == Said::OnIt {
+                        note.said = Said::Elsewhere;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+        // An Undo the link lost may come through after its line had its time.
+        for (id, sent) in &self.sent {
+            let undo = sent.lost && sent.doing == Doing::Answer(Answer::Restore);
+            if undo && self.list.idea(id).is_some_and(CrewIdea::waits) {
+                back.push(id.clone());
+            }
+        }
         // One that waits again was brought back, here or on another device.
-        let list = &self.list;
-        let waits = |id: &str| list.idea(id).is_some_and(CrewIdea::waits);
-        self.notes.retain(|id, _| !waits(id));
+        for id in back {
+            self.notes.remove(&id);
+            if self.doing(&id).is_none() {
+                self.forget(&id);
+            }
+        }
         self.pin();
     }
 }
@@ -240,16 +359,26 @@ impl State {
     pub(crate) fn crew_initiative_tick(&mut self) -> bool {
         let now = self.now;
         let today = self.on_today();
+        let crew: BTreeSet<&str> = self.crew.members.iter().map(|m| m.id.as_str()).collect();
         let ui = &mut self.crew_ui.initiative;
-        let notes = ui.notes.len();
-        ui.notes.retain(|_, note| note.until > now);
-        let mut changed = notes != ui.notes.len();
         if !today {
-            // The next visit lists the newest first again.
-            ui.order.clear();
-            ui.edit = None;
-            ui.menu = None;
+            ui.leave_page();
             return false;
+        }
+        let mut changed = ui.release(now);
+        let left: Vec<String> = ui
+            .rows()
+            .into_iter()
+            .filter(|(id, idea)| {
+                ui.note(id).is_none()
+                    && ui.places.seen(id)
+                    && idea.is_some_and(|idea| !crew.contains(idea.member_id.as_str()))
+            })
+            .map(|(id, _)| id.to_owned())
+            .collect();
+        for id in left {
+            ui.gone(&id, now);
+            changed = true;
         }
         ui.pin();
         let wall = now_ms() as i64;
@@ -261,11 +390,24 @@ impl State {
         changed | self.watch_initiative()
     }
 
-    /// Draw again when a line has had its time or a reason not to look ends.
-    pub(crate) fn crew_initiative_wake(&self, tx: &mut rune::Tx) {
+    /// The tick, with where the pointer is, and a wake for when a line has had its time or a
+    /// reason not to look ends.
+    pub(crate) fn crew_initiative_poll(&mut self, tx: &mut rune::Tx) -> bool {
+        let hovered = tx.is_hovered(IDEAS) && !ui::pointer::coarse();
+        self.crew_ui.initiative.places.hover(hovered);
+        let changed = self.crew_initiative_tick();
+        self.crew_initiative_wake(tx);
+        changed
+    }
+
+    fn crew_initiative_wake(&self, tx: &mut rune::Tx) {
         let ui = &self.crew_ui.initiative;
-        for note in ui.notes.values() {
+        // A line that has had its time waits for the pointer to leave, which polls by itself.
+        for note in ui.notes.values().filter(|note| note.until > self.now) {
             tx.wake_at(note.until);
+        }
+        if let Some(at) = ui.places.touch_ends(self.now).filter(|_| !ui.notes.is_empty()) {
+            tx.wake_at(at);
         }
         if let Some(at) = ui.next_change.filter(|_| self.on_today()) {
             tx.wake_at(self.now + (at as f64 - now_ms()).max(0.0) / 1000.0);
@@ -317,11 +459,13 @@ impl State {
             Ok(value) => self.crew_initiative_watched(&value.unwrap_or(Value::Null)),
             Err(e) => {
                 log::warn!("[crew.initiative] read refused: {}", e.code);
-                self.crew_ui.initiative.list.status = if unknown_read(&e) {
-                    Status::Unsupported
-                } else {
-                    Status::Error(if e.message.is_empty() { e.code } else { e.message })
-                };
+                if unknown_read(&e) {
+                    // No view at all, as from a host that is too old for ideas.
+                    self.crew_initiative_watched(&Value::Null);
+                    return;
+                }
+                let why = if e.message.is_empty() { e.code } else { e.message };
+                self.crew_ui.initiative.list.status = Status::Error(why);
             }
         }
     }
@@ -338,6 +482,16 @@ impl State {
         !self.ideas_locked() && ui.doing(id).is_none()
     }
 
+    /// Start on an idea's row, with the words it shows. A press on a row that has only just come
+    /// under the finger or the pointer was meant for another; a key goes where the focus is.
+    pub(crate) fn press_idea_start(&mut self, id: &str, text: &str, tx: &rune::Tx) {
+        if tx.press_point().is_some() && self.crew_ui.initiative.places.just_moved(id, tx.clock()) {
+            log::info!("[crew.initiative] start of idea {id} ignored: its row just moved");
+            return;
+        }
+        self.start_idea(id, text);
+    }
+
     /// Start an idea with `text`: what the row shows, or what the dialog holds. While the first
     /// press is unanswered another one sends nothing, and the same text after a dropped link goes
     /// under the same command id, so the member gets it once.
@@ -349,17 +503,18 @@ impl State {
             return;
         }
         let ui = &mut self.crew_ui.initiative;
+        let after_start = ui.lost_start(id);
         let again = ui.sent.remove(id).filter(|sent| sent.doing == Doing::Start && sent.text == text);
         let retry = again.is_some();
         let command = again.map_or_else(crate::ids::uuid, |sent| sent.command);
-        let sent = Sent { doing: Doing::Start, text: text.to_owned(), command: command.clone(), lost: false, retry };
+        let (doing, text) = (Doing::Start, text.to_owned());
+        let payload = json!({"ideaId": id, "text": text});
+        let sent = Sent { doing, text, command: command.clone(), lost: false, retry, after_start };
         ui.sent.insert(id.to_owned(), sent);
         ui.errors.remove(id);
         log::info!("[crew.initiative] start idea {id}");
         let call = IdeaCall::Start(id.to_owned());
-        self.raw_call_with_command_id("crew_idea_start", json!({"ideaId": id, "text": text}), command, |_| {
-            Pending::Crew(Call::Initiative(call))
-        });
+        self.raw_call_with_command_id("crew_idea_start", payload, command, |_| Pending::Crew(Call::Initiative(call)));
     }
 
     /// Put an idea away, with or without its kind, or bring it back.
@@ -375,9 +530,15 @@ impl State {
         }
         // The same answer twice changes nothing, so each press is a command of its own.
         let command = crate::ids::uuid();
-        let sent =
-            Sent { doing: Doing::Answer(answer), text: String::new(), command: command.clone(), lost: false, retry: false };
         let ui = &mut self.crew_ui.initiative;
+        let sent = Sent {
+            doing: Doing::Answer(answer),
+            text: String::new(),
+            command: command.clone(),
+            lost: false,
+            retry: false,
+            after_start: ui.lost_start(id),
+        };
         ui.sent.insert(id.to_owned(), sent);
         ui.errors.remove(id);
         log::info!("[crew.initiative] {} idea {id}", answer.wire());
@@ -444,66 +605,75 @@ impl State {
     fn idea_refused(&mut self, id: &str, doing: Doing, error: &WsError) {
         let now = self.now;
         let name = self.idea_member_name(id);
+        let who = name.as_deref().unwrap_or("Your teammate");
         let ui = &mut self.crew_ui.initiative;
         if error.code == "forbidden" {
             ui.view_only = true;
         }
-        match (error.code.as_str(), doing) {
-            // It may have happened: the next frame tells, and a retry of a start is the same one.
-            (CLOSED, _) => {
+        let undo = doing == Doing::Answer(Answer::Restore);
+        // The row keeps its place and says it is gone; this says why.
+        let mut why = None;
+        match refused(error) {
+            Refused::Lost => {
+                // The next frame tells, and a retry of a start is the same one.
                 if let Some(sent) = ui.sent.get_mut(id) {
                     sent.lost = true;
                 }
+                ui.errors.insert(id.to_owned(), words(error, who));
             }
-            (_, Doing::Answer(Answer::Restore)) => {
-                ui.forget(id);
-                ui.notes.remove(id);
-                let words = match error.code.as_str() {
-                    "CREW_IDEA_CLOSED" => "It's too late to bring that idea back".to_owned(),
-                    _ => words(error, name.as_deref().unwrap_or("Your teammate")),
-                };
-                self.toasts.push(self.now, ToastKind::Info, words, None);
-                return;
-            }
-            ("CREW_IDEA_CLOSED", _) if error.message.contains("too old") => {
-                ui.forget(id);
-                ui.list.set_state(id, IdeaState::Expired);
-                self.toasts.push(self.now, ToastKind::Info, "That idea is too old to start now", None);
-                return;
-            }
-            ("CREW_IDEA_CLOSED", _) => {
-                // Our own start is still under way on the host when the link lost its answer.
-                let ours = ui.sent.get(id).is_some_and(|sent| sent.retry) && error.message.contains("being started");
-                let said = if ours { Said::OnIt } else { Said::Elsewhere };
-                // The next frame has the state it is really in.
-                ui.settle(id, IdeaState::Started, said, now);
-                return;
-            }
-            ("not_found", _) => {
-                ui.forget(id);
-                ui.list.remove(id);
-                let gone = name.filter(|_| !error.message.contains("crew member"));
-                let words = match gone {
-                    Some(_) => "That idea isn't there any more",
-                    None => "They aren't on the crew any more",
-                };
-                self.toasts.push(self.now, ToastKind::Info, words, None);
-                return;
-            }
-            _ => {
+            Refused::Other => {
+                // The host puts it back, and its frame follows. An idea put away stays away.
                 ui.sent.remove(id);
-                // The host puts it back, and its frame follows.
-                ui.list.set_state(id, IdeaState::New);
+                if !undo {
+                    ui.list.set_state(id, IdeaState::New);
+                }
+                ui.errors.insert(id.to_owned(), words(error, who));
+            }
+            Refused::NotFound => {
+                ui.list.remove(id);
+                ui.gone(id, now);
+                let left = name.is_none() || error.message.contains("crew member");
+                let words = if left { "They aren't on the crew any more" } else { "That idea isn't there any more" };
+                why = Some(words.to_owned());
+            }
+            Refused::TooOld | Refused::Starting | Refused::Answered if undo => {
+                ui.gone(id, now);
+                why = Some("It's too late to bring that idea back".to_owned());
+            }
+            Refused::TooOld => {
+                ui.list.set_state(id, IdeaState::Expired);
+                ui.gone(id, now);
+                why = Some("That idea is too old to start now".to_owned());
+            }
+            closed @ (Refused::Starting | Refused::Answered) => {
+                // Our own start may be what closed it: the link lost its answer. A repeat of it
+                // that did happen is answered with its result, not with a refusal.
+                let sent = ui.sent.get(id);
+                let retry = sent.is_some_and(|sent| sent.retry);
+                let ours = sent.is_some_and(|sent| sent.after_start) && (closed == Refused::Starting || !retry);
+                // The next frame has the state it is really in.
+                ui.settle(id, IdeaState::Started, if ours { Said::OnIt } else { Said::Elsewhere }, now);
+                if ours && !retry {
+                    why = Some(match doing {
+                        Doing::Start => format!("Your first Start went through. {who} has the words from before"),
+                        Doing::Answer(_) => format!("Your Start went through. {who} is on it"),
+                    });
+                }
             }
         }
-        ui.errors.insert(id.to_owned(), words(error, name.as_deref().unwrap_or("Your teammate")));
+        if undo && let Some(note) = ui.notes.get_mut(id) {
+            // Time to press Undo again.
+            note.until = note.until.max(now + NOTE_SECS);
+        }
+        if let Some(why) = why {
+            self.toasts.push(now, ToastKind::Info, why, None);
+        }
     }
 
     /// Go to the chat a started idea runs in.
     pub(crate) fn open_idea_chat(&mut self, id: &str) {
         let member = self.crew_ui.initiative.list.idea(id).map(|idea| idea.member_id.clone());
         if let Some(member) = member {
-            self.crew_ui.initiative.notes.remove(id);
             self.open_crew_member(&member);
         }
     }

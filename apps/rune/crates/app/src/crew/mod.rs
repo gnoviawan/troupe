@@ -62,6 +62,7 @@ mod group_transcript;
 mod group_turn;
 pub(crate) mod groups;
 mod hire;
+pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
     idea_marker_scene, ideas_edit_scene, ideas_hard_scene, ideas_menu_scene, ideas_notes_scene, ideas_scene,

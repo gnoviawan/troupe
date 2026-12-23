@@ -209,6 +209,8 @@ mod crew_routine_events_tests;
 #[cfg(test)]
 mod crew_initiative_tests;
 #[cfg(test)]
+mod crew_idea_places_tests;
+#[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
@@ -1373,8 +1375,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
-    changed |= state.crew_initiative_tick();
-    state.crew_initiative_wake(tx);
+    changed |= state.crew_initiative_poll(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
     changed |= state.crew_intro_tick();

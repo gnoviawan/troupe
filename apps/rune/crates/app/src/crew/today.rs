@@ -121,7 +121,12 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                 text(day)
                     .key("crew-today-date")
                     .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                    .color(t.colors.muted_foreground),
+                    .color(t.colors.muted_foreground)
+                    // The ideas' rows are placed from here (`idea_places`).
+                    .on_layout_tx(|s: &mut State, [_, y, _, _], tx| {
+                        s.crew_ui.initiative.places.page_at(y, tx.clock());
+                        tx.live_only();
+                    }),
             ),
     );
 

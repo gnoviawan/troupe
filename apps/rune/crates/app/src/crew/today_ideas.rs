@@ -11,7 +11,7 @@ use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, MobileSheet};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
-use super::initiative::{Answer, Doing, Edit, Said};
+use super::initiative::{Answer, Doing, Edit, IDEAS, Said};
 use super::routine_parts::time;
 use super::{local_time, member_view};
 use crate::State;
@@ -28,12 +28,28 @@ fn member<'a>(s: &'a State, id: &str) -> Option<&'a CrewMemberView> {
 pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     let c = &t.colors;
     let ui = &s.crew_ui.initiative;
-    let rows = ui.rows();
-    let rows: Vec<_> = rows.into_iter().filter_map(|idea| Some((idea, member(s, &idea.member_id)?))).collect();
-    if rows.is_empty() {
+    let (mut new, mut live, mut rows) = (0, false, Vec::new());
+    for (id, idea) in ui.rows() {
+        let shown = idea.and_then(|idea| Some((idea, member(s, &idea.member_id)?)));
+        rows.push(match (ui.note(id), shown) {
+            (None, Some((idea, m))) => {
+                live = true;
+                new += usize::from(idea.waits());
+                idea_row(s, t, idea, m, phone)
+            }
+            (Some(said), Some((idea, m))) if said != Said::Gone => {
+                live = true;
+                note_row(s, t, idea, m, said, phone)
+            }
+            // Its member just left the crew, or it was here before and nobody can answer it.
+            _ if ui.places.seen(id) => gone_row(s, t, id, phone),
+            _ => continue,
+        });
+    }
+    // Nothing is left to keep in place.
+    if !live {
         return None;
     }
-    let new = rows.iter().filter(|(idea, _)| idea.waits() && ui.note(&idea.id).is_none()).count();
     let size = if phone { 15.0 } else { 14.0 };
     let head = row()
         .w_full()
@@ -41,19 +57,22 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
         .items_baseline()
         .child(text("Ideas from your crew").font(sans(size, 500.0, 20.0)).color(c.foreground).role("heading"))
         .children((new > 0).then(|| time(t, format!("{new} new"), phone).key("crew-ideas-count")));
-    let rows = rows.into_iter().map(|(idea, m)| match ui.note(&idea.id) {
-        Some(said) => note_row(s, t, idea, m, said, phone),
-        None => idea_row(s, t, idea, m, phone),
-    });
     Some(
         col()
-            .key("crew-ideas")
+            .key(IDEAS)
             .role("region")
             .label("Ideas from your crew")
             .w_full()
             .gap(8.0)
             .child(head)
-            .children(rows),
+            .children(rows)
+            .on_any_press(|s: &mut State, _, p, tx| {
+                let inside = (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y);
+                s.crew_ui.initiative.places.press(p.touch(), inside, tx.clock());
+                tx.live_only();
+            })
+            // The poll reads where the pointer is; this has one run when it comes or goes.
+            .on_hover_change(|_: &mut State, _, _| {}),
     )
 }
 
@@ -75,6 +94,20 @@ fn from_line(idea: &CrewIdea, name: &str) -> String {
         Some(app) => format!("{name}, from {app} · {at}"),
         None => format!("{name} · {at}"),
     }
+}
+
+/// Why an answer did not go through.
+fn error_text(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
+    let why = s.crew_ui.initiative.errors.get(id)?;
+    Some(
+        text(why.clone())
+            .key(format!("crew-idea-error-{id}"))
+            .role("alert")
+            .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0))
+            .color(t.colors.destructive)
+            .wrap()
+            .pt(4.0),
+    )
 }
 
 fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, phone: bool) -> El {
@@ -107,19 +140,20 @@ fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
                 .wrap()
                 .pt(if phone { 2.0 } else { 0.0 }),
         )
-        .children(s.crew_ui.initiative.errors.get(id).map(|why| {
-            text(why.clone())
-                .key(format!("crew-idea-error-{id}"))
-                .role("alert")
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0))
-                .color(c.destructive)
-                .wrap()
-                .pt(4.0)
-        }));
+        .children(error_text(s, t, id, phone));
     if !idea.why.trim().is_empty() {
         words = words.help(idea.why.clone());
     }
-    let out = frame(t, phone).key(format!("crew-idea-{id}")).role("group").label(idea.title.clone()).hover_group();
+    let row_id = id.clone();
+    let out = frame(t, phone)
+        .key(format!("crew-idea-{id}"))
+        .role("group")
+        .label(idea.title.clone())
+        .hover_group()
+        .on_layout_tx(move |s: &mut State, [_, y, _, h], tx| {
+            s.crew_ui.initiative.places.row_at(&row_id, y, h, tx.clock());
+            tx.live_only();
+        });
     let actions = (!s.ideas_locked()).then(|| actions(s, t, idea, m, phone));
     if phone {
         let head = row().w_full().gap(12.0).items_start().child(face(s, m, phone)).child(words);
@@ -140,7 +174,7 @@ fn actions(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, p
         .disabled(busy)
         .build(t)
         .key(format!("crew-idea-start-{}", idea.id))
-        .on_press(move |s: &mut State| s.start_idea(&start_id, &shown));
+        .on_press(move |s: &mut State, tx: &mut rune::Tx| s.press_idea_start(&start_id, &shown, tx));
     let small = |glyph, label: String, slug: &str| {
         let button = Button::icon_only(glyph, label, if phone { ButtonSize::IconLg } else { ButtonSize::IconXs })
             .variant(ButtonVariant::Ghost)
@@ -165,6 +199,28 @@ fn actions(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, p
     row().gap(8.0).items_center().child(row().group_opacity(rest, 1.0).child(more)).child(start).child(away)
 }
 
+/// The frame of a line in an idea's place, as high as the row was.
+fn note_frame(s: &State, t: &Tokens, id: &str, phone: bool) -> El {
+    let height = s.crew_ui.initiative.places.height(id).unwrap_or(0.0).max(52.0);
+    let out = frame(t, phone).key(format!("crew-idea-{id}")).min_h(height);
+    if phone { out.justify_center() } else { out }
+}
+
+fn note_text(t: &Tokens, id: &str, words: String, phone: bool) -> El {
+    text(words)
+        .key(format!("crew-idea-note-{id}"))
+        .role("status")
+        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+        .color(t.colors.secondary_foreground)
+        .wrap()
+}
+
+/// An idea nobody can answer any more, until its place may close.
+fn gone_row(s: &State, t: &Tokens, id: &str, phone: bool) -> El {
+    let words = note_text(t, id, "This idea is gone".to_owned(), phone).color(t.colors.muted_foreground);
+    note_frame(s, t, id, phone).child(words)
+}
+
 /// What became of an idea, in its row's place.
 fn note_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, said: Said, phone: bool) -> El {
     let name = &m.name;
@@ -173,6 +229,7 @@ fn note_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
         Said::Away { muted: false } => "Put away".to_owned(),
         Said::Away { muted: true } => format!("{name} won't suggest this kind again"),
         Said::Elsewhere => "Already answered on another device".to_owned(),
+        Said::Gone => return gone_row(s, t, &idea.id, phone),
     };
     let id = idea.id.clone();
     let button = |label: &str, slug: &str| {
@@ -188,18 +245,16 @@ fn note_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
         Said::Away { .. } => {
             Some(button("Undo", "undo").on_press(move |s: &mut State| s.answer_idea(&id, Answer::Restore)))
         }
-        Said::Elsewhere => None,
+        Said::Elsewhere | Said::Gone => None,
     };
-    let line = text(words)
-        .key(format!("crew-idea-note-{}", idea.id))
-        .role("status")
-        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-        .color(t.colors.secondary_foreground)
-        .wrap()
+    let line = col()
+        .key("words")
         .grow(1.0)
-        .min_w(0.0);
+        .min_w(0.0)
+        .child(note_text(t, &idea.id, words, phone))
+        .children(error_text(s, t, &idea.id, phone));
     let body = row().w_full().gap(12.0).items_center().child(face(s, m, phone)).child(line).children(act);
-    frame(t, phone).key(format!("crew-idea-{}", idea.id)).child(body)
+    note_frame(s, t, &idea.id, phone).child(body)
 }
 
 /// The open menu and the edit dialog, over Today. `phone` is the window on a phone.
@@ -217,7 +272,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
         && let Some(idea) = ui.list.idea(&edit.idea)
         && let Some(m) = member(s, &idea.member_id)
     {
-        dialog(s, t, edit, m, phone, layer);
+        dialog(s, t, edit, idea, m, phone, layer);
     }
 }
 
@@ -251,11 +306,20 @@ fn close(s: &mut State) {
     s.crew_ui.initiative.edit = None;
 }
 
-fn dialog(s: &State, t: &'static Tokens, edit: &Edit, m: &CrewMemberView, phone: Option<(f32, f32)>, layer: &mut Vec<El>) {
+fn dialog(
+    s: &State,
+    t: &'static Tokens,
+    edit: &Edit,
+    idea: &CrewIdea,
+    m: &CrewMemberView,
+    phone: Option<(f32, f32)>,
+    layer: &mut Vec<El>,
+) {
     let c = &t.colors;
     let touch = phone.is_some();
     let ui = &s.crew_ui.initiative;
-    let starting = ui.doing(&edit.idea).is_some();
+    // Here, or on another device.
+    let starting = idea.state == IdeaState::Starting || ui.doing(&edit.idea).is_some();
     let bytes = edit.text.text.trim().len();
     let over = bytes > MAX_TEXT_BYTES;
     let size = if touch { 15.0 } else { 12.0 };
@@ -287,7 +351,9 @@ fn dialog(s: &State, t: &'static Tokens, edit: &Edit, m: &CrewMemberView, phone:
         None
     };
     let error = ui.errors.get(&edit.idea).map(|why| line(why.clone(), c.destructive).role("alert").key("crew-idea-edit-error"));
-    let note = line(format!("{} gets this as your next message", m.name), c.muted_foreground);
+    let note = line(format!("{} gets the first line and your words as your next message", m.name), c.muted_foreground);
+    // The host puts this line before the words, whatever they are changed to.
+    let title = line(idea.first_line(), c.foreground).key("crew-idea-edit-title");
     let height = if touch { 44.0 } else { 36.0 };
     let cancel = Button::new(if starting { "Close" } else { "Cancel" })
         .variant(ButtonVariant::Secondary)
@@ -301,7 +367,7 @@ fn dialog(s: &State, t: &'static Tokens, edit: &Edit, m: &CrewMemberView, phone:
         .key("crew-idea-edit-start")
         .min_h(height)
         .on_press(|s: &mut State| s.submit_idea_edit());
-    let body = [Some(note), Some(field), hint, error].into_iter().flatten();
+    let body = [Some(note), Some(title), Some(field), hint, error].into_iter().flatten();
     match phone {
         Some(window) => MobileSheet::new(DIALOG, DIALOG_TITLE)
             .open(true)

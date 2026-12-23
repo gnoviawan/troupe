@@ -123,7 +123,7 @@ pub fn looking_around_scene(s: &mut State) {
     let held = |reason: &str| json!({"holding": {"reason": reason}, "looksToday": 12});
     let people = [
         ("leo", "Leo", "Mail", json!({"lastLooks": [{"runId": "r", "lookId": "look-leo", "at": now() - 10 * MIN, "outcome": "ideas", "ideas": 1}]})),
-        ("mia", "Mia", "Chat", json!({})),
+        ("mia", "Mia", "Chat", json!({"lastLooks": [{"runId": "r", "lookId": "look-mia", "at": now() - 10 * MIN, "outcome": "no_ideas"}]})),
         ("raka", "Raka", "Shop", held("paused")),
         ("bima", "Bima", "Sheets", json!({"holding": {"reason": "outside_hours", "until": now() + 600 * MIN}})),
         ("nina", "Nina", "Mail", held("plan_limit")),

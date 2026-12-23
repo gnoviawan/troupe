@@ -1,0 +1,218 @@
+//! A press on Start reaches the idea the person aimed at, whatever happens to the rows above it.
+
+use rune::{Runtime, TouchPhase};
+use serde_json::{Value, json};
+
+use crate::State;
+use crate::crew::idea_places::IdeaPlaces;
+use crate::crew::initiative::{Answer, Said};
+use crate::crew_initiative_tests::{DESKTOP, PHONE, frame, idea, in_state, open, rect, starts, text_of, update, wait, with};
+use crate::crew_routines_tests::answer;
+use crate::tests::present;
+
+fn of(id: &str, member: &str) -> Value {
+    let mut value = idea(id);
+    value["memberId"] = json!(member);
+    value
+}
+
+fn ideas() -> [Value; 3] {
+    [idea("a"), of("b", "raka"), of("c", "bima")]
+}
+
+/// Three ideas of three members and nothing else that waits.
+fn three(size: (f32, f32)) -> Runtime<State> {
+    let mut s = with(&ideas());
+    s.crew_ui.approvals.apply(&json!({"requests": []})).expect("no requests");
+    open(s, size)
+}
+
+/// The same place, to what layout can tell apart.
+fn stands(rt: &Runtime<State>, key: &str, place: [f32; 4]) -> bool {
+    rect(rt, key).iter().zip(place).all(|(now, then)| (now - then).abs() < 0.5)
+}
+
+fn middle([x, y, w, h]: [f32; 4]) -> (f32, f32) {
+    (x + w / 2.0, y + h / 2.0)
+}
+
+fn press(rt: &mut Runtime<State>, (x, y): (f32, f32)) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    rt.frame(0.016);
+}
+
+fn tap_at(rt: &mut Runtime<State>, (x, y): (f32, f32), clock: f64) {
+    rt.touch(1, TouchPhase::Started, x, y, clock);
+    rt.frame(0.016);
+    rt.touch(1, TouchPhase::Ended, x, y, clock + 0.05);
+    rt.frame(0.016);
+    rt.frame(0.016);
+}
+
+fn started(rt: &Runtime<State>) -> Vec<Value> {
+    starts(&rt.state).into_iter().map(|(_, sent, _)| sent["ideaId"].clone()).collect()
+}
+
+fn put_away(s: &mut State) {
+    s.answer_idea("a", Answer::Dismiss);
+    answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "dismissed")})));
+}
+
+/// The pointer waits on the second idea's Start while `change` takes the first one away.
+fn the_next_start_stays(what: &str, line: &str, change: impl Fn(&mut State)) {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = three(size);
+        let place = rect(&rt, "crew-idea-start-b");
+        let (x, y) = middle(place);
+        rt.pointer_move(x, y);
+        update(&mut rt, &change);
+        assert!(stands(&rt, "crew-idea-start-b", place), "{what}: at once, {size:?}");
+        assert_eq!(text_of(&rt, "crew-idea-note-a").as_deref(), Some(line), "{what}");
+        wait(&mut rt, 30.0);
+        assert!(stands(&rt, "crew-idea-start-b", place), "{what}: after its time, {size:?}");
+        press(&mut rt, (x, y));
+        assert_eq!(started(&rt), ["b"], "{what}: the press starts the idea it was aimed at");
+        rt.pointer_move(5.0, 5.0);
+        wait(&mut rt, 0.1);
+        assert!(!present(&rt, "crew-idea-a"), "{what}: the row goes once the pointer left");
+        assert!(rect(&rt, "crew-idea-start-c")[1] > 0.0);
+    }
+}
+
+#[test]
+fn putting_an_idea_away_moves_no_start() {
+    the_next_start_stays("put away", "Put away", put_away);
+}
+
+#[test]
+fn an_idea_that_runs_out_moves_no_start() {
+    the_next_start_stays("expired", "This idea is gone", |s| {
+        frame(s, &[in_state("a", "expired"), of("b", "raka"), of("c", "bima")]);
+    });
+    the_next_start_stays("removed", "This idea is gone", |s| frame(s, &ideas()[1..]));
+}
+
+#[test]
+fn an_idea_answered_elsewhere_moves_no_start() {
+    the_next_start_stays("elsewhere", "Already answered on another device", |s| {
+        frame(s, &[in_state("a", "started"), of("b", "raka"), of("c", "bima")]);
+    });
+}
+
+#[test]
+fn letting_a_member_go_moves_no_start() {
+    the_next_start_stays("let go", "This idea is gone", |s| s.crew.members.retain(|m| m.id != "leo"));
+    the_next_start_stays("refused", "This idea is gone", |s| {
+        s.start_idea("a", "Go");
+        answer(s, "crew_idea_start", Err(("not_found", "no crew member is named leo")));
+        s.session.sync.sent.clear();
+    });
+}
+
+#[test]
+fn a_member_hired_again_brings_only_what_the_host_lists() {
+    let mut rt = three(DESKTOP);
+    let leo = rt.state.crew.members.iter().find(|m| m.id == "leo").expect("Leo").clone();
+    update(&mut rt, |s| s.crew.members.retain(|m| m.id != "leo"));
+    assert_eq!(rt.state.crew_ui.initiative.note("a"), Some(Said::Gone));
+    update(&mut rt, |s| {
+        s.crew.members.push(leo);
+        frame(s, &[of("d", "leo"), of("b", "raka"), of("c", "bima")]);
+    });
+    assert!(!present(&rt, "crew-idea-start-a"), "an idea of the hire that ended");
+    assert!(present(&rt, "crew-idea-start-d"));
+    wait(&mut rt, 11.0);
+    assert!(!present(&rt, "crew-idea-a"));
+}
+
+#[test]
+fn a_row_that_just_moved_takes_no_press() {
+    let mut rt = three(DESKTOP);
+    update(&mut rt, put_away);
+    let before = rect(&rt, "crew-idea-start-b");
+    wait(&mut rt, 11.0);
+    let after = rect(&rt, "crew-idea-start-b");
+    assert!(after[1] < before[1], "nobody was at the list, so the rows closed up");
+    press(&mut rt, middle(after));
+    assert!(started(&rt).is_empty(), "that press was aimed at what was there before");
+    wait(&mut rt, 0.6);
+    press(&mut rt, middle(after));
+    assert_eq!(started(&rt), ["b"]);
+}
+
+#[test]
+fn a_finger_keeps_the_rows_for_ten_seconds() {
+    let mut rt = three(PHONE);
+    let place = rect(&rt, "crew-idea-start-b");
+    let away = middle(rect(&rt, "crew-idea-dismiss-a"));
+    tap_at(&mut rt, away, 0.0);
+    update(&mut rt, |s| answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "dismissed")}))));
+    assert!(stands(&rt, "crew-idea-start-b", place), "the line is as high as the row was");
+    wait(&mut rt, 8.0);
+    // Reading on: a tap on the words answers nothing, and the finger is still there.
+    let words = middle(rect(&rt, "crew-idea-title-b"));
+    tap_at(&mut rt, words, 9.0);
+    wait(&mut rt, 6.0);
+    assert!(stands(&rt, "crew-idea-start-b", place), "the line had its time, the touch had not");
+    tap_at(&mut rt, middle(place), 16.0);
+    assert_eq!(started(&rt), ["b"]);
+    wait(&mut rt, 11.0);
+    assert!(!present(&rt, "crew-idea-a"));
+}
+
+#[test]
+fn a_finger_on_a_row_that_just_moved_starts_nothing() {
+    let mut rt = three(PHONE);
+    update(&mut rt, put_away);
+    wait(&mut rt, 11.0);
+    let after = middle(rect(&rt, "crew-idea-start-b"));
+    tap_at(&mut rt, after, 12.0);
+    assert!(started(&rt).is_empty());
+    wait(&mut rt, 0.6);
+    tap_at(&mut rt, after, 14.0);
+    assert_eq!(started(&rt), ["b"]);
+}
+
+#[test]
+fn leaving_today_ends_the_lines() {
+    let mut rt = three(DESKTOP);
+    let (x, y) = middle(rect(&rt, "crew-idea-start-b"));
+    rt.pointer_move(x, y);
+    update(&mut rt, put_away);
+    update(&mut rt, |s| s.open_crew_member("raka"));
+    update(&mut rt, |s| s.open_crew_page(model::crew::CrewPage::Today));
+    assert!(!present(&rt, "crew-idea-a"));
+    assert!(present(&rt, "crew-idea-b"));
+}
+
+#[test]
+fn a_scroll_is_not_a_move() {
+    let mut places = IdeaPlaces::default();
+    places.page_at(100.0, 0.0);
+    places.row_at("a", 300.0, 70.0, 0.0);
+    assert!(places.just_moved("a", 0.4), "it only just appeared");
+    assert!(!places.just_moved("a", 0.5));
+    places.page_at(40.0, 5.0);
+    places.row_at("a", 240.0, 70.0, 5.0);
+    assert!(!places.just_moved("a", 5.1), "the page scrolled under it");
+    places.row_at("a", 180.0, 70.0, 6.0);
+    assert!(places.just_moved("a", 6.4));
+    assert_eq!(places.height("a"), Some(70.0));
+}
+
+#[test]
+fn a_finger_that_scrolls_is_still_there() {
+    let mut places = IdeaPlaces::default();
+    places.page_at(100.0, 0.0);
+    assert!(!places.held(0.0));
+    places.press(true, true, 1.0);
+    places.page_at(60.0, 9.0);
+    assert_eq!(places.touch_ends(18.0), Some(19.0));
+    assert!(!places.held(19.0));
+    places.hover(true);
+    assert!(!places.held(19.0), "a lifted finger does not hover");
+    places.press(false, false, 20.0);
+    assert!(places.held(20.0));
+}

@@ -87,6 +87,7 @@ fn a_text_the_title_already_says_shows_once() {
     assert_eq!(same.more_than_title(), None);
     let more: CrewIdea = serde_json::from_value(idea("a", "new")).expect("an idea");
     assert_eq!(more.more_than_title(), Some("Write Pak Budi a reply about the late order."));
+    assert_eq!(more.first_line(), "Idea · Answer Pak Budi");
 }
 
 #[test]
@@ -108,7 +109,7 @@ fn each_reason_reads_in_plain_words() {
 fn a_reason_that_ended_by_the_clock_is_over() {
     let over = json!({"holding": {"reason": "outside_hours", "until": NOON}});
     let said = line(over.clone()).expect("a line");
-    assert_eq!((said.words.as_str(), said.held), ("Leo checked Mail · Nothing new", false));
+    assert_eq!((said.words.as_str(), said.held), ("Leo checked Mail", false));
     let mut list = Initiative::default();
     list.replace(&json!({"members": [{"memberId": "leo", "holding": over["holding"].clone()}], "ideas": []}));
     assert_eq!(list.next_change(NOON - 5), Some(NOON));
@@ -121,10 +122,13 @@ fn a_check_says_what_came_of_it() {
     assert_eq!(line(json!({})).expect("a line").at, Some(NOON));
     assert_eq!(words(look("ideas", NOON - 20)), "Leo checked Mail");
     assert_eq!(words(look("no_ideas", NOON + 1)), "Leo checked Mail · Nothing new");
-    assert_eq!(words(look("ideas", NOON - 900_000)), "Leo checked Mail · Nothing new", "that look was an earlier check's");
-    let mut failing = json!({"looks": [{"id": "l1", "memberId": "leo", "enabled": true, "label": "Mail · x", "failing": true}]});
-    assert_eq!(words(failing.clone()), "Leo couldn't check Mail");
+    assert_eq!(words(json!({})), "Leo checked Mail", "a look that has not ended may still find something");
+    assert_eq!(words(look("no_ideas", NOON - 900_000)), "Leo checked Mail", "that look was an earlier check's");
+    let mut failing = json!({"looks": [{"id": "l1", "memberId": "leo", "enabled": true, "label": "Mail · x", "failing": true, "lastCheckedAt": NOON}]});
+    let said = line(failing.clone()).expect("a line");
+    assert_eq!((said.words.as_str(), said.at), ("Leo couldn't check Mail", None), "that time is of a check that worked");
     failing["looks"][0]["failing"] = json!(false);
+    failing["looks"][0]["lastCheckedAt"] = Value::Null;
     assert_eq!(words(failing), "Leo hasn't looked yet");
 }
 

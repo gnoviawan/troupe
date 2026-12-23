@@ -224,6 +224,12 @@ impl CrewIdea {
         app_in(&self.source)
     }
 
+    /// The line the host puts before the text of the message it sends.
+    #[must_use]
+    pub fn first_line(&self) -> String {
+        format!("{MARKER}{}", self.title)
+    }
+
     /// What starting it sends, when the title does not already say it.
     #[must_use]
     pub fn more_than_title(&self) -> Option<&str> {
@@ -261,7 +267,8 @@ impl MemberInitiative {
         }
         if let Some(look) = self.looks.iter().find(|look| look.enabled && look.failing) {
             let words = format!("{name} couldn't check {}", look.app().unwrap_or("an app"));
-            return Some(Looked { words, at: look.last_checked_at, held: false });
+            // The only time the host has is of the last check that worked.
+            return Some(Looked { words, at: None, held: false });
         }
         let last = self.looks.iter().filter(|look| look.enabled).max_by_key(|look| look.last_checked_at);
         let Some((look, at)) = last.and_then(|look| Some((look, look.last_checked_at?))) else {
@@ -269,9 +276,10 @@ impl MemberInitiative {
         };
         let mut words = format!("{name} checked {}", look.app().unwrap_or("an app"));
         // A look that thought about what the check found began with it, give or take the host's
-        // own work between the two. Checks are 15 minutes apart at least.
+        // own work between the two. Checks are 15 minutes apart at least. The host lists a look
+        // once it ended, so without one the member may still be thinking.
         let thought = self.last_looks.iter().find(|run| run.look_id == look.id && run.at + SAME_CHECK_MS >= at);
-        if thought.is_none_or(|run| run.outcome == LookOutcome::NoIdeas) {
+        if thought.is_some_and(|run| run.outcome == LookOutcome::NoIdeas) {
             words.push_str(" · Nothing new");
         }
         Some(Looked { words, at: Some(at), held: false })

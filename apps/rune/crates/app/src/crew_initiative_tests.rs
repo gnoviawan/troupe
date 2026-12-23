@@ -8,30 +8,30 @@ use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
-use crate::crew::initiative::{NOT_ANSWERED, Said};
+use crate::crew::initiative::{Answer, NOT_ANSWERED, Said};
 use crate::crew_routines_tests::{answer, calls};
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
 use crate::{State, crew};
 
-const DESKTOP: (f32, f32) = (1440.0, 900.0);
-const PHONE: (f32, f32) = (390.0, 844.0);
-const TEXT: &str = "Write Pak Budi a reply about the late order.";
+pub(crate) const DESKTOP: (f32, f32) = (1440.0, 900.0);
+pub(crate) const PHONE: (f32, f32) = (390.0, 844.0);
+pub(crate) const TEXT: &str = "Write Pak Budi a reply about the late order.";
 
-fn idea(id: &str) -> Value {
+pub(crate) fn idea(id: &str) -> Value {
     json!({
         "id": id, "memberId": "leo", "title": format!("Idea {id}"), "text": TEXT, "why": "He wrote twice",
         "topic": "late orders", "source": "Mail · list_messages", "createdAt": 1, "expiresAt": 9, "state": "new",
     })
 }
 
-fn in_state(id: &str, state: &str) -> Value {
+pub(crate) fn in_state(id: &str, state: &str) -> Value {
     let mut value = idea(id);
     value["state"] = json!(state);
     value
 }
 
-fn frame(s: &mut State, ideas: &[Value]) {
+pub(crate) fn frame(s: &mut State, ideas: &[Value]) {
     s.apply(Output::WatchDelta {
         watch: WsWatchName::Crew,
         scope: "initiative".into(),
@@ -48,7 +48,7 @@ fn today() -> State {
     s
 }
 
-fn with(ideas: &[Value]) -> State {
+pub(crate) fn with(ideas: &[Value]) -> State {
     let mut s = today();
     frame(&mut s, ideas);
     s
@@ -59,20 +59,20 @@ fn watches(s: &State) -> usize {
     s.session.sync.sent.iter().filter(asks).count()
 }
 
-fn starts(s: &State) -> Vec<(u64, Value, Option<String>)> {
+pub(crate) fn starts(s: &State) -> Vec<(u64, Value, Option<String>)> {
     calls(s, "crew_idea_start")
 }
 
 fn rows(s: &State) -> Vec<String> {
-    s.crew_ui.initiative.rows().into_iter().map(|idea| idea.id.clone()).collect()
+    s.crew_ui.initiative.rows().into_iter().map(|(id, _)| id.to_owned()).collect()
 }
 
-fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
+pub(crate) fn text_of(rt: &Runtime<State>, key: &str) -> Option<String> {
     let info = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?;
     info.text
 }
 
-fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
+pub(crate) fn rect(rt: &Runtime<State>, key: &str) -> [f32; 4] {
     let all = rt.elements();
     all.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no {key}")).rect
 }
@@ -81,14 +81,37 @@ fn shows(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
 }
 
+/// The app's poll, as far as the ideas need it: the test runtime has none of its own.
+fn poll(rt: &mut Runtime<State>) {
+    rt.update_if(|s, tx| {
+        s.now = tx.clock();
+        s.crew_initiative_poll(tx)
+    });
+    rt.frame(0.016);
+}
+
+pub(crate) fn wait(rt: &mut Runtime<State>, seconds: f64) {
+    rt.frame(seconds);
+    poll(rt);
+}
+
+/// Today as a person finds it a moment after it opened, when Start takes a press.
+pub(crate) fn open(state: State, size: (f32, f32)) -> Runtime<State> {
+    let mut rt = runtime_with(state, size);
+    wait(&mut rt, 1.0);
+    rt
+}
+
 /// Change the state as a frame from the host does, then draw.
-fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
-    rt.update_if(|s, _| {
+pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, tx| {
+        s.now = tx.clock();
         change(s);
         true
     });
     rt.settle_all();
     rt.frame(0.1);
+    poll(rt);
 }
 
 #[test]
@@ -116,7 +139,7 @@ fn boot_asks_nothing_about_ideas() {
 
 #[test]
 fn start_sends_the_words_on_screen_and_a_second_press_sends_nothing() {
-    let mut rt = runtime_with(with(&[idea("a")]), DESKTOP);
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
     assert_eq!(text_of(&rt, "crew-idea-text-a").as_deref(), Some(TEXT));
     assert!(shows(&rt, "Idea a"));
     tap(&mut rt, "crew-idea-start-a");
@@ -163,7 +186,7 @@ fn a_start_the_link_lost_shows_once_the_host_says_it_happened() {
 
 #[test]
 fn a_busy_member_keeps_the_idea() {
-    let mut rt = runtime_with(with(&[idea("a")]), DESKTOP);
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
     tap(&mut rt, "crew-idea-start-a");
     update(&mut rt, |s| {
         frame(s, &[in_state("a", "starting")]);
@@ -204,9 +227,12 @@ fn an_idea_of_a_member_who_left_goes() {
 
 #[test]
 fn an_edited_idea_starts_with_the_new_words() {
-    let mut rt = runtime_with(with(&[idea("a")]), DESKTOP);
-    update(&mut rt, |s| s.edit_idea("a"));
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
+    tap_settled(&mut rt, "crew-idea-more-a");
+    tap_settled(&mut rt, "crew-idea-menu-item2");
     assert!(present(&rt, "crew-idea-edit-field"));
+    let first = text_of(&rt, "crew-idea-edit-title");
+    assert_eq!(first.as_deref(), Some("Idea · Idea a"), "the host sends the title too");
     update(&mut rt, |s| {
         s.crew_ui.initiative.edit.as_mut().expect("the dialog").text = TextEdit::new("  Call Pak Budi instead.\n");
     });
@@ -230,7 +256,7 @@ fn words_over_the_hosts_limit_are_not_sent() {
 
 #[test]
 fn putting_an_idea_away_can_be_undone_for_ten_seconds() {
-    let mut rt = runtime_with(with(&[idea("a"), idea("b")]), DESKTOP);
+    let mut rt = open(with(&[idea("a"), idea("b")]), DESKTOP);
     tap(&mut rt, "crew-idea-dismiss-a");
     assert_eq!(calls(&rt.state, "crew_idea_answer")[0].1, json!({"ideaId": "a", "answer": "dismiss"}));
     update(&mut rt, |s| answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "dismissed")}))));
@@ -243,24 +269,21 @@ fn putting_an_idea_away_can_be_undone_for_ten_seconds() {
     tap(&mut rt, "crew-idea-dismiss-a");
     update(&mut rt, |s| {
         answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "dismissed")})));
-        s.now += 9.0;
-        s.crew_initiative_tick();
     });
+    rt.pointer_move(5.0, 5.0);
+    wait(&mut rt, 9.0);
     assert!(present(&rt, "crew-idea-undo-a"));
-    update(&mut rt, |s| {
-        s.now += 2.0;
-        s.crew_initiative_tick();
-    });
+    wait(&mut rt, 2.0);
     assert!(!present(&rt, "crew-idea-a"));
 }
 
 #[test]
 fn the_menu_says_why_and_mutes_the_kind() {
-    let mut rt = runtime_with(with(&[idea("a")]), DESKTOP);
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
     tap_settled(&mut rt, "crew-idea-more-a");
     assert!(shows(&rt, "He wrote twice"));
     assert!(shows(&rt, "Open About Leo"));
-    update(&mut rt, |s| s.answer_idea("a", crew::initiative::Answer::Mute));
+    tap_settled(&mut rt, "crew-idea-menu-item3");
     assert!(rt.state.crew_ui.initiative.menu.is_none());
     assert_eq!(calls(&rt.state, "crew_idea_answer")[0].1, json!({"ideaId": "a", "answer": "mute"}));
     update(&mut rt, |s| answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "muted")}))));
@@ -287,8 +310,7 @@ fn hard_words_are_drawn_whole_and_as_they_are() {
         let [_, _, _, h] = rect(&rt, "crew-idea-text-word");
         assert!(h > 20.0, "a word longer than the row breaks over lines at {size:?}");
     }
-    let ideas = s.crew_ui.initiative.rows();
-    let rtl = ideas.iter().find(|i| i.id == "rtl").expect("the idea").text.clone();
+    let rtl = s.crew_ui.initiative.list.idea("rtl").expect("the idea").text.clone();
     s.start_idea("rtl", &rtl);
     assert_eq!(starts(&s)[0].1["text"], json!(rtl));
 }
@@ -308,7 +330,7 @@ fn a_view_only_device_reads_ideas_without_buttons() {
     let mut s = with(&[idea("a")]);
     s.crew.read_only = true;
     s.start_idea("a", TEXT);
-    s.answer_idea("a", crew::initiative::Answer::Dismiss);
+    s.answer_idea("a", Answer::Dismiss);
     s.edit_idea("a");
     assert!(starts(&s).is_empty() && calls(&s, "crew_idea_answer").is_empty());
     assert!(s.crew_ui.initiative.edit.is_none());
@@ -324,10 +346,112 @@ fn an_older_host_shows_no_section() {
     let mut s = today();
     s.crew_initiative_refused(&WsError { code: "VALIDATION_ERROR".into(), message: "unknown scope".into(), details: None });
     assert_eq!(calls(&s, "crew_initiative").len(), 1, "the plain read says why");
-    answer(&mut s, "crew_initiative", Err(("unsupported", "unknown request type")));
+    answer(&mut s, "crew_initiative", Err(("not_implemented", "unknown request type")));
     assert_eq!(s.crew_ui.initiative.list.status, Status::Unsupported);
     let rt = runtime_with(s, DESKTOP);
     assert!(!present(&rt, "crew-ideas") && !present(&rt, "crew-looking"));
+}
+
+#[test]
+fn ideas_go_when_the_computer_comes_back_with_an_older_build() {
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
+    let error = WsError { code: "VALIDATION_ERROR".into(), message: "unknown scope".into(), details: None };
+    update(&mut rt, |s| {
+        s.crew_ui.initiative.relink();
+        s.crew_initiative_refused(&error);
+        answer(s, "crew_initiative", Err(("not_implemented", "unknown request type")));
+    });
+    assert!(!present(&rt, "crew-ideas"));
+    rt.state.start_idea("a", TEXT);
+    assert!(starts(&rt.state).is_empty());
+}
+
+#[test]
+fn a_lost_undo_says_so_and_clears_once_the_host_did_it() {
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
+    tap(&mut rt, "crew-idea-dismiss-a");
+    update(&mut rt, |s| answer(s, "crew_idea_answer", Ok(json!({"idea": in_state("a", "dismissed")}))));
+    tap(&mut rt, "crew-idea-undo-a");
+    update(&mut rt, |s| answer(s, "crew_idea_answer", Err((CLOSED, ""))));
+    assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some(NOT_ANSWERED));
+    assert!(present(&rt, "crew-idea-undo-a"), "it can be pressed again");
+    update(&mut rt, |s| frame(s, &[idea("a")]));
+    assert!(present(&rt, "crew-idea-start-a"));
+    assert!(!present(&rt, "crew-idea-error-a"), "the Undo did go through");
+}
+
+#[test]
+fn a_lost_dismiss_shows_once_the_host_says_it_happened() {
+    let mut s = with(&[idea("a")]);
+    s.answer_idea("a", Answer::Dismiss);
+    answer(&mut s, "crew_idea_answer", Err((CLOSED, "")));
+    assert_eq!(s.crew_ui.initiative.errors.get("a").map(String::as_str), Some(NOT_ANSWERED));
+    frame(&mut s, &[in_state("a", "dismissed")]);
+    assert_eq!(s.crew_ui.initiative.note("a"), Some(Said::Away { muted: false }));
+    assert!(s.crew_ui.initiative.errors.is_empty());
+}
+
+#[test]
+fn a_lost_start_the_host_still_works_on_has_no_error() {
+    let mut s = with(&[idea("a")]);
+    s.start_idea("a", TEXT);
+    answer(&mut s, "crew_idea_start", Err((CLOSED, "")));
+    frame(&mut s, &[in_state("a", "starting")]);
+    assert!(s.crew_ui.initiative.errors.is_empty());
+    frame(&mut s, &[in_state("a", "started")]);
+    assert_eq!(s.crew_ui.initiative.note("a"), Some(Said::OnIt));
+}
+
+#[test]
+fn a_start_the_link_lost_is_not_blamed_on_another_device() {
+    let lost = || {
+        let mut s = with(&[idea("a")]);
+        s.start_idea("a", TEXT);
+        answer(&mut s, "crew_idea_start", Err((CLOSED, "")));
+        s
+    };
+    let said = |s: &State| s.crew_ui.initiative.note("a");
+    let toast = |s: &State| s.toasts.visible().iter().map(|t| t.title.clone()).next();
+
+    // The same words: the host still works on the first one.
+    let mut s = lost();
+    s.start_idea("a", TEXT);
+    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "this idea is being started")));
+    assert_eq!((said(&s), toast(&s)), (Some(Said::OnIt), None));
+
+    // Other words: the member has the first ones, and the person is told.
+    let mut s = lost();
+    s.start_idea("a", "Call him instead");
+    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "this idea was already answered")));
+    assert_eq!(said(&s), Some(Said::OnIt));
+    let words = "Your first Start went through. Leo has the words from before";
+    assert_eq!(toast(&s).as_deref(), Some(words));
+
+    let mut s = lost();
+    s.answer_idea("a", Answer::Dismiss);
+    answer(&mut s, "crew_idea_answer", Err(("CREW_IDEA_CLOSED", "this idea was already answered")));
+    assert_eq!(said(&s), Some(Said::OnIt));
+    // The host knows better: someone else put it away.
+    frame(&mut s, &[in_state("a", "dismissed")]);
+    assert_eq!(said(&s), Some(Said::Elsewhere));
+
+    // A closed idea whose cause nobody here knows was answered elsewhere: the code says so.
+    let mut s = with(&[idea("a")]);
+    s.start_idea("a", TEXT);
+    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "geschlossen")));
+    assert_eq!(said(&s), Some(Said::Elsewhere));
+}
+
+#[test]
+fn an_idea_another_device_starts_cannot_be_started_from_the_dialog() {
+    let mut rt = open(with(&[idea("a")]), DESKTOP);
+    update(&mut rt, |s| s.edit_idea("a"));
+    update(&mut rt, |s| frame(s, &[in_state("a", "starting")]));
+    assert_eq!(text_of(&rt, "crew-idea-edit-title").as_deref(), Some("Idea · Idea a"));
+    let dialog = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Starting…")).count();
+    assert_eq!(dialog, 2, "the row and the dialog both say so");
+    tap_settled(&mut rt, "crew-idea-edit-start");
+    assert!(starts(&rt.state).is_empty());
 }
 
 #[test]
