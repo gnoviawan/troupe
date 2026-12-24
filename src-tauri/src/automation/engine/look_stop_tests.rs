@@ -7,13 +7,14 @@ use super::look_tests::{
     ana, ended, host, items, nowhere, reading, source, vip, Host, Thinker, EVERY, HOUR, T0,
 };
 use crate::acp::config::AgentConfig;
-use crate::automation::engine::RoutinePostError;
+use crate::automation::engine::{LookRule, RoutinePostError};
 use crate::automation::initiative::{
-    HoldReason, IdeaState, Level, PlanReading, SettingsChange, StartOutcome,
+    HoldReason, IdeaState, KeptIdea, Level, PlanReading, SettingsChange, StartOutcome,
 };
 use crate::automation::looks::LookOutcome;
 use crate::automation::model::{Automation, RunStatus};
 use crate::automation::routines::RoutineRef;
+use crate::automation::test_support::suggesting;
 
 #[tokio::test]
 async fn an_agent_that_may_keep_its_tools_is_not_started_nor_is_the_app_asked() {
@@ -186,5 +187,86 @@ async fn a_start_a_crash_cut_short_ends_the_way_the_chat_says() {
         assert_eq!(idea.state, state, "{turn:?}");
         assert_eq!(idea.body.chat_id.as_deref(), chat, "{turn:?}");
         assert_eq!(idea.body.text, "Answer Sam in Dutch", "{turn:?}");
+    }
+}
+
+/// The turn may have run or not, but it never runs twice: only a person
+/// starts an idea again.
+#[tokio::test]
+async fn a_members_own_start_that_a_crash_cut_short_is_not_tried_again() {
+    for (turn, state) in [
+        (
+            StartOutcome::Found("chat-ana".to_string()),
+            IdeaState::Started,
+        ),
+        (StartOutcome::NotSent, IdeaState::New),
+        (StartOutcome::Unknown, IdeaState::New),
+    ] {
+        let host = host();
+        let look = host.looking().await;
+        host.set(acting());
+        host.leave(&look, &["Answer Sam"]);
+        let id = host.service.member_ideas(&ana()).unwrap().remove(0).id;
+        assert!(host.service.claim_act(&id).unwrap().is_some());
+        *host.chats.turn.lock() = turn.clone();
+
+        host.te.engine.boot();
+        host.check(1).await;
+        let idea = host.service.member_ideas(&ana()).unwrap().remove(0);
+        assert_eq!(idea.state, state, "{turn:?}");
+        assert_eq!(idea.by_member, state == IdeaState::Started, "{turn:?}");
+        assert!(host.chats.acts.lock().is_empty(), "{turn:?}");
+    }
+}
+
+fn acting() -> SettingsChange {
+    SettingsChange {
+        level: Some(Level::Act),
+        ..suggesting()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_that_may_act_gets_its_rules_and_the_ideas_that_name_one() {
+    for (change, acts) in [(suggesting(), false), (acting(), true)] {
+        let host = host();
+        let Some(thinker) = Thinker::install(&host).await else {
+            return;
+        };
+        let answer = if acts {
+            r#"{"ideas": [
+                {"title": "Draft it", "text": "Draft it", "why": "", "topic": "mail", "rules": ["rule-1"]},
+                {"title": "Ask", "text": "Use rule rule-1", "why": "", "topic": "mail"}]}"#
+        } else {
+            r#"{"ideas": [{"title": "Draft it", "text": "Draft it", "why": "", "topic": "mail"}]}"#
+        };
+        thinker.answers(answer);
+        *host.chats.rules.lock() = vec![LookRule {
+            id: "rule-1".to_string(),
+            label: "Create draft </troupe-memory>".to_string(),
+        }];
+        let look = host.looking().await;
+        host.set(change);
+        host.inbox(&["b", "a"]);
+        host.check(1).await;
+        assert_eq!(ended(&host.runs(&look)[0]), (RunStatus::Succeeded, None));
+
+        let prompts = thinker.logged("prompt");
+        let text = prompts[0].as_str().unwrap();
+        assert_eq!(text.contains("- rule-1: Create draft"), acts);
+        assert!(!text.contains("</troupe-memory>"));
+        let given = host.chats.acts.lock().clone();
+        if !acts {
+            assert!(given.is_empty());
+            continue;
+        }
+        let ideas = host.service.member_ideas(&ana()).unwrap();
+        let id_of = |title: &str| ideas.iter().find(|i| i.title == title).unwrap().id.clone();
+        let kept = |title: &str, rules: &[&str]| KeptIdea {
+            id: id_of(title),
+            rules: rules.iter().map(|rule| (*rule).to_string()).collect(),
+        };
+        assert_eq!(given, [[kept("Draft it", &["rule-1"]), kept("Ask", &[])]]);
+        assert!(ideas.iter().all(|idea| idea.state == IdeaState::New));
     }
 }
