@@ -283,6 +283,17 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     let edited = format!("crew-edit-{}", room.newest);
     assert_eq!(room.acts(&edited, user).await, acts_alone("own-1"));
 
+    // The member starts an idea of its own. A person who starts one asks for it.
+    let alone = "idea-loop-self";
+    assert_eq!(room.acts(alone, host).await, asks(alone));
+    let alone_helper = room.helper("alone-helper").await;
+    assert_eq!(room.helper_acts(&alone_helper).await, asks(alone));
+    let wake = room.acts("subagent-wake-5", host).await;
+    assert_eq!(wake, asks(alone));
+    let theirs = "idea-loop";
+    assert_eq!(room.acts(theirs, user).await, acts_alone(theirs));
+    assert_eq!(room.helper_acts(&alone_helper).await, asks(alone));
+
     // The group's sub-agent reports after that.
     wakes_for(&room.member.chat.0, "subagent-wake-4", group.clone());
     let wake = room.acts("subagent-wake-4", host).await;
@@ -312,7 +323,12 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(ended.expect("not asked"), Ok(StopReason::EndTurn));
     assert_eq!(room.member.asked.0.lock().len(), asked);
 
-    for agent in [&room.member.agent, &helper.0, &own_helper.0] {
+    for agent in [
+        &room.member.agent,
+        &helper.0,
+        &own_helper.0,
+        &alone_helper.0,
+    ] {
         let _ = room.member.acp.kill(agent).await;
     }
 }

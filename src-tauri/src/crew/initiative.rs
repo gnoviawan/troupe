@@ -81,8 +81,8 @@ pub fn member_view(
 }
 
 /// What `only`, or everyone on the crew, looks at and suggests, in the crew's
-/// member order, and the rules to offer for them. Members who were let go are left out, whatever is left of
-/// them.
+/// member order, and the rules to offer for them. Members who were let go are
+/// left out, whatever is left of them.
 pub fn view(
     service: &AutomationService,
     store: &CrewStore,

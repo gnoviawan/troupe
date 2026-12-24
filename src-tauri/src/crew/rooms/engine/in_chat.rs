@@ -271,9 +271,10 @@ impl RoomsEngine {
     }
 
     /// Refuses a hand-off from `chat` that would leave the group its work is
-    /// for, or would hide that the member began the work by itself. It is stored below `root`, the first turn of the chat's newest
-    /// work, which is not that work's when the host woke the chat for an
-    /// earlier one or hands an edited draft over.
+    /// for, or would hide that the member began the work by itself. It is
+    /// stored below `root`, the first turn of the chat's newest work, which is
+    /// not that work's when the host woke the chat for an earlier one or hands
+    /// an edited draft over.
     pub(super) fn check_stays_in_group(&self, chat: &str, root: &str) -> Result<(), HandOffError> {
         let for_whom = |turn: &str| work_for(Some(self), Some(self.crew.as_ref()), turn);
         let began = self.sink.works_for(chat).ok_or(HandOffError::NoTurn)?;
