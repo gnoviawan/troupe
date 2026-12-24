@@ -223,7 +223,7 @@ impl<S: 'static> Pen<'_, S> {
             }
             let (open, url) = (self.hooks.on_link.clone(), url.clone());
             let link = row().role("link").label(title.clone()).help(url.clone()).min_w(0.0).shrink().radius(4.0).focusable(true).focus_ring(2.0, 1.0, c.focus_ring).child(name.color(c.primary));
-            let link = if pointer::coarse() { link.min_h(pointer::TOUCH_TARGET) } else { link };
+            let link = if pointer::coarse() { link.items_center().min_h(pointer::TOUCH_TARGET) } else { link };
             line.child(link.on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, LinkTarget::Url(url.clone()), tx)))
         });
         let head = text("Sources").font(floored(TEXT_XS_MEDIUM)).color(c.foreground);
