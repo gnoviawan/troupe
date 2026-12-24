@@ -94,7 +94,10 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: voice-languages-search
-- tapOn: "Indonesian"
+# The row, above the keyboard; the keyboard suggests the same word.
+- tapOn:
+    text: "Indonesian"
+    index: 0
 - extendedWaitUntil:
     visible: "Dictation language, Indonesian"
     timeout: 10000

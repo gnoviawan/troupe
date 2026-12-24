@@ -1,6 +1,8 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import android.view.WindowManager
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,14 +57,26 @@ internal fun DictationLanguageSheet(voice: VoiceInput, visible: Boolean, onDismi
     if (!open) return
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        // The sheet draws its own scrim.
-        SideEffect { window?.setDimAmount(0f) }
-        DictationLanguageSheetContent(voice, visible, onDismiss)
+        SideEffect {
+            // The sheet draws its own scrim.
+            window?.setDimAmount(0f)
+            // Before Android 11 a window hears about the keyboard only in this mode.
+            @Suppress("DEPRECATION")
+            window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        // The chat's own keyboard padding stops at its window, so the search field lifts the sheet here.
+        DictationLanguageSheetContent(voice, visible, onDismiss, Modifier.imePadding())
     }
 }
 
 @Composable
-internal fun DictationLanguageSheetContent(voice: VoiceInput, visible: Boolean, onDismiss: () -> Unit, initiallyAll: Boolean = false) {
+internal fun DictationLanguageSheetContent(
+    voice: VoiceInput,
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    initiallyAll: Boolean = false,
+) {
     val languages = voice.languages
     var all by rememberSaveable { mutableStateOf(initiallyAll) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -73,6 +87,7 @@ internal fun DictationLanguageSheetContent(voice: VoiceInput, visible: Boolean, 
     TroupeMobileSheet(
         visible = visible,
         onDismissRequest = onDismiss,
+        modifier = modifier,
         title = if (all) MORE_LANGUAGES else "Dictation language",
         path = if (all) listOf(MORE_LANGUAGES) else emptyList(),
         onBack = { all = false },
