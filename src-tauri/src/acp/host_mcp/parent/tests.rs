@@ -1345,6 +1345,34 @@ fn cancelled_ask_user_resolves_the_call_instead_of_hanging() {
     assert!(server.open_ask_ids().is_empty());
 }
 
+/// Another agent closing its copy of the chat leaves this one's calls waiting (#3485).
+#[test]
+fn an_agent_closing_its_copy_cancels_only_its_own_calls() {
+    let server = HostPlanServer::start(vec![], None);
+    let (port, token, provisional) = server.register_session("agent-1");
+    server.bind_session(&token, "sess-real");
+    server.begin_turn("agent-1", "sess-real");
+    let mut install = server.park_mcp_install_for_tests("mcp-1", "sess-real");
+
+    let runtime = Runtime::new().unwrap();
+    runtime.block_on(async {
+        let frame = ask_frame(&token, &provisional, "Continue?");
+        let call = tokio::spawn(async move { connect_and_send(port, &frame).await });
+        let question_id = wait_for_open_ask(&server).await;
+
+        server.cancel_agent_asks("agent-it-left", "sess-real");
+        assert_eq!(server.open_ask_ids(), [question_id]);
+        assert_eq!(server.open_mcp_install_ids(), ["mcp-1".to_string()]);
+
+        server.cancel_agent_asks("agent-1", "sess-real");
+        let reply = call.await.unwrap();
+        assert_eq!(reply["result"]["cancelled"], true);
+        assert!(install.recv().await.is_some(), "the install card is told");
+    });
+    assert!(server.open_ask_ids().is_empty());
+    assert!(server.open_mcp_install_ids().is_empty());
+}
+
 #[test]
 fn ask_user_is_cancelled_when_its_child_connection_closes() {
     let sink = Arc::new(QuestionSink::default());

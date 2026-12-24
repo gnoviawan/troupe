@@ -45,6 +45,8 @@ mod foot_fit_tests;
 #[cfg(test)]
 mod mentions_tests;
 #[cfg(test)]
+mod menu_place_tests;
+#[cfg(test)]
 mod menu_tests;
 #[cfg(test)]
 mod menu_view_tests;

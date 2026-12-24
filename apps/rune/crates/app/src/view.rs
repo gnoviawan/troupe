@@ -410,7 +410,7 @@ fn desktop_frame(
 ) -> Vec<El> {
     let (lights, caption) = (caption.lights, caption.width);
     let expanded = s.layout.record.rail_expanded;
-    let side = s.layout.record.side_panel_visible && s.active_project().is_some();
+    let side = s.layout.record.side_panel_visible && s.side_panel_tab().is_some();
     let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass, lights, layer)];
     // The rail's divider (`main`'s `border-l`). A Rune border takes no layout space and the
     // main area's fills would cover it, so the row keeps a 1 pt strip for it, as CSS does,
@@ -715,11 +715,7 @@ fn close_panel(s: &mut State) {
 }
 
 fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) -> El {
-    let project = s
-        .active_project()
-        .map(|p| p.id.as_str())
-        .unwrap_or_default();
-    let tab = s.layout.tab(project);
+    let tab = s.side_panel_tab().unwrap_or_default();
     let close = shell::rail_button(t, &i::X, "Close panel", 28.0, 13.0, false)
         .key("close-panel")
         .on_press(close_panel);
@@ -732,7 +728,7 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
         Tab::Changes => (crate::git_view::header_actions(s, t, layer), None, crate::git_view::changes_panel(s, t, false)),
         Tab::Github => (Vec::new(), None, crate::github_view::panel(s, t, false, layer)),
         Tab::Notes => {
-            let chat = active_chat_session(s);
+            let chat = s.notes_chat();
             // `NotesPanel`'s header badge: the shown chat's note count, above zero only.
             let count = chat.as_deref().map_or(0, |chat| s.notes_of(chat).len()) as u64;
             let badge = (count > 0).then(|| {
