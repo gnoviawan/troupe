@@ -16,6 +16,7 @@ mod commit_detail;
 mod commit_stamp;
 mod diff_stat;
 mod git_exec;
+mod hunk_patch;
 mod polling;
 mod resolve;
 mod types;
@@ -28,8 +29,10 @@ mod wsl;
 use commands::{
     build_commit_message, build_diff_args, classify_discard_action,
     git_get_status_detail_from_output, is_benign_log_failure, is_safe_relative_path, parse_git_log,
-    repo_has_head, staged_entry_count, validate_hunk_patch_paths, DiscardAction, NULL_DEVICE,
+    repo_has_head, staged_entry_count, DiscardAction, NULL_DEVICE,
 };
+#[cfg(test)]
+use hunk_patch::validate_hunk_patch_paths;
 #[cfg(test)]
 use polling::PollingGuard;
 pub use commit_stamp::{
@@ -557,6 +560,8 @@ mod diff_stat_tests;
 mod diff_stat_props_tests;
 #[cfg(test)]
 mod git_exec_tests;
+#[cfg(all(test, unix))]
+mod hunk_patch_props_tests;
 // Windows file names can't hold most of the characters it uses.
 #[cfg(all(test, unix))]
 mod status_props_tests;
