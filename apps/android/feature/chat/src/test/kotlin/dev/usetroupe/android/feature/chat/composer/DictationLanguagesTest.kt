@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import java.util.Locale
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -28,6 +29,13 @@ class DictationLanguagesTest {
     @Config(sdk = [34], qualifiers = "in-rID")
     fun theSystemsLanguageIsReadAsAModernTag() {
         assertEquals("id-ID", phoneLanguages(RuntimeEnvironment.getApplication()).locales.first())
+    }
+
+    @Test
+    fun androidsOwnLanguagesAreOfferedWithoutItsTestOnes() {
+        val offered = phoneLanguages(RuntimeEnvironment.getApplication()).offered
+        assertTrue("id-ID" in offered)
+        assertTrue(offered.none { it.endsWith("-XA") || it.endsWith("-XB") })
     }
 
     @Test

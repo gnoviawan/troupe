@@ -97,6 +97,14 @@ class DictationControllerTest {
     }
 
     @Test
+    fun aRecognizerThatListsNothingLeavesAndroidsLanguagesToPickFrom() = runTest {
+        val phone = englishPhone.copy(offered = listOf("en-US", "id-ID", "jv-ID"))
+        assertEquals(listOf("id-ID", "jv-ID"), started(FakeEngine(support = null), phone).languages.others)
+        val reported = SpeechSupport(online = setOf("en-US", "id-ID"))
+        assertEquals(listOf("id-ID"), started(FakeEngine(reported), phone).languages.others)
+    }
+
+    @Test
     fun changingTheLanguageKeepsTheWordsAndIgnoresTheOldSession() = runTest {
         val engine = FakeEngine(support = null)
         val voice = started(engine, englishPhone)

@@ -72,8 +72,9 @@ appId: ${APP_ID}
 - assertVisible: "(?s).*High\\. Plan mode\\. Fake Longrun"
 - takeScreenshot: pill-plan-high
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows
-# the language it listens in, the sheet offers the phone's own, and the row stays through the
-# silence (a pause used to close it) until the user cancels.
+# the language it listens in, the sheet offers the phone's own, Indonesian can be picked on this
+# English phone, and the row stays through the silence (a pause used to close it) until the user
+# cancels.
 - tapOn: "Dictate"
 - extendedWaitUntil:
     visible: "Dictation language, English"
@@ -81,14 +82,23 @@ appId: ${APP_ID}
 - takeScreenshot: voice-listening
 - tapOn: "Dictation language, English"
 - extendedWaitUntil:
-    visible: "(?s)English.*United States.*"
+    visible: "United States"
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: voice-languages
-- pressKey: back
+- tapOn: "More languages"
+- tapOn: "Search languages"
+- inputText: "Indones"
 - extendedWaitUntil:
-    notVisible: "(?s)English.*United States.*"
-    timeout: 5000
+    visible: "Indonesian"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: voice-languages-search
+- tapOn: "Indonesian"
+- extendedWaitUntil:
+    visible: "Dictation language, Indonesian"
+    timeout: 10000
+- takeScreenshot: voice-indonesian
 - extendedWaitUntil:
     visible: "Try again|Change language|Download"
     timeout: 40000

@@ -193,10 +193,13 @@ internal class DictationController(
         val sameLanguage = own.indexOfFirst { languageOf(it) == languageOf(current) }
         val spoken = if (sameLanguage < 0) listOf(current) + own else own.mapIndexed { i, tag -> if (i == sameLanguage) current else tag }
         val installed = support?.installed.orEmpty()
+        // Google's recognizer can refuse to list its languages. Android's own list stands in, so
+        // Indonesian can be picked on an English phone; one the recognizer lacks shows as an error.
+        val rest = (support?.all ?: here.offered).toSet() - spoken.toSet()
         languages = VoiceLanguages(
             current = current,
             spoken = spoken,
-            others = support?.all.orEmpty().minus(spoken.toSet()).sortedWith(compareBy(::languageName, { regionName(it).orEmpty() })),
+            others = rest.sortedWith(compareBy(::languageName, { regionName(it).orEmpty() })),
             downloadable = if (engine?.canDownload == true) spoken.filter { it in support?.downloadable.orEmpty() && it !in installed } else emptyList(),
             mixed = if (engine?.canMix == true && current in installed) spoken.filter { it != current && it in installed } else emptyList(),
             download = languages.download,

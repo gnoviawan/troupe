@@ -67,9 +67,9 @@ class SettingsViewModel(
     private val about: AboutThisPhone,
     private val computers: Flow<List<SettingsComputer>> = flowOf(emptyList()),
     private val workspace: StateFlow<HostWorkspace?> = MutableStateFlow(null),
-    private val connectionReport: () -> String,
     /** The dictation language by name; null when the phone has no recognizer. */
     dictationLanguage: Flow<String?> = flowOf(null),
+    private val connectionReport: () -> String,
 ) : ViewModel() {
     private val local = MutableStateFlow(Local())
 

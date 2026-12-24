@@ -43,7 +43,7 @@ class SettingsViewModelTest {
         workspace: HostWorkspace? = null,
         computers: List<SettingsComputer> = emptyList(),
         report: () -> String = { "" },
-    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), report)
+    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), connectionReport = report)
 
     @Test
     fun theStateCarriesTheAccountTheComputersTheProjectAndTheBuild() = runTest(main.dispatcher) {

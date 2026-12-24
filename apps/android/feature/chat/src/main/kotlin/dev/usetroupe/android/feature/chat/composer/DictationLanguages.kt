@@ -17,6 +17,8 @@ internal data class PhoneLanguages(
     val keyboard: String? = null,
     /** Every language turned on in the keyboard. */
     val keyboards: List<String> = emptyList(),
+    /** Every language Android itself comes in. */
+    val offered: List<String> = emptyList(),
 ) {
     /**
      * What to listen for until the user picks: the phone's first language, unless the keyboard is
@@ -54,7 +56,7 @@ data class VoiceLanguages(
     val current: String = "en-US",
     /** The user's own languages, [current] among them. */
     val spoken: List<String> = listOf(current),
-    /** The rest the recognizer reports. */
+    /** The rest the recognizer reports, or all of Android's when it reports nothing. */
     val others: List<String> = emptyList(),
     /** Of [spoken], those with an offline pack this phone does not have yet. */
     val downloadable: List<String> = emptyList(),
@@ -112,6 +114,9 @@ internal fun SpeechSupport?.tagFor(tag: String): String {
     }
 }
 
+/** Android's test languages, accented English and mirrored Arabic. */
+private val PseudoRegions = setOf("XA", "XB")
+
 /**
  * The phone's languages and the keyboard's. The app's own locale list is no use here: Android moves
  * the language the app is translated to (English) to the front of it, so this reads the system's.
@@ -123,6 +128,10 @@ internal fun phoneLanguages(context: Context): PhoneLanguages {
         locales = (0 until locales.size()).mapNotNull { speechTag(locales[it]) },
         keyboard = keyboard?.currentInputMethodSubtype?.speechTag(),
         keyboards = keyboard?.getEnabledInputMethodSubtypeList(null, true).orEmpty().mapNotNull { it.speechTag() },
+        offered = Resources.getSystem().assets.locales.map(Locale::forLanguageTag)
+            .filter { it.country !in PseudoRegions }
+            .mapNotNull { speechTag(it) }
+            .distinct(),
     )
 }
 
