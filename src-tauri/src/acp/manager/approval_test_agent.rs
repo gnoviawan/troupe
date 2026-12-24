@@ -102,6 +102,7 @@ impl AcpManager {
                 match command {
                     AcpCommand::OwnsSession { session_id, reply } => { let _ = reply.send(Ok(session_id.0 == session)); }
                     AcpCommand::IsEphemeralSession { reply, .. } => { let _ = reply.send(Ok(false)); }
+                    AcpCommand::SetMode { reply, .. } => { let _ = reply.send(Ok(Vec::new())); }
                     AcpCommand::RespondPermission { outcome, reply, .. } => {
                         captured_driver.lock().push(serde_json::json!({"permission": outcome}));
                         let _ = reply.send(Ok(()));
