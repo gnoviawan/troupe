@@ -257,6 +257,8 @@ impl State {
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
             self.hire_landed(&id);
         }
+        self.drop_gone_roles();
+        self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -264,7 +266,7 @@ impl State {
         // A reconnect requeues an unanswered role save here, not before the watch: sending it
         // needs the fresh member row, and its conflict check needs the fresh host role.
         if self.crew_ui.role.flush_queued_after_watch {
-            if self.crew_ui.role.queued.is_none() {
+            if self.crew_ui.role.queued.is_empty() {
                 self.crew_ui.role.flush_queued_after_watch = false;
             } else if !self.crew_ui.mutation_pending {
                 self.crew_ui.role.flush_queued_after_watch = false;
@@ -633,13 +635,10 @@ impl State {
             }
             match result {
                 Ok(value) => {
+                    self.about_role_saved(&id, &role);
                     if let Some(value) = value {
                         self.crew_watched(value);
                     }
-                    if self.crew_ui.role.member.as_deref() == Some(id.as_str()) {
-                        self.crew_ui.role.opened = role.clone();
-                    }
-                    self.settle_about_role_draft(&id, &role);
                     log::info!("[crew.about] ROLE.md saved");
                 }
                 Err(e) if e.code == CLOSED => {
@@ -653,7 +652,9 @@ impl State {
                 }
                 Err(e) => {
                     log::warn!("[crew.about] ROLE.md save refused: {}", e.code);
-                    self.toast_error("Could not save the job", &e.message);
+                    self.about_role_refused(&id, &role);
+                    let title = format!("{} was not saved", self.job_of(&id));
+                    self.toast_error(&title, &e.message);
                 }
             }
             self.flush_queued_about_role();

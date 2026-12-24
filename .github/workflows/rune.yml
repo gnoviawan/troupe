@@ -467,6 +467,8 @@ jobs:
               VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --snap "crew-scenes/$scene-$size.png"
             done
           done
+          # The narrowest phone: an idea and the name of who gets it share one chip.
+          VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene crew-today-ideas --size 320x844 --snap crew-scenes/crew-today-ideas-320x844.png
 
       - name: Upload Crew scenes (Linux)
         if: runner.os == 'Linux'

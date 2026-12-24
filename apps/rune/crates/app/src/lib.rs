@@ -184,6 +184,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_role_saves_tests;
+#[cfg(test)]
 mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
@@ -337,6 +339,8 @@ mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
+#[cfg(test)]
+mod history_relink_tests;
 mod host;
 mod host_motion;
 mod host_fetch;
@@ -1515,6 +1519,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-hire-no-agent", crew::hire_no_agent_scene),
             ("crew-first-chat", crew::first_chat_scene),
             ("crew-today-first-day", crew::today_first_day_scene),
+            ("crew-today-ideas", crew::today_ideas_scene),
             ("crew-member-phone", crew::phone_scene),
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),

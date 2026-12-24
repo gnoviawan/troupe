@@ -107,13 +107,14 @@ impl Follows {
     }
 
     /// The link moves from `old` to `new`. For another computer the chats followed here wait for
-    /// the return to this one, and the ones left on that computer come back.
-    pub(crate) fn link_replaced(&mut self, old: &client::Config, new: &client::Config) {
+    /// the return to this one, and the ones left on that computer come back. Says whether the
+    /// computer stays the same.
+    pub(crate) fn link_replaced(&mut self, old: &client::Config, new: &client::Config) -> bool {
         let mut left = Computer::of(old);
         left.id = self.signed_in_as.clone().or(left.id);
         let next = Computer::of(new);
         if left.is(&next) {
-            return;
+            return true;
         }
         self.signed_in_as = None;
         let back = self.away.iter().position(|(computer, _)| computer.is(&next)).map(|at| self.away.swap_remove(at).1);
@@ -121,6 +122,7 @@ impl Follows {
         if !followed.is_empty() {
             self.away.push((left, followed));
         }
+        false
     }
 }
 

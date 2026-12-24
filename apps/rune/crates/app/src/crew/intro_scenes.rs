@@ -95,6 +95,15 @@ pub fn first_chat_scene(s: &mut State) {
         .expect("scene activity");
 }
 
+/// `--scene crew-today-ideas`: the longest idea beside a longer name, for a narrow phone.
+pub fn today_ideas_scene(s: &mut State) {
+    today_first_day_scene(s);
+    if let Some(member) = s.crew.members.iter_mut().find(|m| m.id == "leo") {
+        member.name = "Sekar Ayu".into();
+        member.job = "Scheduling".into();
+    }
+}
+
 /// `--scene crew-today-first-day`: everyone is new, one already asks something.
 pub fn today_first_day_scene(s: &mut State) {
     super::shell_scene(s);
