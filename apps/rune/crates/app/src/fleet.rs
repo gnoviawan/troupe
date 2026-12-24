@@ -185,7 +185,7 @@ impl State {
         let this = self.this_desktop_host_id();
         for host in self.remote_hosts.hosts().into_iter().filter(|host| !host.archived) {
             if Some(&host.id) == this.as_ref() {
-                log::info!("[fleet] skipping this computer's saved remote entry at startup");
+                log::debug!("[fleet] skipping this computer's saved remote entry");
                 continue;
             }
             self.connect_parked(&host.id);

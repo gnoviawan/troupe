@@ -189,3 +189,23 @@ fn a_background_read_that_fails_shows_no_error() {
 
     assert_eq!(rt.state.troupe_connect.model.error, None);
 }
+
+/// #3462: the Projects list shows a computer that joined the account without a restart.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_computer_that_joins_the_account_connects_without_a_restart() {
+    let mut s = signed_in();
+    s.waker = Some(std::sync::Arc::new(|| {}));
+    s.remote_hosts = Default::default();
+    let mut fleet = fleet_of(&["host-new"]);
+    // A port nothing listens on, so the test opens no connection to a real server.
+    fleet["hosts"][0]["routes"] = json!([{ "url": "http://127.0.0.1:9", "kind": "tunnel", "source": "advertised" }]);
+
+    answer(&mut s, Ok(fleet.clone()));
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), ["host-new"]);
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID, "it is not shown");
+
+    s.fleet.parked.get_mut("host-new").unwrap().session.server = "kept".into();
+    answer(&mut s, Ok(fleet));
+    assert_eq!(s.fleet.parked["host-new"].session.server, "kept", "a later read leaves its link alone");
+}
