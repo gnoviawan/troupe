@@ -125,6 +125,7 @@ class DictationControllerTest {
         engine.send(SpeechEvent.Partial("perbaiki"))
         engine.send(SpeechEvent.Result("Perbaiki footer"))
         runCurrent()
+        advanceTimeBy(5_000)
         engine.send(SpeechEvent.Failed(SpeechError.Silence))
         runCurrent()
         engine.send(SpeechEvent.Partial("lalu jalankan"))
