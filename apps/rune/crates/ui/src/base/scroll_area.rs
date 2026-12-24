@@ -17,19 +17,15 @@ pub const THUMB_HOVER: f32 = 7.0;
 /// How wide the edge is that takes the pointer (the thumb sits 1 px in from it).
 const STRIP: f32 = 9.0;
 
-/// The thumb's ink over what it scrolls: `--scrollbar-thumb-alpha`, `-hover-alpha` and
-/// `-active-alpha` (`apply-color-theme.ts`).
-const INK_DARK: [f32; 3] = [0.22, 0.45, 0.6];
-const INK_LIGHT: [f32; 3] = [0.28, 0.5, 0.65];
-
 fn bar(t: &Tokens) -> ScrollBarStyle {
     // The kit's own bar, for its short spring as the thumb widens; only its colours follow the theme.
     static BASE: LazyLock<ScrollBarStyle> = LazyLock::new(|| {
         ScrollBarStyle::neutral(true).webkit_parts(STRIP, 1.0, 4.0).width(THUMB).hover_width(THUMB_HOVER).thumb_only().always_visible()
     });
-    let ink = t.colors.foreground;
-    let [rest, hover, press] = if t.dark { INK_DARK } else { INK_LIGHT };
-    BASE.thumb(ink.alpha(rest)).thumb_hover(ink.alpha(hover)).thumb_press(ink.alpha(press))
+    let (ink, n) = (t.colors.foreground, &t.numbers);
+    BASE.thumb(ink.alpha(n.scrollbar_thumb_alpha))
+        .thumb_hover(ink.alpha(n.scrollbar_thumb_hover_alpha))
+        .thumb_press(ink.alpha(n.scrollbar_thumb_active_alpha))
 }
 
 /// The app's scroll bar on a viewport that scrolls down.

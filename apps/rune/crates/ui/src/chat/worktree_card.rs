@@ -9,7 +9,6 @@ use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons::named;
 
-use crate::ThinBar as _;
 use crate::type_::{MONO_XS_RELAXED, TEXT_XS, TEXT_XS_MEDIUM};
 
 fn glyph(name: &str) -> &'static rune::Icon {
@@ -134,8 +133,7 @@ pub fn card<S: 'static>(
                 .px(8.0)
                 .py(6.0)
                 .scroll(rune::ScrollSpec { stick_bottom: card.running })
-                .child(log)
-                .thin_bar(t),
+                .child(log),
         );
     }
     body = body.child(detail);
