@@ -19,7 +19,7 @@ appId: ${APP_ID}
 - runFlow: common/motion-tour.yaml
 - stopRecording
 
-# The agent sheet lists more than fits: its rows stop above the three buttons. New chat keeps the
+# More agents lists more than fits: its rows stop above the three buttons. New chat keeps the
 # fake agent, so the Send below gets its reply.
 - tapOn: "Agent .*, change agent"
 - extendedWaitUntil:
@@ -28,8 +28,10 @@ appId: ${APP_ID}
 - tapOn:
     text: "Agent .*, change agent"
     below: "Agent prompt"
+- tapOn: "More agents.*"
 - waitForAnimationToEnd
 - takeScreenshot: sheet-over-buttons
+- pressKey: back
 - scrollUntilVisible:
     element: "Fake Longrun"
     timeout: 15000

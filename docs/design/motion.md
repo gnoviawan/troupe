@@ -63,7 +63,7 @@ Tailwind v4's `scale-*` and `rotate-*` set the CSS `scale` and `rotate` properti
 On a phone one screen covers the next, so the move says where it went. One function picks the move from the two back stacks (`navMove` in `apps/android/app/.../nav/NavMotion.kt`); screens do not choose their own. A screen never fades or scales.
 
 - A tab switch is instant. So are search, boot and sign-in, and a screen that swaps its subject in place (Previous and Next on a diff) and New chat turning into its chat on Send: the composer must look like it stays put.
-- A back swipe plays the same slide under the finger, 1:1 from either edge, and finishes from where it is let go. New chat follows the swipe downward. Never a scale.
+- A back swipe plays the same slide under the finger, 1:1 from either edge, and finishes from where it is let go. New chat follows the swipe downward.
 - Back during a push turns round from where the page is. The screen that is leaving or covered takes no taps, so a double tap never navigates twice.
 - Right to left mirrors the side. A swipe goes the way the finger goes.
 - A long chat that loads while its page slides in waits for the page to land before it draws.
