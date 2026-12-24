@@ -42,6 +42,7 @@ pub mod initiative;
 mod load;
 pub mod model;
 pub mod memory;
+pub mod offers;
 pub mod post;
 pub mod reopen;
 pub mod rooms;

@@ -106,7 +106,8 @@ pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
 /// Sends the routines and the initiative to their watchers after each change
 /// of one, a burst of changes as one delta. The initiative also follows the
 /// crew: who is on it and who is paused, and the looks of a member who was
-/// paused stop. Returns when the service is gone.
+/// paused stop. The answers in the approval ledger make its rule offers.
+/// Returns when the service is gone.
 pub async fn forward_changes(
     mut changes: broadcast::Receiver<AutomationChanged>,
     service: std::sync::Weak<AutomationService>,
@@ -115,8 +116,12 @@ pub async fn forward_changes(
     let (crew_changed, mut crew_changes) = mpsc::channel(1);
     if let Some(crew) = super::installed() {
         // One that waits already says it.
+        let ledger_changed = crew_changed.clone();
         crew.on_change(move |_| {
             let _ = crew_changed.try_send(());
+        });
+        crew.requests.on_change(move |_| {
+            let _ = ledger_changed.try_send(());
         });
     }
     let of_member = |change: &AutomationChanged| Scope::member(&change.project_id).is_some();
@@ -152,7 +157,7 @@ pub async fn forward_changes(
             });
         }
         watches.publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
-            initiative::watch_value(&service, &crew.state())
+            initiative::watch_value(&service, &crew)
         });
     }
 }

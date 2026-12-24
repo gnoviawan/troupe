@@ -39,6 +39,8 @@ fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
             preview: String::new(),
             draft: None,
             always_asks: None,
+            rule_id: None,
+            sends: false,
             state: RequestState::Pending,
             answer: None,
             resolved_at: None,

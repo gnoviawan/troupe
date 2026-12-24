@@ -866,6 +866,8 @@ pub(super) async fn drive_connection(
                     preview: guard_context.preview.clone(),
                     draft: None,
                     always_asks: None,
+                    rule_id: None,
+                    sends: false,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,

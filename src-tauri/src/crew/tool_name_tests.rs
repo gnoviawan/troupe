@@ -247,3 +247,37 @@ fn an_action_on_a_public_network_asks_unless_it_only_reads_or_sends_a_message() 
         assert!(!posts_as(action, name), "must not ask: {action} {name}");
     }
 }
+
+#[test]
+fn what_may_send_is_told_strictly() {
+    for name in [
+        "mcp__mail__send_mail", "mcp__mail__reply", "mcp__chat__sendMessage", "forward_email", "notify_user", "invite_user", "share_file",
+        "publish_page", "submit_form", "post_request", "mcp__issues__add_comment", "get_mail_and_reply", "list_or_send",
+    ] {
+        assert!(may_send(name), "may send: {name}");
+    }
+    // What a draft is offered for is among them.
+    for name in ["get_posts", "list_invites", "mcp__mail__create_draft", "search_mail", "read_post", "Edit", "Bash", ""] {
+        assert!(!may_send(name), "does not send: {name}");
+        assert!(!sends_message(name), "{name}");
+    }
+    for (action, name) in [
+        ("send", "manage_messages"), ("create", "manage_messages"), ("GMAIL_SEND_EMAIL", "run_tool"), ("reply", ""), ("share", "mcp__drive__manage"),
+    ] {
+        assert!(may_send_as(action, name), "may send: {action} {name}");
+    }
+    for (action, name) in [("list", "manage_messages"), ("create_draft", "manage_drafts"), ("update", "mcp__drive__manage")] {
+        assert!(!may_send_as(action, name), "does not send: {action} {name}");
+    }
+}
+
+#[test]
+fn a_plain_name_leaves_the_app_out() {
+    for (name, plain) in [
+        ("mcp__mail__create_draft", "Create draft"), ("mcp__files__write-file", "Write file"), ("Edit", "Edit"), ("NotebookEdit", "NotebookEdit"),
+        ("__", ""), ("", ""),
+    ] {
+        assert_eq!(plain_name(name), plain, "{name}");
+    }
+    assert_eq!(plain_name(&"x".repeat(500)).chars().count(), 100);
+}

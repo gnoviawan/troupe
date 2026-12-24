@@ -217,6 +217,38 @@ pub(super) fn sends_message(tool_name: &str) -> bool {
         || (any_of(&parts, &MESSAGE_WORDS) && any_of(&parts, &CREATE_WORDS))
 }
 
+/// Words that also bring something to someone. A draft is offered only for
+/// what clearly is a message, so [`sends_message`] leaves them out.
+const PASS_ON_WORDS: [&str; 6] = ["forward", "notify", "invite", "share", "publish", "submit"];
+
+/// Whether the tool may send something to someone, by its name. Unsure is yes:
+/// a member is not offered a rule for it.
+pub(super) fn may_send(tool_name: &str) -> bool {
+    let parts = word_parts(split(tool_name).1);
+    let more = any_of(&parts, &CONJUNCTIONS);
+    let reads = parts.first().is_some_and(|first| READ_WORDS.contains(&first.as_str()));
+    let makes_messages = any_of(&parts, &CREATE_WORDS) && parts.iter().any(|part| holds(&MESSAGE_WORDS, part));
+    sends_message(tool_name)
+        || ((!reads || more) && (makes_messages || any_of(&parts, &SEND_WORDS) || any_of(&parts, &PASS_ON_WORDS)))
+}
+
+/// Whether `tool_name` may send something when its arguments ask for `action`:
+/// `manage_messages` with `create` does.
+pub(super) fn may_send_as(action: &str, tool_name: &str) -> bool {
+    may_send(action) || may_send(&format!("{action} {}", split(tool_name).1))
+}
+
+const MAX_PLAIN_NAME_CHARS: usize = 100;
+
+/// The tool's name as a person reads it, without its app:
+/// `mcp__mail__create_draft` is "Create draft".
+pub(super) fn plain_name(tool_name: &str) -> String {
+    let name = split(tool_name).1.replace(['_', '-'], " ");
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).take(MAX_PLAIN_NAME_CHARS).collect())
+}
+
 /// Whether the tool comments on something, so a path in its input says where
 /// the comment goes and not which file is written.
 pub(super) fn comments(tool_name: &str) -> bool {

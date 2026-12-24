@@ -57,6 +57,32 @@ fn a_group_that_asks_outranks_allow_all_but_not_a_rule_and_a_guard_outranks_all(
 }
 
 #[test]
+fn a_rule_that_allowed_something_is_on_the_entry_and_sending_is_only_in_the_file() {
+    let (dir, store) = store(SubagentApprovals::AllowAll);
+    let decide = |request_id: &str| {
+        let mut entry = request();
+        entry.request_id = request_id.into();
+        store
+            .approve_request(&mut entry, &plain(), &registry(), false)
+            .unwrap();
+        entry.rule_id
+    };
+    assert_eq!(decide("by-the-setting"), None);
+    let rule = store.rule_from_request(&request(), None, None).unwrap().id;
+    assert_eq!(decide("by-the-rule"), Some(rule.clone()));
+
+    let view = store.requests.view();
+    let shown = view["requests"].as_array().unwrap();
+    let entry = |id: &str| shown.iter().find(|entry| entry["requestId"] == id).unwrap();
+    assert_eq!(entry("by-the-rule")["ruleId"], rule);
+    assert_eq!(entry("by-the-setting").get("ruleId"), None);
+    assert!(shown.iter().all(|entry| entry.get("sends").is_none()));
+    let file = std::fs::read_to_string(dir.path().join("crew-requests.json")).unwrap();
+    let saved: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(saved["requests"][0]["sends"], true, "a reply sends");
+}
+
+#[test]
 fn the_hosts_own_tools_are_allowed_once_and_leave_no_entry() {
     let (_dir, store) = store(SubagentApprovals::Ask);
     let decide = |context: GuardContext| {
