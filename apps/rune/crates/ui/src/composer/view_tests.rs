@@ -147,6 +147,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         attachment_hover: None,
         drop_active: false,
         menu: s.menu.clone(),
+        menu_in_page: false,
         add_open: s.add_open,
         tools_open: false,
         matched: None,
