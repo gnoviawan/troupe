@@ -33,8 +33,8 @@ const ScrollBar = React.forwardRef<
     orientation={orientation}
     className={cn(
       'scroll-area-bar flex touch-none select-none p-px',
-      orientation === 'vertical' && 'h-full w-2',
-      orientation === 'horizontal' && 'h-2 flex-col',
+      orientation === 'vertical' && 'h-full w-[9px]',
+      orientation === 'horizontal' && 'h-[9px] flex-col',
       className
     )}
     {...props}

@@ -1,6 +1,6 @@
 //! The app's scroll bar and `ScrollArea` (`components/ui/scroll-area.tsx`). [`ThinBar::thin_bar`]
 //! puts the bar on any viewport: a 3 px thumb over the viewport's end edge, there whenever the
-//! content overflows, 6 px and a step stronger under the pointer. It takes no room from the
+//! content overflows, 7 px and a step stronger under the pointer. It takes no room from the
 //! content, and a press beside the thumb goes to what is under it. [`scroll_area`] is a clipped
 //! viewport that has it, the common case; React's area also draws a horizontal bar, which
 //! [`scroll_area_xy`] adds for content wider than the viewport. The caller bounds the height.
@@ -13,9 +13,9 @@ use theme::Tokens;
 
 /// The thumb's thickness at rest, and under the pointer or held.
 pub const THUMB: f32 = 3.0;
-pub const THUMB_HOVER: f32 = 6.0;
+pub const THUMB_HOVER: f32 = 7.0;
 /// How wide the edge is that takes the pointer (the thumb sits 1 px in from it).
-const STRIP: f32 = 8.0;
+const STRIP: f32 = 9.0;
 
 /// The thumb's ink over what it scrolls: `--scrollbar-thumb-alpha`, `-hover-alpha` and
 /// `-active-alpha` (`apply-color-theme.ts`).
