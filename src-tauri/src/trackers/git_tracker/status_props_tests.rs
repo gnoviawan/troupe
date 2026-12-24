@@ -47,10 +47,10 @@ impl Fate {
     }
 }
 
-/// Pieces of a file name. Bell, backspace, vertical tab and form feed are left out: #3428.
-const PIECES: [&str; 20] = [
+/// Pieces of a file name.
+const PIECES: [&str; 24] = [
     "a", "b", "Z", "7", "0", " ", "\"", "\\", "\t", "\n", "\r", "\u{1}", "\u{1b}", "\u{7f}", "é",
-    "日", "*", ":(top)", " -> ", "\\303",
+    "日", "*", ":(top)", " -> ", "\\303", "\u{7}", "\u{8}", "\u{b}", "\u{c}",
 ];
 
 fn component() -> impl Strategy<Value = String> {
@@ -58,8 +58,16 @@ fn component() -> impl Strategy<Value = String> {
 }
 
 /// A path of up to three components. The last one carries the file's number, so no two clash.
-fn path() -> impl Strategy<Value = (Vec<String>, String)> {
+pub(super) fn path() -> impl Strategy<Value = (Vec<String>, String)> {
     (proptest::collection::vec(component(), 0..3), component())
+}
+
+/// The path of file number `i`. Directory names end with a letter and file names with a number,
+/// so a name is never both.
+pub(super) fn name(i: usize, (dirs, file): &(Vec<String>, String)) -> String {
+    let mut parts: Vec<String> = dirs.iter().map(|d| format!("{d}d")).collect();
+    parts.push(format!("{file}{i}"));
+    parts.join("/")
 }
 
 fn fate() -> impl Strategy<Value = Fate> {
@@ -221,24 +229,10 @@ proptest! {
         if repository_location_inherited() {
             return Ok(());
         }
-        // Directory names end with a letter and file names with a number, so a name is never both.
-        let name = |i: usize, (dirs, file): &(Vec<String>, String)| {
-            let mut parts: Vec<String> = dirs.iter().map(|d| format!("{d}d")).collect();
-            parts.push(format!("{file}{i}"));
-            parts.join("/")
-        };
         let files: Vec<(String, String, Fate)> = files
             .iter()
             .enumerate()
-            // A new name with ` -> ` is cut short: #3428.
-            .map(|(i, (old, new, fate))| {
-                let mut new = name(i + 100, new);
-                // Repeated, since a replacement can leave spaces that make another.
-                while new.contains(" -> ") {
-                    new = new.replace(" -> ", "->");
-                }
-                (name(i, old), new, *fate)
-            })
+            .map(|(i, (old, new, fate))| (name(i, old), name(i + 100, new), *fate))
             .collect();
         let dir = repo(&files);
         prop_assert_eq!(listed(dir.path()), truth(dir.path()), "{:?}", files);
@@ -246,9 +240,8 @@ proptest! {
 }
 
 /// Git writes `\a`, `\b`, `\v` and `\f` for four control characters, and ` -> ` between a
-/// rename's names even when the new one contains it.
+/// rename's names even when the new one contains it (#3428).
 #[test]
-#[ignore = "#3428: these names are decoded wrong"]
 fn control_characters_and_arrows_in_names_are_decoded() {
     if repository_location_inherited() {
         return;

@@ -207,6 +207,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
         attachment_hover: None,
         drop_active: name == "drop",
         menu: None,
+        menu_in_page: true,
         add_open: false,
         tools_open: false,
         matched: None,

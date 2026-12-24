@@ -334,6 +334,13 @@ pub(in crate::web::ws) async fn dispatch_connection_text(
     ) {
         return env.out_tx.reply(reply).await;
     }
+    // The request itself waits its turn behind the `send_prompt` it is meant
+    // to stop, which may still be getting ready.
+    if request.type_ == "cancel_prompt" {
+        if let Some(chat) = request.payload["sessionId"].as_str() {
+            env.acp.starting_turns().stop(chat, None);
+        }
+    }
     let key = entity_key(&request);
     let id = request.id.clone();
     let job_env = env.clone();

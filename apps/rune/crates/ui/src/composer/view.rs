@@ -220,6 +220,8 @@ pub struct Spec<'a> {
     /// A file drag is over the composer (`dragActive`): the drop overlay shows.
     pub drop_active: bool,
     pub menu: Option<MenuView>,
+    /// A sample's menu: drawn over its composer in the page, whether or not the field has focus.
+    pub menu_in_page: bool,
     pub add_open: bool,
     pub tools_open: bool,
     /// The shared-element id the tray flies under: the launcher's composer and the chat it
@@ -260,6 +262,10 @@ pub const FOLLOW_UP: &str = "Add a follow-up…";
 
 /// The narrow composer's breakpoint, as wide as the composer is.
 pub const NARROW_PX: f32 = 400.0;
+/// The slash and mention menu's distance to the card.
+const MENU_GAP: f32 = 12.0;
+/// What the slash and mention menu keeps to the window's top.
+const WINDOW_EDGE: f32 = 8.0;
 
 /// `TERMUL_TOOL_ICONS`: a Troupe tool's glyph in the pill, the chip, the + menu and the sheet.
 pub fn tool_icon(id: &str) -> &'static rune::Icon {
@@ -491,8 +497,8 @@ fn foot<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S>, layer: &m
     mounted(line().key(foot_key).justify_between().child(start).child(chips))
 }
 
-/// The composer: the open menu over the stack, then the stack, with the menus' surfaces anchored
-/// out of flow (no ancestor of a composer clips).
+/// The composer: the open menu over the stack, then the stack. The menus' surfaces mount in the
+/// window's own layer: a composer in a split pane is clipped to it.
 pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>) -> El {
     let mut layer = Vec::new();
     let card = card(t, &mut spec, hooks, &mut layer);
@@ -523,9 +529,23 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         .w_full()
         .on_layout_tx(move |s: &mut S, rect, tx| measured(s, rect[2], tx));
     host = host.children(spec.selector.as_ref().and_then(|s| super::selector::handoff_line(t, s)));
-    if let Some(menu) = &spec.menu {
-        let over = menu_surface(t, &spec.key, menu, hooks).pin(Some(0.0), None, Some(0.0), Some(12.0));
-        host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
+    // It answers the field's keys: with focus elsewhere it would lie over other panes and stay.
+    if let Some(menu) = spec.menu.as_ref().filter(|_| spec.menu_in_page || (spec.edit.focused && !spec.disabled)) {
+        let over = menu_surface(t, &spec.key, menu, hooks);
+        let tray = format!("{}-tray", spec.key);
+        // As wide as the card and over it, in the window's layer too, no taller than the room there.
+        let laid_out = if spec.menu_in_page { None } else { rune::memo::window_layout_with(&tray, |[_, y, w, _]| (y, w)) };
+        match laid_out {
+            Some((y, w)) => {
+                let room = (y - MENU_GAP - WINDOW_EDGE).max(0.0);
+                layer.push(over.w(w).max_h(room).anchored(tray, rune::Side::Top, rune::Align::Start, MENU_GAP).anchored_margin(0.0));
+            }
+            // Not laid out yet, or a sample.
+            None => {
+                let over = over.pin(Some(0.0), None, Some(0.0), Some(MENU_GAP));
+                host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));
+            }
+        }
     }
-    host.child(stack).children(layer)
+    layer.into_iter().fold(host.child(stack), |host, menu| host.portal(PANELS, menu))
 }

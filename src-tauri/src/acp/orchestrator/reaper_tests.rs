@@ -89,6 +89,7 @@ fn seed_run(engine: &OrchestratorEngine, body: impl FnOnce(&RunId) -> RunBody) -
             diff_stat: None,
         },
         base_commit: None,
+        work: Default::default(),
         body: body(&run),
         stop_origin: None,
         result: None,

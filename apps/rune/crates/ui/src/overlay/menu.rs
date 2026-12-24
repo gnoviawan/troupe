@@ -481,7 +481,7 @@ pub struct Menu {
     min_width: f32,
     max_height: Option<f32>,
     at: Option<PointerPress>,
-    anchor_to: Option<String>,
+    clear_of: Option<String>,
     name: Option<String>,
     touch: bool,
     panel: bool,
@@ -503,7 +503,7 @@ impl Menu {
             min_width: 128.0,
             max_height: None,
             at: None,
-            anchor_to: None,
+            clear_of: None,
             name: None,
             touch: false,
             panel: false,
@@ -550,10 +550,11 @@ impl Menu {
         self.placement = p;
         self
     }
-    /// Opens from the element keyed `key` in place of the trigger, such as the whole card the
-    /// trigger is in, so the menu clears all of it.
-    pub fn anchor_to(mut self, key: impl Into<String>) -> Self {
-        self.anchor_to = Some(key.into());
+    /// Lines up with its trigger, above or below the whole element keyed `key` the trigger is in,
+    /// so the menu stays by what opened it and covers none of that element. Its layer has to start
+    /// at the window's corner ([`super::PANELS`], [`super::root`]'s layer).
+    pub fn clear_of(mut self, key: impl Into<String>) -> Self {
+        self.clear_of = Some(key.into());
         self
     }
     /// A fixed width (`w-56`); otherwise the rows set it, `min_width` at least.
@@ -684,13 +685,24 @@ impl Menu {
         if !self.open {
             return trigger;
         }
-        let (anchor_to, gap) = match self.at {
-            Some(p) => {
+        // The trigger's width across, the cleared element's height down.
+        let clear = self.clear_of.as_ref().and_then(|key| {
+            let (x, w) = rune::memo::window_layout_with(&anchor_key, |[x, _, w, _]| (x, w))?;
+            let (y, h) = rune::memo::window_layout_with(key, |[_, y, _, h]| (y, h))?;
+            Some([x, y, w, h])
+        });
+        let (anchor_to, gap) = match (self.at, clear) {
+            (Some(p), _) => {
                 let point = format!("{}-point", self.key);
                 layer.push(el().key(point.clone()).absolute(p.x, p.y).size(0.0, 0.0));
                 (point, 0.0)
             }
-            None => (self.anchor_to.clone().unwrap_or_else(|| anchor_key.clone()), 4.0),
+            (None, Some([x, y, w, h])) => {
+                let span = format!("{}-span", self.key);
+                layer.push(el().key(span.clone()).absolute(x, y).size(w, h));
+                (span, 4.0)
+            }
+            (None, None) => (anchor_key.clone(), 4.0),
         };
         let placement = if context { Placement::BottomStart } else { self.placement };
         // Submenus anchor to rows inside this surface, so they mount after it.

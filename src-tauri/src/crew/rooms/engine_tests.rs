@@ -32,6 +32,9 @@ const GROUP: &str = "launch";
 
 type Prompts = Arc<Mutex<Vec<Vec<ContentBlock>>>>;
 
+#[path = "engine/in_chat_tests.rs"]
+mod in_chat_tests;
+
 struct Host {
     engine: Arc<RoomsEngine>,
     crew: Arc<CrewStore>,
@@ -59,6 +62,11 @@ fn group(members: &[&str], lead: Option<&str>) -> CrewGroup {
 /// A crew of `members`, each with an open home chat, in one group.
 fn crew(dir: &std::path::Path, members: &[&str], lead: Option<&str>) -> Arc<CrewStore> {
     let crew = Arc::new(CrewStore::open(dir));
+    hire(&crew, members, lead);
+    crew
+}
+
+fn hire(crew: &CrewStore, members: &[&str], lead: Option<&str>) {
     for id in members {
         let view = crew.upsert_member(test_member(id), None).unwrap();
         let hire = view.state.member(id).unwrap().created_at;
@@ -66,7 +74,6 @@ fn crew(dir: &std::path::Path, members: &[&str], lead: Option<&str>) -> Arc<Crew
             .unwrap();
     }
     crew.upsert_group(group(members, lead)).unwrap();
-    crew
 }
 
 fn start(

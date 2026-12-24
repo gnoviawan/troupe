@@ -111,6 +111,16 @@ impl SessionPersistence {
         }
     }
 
+    /// Whether an agent other than `agent` reopened the chat and still holds
+    /// it: `agent` has only a copy left. The claim ends with the holder, whose
+    /// own close or teardown finalizes the writer.
+    pub(crate) fn held_by_another(&self, session_id: &str, agent: &str) -> bool {
+        self.runtime(session_id).is_ok_and(|runtime| {
+            let owner = runtime.owner.lock();
+            owner.as_deref().is_some_and(|owner| owner != agent)
+        })
+    }
+
     /// [`Self::finalize_session`] from the teardown of agent `stopping`.
     /// Serialized with reopen: a writer another agent claimed since is left
     /// installed (`Ok`), so a late teardown cannot drop a recovered chat's

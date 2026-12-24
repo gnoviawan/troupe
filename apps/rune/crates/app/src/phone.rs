@@ -614,11 +614,7 @@ pub fn sheets(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mut Vec
                 crate::github_item_view::item_sheet(s, t, window, layer)
             }
             crate::notes_view::NOTES_SHEET => {
-                // The quick chat view draws over the workspace: its chat is the one shown.
-                let chat = match &s.new_chat.quick {
-                    Some(crate::new_chat::QuickView::Chat(session_id)) => Some(session_id.clone()),
-                    _ => crate::view::active_chat_session(s),
-                };
+                let chat = s.notes_chat();
                 sheet(crate::notes_view::NOTES_SHEET, "Notes".to_owned(), s)
                     .child(crate::notes_view::panel(s, t, chat.as_deref(), true))
                     .build(t, window, layer)

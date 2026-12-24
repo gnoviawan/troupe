@@ -36,7 +36,17 @@ impl From<io::Error> for ReplaceError {
 
 /// Replace while preserving whether the rename landed on failure.
 pub fn replace_tracked(path: &Path, bytes: &[u8]) -> Result<(), ReplaceError> {
-    replace_tracked_with_mode(path, bytes, None)
+    replace_tracked_with_mode(path, bytes, None, || Ok(()))
+}
+
+/// [`replace`] that asks `check` right before the rename, once the temp file
+/// is written and synced. When it fails nothing is replaced.
+pub fn replace_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    replace_tracked_with_mode(path, bytes, None, check).map_err(|error| error.source)
 }
 
 /// [`replace`] for files holding credentials: on Unix the temp file is
@@ -48,13 +58,14 @@ pub fn replace_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// [`replace_private`], preserving whether the rename landed on failure.
 pub fn replace_private_tracked(path: &Path, bytes: &[u8]) -> Result<(), ReplaceError> {
-    replace_tracked_with_mode(path, bytes, Some(0o600))
+    replace_tracked_with_mode(path, bytes, Some(0o600), || Ok(()))
 }
 
 fn replace_tracked_with_mode(
     path: &Path,
     bytes: &[u8],
     mode: Option<u32>,
+    before_rename: impl FnOnce() -> io::Result<()>,
 ) -> Result<(), ReplaceError> {
     let parent = path.parent().ok_or_else(|| {
         io::Error::other(format!("atomic target '{}' has no parent", path.display()))
@@ -77,6 +88,7 @@ fn replace_tracked_with_mode(
         file.flush()?;
         file.sync_all()?;
         drop(file);
+        before_rename()?;
         fs::rename(&tmp, path)?;
         landed = true;
         sync_directory(parent)?;

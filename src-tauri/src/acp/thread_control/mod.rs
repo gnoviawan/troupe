@@ -852,6 +852,8 @@ fn turn_refusal(chat: &SessionId, error: PromptTurnError) -> ThreadControlError 
         PromptTurnError::NotOwned => ThreadControlError::Stopped(chat.0.clone()),
         PromptTurnError::Failed(reason) => ThreadControlError::Failed(reason),
         PromptTurnError::Paused(paused) => ThreadControlError::Paused(paused),
+        PromptTurnError::CannotAsk(refusal) => ThreadControlError::Failed(refusal.to_string()),
+        error @ PromptTurnError::Stopped => ThreadControlError::Failed(error.into_message()),
         PromptTurnError::Busy { .. } => ThreadControlError::Busy(chat.0.clone()),
     }
 }

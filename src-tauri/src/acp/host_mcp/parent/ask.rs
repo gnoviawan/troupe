@@ -275,11 +275,24 @@ impl HostPlanServer {
     /// turn ends, the session closes or the agent goes away, so no tool call is
     /// left hanging.
     pub fn cancel_asks_for_session(&self, real_session_id: &str) {
+        self.cancel_asks(real_session_id, None);
+    }
+
+    /// [`Self::cancel_asks_for_session`] for the calls of one agent: it closes
+    /// its copy of a chat that another agent may hold.
+    pub fn cancel_agent_asks(&self, agent_id: &str, real_session_id: &str) {
+        self.cancel_asks(real_session_id, Some(agent_id));
+    }
+
+    fn cancel_asks(&self, real_session_id: &str, agent_id: Option<&str>) {
         let cancelled: Vec<(String, PendingAsk)> = {
             let mut pending = self.pending_asks.lock();
             let ids: Vec<String> = pending
                 .iter()
-                .filter(|(_, ask)| ask.session_id == real_session_id)
+                .filter(|(_, ask)| {
+                    ask.session_id == real_session_id
+                        && agent_id.is_none_or(|agent_id| ask.agent_id == agent_id)
+                })
                 .map(|(id, _)| id.clone())
                 .collect();
             ids.iter()
@@ -290,7 +303,7 @@ impl HostPlanServer {
             self.drop_wake(&ask, &question_id);
             let _ = ask.responder.send(AskOutcome::Cancelled);
         }
-        self.cancel_mcp_installs_for_session(real_session_id);
+        self.cancel_mcp_installs(real_session_id, agent_id);
     }
 
     /// Register how to reset the idle deadline of `agent_id`'s sessions.

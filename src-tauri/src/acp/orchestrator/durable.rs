@@ -11,11 +11,16 @@
 //! A run that cannot be resumed is failed with the reason, and its parent
 //! chat is woken through the usual wake path so it learns the outcome.
 //!
+//! The wake of every end is owed in the ledger, saved with the end, until the
+//! chat took it: the next boot sends those a crash dropped, one turn per
+//! chat, and one already sent under the turn id it had.
+//!
 //! Every end is persisted, then applied ([`PendingEnd`]): its ledger entry
 //! is written while the run in memory keeps its earlier state, and only
 //! then do readers, waiters, the task graph, cards and wakes see it. So no
 //! caller learns an outcome a crash could undo.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -23,11 +28,14 @@ use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::orchestrator::engine::OrchestratorEngine;
-use crate::acp::orchestrator::ledger::{ContinueClaim, LedgerEntry, LedgerState, LedgerWrite};
+use crate::acp::orchestrator::ledger::{
+    ContinueClaim, LedgerEntry, LedgerState, LedgerWrite, OwedWake,
+};
 use crate::acp::orchestrator::lifecycle::now_millis;
 use crate::acp::orchestrator::profiles::SubagentProfile;
 use crate::acp::orchestrator::run::{
     bounded, CallerRef, ChildRun, RunEnd, RunId, RunLedger, RunSummary, SaveWarning, SendRequest,
+    StopOrigin,
 };
 use crate::acp::orchestrator::send::HostResume;
 use crate::acp::orchestrator::tasks::TaskRunOutcome;
@@ -103,6 +111,83 @@ impl OrchestratorEngine {
             self.handle.spawn(async move {
                 engine.resume_when_owned(run).await;
             });
+        }
+    }
+
+    /// Boot: queue the wakes the last host still owed, those of a chat
+    /// together. They go out after the first retry delay, once the rest of
+    /// the host is up, or with the chat's own next turn end.
+    pub(crate) fn resend_owed_wakes(self: &Arc<Self>) {
+        let mut chats: BTreeMap<String, Vec<WakeNotice>> = BTreeMap::new();
+        for entry in self.durable.entries() {
+            // Not from the engine's own ledger, which keeps few ended runs.
+            let run = entry.to_run();
+            let Some(owed) = entry.owed_wake else {
+                continue;
+            };
+            let summary = run.summary(self.durable.on_disk());
+            let notice = settled_notice(&run, summary, Some(owed));
+            chats.entry(entry.root_chat_id).or_default().push(notice);
+        }
+        for (root, notices) in chats {
+            log::info!(
+                "[orchestrator] {} run(s) ended before the restart and chat {} was not told; \
+                 sending the wake again",
+                notices.len(),
+                crate::logging::redact_session_id(&root)
+            );
+            self.enqueue_for_retry(root, notices);
+        }
+    }
+
+    /// The parent chats know the outcome of `ends` (run id, ended at).
+    pub(super) fn clear_owed_wakes(&self, ends: &[(String, u64)]) {
+        self.forget_owed(|entry, owed| is_one_of(ends, entry, owed));
+    }
+
+    /// Save that the owed wakes of `ends` go out in the turn `turn_id`. An
+    /// error means a crash could send them again under another id. A ledger
+    /// that is never written owes the next boot nothing, so there is none.
+    pub(super) fn note_wake_turn(
+        &self,
+        ends: &[(String, u64)],
+        turn_id: &str,
+    ) -> Result<(), String> {
+        let staged = self
+            .durable
+            .stage_owed(|entry, owed| is_one_of(ends, entry, owed), Some(turn_id));
+        match staged {
+            Some(write) if !self.durable.is_read_only() => self.durable.commit(write),
+            _ => Ok(()),
+        }
+    }
+
+    /// A closed chat is told nothing more.
+    pub(super) fn forget_owed_wakes_of(&self, root: &str) {
+        self.forget_owed(|entry, _| entry.root_chat_id == root);
+    }
+
+    /// The parent read the outcome `read` with a tool: no wake reports it. A
+    /// run that was resumed since has another end, which still wakes.
+    pub(super) fn outcome_read(&self, root: &str, read: &RunSummary) {
+        {
+            let ledger = self.ledger.lock();
+            let is_newest = ledger.runs.get(&read.run).is_none_or(|entry| {
+                entry.summary(self.durable.on_disk()).ended_at == read.ended_at
+            });
+            if is_newest {
+                self.wake.acknowledge(root, &read.run);
+            }
+        }
+        self.forget_owed(|entry, owed| {
+            entry.run_id == read.run.0 && read.ended_at == Some(owed.ended_at)
+        });
+    }
+
+    /// Nothing is owed any more for the wakes `pick` names.
+    fn forget_owed(&self, pick: impl Fn(&LedgerEntry, &OwedWake) -> bool) {
+        if let Some(write) = self.durable.stage_owed(pick, None) {
+            self.durable.commit_logged(write);
         }
     }
 
@@ -286,12 +371,17 @@ impl OrchestratorEngine {
             let entry = ledger.runs.get_mut(run).filter(|e| e.is_interrupted());
             entry.and_then(|entry| {
                 let result = entry.result.clone();
-                PendingEnd::begin(entry, end, now_millis(), result)
+                let (pending, mut record) = PendingEnd::begin(entry, end, now_millis(), result)?;
+                if wakes_parent(entry, &pending.end) {
+                    record.owed_wake = Some(OwedWake::new(pending.at_ms));
+                }
+                Some((pending, record))
             })
         };
         let Some((pending, record)) = begun else {
             return;
         };
+        let owed = record.owed_wake.clone();
         let warning = self.save_ends(vec![record]).await;
         let (root, record, notice) = {
             let mut ledger = self.ledger.lock();
@@ -301,10 +391,8 @@ impl OrchestratorEngine {
             let Some(entry) = ledger.runs.get(run) else {
                 return;
             };
-            let notice = entry
-                .parent_run
-                .is_none()
-                .then(|| settled_notice(entry, applied.summary.clone()));
+            let notice = wakes_parent(entry, &pending.end)
+                .then(|| settled_notice(entry, applied.summary.clone(), owed));
             let staged = (entry.root.clone(), entry.record(), notice);
             applied.wake();
             staged
@@ -324,12 +412,36 @@ impl OrchestratorEngine {
         }
         if let Some(notice) = notice {
             self.enqueue_and_deliver(root, notice);
+        } else {
+            // The chat closed while the end was being saved.
+            self.clear_owed_wakes(&[(run.0.clone(), pending.at_ms)]);
         }
     }
 }
 
-/// The wake notice of a run that just ended.
-pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotice {
+fn is_one_of(ends: &[(String, u64)], entry: &LedgerEntry, owed: &OwedWake) -> bool {
+    ends.iter()
+        .any(|(run, ended_at)| *run == entry.run_id && *ended_at == owed.ended_at)
+}
+
+/// Whether the parent chat of `run` is woken for its end `end`: a stop the
+/// parent or the user asked for is no news, nor is one of a closed chat.
+pub(super) fn wakes_parent(run: &ChildRun, end: &RunEnd) -> bool {
+    let is_news = match (end, run.stop_origin) {
+        (_, Some(StopOrigin::ChatClosed)) => false,
+        (RunEnd::Completed | RunEnd::Failed(_) | RunEnd::Interrupted, _) => true,
+        (RunEnd::Cancelled, None) => true,
+        (RunEnd::Cancelled, Some(StopOrigin::Parent | StopOrigin::User)) => false,
+    };
+    is_news && run.parent_run.is_none()
+}
+
+/// The wake notice of a run that ended.
+pub(super) fn settled_notice(
+    entry: &ChildRun,
+    summary: RunSummary,
+    owed: Option<OwedWake>,
+) -> WakeNotice {
     WakeNotice::Settled {
         run: WakeRun {
             run_id: entry.run.clone(),
@@ -337,12 +449,14 @@ pub(super) fn settled_notice(entry: &ChildRun, summary: RunSummary) -> WakeNotic
             agent_name: entry.identity.name.clone(),
             agent_id: entry.identity.agent_id.clone(),
             config_id: entry.identity.config_id.clone(),
+            work: entry.work.clone(),
         },
         state: summary.state,
         result: summary.result,
         error: summary.error,
         workspace: summary.workspace,
         graph_line: None,
+        owed,
     }
 }
 
