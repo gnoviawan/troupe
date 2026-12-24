@@ -681,11 +681,11 @@ fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
     let mut s = scene(crew::simple_scene);
     let moved = "Troupe moved this chat from Claude account Work to Home because Work reached its weekly limit.";
     let item = json!({"kind": "settled", "runId": "r1", "title": "Count the stock", "agentName": "Codex", "state": "completed"});
-    let update = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": [item]}});
+    let sub_agents = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": [item]}});
     let posts = json!([
         {"id": "turn:claude-limit-1", "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": moved}]},
         {"id": "turn:subagent-wake-1", "role": "user", "streaming": false, "timestamp": 0.0,
-         "blocks": [{"type": "text", "text": "[Troupe] 1 reported back.", "_meta": update}]},
+         "blocks": [{"type": "text", "text": "[Troupe] 1 reported back.", "_meta": sub_agents}]},
     ]);
     let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
     s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);

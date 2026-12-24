@@ -74,7 +74,7 @@ impl State {
     }
 
     /// A phone's way out of a member's or a group's page: to Code when it was opened there.
-    pub(super) fn leave_crew_page(&mut self) {
+    pub(crate) fn leave_crew_page(&mut self) {
         let Some(home) = self.page_from_code().map(|from| from.home) else {
             self.open_crew_page(CrewPage::Today);
             return;
