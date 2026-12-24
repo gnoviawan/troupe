@@ -372,9 +372,10 @@ class AppRoutesScreenshotTest {
         type("")
         composeRule.waitForIdle()
         val tags = listOf("composer-input", "composer-add", "agent-picker", "composer-mic", "composer-send")
-        val top = composeRule.onNodeWithTag("composer-input").getUnclippedBoundsInRoot().top
+        // The field's tag is on a box the card merges, so only the unmerged tree has it.
+        val top = composeRule.onNodeWithTag("composer-input", useUnmergedTree = true).getUnclippedBoundsInRoot().top
         return tags.associateWith { tag ->
-            val at = composeRule.onNodeWithTag(tag).assertIsDisplayed().getUnclippedBoundsInRoot()
+            val at = composeRule.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
             listOf(at.left, at.top - top, at.right, at.bottom - top).map { it.value.roundToInt() }
         }
     }
