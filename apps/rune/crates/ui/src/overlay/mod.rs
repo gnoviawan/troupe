@@ -95,9 +95,10 @@ const CORNER_POINT: &str = "overlay-corner-point";
 /// Puts `e` at the window's bottom-right corner, [`CORNER_INSET`] in, over the rest of the layer
 /// (push it last). Rune's modal stack makes everything outside the top modal inert, and `e` is
 /// exempt: it takes presses while a modal is open, and the modal keeps focus, typing and Escape,
-/// as React's `z-60` Computer Use corner host sits above its `z-50` dialogs.
+/// as React's `z-60` Computer Use corner host sits above its `z-50` dialogs. A press on a control
+/// in `e` still focuses it unless the control has `preserve_focus_on_press` too.
 pub fn corner(e: El) -> El {
-    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0).modal_exempt(true)
+    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0).modal_exempt(true).preserve_focus_on_press(true)
 }
 
 thread_local! {
