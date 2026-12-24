@@ -2295,12 +2295,19 @@ impl AcpManager {
         let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, reply }).await;
         // A closed chat stops its orchestrated subagents, whatever the agent
         // answered: their own agents are private and would otherwise keep
-        // running unnoticed.
-        if let Some(engine) = crate::acp::orchestrator::installed() {
+        // running unnoticed. A chat that moved to another agent is not
+        // closed: only what this agent raised goes (#3485).
+        let moved = self.chat_moved_from(&closed_session, agent_id);
+        if moved {
+            log::info!(
+                "[acp] agent {agent_id} closed its copy of session {}, which another agent holds",
+                crate::logging::redact_session_id(&closed_session)
+            );
+        } else if let Some(engine) = crate::acp::orchestrator::installed() {
             engine.chat_closed(&closed_session).await;
         }
         closed?;
-        self.release_session_tickets(&closed_session, None);
+        self.release_session_tickets(&closed_session, moved.then_some(agent_id));
         Ok(())
     }
 

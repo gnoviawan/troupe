@@ -854,6 +854,7 @@ pub(super) async fn run_command_loop(
                             );
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
+                            &req_agent_id,
                             &session_id.0,
                             was_ephemeral,
                         )
@@ -902,6 +903,7 @@ pub(super) async fn run_command_loop(
                     if result.is_ok() {
                         result = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
+                            &req_agent_id,
                             &session_id.0,
                             was_ephemeral,
                         )
