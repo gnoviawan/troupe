@@ -1,6 +1,6 @@
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 
-use crate::tests::{runtime_with, showing_alpha, tap};
+use crate::tests::{runtime_at, runtime_with, showing_alpha, tap};
 use crate::{Route, State};
 
 fn window() -> Runtime<State> {
@@ -86,7 +86,8 @@ fn the_command_palette_opens_and_closes_at_once() {
 /// The swap lands its own commit alone: a small part moving afterwards still animates.
 #[test]
 fn a_panel_opened_after_a_swap_still_fades_in() {
-    let mut rt = window();
+    // The side panel opens only once the shell's layout is read.
+    let mut rt = runtime_at((1280.0, 800.0));
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "settings-back");
     tap(&mut rt, "tool-strip-changes");
