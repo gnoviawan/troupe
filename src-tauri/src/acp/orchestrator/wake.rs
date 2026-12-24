@@ -507,7 +507,13 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    if !is_busy {
+                    // The chat says why; the updates go with its next turn. A
+                    // retry would only say it again.
+                    let is_final = matches!(
+                        error,
+                        PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped
+                    );
+                    if !is_busy && !is_final {
                         self.schedule_retry(root);
                     }
                     return;

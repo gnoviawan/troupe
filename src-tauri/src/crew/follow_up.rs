@@ -7,7 +7,8 @@
 //! is visible instead of silently dropped. After a restart [`resume_queued`]
 //! goes on with what is still queued. The turn id is the same each time, so a
 //! chat that already took an edit does not run it again. A turn the crew
-//! starts in that chat, for a group or a routine, waits for the edit.
+//! starts in that chat, for a group or a routine, waits for the edit. A
+//! member that cannot ask first and a Stop end the edit at once.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use super::requests::{ApprovalRequest, FollowUp, MAX_EDIT_AGE_MS};
 use super::store::now_ms;
 use super::CrewStore;
 use crate::acp::{AcpManager, SessionId};
-use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
+use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell_refused, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
 /// Starts the id of the turn that hands the user's version over.
@@ -65,7 +66,7 @@ fn send_edits(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &Arc<CrewS
         while let Some((entry, text)) = store.requests.next_edit(&session) {
             let Some(outcome) = deliver(&acp, &relay, &store, &entry, &text).await else { continue };
             if outcome == FollowUp::NotDelivered {
-                log::warn!("[crew-approvals] edited follow-up gave up; its chat could not take it in time");
+                log::warn!("[crew-approvals] edited follow-up gave up; its chat did not take it");
             }
             store.requests.set_follow_up(&entry.request_id, outcome);
         }
@@ -99,7 +100,7 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
         // the one that goes on with the interrupted work.
         if let Some(agent_id) = owner.filter(|_| !acp.is_host_moving(&entry.session_id)) {
             let request = PromptTurnRequest {
-                agent_id, session_id: session_id.clone(),
+                agent_id: agent_id.clone(), session_id: session_id.clone(),
                 content: blocks.clone(), record_content: blocks.clone(),
                 turn_id: Some(format!("{EDIT_TURN}{}", entry.request_id)), origin: TurnOrigin::User,
             };
@@ -117,6 +118,13 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Ok(PromptAdmission::Receipt(_)) => return Some(FollowUp::Delivered),
                 // Another agent takes the chat over; it is found by the next try.
                 Err(PromptTurnError::NotOwned) => {}
+                // Final: another try would only say the same in the chat again,
+                // and nobody expects a stopped message to go out later.
+                Err(error @ (PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped)) => {
+                    tell_refused(acp, &agent_id, &session_id, &error);
+                    log::warn!("[crew-approvals] edited follow-up is not sent ({})", error.kind());
+                    return Some(FollowUp::NotDelivered);
+                }
                 Err(error) if refused || crate::acp::chat_turn::is_busy(&error) => {}
                 Err(error) => {
                     refused = true;
