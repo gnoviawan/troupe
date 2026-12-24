@@ -366,6 +366,28 @@ impl SavedHosts {
         Some(host)
     }
 
+    /// Saved computers that came from the Connect server at `connect_url` and are not in
+    /// `listed`. Only Connect advertises a relay route, so an advertised one names the server
+    /// a computer came from. A manual route means the user paired it directly, and it stays.
+    /// Reads the stored routes, not the pruned ones: an entry left behind for longer than the
+    /// route TTL still has to be recognized.
+    #[must_use]
+    pub fn hosts_off_account(&self, connect_url: &str, listed: &HashSet<String>) -> Vec<SavedHost> {
+        let Some(origin) = normalize_route_url(connect_url) else { return Vec::new() };
+        let from_account = |route: &SavedHostRoute| {
+            route.source == SavedRouteSource::Advertised && route.kind == RouteKind::Relay && route.url == origin
+        };
+        self.hosts
+            .values()
+            .filter(|host| {
+                !listed.contains(&host.id)
+                    && host.routes.iter().any(from_account)
+                    && !host.routes.iter().any(|route| route.source == SavedRouteSource::Manual)
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Remove only `host_id` from the saved-host map.
     pub fn remove_host(&mut self, host_id: &str) -> bool {
         self.hosts.remove(host_id).is_some()

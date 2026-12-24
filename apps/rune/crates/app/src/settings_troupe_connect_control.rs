@@ -116,6 +116,9 @@ impl State {
                         log::info!("[troupe-connect] Connect session expired (401); clearing session");
                         self.troupe_connect_session_expired();
                     }
+                    Err(err) if self.troupe_connect.account_watch.quiet_seq == Some(seq) => {
+                        log::info!("[troupe-connect] a background fleet read failed: status={}", err.status);
+                    }
                     Err(err) => self.troupe_connect.model.record_failure(
                         err.code.as_deref(),
                         &err.message,
@@ -123,6 +126,9 @@ impl State {
                     ),
                 }
                 self.add_computer_fleet_answered(seq, read);
+                if read {
+                    self.forget_hosts_off_account();
+                }
             }
             ConnectControlAsk::GithubRepos {
                 connect_url,

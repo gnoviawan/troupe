@@ -469,6 +469,32 @@ export class SavedHostsStore {
     })
   }
 
+  /**
+   * Saved computers that came from the Connect server at `connectUrl` and are not in
+   * `listed`. Only Connect advertises a relay route, so an advertised one names the server
+   * a computer came from. A manual route means the user paired it directly, and it stays.
+   * Reads the stored routes, not the pruned ones: an entry left behind for longer than
+   * the route TTL still has to be recognized.
+   */
+  async hostsOffAccount(connectUrl: string, listed: ReadonlySet<string>): Promise<SavedHost[]> {
+    const origin = normalizeRouteUrl(connectUrl)
+    if (!origin) return []
+    return this.mutate(async () => {
+      const backend = await this.backend
+      return (await backend.getAll())
+        .filter(isHost)
+        .filter(
+          (host) =>
+            !listed.has(host.id) &&
+            host.routes.some(
+              (route) =>
+                route.source === 'advertised' && route.kind === 'relay' && route.url === origin
+            ) &&
+            !host.routes.some((route) => route.source === 'manual')
+        )
+    })
+  }
+
   async removeHost(hostId: string): Promise<void> {
     return this.mutate(async () => {
       const backend = await this.backend

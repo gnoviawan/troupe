@@ -16,9 +16,9 @@ import type { ContentBlock } from '@/lib/acp-api'
 import { getActiveHostId } from '@/lib/host-context'
 import { logFrontendError } from '@/lib/log-api'
 import { getPageHostId } from '@/lib/page-host'
-import { savedHostsStore } from '@/lib/saved-hosts'
 import { openerApi } from '@/lib/tauri-opener-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { forgetHostsOffAccount, syncFleetIntoSavedHosts } from './account-hosts'
 import {
   approveHeadlessHostRequest,
   type ConnectApiError,
@@ -183,7 +183,11 @@ export interface TroupeConnectState {
   setComposerTargetRepo: (repo: ConnectRemoteRepo | null) => void
   clearError: () => void
   initialize: () => Promise<void>
-  refresh: () => Promise<void>
+  /**
+   * Re-read the account. `background` reads only the computers and stays quiet: no
+   * loading state, no repository listing, and a failed read changes nothing on screen.
+   */
+  refresh: (options?: { background?: boolean }) => Promise<void>
   signInDevOrToken: (input: { githubToken?: string; devLogin?: string }) => Promise<boolean>
   signInViaSystemBrowser: () => Promise<boolean>
   /**
@@ -213,45 +217,6 @@ export interface TroupeConnectState {
   }) => Promise<void>
   approvePendingHost: (requestId: string, code: string) => Promise<boolean>
   removeFleetHost: (hostId: string) => Promise<void>
-}
-
-/**
- * The Connect computers to save as remote hosts. On desktop the host switcher
- * already lists this computer as "This computer", so this host's own Connect
- * record is never saved as a remote host: it would list this PC twice and
- * route it to itself through the relay (#2840). A web page served by a host
- * skips that host too: the page reaches it over its own origin. The hosted
- * web app has no page host and saves every computer.
- */
-export function fleetHostsToSave(
-  hosts: readonly FleetHostRecord[],
-  thisHostId: string | null
-): FleetHostRecord[] {
-  return thisHostId ? hosts.filter((h) => h.hostId !== thisHostId) : [...hosts]
-}
-
-async function syncFleetIntoSavedHosts(
-  hosts: readonly FleetHostRecord[],
-  thisHostId: string | null
-): Promise<void> {
-  const store = savedHostsStore()
-  const now = Date.now()
-  for (const h of fleetHostsToSave(hosts, thisHostId)) {
-    try {
-      await store.upsertHost(
-        {
-          id: h.hostId,
-          displayName: h.displayName,
-          publicSpki: h.publicSpki,
-          generation: 1
-        },
-        h.routes,
-        now
-      )
-    } catch {
-      // Ignore pinned key mismatch on stale entries; surfaced at connect time.
-    }
-  }
 }
 
 /**
@@ -475,7 +440,10 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     await get().refresh()
   },
 
-  refresh: async () => {
+  refresh: async (options) => {
+    const background = options?.background === true
+    // A read on its way covers this one, and publishing first would make it stale.
+    if (background && get().loading) return
     const gen = authGeneration
     const seq = ++refreshSeq
     const storeSessionAtStart = get().session
@@ -492,14 +460,17 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       return currentToken !== null && currentToken !== tokenAtStart
     }
 
-    set({ loading: true })
+    if (!background) set({ loading: true })
     const currentUrl = get().connectUrl
 
-    const [meta, hostStatus, hostRepos] = await Promise.all([
-      fetchConnectMeta(session?.connectUrl ?? currentUrl).catch(() => null),
-      fetchHostConnectStatus().catch(() => null),
-      fetchActiveHostGithubRepos().catch(() => null)
-    ])
+    const [meta, hostStatus, hostRepos] = background
+      ? // This computer's own id keeps it out of the saved ones, so it is never left unknown.
+        [null, get().hostStatus ?? (await fetchHostConnectStatus().catch(() => null)), null]
+      : await Promise.all([
+          fetchConnectMeta(session?.connectUrl ?? currentUrl).catch(() => null),
+          fetchHostConnectStatus().catch(() => null),
+          fetchActiveHostGithubRepos().catch(() => null)
+        ])
 
     if (isStale()) return
 
@@ -515,7 +486,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
       try {
         const [fleet, repos] = await Promise.all([
           fetchConnectFleet(session),
-          fetchConnectGithubRepos(session).catch(() => [])
+          background ? [] : fetchConnectGithubRepos(session).catch(() => [])
         ])
         if (isStale()) return
         fleetHosts = fleet.hosts
@@ -528,14 +499,14 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
           user: fleet.user
         }
         savePersistedConnectSession(updatedSession)
-        await syncFleetIntoSavedHosts(
-          fleet.hosts,
-          isTauriContext()
-            ? getActiveHostId() === 'local'
-              ? (hostStatus?.hostId ?? null)
-              : null
-            : getPageHostId()
-        )
+        const thisHostId = isTauriContext()
+          ? getActiveHostId() === 'local'
+            ? (hostStatus?.hostId ?? null)
+            : null
+          : getPageHostId()
+        await syncFleetIntoSavedHosts(fleet.hosts, thisHostId)
+        if (isStale()) return
+        await forgetHostsOffAccount(session.connectUrl, fleet.hosts, thisHostId)
         if (isStale()) return
       } catch (err) {
         if (isStale()) return
@@ -545,6 +516,8 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
           updatedSession = null
           fleetHosts = []
           entitlement = null
+        } else if (background) {
+          return
         } else {
           // Say the list could not be refreshed (a reply over the size cap,
           // a network error) instead of leaving it silently stale.
@@ -597,9 +570,8 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
     shownFleetError = fleetError
     set({
       error: nextError,
-      loading: false,
-      meta,
-      hostStatus,
+      // Another action may have changed these while a background read was out.
+      ...(background ? {} : { loading: false, meta, hostStatus }),
       session: updatedSession,
       entitlement,
       fleetHosts,
@@ -609,7 +581,7 @@ export const useTroupeConnectStore = create<TroupeConnectState>((set, get) => ({
         fleetError === null ? (updatedSession?.sessionToken ?? null) : get().fleetReadFor,
       fleetError,
       pendingRequests,
-      githubRepos: [...mergedMap.values()],
+      githubRepos: background && !unauthorized ? get().githubRepos : [...mergedMap.values()],
       composerTargetHostId: nextComposerTargetHostId,
       composerTargetRepo: nextComposerTargetRepo
     })
