@@ -9,11 +9,25 @@ import type { SessionId } from '@/lib/acp-api'
 import type { ChatMessage } from './types'
 
 const heads = new Map<SessionId, string>()
-/** Chats whose window came out of the host's history, so messages may exist before it. */
-const durable = new Set<SessionId>()
+/**
+ * Chats whose window came out of the host's history, so messages may exist
+ * before it, each with the first row the host put there. That row's `seq` is
+ * its host-log position even under a `turn:` id, whose live rows carry a
+ * renderer counter instead.
+ */
+const durable = new Map<SessionId, Pick<ChatMessage, 'id' | 'seq'> | undefined>()
 
-export function noteDurableHistory(sessionId: SessionId): void {
-  durable.add(sessionId)
+export function noteDurableHistory(
+  sessionId: SessionId,
+  first?: Pick<ChatMessage, 'id' | 'seq'>
+): void {
+  durable.set(sessionId, first ?? durable.get(sessionId))
+}
+
+/** The host-log seq of `messageId`, when it is the first row a host payload gave the window. */
+export function hostHeadSeq(sessionId: SessionId, messageId: string): number | undefined {
+  const first = durable.get(sessionId)
+  return first?.id === messageId ? first.seq : undefined
 }
 
 /** Record that `messageId` is the first message of `sessionId`'s history. */

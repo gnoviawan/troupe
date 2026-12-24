@@ -59,6 +59,7 @@ import {
 } from '../helpers'
 import {
   forgetHistoryHead,
+  hostHeadSeq,
   isHistoryHeadLoaded,
   noteDurableHistory,
   noteHistoryHead
@@ -724,9 +725,11 @@ export function trimLiveWindow(messages: ChatMessage[], sessionId: SessionId): C
  * The host-log cursor for one older page. A live `turn:*` or `msg-*` row
  * stores a renderer counter in `seq` and has no `hostSeq`, so it is not a
  * page cursor. Restored `snapshot:` and `user:seq-` rows keep the host
- * position on `seq`.
+ * position on `seq`, and so does a `turn:` row a host payload put first.
  */
-function pageCursor(message: ChatMessage): number | undefined {
+function pageCursor(sessionId: SessionId, message: ChatMessage): number | undefined {
+  const fromHost = hostHeadSeq(sessionId, message.id)
+  if (fromHost !== undefined) return fromHost
   const unstamped =
     message.hostSeq === undefined &&
     (message.id.startsWith('turn:') || message.id.startsWith('msg-'))
@@ -779,7 +782,7 @@ async function visiblePagePastHidden(
   first: SessionPayload
 ): Promise<ChatMessage[]> {
   let payload = first
-  let cursor = pageCursor(head)
+  let cursor = pageCursor(sessionId, head)
   for (let hop = 0; hop < 8; hop++) {
     const anchored = olderVisibleRows(
       payload,
@@ -1175,7 +1178,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         // unhandled promise rejection in the UI — the reader keeps the current
         // view and can retry by scrolling up again.
         const cursorHead = get().messages[sessionId]?.[0]
-        const cursor = cursorHead ? pageCursor(cursorHead) : undefined
+        const cursor = cursorHead ? pageCursor(sessionId, cursorHead) : undefined
         const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
         let payload: SessionPayload | null = null
         // A stamped head that is not a switch splice asks for one older page.
@@ -1336,6 +1339,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           // prepended so the next coalesced flush keeps them (no load→trim thrash
           // while a turn streams and the reader is scrolled up).
           backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
+          if (!origin && !crossedSeam) noteDurableHistory(sessionId, deduped[0])
           return {
             messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
           }

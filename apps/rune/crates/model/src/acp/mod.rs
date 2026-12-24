@@ -457,6 +457,10 @@ pub struct Book {
     /// top on screen does not read the payload again.
     #[serde(skip)]
     pub(crate) at_oldest: BTreeMap<String, String>,
+    /// Per session, the first row a host payload gave the window and its host-log seq. A `turn:`
+    /// row holds that position on `seq` only when it came from the host (`hostHeadSeq`).
+    #[serde(skip)]
+    pub(crate) host_heads: BTreeMap<String, (String, f64)>,
     /// Sessions whose history is known durable, so their window may trim.
     #[serde(skip)]
     pub(crate) durable_history: BTreeSet<String>,

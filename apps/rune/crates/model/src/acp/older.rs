@@ -168,6 +168,26 @@ pub(crate) fn is_persisted_twin(
 }
 
 impl State {
+    /// `pageCursor`: the host-log seq the next older page ends at. None for a spliced head and
+    /// for a live row the host has not stamped, which need the whole transcript.
+    pub fn older_cursor(&self, session_id: &str) -> Option<f64> {
+        let head = self.messages.get(session_id)?.first()?;
+        self.host_position(session_id, head).filter(|_| !head.id.starts_with(SPLICE))
+    }
+
+    fn host_position(&self, session_id: &str, message: &ChatMessage) -> Option<f64> {
+        let noted = self.book.host_heads.get(session_id).filter(|(id, _)| *id == message.id);
+        noted.map(|(_, seq)| *seq).or_else(|| host_seq_of(message))
+    }
+
+    /// `first`, a row of a host payload, now starts the window.
+    pub(super) fn note_host_head(&mut self, session_id: &str, first: Option<&ChatMessage>) {
+        let first = first.filter(|row| !row.id.starts_with(SPLICE));
+        if let Some((id, seq)) = first.and_then(|row| Some((row.id.clone(), row.seq.filter(|seq| seq.is_finite())?))) {
+            self.book.host_heads.insert(session_id.to_owned(), (id, seq));
+        }
+    }
+
     /// `loadOlderMessages`. One load per session at a time.
     pub(crate) fn load_older_messages(
         &mut self,
@@ -277,7 +297,7 @@ impl State {
         let Some(oldest) = anchor_index(&rows, &head.id, anchor_host_seq(&head, &rows)) else {
             // A follow-up page ends before the window head. Its rows are older
             // history, not a failed anchor.
-            let head_seq = host_seq_of(&head);
+            let head_seq = self.host_position(session_id, &head);
             let ends_before = head_seq.is_some_and(|head_seq| {
                 rows.iter().filter_map(|message| host_seq_of(message)).all(|seq| seq < head_seq)
             });
@@ -337,7 +357,7 @@ impl State {
         // head while the host says more stored messages exist.
         if page.is_empty() {
             if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
-                let head_seq = host_seq_of(&head);
+                let head_seq = self.host_position(session_id, &head);
                 let floor = payload
                     .get("messages")
                     .and_then(Value::as_array)
@@ -420,6 +440,7 @@ impl State {
             return;
         }
         kept.reverse();
+        self.note_host_head(session_id, kept.first());
         *self
             .book
             .backfill_counts

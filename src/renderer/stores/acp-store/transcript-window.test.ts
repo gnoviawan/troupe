@@ -615,6 +615,31 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     ])
   })
 
+  it('(c0d) a page that starts on a prompt is followed by the page before it', async () => {
+    const sid = 's-prompt-head'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(6)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const prompt = { ...buildMessages(5)[4], id: 'turn:t4', role: 'user' as const }
+    const page = (messages: ChatMessage[], exhausted: boolean) => ({
+      metadata: fakeMetadata(sid, messages.length),
+      messages,
+      exhausted
+    })
+    vi.mocked(loadSessionPayloadBefore)
+      .mockResolvedValueOnce(page([prompt, buildMessages(6)[5], live[0]], false))
+      .mockResolvedValueOnce(page([...buildMessages(4).slice(2), prompt], false))
+    await useAcpStore.getState().loadOlderMessages(sid, 2)
+    await useAcpStore.getState().loadOlderMessages(sid, 2)
+    expect(loadSessionPayloadBefore).toHaveBeenLastCalledWith(sid, prompt.seq, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().messages[sid][0].id).toBe('m2')
+  })
+
   it('(c0c) a hidden-only page does not end scroll-back while the host is not exhausted', async () => {
     const sid = 's-hidden-page'
     seedSession(sid, 'agent-1', false)
