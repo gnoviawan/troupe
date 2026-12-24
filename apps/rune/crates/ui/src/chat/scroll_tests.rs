@@ -183,6 +183,69 @@ fn opening_a_chat_at_its_end_loads_nothing_older() {
     assert_eq!(older_loads(&short), 0, "nor is a chat that fits the viewport");
 }
 
+/// `c1` opened from the host's newest 50 messages, the ones `role` and `text` give.
+fn opened_from_tail(role: fn(usize) -> &'static str, text: fn(usize) -> String) -> Runtime<S> {
+    let mut s = S::default();
+    let mut step = |acp: &mut acp::State, event| acp::step(acp, event, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+    let open = serde_json::from_value(json!({ "openHistorySession": ["c1"] })).unwrap();
+    let read = step(&mut s.acp, open).into_iter().find(|e| matches!(e, acp::Effect::ReadSessionPayload { .. })).expect("the tail read");
+    let messages: Vec<_> = (0..50).map(|n| message_row(&format!("m{n}"), role(n), &text(n), 100 + n)).collect();
+    let payload = json!({ "metadata": { "id": "c1", "agentId": "a1", "status": "closed", "lastSeq": 149 }, "messages": messages });
+    step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(payload))));
+    let mut rt = Runtime::new(s, view, (800.0, 600.0), Env::new(true, 1.0));
+    settle(&mut rt);
+    rt
+}
+
+fn message_row(id: &str, role: &str, text: &str, seq: usize) -> serde_json::Value {
+    json!({ "id": id, "role": role, "streaming": false, "timestamp": seq as f64 * 1000.0, "seq": seq, "blocks": [{ "type": "text", "text": text }] })
+}
+
+/// One long turn: 50 messages that fold into "Worked" and the final reply.
+fn long_turn() -> Runtime<S> {
+    opened_from_tail(|n| if n % 2 == 0 { "thought" } else { "agent" }, |n| format!("Step {n}."))
+}
+
+#[test]
+fn a_cut_history_too_short_to_scroll_pages_older_messages_in() {
+    let mut rt = long_turn();
+    assert_eq!(older_loads(&rt), 1, "nothing to scroll, so the page before it is asked for");
+    rt.update_if(|s, _| {
+        let mut older = vec![message_row("ask", "user", "The prompt of the long turn", 40)];
+        older.extend((41..101).map(|seq| message_row(&if seq == 100 { "m0".into() } else { format!("s{seq}") }, "agent", "Earlier step.", seq)));
+        let page = json!({ "metadata": { "id": "c1", "lastSeq": 100 }, "messages": older, "exhausted": true });
+        let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 100 } };
+        acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Ok(Some(page))), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        true
+    });
+    settle(&mut rt);
+    let shows_prompt = rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("The prompt of the long turn"));
+    assert!(shows_prompt, "the reader sees the prompt without scrolling");
+    assert_eq!(older_loads(&rt), 2, "still short, so it asks again until the start of the chat");
+}
+
+#[test]
+fn a_failed_page_of_a_short_cut_history_waits_for_try_again() {
+    let mut rt = long_turn();
+    rt.update_if(|s, _| {
+        let read = acp::Effect::ReadSessionPayload { session_id: "c1".into(), read: acp::window::PayloadRead::Older { count: 50 } };
+        acp::step(&mut s.acp, acp::Event::SessionPayloadRead(read, Err("offline".into())), &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
+        true
+    });
+    settle(&mut rt);
+    arrive(&mut rt, 200, 1);
+    assert_eq!(older_loads(&rt), 1, "a new row does not retry the read");
+    assert!(rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("Try again")));
+}
+
+#[test]
+fn a_cut_history_that_fills_the_viewport_waits_for_the_reader() {
+    let mut rt = opened_from_tail(|n| if n % 2 == 0 { "user" } else { "agent" }, |n| format!("Message {n}, a line of prose long enough to read."));
+    assert_eq!(older_loads(&rt), 0, "opening it reads nothing older");
+    scroll_to_top(&mut rt);
+    assert_eq!(older_loads(&rt), 1);
+}
+
 #[test]
 fn a_page_in_flight_shows_loading_earlier_messages() {
     let mut rt = chat(4);

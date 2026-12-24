@@ -6,7 +6,7 @@
 //!
 //! Tool calls draw as `ToolCallCard`s and thought runs as `ThoughtGroup`s; a subagent dispatch
 //! draws nothing here, its row is in the agents tray above the composer (`agents_tray*.rs`). Scrolling up to the first row pages older messages in
-//! (`loadOlderMessages`); the virtual rows keep the reader's row in place across the prepend.
+//! (`loadOlderMessages`), and so does a cut history too short to fill the viewport; the virtual rows keep the reader's row in place across the prepend.
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
 pub mod agents_tray;
@@ -952,9 +952,14 @@ pub fn transcript_on<S: 'static>(
             },
         )
         .on_visible_rows(move |s: &mut S, range| {
-            // Reverse infinite scroll on the reader's intent only: scrolled up off the end to
-            // the first row. The model loads one page at a time and stops at the head.
-            if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
+            // The first row shows: page older messages in for a reader who scrolled up to it,
+            // and for a reader still at the end of a cut history. The newest messages of one
+            // long turn fold into a row or two, too short to scroll up from, so waiting for the
+            // scroll would leave everything before them out of reach. A failed page waits for
+            // Try again. The model loads one page at a time and stops at the head.
+            let acp_state = (lenses.acp)(s);
+            let unfilled = acp_state.history_cut(&visible.session) && !acp_state.older_failed(&visible.session);
+            if range.start == 0 && !range.is_empty() && (unfilled || (lenses.reader)(s).is_away(&visible.session)) {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
             let open: Vec<bool> = visible

@@ -57,7 +57,12 @@ import {
   withCommands,
   writeOptionsCacheFromSession
 } from '../helpers'
-import { forgetHistoryHead, isHistoryHeadLoaded, noteHistoryHead } from '../history-head'
+import {
+  forgetHistoryHead,
+  isHistoryHeadLoaded,
+  noteDurableHistory,
+  noteHistoryHead
+} from '../history-head'
 import { useAcpStore } from '../index'
 import { withRateLimit } from '../rate-limit'
 import { forgetRegistryMcpServers } from '../registry-mcp-fingerprints'
@@ -701,6 +706,7 @@ export function trimLiveWindow(messages: ChatMessage[], sessionId: SessionId): C
   // the pin-cap eviction churn) — never a cold-cache/untrimmable one, whose
   // pin slot would be phantom (no cache entry to protect).
   markSessionPayloadPinned(sessionId)
+  noteDurableHistory(sessionId)
   // Count trailing streaming messages (the in-flight tail — always retained).
   let streamingCount = 0
   for (let i = messages.length - 1; i >= 0; i--) {

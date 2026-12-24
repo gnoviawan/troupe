@@ -163,6 +163,7 @@ import {
   _resetHistorySeqWatermarksForTesting,
   _resetInFlightHistoryOpensForTesting,
   _resetLiveSwitchSourcesForTesting,
+  hasUnloadedHistory,
   initAcpEventListeners,
   isHistoryHeadLoaded,
   useAcpStore
@@ -1801,6 +1802,7 @@ describe('replay render dedup on reconnect (story 11 / CAP-3 client half)', () =
     // The window holds the whole conversation: Notes may treat a missing
     // excerpt source as gone.
     expect(isHistoryHeadLoaded('s-tail', useAcpStore.getState().messages['s-tail'])).toBe(true)
+    expect(hasUnloadedHistory('s-tail', useAcpStore.getState().messages['s-tail'])).toBe(false)
   })
 
   it('never truncates a windowed tail that opens mid-turn', async () => {
@@ -1840,6 +1842,7 @@ describe('replay render dedup on reconnect (story 11 / CAP-3 client half)', () =
     expect(installed[0].id).toBe('snapshot:agent:200')
     // A full tail window is a cut, not the head: older history may exist.
     expect(isHistoryHeadLoaded('s-window', installed)).toBe(false)
+    expect(hasUnloadedHistory('s-window', installed)).toBe(true)
   })
 
   it('restores the hidden-filtered transcript when session/load fails', async () => {

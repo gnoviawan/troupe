@@ -423,6 +423,9 @@ impl State {
             .rev()
             .find(|m| m.role == Role::Agent)
             .is_some_and(|m| text_blocks(m).any(|text| plan_fence_json(text).is_some()));
+        if head_anchored && projected.switches.is_empty() {
+            self.note_history_start(session_id, &messages);
+        }
         self.messages.insert(session_id.to_owned(), messages);
         let mut calls = projected.tool_calls;
         super::window::trim_live_tool_calls(&mut calls);
@@ -596,6 +599,13 @@ impl State {
         }
     }
 
+    /// A payload that holds the whole conversation proves its first visible message starts it.
+    fn note_history_start(&mut self, session_id: &str, messages: &[ChatMessage]) {
+        if let Some(first) = messages.first() {
+            self.mark_at_oldest(session_id, &first.id);
+        }
+    }
+
     /// Put the payload's transcript back after a failed load.
     pub(crate) fn restore_history_transcript(
         &mut self,
@@ -608,6 +618,9 @@ impl State {
         else {
             return;
         };
+        if head_anchored && projected.switches.is_empty() {
+            self.note_history_start(session_id, &projected.messages);
+        }
         self.messages
             .insert(session_id.to_owned(), projected.messages);
         let mut calls = projected.tool_calls;

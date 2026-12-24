@@ -523,6 +523,12 @@ impl State {
         self.book.at_oldest.get(session_id) == Some(&head.id)
     }
 
+    /// `hasUnloadedHistory`: the host holds this chat's history and nothing proves the loaded
+    /// window starts at its first message. A chat that only ran live has nothing to page in.
+    pub fn history_cut(&self, session_id: &str) -> bool {
+        self.book.durable_history.contains(session_id) && !self.history_complete(session_id)
+    }
+
     /// Whether an older-history page is in flight for `session_id`.
     pub fn loading_older(&self, session_id: &str) -> bool {
         self.book.loading_older.contains(session_id)

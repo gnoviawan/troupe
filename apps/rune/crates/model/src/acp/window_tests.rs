@@ -250,6 +250,21 @@ fn a_tail_opens_the_chat_without_the_whole_payload() {
     assert_eq!((ids[0], ids[HISTORY_TAIL_MESSAGES - 1]), ("m0", "m49"));
 }
 
+#[test]
+fn only_a_full_tail_leaves_older_messages_to_page_in() {
+    let opened = |messages: usize| {
+        let mut state = State::default();
+        let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+        read(&mut state, tail, Ok(Some(payload(messages))));
+        state
+    };
+    assert!(opened(HISTORY_TAIL_MESSAGES).history_cut("s1"), "a full tail may start mid-chat");
+    let mut whole = opened(HISTORY_TAIL_MESSAGES - 1);
+    assert!(!whole.history_cut("s1"), "a shorter tail is the whole chat");
+    assert_eq!(probes(&apply(&mut whole, json!({ "loadOlderMessages": ["s1", 50] }))), 0, "and scrolling up in it reads nothing");
+    assert!(!chat(3).history_cut("s1"), "a chat that only ran live has nothing older");
+}
+
 /// A full tail whose window opens on the reply to a prompt before it, and later holds a
 /// hidden turn (an empty prompt). Its tool calls span the whole session.
 fn cut_tail() -> Value {
