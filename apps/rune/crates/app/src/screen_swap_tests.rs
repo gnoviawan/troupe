@@ -5,6 +5,8 @@ use crate::{Route, State};
 
 fn window() -> Runtime<State> {
     let mut rt = runtime_with(showing_alpha(), (1280.0, 800.0));
+    // A bare test runtime has no app key handler, and Escape closes Settings through it.
+    rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
     rt.settle_all();
     rt.frame(0.048);
     rt
