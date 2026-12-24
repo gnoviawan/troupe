@@ -115,7 +115,8 @@ fn keychain_key(server_url: &str) -> String {
 /// file. The MCP probe dedupe reads it so a probe that read the old token is
 /// never joined after a sign-in or sign-out.
 /// Each count has a lock of its own, held while that server's token file is
-/// read or written with it, so slow file access holds up no other server.
+/// written with it, so slow file access holds up no other server. Only a write
+/// adds one: a lookup can be for any URL a client names.
 static TOKEN_GENERATIONS: LazyLock<Mutex<HashMap<String, std::sync::Arc<Mutex<u64>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -128,7 +129,11 @@ fn generation_lock(server_url: &str) -> std::sync::Arc<Mutex<u64>> {
 }
 
 pub fn token_generation(server_url: &str) -> u64 {
-    *generation_lock(server_url).lock()
+    let lock = TOKEN_GENERATIONS
+        .lock()
+        .get(server_url.trim_end_matches('/'))
+        .cloned();
+    lock.map_or(0, |generation| *generation.lock())
 }
 
 /// Run `write` on the stored token and count it, as one step. With `since`,
@@ -149,14 +154,35 @@ fn change_token(
     Ok(true)
 }
 
-/// The stored token with its generation, as one snapshot: read apart, a
-/// sign-in in between would pair its token with the generation before it.
+/// What `read` returns with the token's generation, as one snapshot: read
+/// apart, a sign-in in between would pair its token with the generation before
+/// it. A write takes the lock before it touches the file, so one that overlaps
+/// `read` shows as a new generation after it, and `read` runs again.
+fn with_generation<T>(server_url: &str, mut read: impl FnMut() -> T) -> (T, u64) {
+    let mut generation = token_generation(server_url);
+    loop {
+        let value = read();
+        let after = token_generation(server_url);
+        if after == generation {
+            return (value, generation);
+        }
+        generation = after;
+    }
+}
+
 fn load_token_and_generation(
     server_url: &str,
 ) -> Result<(Option<StoredToken>, u64), McpOAuthError> {
-    let lock = generation_lock(server_url);
-    let generation = lock.lock();
-    Ok((load_stored_token(server_url)?, *generation))
+    let (stored, generation) = with_generation(server_url, || load_stored_token(server_url));
+    Ok((stored?, generation))
+}
+
+/// The stored access token when it can be used as it is.
+fn usable_token(server_url: &str) -> Result<Option<String>, McpOAuthError> {
+    let (stored, _) = load_token_and_generation(server_url)?;
+    Ok(stored
+        .filter(|token| !is_token_expired(token))
+        .map(|token| token.access_token))
 }
 
 pub fn load_stored_token(server_url: &str) -> Result<Option<StoredToken>, McpOAuthError> {
@@ -180,32 +206,11 @@ fn write_token_file(server_url: &str, token: &StoredToken) -> Result<(), McpOAut
     let path = token_file_path(server_url)?;
     let json = serde_json::to_string(token)
         .map_err(|e| McpOAuthError::Keychain(format!("serialize: {e}")))?;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| McpOAuthError::Keychain(format!("create dir: {e}")))?;
-    }
-    // Create the token file with owner-only permissions (0600) on Unix so
-    // no other local account can read the bearer token. On non-Unix the
-    // default ACL still restricts to the creating user under a typical
-    // profile dir.
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|e| McpOAuthError::Keychain(format!("open: {e}")))?;
-        file.write_all(json.as_bytes())
-            .map_err(|e| McpOAuthError::Keychain(format!("write: {e}")))?;
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(&path, json).map_err(|e| McpOAuthError::Keychain(format!("write: {e}")))?;
-    }
+    // Owner-only (0600) on Unix so no other local account can read the bearer
+    // token; elsewhere the default ACL restricts it to the creating user under
+    // a typical profile dir. Replaced whole, so a reader never sees half of it.
+    crate::acp::atomic_file::replace_private(&path, json.as_bytes())
+        .map_err(|e| McpOAuthError::Keychain(format!("write: {e}")))?;
     Ok(())
 }
 
@@ -293,15 +298,19 @@ pub async fn get_valid_token(server_url: &str) -> Result<Option<String>, McpOAut
                 Ok(result) => result,
                 Err(_) => {
                     log::warn!("[mcp-oauth] token refresh timed out (url redacted)");
-                    Ok(None)
+                    // The user may have signed in while it was waiting.
+                    usable_token(server_url)
                 }
             }
         }
         Some(_) => {
-            let _ = change_token(server_url, Some(generation), || {
+            let removed = change_token(server_url, Some(generation), || {
                 remove_token_file(server_url)
             });
-            Ok(None)
+            match removed {
+                Ok(false) => usable_token(server_url),
+                _ => Ok(None),
+            }
         }
         None => Ok(None),
     }
@@ -346,10 +355,7 @@ async fn refresh_expired(server_url: &str) -> Result<Option<String>, McpOAuthErr
         return Ok(None);
     }
     log::info!("[mcp-oauth] token changed during its refresh, answer dropped (url redacted)");
-    let current = load_stored_token(server_url)?;
-    Ok(current
-        .filter(|token| !is_token_expired(token))
-        .map(|token| token.access_token))
+    usable_token(server_url)
 }
 
 /// Pick the `WWW-Authenticate` challenge from a `401` response, checking all

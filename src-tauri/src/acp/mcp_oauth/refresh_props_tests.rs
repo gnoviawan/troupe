@@ -288,22 +288,40 @@ async fn every_change_of_the_token_is_counted() {
 #[test]
 fn a_token_is_read_with_its_own_generation() {
     let _tokens = TokenDirGuard::new("refresh-snapshot");
+    // Once for a server nobody signed in to before, once for one with a token.
     let url = "http://127.0.0.1:9/snapshot";
+    for name in ["first", "second"] {
+        let mut reads = 0;
+        let (token, generation) = with_generation(url, || {
+            reads += 1;
+            if reads == 1 {
+                act(url, name.to_owned(), Some((true, true)));
+            }
+            load_stored_token(url).expect("a whole file")
+        });
+        assert_eq!(token.expect("a token").access_token, name);
+        assert_eq!(generation, token_generation(url), "{name}");
+        assert_eq!(reads, 2);
+    }
+}
+
+/// A file that is written while it is read is seen whole, old or new.
+#[test]
+fn a_token_is_never_read_half_written() {
+    let _tokens = TokenDirGuard::new("refresh-whole");
+    let url = "http://127.0.0.1:9/whole";
     let dir = super::tests::TOKEN_DIR_OVERRIDE.with(|slot| slot.borrow().clone());
-    let sign_in = |n: u64| act(url, format!("signed-{n}"), Some((false, true)));
-    sign_in(0);
-    let first = token_generation(url);
+    act(url, "signed".to_owned(), Some((false, true)));
     std::thread::scope(|scope| {
         let writer = scope.spawn(move || {
             super::tests::TOKEN_DIR_OVERRIDE.with(|slot| *slot.borrow_mut() = dir);
-            for n in 1..=2000 {
-                sign_in(n);
+            for _ in 0..300 {
+                act(url, "signed".to_owned(), Some((false, true)));
             }
         });
         while !writer.is_finished() {
-            let (stored, generation) = load_token_and_generation(url).expect("a whole file");
-            let name = stored.expect("a token").access_token;
-            assert_eq!(name, format!("signed-{}", generation - first));
+            let stored = load_stored_token(url).expect("a whole file");
+            assert_eq!(stored.expect("a token").access_token, "signed");
         }
     });
 }
@@ -319,4 +337,31 @@ fn servers_do_not_wait_for_each_other() {
     assert!(lock.try_lock().is_some(), "the other server's lock is free");
     act(other, "signed".to_owned(), Some((false, true)));
     assert_eq!(token_generation(other), 1);
+}
+
+/// A client can ask about any URL, so only a stored token may leave something behind.
+#[tokio::test]
+async fn a_lookup_leaves_nothing_behind() {
+    let _tokens = TokenDirGuard::new("refresh-lookup");
+    let url = "http://127.0.0.1:9/never-signed-in";
+    assert_eq!(token_generation(url), 0);
+    assert_eq!(get_valid_token(url).await.expect("no token"), None);
+    assert!(!TOKEN_GENERATIONS.lock().contains_key(url));
+}
+
+/// The refresh never ends, but the user signs in while it is waiting.
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_during_a_refresh_that_times_out_is_used() {
+    let _tokens = TokenDirGuard::new("refresh-timeout");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("a port");
+    let url = format!("http://{}/mcp", listener.local_addr().expect("an address"));
+    act(&url, "old".to_owned(), Some((true, true)));
+    let user = async {
+        tokio::time::sleep(REFRESH_TIMEOUT / 2).await;
+        act(&url, "new".to_owned(), Some((false, true)));
+    };
+    let (token, ()) = tokio::join!(get_valid_token(&url), user);
+    assert_eq!(token.expect("a readable token").as_deref(), Some("new"));
 }
