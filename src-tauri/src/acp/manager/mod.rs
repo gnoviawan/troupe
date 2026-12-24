@@ -288,10 +288,11 @@ pub struct ChildOrigin {
 
 impl ChildOrigin {
     fn ask_rules(&self) -> AskRules {
-        match self.work.asking() {
-            Some(_) => AskRules::All,
-            None => AskRules::None,
+        if self.work.asking().is_some() {
+            return AskRules::All;
         }
+        // A sub-agent of a member runs in the mode of its own profile.
+        crate::crew::asking::ask_rules_of(&self.root_session_id).min(AskRules::NoTimers)
     }
 }
 

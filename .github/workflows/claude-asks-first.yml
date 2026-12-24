@@ -1,6 +1,6 @@
 name: Claude asks first
 
-# A member's chat that has to ask opens Claude with rules that beat what the
+# A member's chat opens Claude with rules that beat what the
 # user's own Claude settings allow. Only the real adapter can show that they do.
 # This job runs the version the app installs, against a scripted model on
 # localhost and an empty home folder. It needs no login and no secret.

@@ -24,6 +24,7 @@ fn the_options_are_the_ones_the_adapter_job_uses() {
     let pinned: Value = serde_json::from_str(PINNED).unwrap();
     let claude = profile("acp-registry:claude-acp");
     for (name, rules) in [
+        ("noTimers", AskRules::NoTimers),
         ("all", AskRules::All),
         ("allButEdits", AskRules::AllButEdits),
     ] {
@@ -35,10 +36,9 @@ fn the_options_are_the_ones_the_adapter_job_uses() {
     }
 }
 
-/// A chat that is no member's, or whose member does not ask, is opened as
-/// before there were ask rules, to the byte.
+/// A chat that is no member's is opened as before there were rules, to the byte.
 #[test]
-fn a_chat_that_need_not_ask_is_opened_as_before() {
+fn an_ordinary_chat_is_opened_as_before() {
     // Through `Value`, whose key order follows a feature of `serde_json`.
     let before: Value = serde_json::from_str(
         r#"{"claudeCode":{"options":{"thinking":{"type":"adaptive","display":"summarized"}}}}"#,
@@ -46,7 +46,7 @@ fn a_chat_that_need_not_ask_is_opened_as_before() {
     .unwrap();
     let claude = profile("acp-registry:claude-acp");
     assert_eq!(meta_text(&claude, AskRules::None), Some(before.to_string()));
-    for rules in [AskRules::None, AskRules::AllButEdits, AskRules::All] {
+    for rules in [AskRules::None, AskRules::NoTimers, AskRules::All] {
         assert_eq!(meta_text(&profile("acp-registry:codex-acp"), rules), None);
     }
 }
@@ -76,5 +76,5 @@ fn a_mode_that_acts_on_its_own_is_not_undone() {
         assert_eq!(rules(mode), AskRules::All, "{mode:?}");
     }
     assert_eq!(rules(Some("acceptEdits")), AskRules::AllButEdits);
-    assert_eq!(rules(Some("auto")), AskRules::None);
+    assert_eq!(rules(Some("auto")), AskRules::NoTimers);
 }

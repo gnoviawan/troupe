@@ -28,7 +28,8 @@
 //! Claude also runs what the user allowed in its own settings files without a
 //! request, in every mode. So the session of a chat that must ask is held to
 //! rules that make it ask ([`crate::acp::manager::AskRules`]), and reopened
-//! when it has others.
+//! when it has others. Every chat of a member is opened without Claude's own
+//! timers: work they start later would count for the wrong turn.
 //!
 //! An agent that offers no asking mode, but one that asks for some things,
 //! runs in that one, an agent that is known to ask about nothing does not run,
@@ -605,7 +606,7 @@ impl CrewStore {
         if asks {
             AskRules::All
         } else {
-            AskRules::None
+            AskRules::NoTimers
         }
     }
 
@@ -626,8 +627,7 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
     Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
 }
 
-/// What `chat` is reopened to ask about: nothing more than its agent decides,
-/// unless it is a member's.
+/// What `chat` is reopened to ask about; `None` when it is no member's.
 pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
     let member = super::installed().and_then(|store| Some((store.chat_member(chat)?, store)));
     member.map_or(AskRules::None, |(member, store)| {

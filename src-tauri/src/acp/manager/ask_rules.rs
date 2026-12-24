@@ -9,6 +9,10 @@
 //! `session/resume`. Everything else in the user's files still counts:
 //! instructions, skills, apps and refusals.
 //!
+//! Claude's own timers start work later that the host can only count for the
+//! newest turn of the chat, whoever set them. A member has routines for that,
+//! so every chat of a member is opened with the timers switched off.
+//!
 //! Claude reads the rules when a session starts. When what a chat has to ask
 //! about changes, the host reopens its session where it is, right before the
 //! next turn ([`AcpManager::hold_ask_rules`]), or that turn does not start.
@@ -41,9 +45,8 @@ const ASK: [&str; 9] = [
     "mcp__*",
 ];
 const ASK_ABOUT_EDITS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
-/// Claude's own timers start work later that the host cannot tell from the work
-/// of the chat's newest turn. A member has routines for that. The variable also
-/// stops timers that were set before.
+/// A resumed session gets the timers back that were set in it before, also with
+/// the tools denied. The variable stops the scheduler itself.
 const TIMERS: [&str; 2] = ["CronCreate", "ScheduleWakeup"];
 const NO_TIMERS: &str = "CLAUDE_CODE_DISABLE_CRON";
 
@@ -53,13 +56,17 @@ const OPTION_LIMIT: Duration = Duration::from_secs(10);
 /// The start of the error for a session that still does something.
 pub(super) const ACP_SESSION_WORKING: &str = "ACP_SESSION_WORKING";
 
-/// What a Claude session asks about whatever Claude's settings files allow.
+/// What a Claude session is held to whatever Claude's settings files allow.
+/// Each level adds to the one before.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AskRules {
-    /// Nothing more than Claude decides itself.
+    /// Nothing: the chat is no member's.
     #[default]
     None,
-    /// Everything but edits of files: for a mode that accepts those.
+    /// Claude has no timers, and decides itself what it asks about.
+    NoTimers,
+    /// It asks about everything but edits of files: for a mode that accepts
+    /// those.
     AllButEdits,
     All,
 }
@@ -67,13 +74,13 @@ pub enum AskRules {
 impl AskRules {
     /// The rules for a mode that lets the agent act as far as `reach`
     /// (`approval_reach`). A mode where the agent judges its own requests gets
-    /// none: a rule for every command would undo it.
+    /// no rule to ask: one for every command would undo it.
     #[must_use]
     pub fn for_reach(reach: u8) -> Self {
         match reach {
             ASKS => Self::All,
             PARTLY => Self::AllButEdits,
-            _ => Self::None,
+            _ => Self::NoTimers,
         }
     }
 
@@ -88,23 +95,26 @@ impl AskRules {
 
     /// The `settings` option of the session.
     fn settings(self) -> Option<Value> {
-        let edits: &[&str] = match self {
-            Self::None => return None,
-            Self::AllButEdits => &[],
-            Self::All => &ASK_ABOUT_EDITS,
-        };
-        let ask: Vec<&str> = ASK.iter().chain(edits).copied().collect();
-        Some(json!({
+        if self == Self::None {
+            return None;
+        }
+        let mut settings = json!({
             "env": { NO_TIMERS: "1" },
-            "permissions": { "ask": ask, "deny": TIMERS },
-            "sandbox": { "autoAllowBashIfSandboxed": false },
-        }))
+            "permissions": { "deny": TIMERS },
+        });
+        if self >= Self::AllButEdits {
+            let edits = ASK_ABOUT_EDITS.iter().filter(|_| self == Self::All);
+            let ask: Vec<&&str> = ASK.iter().chain(edits).collect();
+            settings["permissions"]["ask"] = json!(ask);
+            settings["sandbox"] = json!({ "autoAllowBashIfSandboxed": false });
+        }
+        Some(settings)
     }
 }
 
 /// The `_meta` that opens a session, the same for `session/new`,
-/// `session/load` and `session/resume`. Only a chat that has to ask gets ask
-/// rules, and only on Claude.
+/// `session/load` and `session/resume`. Only a member's chat gets settings, and
+/// only on Claude.
 pub(super) fn session_meta(
     profile: &AgentRuntimeProfile,
     rules: AskRules,

@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-//! The chat of a member that asks is opened, resumed and loaded with rules
-//! that make Claude ask, whatever its settings files allow. A scripted agent
-//! writes down the requests it gets.
+//! The chat of a member is opened, resumed and loaded without Claude's own
+//! timers, and that of one that asks with rules that make Claude ask, whatever
+//! its settings files allow. A scripted agent writes down the requests it gets.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -18,8 +18,9 @@ use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::Host;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::limit_runtime::{relaunch, Relaunch};
-use crate::acp::manager::AskRules;
+use crate::acp::manager::{AskRules, ChildOrigin, SessionCreationContext};
 use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
+use crate::acp::work_turn::WorkTurn;
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
 
 const MODES: &str = "default;default,acceptEdits,bypassPermissions";
@@ -99,6 +100,29 @@ impl Crew {
         ran.map(|_| ())
     }
 
+    /// The session of a sub-agent `chat` starts with `subagent_start`.
+    async fn start_sub_agent(&self, chat: &SessionId) {
+        let origin = ChildOrigin {
+            root_session_id: chat.0.clone(),
+            parent_session_id: chat.0.clone(),
+            parent_dispatch_id: None,
+            dispatch_id: "termul-subagent:helper".to_string(),
+            depth: 1,
+            auto_approve: false,
+            work: WorkTurn::default(),
+        };
+        let context = SessionCreationContext {
+            ephemeral: true,
+            child_origin: Some(origin),
+            ..SessionCreationContext::default()
+        };
+        let agent = self.agent(chat).await;
+        let home = self.host.state().to_string_lossy().into_owned();
+        let acp = &self.host.acp;
+        let started = acp.new_session_with_context(&agent, home, vec![], context);
+        started.await.expect("the sub-agent starts");
+    }
+
     async fn why_not(&self, chat: &SessionId) -> CannotAskWhy {
         match self.turn(chat, "mode").await {
             Err(PromptTurnError::CannotAsk(refusal)) => refusal.why,
@@ -166,7 +190,7 @@ async fn a_member_chat_is_created_resumed_and_loaded_with_the_same_rules() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_that_need_not_ask_gets_no_rules() {
+async fn a_member_that_need_not_ask_only_loses_the_timers() {
     let Some(crew) = Crew::start().await else {
         return;
     };
@@ -175,13 +199,22 @@ async fn a_chat_that_need_not_ask_gets_no_rules() {
     crew.turn(&member, "mode").await.unwrap();
     crew.move_account(&member).await;
     crew.turn(&member, "mode").await.unwrap();
+    crew.start_sub_agent(&member).await;
 
     let log = crew.log.to_string_lossy().to_string();
     let open = crew.host.open_chat_with(&[("MOCK_REQUEST_LOG", &log)]);
     let ordinary = open.await.session_id;
     crew.move_account(&ordinary).await;
-    let once = [request("new", "none"), request("resume", "none")];
-    assert_eq!(crew.opened(), [once.clone(), once].concat());
+    assert_eq!(
+        crew.opened(),
+        [
+            request("new", "noTimers"),
+            request("resume", "noTimers"),
+            request("new", "noTimers"),
+            request("new", "none"),
+            request("resume", "none"),
+        ]
+    );
     crew.stop_agents().await;
 }
 
@@ -200,11 +233,11 @@ async fn a_member_that_has_to_ask_from_now_on_gets_a_new_session_first() {
         .await;
     crew.turn(&chat, "mode").await.unwrap();
     let agent = crew.agent(&chat).await;
-    assert_eq!(crew.opened(), [request("new", "none")]);
+    assert_eq!(crew.opened(), [request("new", "noTimers")]);
 
     crew.set(id, |member| member.approvals = Ask);
     crew.turn(&chat, "mode").await.unwrap();
-    let reopened = [request("new", "none"), request("resume", "all")];
+    let reopened = [request("new", "noTimers"), request("resume", "all")];
     assert_eq!(crew.opened(), reopened);
     assert_eq!(crew.agent(&chat).await, agent);
     let set = crew.requests().into_iter().filter_map(|(_, params)| {
@@ -273,7 +306,7 @@ async fn a_chat_that_cannot_be_reopened_does_not_go_on() {
     }
     crew.set("rules-busy", |member| member.approvals = Ask);
     assert_eq!(crew.why_not(&busy).await, CannotAskWhy::StillWorking);
-    assert_eq!(crew.opened(), [request("new", "none")]);
+    assert_eq!(crew.opened(), [request("new", "noTimers")]);
 
     let refuses = [("MOCK_RESUME_OK", "0")];
     let chat = crew.hire("rules-refused", &refuses, allow).await;
@@ -299,7 +332,7 @@ fn a_chat_is_opened_to_ask_when_a_rule_of_its_member_can_ask() {
         rules("ana", Ask, Some("acceptEdits")),
         AskRules::AllButEdits
     );
-    assert_eq!(rules("ana", AllowAll, None), AskRules::None);
+    assert_eq!(rules("ana", AllowAll, None), AskRules::NoTimers);
 
     let mut group = CrewGroup {
         id: "desk".to_string(),
@@ -316,5 +349,5 @@ fn a_chat_is_opened_to_ask_when_a_rule_of_its_member_can_ask() {
     assert_eq!(rules("ana", AllowAll, None), AskRules::All);
     group.approvals = AllowAll;
     store.upsert_group(group).unwrap();
-    assert_eq!(rules("ana", AllowAll, None), AskRules::None);
+    assert_eq!(rules("ana", AllowAll, None), AskRules::NoTimers);
 }

@@ -1,4 +1,10 @@
 {
+  "noTimers": {
+    "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
+      "permissions": { "deny": ["CronCreate", "ScheduleWakeup"] }
+    }
+  },
   "all": {
     "settings": {
       "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },

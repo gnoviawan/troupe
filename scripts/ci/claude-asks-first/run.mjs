@@ -1,4 +1,4 @@
-// Asks the real Claude adapter whether the ask rules of a member's chat hold
+// Asks the real Claude adapter whether the rules of a member's chat hold
 // (src-tauri/src/acp/manager/ask_rules.rs). The model is a script on localhost,
 // the home folder is empty but for the files of the case, and no login is used.
 //
@@ -25,6 +25,7 @@ const agents = readJson('src/renderer/assets/agent-icons/acp/agents.json')
 const { version } = agents.find((agent) => agent.id === 'claude-acp')
 
 let runs = 0
+const allowsTimers = { settings: { permissions: { allow: ['CronCreate'] } } }
 
 function makePlace(test) {
   const base = join(work, `run-${++runs}`)
@@ -89,22 +90,48 @@ async function turn(context) {
   throw new Error('the agent never offered the tool')
 }
 
-/** Whether a timer set now goes off, after the session got `rules` if any. */
-async function timerFires(context, rules) {
-  const prompt = promptFor({ id: 'timer', tool: 'Bash', input: { command: 'true' } })
-  const input = { cron: '* * * * *', prompt, recurring: true, durable: true }
-  const set = await make(context, { tool: 'CronCreate', input })
-  if (!set.result || set.result.is_error) throw new Error(`no timer: ${JSON.stringify(set)}`)
-  if (rules) await context.reopen(rules)
+const wake = { id: 'timer', tool: 'Bash', input: { command: 'true' } }
+
+async function setTimer(context, durable) {
+  const input = { cron: '* * * * *', prompt: promptFor(wake), recurring: true, durable }
+  const { result } = await make(context, { tool: 'CronCreate', input })
+  if (!result || result.is_error) throw new Error(`no timer: ${JSON.stringify(result)}`)
+  const saved = existsSync(join(context.place.project, '.claude', 'scheduled_tasks.json'))
+  if (saved !== durable) throw new Error(`the timer is ${saved ? '' : 'not '}in the file`)
+}
+
+/** Whether a timer goes off within three minutes. */
+async function timerFires({ model }) {
   for (let waited = 0; waited < 180; waited++) {
-    if (context.model.calls.has('timer')) return true
+    if (model.calls.has(wake.id)) return true
     await sleep(1000)
   }
   return false
 }
 
-async function run(test, rules, probe = turn) {
-  const place = makePlace(test)
+/** A timer of this session, which then goes on with `rules`. */
+async function timerOfSession(rules) {
+  return run(allowsTimers, undefined, async (context) => {
+    await setTimer(context, false)
+    // Without rules nothing changes, and the session goes on as it is.
+    await context.reopen(rules)
+    return timerFires(context)
+  })
+}
+
+/** A saved timer of an earlier session in the folder of a new one with `rules`. */
+async function savedTimer(rules) {
+  const place = makePlace(allowsTimers)
+  const set = await run(allowsTimers, undefined, (context) => setTimer(context, true), place)
+  if (set?.error) return set
+  const probe = async (context) => {
+    await make(context, { tool: 'Bash', input: { command: 'true' } })
+    return timerFires(context)
+  }
+  return run(allowsTimers, rules, probe, place)
+}
+
+async function run(test, rules, probe = turn, place = makePlace(test)) {
   const model = await startFakeModel()
   const agent = new Agent(
     adapter,
@@ -184,7 +211,7 @@ for (const test of unchanged) {
 }
 
 for (const tool of ['CronCreate', 'ScheduleWakeup']) {
-  for (const rules of [undefined, 'all', 'allButEdits']) {
+  for (const rules of [undefined, ...Object.keys(pinned)]) {
     const probe = async (context) => (await make(context, { tool, input: {} })).offered
     const got = await run({}, rules, probe)
     record(
@@ -194,13 +221,17 @@ for (const tool of ['CronCreate', 'ScheduleWakeup']) {
     )
   }
 }
-const allowsTimers = { settings: { permissions: { allow: ['CronCreate'] } } }
-for (const rules of [undefined, 'all']) {
-  const got = await run(allowsTimers, undefined, (context) => timerFires(context, rules))
-  const name = rules
-    ? 'a timer from before the rules stops'
-    : 'a timer goes off in an ordinary chat'
-  record(name, got === !rules, got)
+const timers = [
+  ['a timer of the session', timerOfSession],
+  ['a saved timer of an earlier session', savedTimer]
+].flatMap(([name, goesOff]) =>
+  [undefined, 'noTimers'].map(async (rules) => {
+    const what = rules ? 'stays quiet in a chat of a member' : 'goes off in an ordinary chat'
+    return { name: `${name} ${what}`, expected: !rules, got: await goesOff(rules) }
+  })
+)
+for (const { name, expected, got } of await Promise.all(timers)) {
+  record(name, got === expected, got)
 }
 
 if (process.env.GITHUB_STEP_SUMMARY) {
