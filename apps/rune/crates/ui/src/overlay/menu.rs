@@ -403,7 +403,7 @@ impl MenuItem {
                     .shrink()
                     .min_w(0.0)
                     .child(label)
-                    .child(text(d).key("description").font(small(touch)).color(detail_ink).wrap().a11y_hidden()),
+                    .child(text(d).key("description").font(small(touch)).color(detail_ink).wrap_anywhere().a11y_hidden()),
             ),
             None => e.child(label),
         };
@@ -657,7 +657,7 @@ impl Menu {
                     .child(text(l).font(label_font(look.touch)).color(c.muted_foreground)),
                 MenuEntry::Note(n) => crate::paint::pad(col(), [4.0, PANEL_ROW_PX, 6.0, PANEL_ROW_PX])
                     .key(format!("note{i}"))
-                    .child(text(n).font(small(look.touch)).color(c.muted_foreground).wrap()),
+                    .child(text(n).font(small(look.touch)).color(c.muted_foreground).wrap_anywhere()),
                 MenuEntry::Separator if look.panel => panel_divider(t).key(format!("sep{i}")),
                 MenuEntry::Separator => el().key(format!("sep{i}")).h(0.5).mt(4.0).mb(4.0).ml(-4.0).mr(-4.0).fill(c.border).role("separator"),
                 MenuEntry::Item(item) => {

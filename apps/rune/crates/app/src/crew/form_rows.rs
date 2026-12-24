@@ -134,9 +134,10 @@ pub(super) fn note(t: &Tokens, words: &str, touch: bool) -> El {
         .wrap()
 }
 
-/// The words under a row's control, in line with its title.
+/// The words under a row's control, in line with its title. They take the row's width: left to
+/// their own, a long line runs out of the card instead of wrapping.
 pub(super) fn under(child: El) -> El {
-    row().w_full().px(14.0).pb(10.0).child(child)
+    row().w_full().px(14.0).pb(10.0).child(child.w_full())
 }
 
 /// The chevron row that unfolds the rest of a part.

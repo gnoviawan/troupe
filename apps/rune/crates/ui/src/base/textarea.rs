@@ -61,6 +61,8 @@ impl<'a> Textarea<'a> {
         let line = if coarse { 24.0 } else { 20.0 };
         let floor = (self.rows as f32 * line + 18.0).max(MIN_HEIGHT);
         field(t, self.edit, &self.placeholder, self.disabled, coarse, self.label, false)
+            // A long link breaks instead of running out of the field's edge.
+            .wrap_anywhere()
             .min_h(floor)
             .radius(8.0)
     }

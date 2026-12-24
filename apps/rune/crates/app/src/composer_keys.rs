@@ -202,7 +202,9 @@ fn text_height(text: &str, width: f32, style: rune::TextStyle) -> f32 {
         return 0.0;
     }
     let spans: &[rune::Span] = &[];
-    rune::text::measure(text, spans, style, Some(width)).1
+    // The field breaks a word longer than its line, so the measure does too.
+    let breaking = rune::text::RichLayoutOptions::new().wrap_anywhere();
+    rune::text::measure_with(text, spans, style, Some(width), breaking).1
 }
 
 /// The byte where a prefix first grows taller than `limit`. `None` when the whole text stays

@@ -575,6 +575,24 @@ fn the_narrowest_phone_keeps_every_row_on_screen() {
 }
 
 #[test]
+fn the_words_under_name_and_when_wrap_inside_the_card() {
+    for size in [NARROW, PHONE, DESKTOP] {
+        let mut s = State::default();
+        crew::event_details_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        draw(&mut rt);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect);
+        let card = rect("crew-routine-card").expect("the form");
+        assert!(rect("crew-routine-sentence-when").is_some());
+        for key in ["crew-routine-name-whole", "crew-routine-sentence-when"] {
+            // A name that fits its field is not spelled out again.
+            let Some([x, _, w, _]) = rect(key) else { continue };
+            assert!(x >= card[0] && x + w <= card[0] + card[2], "{key} at {size:?} is at {x} and {w} wide, in {card:?}");
+        }
+    }
+}
+
+#[test]
 fn every_scene_draws_and_its_buttons_stay_on_a_phones_screen() {
     let scenes: [(fn(&mut State), &str); 6] = [
         (crew::event_pick_scene, "crew-source-app-menu"),
