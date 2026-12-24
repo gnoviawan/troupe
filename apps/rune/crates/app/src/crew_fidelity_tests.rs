@@ -98,8 +98,11 @@ fn the_hire_page_marks_no_place_in_the_rail() {
 fn settings_waits_under_a_hire_that_is_saving() {
     let mut s = State::default();
     crew::hire_scene(&mut s);
+    let typed = "Write our captions. Ask me before you post.";
+    s.crew_ui.editor.as_mut().expect("the form").role = rune::TextEdit::new(typed);
     s.save_crew_member(false);
     assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.saving));
+    assert_eq!(last_upsert(&s)["role"], typed);
     let call = s.session.sync.last_call();
     let mut rt = runtime_with(s, (1440.0, 900.0));
     tap(&mut rt, "crew-settings");
@@ -120,7 +123,7 @@ fn settings_waits_under_a_hire_that_is_saving() {
     let editor = rt.state.crew_ui.editor.as_ref().expect("the form stays");
     assert!(!editor.saving && editor.error.is_some(), "it can be sent again");
     assert_eq!((editor.name.text.as_str(), editor.title.text.as_str()), ("Sari", "Writer"));
-    assert!(!editor.role.text.is_empty());
+    assert_eq!(editor.role.text, typed);
 
     tap(&mut rt, "crew-hire-cancel");
     assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");

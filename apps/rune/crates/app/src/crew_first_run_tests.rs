@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
-use crate::notify::{Permission, PermissionRead};
+use crate::notify::Permission;
 use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
@@ -567,6 +567,11 @@ fn the_apps_step_names_who_uses_each_app_and_what_this_device_can_do() {
     assert!(present(&rt, "crew-alerts-awake"));
 }
 
+/// Whether each permission read the shell was sent asks the user.
+fn asks(s: &State) -> Vec<bool> {
+    s.notify.permission_reads.iter().map(|read| read.ask).collect()
+}
+
 #[test]
 fn the_desktop_app_asks_the_system_for_notifications_and_shows_its_answer() {
     let native = |permission| {
@@ -579,8 +584,8 @@ fn the_desktop_app_asks_the_system_for_notifications_and_shows_its_answer() {
     let mut rt = runtime_with(native(Permission::NotAsked), DESKTOP);
     assert!(shows(&rt, "Tell me when someone needs me") && shows(&rt, "Your computer asks once for permission"));
     tap(&mut rt, "crew-alerts-allow");
-    assert_eq!(rt.state.notify.permission_reads, [true], "the system asks");
-    edit(&mut rt, |s| s.notification_permission(PermissionRead { number: 1, ask: true }, Permission::Allowed));
+    assert_eq!(asks(&rt.state), [true], "the system asks");
+    edit(&mut rt, |s| s.notification_permission(s.notify.permission_reads[0], Permission::Allowed));
     assert!(present(&rt, "crew-alerts-notify") && !present(&rt, "crew-alerts-allow"));
 
     let rt = runtime_with(native(Permission::Denied), DESKTOP);
@@ -601,10 +606,10 @@ fn the_desktop_app_asks_the_system_for_notifications_and_shows_its_answer() {
 fn the_apps_step_reads_the_permission_without_asking() {
     let mut s = suggested();
     s.crew_step(Step::Apps);
-    assert_eq!(s.notify.permission_reads, [false]);
+    assert_eq!(asks(&s), [false]);
     s.window_focused(false);
     s.window_focused(true);
-    assert_eq!(s.notify.permission_reads, [false, false], "back from the system's settings");
+    assert_eq!(asks(&s), [false, false], "back from the system's settings");
     s.crew_step(Step::Meet);
     s.window_focused(true);
     assert_eq!(s.notify.permission_reads.len(), 2, "no other step shows it");
@@ -615,20 +620,42 @@ fn a_slow_permission_read_does_not_replace_a_newer_answer() {
     let mut s = suggested();
     s.crew_step(Step::Apps);
     s.window_focused(true);
-    let read = |number| PermissionRead { number, ask: false };
-    s.notification_permission(read(2), Permission::Denied);
-    s.notification_permission(read(1), Permission::Allowed);
-    assert_eq!(s.notify.permission, Some(Permission::Denied));
-
-    // The window comes back while the prompt is open; the prompt's own answer still counts.
+    // The window comes back while the prompt is open.
     s.read_notification_permission(true);
     s.window_focused(true);
-    s.notification_permission(PermissionRead { number: 3, ask: true }, Permission::Allowed);
-    s.notification_permission(read(4), Permission::NotAsked);
+    s.window_focused(true);
+    let reads = s.notify.permission_reads.clone();
+    let [first, second, prompt, during, later] = reads[..] else { panic!("five reads: {reads:?}") };
+    s.notification_permission(second, Permission::NotAsked);
+    s.notification_permission(first, Permission::Allowed);
+    assert_eq!(s.notify.permission, Some(Permission::NotAsked));
+
+    s.notification_permission(during, Permission::Unavailable);
+    s.notification_permission(prompt, Permission::Allowed);
+    s.notification_permission(later, Permission::NotAsked);
+    assert_eq!(s.notify.permission, Some(Permission::Allowed), "the user's answer outdates every read before it");
+    s.window_focused(true);
+    let after = *s.notify.permission_reads.last().expect("a read");
+    s.notification_permission(after, Permission::Denied);
+    assert_eq!(s.notify.permission, Some(Permission::Denied), "a later read is news");
+}
+
+/// Reload and a host switch put another state on screen, and answers go to the one that shows.
+#[test]
+fn a_permission_read_from_the_state_before_does_not_win() {
+    let mut before = suggested();
+    before.crew_step(Step::Apps);
+    before.window_focused(true);
+    let old = *before.notify.permission_reads.last().expect("a read");
+
+    let mut s = suggested();
+    s.crew_step(Step::Apps);
+    s.notification_permission(s.notify.permission_reads[0], Permission::Allowed);
+    s.notification_permission(old, Permission::Denied);
     assert_eq!(s.notify.permission, Some(Permission::Allowed));
     s.window_focused(true);
-    s.notification_permission(read(5), Permission::Denied);
-    assert_eq!(s.notify.permission, Some(Permission::Denied), "a later read is news");
+    s.notification_permission(s.notify.permission_reads[1], Permission::Denied);
+    assert_eq!(s.notify.permission, Some(Permission::Denied), "its own next read counts");
 }
 
 /// Crew's steps leave out onboarding's privacy step, so the one-time notice tells these people.

@@ -9,6 +9,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use model::notify::chat::{self, ChatNotifier};
 use model::notify::terminal::{self as term_notify, IdleTracker};
@@ -45,7 +46,7 @@ pub enum Permission {
 /// One read of the system's [`Permission`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PermissionRead {
-    /// Counts up, so a slow answer cannot replace a newer one.
+    /// Counts up over the app's life, so a slow answer cannot replace a newer one.
     pub number: u64,
     /// Asks the user, where the system has a prompt.
     pub ask: bool,
@@ -56,6 +57,10 @@ pub struct PermissionRead {
 pub type PermissionReader = fn(PermissionRead);
 
 static PERMISSION: OnceLock<PermissionReader> = OnceLock::new();
+
+/// The last [`PermissionRead`]'s number. Reload and a host switch put another [`State`] on
+/// screen, which then hears the answers to reads the one before it sent.
+static PERMISSION_READ: AtomicU64 = AtomicU64::new(0);
 
 /// Sets the shell's permission reader; call before the app runs. Without one the permission
 /// stays unknown.
@@ -82,13 +87,11 @@ pub struct NotifyUi {
     pub(crate) ledger_pinged: BTreeSet<String>,
     /// The shell's last answer about the system permission; none before it answers.
     pub(crate) permission: Option<Permission>,
-    /// The last permission read sent to the shell.
-    permission_read: u64,
     /// Reads up to this one are answered or out of date.
     permission_heard: u64,
-    /// Permission reads the shell was sent, and whether each one asked.
+    /// Permission reads the shell was sent.
     #[cfg(test)]
-    pub(crate) permission_reads: Vec<bool>,
+    pub(crate) permission_reads: Vec<PermissionRead>,
     /// Every notice posted, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<Notice>,
@@ -105,7 +108,6 @@ impl Default for NotifyUi {
             clicks: Rc::default(),
             ledger_pinged: BTreeSet::new(),
             permission: None,
-            permission_read: 0,
             permission_heard: 0,
             #[cfg(test)]
             permission_reads: Vec::new(),
@@ -141,10 +143,9 @@ impl State {
 
     /// Reads the system permission again, or asks the user for it.
     pub(crate) fn read_notification_permission(&mut self, ask: bool) {
+        let request = PermissionRead { number: PERMISSION_READ.fetch_add(1, Ordering::Relaxed) + 1, ask };
         #[cfg(test)]
-        self.notify.permission_reads.push(ask);
-        self.notify.permission_read += 1;
-        let request = PermissionRead { number: self.notify.permission_read, ask };
+        self.notify.permission_reads.push(request);
         if let Some(read) = PERMISSION.get() {
             log::info!("[notify] {} the notification permission", if ask { "asking for" } else { "reading" });
             read(request);
@@ -158,7 +159,7 @@ impl State {
             log::info!("[notify] a newer answer replaced this permission read");
             return;
         }
-        self.notify.permission_heard = if read.ask { self.notify.permission_read } else { read.number };
+        self.notify.permission_heard = if read.ask { PERMISSION_READ.load(Ordering::Relaxed) } else { read.number };
         log::info!("[notify] the notification permission is {permission:?}");
         self.notify.permission = Some(permission);
     }
