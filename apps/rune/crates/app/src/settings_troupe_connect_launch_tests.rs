@@ -1,5 +1,6 @@
 //! Deferred workspace launches: their deadline and the parked-workspace re-entry.
 
+use model::settings::accounts::Provider;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
@@ -74,4 +75,17 @@ fn switching_computers_drops_the_last_computers_settings_drafts() {
     s.reset_for_host_switch();
     assert!(s.troupe_connect.name_edit.text.is_empty());
     assert!(s.troupe_connect.workspace_edit.text.is_empty());
+}
+
+#[test]
+fn the_next_computers_accounts_replace_the_last_ones() {
+    let mut s = ready();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.account_group_mut(Provider::Codex).snapshot = Some(json!({ "accounts": [{ "id": "work", "name": "Work" }] }));
+    s.reset_for_host_switch();
+    assert!(s.account_group(Provider::Codex).snapshot.is_none(), "that login is on the last computer");
+
+    s.connect(crate::host::Host::quiet_for("host-b", "https://b.example"));
+    assert_eq!(calls(&s, WsRequestType::ListCodexAccounts).len(), 1);
+    assert!(calls(&s, WsRequestType::ListClaudeAccounts).is_empty(), "nobody looked at these");
 }

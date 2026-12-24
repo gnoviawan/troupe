@@ -72,7 +72,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     let spec = ui::chat::notice::Spec {
         key: format!("chat-error-{session_id}"),
         title: if closed { "This chat stopped." } else { "The last turn did not finish." },
-        message: if s.crew_member_for_chat(session_id).is_some() { "Your teammate couldn’t finish this turn. Try resuming the conversation.".to_owned() } else { ui::chat::notice::format_agent_error(&raw) },
+        message: if s.crew_member_for_chat(session_id).is_some() { member_error(retry) } else { ui::chat::notice::format_agent_error(&raw) },
         code: session.last_error_code.flatten(),
         data: session.last_error_data.as_ref().and_then(Option::as_ref),
         details_open: s.session.chat.reader.error_details.contains(session_id),
@@ -100,6 +100,16 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
         }),
     };
     Some(ui::chat::notice::error_notice(t, spec, actions))
+}
+
+/// What a member's page says of a turn that failed. It only names a button the notice has.
+fn member_error(retry: Option<&str>) -> String {
+    let next = match retry {
+        Some("Resume chat") => "Try resuming the conversation.",
+        Some(_) => "Try it again.",
+        None => "Send them a message to carry on.",
+    };
+    format!("Your teammate couldn’t finish this turn. {next}")
 }
 
 /// `PendingRestartBanner` over the transcript.

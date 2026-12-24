@@ -367,3 +367,33 @@ fn todays_words_stay_in_their_field_and_a_clean_switch_says_nothing() {
     assert_eq!(s.crew_ui.intro.ask.text, "Plan my week");
     assert!(toasts(&s).is_empty());
 }
+
+#[test]
+fn an_old_text_put_back_does_not_overwrite_someone_elses_change() {
+    let mut s = about();
+    write_role(&mut s, "mia", "Mia, second try.");
+    refuse(&mut s, crate::sync::CLOSED, "");
+    s.crew_watched(crew(json!({"mia": "Theirs."})));
+    write_role(&mut s, "mia", HOST_ROLE);
+    assert_eq!(pairs(&saves(&s)), [("mia", "Mia, second try.")], "nothing goes over their text");
+    assert!(s.about_role_conflict(), "the Job tab offers both");
+    s.overwrite_about_role();
+    assert_eq!(saves(&s).last().expect("a save").1, HOST_ROLE);
+}
+
+#[test]
+fn a_memory_note_on_its_way_can_be_added_again_after_pairing_again() {
+    let mut s = on_host_a();
+    s.open_crew_member("mia");
+    s.open_crew_about("mia");
+    s.crew_ui.memory.add = rune::TextEdit::new("Pak Budi pays late");
+    s.add_about_memory("mia");
+    let id = s.crew_ui.memory.add_command.clone().expect("the note went out").1;
+    assert!(s.crew_ui.memory.pending.is_some());
+
+    open_computer(&mut s, "host-a");
+    assert_eq!(s.crew_ui.memory.pending, None, "nothing waits for the old link");
+    assert_eq!(s.crew_ui.memory.add.text, "Pak Budi pays late");
+    s.add_about_memory("mia");
+    assert_eq!(s.crew_ui.memory.add_command.clone().expect("it goes again").1, id, "the host adds it once");
+}

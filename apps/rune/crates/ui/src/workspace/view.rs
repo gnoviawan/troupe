@@ -205,9 +205,16 @@ pub fn view<S: 'static>(
     root.child(body.transition(Transition::none()))
 }
 
+/// What a swap slot showed on its last build, in which commit, and whether that commit swaps it.
+struct Shown {
+    what: String,
+    commit: u64,
+    swaps: bool,
+}
+
 thread_local! {
-    /// What each swap slot showed on its last build: see [`swapped`].
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, String>> =
+    /// Each swap slot's last build: see [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, Shown>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -236,10 +243,19 @@ fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -
     out
 }
 
-/// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
-/// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+/// Whether this commit changes what `slot` shows, remembering it. A view that swaps its body
+/// whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+///
+/// Rune builds the view again within one commit when something it reads moved, such as a size a
+/// new chat asks for. Only the last of those builds goes on screen, so all of them say the same.
 pub fn swapped(slot: &'static str, now: String) -> bool {
-    SHOWN.with(|shown| shown.borrow_mut().insert(slot, now.clone()).is_none_or(|before| before != now))
+    let commit = rune::commit_generation();
+    SHOWN.with(|shown| {
+        let mut shown = shown.borrow_mut();
+        let swaps = shown.get(slot).is_none_or(|last| last.what != now || last.commit == commit && last.swaps);
+        shown.insert(slot, Shown { what: now, commit, swaps });
+        swaps
+    })
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.

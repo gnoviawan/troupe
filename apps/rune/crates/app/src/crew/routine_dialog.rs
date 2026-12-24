@@ -324,18 +324,16 @@ fn name_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
     );
     let fits = if touch { MAX_NAME_CHARS / 3 } else { MAX_NAME_CHARS * 3 / 4 };
     if draft.name.text.chars().count() > fits {
-        out = out.child(
-            row().w_full().px(14.0).pb(10.0).child(
-                text(draft.name.text.clone())
-                    .key("crew-routine-name-whole")
-                    .font(sans(size, 400.0, 18.0))
-                    .color(t.colors.muted_foreground)
-                    .wrap(),
-            ),
-        );
+        out = out.child(under(
+            text(draft.name.text.clone())
+                .key("crew-routine-name-whole")
+                .font(sans(size, 400.0, 18.0))
+                .color(t.colors.muted_foreground)
+                .wrap_anywhere(),
+        ));
     }
     if let Some((Field::Name, why)) = &draft.error {
-        out = out.child(row().w_full().px(14.0).pb(10.0).child(error(t, why, touch)));
+        out = out.child(under(error(t, why, touch)));
     }
     out
 }
@@ -404,15 +402,13 @@ fn when_row(
         }
     }
     if let Some(next) = next_words(draft) {
-        out = out.child(
-            row().w_full().px(14.0).pb(10.0).child(
-                text(next)
-                    .key("crew-routine-next")
-                    .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
-                    .color(t.colors.muted_foreground)
-                    .wrap(),
-            ),
-        );
+        out = out.child(under(
+            text(next)
+                .key("crew-routine-next")
+                .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, 16.0))
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        ));
     }
     // With its rows unfolded, the cadence or the hours it is about are further down.
     let below = draft.from_app && draft.when_open;

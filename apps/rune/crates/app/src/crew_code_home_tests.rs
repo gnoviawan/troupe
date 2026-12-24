@@ -533,6 +533,17 @@ fn a_started_idea_in_code_is_the_hosts_post() {
     }
 }
 
+#[test]
+fn a_long_idea_title_wraps_in_code() {
+    let title = "Answer the forty customers who asked about the Gayo Wine promo before Saturday 10";
+    let idea = format!("Idea · {title}\n\nStart with the oldest.");
+    let rt = runtime_with(chatting(&[("turn:idea-7f", "user", &idea), ("a", "agent", "Done.")], false), PHONE);
+    let words = format!("Idea · {title}");
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words.as_str())).expect("the title");
+    assert!(row.rect[3] > 40.0, "it takes the lines it needs: {:?}", row.rect);
+    assert!(row.rect[0] + row.rect[2] <= PHONE.0, "inside the screen: {:?}", row.rect);
+}
+
 fn labelled(rt: &rune::Runtime<State>, label: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some(label))
 }

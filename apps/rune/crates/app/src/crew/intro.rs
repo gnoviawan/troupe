@@ -41,6 +41,7 @@ pub(crate) struct Pending {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Sent {
     chat: String,
+    member: String,
     first: First,
     /// The host put the prompt on record, so a later failure is the turn's and not the send's.
     accepted: bool,
@@ -217,7 +218,7 @@ impl State {
             }
         }
         if let Some(turn) = self.latest_turn(&chat).filter(|turn| before.as_ref() != Some(turn)) {
-            self.crew_ui.intro.sent.insert(turn, Sent { chat, first, accepted: false });
+            self.crew_ui.intro.sent.insert(turn, Sent { chat, member: member.id.clone(), first, accepted: false });
         }
     }
 
@@ -238,8 +239,8 @@ impl State {
         if let First::Ask(words) = sent.first {
             self.crew_ui.intro.ask_failed = true;
             if self.crew_ui.intro.ask.text.trim().is_empty() {
-                let to = self.crew.members.iter().find(|m| m.chat_id.as_deref() == Some(sent.chat.as_str()));
-                self.crew_ui.intro.ask_to = to.or_else(|| self.crew_member_for_chat(&sent.chat)).map(|m| m.id.clone());
+                // Theirs even when they have left since: the field then says so.
+                self.crew_ui.intro.ask_to = Some(sent.member);
                 self.crew_ui.intro.ask = TextEdit::new(words);
             }
             return;

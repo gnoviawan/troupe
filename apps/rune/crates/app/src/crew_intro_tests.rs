@@ -546,3 +546,25 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
         }
     }
 }
+
+#[test]
+fn words_given_back_after_their_member_left_go_to_nobody_else() {
+    let mut s = today();
+    s.crew.last_member = Some("sari".into());
+    s.crew_ui.intro.ask = TextEdit::new("Write a caption");
+    s.send_today_ask();
+    chat_loaded(&mut s);
+    s.crew_intro_tick();
+    assert_eq!(prompts(&s).len(), 1);
+    s.crew.members.retain(|m| m.id != "sari");
+    refuse(&mut s);
+    assert_eq!(s.crew_ui.intro.ask.text, "Write a caption");
+
+    s.open_crew_page(CrewPage::Today);
+    let mut rt = runtime_with(s, DESKTOP);
+    let left = "They left the crew. Clear the field to ask someone else.";
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some(left)));
+    let asked = opens(&rt.state).len();
+    rt.state.send_today_ask();
+    assert_eq!(opens(&rt.state).len(), asked, "Leo does not get what was meant for Sari");
+}

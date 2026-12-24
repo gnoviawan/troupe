@@ -194,3 +194,26 @@ fn the_pane_body_shows_the_arrow_and_only_its_tabs_the_hand() {
     rt.frame(0.2);
     assert_eq!(rt.cursor(), Cursor::Pointer, "a tab is a control");
 }
+
+/// A page that asks for its own width, as a chat does: the commit that opens it builds it again
+/// once that is known.
+fn asking(page: &usize, cx: &mut Cx<usize>) -> El {
+    let key = format!("page-{page}");
+    let width = cx.layout_size(&key).map_or(0.0, |[w, _]| w);
+    let root = col().key("pages").w_full().h_full();
+    let root = if super::swapped("asking", key.clone()) { root.instant_changes() } else { root };
+    root.child(col().key(key).w_full().h(40.0).child(text(format!("{width} wide"))))
+}
+
+#[test]
+fn a_page_built_twice_in_one_commit_still_lands_at_once() {
+    let mut rt = Runtime::new(0, asking, (400.0, 300.0), Env::new(true, 1.0));
+    rt.frame(0.016);
+    rt.update(|page, _| *page = 1);
+    rt.frame(0.016);
+    let elements = rt.elements();
+    let page = |key: &str| elements.iter().find(|e| e.key.as_deref() == Some(key));
+    assert_eq!(page("page-1").expect("the new page").opacity, 1.0, "no fade in");
+    assert!(page("page-0").is_none(), "no fade out");
+    assert!(elements.iter().any(|e| e.text.as_deref() == Some("400 wide")), "it was built again with its width");
+}

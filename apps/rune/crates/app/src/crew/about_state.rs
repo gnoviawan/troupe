@@ -309,10 +309,13 @@ impl State {
             self.crew_ui.role.drafts.get(id).map(|draft| draft.opened.as_str())
         };
         let Some(opened) = opened else { return false };
-        if text == opened {
-            return false;
-        }
         let host = self.crew.roles.get(id).map(String::as_str).unwrap_or("");
+        if text == opened {
+            // Put back after a save that lost its answer. The host may hold that save, which is
+            // this device's own; anything else there is somebody else's.
+            let sent = self.crew_ui.role.unanswered.get(id).filter(|sent| *sent != text);
+            return sent.is_some_and(|sent| host != opened && host != sent);
+        }
         host != opened && host != text
     }
 

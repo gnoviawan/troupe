@@ -58,9 +58,10 @@ pub(crate) fn parked_offline(parked: &State) -> bool {
 impl State {
     /// Trades the fields that belong to the window rather than to a computer:
     /// the saved computers, the offline chat cache, the Troupe Connect account,
-    /// device keys and the updater. One fresh copy travels with whichever
-    /// `State` runs, so a parked computer never writes back a stale one, and a
-    /// sign-in started on one computer finishes on whichever is shown.
+    /// device keys, the updater and the system's notification permission. One
+    /// fresh copy travels with whichever `State` runs, so a parked computer
+    /// never writes back a stale one, and a sign-in started on one computer
+    /// finishes on whichever is shown.
     pub(crate) fn trade_window(&mut self, other: &mut State) {
         std::mem::swap(&mut self.remote_hosts, &mut other.remote_hosts);
         std::mem::swap(&mut self.offline_chats, &mut other.offline_chats);
@@ -69,6 +70,7 @@ impl State {
         std::mem::swap(&mut self.device_security, &mut other.device_security);
         std::mem::swap(&mut self.updater, &mut other.updater);
         std::mem::swap(&mut self.whats_new, &mut other.whats_new);
+        self.notify.trade_permission(&mut other.notify);
     }
 
     /// Drops the copies of the window's saved hosts and offline chat cache that

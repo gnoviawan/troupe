@@ -169,7 +169,14 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     ui::overlay::mobile_sheet::sync_safe_area_bottom(cx.safe_area()[2]);
     s.session.chat.motion.observe(cx.is_reduced_motion());
     s.rail.drag.desktop.set(!phone);
-    let mut root = row().key(ROOT).w_full().h_full().fill(t.colors.background);
+    // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page
+    // whole in this frame. Rune would cross-fade every element that joins or leaves.
+    let whole = ui::workspace::swapped("crew-place", crate::crew::page_swap::place(s));
+    let frame = || {
+        let root = row().key(ROOT).w_full().h_full();
+        if whole { root.instant_changes() } else { root }
+    };
+    let mut root = frame().fill(t.colors.background);
     if let Some(screen) = crate::first_run_view::screen(s, t, phone, layer) {
         // Onboarding's project step opens the new project modal over its screen.
         crate::rail_forms::build(s, t, phone, window.1, layer);
@@ -217,7 +224,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     let glass = !phone && glass_rail(s);
     if glass {
         // The root fill would hide the desktop behind the sidebar. The shell row paints it.
-        root = row().key(ROOT).w_full().h_full();
+        root = frame();
     }
     let root = if s.in_crew() {
         if phone {
@@ -461,6 +468,15 @@ fn rail_toggle(t: &Tokens, expanded: bool) -> El {
         })
 }
 
+/// The main area's width before its first layout, so the first frame after Crew is already right.
+fn main_width(s: &State, cx: &Cx<State>) -> f32 {
+    let record = &s.layout.record;
+    let window = cx.layout_size(ROOT).map_or(1280.0, |[w, _]| w);
+    let rail = if record.rail_expanded { s.width(Edge::Rail) as f32 } else { COLLAPSED_RAIL };
+    let side = if record.side_panel_visible && s.side_panel_tab().is_some() { s.width(Edge::SidePanel) as f32 } else { 0.0 };
+    (window - rail - DIVIDER - side - shell::TOOL_STRIP).max(0.0)
+}
+
 /// A drag on a resizable edge: `sign` is +1 when moving right grows the part.
 fn resize(edge: Edge, sign: f32) -> impl Fn(&mut State, &mut Drag, &mut Tx) + 'static {
     move |s: &mut State, d: &mut Drag, _tx: &mut Tx| match d.phase {
@@ -591,7 +607,7 @@ fn main_area(
     let page = crate::crew::code_page_title(s).unwrap_or_default();
     let shown = format!("{}\n{page}", s.active_project().map_or("", |p| p.id.as_str()));
     let main = if ui::workspace::swapped("shell-main", shown) { main.instant_changes() } else { main };
-    let width = cx.layout_size("shell-main").map_or(1100.0, |[w, _]| w);
+    let width = cx.layout_size("shell-main").map_or_else(|| main_width(s, cx), |[w, _]| w);
     if let Some(page) = crate::crew::code_page(s, t, width, caption) {
         return main.child(page);
     }

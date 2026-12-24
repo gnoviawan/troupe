@@ -317,6 +317,8 @@ fn a_soft_wrapped_line_is_not_the_first_or_last_visual_line() {
     assert!(!super::on_visual_edge(LONG, second, width, style, false), "the next line is not the first");
     assert!(super::on_visual_edge(LONG, LONG.len(), width, style, true), "the end is the last visual line");
     assert!(!super::on_visual_edge(LONG, 0, width, style, true), "the start is not the last visual line");
+    let link = "https://example.com/".to_owned() + &"orders-of-this-week-".repeat(6);
+    assert!(!super::on_visual_edge(&link, link.len(), width, style, false), "a long word breaks as the field shows it");
     assert!(super::on_visual_edge("one line", 4, width, style, false));
     assert!(super::on_visual_edge("one line", 4, width, style, true));
 }

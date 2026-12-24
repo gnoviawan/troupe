@@ -45,7 +45,7 @@ fn pill_look(t: &Tokens, id: &str) -> PillStyle {
 }
 
 /// The desktop composer field's text style (14 px on a 22.75 line). Prompt recall measures
-/// soft wraps with this same style.
+/// soft wraps with this same style, breaking a long word as the field does.
 pub fn chat_field_style() -> rune::TextStyle {
     BUBBLE_TEXT
 }
@@ -83,8 +83,9 @@ pub(super) fn field<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Hooks<S
     // React's placeholder is one line, clipped with an ellipsis (`::before` out of flow,
     // `white-space: nowrap; text-overflow: ellipsis`); a wrapped field would instead wrap the
     // hint over several lines, a character or two per line in a narrow pane. The field is
-    // unwrapped only while it is empty, so typed text keeps its soft wrapping.
-    let input = if spec.edit.text.is_empty() { input.nowrap() } else { input };
+    // unwrapped only while it is empty, so typed text keeps its soft wrapping. A word longer than
+    // the line, a link say, breaks (`overflow-wrap: anywhere`).
+    let input = if spec.edit.text.is_empty() { input.nowrap() } else { input.wrap_anywhere() };
     rune::auto_grow(input, 1, 8).min_h(min_h).max_h(max_h)
 }
 

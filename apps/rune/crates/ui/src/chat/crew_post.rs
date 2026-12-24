@@ -38,6 +38,26 @@ pub(super) fn line(t: &Tokens, mark: &'static Icon, words: String, phone: bool) 
         )
 }
 
+/// The same row for a title a person wrote: it wraps, since its end stands nowhere else.
+fn title(t: &Tokens, mark: &'static Icon, words: String, phone: bool) -> El {
+    let font = if phone { TEXT_TOUCH } else { TEXT_XS };
+    row()
+        .w_full()
+        .gap(6.0)
+        .items_start()
+        .child(row().h(if phone { 24.0 } else { 20.0 }).items_center().child(icon(mark, 14.0).color(t.colors.muted_foreground).a11y_hidden()))
+        .child(
+            text(words)
+                .key("title")
+                .font(font)
+                .color(t.colors.muted_foreground)
+                .wrap_anywhere()
+                .py(if phone { 0.0 } else { 2.0 })
+                .grow(1.0)
+                .min_w(0.0),
+        )
+}
+
 pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
     let words = post.kind.word().map_or_else(|| post.name.to_owned(), |word| format!("{word} · {}", post.name));
     let body = (!post.body.is_empty()).then(|| {
@@ -53,6 +73,6 @@ pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
         .w_full()
         .py(8.0)
         .gap(4.0)
-        .child(line(t, glyph(post.kind), words, phone))
+        .child(title(t, glyph(post.kind), words, phone))
         .children(body)
 }

@@ -308,7 +308,21 @@ impl Draft {
 
     /// It holds changes from before it was left, which a save now would send along.
     pub fn brings_back(&self) -> bool {
-        self.resumed && !self.untouched()
+        self.resumed && !self.untouched() && !self.blank()
+    }
+
+    /// A new routine nobody has put anything in yet.
+    fn blank(&self) -> bool {
+        let new = Draft::new(&self.home, self.since);
+        self.routine.is_none()
+            && self.name.text.is_empty()
+            && self.message.text.is_empty()
+            && self.missed == new.missed
+            && self.member == new.member
+            && self.picked() == new.picked()
+            && self.event.picker.app.is_none()
+            && self.event.between == new.event.between
+            && self.event.every_ms == new.event.every_ms
     }
 
     pub fn set_member(&mut self, member: &str) {

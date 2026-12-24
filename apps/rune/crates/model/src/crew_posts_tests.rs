@@ -26,7 +26,7 @@ fn a_started_idea_is_the_hosts_post() {
     for id in ["turn:idea-7f", "switch-splice:old:turn:idea-7f", "turn:idea-7f-1"] {
         let post = read(id, text).expect("a post");
         assert_eq!((post.kind, post.name, post.body), (Kind::Idea, "Answer Pak Budi", "Write Pak Budi a reply."), "{id}");
-        assert!(not_typed(id), "{id}");
+        assert!(not_typed(id, false) && not_typed(id, true), "{id}");
     }
 }
 
@@ -59,6 +59,7 @@ fn a_chat_that_went_on_after_a_limit_says_so() {
         let post = notice(id, moved).expect("a notice");
         assert_eq!((post.kind, post.name, post.body), (Kind::Notice, "Troupe moved this chat from Claude account J. Doe to Home", moved));
         assert_eq!(read(id, moved), None, "every chat can have one, so it is not a crew post");
+        assert!(not_typed(id, true) && !not_typed(id, false), "{id}: only a member's chat keeps it from going again");
     }
     assert_eq!(notice("turn:2f1c", moved), None, "a person can write that too");
 }

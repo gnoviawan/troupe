@@ -242,17 +242,21 @@ pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
         )
 }
 
-pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
-    let place = if s.crew_ui.about {
-        format!("about-{:?}", s.crew_ui.about_tab)
-    } else {
-        "chat".to_owned()
-    };
-    let swap = ui::workspace::swapped("crew-member-pane", format!("{id}:{place}"));
-    let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
-    if swap {
-        out = out.instant_changes();
+/// The home chat this member's page shows: the one the host opened, or while that call is on its
+/// way the one the crew names, once this app has read it. Coming back shows it at once.
+pub(super) fn shown_chat<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    match &s.crew.member_chat {
+        MemberChat::Open { member_id, chat_id } if member_id == id => Some(chat_id),
+        MemberChat::Opening { member_id, .. } if member_id == id => {
+            let member = s.crew.members.iter().find(|m| m.id == id)?;
+            member.chat_id.as_deref().filter(|chat| s.session.chat.loaded.contains(*chat))
+        }
+        _ => None,
     }
+}
+
+pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
+    let mut out = col().key("crew-member-chat").grow(1.0).w_full().min_h(0.0);
     let Some(m) = s.crew.members.iter().find(|m| m.id == id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(unavailable(t, reason, phone).px(16.0).py(16.0));
@@ -279,20 +283,12 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     if phone {
         out = out.child(banner(s, t, true));
     }
+    if let Some(chat) = shown_chat(s, id) {
+        let tab = super::today::chat_tab(chat);
+        let place = if phone { ui::composer::view::Place::Phone } else { ui::composer::view::Place::Chat };
+        return out.children(crate::chat_view::tab_body(s, t, &tab, place));
+    }
     match &s.crew.member_chat {
-        MemberChat::Open { member_id, chat_id } if member_id == id => {
-            let tab = super::today::chat_tab(chat_id);
-            out.children(crate::chat_view::tab_body(
-                s,
-                t,
-                &tab,
-                if phone {
-                    ui::composer::view::Place::Phone
-                } else {
-                    ui::composer::view::Place::Chat
-                },
-            ))
-        }
         MemberChat::Error {
             member_id,
             message: _,

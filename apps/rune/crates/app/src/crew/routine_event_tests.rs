@@ -575,6 +575,29 @@ fn the_narrowest_phone_keeps_every_row_on_screen() {
 }
 
 #[test]
+fn the_words_under_name_and_when_wrap_inside_the_card() {
+    for size in [NARROW, PHONE, DESKTOP] {
+        let mut s = State::default();
+        crew::event_details_scene(&mut s);
+        let mut rt = runtime_with(s, size);
+        draw(&mut rt);
+        let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).map(|e| e.rect);
+        let card = rect("crew-routine-card").expect("the form");
+        assert!(rect("crew-routine-sentence-when").is_some());
+        for key in ["crew-routine-name-whole", "crew-routine-sentence-when"] {
+            // A name that fits its field is not spelled out again.
+            let Some([x, _, w, _]) = rect(key) else { continue };
+            assert!(x >= card[0] && x + w <= card[0] + card[2], "{key} at {size:?} is at {x} and {w} wide, in {card:?}");
+        }
+        let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("When")).expect("the row's title").rect;
+        let value = rect("crew-routine-when").expect("the row's value");
+        assert!(title[2] >= 30.0, "the title keeps room for its word at {size:?}: {title:?}");
+        assert!(title[0] + title[2] <= value[0], "the value is beside it at {size:?}: {title:?}, {value:?}");
+        assert!(value[0] + value[2] <= card[0] + card[2], "and in the card at {size:?}: {value:?}");
+    }
+}
+
+#[test]
 fn every_scene_draws_and_its_buttons_stay_on_a_phones_screen() {
     let scenes: [(fn(&mut State), &str); 6] = [
         (crew::event_pick_scene, "crew-source-app-menu"),
@@ -621,4 +644,20 @@ fn signing_in_leaves_the_dialog_for_the_app() {
     routine_dialog::close(s);
     s.new_routine("mia");
     assert!(dialog(s).message.text.is_empty(), "Cancel lets go of it");
+}
+
+#[test]
+fn a_new_routine_left_empty_brings_nothing_back() {
+    for typed in [false, true] {
+        let mut s = with(&[]);
+        s.new_routine("mia");
+        draft(&mut s).set_from_app(true);
+        if typed {
+            set_message(&mut s, "Tell me.");
+        }
+        (HOST.leave)(&mut s);
+        s.new_routine("mia");
+        let rt = runtime_with(s, DESKTOP);
+        assert_eq!(present(&rt, "crew-routine-resumed"), typed, "typed: {typed}");
+    }
 }

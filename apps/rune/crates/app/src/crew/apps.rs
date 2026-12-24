@@ -84,7 +84,11 @@ impl State {
     }
 
     /// Opens the page, from the Settings rail or for the `member` whose Abilities asked for it.
+    /// "Add an app" can be pressed over Code, and the page is in the Crew workspace.
     pub(crate) fn open_crew_apps(&mut self, member: Option<&str>) {
+        if self.crew.mode == WorkspaceMode::Code {
+            self.leave_code_for(CrewPage::Settings);
+        }
         self.crew_apps.page = SettingsPage::Apps;
         self.crew_apps.tab = if member.is_some() { Tab::All } else { Tab::Installed };
         self.crew_apps.member = member.map(str::to_owned);

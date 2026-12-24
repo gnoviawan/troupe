@@ -2,6 +2,7 @@
 //! its tool may be checked, and what Crew shows of it.
 
 use chrono_tz::Tz;
+use troupe_protocol::ASK_FOR_FEWER;
 
 use super::engine::poll::{
     APP_NOT_CONNECTED, APP_SIGN_IN_NEEDED, APP_TOOL_MISSING, APP_TOOL_NOT_READ_ONLY,
@@ -55,7 +56,7 @@ pub(super) fn refusal(reason: &str, app: &str, tool: &str) -> ServiceError {
         ),
         TOO_MANY_ITEMS => (
             IssueCode::AppItemsInvalid,
-            format!("{app} answered more than {MAX_LISTED} items; ask it for fewer"),
+            format!("{app} answered more than {MAX_LISTED} items; {ASK_FOR_FEWER}"),
         ),
         _ => (
             IssueCode::AppCheckFailed,

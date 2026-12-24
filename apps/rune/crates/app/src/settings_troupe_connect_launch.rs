@@ -398,7 +398,10 @@ impl State {
             &self.troupe_connect.local_host_repos,
         );
         self.follow_waiting_chats();
+        let left = self.take_open_requests();
         self.session.sync = Default::default();
+        self.session.sync.left = left;
+        self.accounts_left_computer();
         // The sidebar layout's record, queued edits and read flags were the last host's: the
         // next host's first frame must not replay them (a same-host reconnect keeps them).
         self.session.sidebar = Default::default();

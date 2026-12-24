@@ -115,7 +115,7 @@ impl State {
             matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && !session.turn_busy()
         }) && !acp.is_retrying_crashed(session_id)
             && !acp.is_failed_launch(session_id)
-            && self.last_turn(session_id).is_some_and(|m| model::crew_posts::not_typed(&m.id))
+            && self.last_turn(session_id).is_some_and(|m| self.not_typed(session_id, &m.id))
     }
 
     /// The Retry of a stopped chat: a failed resume reopens, and so does a turn the host opened;
