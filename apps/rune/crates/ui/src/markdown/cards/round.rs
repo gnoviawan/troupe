@@ -12,8 +12,8 @@ use crate::type_::{TEXT_XS, floored};
 /// How many labels a radar has room for.
 pub(super) const MAX_SPOKES: usize = 12;
 /// A radar's room, its centre and its reach. It fits the narrowest phone.
-const ROOM: [f32; 2] = [280.0, 232.0];
-const REACH: f32 = 84.0;
+const ROOM: [f32; 2] = [304.0, 200.0];
+const REACH: f32 = 70.0;
 /// How wide a radar's label may be.
 const LABEL_W: f32 = 76.0;
 
