@@ -87,6 +87,45 @@ fn a_group_opens_in_one_frame() {
 }
 
 #[test]
+fn a_chat_from_today_opens_in_one_frame() {
+    there_and_back(|s| s.open_crew_chat("crew-mia"), "crew-chat");
+}
+
+#[test]
+fn one_member_gives_way_to_another_in_one_frame() {
+    everywhere(
+        |s| {
+            on_today(s);
+            let hello = json!({"id": "leo-1", "role": "agent", "blocks": [{"type": "text", "text": "Your inbox is clear."}], "streaming": false, "timestamp": 1.0});
+            let hello = serde_json::from_value(hello).expect("a message");
+            s.session.chat.acp.messages.insert("crew-leo".into(), vec![hello]);
+            s.session.chat.loaded.insert("crew-leo".into());
+            s.open_crew_member("mia");
+        },
+        |rt| {
+            lands(rt, |s| s.open_crew_member("leo"), "chat-transcript-crew-leo", "chat-transcript-crew-mia");
+            lands(rt, |s| s.open_crew_member("mia"), "chat-transcript-crew-mia", "chat-transcript-crew-leo");
+        },
+    );
+}
+
+#[test]
+fn one_group_gives_way_to_another_in_one_frame() {
+    let open = |id: &'static str| move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.into() });
+    everywhere(
+        |s| {
+            crew::group_chat_scene(s);
+            let ask = json!({"kind": "message", "id": "close", "seq": 1, "rev": 1, "groupId": "month-end", "at": 1_797_674_520_000_i64, "text": "Close the books for November.", "mentions": []});
+            s.crew_room_watched("group:month-end", &json!({"groupId": "month-end", "entries": [ask], "hasMore": false}), false);
+        },
+        |rt| {
+            lands(rt, open("month-end"), "crew-group-message-close", "crew-group-message-m1");
+            lands(rt, open("shop-team"), "crew-group-message-m1", "crew-group-message-close");
+        },
+    );
+}
+
+#[test]
 fn the_routines_open_in_one_frame() {
     there_and_back(|s| s.open_crew_page(CrewPage::Schedule), "crew-schedule");
 }
