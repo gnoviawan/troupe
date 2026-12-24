@@ -82,6 +82,9 @@ mod chat_effects_tests;
 mod chat_selection;
 mod chat_agents_tray;
 mod chat_images;
+mod chat_follows;
+#[cfg(test)]
+mod chat_follows_tests;
 mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
