@@ -22,7 +22,7 @@ fn list(items: &[&str]) -> Vec<String> {
 #[test]
 fn lists_user_prompts_newest_first() {
     let messages = [msg("1", "user", "first"), msg("2", "agent", "reply"), msg("3", "user", "second")];
-    assert_eq!(entries(&messages), list(&["second", "first"]));
+    assert_eq!(entries(&messages, false), list(&["second", "first"]));
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn joins_the_text_blocks_of_one_message_and_skips_other_block_types() {
         { "type": "image", "data": "x", "mimeType": "image/png" },
         { "type": "text", "text": "this" }
     ]);
-    assert_eq!(entries(&[message("1", "user", blocks)]), list(&["look at this"]));
+    assert_eq!(entries(&[message("1", "user", blocks)], false), list(&["look at this"]));
 }
 
 #[test]
@@ -45,13 +45,14 @@ fn skips_prompts_without_text_and_collapses_consecutive_repeats() {
         msg("5", "user", "other"),
         msg("6", "user", "again"),
     ];
-    assert_eq!(entries(&messages), list(&["again", "other", "again"]));
+    assert_eq!(entries(&messages, false), list(&["again", "other", "again"]));
 }
 
 #[test]
 fn skips_what_the_host_wrote() {
     let messages = [msg("turn:1", "user", "mine"), msg("turn:crew-2", "user", "From Nina\n\nStock"), msg("turn:routine-3", "user", "Routine · Sweep"), msg("turn:claude-limit-4", "user", "Troupe moved this chat")];
-    assert_eq!(entries(&messages), list(&["mine"]));
+    assert_eq!(entries(&messages, true), list(&["mine"]));
+    assert_eq!(entries(&messages, false), list(&["Troupe moved this chat", "mine"]), "an ordinary chat can send the notice again");
 }
 
 #[test]

@@ -377,12 +377,17 @@ impl State {
         self.session.chat.acp.messages.get(session_id)?.iter().rev().find(|m| model::acp::queries::opens_turn(m))
     }
 
+    /// Whether this message of the chat must not go again as the person's own words.
+    pub(crate) fn not_typed(&self, session_id: &str, message: &str) -> bool {
+        model::crew_posts::not_typed(message, self.crew_home_member(session_id).is_some())
+    }
+
     /// The last user message's display blocks, when one has something to send again
     /// (`canRetryLastUserTurn`). Its pill tokens go back on the wire through
     /// [`ui::composer::retry_wire_blocks`]. None when the host wrote it: sent again, it would be
     /// the person's message.
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
-        let last = self.last_turn(session_id).filter(|m| !model::crew_posts::not_typed(&m.id))?;
+        let last = self.last_turn(session_id).filter(|m| !self.not_typed(session_id, &m.id))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())

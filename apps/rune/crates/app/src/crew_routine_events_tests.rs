@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
 use crate::crew::about_state::AboutTab;
+use crate::crew::apps::Tab;
 use crate::crew::routine_draft::Field;
 use crate::crew::routines::{RunsOf, Then};
 use crate::crew_routines_tests::{answer, calls, dialog, frame, routine, with};
@@ -325,6 +326,41 @@ fn fix_from_codes_crew_page_goes_to_the_crew_workspace() {
     assert_eq!(chats_opened(&s), opened, "the member who was last on screen stays closed");
     assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Settings));
     assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
+}
+
+#[test]
+fn add_an_app_from_code_opens_the_apps_page_and_starts_nobody() {
+    let mut s = broken(6, true, "app_sign_in_needed: Mail");
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.last_crew_page = CrewPage::Member { id: "leo".into() };
+    let opened = chats_opened(&s);
+    s.open_crew_apps(Some("mia"));
+    assert!(s.crew_apps_open(), "the page is in the Crew workspace");
+    assert_eq!((s.crew_apps.tab, s.crew_apps.member.as_deref()), (Tab::All, Some("mia")));
+    s.leave_crew_settings();
+    assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Today));
+    assert_eq!(chats_opened(&s), opened, "the member who was last on screen stays closed");
+}
+
+#[test]
+fn fix_from_code_opens_the_members_abilities_and_back_returns_to_code() {
+    let mut s = broken(6, true, "app_sign_in_needed: Mail");
+    registry(&mut s, json!([]));
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.last_crew_page = CrewPage::Member { id: "leo".into() };
+    s.open_crew_home();
+    let opened = chats_opened(&s);
+    s.fix_routine_app("mia", Some("Mail"), None);
+    assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Member { id: "mia".into() }));
+    assert!(s.crew_ui.about);
+    assert_eq!(s.crew_ui.about_tab, AboutTab::Abilities);
+    assert_eq!(chats_opened(&s), opened + 1, "only her chat opens, and once");
+    let mut rt = runtime_with(s, PHONE);
+    tap_settled(&mut rt, "crew-about-back");
+    assert!(present(&rt, "crew-member-head") && !rt.state.crew_ui.about);
+    tap_settled(&mut rt, "crew-member-back");
+    assert_eq!(rt.state.crew.mode, WorkspaceMode::Code);
+    assert!(present(&rt, "code-crew-home-page"), "back where Fix was pressed");
 }
 
 #[test]

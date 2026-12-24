@@ -34,11 +34,11 @@ pub struct Step {
 /// `promptHistoryFromMessages`: the chat's user prompts, newest first. Each joins its text
 /// blocks as the message row's Edit does, so pill tokens come back as pills. Prompts without
 /// text (an image alone) are skipped, and so is what the host wrote; a
-/// prompt sent twice in a row is listed once.
-pub fn entries(messages: &[ChatMessage]) -> Vec<String> {
+/// prompt sent twice in a row is listed once. `member_chat`: this is a crew member's home chat.
+pub fn entries(messages: &[ChatMessage], member_chat: bool) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for message in messages.iter().rev() {
-        if message.role != Role::User || crate::crew_posts::not_typed(&message.id) {
+        if message.role != Role::User || crate::crew_posts::not_typed(&message.id, member_chat) {
             continue;
         }
         let text: String = message

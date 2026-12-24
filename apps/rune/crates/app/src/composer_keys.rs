@@ -94,7 +94,7 @@ impl State {
             (draft.history.nav.clone(), draft.history.entries.clone())
         } else {
             let messages = self.session.chat.acp.messages.get(session).map(Vec::as_slice).unwrap_or_default();
-            (Nav::default(), prompt_history::entries(messages))
+            (Nav::default(), prompt_history::entries(messages, self.crew_home_member(session).is_some()))
         };
         let Some(step) = prompt_history::step(&nav, &entries, direction, &current) else {
             return false;

@@ -60,12 +60,13 @@ fn is_notice(id: &str) -> bool {
     ["turn:claude-limit-", "turn:codex-limit-", "turn:antigravity-limit-"].iter().any(|start| id.starts_with(start))
 }
 
-/// Whether nobody typed the message with this id: the host's post, or its notice after a limit.
-/// Sent again, it would become the person's own words.
+/// Whether the message with this id must not go again as the person's own words: the host's post,
+/// and in a member's chat also its notice after a limit. An ordinary chat keeps Retry and ArrowUp
+/// on the notice, which only asks the agent to go on.
 #[must_use]
-pub fn not_typed(id: &str) -> bool {
+pub fn not_typed(id: &str, member_chat: bool) -> bool {
     let origin = splice_origin(id);
-    by_host(id) || is_notice(own_id(id, origin.as_ref()))
+    by_host(id) || member_chat && is_notice(own_id(id, origin.as_ref()))
 }
 
 /// The host's own word that the chat went on after a limit, which can be in any chat.
