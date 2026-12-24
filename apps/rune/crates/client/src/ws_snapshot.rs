@@ -31,7 +31,7 @@ pub(super) fn read_snapshot(mut payload: Value) -> Option<(SessionSnapshotEvent,
         } else if !known && let Some((seq, kind, payload)) = raw_event(&event) {
             raw.insert(seq, (kind, payload));
         } else {
-            log::warn!("[client] left an unreadable event out of the snapshot of {}", snapshot.session_id);
+            log::warn!("[client] left an unreadable event out of a snapshot");
         }
     }
     Some((snapshot, raw))

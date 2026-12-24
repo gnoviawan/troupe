@@ -161,7 +161,7 @@ impl State {
     /// Follows the chat from a place in no known log. The client answers that with a snapshot of
     /// the whole log, so no replay can mix with the stream that still runs.
     fn read_log_again(&mut self, session_id: &str) {
-        log::info!("[chat] reading the log of {session_id} again after its reopen");
+        log::info!("[chat] reading the log of a chat again after its reopen");
         let cursor = Cursor { log_epoch: None, last_seq: 1, head_seq: 1 };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
