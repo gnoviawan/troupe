@@ -9,6 +9,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::StopReason;
 use futures::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::asking::CannotAsk;
 use super::chat::AgentResolver;
@@ -74,6 +75,7 @@ pub async fn ask(
         record: sentence.to_string(),
         turn_id: format!("routine-ask-{}", uuid::Uuid::new_v4()),
         origin: TurnOrigin::User,
+        sent_for: None,
         max_wait,
     };
     let never = CancellationToken::new();
@@ -122,6 +124,10 @@ impl HostMemberChats {
             record: text,
             turn_id: turn_id.clone(),
             origin: TurnOrigin::Host,
+            sent_for: Some(PromptOrigin {
+                kind: PromptOriginKind::Routine,
+                id: post.routine_id.to_string(),
+            }),
             max_wait: ROUTINE_BUSY_WAIT,
         };
         let started = start(

@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::offers::{rule_offers, RuleOffer};
@@ -274,6 +275,10 @@ async fn reach_chat(
         record: text,
         turn_id: idea.turn_id(),
         origin,
+        sent_for: Some(PromptOrigin {
+            kind: PromptOriginKind::Idea,
+            id: idea.id.clone(),
+        }),
         max_wait: host.busy_wait,
     };
     let never = CancellationToken::new();

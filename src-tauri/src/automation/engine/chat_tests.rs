@@ -64,12 +64,13 @@ async fn a_delivered_turn_keeps_its_chat_and_summary_on_the_run() {
     };
     let RoutinePost {
         run_id,
+        routine_id,
         routine_name,
         text,
         timeout,
     } = post;
     assert_eq!((member.as_str(), routine_name.as_str()), ("ana", "Digest"));
-    assert_eq!(run_id, &run.id);
+    assert_eq!((run_id, routine_id), (&run.id, &a));
     assert!(
         text.starts_with("Today is ") && !text.contains("{{"),
         "{text}"

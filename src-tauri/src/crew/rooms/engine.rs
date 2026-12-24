@@ -665,6 +665,7 @@ impl RoomsEngine {
             record,
             turn_id: chat_turn_id(&turn.id),
             origin: turn.cause.origin(),
+            sent_for: Some(turn.sent_for()),
             max_wait: Duration::ZERO,
         };
         post::start(

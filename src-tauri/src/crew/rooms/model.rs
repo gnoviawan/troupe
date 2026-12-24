@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use crate::crew::CrewError;
 use crate::web::prompt_turn::TurnOrigin;
@@ -229,6 +230,27 @@ impl Turn {
     #[must_use]
     pub fn is_own(&self) -> bool {
         self.group_id.is_none() && self.cause == Cause::Message
+    }
+
+    /// What the transcript of the member's chat says this turn is for: its
+    /// group, or itself for what one member hands another and for the answers
+    /// to it outside a group.
+    #[must_use]
+    pub fn sent_for(&self) -> PromptOrigin {
+        let group = self
+            .group_id
+            .as_ref()
+            .filter(|_| self.cause != Cause::Handoff);
+        match group {
+            Some(group) => PromptOrigin {
+                kind: PromptOriginKind::Group,
+                id: group.clone(),
+            },
+            None => PromptOrigin {
+                kind: PromptOriginKind::Handoff,
+                id: self.id.clone(),
+            },
+        }
     }
 }
 

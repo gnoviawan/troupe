@@ -1026,3 +1026,18 @@ fn an_option_that_lets_the_agent_skip_questions_is_said() {
         asks(AskLevel::Never, "default")
     );
 }
+
+/// An option turned off only in the chat comes back with the next chat when
+/// the member's record turns it on.
+#[test]
+fn a_refusal_knows_an_option_the_member_keeps_from_one_of_the_chat() {
+    let mut member = crate::crew::test_member("asking-option");
+    assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
+    let options = &mut member.brain.config_options;
+    options.insert("auto_approve".to_string(), "true".to_string());
+    assert!(saves_an_option_that_never_asks(&member, "auto_approve"));
+    assert!(!saves_an_option_that_never_asks(&member, "sandbox_mode"));
+    let options = &mut member.brain.config_options;
+    options.insert("auto_approve".to_string(), "false".to_string());
+    assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
+}

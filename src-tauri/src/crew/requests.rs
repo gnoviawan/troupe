@@ -359,6 +359,19 @@ impl RequestStore {
         result
     }
 
+    /// Whether [`Self::expire`] has anything to do for one of `ids`.
+    pub fn holds_open(&self, ids: &[String]) -> bool {
+        self.ledger.lock().requests.iter()
+            .any(|r| matches!(r.state, RequestState::Pending | RequestState::AutoAllowed) && ids.contains(&r.request_id))
+    }
+
+    /// Run `f` while the ledger file is busy, as on a slow disk.
+    #[cfg(test)]
+    pub(crate) fn while_writing<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _writer = self.writer.lock();
+        f()
+    }
+
     /// The turn the request `id` was raised for. `None` when it is not here.
     pub fn turn_of(&self, id: &str) -> Option<Option<String>> {
         let ledger = self.ledger.lock();

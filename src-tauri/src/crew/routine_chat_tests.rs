@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use super::*;
 use crate::acp::config::AgentId;
-use crate::automation::model::RunId;
+use crate::automation::model::{AutomationId, RunId};
+use crate::web::StreamItem;
 
 struct Host {
     chats: HostMemberChats,
@@ -45,6 +46,7 @@ fn host(id: &str) -> Host {
 fn post(text: &str) -> RoutinePost {
     RoutinePost {
         run_id: RunId::generate(),
+        routine_id: AutomationId::from("routine-digest".to_string()),
         routine_name: "Digest".to_string(),
         text: text.to_string(),
         timeout: Duration::from_secs(10),
@@ -96,6 +98,12 @@ fn a_summary_is_the_first_line_that_says_something() {
 async fn a_routine_turn_goes_to_the_members_home_chat() {
     let host = host("routine-deliver");
     let (on_start, started) = start_log();
+    let relay = Arc::clone(&host.chats.relay);
+    relay.seed_session_for_test("routine-deliver-chat");
+    let open = CancellationToken::new();
+    let (_client, mut events, ..) = relay
+        .subscribe("routine-deliver-chat", None, None, &open)
+        .await;
     let turn = host
         .chats
         .post(
@@ -111,6 +119,22 @@ async fn a_routine_turn_goes_to_the_members_home_chat() {
     assert_eq!(host.prompts.lock().len(), 1);
     assert!(sent(&host).contains("Sum up my inbox."));
     assert!(sent(&host).contains("Routine · Digest"));
+    let origin = tokio::time::timeout(Duration::from_secs(10), async {
+        while let Some(item) = events.recv().await {
+            if let StreamItem::Event(event) = item {
+                if event.type_ == "user_prompt" {
+                    return event.payload["origin"].clone();
+                }
+            }
+        }
+        Value::Null
+    })
+    .await
+    .expect("the prompt is recorded");
+    assert_eq!(
+        origin,
+        serde_json::json!({"kind": "routine", "id": "routine-digest"})
+    );
 
     let home = host.chats.home(&host.member).unwrap();
     assert!(home.is_dir());

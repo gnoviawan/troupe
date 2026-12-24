@@ -15,7 +15,9 @@ use super::Engine;
 use crate::acp::config::AgentConfig;
 use crate::automation::events::arrived_text;
 use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
-use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
+use crate::automation::model::{
+    AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
+};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
 
@@ -102,6 +104,7 @@ pub type TurnStarted = Box<dyn FnOnce(&str) + Send>;
 #[derive(Debug, Clone)]
 pub struct RoutinePost {
     pub run_id: RunId,
+    pub routine_id: AutomationId,
     pub routine_name: String,
     pub text: String,
     /// How long the turn may take once it started.
@@ -180,6 +183,7 @@ pub(super) async fn run(
     };
     let post = RoutinePost {
         run_id: run.id.clone(),
+        routine_id: run.automation_id.clone(),
         routine_name,
         text,
         timeout: Duration::from_millis(timeout_ms),
