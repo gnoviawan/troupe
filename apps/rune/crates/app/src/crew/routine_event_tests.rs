@@ -380,7 +380,6 @@ fn refused_by_the_host(s: &mut State, kind: &str, code: &str, message: &str) {
 }
 
 #[test]
-#[ignore = "the client drops these details until #3432 is in feat/crew"]
 fn a_refusal_from_the_host_is_shown_where_it_belongs() {
     let mut s = editing();
     s.look_into_app(HOST);
