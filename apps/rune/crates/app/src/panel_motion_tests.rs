@@ -3,10 +3,10 @@
 use rune::{ElementInfo, Runtime, Tx};
 
 use crate::State;
-use crate::tests::{runtime_with, showing_alpha, tap};
+use crate::tests::{runtime_at, tap};
 
 fn window() -> Runtime<State> {
-    let mut rt = runtime_with(showing_alpha(), (1280.0, 800.0));
+    let mut rt = runtime_at((1280.0, 800.0));
     rt.settle_all();
     rt.frame(0.048);
     rt
