@@ -30,7 +30,7 @@ impl WsRelaySink {
         };
         let questions_changed = matches!(
             event,
-            ActivityEvent::Prompt { .. } | ActivityEvent::TurnEnded | ActivityEvent::Closed
+            ActivityEvent::Prompt { .. } | ActivityEvent::TurnEnded | ActivityEvent::Closed { .. }
         );
         let changed = self
             .chat_activity
