@@ -319,8 +319,11 @@ pub async fn accept_prompt_turn(
         turn_id: turn_id.clone(),
         armed: true,
     };
-    // With the claim held: a first try notes the Stop before it lets go.
-    if named.is_some_and(|turn| turns.was_stopped(&claim.session_id, turn)) {
+    // With the claim held: a first try notes the Stop before it lets go. Only
+    // for a client's turn: the host may send updates that still wait again
+    // under the same id.
+    let is_resend = |turn| turns.was_stopped(&claim.session_id, turn);
+    if origin == TurnOrigin::User && named.is_some_and(is_resend) {
         return Err(PromptTurnError::Stopped);
     }
 

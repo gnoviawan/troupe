@@ -195,6 +195,28 @@ fn an_agent_whose_modes_are_not_known_keeps_its_own() {
     );
 }
 
+/// What the chat is in, or had before the choice, may be missing in what it
+/// offers. No turn that must ask goes out in a mode that never asks.
+#[test]
+fn a_chat_that_stays_as_it_is_may_not_be_in_a_mode_that_never_asks() {
+    let refused = |now: &str, offered: &[&str], memory: Option<&ChatMode>| {
+        let chat = modes("github-copilot-cli", now, offered);
+        for needs in [ASK, Needs::AskingGroup] {
+            let turn = decide(&chat, None, memory, needs, false);
+            assert_eq!(turn, Err(NoAskingMode), "{now} of {offered:?}");
+        }
+        assert!(chat.offers_unknown());
+    };
+    refused("autopilot", &["agent"], None);
+    let memory = ChatMode {
+        set: some("autopilot"),
+        chosen: some("autopilot"),
+        start: some("retired"),
+        ..ChatMode::default()
+    };
+    refused("autopilot", &["agent", "autopilot"], Some(&memory));
+}
+
 #[test]
 fn a_mode_that_asks_is_never_left_for_one_that_acts() {
     let goose = ["auto", "approve", "smart_approve", "chat"];

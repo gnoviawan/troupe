@@ -12,7 +12,7 @@ use super::tests::{test_access, test_env, test_outbound};
 use super::*;
 use crate::acp::events::{fan_out, ModeUpdateEvent, EVENT_MODE_UPDATE};
 use crate::acp::{AgentId, SessionId, SessionPersistence, SessionRegistration};
-use crate::web::prompt_turn::PromptTurnError;
+use crate::web::prompt_turn::{accept_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
 
 const MEMBER: &str = "stop-overtakes";
 const CHAT: &str = "stop-overtakes-chat";
@@ -95,4 +95,18 @@ async fn a_stop_on_the_same_connection_overtakes_the_prompt() {
     }
     assert_eq!(*prompts.lock(), 0);
     assert!(asked.try_recv().is_err(), "the resend asked for nothing");
+
+    // The host sends updates that still wait again, under the id they had.
+    let update = PromptTurnRequest {
+        agent_id: AgentId(AGENT.into()),
+        session_id: SessionId(CHAT.into()),
+        content: Vec::new(),
+        record_content: Vec::new(),
+        turn_id: Some("turn-1".into()),
+        origin: TurnOrigin::Host,
+    };
+    let by_host = tokio::spawn(async move { accept_prompt_turn(&acp, &relay, update).await });
+    let mode = tokio::time::timeout(wait, asked.recv()).await;
+    assert_eq!(mode.expect("the turn is tried").as_deref(), Some("default"));
+    by_host.abort();
 }

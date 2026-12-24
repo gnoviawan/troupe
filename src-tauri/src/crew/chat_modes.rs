@@ -339,6 +339,12 @@ pub(super) fn decide(
             None => modes.least_unasked(base)?,
         },
     };
+    // The chat stays as it is, so it may not be in a mode that never asks. An
+    // agent may report one that it does not offer.
+    let acts = now.is_some_and(|now| modes.reach(now) == Some(NEVER_ASKS));
+    if mode.is_none() && acts {
+        return Err(NoAskingMode);
+    }
     let during = mode.as_ref().filter(|mode| home != Some(*mode)).map(during);
     // The mode chosen for the member is its own, so there is none to go back
     // to while it is chosen.

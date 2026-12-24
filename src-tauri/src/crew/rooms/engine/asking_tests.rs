@@ -18,7 +18,9 @@ impl Host {
             agent_id: agent_of(member),
             session_id: SessionId(chat.clone()),
             current_mode_id: SessionModeId::new(mode),
-            available_modes: offered.map(|id| SessionMode::new(*id, *id)).collect(),
+            available_modes: offered
+                .map(|id| SessionMode::new(id.to_string(), *id))
+                .collect(),
         };
         let sinks = self.acp.sinks();
         events::fan_out(sinks, Some(&chat), events::EVENT_MODE_UPDATE, &event);
