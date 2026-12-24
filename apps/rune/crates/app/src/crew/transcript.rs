@@ -84,7 +84,7 @@ pub fn view(
             // A Retry puts the marker on record again, but they were hired once.
             if !std::mem::replace(&mut hired, true) {
                 let words = hired_words(message.timestamp);
-                let marker = marker_row(t, &i::USER_PLUS, words, phone);
+                let marker = marker_row(t, &i::USER_PLUS, words, false, phone);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
             }
             continue;
@@ -242,50 +242,52 @@ pub(crate) fn hired_words(at: f64) -> String {
     }
 }
 
-/// A work row that stands in for a message nobody typed.
-fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool) -> El {
+/// A work row that stands in for a message nobody typed. `whole` breaks its words over lines.
+fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, whole: bool, phone: bool) -> El {
+    let words = text(words)
+        .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .shrink()
+        .min_w(0.0);
+    let words = if whole { words.wrap_anywhere() } else { words.single_line().truncate() };
     row()
         .w_full()
         .min_h(20.0)
         .gap(6.0)
         .items_center()
         .child(icon(glyph, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(
-            text(words)
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .single_line()
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        )
+        .child(words)
 }
 
 /// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
-/// of the message it posted. Detailed shows what it asked under it.
+/// of the message it posted. Detailed shows what it asked under it. An idea shows that in either
+/// reading, unless its title says it all: the person started it, perhaps in their own words.
 fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &str, phone: bool) -> El {
     let slug = match post.kind {
         Kind::Routine => "routine",
         Kind::Group => "group",
         Kind::HandOff => "hand-off",
+        Kind::Idea => "idea",
         Kind::Notice => "notice",
         Kind::SubAgents => "sub-agent",
     };
+    let idea = post.kind == Kind::Idea;
     // The detailed view names the kind of turn too (mockup 13).
-    let lead = post.kind.word().filter(|_| s.crew.detailed).map(|word| format!("{word} · ")).unwrap_or_default();
+    let lead = post.kind.word().filter(|_| s.crew.detailed || idea).map(|word| format!("{word} · ")).unwrap_or_default();
     let words = format!("{lead}{} · {time}", post.name);
     let mut out = col()
         .key(format!("crew-{slug}-marker-{id}"))
         .w_full()
         .gap(4.0)
-        .child(marker_row(t, ui::chat::crew_post::glyph(post.kind), words, phone));
-    if s.crew.detailed && !post.body.is_empty() {
+        .child(marker_row(t, ui::chat::crew_post::glyph(post.kind), words, idea, phone));
+    let body = if idea { post.body != post.name } else { s.crew.detailed };
+    if body && !post.body.is_empty() {
         out = out.child(
             text(post.body.to_owned())
                 .key(format!("crew-{slug}-marker-body-{id}"))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(t.colors.foreground)
-                .wrap()
+                .wrap_anywhere()
                 .pl(20.0),
         );
     }

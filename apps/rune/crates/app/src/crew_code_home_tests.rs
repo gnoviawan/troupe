@@ -521,6 +521,18 @@ fn a_hosts_post_in_code_is_not_the_persons_message() {
     }
 }
 
+#[test]
+fn a_started_idea_in_code_is_the_hosts_post() {
+    let idea = "Idea · Answer Pak Budi\n\nSee https://example.com/a";
+    // The second start of an idea whose first one was stopped.
+    for id in ["turn:idea-7f", "turn:idea-7f-1"] {
+        let rt = runtime_with(chatting(&[(id, "user", idea), ("a", "agent", "Done.")], false), DESKTOP);
+        assert!(present(&rt, &format!("crew-post-{id}")), "{id}");
+        assert!(says(&rt, "Idea · Answer Pak Budi") && says(&rt, "See https://example.com/a"), "{id}: plain text");
+        assert!(!labelled(&rt, "Edit"), "{id}");
+    }
+}
+
 fn labelled(rt: &rune::Runtime<State>, label: &str) -> bool {
     rt.elements().iter().any(|e| !e.exiting && e.label.as_deref() == Some(label))
 }

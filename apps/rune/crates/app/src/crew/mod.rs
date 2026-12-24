@@ -63,6 +63,13 @@ mod group_transcript;
 mod group_turn;
 pub(crate) mod groups;
 mod hire;
+pub(crate) mod idea_places;
+mod idea_scenes;
+pub use idea_scenes::{
+    idea_marker_scene, ideas_edit_scene, ideas_hard_scene, ideas_menu_scene, ideas_notes_scene, ideas_scene,
+    ideas_starting_scene, looking_around_scene,
+};
+pub(crate) mod initiative;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
@@ -113,6 +120,7 @@ pub use scenes::{
 mod settings_rail;
 mod shell;
 mod today;
+mod today_ideas;
 mod today_routines;
 mod transcript;
 pub(crate) use transcript::{hired_words, view as member_transcript};

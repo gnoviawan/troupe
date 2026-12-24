@@ -13,6 +13,7 @@ pub fn glyph(kind: Kind) -> &'static Icon {
     match kind {
         Kind::Routine => &i::CALENDAR_CLOCK,
         Kind::Group | Kind::HandOff => &i::USERS,
+        Kind::Idea => &i::LIGHTBULB,
         Kind::Notice => &i::REFRESH_CW,
         Kind::SubAgents => &i::BOT,
     }
@@ -44,7 +45,7 @@ pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
             .key(format!("crew-post-body-{id}"))
             .font(if phone { TEXT_TOUCH } else { crate::type_::TEXT_SM })
             .color(t.colors.foreground)
-            .wrap()
+            .wrap_anywhere()
             .pl(20.0)
     });
     col()

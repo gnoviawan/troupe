@@ -18,7 +18,13 @@ const DONE: usize = 4;
 
 /// Beside the page on a desktop window, under it on a phone.
 pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
-    let out = col().key("crew-today-routines").gap(22.0).child(coming_up(s, t, phone)).child(done_today(s, t, phone));
+    let out = col()
+        .key("crew-today-routines")
+        .gap(22.0)
+        .child(coming_up(s, t, phone))
+        .child(done_today(s, t, phone))
+        // A phone shows this right under the ideas (`today`).
+        .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten());
     if phone {
         out.w_full().pb(16.0)
     } else {
