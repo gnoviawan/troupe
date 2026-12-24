@@ -1,5 +1,6 @@
 //! Second Crew design pass: the review's bugs and the frames' visible states.
 use client::ws::{Command, Output};
+use model::crew::CrewPage;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -66,6 +67,66 @@ fn clicking_a_rail_row_leaves_the_hire_page() {
     assert!(rt.state.crew_ui.editor.is_none());
     assert!(!present(&rt, "crew-hire-dialog"));
     assert!(present(&rt, "crew-member-chat"));
+}
+
+#[test]
+fn the_hire_page_marks_no_place_in_the_rail() {
+    let fill = |rt: &Runtime<State>, key: &str| {
+        rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("{key}")).fill.a
+    };
+    let today = || {
+        let mut s = State::default();
+        crew::members_scene(&mut s);
+        s.open_crew_page(CrewPage::Today);
+        s
+    };
+    let rt = runtime_with(today(), (1440.0, 900.0));
+    assert!(fill(&rt, "crew-nav-Today") > 0.0);
+    assert_eq!(fill(&rt, "crew-hire-add"), 0.0);
+    // Opened before the first frame: the marks fade out when it opens on screen.
+    let mut s = today();
+    s.edit_crew_member(None);
+    let rt = runtime_with(s, (1440.0, 900.0));
+    assert!(present(&rt, "crew-hire-dialog"));
+    for key in ["crew-nav-Today", "crew-nav-Schedule", "crew-nav-Activity", "crew-member-mia", "crew-settings"] {
+        assert_eq!(fill(&rt, key), 0.0, "{key}");
+    }
+    assert!(fill(&rt, "crew-hire-add") > 0.0, "the way in stays lit");
+}
+
+#[test]
+fn settings_waits_under_a_hire_that_is_saving() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    let typed = "Write our captions. Ask me before you post.";
+    s.crew_ui.editor.as_mut().expect("the form").role = rune::TextEdit::new(typed);
+    s.save_crew_member(false);
+    assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.saving));
+    assert_eq!(last_upsert(&s)["role"], typed);
+    let call = s.session.sync.last_call();
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    tap(&mut rt, "crew-settings");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
+    let hire_page = |rt: &Runtime<State>| {
+        assert!(present(rt, "crew-hire-dialog") && present(rt, "crew-hire-add"), "the form keeps Crew's rail");
+        assert!(!present(rt, "crew-settings-back"), "no Settings rail beside the form");
+    };
+    hire_page(&rt);
+
+    let refusal = WsError { code: "CONFLICT".into(), message: "The crew record changed".into(), details: None };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result: Err(refusal) });
+        true
+    });
+    rt.frame(0.05);
+    hire_page(&rt);
+    let editor = rt.state.crew_ui.editor.as_ref().expect("the form stays");
+    assert!(!editor.saving && editor.error.is_some(), "it can be sent again");
+    assert_eq!((editor.name.text.as_str(), editor.title.text.as_str()), ("Sari", "Writer"));
+    assert_eq!(editor.role.text, typed);
+
+    tap(&mut rt, "crew-hire-cancel");
+    assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");
 }
 
 #[test]

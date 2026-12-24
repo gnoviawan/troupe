@@ -204,6 +204,8 @@ mod crew_approval_settings_tests;
 #[cfg(test)]
 mod crew_fidelity_tests;
 #[cfg(test)]
+mod crew_notices_tests;
+#[cfg(test)]
 mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
@@ -662,7 +664,7 @@ use ui::workspace::{Uuids, Workspace};
 pub use explorer_host::{Openers as ExplorerOpeners, set_openers as set_explorer_openers};
 pub use host::Host;
 pub use model::notify as notifications;
-pub use notify::{Notifier, set_notifier};
+pub use notify::{Notifier, Permission as NotificationPermission, PermissionRead, set_notifier, set_permission_reader};
 pub use push::{DeepLink, ValidatedPush, build_deep_link, parse_deep_link, parse_push_payload};
 pub use settings_about::{LogActions, set_build_version, set_log_actions, set_switch_back};
 pub use crash_screen::set_recovered_hook as set_panic_recovered_hook;

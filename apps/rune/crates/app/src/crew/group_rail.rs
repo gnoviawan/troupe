@@ -34,7 +34,7 @@ pub(super) fn rows(s: &State, t: &'static Tokens, collapsed: bool, side: f32, ph
         out.push(zero_row(t, "No groups yet", collapsed, phone));
     }
     out.extend(listed.into_iter().map(|group| {
-        let open = matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
+        let open = !super::shell::hiring(s) && matches!(&s.crew.crew_page, CrewPage::Group { id } if *id == group.id);
         let id = group.id.clone();
         group_row(s, t, group, open, collapsed, phone, false)
             .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() }))
