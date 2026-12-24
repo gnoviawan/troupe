@@ -1646,7 +1646,8 @@ What the member does in that work is judged more strictly than otherwise:
   action it is asked for does.
 - A rule for an agent's own `Read`, `Edit` or `Write` covers only files inside the folder of
   the chat, and not agent or editor settings, hooks, version control or env files there: the
-  check of a headless session. A link that leads to nothing counts as outside.
+  check of a headless session. A link that leads to nothing counts as outside. The member's
+  `ROLE.md` can be read, but a change to it always asks: it is the role in later turns.
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
@@ -1656,10 +1657,12 @@ What the member does in that work is judged more strictly than otherwise:
   turn (`cannot_ask_first`). The exception is a turn the host cannot place, as after a restart:
   it still starts when the mode is not known to ask, and what it asks is judged as above.
 
-Two things are not covered. What the agent's own settings allow runs without a request, so none
-of the above sees it (see [Members that ask first](#members-that-ask-first)). And a timer the
+Three things are not covered. What the agent's own settings allow runs without a request, so none
+of the above sees it (see [Members that ask first](#members-that-ask-first)). A timer the
 agent sets for itself in such work can go off later: the host then judges it by the newest turn
-of the chat, which may be a person's.
+of the chat, which may be a person's. And a rule for `Edit` or `Write` also covers the member's
+`MEMORY.md`, which later turns and looks get as its notes: what it writes there in such work can
+steer work a person asks for.
 
 When a person stopped such a turn, or refused something it asked, twice in a row, the member
 falls back: its `level` is `suggest`, its `revision` goes up, and `droppedBack` says when. It

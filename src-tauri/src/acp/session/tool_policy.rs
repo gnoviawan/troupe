@@ -35,6 +35,7 @@
 //! profile's mode holds.
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use agent_client_protocol::schema::v1::{
@@ -248,10 +249,14 @@ impl ToolPolicies {
     }
 
     /// Whether a headless session could touch every file `call` names, and it
-    /// names one: see [`Self::answer`].
+    /// names one: see [`Self::answer`]. A member's role may only be read: what
+    /// is written there steers its later turns.
     pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
-        paths_permitted(root, &paths_of(call, seen))
+        let paths = paths_of(call, seen);
+        let reads = call.fields.kind.or_else(|| seen.and_then(|s| s.kind)) == Some(ToolKind::Read);
+        let is_role = |path: &Path| root.and_then(|root| resolve(root, path)).is_some_and(|path| is_role_file(&path));
+        paths_permitted(root, &paths) && (reads || !paths.iter().any(|path| is_role(path)))
     }
 
     pub(super) fn forget_crew(&mut self, session: &str) {
@@ -375,16 +380,26 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
         let Component::Normal(name) = component else {
             return true;
         };
-        // Case-insensitive file systems (macOS, Windows) open `.Claude` as
-        // `.claude`, and Windows drops trailing dots and spaces.
-        let name = name
-            .to_string_lossy()
-            .trim_end_matches(['.', ' '])
-            .to_ascii_lowercase();
+        let name = plain_name(name);
         !PROTECTED_DIRS.contains(&name.as_str())
             && !PROTECTED_FILES.contains(&name.as_str())
             && !name.starts_with(".env")
     })
+}
+
+/// `name` as every file system may open it: case-insensitive ones (macOS,
+/// Windows) open `.Claude` as `.claude`, and Windows drops trailing dots and
+/// spaces.
+fn plain_name(name: &OsStr) -> String {
+    name.to_string_lossy()
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase()
+}
+
+/// Whether the resolved `path` is a crew member's role, in whatever folder.
+fn is_role_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| plain_name(name).eq_ignore_ascii_case(crate::crew::home::ROLE_FILE))
 }
 
 /// `path` made absolute against `root`, with `.` and `..` folded the way the

@@ -423,6 +423,37 @@ fn a_members_files_are_judged_like_those_of_a_headless_session() {
 }
 
 #[test]
+fn a_members_role_may_be_read_but_not_changed() {
+    let f = Fixture::new(&[]);
+    let root = f.root();
+    std::fs::write(root.join("ROLE.md"), "Answer mail").unwrap();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut roles = vec![root.join("ROLE.md"), root.join("docs/../Role.MD")];
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(root.join("ROLE.md"), root.join("link.md")).unwrap();
+        roles.push(root.join("link.md"));
+    }
+    let mut policies = ToolPolicies::default();
+    for (tool, kind, permitted) in [
+        ("Edit", ToolKind::Edit, false),
+        ("Write", ToolKind::Edit, false),
+        ("Read", ToolKind::Read, true),
+    ] {
+        for role in &roles {
+            let case = format!("{tool} {}", role.display());
+            policies.note_crew_call("chat", &case, Some(kind), Some(tool), Some(tool), Some(&json!({})));
+            policies.note_crew_paths("chat", &case, Some(vec![role.clone()]));
+            let request = tool_call(&case, None, &[]);
+            assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), permitted, "{case}");
+        }
+        // Next to it is fine.
+        let notes = tool_call("notes", Some("edit"), &[&root.join("ROLE-notes.md")]);
+        assert!(policies.crew_paths_permitted("chat", Some(&root), &notes));
+    }
+}
+
+#[test]
 fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
     let mut policies = ToolPolicies::default();
     for i in 0..4097 {
