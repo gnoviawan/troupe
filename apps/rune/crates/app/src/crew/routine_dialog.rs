@@ -161,8 +161,8 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             s.overlays.is_open(MISSED),
             locked,
             touch,
-        )
-        .on_press(|s: &mut State| s.overlays.open(MISSED)),
+            |s| s.overlays.open(MISSED),
+        ),
     );
     choices(
         s,
@@ -239,8 +239,7 @@ fn who_row(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, loc
         }
     });
     out.child(
-        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(WHO)),
+        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch, |s| s.overlays.open(WHO)),
     )
 }
 
@@ -373,7 +372,14 @@ fn when_row(
     } else {
         out = out.child(
             // What an app is checked for can be looked at from a device that can't change it.
-            head.child(picker(t, "crew-routine-when", "When", &words, draft.when_open, locked && !draft.from_app, touch).on_press(
+            head.child(picker(
+                t,
+                "crew-routine-when",
+                "When",
+                &words,
+                draft.when_open,
+                locked && !draft.from_app,
+                touch,
                 |s: &mut State| {
                     if let Some(draft) = &mut s.crew_ui.routines.dialog {
                         draft.toggle_when();
@@ -450,8 +456,16 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
         },
     );
     let mut fields = row().w_full().gap(8.0).items_center().flex_wrap().child(
-        picker(t, "crew-routine-repeat-pick", "How often", repeat.label(), s.overlays.is_open(REPEAT), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(REPEAT)),
+        picker(
+            t,
+            "crew-routine-repeat-pick",
+            "How often",
+            repeat.label(),
+            s.overlays.is_open(REPEAT),
+            locked,
+            touch,
+            |s| s.overlays.open(REPEAT),
+        ),
     );
     if repeat == Repeat::Month {
         fields = fields.child(word("on the")).child(
@@ -485,8 +499,16 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
                 .child(word("every"))
                 .child(field(&draft.every, "How many", "30", 64.0).key("crew-routine-every").on_edit_menu(edit_every))
                 .child(
-                    picker(t, "crew-routine-unit-pick", "Minutes or hours", unit, s.overlays.is_open(UNIT), locked, touch)
-                        .on_press(|s: &mut State| s.overlays.open(UNIT)),
+                    picker(
+                        t,
+                        "crew-routine-unit-pick",
+                        "Minutes or hours",
+                        unit,
+                        s.overlays.is_open(UNIT),
+                        locked,
+                        touch,
+                        |s| s.overlays.open(UNIT),
+                    ),
                 );
         }
         Repeat::Once | Repeat::Custom => {}

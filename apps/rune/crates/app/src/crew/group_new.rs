@@ -181,8 +181,8 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         s.overlays.is_open(NEW_ANSWERS),
         locked || draft.picked.is_empty(),
         touch,
-    )
-    .on_press(|s: &mut State| s.overlays.open(NEW_ANSWERS));
+        |s| s.overlays.open(NEW_ANSWERS),
+    );
     let ids = who.ids.clone();
     choices(
         s,
@@ -203,8 +203,16 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
     let hops: Vec<&str> = hops.iter().map(String::as_str).collect();
     let picked = usize::from(draft.hops - MIN_HOPS);
     let hand_offs =
-        picker(t, "crew-group-new-hops-pick", "Hand-offs", hops[picked], s.overlays.is_open(NEW_HOPS), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(NEW_HOPS));
+        picker(
+            t,
+            "crew-group-new-hops-pick",
+            "Hand-offs",
+            hops[picked],
+            s.overlays.is_open(NEW_HOPS),
+            locked,
+            touch,
+            |s| s.overlays.open(NEW_HOPS),
+        );
     choices(
         s,
         t,

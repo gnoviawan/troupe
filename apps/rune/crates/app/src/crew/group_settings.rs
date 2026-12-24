@@ -297,8 +297,16 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
     let c = &t.colors;
     let who = Answerers::of(s, &group.members, group.lead.as_ref());
     let answers =
-        picker(t, "crew-group-answers-pick", WHO_ANSWERS, who.value(), s.overlays.is_open(ANSWERS), off, phone)
-            .on_press(|s: &mut State| s.overlays.open(ANSWERS));
+        picker(
+            t,
+            "crew-group-answers-pick",
+            WHO_ANSWERS,
+            who.value(),
+            s.overlays.is_open(ANSWERS),
+            off,
+            phone,
+            |s| s.overlays.open(ANSWERS),
+        );
     let (id, ids) = (group.id.clone(), who.ids.clone());
     choices(
         s,

@@ -14,7 +14,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, WATCHES, edit};
-use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, under, unless};
+use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, pressed, under};
 use super::local_time;
 use crate::State;
 
@@ -88,15 +88,14 @@ fn trouble(app: &CheckableApp) -> Option<&'static str> {
 
 impl Draw<'_> {
     fn button(&self, key: &str, label: &str, press: impl Fn(&mut State) + Clone + 'static) -> El {
-        let button = Button::new(label)
+        let out = Button::new(label)
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
             .disabled(self.locked)
             .build(self.t)
             .key(key.to_owned())
-            .min_h(if self.touch { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| press(s));
-        unless(self.locked, button)
+            .min_h(if self.touch { 44.0 } else { 28.0 });
+        pressed(out, self.locked, press)
     }
 
     /// What is off about a choice, with the button that helps.
@@ -131,8 +130,7 @@ impl Draw<'_> {
         }
         let open = self.s.overlays.is_open(APP);
         head = head.child(
-            value_picker(t, "crew-source-app-pick", "App", value, open, still, self.touch)
-                .on_press(|s: &mut State| s.overlays.open(APP)),
+            value_picker(t, "crew-source-app-pick", "App", value, open, still, self.touch, |s| s.overlays.open(APP)),
         );
         if open && !still {
             let mut menu = Menu::new(APP).name("App").width(280.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(APP));
@@ -233,8 +231,8 @@ impl Draw<'_> {
                 open,
                 still,
                 self.touch,
-            )
-            .on_press(|s: &mut State| s.overlays.open(TOOL)),
+                |s| s.overlays.open(TOOL),
+            ),
         );
         if open && !still {
             let mut menu =
@@ -376,9 +374,8 @@ impl Draw<'_> {
                     .label(label.clone())
                     .disabled(self.locked)
                     .build(t)
-                    .key(key)
-                    .on_press(move |s: &mut State| set(s, if on { "false" } else { "true" }));
-                beside(unless(self.locked, switch))
+                    .key(key);
+                beside(pressed(switch, self.locked, move |s| set(s, if on { "false" } else { "true" })))
             }
             ArgumentKind::Boolean | ArgumentKind::Enum => {
                 let mut options: Vec<(String, String)> = match field.kind {
@@ -401,7 +398,7 @@ impl Draw<'_> {
                     let values: Vec<String> = options.iter().map(|(option, _)| option.clone()).collect();
                     choices(self.s, t, CHOICE, &key, &label, &shown, picked, menus, move |s, n| set(s, &values[n]));
                 }
-                beside(value_picker(t, &key, &label, words, open, self.locked, touch).on_press(move |s: &mut State| {
+                beside(value_picker(t, &key, &label, words, open, self.locked, touch, move |s: &mut State| {
                     if let Some(picker) = (host.get)(s) {
                         picker.choosing = at;
                     }
@@ -466,14 +463,15 @@ impl Draw<'_> {
             Look::Found(_) => "Look again",
             Look::Not => "Look now",
         };
+        let off = self.locked || asking || !self.live();
         let press = Button::new(label)
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
-            .disabled(self.locked || asking || !self.live())
+            .disabled(off)
             .build(t)
             .key("crew-source-look")
-            .min_h(if touch { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| s.look_into_app(host));
+            .min_h(if touch { 44.0 } else { 28.0 });
+        let press = pressed(press, off, move |s| s.look_into_app(host));
         let mut head = line(t, "What's there now", touch);
         if asking {
             head = head.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
@@ -592,8 +590,16 @@ impl Draw<'_> {
                 }
             });
             head = head.child(
-                value_picker(t, &key, title, value, self.s.overlays.is_open(overlay), self.locked, touch)
-                    .on_press(move |s: &mut State| s.overlays.open(overlay)),
+                value_picker(
+                    t,
+                    &key,
+                    title,
+                    value,
+                    self.s.overlays.is_open(overlay),
+                    self.locked,
+                    touch,
+                    move |s| s.overlays.open(overlay),
+                ),
             );
         }
         let out = col().key(format!("{overlay}-row")).w_full();

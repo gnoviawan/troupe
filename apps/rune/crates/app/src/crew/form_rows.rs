@@ -12,13 +12,24 @@ use crate::State;
 /// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
 pub(super) const FADE: f32 = 2.0;
 
-/// `out`, which takes no press while `off`: Rune still runs a disabled control's press handler.
-pub(super) fn unless(off: bool, out: El) -> El {
-    if off { out.inert() } else { out }
+/// `out` with its press handler, left off while it is `locked`: Rune still runs the handler of a
+/// disabled control.
+pub(super) fn pressed(out: El, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
+    if locked { out } else { out.on_press(move |s: &mut State| press(s)) }
 }
 
 /// The design's `sel`: a value in a 28 px outlined box that opens a menu. `key` anchors it.
-pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, open: bool, locked: bool, phone: bool) -> El {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn picker(
+    t: &'static Tokens,
+    key: &str,
+    name: &str,
+    value: &str,
+    open: bool,
+    locked: bool,
+    phone: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
     let c = &t.colors;
     let size = if phone { 15.0 } else { 12.0 };
     let out = row()
@@ -48,11 +59,12 @@ pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, ope
         )
         .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(c.muted_foreground).a11y_hidden());
     let out = if open { out.fill(c.foreground.alpha(0.06)) } else { out };
-    if locked {
-        out.disabled(true).opacity(0.6).inert()
+    let out = if locked {
+        out.disabled(true).opacity(0.6)
     } else {
         out.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.04))
-    }
+    };
+    pressed(out, locked, press)
 }
 
 /// The menu a [`picker`] opens: one of `options`, the current one on the neutral fill.

@@ -11,7 +11,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::app_source_view;
-use super::form_rows::{choices, error, line, note, picker, under, unless};
+use super::form_rows::{choices, error, line, note, picker, pressed, under};
 use super::routine_dialog::edit;
 use super::routine_draft::{Draft, Field};
 use super::routine_event::HOST;
@@ -59,8 +59,16 @@ fn every_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: 
         }
     });
     line(t, "Check every", touch).child(
-        picker(t, "crew-routine-every-pick", "Check every", &every_words(every), s.overlays.is_open(EVERY), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(EVERY)),
+        picker(
+            t,
+            "crew-routine-every-pick",
+            "Check every",
+            &every_words(every),
+            s.overlays.is_open(EVERY),
+            locked,
+            touch,
+            |s| s.overlays.open(EVERY),
+        ),
     )
 }
 
@@ -72,14 +80,13 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
         .label("Only between two times")
         .disabled(locked)
         .build(t)
-        .key("crew-routine-between")
-        .on_press(move |s: &mut State| {
-            if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                draft.event.between = !on;
-                draft.error = None;
-            }
-        });
-    let head = line(t, "Only between", touch).child(unless(locked, switch));
+        .key("crew-routine-between");
+    let head = line(t, "Only between", touch).child(pressed(switch, locked, move |s| {
+        if let Some(draft) = &mut s.crew_ui.routines.dialog {
+            draft.event.between = !on;
+            draft.error = None;
+        }
+    }));
     let mut out = col().key("crew-routine-between-row").w_full().child(head);
     if on {
         let field = |value: &TextEdit, label: &str, key: &str, get: fn(&mut Draft) -> &mut TextEdit| {
@@ -118,13 +125,12 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
                 .disabled(locked)
                 .build(t)
                 .key("crew-routine-hours-here")
-                .min_h(if touch { 44.0 } else { 28.0 })
-                .on_press(move |s: &mut State| {
-                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                        draft.event.zone = Some(device.clone());
-                    }
-                });
-            out = out.child(under(unless(locked, here)));
+                .min_h(if touch { 44.0 } else { 28.0 });
+            out = out.child(under(pressed(here, locked, move |s| {
+                if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                    draft.event.zone = Some(device.clone());
+                }
+            })));
         }
     }
     if let Some((Field::When, why)) = &draft.error {

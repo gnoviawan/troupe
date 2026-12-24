@@ -142,8 +142,7 @@ fn section(t: &Tokens, key: &str, name: &str, end: Option<El>, first: bool) -> E
 }
 
 fn select(s: &State, t: &'static Tokens, key: &str, name: &str, value: &str, overlay: &'static str, off: bool) -> El {
-    let out = picker(t, key, name, value, s.overlays.is_open(overlay), off, false);
-    if off { out } else { out.on_press(move |s: &mut State| s.overlays.open(overlay)) }
+    picker(t, key, name, value, s.overlays.is_open(overlay), off, false, move |s| s.overlays.open(overlay))
 }
 
 /// A face, the name and the job, then what the member waits for or that they work.

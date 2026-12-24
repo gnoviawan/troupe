@@ -52,6 +52,14 @@ fn editing() -> State {
     s
 }
 
+/// The label of a control that is on screen and can't be used now, for a reader too: Rune leaves an
+/// inert one out of the page's accessibility tree.
+fn locked(rt: &rune::Runtime<State>, key: &str) -> Option<String> {
+    let elements = rt.elements();
+    let e = elements.iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting)?;
+    e.label.clone().filter(|_| e.disabled && !e.inert)
+}
+
 /// Draw again after the state changed under it, with nothing still moving.
 fn draw(rt: &mut rune::Runtime<State>) {
     rt.settle_all();
@@ -122,7 +130,10 @@ fn a_new_routine_is_made_from_what_the_app_has_now() {
     assert_eq!(calls(&rt.state, "crew_app_checks")[0].1, json!({"memberId": "mia"}));
     // A press before the list is in must not open the menu once it is.
     draw(&mut rt);
+    let label = "App: Pick an app";
+    assert_eq!(locked(&rt, "crew-source-app-pick").as_deref(), Some(label), "a reader still hears it");
     tap(&mut rt, "crew-source-app-pick");
+    assert!(!rt.state.overlays.is_open("crew-source-app"));
     answer(&mut rt.state, "crew_app_checks", Ok(apps()));
     draw(&mut rt);
     assert!(!present(&rt, "crew-source-app-menu"));
@@ -316,6 +327,9 @@ fn a_device_that_may_only_look_sees_the_check_and_asks_nothing() {
     assert!(draft(&mut rt.state).event.between);
     tap(&mut rt, "crew-routine-between");
     assert!(draft(&mut rt.state).event.between, "nor its hours");
+    for key in ["crew-source-app-pick", "crew-source-tool-pick", "crew-routine-every-pick", "crew-routine-between"] {
+        assert!(locked(&rt, key).is_some_and(|label| !label.is_empty()), "{key} is still read out");
+    }
     assert!(says(&rt, "This device can only watch, so it can't look into apps."));
     assert_eq!(asked(&rt.state), 0);
 }

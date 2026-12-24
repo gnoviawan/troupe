@@ -334,9 +334,12 @@ async function clickElement(el) {
  */
 async function openMenu(key, menu) {
   const deadline = Date.now() + 40_000
-  for (;;) {
+  for (let presses = 1; ; presses += 1) {
     await clickKey(key).catch((error) => log(`openMenu ${key}: ${error.message}`))
-    if (await appears({ key: menu }, 3_000)) return
+    if (await appears({ key: menu }, 3_000)) {
+      if (presses > 1) log(`openMenu ${key}: ${menu} took ${presses} presses`)
+      return
+    }
     if (Date.now() >= deadline) throw new Error(`${key} opened no ${menu}`)
   }
 }
