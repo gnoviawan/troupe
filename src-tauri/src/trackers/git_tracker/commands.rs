@@ -1,4 +1,5 @@
 use super::git_exec::{git_command, run_git_capture, GitWaitError, StdoutCap, GIT_READ_TIMEOUT_MS};
+use super::hunk_patch::patch_for_file;
 use super::*;
 
 pub fn git_get_status_detail(cwd: &str) -> Result<Vec<GitStatusDetail>, String> {
@@ -16,7 +17,7 @@ pub fn git_get_status_detail(cwd: &str) -> Result<Vec<GitStatusDetail>, String> 
 }
 
 /// Undo Git's C-style path quoting (`core.quotePath`): handles `\\`, `\"`,
-/// `\t`, `\n`, `\r`, and `\nnn` octal escapes. Octal escapes are the bytes
+/// `\a`, `\b`, `\t`, `\n`, `\v`, `\f`, `\r`, and `\nnn` octal escapes. Octal escapes are the bytes
 /// of a UTF-8 name, so they are decoded as UTF-8. Unquoted input returns
 /// unchanged.
 fn unquote_git_path(path: &str) -> String {
@@ -38,8 +39,12 @@ fn unquote_git_path(path: &str) -> String {
         match chars.next() {
             Some('\\') => out.push(b'\\'),
             Some('"') => out.push(b'"'),
+            Some('a') => out.push(0x07),
+            Some('b') => out.push(0x08),
             Some('t') => out.push(b'\t'),
             Some('n') => out.push(b'\n'),
+            Some('v') => out.push(0x0b),
+            Some('f') => out.push(0x0c),
             Some('r') => out.push(b'\r'),
             Some(d @ '0'..='7') => {
                 let mut code = d.to_digit(8).unwrap_or(0);
@@ -144,6 +149,24 @@ fn expand_untracked_dirs(cwd: &str, output: &str) -> String {
     out
 }
 
+/// The new name, still quoted, in a rename's `<old> -> <new>`. Git quotes a name
+/// with a space in it, so an unquoted old name ends at the first ` -> `, and a
+/// quoted one at its closing quote.
+fn renamed_to(raw: &str) -> Option<&str> {
+    let old_end = if raw.starts_with('"') {
+        let mut escaped = false;
+        let closing = raw.char_indices().skip(1).find(|&(_, c)| {
+            let closes = c == '"' && !escaped;
+            escaped = c == '\\' && !escaped;
+            closes
+        });
+        closing?.0 + 1
+    } else {
+        raw.find(" -> ")?
+    };
+    raw[old_end..].strip_prefix(" -> ")
+}
+
 pub(super) fn git_get_status_detail_from_output(output: &str) -> Vec<GitStatusDetail> {
     let mut details = Vec::new();
 
@@ -156,10 +179,7 @@ pub(super) fn git_get_status_detail_from_output(output: &str) -> Vec<GitStatusDe
         let work_tree_status = line.chars().nth(1).unwrap_or(' ');
         let raw_path = &line[3..];
         let path = if index_status == 'R' || work_tree_status == 'R' {
-            raw_path
-                .rsplit_once(" -> ")
-                .map(|(_, new_path)| new_path)
-                .unwrap_or(raw_path)
+            renamed_to(raw_path).unwrap_or(raw_path)
         } else {
             raw_path
         };
@@ -435,124 +455,6 @@ pub fn git_unstage_file(cwd: &str, path: &str) -> Result<(), String> {
     }
 }
 
-/// Validate that a single-hunk unified-diff fragment references only the
-/// expected safe relative `path` in its `--- ` / `+++ ` headers.
-///
-/// `git apply` defaults to `-p1`, which strips the first path component of
-/// whatever the patch header declares. A header like `+++ c/../../etc/passwd`
-/// therefore resolves to `../../etc/passwd` after the strip. The previous
-/// implementation only inspected headers that began with `--- a/` or
-/// `+++ b/`, so any other prefix bypassed the guard entirely. This is the
-/// security boundary for a renderer-supplied patch, so it positively
-/// requires both headers to be present and validates the `-p1`-stripped
-/// result against `expected_path`.
-///
-/// To avoid misreading a hunk *body* line as a structural header (e.g. a
-/// deletion of `-- comment` produces the diff line `--- comment`), the
-/// scan walks the body using the `@@` declared counts and only treats a
-/// `--- `/`+++ ` line as a header when it lies outside a hunk body. This
-/// also keeps the multi-file-injection defense intact: a `--- `/`+++ `
-/// line that appears after a hunk's body has been consumed is still
-/// treated as a structural header and rejected if it targets another path.
-pub(super) fn validate_hunk_patch_paths(expected_path: &str, patch: &str) -> Result<(), String> {
-    if !is_safe_relative_path(expected_path) {
-        return Err(format!(
-            "Refusing hunk patch for unsafe path: {expected_path}"
-        ));
-    }
-    let mut found_from = false;
-    let mut found_to = false;
-    // Hunk body budget from the most recent `@@`. `hunk_active` is true
-    // while we are inside a hunk; `old_left`/`new_left` track how many
-    // body lines the declared counts still allow.
-    let mut hunk_active = false;
-    let mut old_left: usize = 0;
-    let mut new_left: usize = 0;
-
-    for line in patch.lines() {
-        let in_body = hunk_active && (old_left > 0 || new_left > 0 || line.starts_with('\\'));
-        if in_body {
-            match line.chars().next() {
-                Some(' ') => {
-                    old_left = old_left.saturating_sub(1);
-                    new_left = new_left.saturating_sub(1);
-                }
-                Some('-') => old_left = old_left.saturating_sub(1),
-                Some('+') => new_left = new_left.saturating_sub(1),
-                Some('\\') => {}
-                _ => hunk_active = false, // malformed body line; back to structural
-            }
-            if hunk_active {
-                continue;
-            }
-        } else if hunk_active && !line.starts_with('\\') {
-            // Budget exhausted and the line is not trailing meta → the hunk
-            // has ended; re-enter structural scanning.
-            hunk_active = false;
-        }
-
-        if line.starts_with("@@") {
-            if let Some((o, n)) = parse_hunk_budget(line) {
-                old_left = o;
-                new_left = n;
-                hunk_active = true;
-            }
-            continue;
-        }
-        let is_from = line.starts_with("--- ");
-        let is_to = line.starts_with("+++ ");
-        if !(is_from || is_to) {
-            continue;
-        }
-        if is_from {
-            found_from = true;
-        } else {
-            found_to = true;
-        }
-        // Header format: `--- <path>[<tab><timestamp>]`. Take the first
-        // whitespace-delimited token as the path, then strip one leading
-        // component to mirror `git apply -p1`.
-        let raw = &line[4..];
-        let path_token = raw.split_whitespace().next().unwrap_or(raw);
-        let stripped = strip_first_path_component(path_token);
-        if stripped != expected_path {
-            return Err(format!(
-                "Hunk patch path '{stripped}' does not match expected '{expected_path}'"
-            ));
-        }
-    }
-    if !(found_from && found_to) {
-        return Err("Hunk patch is missing its --- or +++ header".to_string());
-    }
-    Ok(())
-}
-
-/// Parse `@@ -oldStart[,oldCount] +newStart[,newCount] @@` into the number
-/// of old/new body lines the hunk declares. Omitted counts default to 1
-/// (unified-diff spec).
-fn parse_hunk_budget(header: &str) -> Option<(usize, usize)> {
-    let after = header.strip_prefix("@@ ")?;
-    let core = after.split("@@").next()?.trim();
-    let mut parts = core.split_whitespace();
-    let old_part = parts.next()?;
-    let new_part = parts.next()?;
-    let count_of = |p: &str| -> Option<usize> {
-        let after_sign = p.strip_prefix('-').or_else(|| p.strip_prefix('+'))?;
-        let count = after_sign.split_once(',').map(|(_, c)| c).unwrap_or("1");
-        count.parse::<usize>().ok()
-    };
-    Some((count_of(old_part)?, count_of(new_part)?))
-}
-
-/// Strip the first path component, mirroring `git apply -p1`.
-/// `a/foo.txt` -> `foo.txt`; `foo.txt` (no separator) is returned as-is.
-fn strip_first_path_component(s: &str) -> &str {
-    match s.find('/') {
-        Some(idx) => &s[idx + 1..],
-        None => s,
-    }
-}
-
 /// Run git with `input` on stdin. `args[0]` names the command in errors.
 fn run_git_with_input(
     cwd: &str,
@@ -601,19 +503,19 @@ fn run_git_apply(cwd: &str, args: &[&str], patch: &str) -> Result<(), String> {
 /// the renderer's patch builder can produce when it strips surrounding
 /// context.
 pub fn git_stage_hunk(cwd: &str, path: &str, hunk_patch: &str) -> Result<(), String> {
-    validate_hunk_patch_paths(path, hunk_patch)?;
-    run_git_apply(cwd, &["apply", "--cached", "--recount", "-"], hunk_patch)
+    let patch = patch_for_file(path, hunk_patch)?;
+    run_git_apply(cwd, &["apply", "--cached", "--recount", "-"], &patch)
 }
 
 /// Unstage a single hunk. The renderer builds the hunk patch from the
 /// staged (index vs HEAD) diff; reverse-applying it to the index removes
 /// exactly those lines from the index without touching the working tree.
 pub fn git_unstage_hunk(cwd: &str, path: &str, hunk_patch: &str) -> Result<(), String> {
-    validate_hunk_patch_paths(path, hunk_patch)?;
+    let patch = patch_for_file(path, hunk_patch)?;
     run_git_apply(
         cwd,
         &["apply", "--cached", "--recount", "--reverse", "-"],
-        hunk_patch,
+        &patch,
     )
 }
 

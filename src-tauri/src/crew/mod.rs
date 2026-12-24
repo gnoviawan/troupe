@@ -136,12 +136,16 @@ pub(crate) fn test_member(id: &str) -> CrewMember {
 
 /// The process-wide store for tests that go through [`installed`], in a
 /// folder kept for the life of the test binary. Tests sharing it use
-/// their own member and chat ids.
+/// their own member and chat ids and leave them there, so it has no limit
+/// of members and groups.
 #[cfg(test)]
 pub(crate) fn installed_for_test() -> Arc<CrewStore> {
     Arc::clone(INSTALLED.get_or_init(|| {
         let dir = tempfile::tempdir().expect("a crew test folder").keep();
-        Arc::new(CrewStore::open(&dir))
+        let mut store = CrewStore::open(&dir);
+        store.max_members = usize::MAX;
+        store.max_groups = usize::MAX;
+        Arc::new(store)
     }))
 }
 

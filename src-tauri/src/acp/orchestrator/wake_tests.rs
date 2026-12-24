@@ -1252,7 +1252,14 @@ fn a_wake_keeps_the_rule_of_a_run_the_ledger_dropped() {
         message: "done".to_string(),
     };
     let group = Some("crew-1");
-    assert_eq!(asks_as(&[notice(None), notice(Some("own-1"))]), None);
-    let both = [notice(Some("own-1")), notice(group)];
+    let own = Some("own-1");
+    let all_own = [notice(own), notice(Some("own-2"))];
+    assert_eq!(asks_as(&all_own).as_deref(), own);
+    // The run of an unknown turn may be a group's: it does not get the rule
+    // of the member's own work.
+    assert_eq!(asks_as(&[notice(None), notice(own)]), None);
+    assert_eq!(asks_as(&[notice(own), notice(None)]), None);
+    assert_eq!(asks_as(&[notice(None), notice(group)]).as_deref(), group);
+    let both = [notice(own), notice(group)];
     assert_eq!(asks_as(&both).as_deref(), group);
 }
