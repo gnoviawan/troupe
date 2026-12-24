@@ -4,8 +4,8 @@
 //! The program is data. It names components from one of two lists and nothing else: a report's
 //! ([`library.json`](library.json)), or a tool's ([`tool.json`](tool.json)), whose controls
 //! change the program's own `$state` and draw it again, and whose buttons may ask the app to send
-//! a message, open a link or copy text ([`CardAsk`]). It runs no code and reaches no network
-//! (`Query` and `Mutation` never run). What draws is a function of the fence's text and
+//! a message, open a link or copy text ([`CardAsk`]). It runs no code but a page's own, in a
+//! sandbox of the app's ([`CardPage`]), and reaches no network (`Query` and `Mutation` never run). What draws is a function of the fence's text and
 //! the reader's [`CardView`], so a stored reply draws the same card again. A fence that draws
 //! nothing, or a surface with no [`CardHooks`], stays a code block.
 
@@ -17,6 +17,7 @@ mod entry;
 mod fields;
 mod functions;
 mod glyph;
+mod page;
 mod paint;
 mod plot;
 mod report;
@@ -37,6 +38,7 @@ use theme::Tokens;
 
 use super::{Hooks, Live, fences};
 pub(super) use draw::fence;
+pub use page::{CardPage, CardPageFace};
 pub use view::{CardAsk, CardEdit, CardRun, CardView, Float, Slot, Typed};
 use crate::base::shimmer_text::shimmer_text;
 use crate::type_::{TEXT_SM, TEXT_XS};
@@ -141,11 +143,13 @@ pub struct CardHooks<S> {
     /// over its window.
     pub card: Rc<dyn for<'a> Fn(&'a mut S, &str) -> &'a mut CardView>,
     pub ask: Rc<dyn Fn(&mut S, CardAsk, &mut Tx)>,
+    /// Runs a page at the element of its key. Asked again on every build that shows the card.
+    pub page: Rc<dyn Fn(&CardPage) -> CardPageFace>,
 }
 
 impl<S> Clone for CardHooks<S> {
     fn clone(&self) -> Self {
-        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone() }
+        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone(), page: self.page.clone() }
     }
 }
 

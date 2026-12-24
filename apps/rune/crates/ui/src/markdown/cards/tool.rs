@@ -64,7 +64,7 @@ fn wide(value: &Value, depth: usize) -> bool {
     match value {
         Value::Element(e) => match e.name.as_str() {
             "Card" | "Grid" | "Chart" | "Table" | "Slider" | "SegmentedControl" | "Input" | "TextArea" | "Select" | "DatePicker" | "RadioGroup" | "Timer" | "Image" | "YouTube"
-            | "Flashcard" | "Carousel" | "Code" | "Form" | "Svg" => true,
+            | "Flashcard" | "Carousel" | "Code" | "Form" | "Svg" | "HtmlView" => true,
             "Math" => !on(e, "inline"),
             "Col" | "Row" | "Box" if depth < 3 => list(e, "children").iter().any(|v| wide(v, depth + 1)),
             _ => false,
@@ -161,6 +161,7 @@ impl<S: 'static> Pen<'_, S> {
             "Slider" => self.slider(e, path, "value"),
             "SegmentedControl" => self.segments(e, path),
             "Timer" => self.timer(e, path),
+            "HtmlView" => self.page(e, path)?,
             "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), TEXT_SM, self.fore())?,
             "Svg" => self.drawing(e, path),
             shape if super::shapes::is_shape(shape) => self.drawing(e, path),

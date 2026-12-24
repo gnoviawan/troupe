@@ -155,6 +155,9 @@
     },
     "Math": {
       "signature": "Math(tex: string, inline?: boolean)"
+    },
+    "HtmlView": {
+      "signature": "HtmlView(html: string, height?: number, title?: string, data?: object)"
     }
   },
   "schema": {
@@ -311,6 +314,9 @@
       },
       "Math": {
         "$ref": "#/$defs/Math"
+      },
+      "HtmlView": {
+        "$ref": "#/$defs/HtmlView"
       }
     },
     "$defs": {
@@ -1839,6 +1845,26 @@
         "required": ["tex"],
         "additionalProperties": false,
         "description": "LaTeX formula, e.g. Math(\"E = mc^2\"); inline true to sit in a Text list."
+      },
+      "HtmlView": {
+        "type": "object",
+        "properties": {
+          "html": {
+            "type": "string"
+          },
+          "height": {
+            "type": "number"
+          },
+          "title": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object"
+          }
+        },
+        "required": ["html"],
+        "additionalProperties": false,
+        "description": "Sandboxed HTML page with inline JS, for games and canvas. No network except script CDNs. Keep controls inside the html, or pass numbers as the fourth argument, e.g. {level: $level}, and read them from the message events of parent. Fits its content unless height is set."
       }
     },
     "functions": {

@@ -275,6 +275,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // modal the frame built (the phone drawer). Floating panels don't.
     let overlay = overlay_open(layer);
     s.sync_canvas_slots(cx, phone, overlay);
+    s.sync_card_pages(cx, overlay);
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);

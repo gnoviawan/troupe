@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use rune::{Cx, El, Env, Runtime, Tx, col, el};
 
-use super::{CardAsk, CardHooks, CardView, LIBRARY, TOOL, layer, program};
+use super::{CardAsk, CardHooks, CardPage, CardPageFace, CardView, LIBRARY, TOOL, layer, program};
 use crate::markdown::{Hooks, LinkTarget, prose};
 
 #[derive(Default)]
@@ -26,6 +26,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         view: Rc::new(move |key: &str| views.get(key).cloned().unwrap_or_default()),
         card: Rc::new(|s: &mut S, key: &str| s.views.entry(key.to_owned()).or_default()),
         ask: Rc::new(|s: &mut S, ask: CardAsk, _: &mut Tx| s.asks.push(ask)),
+        page: Rc::new(|page: &CardPage| CardPageFace::Runs(page.data.first().map(|(_, n)| *n as f32))),
     };
     let on_link = Rc::new(|s: &mut S, link: LinkTarget, _: &mut Tx| s.links.push(link));
     let hooks = Hooks::<S> { cards: (!s.off).then_some(cards), on_link, ..Hooks::default() };
@@ -238,7 +239,7 @@ fn the_program_is_the_fences_body() {
 fn the_library_lists_what_it_draws() {
     assert_eq!(LIBRARY.components.len(), 86);
     assert_eq!(LIBRARY.root.as_deref(), Some("Stack"));
-    assert_eq!(TOOL.components.len(), 51);
+    assert_eq!(TOOL.components.len(), 52);
 }
 
 #[path = "standard_tests.rs"]

@@ -123,7 +123,7 @@ fn a_card_reads_as_the_list_its_names_come_from() {
 
 #[test]
 fn a_component_not_drawn_yet_is_left_out_and_said_so() {
-    let rt = drawn("root = Row([HtmlView(\"<b>x</b>\"), Text(\"Kept\")])");
+    let rt = drawn("root = Row([SearchImage(\"cats\"), Text(\"Kept\")])");
     assert!(says(&rt, "Kept") && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
 }
 
@@ -212,6 +212,24 @@ fn a_formula_draws_in_a_card_and_an_empty_one_is_left_out() {
     assert!(shows(&rt, "so") && !says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
     let rt = drawn(r#"root = Col([Math(""), Text("Kept")])"#);
     assert!(says(&rt, "Kept"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_page_gets_a_place_as_tall_as_it_is_and_waits_for_the_reply_to_end() {
+    let place = |rt: &Runtime<S>| rt.elements().iter().find(|e| e.label.as_deref() == Some("Game")).map(|e| e.rect[3]);
+    let program = |height: &str| format!("$n = 500\nroot = Col([HtmlView(\"<b>x</b>\", {height}, \"Game\", {{level: $n}})])");
+    assert_eq!(place(&drawn(&program("null"))), Some(502.0), "as tall as it measured, and its border");
+    assert_eq!(place(&drawn(&program("120"))), Some(120.0), "as tall as it says");
+    let rt = open(S { reply: fence(&program("null")), streaming: true, ..S::default() }, 760.0);
+    assert!(place(&rt).is_none() && says(&rt, "Preparing"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_pages_policy_comes_before_the_agents_markup() {
+    let page = CardPage { key: String::new(), html: "<p>mine</p>".to_owned(), title: String::new(), height: None, data: Vec::new() };
+    let document = page.document(true);
+    let (policy, mine) = (document.find("default-src 'none'").expect("a policy"), document.find("<p>mine</p>").expect("the markup"));
+    assert!(policy < document.find("<script>").expect("the helper") && policy < mine);
 }
 
 #[test]
