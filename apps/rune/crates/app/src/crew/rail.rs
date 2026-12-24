@@ -42,7 +42,10 @@ pub fn body(
     layer: &mut Vec<El>,
     phone: bool,
 ) -> El {
-    if s.crew.crew_page == CrewPage::Settings {
+    // The hire page is none of the rail's places: only its "+" shows as on. It stays open over
+    // Settings while its save runs.
+    let hiring = super::shell::hiring(s);
+    if s.crew.crew_page == CrewPage::Settings && !hiring {
         let head = phone.then(|| phone_header(s, t, layer));
         return super::settings_rail::body(s, t, collapsed && !phone, lights, head);
     }
@@ -51,8 +54,6 @@ pub fn body(
     } else {
         header_with_mark(s, t, collapsed, toggle, lights, layer, "Crew")
     };
-    // The hire page is none of the rail's places: only its "+" shows as on.
-    let hiring = super::shell::hiring(s);
     let open = (!hiring).then_some(&s.crew.crew_page);
     let side = if phone { 44.0 } else { 28.0 };
     let cell = if phone { 44.0 } else { 32.0 };

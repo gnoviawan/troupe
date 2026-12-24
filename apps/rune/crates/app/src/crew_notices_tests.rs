@@ -30,6 +30,18 @@ fn one_more(s: &State) -> Value {
     list
 }
 
+/// Leo's chat, loaded on this device.
+fn load_leo(s: &mut State) {
+    let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
+    s.session.chat.acp.sessions.insert("crew-leo".into(), serde_json::from_value(session).expect("a session"));
+}
+
+/// Leo's loaded chat hears of a request.
+fn leo_asks(s: &mut State, id: &str) {
+    let permission = json!({ "requestId": id, "agentId": "assistant", "sessionId": "crew-leo", "options": [], "toolCall": null });
+    s.session.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
+}
+
 fn bodies(s: &State) -> Vec<&str> {
     s.notify.sent.iter().map(|n| n.body.as_str()).collect()
 }
@@ -53,13 +65,10 @@ fn a_chat_that_loads_later_does_not_ping_again() {
     let more = one_more(&s);
     s.apply(requests_frame(more));
     assert!(s.notify.ledger_pinged.iter().eq(["perm-new"]), "the ledger's notice was for the new request");
-    let session = json!({ "id": "crew-leo", "agentId": "assistant", "status": "active", "title": "Leo", "activeTurn": true, "openTurnId": null, "projectId": "p-a" });
-    let acp = &mut s.session.chat.acp;
-    acp.sessions.insert("crew-leo".into(), serde_json::from_value(session).expect("a session"));
+    load_leo(&mut s);
     s.notify_tick(1.0, true);
     for (at, id) in [(2.0, "perm-new"), (3.0, "perm-newer")] {
-        let permission = json!({ "requestId": id, "agentId": "assistant", "sessionId": "crew-leo", "options": [], "toolCall": null });
-        s.session.chat.acp.pending_permissions.insert(id.into(), serde_json::from_value(permission).expect("a permission"));
+        leo_asks(&mut s, id);
         s.notify_tick(at, true);
     }
     assert_eq!(bodies(&s), ["Leo — needs approval"; 2], "one for each request");
@@ -100,6 +109,48 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
     s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(false));
     s.apply(requests_frame(more));
     assert!(bodies(&s).is_empty(), "the switch is off");
+}
+
+#[test]
+fn a_loaded_chat_does_not_tell_what_the_list_on_screen_shows() {
+    let today: fn(&mut State) = |s| s.open_crew_page(CrewPage::Today);
+    let code_home: fn(&mut State) = |s| {
+        s.switch_workspace(WorkspaceMode::Code);
+        s.open_crew_home();
+    };
+    // What the loaded chat tells with `show` on screen, before and after the ledger lists it.
+    let told = |show: fn(&mut State), then: fn(&mut State)| {
+        let mut s = waiting();
+        s.apply(requests_frame(ledger(&s)));
+        let more = one_more(&s);
+        load_leo(&mut s);
+        show(&mut s);
+        then(&mut s);
+        s.notify_tick(1.0, true);
+        leo_asks(&mut s, "perm-new");
+        s.notify_tick(2.0, true);
+        s.apply(requests_frame(more));
+        s.notify_tick(3.0, true);
+        s.open_crew_page(CrewPage::Schedule);
+        s.notify_tick(4.0, true);
+        s.notify.sent.len()
+    };
+    for (place, show) in [("Today", today), ("Crew's page in Code", code_home)] {
+        assert_eq!(told(show, |_| {}), 0, "{place} shows it, and leaving does not tell it late");
+        assert_eq!(told(show, |s| s.notify.focused = false), 1, "{place} in a window nobody looks at");
+    }
+    assert_eq!(told(today, |s| s.edit_crew_member(None)), 1, "the hire page covers Today");
+
+    // A chat outside Crew is not on the list.
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
+    load_leo(&mut s);
+    s.crew.members.retain(|m| m.id != "leo");
+    s.open_crew_page(CrewPage::Today);
+    s.notify_tick(1.0, true);
+    leo_asks(&mut s, "perm-other");
+    s.notify_tick(2.0, true);
+    assert_eq!(s.notify.sent.len(), 1);
 }
 
 #[test]

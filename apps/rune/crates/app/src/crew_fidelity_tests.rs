@@ -95,6 +95,39 @@ fn the_hire_page_marks_no_place_in_the_rail() {
 }
 
 #[test]
+fn settings_waits_under_a_hire_that_is_saving() {
+    let mut s = State::default();
+    crew::hire_scene(&mut s);
+    s.save_crew_member(false);
+    assert!(s.crew_ui.editor.as_ref().is_some_and(|e| e.saving));
+    let call = s.session.sync.last_call();
+    let mut rt = runtime_with(s, (1440.0, 900.0));
+    tap(&mut rt, "crew-settings");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
+    let hire_page = |rt: &Runtime<State>| {
+        assert!(present(rt, "crew-hire-dialog") && present(rt, "crew-hire-add"), "the form keeps Crew's rail");
+        assert!(!present(rt, "crew-settings-back"), "no Settings rail beside the form");
+    };
+    hire_page(&rt);
+
+    let refusal = WsError { code: "CONFLICT".into(), message: "The crew record changed".into(), details: None };
+    rt.update_if(|s, _| {
+        s.apply(Output::Reply { call, result: Err(refusal) });
+        true
+    });
+    rt.settle_all();
+    hire_page(&rt);
+    let editor = rt.state.crew_ui.editor.as_ref().expect("the form stays");
+    assert!(!editor.saving && editor.error.is_some(), "it can be sent again");
+    assert_eq!((editor.name.text.as_str(), editor.title.text.as_str()), ("Sari", "Writer"));
+    assert!(!editor.role.text.is_empty());
+
+    tap(&mut rt, "crew-hire-cancel");
+    rt.settle_all();
+    assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");
+}
+
+#[test]
 fn each_what_i_did_group_opens_on_its_own() {
     let mut s = State::default();
     crew::simple_scene(&mut s);

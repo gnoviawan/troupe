@@ -54,16 +54,22 @@ impl State {
         if loaded.and_then(|s| s.rest.get("projectId")).and_then(Value::as_str).is_some_and(|project| !project.is_empty()) {
             return true;
         }
-        if !self.window_watched() {
-            return false;
-        }
-        // Crew's page in Code lists the same requests as Today.
-        if self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home) {
-            return true;
-        }
-        self.in_crew()
-            && !super::shell::hiring(self)
-            && (self.crew.crew_page == CrewPage::Today || self.crew_viewed_chat().as_deref() == Some(session))
+        self.crew_lists_requests() || (self.window_watched() && self.crew_viewed_chat().as_deref() == Some(session))
+    }
+
+    /// The user is looking at the list of waiting requests: Today, or Crew's page in Code.
+    fn crew_lists_requests(&self) -> bool {
+        let home = || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
+        let today = || self.in_crew() && !super::shell::hiring(self) && self.crew.crew_page == CrewPage::Today;
+        self.window_watched() && (home() || today())
+    }
+
+    /// The list on screen has this request, or gets it with the next ledger: a loaded chat can
+    /// hear of its request first.
+    pub(crate) fn crew_request_listed(&self, session: &str, request: &str) -> bool {
+        self.crew_lists_requests()
+            && (self.crew.members.iter().any(|m| m.chat_id.as_deref() == Some(session))
+                || self.crew_ui.approvals.pending().any(|r| r.request_id == request))
     }
 
     /// A click on a notice about `session`: its member's chat, or Today when it waits in a chat

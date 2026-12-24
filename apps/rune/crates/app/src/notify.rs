@@ -247,8 +247,8 @@ impl State {
             log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
         }
         for event in step.send {
-            if let chat::Event::NeedsApproval { request_id, .. } = &event
-                && self.notify.ledger_pinged.contains(request_id)
+            if let chat::Event::NeedsApproval { session_id, request_id } = &event
+                && (self.notify.ledger_pinged.contains(request_id) || self.crew_request_listed(session_id, request_id))
             {
                 continue;
             }
