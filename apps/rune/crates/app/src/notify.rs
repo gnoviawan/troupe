@@ -117,6 +117,14 @@ impl Default for NotifyUi {
     }
 }
 
+impl NotifyUi {
+    /// The system answers for the whole window, whichever computer it shows.
+    pub(crate) fn trade_permission(&mut self, other: &mut NotifyUi) {
+        std::mem::swap(&mut self.permission, &mut other.permission);
+        std::mem::swap(&mut self.permission_heard, &mut other.permission_heard);
+    }
+}
+
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
     s.window_focused(focused);

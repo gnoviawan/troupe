@@ -640,3 +640,19 @@ fn signing_in_leaves_the_dialog_for_the_app() {
     s.new_routine("mia");
     assert!(dialog(s).message.text.is_empty(), "Cancel lets go of it");
 }
+
+#[test]
+fn a_new_routine_left_empty_brings_nothing_back() {
+    for typed in [false, true] {
+        let mut s = with(&[]);
+        s.new_routine("mia");
+        draft(&mut s).set_from_app(true);
+        if typed {
+            set_message(&mut s, "Tell me.");
+        }
+        (HOST.leave)(&mut s);
+        s.new_routine("mia");
+        let rt = runtime_with(s, DESKTOP);
+        assert_eq!(present(&rt, "crew-routine-resumed"), typed, "typed: {typed}");
+    }
+}

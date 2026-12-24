@@ -16,6 +16,25 @@ use crate::State;
 use crate::chat::DeferredHistoryFollow;
 use crate::sync::Pending;
 
+/// A read of a chat's transcript that its open, or its reader, waits on.
+pub(crate) fn reads_a_transcript(pending: &Pending) -> bool {
+    let (Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = pending else {
+        return false;
+    };
+    matches!(
+        &**effect,
+        Effect::ReadSessionPayload {
+            read: PayloadRead::HistoryTail(_)
+                | PayloadRead::History(_)
+                | PayloadRead::Walk(_)
+                | PayloadRead::Older { .. }
+                | PayloadRead::OlderAt { .. }
+                | PayloadRead::OlderBand(_),
+            ..
+        }
+    )
+}
+
 impl State {
     /// Opens a chat tab's session from its history through the model.
     pub(crate) fn reopen_chat(&mut self, session_id: &str) {
@@ -236,21 +255,10 @@ impl State {
             .session.sync
             .pending
             .iter()
-            .filter(|(_, pending)| match pending {
-                Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect) => matches!(
-                    &**effect,
-                    Effect::ListHostAgents { .. }
-                        | Effect::ReadSessionPayload {
-                            read: PayloadRead::HistoryTail(_)
-                                | PayloadRead::History(_)
-                                | PayloadRead::Walk(_)
-                                | PayloadRead::Older { .. }
-                                | PayloadRead::OlderAt { .. }
-                                | PayloadRead::OlderBand(_),
-                            ..
-                        }
-                ),
-                _ => false,
+            .filter(|(_, pending)| {
+                reads_a_transcript(pending)
+                    || matches!(pending, Pending::Payload(e) | Pending::PagePayload(e) | Pending::Agent(e)
+                        if matches!(&**e, Effect::ListHostAgents { .. }))
             })
             .map(|(call, _)| *call)
             .collect();
@@ -267,14 +275,20 @@ impl State {
             log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat waits on", reads.len());
         }
         for call in reads {
-            let Some(Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = self.session.sync.pending.remove(&call) else {
-                continue;
-            };
-            if let Some(effect) = self.run_history_effect(*effect) {
-                self.run_agent_command(effect);
+            if let Some(pending) = self.session.sync.pending.remove(&call) {
+                self.ask_history_read_again(pending);
             }
         }
         self.settle_deferred_history_follows();
+    }
+
+    pub(crate) fn ask_history_read_again(&mut self, read: Pending) {
+        let (Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = read else {
+            return;
+        };
+        if let Some(effect) = self.run_history_effect(*effect) {
+            self.run_agent_command(effect);
+        }
     }
 
     /// A deferred follow is moot once a newer reopen, close or delete supersedes it, or once

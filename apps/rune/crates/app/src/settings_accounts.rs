@@ -273,6 +273,16 @@ impl State {
         );
     }
 
+    /// The window leaves for another computer: the lists are that computer's. The ones read here
+    /// are read again from the next link (`accounts_link_replaced`), and a late reply stays older.
+    pub(crate) fn accounts_left_computer(&mut self) {
+        for p in Provider::ALL {
+            let g = self.account_group_mut(p);
+            *g = Group { loading: g.loading || g.snapshot.is_some(), list_asked: g.list_asked, ..Group::default() };
+        }
+        self.session.composer.account_chips.computer_left();
+    }
+
     /// The link was replaced: a first account list still on its way went with it.
     pub(crate) fn accounts_link_replaced(&mut self) {
         for p in Provider::ALL {

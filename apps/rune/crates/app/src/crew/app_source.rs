@@ -614,7 +614,7 @@ impl Picker {
                 _ => return None,
             },
             // The host has one code for this and for paths that do not fit; the way out differs.
-            "app_items_invalid" if issue.message.ends_with("ask it for fewer") => (
+            "app_items_invalid" if issue.message.ends_with(troupe_protocol::ASK_FOR_FEWER) => (
                 Part::Details,
                 format!("{app} answered with more than {MAX_LISTED} items, which is more than Troupe can keep track of. Narrow it down here."),
             ),

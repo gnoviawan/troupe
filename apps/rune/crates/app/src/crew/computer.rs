@@ -1,6 +1,8 @@
 //! Which computer this window's Crew state belongs to. `active_host_id` alone cannot say: a
 //! switch through Troupe Connect replaces the link and leaves that id as it was.
 
+use std::collections::BTreeMap;
+
 use ui::overlay::ToastKind;
 
 use crate::State;
@@ -8,6 +10,7 @@ use crate::State;
 use super::first_run::{CrewRun, Hire};
 use super::intro::IntroUi;
 use super::members::Ui;
+use super::routine_commands::RETRY_MS;
 
 impl State {
     /// The computer the link is made for, else the one the window shows (a page's own server and
@@ -68,19 +71,26 @@ impl State {
             || run.people.iter().any(|p| p.on && p.hire != Hire::Hired)
     }
 
-    /// A command went out and the host has said neither yes nor no: its answer is still to come, or
-    /// a lost link took it. Asked of what each page keeps, because a switch through Troupe Connect
-    /// has already dropped the link's own calls.
+    /// A command went out and the host has said neither yes nor no. Asked of what each page keeps,
+    /// because a switch through Troupe Connect has already dropped the link's own calls.
+    ///
+    /// For a job, a memory note, a group, a rule's delete, a routine and a group's conversation, the
+    /// answer can also be gone with a lost link. The last two keep when they went out, and count
+    /// only while the host still knows them by their command id. The others (a member's settings,
+    /// the pause, an approval's answer, the approval settings) count while their answer is on its
+    /// way: a lost link ends them with a notice of its own.
     fn crew_has_unanswered(&self) -> bool {
         let ui = &self.crew_ui;
         let settings = &ui.approval_settings;
+        let now = crate::ids::now_ms();
+        let waits = |commands: &BTreeMap<u64, (String, f64)>| commands.values().any(|(_, at)| now - at < RETRY_MS);
         ui.mutation_pending
             || !ui.role.unanswered.is_empty()
             || ui.memory.add_command.is_some()
             || ui.memory.remove_command.is_some()
-            || !ui.routines.commands.is_empty()
+            || waits(&ui.routines.commands)
             || !ui.groups.unanswered.is_empty()
-            || !ui.rooms.commands.is_empty()
+            || waits(&ui.rooms.commands)
             || !ui.approval.busy.is_empty()
             || ui.approval.rule_command.is_some()
             || !settings.rule_changes.is_empty()
@@ -96,3 +106,7 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "computer_tests.rs"]
+mod tests;

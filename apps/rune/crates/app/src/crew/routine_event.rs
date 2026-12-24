@@ -56,6 +56,11 @@ impl Event {
         }
     }
 
+    /// No app picked, and nothing else set.
+    pub fn blank(&self) -> bool {
+        self.picker.app.is_none() && !self.between && self.every_ms == DEFAULT_CADENCE
+    }
+
     /// Take the host's trigger. `label` is its words for it, which name the app.
     pub fn load(&mut self, when: &Value, label: &str) {
         self.kept = when.clone();

@@ -42,6 +42,13 @@ pub struct AccountChipsUi {
     asked: BTreeSet<&'static str>,
 }
 
+impl AccountChipsUi {
+    /// The window leaves for another computer: every chip asks for that one's lists.
+    pub(crate) fn computer_left(&mut self) {
+        self.asked.clear();
+    }
+}
+
 /// One chat's move onto the Account it resolves to now.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Restart {

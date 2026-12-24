@@ -244,11 +244,23 @@ enum Read<T> {
     Read(T),
 }
 
+/// The answer to a command whose link was replaced.
+fn link_replaced() -> WsError {
+    WsError {
+        code: CLOSED.into(),
+        message: "The connection was replaced before the host answered".into(),
+        details: None,
+    }
+}
+
 #[derive(Default)]
 pub struct Sync {
     pub(crate) pending: HashMap<CallId, Pending>,
     /// The pending calls sent ledgered (mutating commands): a replaced link settles them.
     ledgered: std::collections::HashSet<CallId>,
+    /// What waited for an answer when a switch through Troupe Connect dropped the link, until
+    /// `connect` knows whether the next computer is the same one (`take_open_requests`).
+    pub(crate) left: Vec<Pending>,
     /// Device-key requests sent since `begin` and before the socket authenticated, kept so
     /// they can go again under the id a signed authenticate gives (`adopt_host_device_id`).
     pre_auth_device: Option<Vec<(CallId, WsRequestType, Value, bool)>>,
@@ -388,6 +400,7 @@ impl State {
         } else {
             Default::default()
         };
+        let left = std::mem::take(&mut self.session.sync.left);
         let same_computer =
             self.session.host.as_ref().map(|old| self.session.chat.follows.link_replaced(old.config(), host.config()));
         self.session.host = Some(host);
@@ -402,6 +415,9 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.ask_history_reads_again(open_reads);
+        if same_computer == Some(true) {
+            self.take_up_open_requests(left);
+        }
         self.accounts_link_replaced();
         self.link_previews_tick();
     }
@@ -420,14 +436,37 @@ impl State {
         }
         log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
         for call in orphaned {
-            self.reply(
-                call,
-                Err(WsError {
-                    code: CLOSED.into(),
-                    message: "The connection was replaced before the host answered".into(),
-                    details: None,
-                }),
-            );
+            self.reply(call, Err(link_replaced()));
+        }
+    }
+
+    /// A switch through Troupe Connect drops the link before the next computer is known. Takes what
+    /// would hang if that is this computer again: the transcript reads a chat waits on, and the
+    /// crew commands, whose pages wait for a yes or no. The rest starts over with the window.
+    pub(crate) fn take_open_requests(&mut self) -> Vec<Pending> {
+        let sync = &mut self.session.sync;
+        let mut calls: Vec<CallId> = sync
+            .pending
+            .iter()
+            .filter(|(call, pending)| {
+                crate::history_host::reads_a_transcript(pending)
+                    || matches!(pending, Pending::Crew(_)) && sync.ledgered.contains(*call)
+            })
+            .map(|(call, _)| *call)
+            .collect();
+        // In the order they were made.
+        calls.sort_unstable();
+        calls.into_iter().filter_map(|call| sync.pending.remove(&call)).collect()
+    }
+
+    /// The same computer came back: its reads are asked again, and its commands end as `closed`,
+    /// as they do when the link alone is replaced (`settle_orphaned_calls`).
+    fn take_up_open_requests(&mut self, left: Vec<Pending>) {
+        for pending in left {
+            match pending {
+                Pending::Crew(call) => self.crew_reply(call, Err(link_replaced())),
+                read => self.ask_history_read_again(read),
+            }
         }
     }
 
