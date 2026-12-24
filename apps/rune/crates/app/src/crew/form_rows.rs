@@ -96,14 +96,10 @@ pub(super) fn choices(
 
 /// One row of the card: its title on the left, with room for a control.
 pub(super) fn line(t: &Tokens, title: &str, touch: bool) -> El {
-    row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(
-        text(title.to_owned())
-            .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0))
-            .color(t.colors.foreground)
-            .grow(1.0)
-            .shrink()
-            .wrap(),
-    )
+    let words = text(title.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0)).color(t.colors.foreground).grow(1.0);
+    // One word has nowhere to wrap: the value beside it gives way, or it is drawn over the title.
+    let words = if title.contains(' ') { words.shrink().wrap() } else { words.single_line().shrink_by(0.0) };
+    row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(words)
 }
 
 /// What a row says where there is nothing to pick.

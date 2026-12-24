@@ -589,6 +589,11 @@ fn the_words_under_name_and_when_wrap_inside_the_card() {
             let Some([x, _, w, _]) = rect(key) else { continue };
             assert!(x >= card[0] && x + w <= card[0] + card[2], "{key} at {size:?} is at {x} and {w} wide, in {card:?}");
         }
+        let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("When")).expect("the row's title").rect;
+        let value = rect("crew-routine-when").expect("the row's value");
+        assert!(title[2] >= 30.0, "the title keeps room for its word at {size:?}: {title:?}");
+        assert!(title[0] + title[2] <= value[0], "the value is beside it at {size:?}: {title:?}, {value:?}");
+        assert!(value[0] + value[2] <= card[0] + card[2], "and in the card at {size:?}: {value:?}");
     }
 }
 
