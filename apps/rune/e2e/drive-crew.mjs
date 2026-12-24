@@ -772,6 +772,8 @@ async function run() {
     await clickKey('crew-mode/1')
     // Detailed takes the whole page: the panel beside the conversation leaves.
     await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
+    // The whole page fades here, and the software renderer needs longer than one settle.
+    await sleep(1500)
     const shot = await snapSettled('group-detailed')
     await clickKey('crew-mode/0')
     return shot
