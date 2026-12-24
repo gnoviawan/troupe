@@ -315,7 +315,10 @@ pub(super) fn ring(centre: f32, inner: f32, outer: f32, from: f32, to: f32) -> P
 pub(super) fn keyed_parts(t: &'static Tokens, key: &str, name: &str, slices: &[Slice], written: Written, picture: El) -> El {
     let c = &t.colors;
     let total: f32 = slices.iter().map(|s| s.value).sum();
-    let share = move |v: f32| functions::format(f64::from(v / total), "percent", Some(if v / total < 0.1 { 1.0 } else { 0.0 }), None).unwrap_or_default();
+    let share = move |v: f32| {
+        let percent = f64::from(v / total) * 100.0;
+        functions::format(percent, "percent", Some(if percent < 10.0 { 1.0 } else { 0.0 }), None).unwrap_or_default()
+    };
     let list = slices.iter().map(|s| {
         let value = match written {
             Written::Value => shown(s.value),
