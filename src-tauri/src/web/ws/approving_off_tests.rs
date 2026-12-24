@@ -488,8 +488,14 @@ async fn a_member_can_be_let_act_less_but_not_more() {
     let act = set(1, json!({ "level": "act" }));
     assert_eq!(send(env, kind, "gate-owner", act).await, None);
     phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", false).unwrap();
+    // In another zone the day begins again, and what it counts with it.
+    let zone = |zone: &str| json!({ "days": ["mon"], "from": "08:00", "to": "20:00", "timezone": zone });
+    let moved = set(2, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert!(refused(send(env, kind, "gate-zone", moved).await));
     let same = set(2, json!({ "level": "act", "maxActsPerDay": 5, "maxLooksPerDay": 3 }));
     assert_eq!(send(env, kind, "gate-same", same).await, None);
     let quiet = set(3, json!({ "level": "quiet", "maxActsPerDay": 1 }));
     assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
+    let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
 }

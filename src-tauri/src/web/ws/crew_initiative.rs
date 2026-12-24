@@ -47,7 +47,7 @@ struct SetPayload {
 
 impl SetPayload {
     fn may_let_act(&self) -> bool {
-        self.level == Some(Level::Act) || self.max_acts_per_day.is_some()
+        self.level == Some(Level::Act) || self.max_acts_per_day.is_some() || self.hours.is_some()
     }
 
     /// Whether the member could do more by itself than with `stored`.
@@ -57,7 +57,11 @@ impl SetPayload {
         let more = self
             .max_acts_per_day
             .is_some_and(|most| most > before.max_acts_per_day);
-        acts || more
+        // The day it counts for would begin again in another zone.
+        let hours = self.hours.as_ref();
+        let moves_day = hours.is_some_and(|hours| hours.timezone != before.hours.timezone)
+            && self.level.unwrap_or(before.level) == Level::Act;
+        acts || more || moves_day
     }
 }
 

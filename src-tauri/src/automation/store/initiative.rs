@@ -99,8 +99,8 @@ impl AutomationStore {
     /// Changes the settings of `hire` if they are still at `base_revision`. A
     /// new cadence moves the looks with it. Looks start over when the member
     /// stops being quiet: what is there by then is not new. A person's save
-    /// also ends the wait after failed looks, and one of the level what made the
-    /// member fall back. A look that cannot be read stays
+    /// also ends the wait after failed looks, and one of another level, or of
+    /// any after the member fell back, what counted toward that. A look that cannot be read stays
     /// as it is: it must not keep a person from turning the member off.
     pub fn set_initiative(
         &self,
@@ -125,7 +125,11 @@ impl AutomationStore {
             act_refusals: before.act_refusals,
             dropped_back_at: before.dropped_back_at,
         };
-        if change.level.is_some() {
+        // Saving the level it has already is no new choice.
+        let is_new = change
+            .level
+            .is_some_and(|level| level != before.settings.level);
+        if is_new || (change.level.is_some() && before.dropped_back_at.is_some()) {
             (next.act_refusals, next.dropped_back_at) = (0, None);
         }
         change.apply(&mut next.settings);

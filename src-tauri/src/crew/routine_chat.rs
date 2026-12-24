@@ -77,6 +77,7 @@ pub async fn ask(
         origin: TurnOrigin::User,
         sent_for: None,
         max_wait,
+        still_wanted: None,
     };
     let never = CancellationToken::new();
     let started = start(acp, relay, store, member, resolve, turn, &never).await?;
@@ -129,6 +130,7 @@ impl HostMemberChats {
                 id: post.routine_id.to_string(),
             }),
             max_wait: ROUTINE_BUSY_WAIT,
+            still_wanted: None,
         };
         let started = start(
             &self.acp,

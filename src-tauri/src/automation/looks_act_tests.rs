@@ -206,6 +206,50 @@ async fn two_refusals_in_a_row_end_acting_until_a_person_sets_the_level() {
     assert_eq!((view().level, view().dropped_back), (Level::Act, None));
     ended(true);
     assert_eq!(view().level, Level::Act, "it counts from the start again");
+    // Saving the same level is not a new choice.
+    set(&host, level(Level::Act));
     ended(true);
     assert_eq!(view().level, Level::Suggest);
+}
+
+/// The settings and the idea an older host left.
+#[test]
+fn schema_9_keeps_what_schema_8_held_and_counts_nothing_yet() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("automations.sqlite");
+    let whose = ana();
+    let member = whose.member.as_str();
+    {
+        let db = rusqlite::Connection::open(&path).unwrap();
+        for sql in &super::store::MIGRATIONS[..8] {
+            db.execute_batch(sql).unwrap();
+        }
+        db.pragma_update(None, "user_version", 8).unwrap();
+        let mut stored = super::initiative::Settings::default();
+        level(Level::Suggest).apply(&mut stored);
+        db.execute(
+            "INSERT INTO crew_initiative (member_id, hire, revision, settings_json)
+             VALUES (?1, ?2, 4, ?3)",
+            rusqlite::params![member, whose.at, serde_json::to_string(&stored).unwrap()],
+        )
+        .unwrap();
+        db.execute(
+            "INSERT INTO crew_idea (id, member_id, hire, look_id, run_id, topic, title_hash,
+                 state, created_at, expires_at, idea_json)
+             VALUES ('old', ?1, ?2, 'look', 'run', 'mail', 'hash', 'new', 1, 9, ?3)",
+            rusqlite::params![
+                member,
+                whose.at,
+                r#"{"title":"Answer Sam","text":"Draft it","why":"","source":"Mail"}"#
+            ],
+        )
+        .unwrap();
+    }
+    let store = AutomationStore::open(&path).unwrap();
+    let kept = store.initiative(&whose).unwrap();
+    assert_eq!((kept.revision, kept.settings.level), (4, Level::Suggest));
+    assert_eq!((kept.act_refusals, kept.dropped_back_at), (0, None));
+    let old = store.idea("old").unwrap().unwrap();
+    assert_eq!((old.state, old.body.by_member), (IdeaState::New, false));
+    assert_eq!(old.body.title, "Answer Sam");
 }

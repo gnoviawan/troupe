@@ -333,6 +333,36 @@ async fn a_member_that_is_stopped_or_cannot_ask_leaves_its_idea_to_the_person() 
     assert_eq!(host.refusals(member), 0);
 }
 
+/// Opening the chat can take long, and a person may change their mind then.
+#[tokio::test]
+async fn a_member_that_may_not_act_any_more_leaves_the_idea_it_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = "in-act-late";
+    let (host, idea, _history) = asking(dir.path(), member, "default", &["default"]).await;
+    let acp = &host.env.acp;
+    let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+    host.set_level(member, "act").await;
+    let claimed = host.service.claim_act(&idea).unwrap().unwrap();
+    host.set_level(member, "suggest").await;
+    let idea_host = IdeaHost {
+        acp: Arc::clone(acp),
+        relay: Arc::clone(&host.env.relay),
+        crew: Arc::clone(&host.crew),
+        service: Arc::clone(&host.service),
+        busy_wait: Duration::ZERO,
+    };
+    let sent = crate::crew::initiative::send_idea(
+        &idea_host,
+        claimed,
+        crate::web::prompt_turn::TurnOrigin::Host,
+    )
+    .await;
+    let why = StartError::Unavailable("not_wanted_any_more");
+    assert_eq!(sent.err(), Some(why));
+    assert!(prompts.lock().is_empty());
+    assert_eq!(host.state(&idea), IdeaState::New);
+}
+
 /// The host stopped between the claim and the end of the member's own start.
 #[tokio::test]
 async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {

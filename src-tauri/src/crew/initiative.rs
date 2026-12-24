@@ -13,7 +13,7 @@ use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::offers::{rule_offers, RuleOffer};
-use super::post::{host_agent, start, StartError, Turn};
+use super::post::{host_agent, start, StartError, StillWanted, Turn};
 use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
 use crate::acp::antigravity_accounts::GEMINI_HOME_ENV;
@@ -23,7 +23,7 @@ use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::AcpManager;
-use crate::automation::initiative::{Hire, Idea, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, Idea, Level, PlanReading, StartOutcome};
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
@@ -218,7 +218,7 @@ async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
 /// answers the chat and, unless that held the turn already, the turn that runs.
 /// The turn id is the idea's, so a start that is repeated after a crash finds
 /// the turn that already ran (see [`Idea::turn_id`]).
-pub(super) async fn send_idea(
+pub(crate) async fn send_idea(
     host: &IdeaHost,
     mut idea: Idea,
     origin: TurnOrigin,
@@ -247,6 +247,16 @@ pub(super) async fn send_idea(
         );
     }
     started
+}
+
+/// Whether the member of `idea` may still act: a person can lower its level
+/// while its chat opens.
+fn still_acts(host: &IdeaHost, idea: &Idea) -> StillWanted {
+    let (service, hire) = (host.service.clone(), idea.hire.clone());
+    Box::new(move || {
+        let stored = service.engine().store().initiative(&hire);
+        stored.is_ok_and(|stored| stored.settings.level == Level::Act)
+    })
 }
 
 async fn reach_chat(
@@ -280,6 +290,7 @@ async fn reach_chat(
             id: idea.id.clone(),
         }),
         max_wait: host.busy_wait,
+        still_wanted: idea.body.by_member.then(|| still_acts(host, idea)),
     };
     let never = CancellationToken::new();
     let started = start(

@@ -61,7 +61,12 @@ pub(super) struct Turn {
     pub(super) sent_for: Option<PromptOrigin>,
     /// How long a busy chat is retried; zero tries once.
     pub(super) max_wait: Duration,
+    /// Asked right before the agent gets it, as opening the chat can take long.
+    /// `None` for a turn nothing takes back.
+    pub(super) still_wanted: Option<StillWanted>,
 }
+
+pub(super) type StillWanted = Box<dyn Fn() -> bool + Send + Sync>;
 
 /// A turn the member's agent accepted.
 pub(super) struct Started {
@@ -124,6 +129,9 @@ pub(super) async fn start(
         if store.requests.edit_goes_first(&chat.0) {
             wait_for_chat(member, deadline, cancel).await?;
             continue;
+        }
+        if turn.still_wanted.as_ref().is_some_and(|wanted| !wanted()) {
+            return Err(StartError::Unavailable("not_wanted_any_more"));
         }
         let request = PromptTurnRequest {
             agent_id: agent.clone(),
