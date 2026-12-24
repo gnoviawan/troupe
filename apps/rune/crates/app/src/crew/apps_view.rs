@@ -500,6 +500,8 @@ fn for_member(t: &Tokens, m: &CrewMemberView, phone: bool) -> El {
 fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let off = s.crew_apps_view_only().is_some() || !s.session.chat.acp.mcp_servers_loaded;
+    let title = text("Add one by link or JSON").font(words(phone, 400.0)).color(c.secondary_foreground);
+    let hint = quiet(t, phone, "For apps not in the catalog");
     let mut out = row()
         .key("crew-apps-by-link")
         .role("button")
@@ -508,11 +510,14 @@ fn by_link(s: &State, t: &'static Tokens, phone: bool) -> El {
         .min_h(if phone { 44.0 } else { 24.0 })
         .gap(4.0)
         .items_center()
-        .flex_wrap()
         .radius(6.0)
-        .child(icon(&theme::icons::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden())
-        .child(text("Add one by link or JSON").font(words(phone, 400.0)).color(c.secondary_foreground))
-        .child(quiet(t, phone, "For apps not in the catalog"));
+        .child(icon(&theme::icons::CHEVRON_RIGHT, 14.0).color(c.muted_foreground).a11y_hidden());
+    // The two do not fit beside each other on a phone.
+    out = if phone {
+        out.w_full().child(col().key("words").grow(1.0).min_w(0.0).child(title.wrap()).child(hint.wrap()))
+    } else {
+        out.child(title).child(hint)
+    };
     out = if off { out.disabled(true).opacity(0.5) } else { out.focusable(true).on_press(|s: &mut State| s.open_mcp_add_for(s.crew_apps_for())) };
     row().w_full().child(out)
 }
