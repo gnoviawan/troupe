@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo 733.
+Progress on rows that aren't skipped: no property 3, partial 96, tested 33, todo 731.
 
 ## Rows
 
@@ -460,7 +460,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
-| `58c0d254b` | 2026-10-17 | #1339 | mcp | in scope | todo |  |  | fix(mcp): don't join a probe started before an OAuth token change (#1339) |
+| `58c0d254b` | 2026-10-17 | #1339 | mcp | in scope | tested | A probe that started before a sign-in or sign-out is never joined, and each client gets an answer for the token of the moment it asked, in the same property as 3acc04ec2 | `clients_share_only_a_probe_that_is_still_right` in `src-tauri/src/acp/mcp_probe/sharing_props_tests.rs` | fix(mcp): don't join a probe started before an OAuth token change (#1339) |
 | `730ebec7a` | 2026-10-17 | #1318 | acp | needs Rune check | todo |  |  | fix(acp): read switch re-splice sources from the host on desktop (#1318) |
 | `aab229ea8` | 2026-10-17 | #1322 | mcp | needs Rune check | todo |  |  | fix(mcp): clear OAuth and auto-probe state when an MCP server is deleted (#1322) |
 | `357d674b8` | 2026-10-17 | #1319 | terminal | needs Rune check | todo |  |  | fix(terminal): recover a lost desktop claim rotation through list\_preserved (#1319) |
@@ -536,7 +536,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `db64a5a5c` | 2026-10-16 | #1199 | icons | needs Rune check | todo |  |  | fix(icons): match compound extensions like .test.ts and .d.ts to their Material icons (#1199) |
 | `8b4a03248` | 2026-10-16 | #1233 | browser | needs Rune check | todo |  |  | fix(browser): keep agent tabs, overlays and consent prompts in sync with the screen (#1233) |
 | `dba2dda4c` | 2026-10-16 | #1228 | renderer | needs Rune check | todo |  |  | fix(renderer): route the last legacy toasts through sonner and delete the Radix toast stack (#1228) |
-| `3acc04ec2` | 2026-10-16 | #1214 | mcp | in scope | todo |  |  | fix(mcp): coalesce identical concurrent MCP probes on the host (#1214) |
+| `3acc04ec2` | 2026-10-16 | #1214 | mcp | in scope | tested | Random requests, sign-ins, sign-outs, clients that leave and answers, against a local server that names what it was sent: a running probe is shared by equal configs only, never after it ended, and no extra one starts | `clients_share_only_a_probe_that_is_still_right` in `src-tauri/src/acp/mcp_probe/sharing_props_tests.rs` | fix(mcp): coalesce identical concurrent MCP probes on the host (#1214) |
 | `bf8170c01` | 2026-10-16 | #1218 | acp | needs Rune check | todo |  |  | fix(acp): keep the live-switch band across reinstall, recovery, and multi-hop chains (#1218) |
 | `272aaf865` | 2026-10-16 | #1204 | acp | needs Rune check | todo |  |  | fix(acp): keep warm-pool slots pointing only at live sessions (#1204) |
 | `7dca2623e` | 2026-10-16 | #1202 | chat | needs Rune check | todo |  |  | fix(chat): rebuild file pills and Unicode or CRLF skill chips on resumed chats (#1202) |
