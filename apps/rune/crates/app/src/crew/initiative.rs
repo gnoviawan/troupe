@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use model::crew::CrewPage;
 use model::crew_initiative::{self as initiative, CrewIdea, IdeaState, Initiative, MAX_TEXT_BYTES, Status};
 use rune::TextEdit;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
 use ui::overlay::ToastKind;
@@ -87,17 +88,13 @@ pub(crate) enum Said {
     Gone,
 }
 
-/// Why the host did not take an answer. The error's code decides. `CREW_IDEA_CLOSED` has three
-/// causes, and the code that reads replies drops the host's `details.state`, so there the
-/// message tells them apart; one nobody here knows reads as answered.
+/// Why the host did not take an answer, from the error's code and details alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Refused {
     /// The link closed: it may have happened.
     Lost,
-    TooOld,
-    /// Its start is under way.
-    Starting,
-    Answered,
+    /// Someone answered it, or it ran out. The state it is in, if the host says.
+    Closed(Option<IdeaState>),
     NotFound,
     /// The idea still waits.
     Other,
@@ -107,9 +104,10 @@ fn refused(error: &WsError) -> Refused {
     match error.code.as_str() {
         CLOSED => Refused::Lost,
         "not_found" => Refused::NotFound,
-        "CREW_IDEA_CLOSED" if error.message.contains("too old") => Refused::TooOld,
-        "CREW_IDEA_CLOSED" if error.message.contains("being started") => Refused::Starting,
-        "CREW_IDEA_CLOSED" => Refused::Answered,
+        "CREW_IDEA_CLOSED" => {
+            let state = error.details.as_ref().and_then(|details| details.get("state"));
+            Refused::Closed(state.and_then(|state| IdeaState::deserialize(state).ok()))
+        }
         _ => Refused::Other,
     }
 }
@@ -304,7 +302,7 @@ impl InitiativeUi {
             match self.list.idea(id) {
                 None => note.said = Said::Gone,
                 Some(idea) if idea.waits() => back.push(id.clone()),
-                // A refusal made us think that our own start had happened.
+                // A start that was on its way failed, and then someone put the idea away.
                 Some(idea) if matches!(idea.state, IdeaState::Dismissed | IdeaState::Muted) => {
                     if note.said == Said::OnIt {
                         note.said = Said::Elsewhere;
@@ -323,6 +321,7 @@ impl InitiativeUi {
         // One that waits again was brought back, here or on another device.
         for id in back {
             self.notes.remove(&id);
+            self.places.back(&id, now);
             if self.doing(&id).is_none() {
                 self.forget(&id);
             }
@@ -390,11 +389,13 @@ impl State {
         changed | self.watch_initiative()
     }
 
-    /// The tick, with where the pointer is, and a wake for when a line has had its time or a
+    /// The tick, with where the pointer and the focus are, and a wake for when a line has had its time or a
     /// reason not to look ends.
     pub(crate) fn crew_initiative_poll(&mut self, tx: &mut rune::Tx) -> bool {
         let hovered = tx.is_hovered(IDEAS) && !ui::pointer::coarse();
-        self.crew_ui.initiative.places.hover(hovered);
+        // A click leaves the focus behind as well, so only the keyboard's counts.
+        let focused = tx.focus_within(IDEAS) && tx.focus_visible();
+        self.crew_ui.initiative.places.at_list(hovered, focused);
         let changed = self.crew_initiative_tick();
         self.crew_initiative_wake(tx);
         changed
@@ -402,7 +403,7 @@ impl State {
 
     fn crew_initiative_wake(&self, tx: &mut rune::Tx) {
         let ui = &self.crew_ui.initiative;
-        // A line that has had its time waits for the pointer to leave, which polls by itself.
+        // A line that has had its time waits for the pointer and the focus to leave, which polls by itself.
         for note in ui.notes.values().filter(|note| note.until > self.now) {
             tx.wake_at(note.until);
         }
@@ -485,7 +486,7 @@ impl State {
     /// Start on an idea's row, with the words it shows. A press on a row that has only just come
     /// under the finger or the pointer was meant for another; a key goes where the focus is.
     pub(crate) fn press_idea_start(&mut self, id: &str, text: &str, tx: &rune::Tx) {
-        if tx.press_point().is_some() && self.crew_ui.initiative.places.just_moved(id, tx.clock()) {
+        if tx.press_point().is_some() && self.crew_ui.initiative.places.just_moved(id) {
             log::info!("[crew.initiative] start of idea {id} ignored: its row just moved");
             return;
         }
@@ -591,6 +592,7 @@ impl State {
                     Doing::Answer(Answer::Restore) => {
                         ui.forget(&id);
                         ui.notes.remove(&id);
+                        ui.places.back(&id, now);
                         ui.list.set_state(&id, IdeaState::New);
                     }
                 }
@@ -636,30 +638,39 @@ impl State {
                 let words = if left { "They aren't on the crew any more" } else { "That idea isn't there any more" };
                 why = Some(words.to_owned());
             }
-            Refused::TooOld | Refused::Starting | Refused::Answered if undo => {
+            Refused::Closed(_) if undo => {
                 ui.gone(id, now);
                 why = Some("It's too late to bring that idea back".to_owned());
             }
-            Refused::TooOld => {
+            Refused::Closed(Some(IdeaState::Expired)) => {
                 ui.list.set_state(id, IdeaState::Expired);
                 ui.gone(id, now);
                 why = Some("That idea is too old to start now".to_owned());
             }
-            closed @ (Refused::Starting | Refused::Answered) => {
-                // Our own start may be what closed it: the link lost its answer. A repeat of it
-                // that did happen is answered with its result, not with a refusal.
-                let sent = ui.sent.get(id);
-                let retry = sent.is_some_and(|sent| sent.retry);
-                let ours = sent.is_some_and(|sent| sent.after_start) && (closed == Refused::Starting || !retry);
-                // The next frame has the state it is really in.
-                ui.settle(id, IdeaState::Started, if ours { Said::OnIt } else { Said::Elsewhere }, now);
-                if ours && !retry {
+            Refused::Closed(Some(state @ (IdeaState::Starting | IdeaState::Started))) if ui.lost_start(id) => {
+                // The start the link lost may be what closed it, or another device's. The member
+                // is on it either way, and that is all this says.
+                if ui.sent.get(id).is_some_and(|sent| !sent.retry) {
                     why = Some(match doing {
-                        Doing::Start => format!("Your first Start went through. {who} has the words from before"),
-                        Doing::Answer(_) => format!("Your Start went through. {who} is on it"),
+                        Doing::Start => format!("{who} had already started on this idea. This Start did nothing"),
+                        Doing::Answer(_) => format!("{who} had already started on this idea"),
                     });
                 }
+                if state == IdeaState::Started {
+                    ui.settle(id, state, Said::OnIt, now);
+                } else {
+                    ui.list.set_state(id, state);
+                    ui.errors.remove(id);
+                    if let Some(sent) = ui.sent.get_mut(id) {
+                        // What is left open is the lost start. With no text, a new press never
+                        // repeats the command the host just refused.
+                        (sent.doing, sent.lost) = (Doing::Start, true);
+                        sent.text.clear();
+                    }
+                }
             }
+            // The next frame has the state it is in when the host did not say.
+            Refused::Closed(state) => ui.settle(id, state.unwrap_or(IdeaState::Started), Said::Elsewhere, now),
         }
         if undo && let Some(note) = ui.notes.get_mut(id) {
             // Time to press Undo again.

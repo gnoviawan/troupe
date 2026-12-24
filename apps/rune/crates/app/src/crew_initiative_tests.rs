@@ -3,7 +3,7 @@
 
 use client::ws::{Command, Output};
 use model::crew::CrewPage;
-use model::crew_initiative::{MAX_TEXT_BYTES, Status};
+use model::crew_initiative::{IdeaState, MAX_TEXT_BYTES, Status};
 use rune::{Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
@@ -402,6 +402,17 @@ fn a_lost_start_the_host_still_works_on_has_no_error() {
     assert_eq!(s.crew_ui.initiative.note("a"), Some(Said::OnIt));
 }
 
+/// The host's refusal of an idea that is closed, with the state it is in and words nobody reads.
+fn closed(s: &mut State, kind: &str, state: &str) {
+    let call = calls(s, kind).last().expect("a request on the wire").0;
+    let error = WsError {
+        code: "CREW_IDEA_CLOSED".into(),
+        message: "geschlossen".into(),
+        details: Some(json!({ "state": state })),
+    };
+    s.apply(Output::Reply { call, result: Err(error) });
+}
+
 #[test]
 fn a_start_the_link_lost_is_not_blamed_on_another_device() {
     let lost = || {
@@ -413,33 +424,64 @@ fn a_start_the_link_lost_is_not_blamed_on_another_device() {
     let said = |s: &State| s.crew_ui.initiative.note("a");
     let toast = |s: &State| s.toasts.visible().iter().map(|t| t.title.clone()).next();
 
-    // The same words: the host still works on the first one.
+    // The same words, still on their way: the row says "Starting…" until it is done.
     let mut s = lost();
     s.start_idea("a", TEXT);
-    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "this idea is being started")));
-    assert_eq!((said(&s), toast(&s)), (Some(Said::OnIt), None));
+    closed(&mut s, "crew_idea_start", "starting");
+    assert_eq!((said(&s), toast(&s)), (None, None));
+    assert_eq!(s.crew_ui.initiative.list.idea("a").map(|idea| idea.state), Some(IdeaState::Starting));
+    assert!(s.crew_ui.initiative.errors.is_empty());
+    frame(&mut s, &[in_state("a", "started")]);
+    assert_eq!(said(&s), Some(Said::OnIt));
 
-    // Other words: the member has the first ones, and the person is told.
+    // Other words: what is said holds whoever started it.
     let mut s = lost();
     s.start_idea("a", "Call him instead");
-    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "this idea was already answered")));
+    closed(&mut s, "crew_idea_start", "started");
     assert_eq!(said(&s), Some(Said::OnIt));
-    let words = "Your first Start went through. Leo has the words from before";
+    let words = "Leo had already started on this idea. This Start did nothing";
     assert_eq!(toast(&s).as_deref(), Some(words));
 
     let mut s = lost();
     s.answer_idea("a", Answer::Dismiss);
-    answer(&mut s, "crew_idea_answer", Err(("CREW_IDEA_CLOSED", "this idea was already answered")));
+    closed(&mut s, "crew_idea_answer", "started");
     assert_eq!(said(&s), Some(Said::OnIt));
-    // The host knows better: someone else put it away.
-    frame(&mut s, &[in_state("a", "dismissed")]);
-    assert_eq!(said(&s), Some(Said::Elsewhere));
 
-    // A closed idea whose cause nobody here knows was answered elsewhere: the code says so.
+    // The lost start never arrived, and someone else put it away.
+    let mut s = lost();
+    s.start_idea("a", TEXT);
+    closed(&mut s, "crew_idea_start", "dismissed");
+    assert_eq!((said(&s), toast(&s)), (Some(Said::Elsewhere), None));
+}
+
+#[test]
+fn a_start_that_failed_after_all_is_tried_as_a_new_one() {
     let mut s = with(&[idea("a")]);
     s.start_idea("a", TEXT);
-    answer(&mut s, "crew_idea_start", Err(("CREW_IDEA_CLOSED", "geschlossen")));
-    assert_eq!(said(&s), Some(Said::Elsewhere));
+    answer(&mut s, "crew_idea_start", Err((CLOSED, "")));
+    s.start_idea("a", TEXT);
+    closed(&mut s, "crew_idea_start", "starting");
+    frame(&mut s, &[idea("a")]);
+    s.start_idea("a", TEXT);
+    let sent = starts(&s);
+    assert_eq!(sent.len(), 3);
+    assert_ne!(sent[2].2, sent[1].2, "the host would only repeat its refusal");
+}
+
+#[test]
+fn the_host_says_why_an_idea_is_closed() {
+    let refused = |state: &str| {
+        let mut s = with(&[idea("a")]);
+        s.start_idea("a", TEXT);
+        closed(&mut s, "crew_idea_start", state);
+        s
+    };
+    assert_eq!(refused("started").crew_ui.initiative.note("a"), Some(Said::Elsewhere));
+    assert_eq!(refused("a_newer_state").crew_ui.initiative.note("a"), Some(Said::Elsewhere));
+    let old = refused("expired");
+    assert!(rows(&old).is_empty());
+    let toast = old.toasts.visible().iter().map(|t| t.title.clone()).next();
+    assert_eq!(toast.as_deref(), Some("That idea is too old to start now"));
 }
 
 #[test]

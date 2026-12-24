@@ -1,6 +1,6 @@
 //! A press on Start reaches the idea the person aimed at, whatever happens to the rows above it.
 
-use rune::{Runtime, TouchPhase};
+use rune::{Key, KeyEvent, Mods, Runtime, TouchPhase};
 use serde_json::{Value, json};
 
 use crate::State;
@@ -188,17 +188,114 @@ fn leaving_today_ends_the_lines() {
 }
 
 #[test]
+fn a_press_that_began_on_a_row_that_just_moved_starts_nothing() {
+    let mut rt = three(DESKTOP);
+    update(&mut rt, put_away);
+    wait(&mut rt, 11.0);
+    let (x, y) = middle(rect(&rt, "crew-idea-start-b"));
+    rt.pointer_down(x, y);
+    rt.frame(0.016);
+    rt.frame(0.7);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+    assert!(started(&rt).is_empty(), "the press counts from when it went down");
+}
+
+#[test]
+fn a_double_click_on_undo_starts_nothing() {
+    let mut rt = three(DESKTOP);
+    let [start, _, width, _] = rect(&rt, "crew-idea-start-a");
+    update(&mut rt, put_away);
+    let undo = rect(&rt, "crew-idea-undo-a");
+    assert!(undo[0] > start && undo[0] < start + width, "the two buttons share a place");
+    let point = ((undo[0] + start + width) / 2.0, middle(undo).1);
+    press(&mut rt, point);
+    update(&mut rt, |s| answer(s, "crew_idea_answer", Ok(json!({"idea": idea("a")}))));
+    assert!(present(&rt, "crew-idea-start-a"));
+    press(&mut rt, point);
+    assert!(started(&rt).is_empty(), "the second click was for Undo too");
+    wait(&mut rt, 0.6);
+    press(&mut rt, point);
+    assert_eq!(started(&rt), ["a"]);
+}
+
+#[test]
+fn an_undo_from_another_device_starts_nothing_either() {
+    let mut rt = three(DESKTOP);
+    let start = middle(rect(&rt, "crew-idea-start-a"));
+    update(&mut rt, put_away);
+    update(&mut rt, |s| frame(s, &ideas()));
+    press(&mut rt, start);
+    assert!(started(&rt).is_empty());
+}
+
+/// Tab until the focus is in the element `key`, or until it is not.
+fn tab_until(rt: &mut Runtime<State>, key: &str, inside: bool) {
+    for _ in 0..120 {
+        rt.key(KeyEvent { key: Key::Tab, mods: Mods::default() });
+        rt.frame(0.016);
+        let mut within = false;
+        rt.update_if(|_, tx| {
+            within = tx.focus_within(key);
+            false
+        });
+        if within == inside {
+            return;
+        }
+    }
+    panic!("the focus never came to {key}, or never left it");
+}
+
+#[test]
+fn the_keyboards_focus_keeps_the_line() {
+    let mut rt = three(DESKTOP);
+    update(&mut rt, put_away);
+    tab_until(&mut rt, "crew-idea-undo-a", true);
+    wait(&mut rt, 30.0);
+    assert!(present(&rt, "crew-idea-undo-a"), "it is still being read");
+    tab_until(&mut rt, "crew-ideas", false);
+    wait(&mut rt, 0.1);
+    assert!(!present(&rt, "crew-idea-a"));
+}
+
+#[test]
+fn start_takes_a_press_right_after_a_scroll() {
+    let mut s = with(&["a", "b", "c", "d", "e", "f"].map(idea));
+    s.crew_ui.approvals.apply(&json!({"requests": []})).expect("no requests");
+    let (width, height) = (1440.0, 360.0);
+    let mut rt = open(s, (width, height));
+    let before = rect(&rt, "crew-idea-start-a")[1];
+    let [x, _, _, _] = rect(&rt, "crew-idea-title-a");
+    for _ in 0..10 {
+        rt.wheel(x + 10.0, height / 2.0, -40.0);
+        rt.frame(0.016);
+    }
+    let moved = before - rect(&rt, "crew-idea-start-a")[1];
+    assert!(moved > 20.0, "the page scrolled by {moved}");
+    let places = ["a", "b", "c", "d", "e", "f"].map(|id| (id, middle(rect(&rt, &format!("crew-idea-start-{id}")))));
+    let (id, place) = places.into_iter().find(|(_, (_, y))| (120.0..height - 40.0).contains(y)).expect("a Start in view");
+    press(&mut rt, place);
+    assert_eq!(started(&rt), [id]);
+}
+
+#[test]
 fn a_scroll_is_not_a_move() {
     let mut places = IdeaPlaces::default();
     places.page_at(100.0, 0.0);
     places.row_at("a", 300.0, 70.0, 0.0);
-    assert!(places.just_moved("a", 0.4), "it only just appeared");
-    assert!(!places.just_moved("a", 0.5));
+    let pressed_at = |places: &mut IdeaPlaces, now: f64| {
+        places.press(false, true, now);
+        places.just_moved("a")
+    };
+    assert!(pressed_at(&mut places, 0.4), "it only just appeared");
+    assert!(!pressed_at(&mut places, 0.5));
     places.page_at(40.0, 5.0);
     places.row_at("a", 240.0, 70.0, 5.0);
-    assert!(!places.just_moved("a", 5.1), "the page scrolled under it");
+    assert!(!pressed_at(&mut places, 5.1), "the page scrolled under it");
     places.row_at("a", 180.0, 70.0, 6.0);
-    assert!(places.just_moved("a", 6.4));
+    assert!(pressed_at(&mut places, 6.4));
+    places.back("a", 8.0);
+    assert!(pressed_at(&mut places, 8.1), "other buttons stand in the same place");
     assert_eq!(places.height("a"), Some(70.0));
 }
 
@@ -211,7 +308,7 @@ fn a_finger_that_scrolls_is_still_there() {
     places.page_at(60.0, 9.0);
     assert_eq!(places.touch_ends(18.0), Some(19.0));
     assert!(!places.held(19.0));
-    places.hover(true);
+    places.at_list(true, false);
     assert!(!places.held(19.0), "a lifted finger does not hover");
     places.press(false, false, 20.0);
     assert!(places.held(20.0));

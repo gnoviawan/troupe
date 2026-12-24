@@ -71,8 +71,10 @@ pub(super) fn section(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
                 s.crew_ui.initiative.places.press(p.touch(), inside, tx.clock());
                 tx.live_only();
             })
-            // The poll reads where the pointer is; this has one run when it comes or goes.
-            .on_hover_change(|_: &mut State, _, _| {}),
+            // The poll reads where the pointer and the focus are; these have one run when
+            // either comes or goes.
+            .on_hover_change(|_: &mut State, _, _| {})
+            .on_focus_within_change(|_: &mut State, _, _| {}),
     )
 }
 

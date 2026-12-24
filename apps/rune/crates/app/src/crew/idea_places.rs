@@ -26,6 +26,10 @@ pub(crate) struct IdeaPlaces {
     page: f32,
     rows: BTreeMap<String, Spot>,
     hovered: bool,
+    /// The keyboard's focus is in the list.
+    focused: bool,
+    /// When the last press on the page went down.
+    pressed: Option<f64>,
     /// The last press on the page was a finger's. Its place stays behind as a hover.
     finger: bool,
     touched: Option<f64>,
@@ -68,18 +72,30 @@ impl IdeaPlaces {
         self.rows.get(id).map(|spot| spot.height)
     }
 
-    /// Whether its row came to its place so lately that a press may be meant for another.
-    pub fn just_moved(&self, id: &str, now: f64) -> bool {
-        self.rows.get(id).is_some_and(|spot| now < spot.at + MOVED_SECS)
+    /// An idea's row stands again where a line stood, with other buttons under the pointer.
+    pub fn back(&mut self, id: &str, now: f64) {
+        if let Some(spot) = self.rows.get_mut(id) {
+            spot.at = now;
+        }
     }
 
-    pub fn hover(&mut self, hovered: bool) {
+    /// Whether the last press went down before its row had stood there for half a second, so
+    /// that it may be meant for something else.
+    pub fn just_moved(&self, id: &str) -> bool {
+        let spot = self.rows.get(id).zip(self.pressed);
+        spot.is_some_and(|(spot, pressed)| pressed < spot.at + MOVED_SECS)
+    }
+
+    /// Whether the pointer rests on the list, and whether the keyboard's focus is in it.
+    pub fn at_list(&mut self, hovered: bool, focused: bool) {
         self.hovered = hovered;
+        self.focused = focused;
     }
 
-    /// Something pressed the page, `inside` the list or not.
+    /// A press went down on the page, `inside` the list or not.
     pub fn press(&mut self, finger: bool, inside: bool, now: f64) {
         self.finger = finger;
+        self.pressed = Some(now);
         if finger && inside {
             self.touched = Some(now);
         }
@@ -87,7 +103,7 @@ impl IdeaPlaces {
 
     /// Whether someone is at the list, so no row may leave its place.
     pub fn held(&self, now: f64) -> bool {
-        (self.hovered && !self.finger) || self.touch_ends(now).is_some()
+        self.focused || (self.hovered && !self.finger) || self.touch_ends(now).is_some()
     }
 
     /// When the last touch stops holding the rows, if it still does.
