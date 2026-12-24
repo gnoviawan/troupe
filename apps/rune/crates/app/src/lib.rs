@@ -17,6 +17,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod account_hosts_tests;
 mod add_computer;
 #[cfg(test)]
 mod add_computer_tests;
