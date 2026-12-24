@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 90, tested 29, todo 741.
+Progress on rows that aren't skipped: no property 3, partial 91, tested 29, todo 740.
 
 ## Rows
 
@@ -468,7 +468,7 @@ Progress on rows that aren't skipped: no property 3, partial 90, tested 29, todo
 | `39a77296f` | 2026-10-17 | #1328 | worktree | in scope | todo |  |  | fix(worktree): drop merge preview fields the IPC reply never carried (#1328) |
 | `cec0f8e7d` | 2026-10-17 | #1325 | acp | needs Rune check | todo |  |  | fix(acp): close the slash-command seq guard gaps on cleanup, new log epoch and abandoned splices (#1304) (#1325) |
 | `139af37e1` | 2026-10-17 | #1315 | worktree | in scope | todo |  |  | fix(worktree): create junctions natively instead of through cmd mklink (#1315) |
-| `43dc2954e` | 2026-10-17 | #1317 | chat | in scope | todo |  |  | fix(chat): key cross-surface unread reads by host log epoch (#1317) |
+| `43dc2954e` | 2026-10-17 | #1317 | chat | in scope | partial | The host's read markers on two chats that grow, start over under a new log epoch, are read by current, outdated and older clients, and are deleted: the marker and each reply follow from the list of reads since the last delete. The clients' side of it: renderer tests only | `a_marker_is_the_furthest_read_of_the_newest_log` in `src-tauri/src/web/chat_reads_props_tests.rs` | fix(chat): key cross-surface unread reads by host log epoch (#1317) |
 | `91b7807ad` | 2026-10-17 | #1306 | prefs | needs Rune check | todo |  |  | fix(prefs): flush a pending prefs retry at quit and page hide (#1306) |
 | `c52b314dc` | 2026-10-17 | #1312 | git | in scope | tested | a checkout of anything but an existing branch is refused and uncommitted edits survive; a real branch still switches | `a_checkout_of_anything_but_a_branch_is_refused_and_keeps_edits`, `a_checkout_of_a_real_branch_still_switches` in `src-tauri/src/trackers/git_tracker/checkout_props_tests.rs` | fix(git): refuse checkout-branch names that are not branches (#1312) |
 | `da499a4ce` | 2026-10-17 | #1307 | acp | needs Rune check | todo |  |  | fix(acp): force Retry onto a fresh agent when closeSession is unsupported (#1307) |
