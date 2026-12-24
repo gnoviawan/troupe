@@ -113,6 +113,7 @@ pub fn composer(s: &State, t: &'static Tokens, host: &Host, place: Place) -> El 
         attachment_hover: draft.attachment_hover,
         drop_active: draft.drop_active,
         menu: s.menu_view(host),
+        menu_in_page: false,
         add_open: draft.add_open,
         tools_open: draft.tools_open,
         matched: match host {
