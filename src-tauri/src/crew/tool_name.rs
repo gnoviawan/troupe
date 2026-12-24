@@ -228,7 +228,9 @@ pub(super) fn may_send(tool_name: &str) -> bool {
     let parts = word_parts(split(tool_name).1);
     let more = any_of(&parts, &CONJUNCTIONS);
     let reads = parts.first().is_some_and(|first| READ_WORDS.contains(&first.as_str()));
-    sends_message(tool_name) || ((!reads || more) && (any_of(&parts, &SEND_WORDS) || any_of(&parts, &PASS_ON_WORDS)))
+    let makes_messages = any_of(&parts, &CREATE_WORDS) && parts.iter().any(|part| holds(&MESSAGE_WORDS, part));
+    sends_message(tool_name)
+        || ((!reads || more) && (makes_messages || any_of(&parts, &SEND_WORDS) || any_of(&parts, &PASS_ON_WORDS)))
 }
 
 /// Whether `tool_name` may send something when its arguments ask for `action`:

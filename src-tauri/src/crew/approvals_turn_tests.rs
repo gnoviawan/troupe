@@ -56,6 +56,114 @@ fn a_group_that_asks_outranks_allow_all_but_not_a_rule_and_a_guard_outranks_all(
     }
 }
 
+/// A request of the member for one tool of its app.
+fn call(tool: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        tool_name: Some(format!("mcp__mail__{tool}")),
+        ..request()
+    }
+}
+
+#[test]
+fn in_work_a_member_began_alone_only_a_rule_for_a_tool_that_does_not_send_passes() {
+    use SubagentApprovals::{AllowAll, Ask};
+    // (its tool, the arguments, whether a guard fires, whether it may send)
+    let tools = [
+        ("create_draft", json!({}), false, false),
+        ("label_mail", json!({ "action": "archive" }), false, false),
+        ("send_mail", json!({}), false, true),
+        ("forward_mail", json!({}), false, true),
+        ("manage_mail", json!({ "action": "send" }), false, true),
+        ("delete_draft", json!({}), true, false),
+        ("create_post", json!({}), true, true),
+    ];
+    for approvals in [Ask, AllowAll] {
+        for rule in [false, true] {
+            for asks_first in [false, true] {
+                for (tool, arguments, guard, sends) in &tools {
+                    let case = format!("{approvals:?}, rule {rule}, {tool}, group {asks_first}");
+                    let (_dir, store) = store(approvals);
+                    if rule {
+                        store.rule_from_request(&call(tool), None, None).unwrap();
+                    }
+                    let decide = |began_alone: bool| {
+                        let mut entry = call(tool);
+                        let context = GuardContext {
+                            began_alone,
+                            ..GuardContext::from_raw(Some(arguments))
+                        };
+                        let option = store
+                            .approve_request(&mut entry, &context, &registry(), asks_first)
+                            .unwrap();
+                        assert_eq!(entry.always_asks.is_some(), *guard, "{case}");
+                        assert_eq!(entry.sends, *sends, "{case}");
+                        assert_eq!(entry.rule_id.is_some(), option.is_some() && rule, "{case}");
+                        option.is_some()
+                    };
+                    assert_eq!(decide(true), rule && !guard && !sends, "{case}");
+                    // The same call in work a person asked for.
+                    let all = approvals == AllowAll && !asks_first;
+                    assert_eq!(decide(false), (rule || all) && !guard, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rule_that_is_off_or_another_members_does_not_count_in_work_begun_alone() {
+    let (_dir, store) = store(SubagentApprovals::AllowAll);
+    let mut ben = member();
+    ben.id = "ben".into();
+    store.upsert_member(ben, None).unwrap();
+    let mut of_ben = call("create_draft");
+    of_ben.member_id = Some("ben".into());
+    store.rule_from_request(&of_ben, None, None).unwrap();
+    let own = store
+        .rule_from_request(&call("create_draft"), None, None)
+        .unwrap();
+    let alone = GuardContext {
+        began_alone: true,
+        ..plain()
+    };
+    let decide = || {
+        let mut entry = call("create_draft");
+        let option = store.approve_request(&mut entry, &alone, &registry(), false);
+        (option.unwrap(), entry.rule_id)
+    };
+    assert_eq!(decide(), (Some("once".into()), Some(own.id.clone())));
+    store.change_rule(&own.id, Some(false)).unwrap();
+    assert_eq!(decide(), (None, None));
+    store.change_rule(&own.id, None).unwrap();
+    assert_eq!(decide(), (None, None));
+}
+
+#[test]
+fn a_rule_that_allowed_something_is_on_the_entry_and_sending_is_only_in_the_file() {
+    let (dir, store) = store(SubagentApprovals::AllowAll);
+    let decide = |request_id: &str| {
+        let mut entry = request();
+        entry.request_id = request_id.into();
+        store
+            .approve_request(&mut entry, &plain(), &registry(), false)
+            .unwrap();
+        entry.rule_id
+    };
+    assert_eq!(decide("by-the-setting"), None);
+    let rule = store.rule_from_request(&request(), None, None).unwrap().id;
+    assert_eq!(decide("by-the-rule"), Some(rule.clone()));
+
+    let view = store.requests.view();
+    let shown = view["requests"].as_array().unwrap();
+    let entry = |id: &str| shown.iter().find(|entry| entry["requestId"] == id).unwrap();
+    assert_eq!(entry("by-the-rule")["ruleId"], rule);
+    assert_eq!(entry("by-the-setting").get("ruleId"), None);
+    assert!(shown.iter().all(|entry| entry.get("sends").is_none()));
+    let file = std::fs::read_to_string(dir.path().join("crew-requests.json")).unwrap();
+    let saved: Value = serde_json::from_str(&file).unwrap();
+    assert_eq!(saved["requests"][0]["sends"], true, "a reply sends");
+}
+
 #[test]
 fn the_hosts_own_tools_are_allowed_once_and_leave_no_entry() {
     let (_dir, store) = store(SubagentApprovals::Ask);

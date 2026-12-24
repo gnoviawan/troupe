@@ -99,6 +99,7 @@ pub(super) fn draft(title: &str, topic: &str) -> Draft {
         text: format!("Do {title}"),
         why: "It is new".to_string(),
         topic: topic.to_string(),
+        rules: Vec::new(),
     }
 }
 
@@ -144,7 +145,7 @@ impl Host {
             .finish_look(hire, &look.id, &run, drafts, now)
             .unwrap();
         let mut ideas = self.ideas(hire);
-        assert_eq!(ideas.len(), before + kept);
+        assert_eq!(ideas.len(), before + kept.len());
         // Oldest first.
         ideas.reverse();
         ideas
@@ -292,6 +293,7 @@ async fn nothing_is_kept_for_a_look_that_is_gone_or_a_member_that_went_quiet() {
         host.store()
             .finish_look(&ana(), &look.id, run, vec![draft("one", "a")], T0)
             .unwrap()
+            .len()
     };
     assert_eq!(finish(&look, &run), 0);
     let ended = host.store().get_run(&run).unwrap().unwrap();

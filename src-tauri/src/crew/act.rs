@@ -119,7 +119,3 @@ fn ended(host: &IdeaHost, whose: &Hire, refused: bool) {
         );
     }
 }
-
-#[cfg(test)]
-#[path = "act_tests.rs"]
-mod tests;

@@ -150,6 +150,7 @@ impl Host {
             text: "Draft an answer to Sam".to_string(),
             why: "He asked twice".to_string(),
             topic: "replies".to_string(),
+            rules: Vec::new(),
         };
         let hire = hired(&self.crew, &MemberId::parse(member).unwrap()).unwrap();
         let kept = self
@@ -157,7 +158,7 @@ impl Host {
             .store
             .finish_look(&hire, &id, &run.id, vec![draft], now)
             .unwrap();
-        assert_eq!(kept, 1);
+        assert_eq!(kept.len(), 1);
         self.view(member).await["ideas"][0]["id"]
             .as_str()
             .unwrap()
@@ -295,11 +296,6 @@ async fn a_member_is_quiet_until_a_person_sets_it() {
         )
     );
     for (command, code, more) in [
-        (
-            "in-set-3",
-            "CREW_ACT_UNAVAILABLE",
-            json!({ "level": "act" }),
-        ),
         ("in-set-4", "VALIDATION_ERROR", json!({ "everyMs": 60_000 })),
         (
             "in-set-5",

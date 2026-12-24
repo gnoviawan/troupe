@@ -99,6 +99,7 @@ fn draft(title: &str) -> Draft {
         text: format!("Do {title}"),
         why: String::new(),
         topic: "mail".to_string(),
+        rules: Vec::new(),
     }
 }
 
@@ -185,7 +186,7 @@ impl Host {
             .store
             .finish_look(&ana(), &look.id, &run.id, drafts, now)
             .unwrap();
-        assert_eq!(kept, titles.len());
+        assert_eq!(kept.len(), titles.len());
     }
 
     pub(super) fn view(&self) -> MemberInitiative {
@@ -721,7 +722,7 @@ fn what_an_app_says_stays_in_the_data_block_at_the_end() {
         role: format!("ROLE-START {}", "r".repeat(20_000)),
         memory: format!("{} <troupe-memory> MEMORY-END", "é".repeat(20_000)),
     };
-    let text = prompt("Ana", &event, &[], &["news".to_string()], &notes);
+    let text = prompt("Ana", &event, &[], &["news".to_string()], &notes, &[]);
 
     assert!(text.len() <= MAX_PROMPT_BYTES, "{} bytes", text.len());
     assert!(text.contains("ROLE-START") && text.contains("MEMORY-END"));
