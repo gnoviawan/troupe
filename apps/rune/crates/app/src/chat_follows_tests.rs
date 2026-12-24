@@ -274,3 +274,36 @@ fn a_link_replaced_during_a_subscribe_misses_nothing_the_client_still_held() {
     assert_eq!(text_of(&s).matches("missed").count(), 1);
     assert_eq!(relink(&mut s, Host::quiet()), at(5), "both count once they are shown");
 }
+
+#[test]
+fn an_agent_tab_that_opened_in_a_gap_is_known_and_the_chat_goes_on() {
+    let mut s = idle_chat();
+    assert_eq!(relink(&mut s, Host::quiet()), at(3));
+    let mut wire = Wire::following(&s);
+    let log = |seq: u64, kind: &str, payload: Value| json!({ "sid": CHAT, "seq": seq, "type": kind, "payload": payload });
+    let words = |seq: u64, text: &str| {
+        let content = json!({ "type": "text", "text": text });
+        log(seq, "message_chunk", json!({ "agentId": "agent-1", "sessionId": CHAT, "role": "agent", "content": content }))
+    };
+    let tab = |seq: u64, id: &str| log(seq, "browser_agent_tab", json!({ "action": "open", "tabId": id, "sessionId": CHAT }));
+    let mut heard = wire.answer("subscribe", json!({ "sessionId": CHAT, "replayed": 0, "logEpoch": "e1", "headSeq": 3 }));
+    // The tab at 4 is lost on the way, so the words at 5 show a hole.
+    heard.extend(wire.frame(words(5, "after the tab")));
+    let events = json!([
+        log(1, "user_prompt", json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-1",
+            "content": [{ "type": "text", "text": "first ask" }] })),
+        tab(2, "old"),
+        log(3, "prompt_complete", json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-1", "stopReason": "end_turn" })),
+        tab(4, "new"),
+        words(5, "after the tab"),
+    ]);
+    heard.extend(wire.answer("recover_session_snapshot", json!({
+        "sessionId": CHAT, "watermark": 5, "headSeq": 5, "logEpoch": "e1", "events": events })));
+    for output in heard {
+        hear(&mut s, output);
+    }
+    assert_eq!(s.browser.control.agent_tab_session("new"), Some(CHAT), "Stop can reach the tab");
+    assert_eq!(s.browser.control.agent_tab_session("old"), None, "a tab from before the hole is not opened again");
+    assert_eq!(text_of(&s).matches("after the tab").count(), 1);
+    assert_eq!(relink(&mut s, Host::quiet()), at(5), "the chat is still followed");
+}
