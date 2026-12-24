@@ -131,13 +131,3 @@ fn a_check_says_what_came_of_it() {
     failing["looks"][0]["lastCheckedAt"] = Value::Null;
     assert_eq!(words(failing), "Leo hasn't looked yet");
 }
-
-#[test]
-fn only_the_hosts_own_turn_is_an_idea_marker() {
-    let text = "Idea · Answer Pak Budi\n\nWrite Pak Budi a reply.";
-    let said = Some(("Answer Pak Budi", "Write Pak Budi a reply."));
-    assert_eq!(chat_marker("turn:idea-7f", text), said);
-    assert_eq!(chat_marker("switch-splice:B:turn:idea-7f", text), said);
-    assert_eq!(chat_marker("turn:9c", text), None, "a person can type this");
-    assert_eq!(chat_marker("turn:idea-7f", "Hello"), None);
-}

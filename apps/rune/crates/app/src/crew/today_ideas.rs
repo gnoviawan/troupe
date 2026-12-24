@@ -1,6 +1,6 @@
 //! "Ideas from your crew" on Today (mockups 73, 77), its menu and edit dialog, and "Looking
-//! around". The words of an idea are a model's, so they are drawn whole and as plain text:
-//! Start sends exactly what the row shows. State and commands are in `initiative`.
+//! around". The words of an idea are a model's, so they are drawn whole and as plain text, with
+//! a word longer than the line broken over lines: Start sends exactly what the row shows. State and commands are in `initiative`.
 
 use model::crew::CrewMemberView;
 use model::crew_initiative::{CrewIdea, IdeaState, MAX_TEXT_BYTES, Status};
@@ -107,7 +107,7 @@ fn error_text(s: &State, t: &Tokens, id: &str, phone: bool) -> Option<El> {
             .role("alert")
             .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 18.0))
             .color(t.colors.destructive)
-            .wrap()
+            .wrap_anywhere()
             .pt(4.0),
     )
 }
@@ -124,14 +124,14 @@ fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
                 .key(format!("crew-idea-title-{id}"))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(c.foreground)
-                .wrap(),
+                .wrap_anywhere(),
         )
         .children(idea.more_than_title().map(|more| {
             text(more.to_owned())
                 .key(format!("crew-idea-text-{id}"))
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, if phone { 20.0 } else { 16.0 }))
                 .color(c.secondary_foreground)
-                .wrap()
+                .wrap_anywhere()
                 .pt(2.0)
         }))
         .child(
@@ -139,7 +139,7 @@ fn idea_row(s: &State, t: &'static Tokens, idea: &CrewIdea, m: &CrewMemberView, 
                 .key(format!("crew-idea-from-{id}"))
                 .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, if phone { 18.0 } else { 16.0 }))
                 .color(c.muted_foreground)
-                .wrap()
+                .wrap_anywhere()
                 .pt(if phone { 2.0 } else { 0.0 }),
         )
         .children(error_text(s, t, id, phone));
@@ -214,7 +214,7 @@ fn note_text(t: &Tokens, id: &str, words: String, phone: bool) -> El {
         .role("status")
         .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
         .color(t.colors.secondary_foreground)
-        .wrap()
+        .wrap_anywhere()
 }
 
 /// An idea nobody can answer any more, until its place may close.
@@ -325,7 +325,7 @@ fn dialog(
     let bytes = edit.text.text.trim().len();
     let over = bytes > MAX_TEXT_BYTES;
     let size = if touch { 15.0 } else { 12.0 };
-    let line = |words: String, ink: rune::Color| text(words).font(sans(size, 400.0, 18.0)).color(ink).wrap();
+    let line = |words: String, ink: rune::Color| text(words).font(sans(size, 400.0, 18.0)).color(ink).wrap_anywhere();
     let field = Textarea::new(&edit.text)
         .label(format!("What {} will do", m.name))
         .placeholder("What should they do?")

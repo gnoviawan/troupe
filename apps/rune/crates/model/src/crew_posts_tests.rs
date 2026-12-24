@@ -20,8 +20,19 @@ fn the_hosts_posts_say_what_they_are() {
 }
 
 #[test]
+fn a_started_idea_is_the_hosts_post() {
+    let text = "Idea · Answer Pak Budi\n\nWrite Pak Budi a reply.";
+    // The last one is the second start, after the first was stopped.
+    for id in ["turn:idea-7f", "switch-splice:old:turn:idea-7f", "turn:idea-7f-1"] {
+        let post = read(id, text).expect("a post");
+        assert_eq!((post.kind, post.name, post.body), (Kind::Idea, "Answer Pak Budi", "Write Pak Budi a reply."), "{id}");
+        assert!(not_typed(id), "{id}");
+    }
+}
+
+#[test]
 fn what_a_person_wrote_is_never_a_post() {
-    let texts = ["From Nina\n\nHe says thanks.", "From the shop · today\n\nHello", "Replies · x\n\nHello", "Group · Shop team\n\nHello", "Routine · Sweep\nHello"];
+    let texts = ["From Nina\n\nHe says thanks.", "From the shop · today\n\nHello", "Replies · x\n\nHello", "Group · Shop team\n\nHello", "Routine · Sweep\nHello", "Idea · Sweep\n\nHello"];
     let ids = ["turn:2f1c", "msg-3", "user:seq-4", "turn:crew-edit-r1", "turn:routine-ask-2f1c"];
     for id in ids {
         for text in texts {

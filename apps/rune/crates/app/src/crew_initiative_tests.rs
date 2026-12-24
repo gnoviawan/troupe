@@ -307,8 +307,10 @@ fn hard_words_are_drawn_whole_and_as_they_are() {
             assert!(x >= page && x + w <= page + width + 0.5, "{id} stays in its card at {size:?}");
             assert!(h >= 16.0, "{id} is drawn");
         }
-        let [_, _, _, h] = rect(&rt, "crew-idea-text-word");
-        assert!(h > 20.0, "a word longer than the row breaks over lines at {size:?}");
+        for part in ["title", "text"] {
+            let [_, _, _, h] = rect(&rt, &format!("crew-idea-{part}-word"));
+            assert!(h >= 32.0, "a {part} of one word longer than the row breaks over lines at {size:?}: {h}");
+        }
     }
     let rtl = s.crew_ui.initiative.list.idea("rtl").expect("the idea").text.clone();
     s.start_idea("rtl", &rtl);
@@ -400,6 +402,27 @@ fn a_lost_start_the_host_still_works_on_has_no_error() {
     assert!(s.crew_ui.initiative.errors.is_empty());
     frame(&mut s, &[in_state("a", "started")]);
     assert_eq!(s.crew_ui.initiative.note("a"), Some(Said::OnIt));
+}
+
+#[test]
+fn a_refused_start_says_why() {
+    let ask = "Leo has to ask first, so this was not sent: Leo's agent has no mode that asks before it runs commands.";
+    let stopped = "This start was stopped before Leo got it";
+    let host = "This was stopped before it was sent.";
+    for (code, message, said) in [
+        ("CREW_CANNOT_ASK_FIRST", ask, ask),
+        ("TURN_STOPPED_BEFORE_SENT", host, stopped),
+        ("STOPPED", host, stopped),
+        ("CREW_CHAT_FAILED", "the member could not take the idea now", "Leo didn't get this idea. You can start it again"),
+    ] {
+        let mut rt = open(with(&[idea("a")]), DESKTOP);
+        update(&mut rt, |s| {
+            s.start_idea("a", TEXT);
+            answer(s, "crew_idea_start", Err((code, message)));
+        });
+        assert_eq!(text_of(&rt, "crew-idea-error-a").as_deref(), Some(said), "{code}");
+        assert!(present(&rt, "crew-idea-start-a"), "{code}: it can start again");
+    }
 }
 
 /// The host's refusal of an idea that is closed, with the state it is in and words nobody reads.
@@ -548,7 +571,9 @@ fn a_started_idea_is_a_marker_only_under_the_hosts_turn_id() {
     crew::idea_marker_scene(&mut s);
     let rt = runtime_with(s, DESKTOP);
     let body = "Look up Pak Budi's order and draft a reply that says when it arrives.";
-    assert_eq!(text_of(&rt, "crew-idea-marker-body-turn:idea-scene").as_deref(), Some(body));
+    assert_eq!(text_of(&rt, "crew-idea-marker-body-turn:idea-scene").as_deref(), Some(body), "in Simple too");
+    let title = |e: &rune::ElementInfo| e.text.as_deref().is_some_and(|x| x.starts_with("Idea · Answer Pak Budi about the late order · "));
+    assert!(rt.elements().iter().any(title));
     let mut s = State::default();
     crew::idea_marker_scene(&mut s);
     s.session.chat.acp.messages.get_mut("crew-mia").expect("the chat")[0].id = "typed".into();

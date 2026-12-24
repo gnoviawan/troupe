@@ -334,10 +334,14 @@ fn words(error: &WsError, name: &str) -> String {
     match error.code.as_str() {
         CLOSED => NOT_ANSWERED.to_owned(),
         "CREW_MEMBER_BUSY" => format!("{name} is busy. Try again in a moment"),
-        "CREW_CHAT_FAILED" => "The chat didn't open. Try again in a minute.".to_owned(),
+        // Someone pressed Stop in the chat before its agent had the idea.
+        "STOPPED" | "TURN_STOPPED_BEFORE_SENT" => format!("This start was stopped before {name} got it"),
+        // The host says this for a stopped start too, so it does not blame the chat.
+        "CREW_CHAT_FAILED" => format!("{name} didn't get this idea. You can start it again"),
         "CREW_ROUTINES_UNAVAILABLE" => "Ideas aren't running on this computer right now.".to_owned(),
         "forbidden" => CANNOT_ANSWER.to_owned(),
         code if error.message.is_empty() => code.to_owned(),
+        // `CREW_CANNOT_ASK_FIRST` too: the host's message says what helps.
         _ => error.message.clone(),
     }
 }

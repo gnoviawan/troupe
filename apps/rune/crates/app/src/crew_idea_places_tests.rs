@@ -130,15 +130,21 @@ fn a_member_hired_again_brings_only_what_the_host_lists() {
 #[test]
 fn a_row_that_just_moved_takes_no_press() {
     let mut rt = three(DESKTOP);
+    let end = rect(&rt, "crew-idea-start-a");
     update(&mut rt, put_away);
     let before = rect(&rt, "crew-idea-start-b");
     wait(&mut rt, 11.0);
     let after = rect(&rt, "crew-idea-start-b");
     assert!(after[1] < before[1], "nobody was at the list, so the rows closed up");
     press(&mut rt, middle(after));
-    assert!(started(&rt).is_empty(), "that press was aimed at what was there before");
+    assert!(started(&rt).is_empty(), "the row still glides: that press was aimed at what was there before");
+    wait(&mut rt, 0.3);
+    let place = middle(rect(&rt, "crew-idea-start-b"));
+    press(&mut rt, place);
+    assert!(started(&rt).is_empty(), "it came to its place less than half a second ago");
     wait(&mut rt, 0.6);
-    press(&mut rt, middle(after));
+    assert!(stands(&rt, "crew-idea-start-b", end), "the glide took it to the first row's place");
+    press(&mut rt, middle(end));
     assert_eq!(started(&rt), ["b"]);
 }
 
@@ -165,13 +171,19 @@ fn a_finger_keeps_the_rows_for_ten_seconds() {
 #[test]
 fn a_finger_on_a_row_that_just_moved_starts_nothing() {
     let mut rt = three(PHONE);
+    let end = rect(&rt, "crew-idea-start-a");
     update(&mut rt, put_away);
     wait(&mut rt, 11.0);
     let after = middle(rect(&rt, "crew-idea-start-b"));
     tap_at(&mut rt, after, 12.0);
-    assert!(started(&rt).is_empty());
+    assert!(started(&rt).is_empty(), "the row still glides");
+    wait(&mut rt, 0.3);
+    let place = middle(rect(&rt, "crew-idea-start-b"));
+    tap_at(&mut rt, place, 13.0);
+    assert!(started(&rt).is_empty(), "it came to its place less than half a second ago");
     wait(&mut rt, 0.6);
-    tap_at(&mut rt, after, 14.0);
+    assert!(stands(&rt, "crew-idea-start-b", end), "the glide took it to the first row's place");
+    tap_at(&mut rt, middle(end), 14.0);
     assert_eq!(started(&rt), ["b"]);
 }
 

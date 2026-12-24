@@ -6,7 +6,6 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::acp::older_band::splice_origin;
 pub use crate::crew_routines::Status;
 
 /// The Crew watch scope that carries every member's settings, looks and ideas.
@@ -393,13 +392,10 @@ impl Initiative {
     }
 }
 
-/// A started idea's title and text, from the message `id` the host posted. The id says that the
-/// host wrote it: a person can type "Idea · …" too.
+/// A started idea's title and text, from the host's post (`crew_posts` says which are its own).
 #[must_use]
-pub fn chat_marker<'a>(id: &str, text: &'a str) -> Option<(&'a str, &'a str)> {
-    let origin = splice_origin(id);
-    let own = origin.as_ref().map_or(id, |origin| origin.original_id.as_str());
-    own.starts_with("turn:idea-").then(|| crate::crew_routines::posted(MARKER, text))?
+pub fn chat_marker(text: &str) -> Option<(&str, &str)> {
+    crate::crew_routines::posted(MARKER, text)
 }
 
 #[cfg(test)]

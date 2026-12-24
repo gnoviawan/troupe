@@ -1,5 +1,5 @@
 //! What the host writes in a member's own chat to start a turn: a routine's run, a message in a
-//! group, a hand-off and its answers. The message's id says who wrote it, never its text: a
+//! group, a hand-off and its answers, an idea the person started. The message's id says who wrote it, never its text: a
 //! person can type "From Nina" too.
 
 use crate::acp::older_band::{SpliceOrigin, splice_origin};
@@ -10,6 +10,8 @@ pub enum Kind {
     Group,
     /// "From Nina · Shop team", "Replies · Raka, Bima", and what else the crew's own turns say.
     HandOff,
+    /// An idea the person started. Its words can be the person's own by then.
+    Idea,
     /// The chat went on by itself after a limit: on another account, or once the limit reset.
     Notice,
     /// News from the member's sub-agents.
@@ -23,6 +25,7 @@ impl Kind {
         match self {
             Kind::Routine => Some("Routine"),
             Kind::Group => Some("Group"),
+            Kind::Idea => Some("Idea"),
             Kind::HandOff | Kind::Notice | Kind::SubAgents => None,
         }
     }
@@ -44,7 +47,8 @@ pub fn by_host(id: &str) -> bool {
     let origin = splice_origin(id);
     let id = own_id(id, origin.as_ref());
     let of = |host: &str, person: &str| id.starts_with(host) && !id.starts_with(person);
-    of("turn:crew-", "turn:crew-edit-") || of("turn:routine-", "turn:routine-ask-")
+    // `idea-<ideaId>`, and `idea-<ideaId>-<n>` after n starts that were stopped.
+    of("turn:crew-", "turn:crew-edit-") || of("turn:routine-", "turn:routine-ask-") || id.starts_with("turn:idea-")
 }
 
 /// The id a message had when it was written: an agent switch puts a prefix on it.
@@ -88,6 +92,9 @@ pub fn read<'a>(id: &str, text: &'a str) -> Option<Post<'a>> {
     }
     if let Some((name, body)) = crate::crew_rooms::chat_marker(text) {
         return Some(Post { kind: Kind::Group, name, body });
+    }
+    if let Some((name, body)) = crate::crew_initiative::chat_marker(text) {
+        return Some(Post { kind: Kind::Idea, name, body });
     }
     let (name, body) = text.trim().split_once('\n').unwrap_or((text.trim(), ""));
     (!name.is_empty()).then_some(Post { kind: Kind::HandOff, name: name.trim(), body: body.trim() })
