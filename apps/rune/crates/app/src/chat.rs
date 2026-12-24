@@ -130,6 +130,8 @@ pub struct ChatUi {
     pub(crate) oneshot_sessions: BTreeSet<String>,
     /// What the link follows and how far each chat got, for the link that replaces it.
     pub(crate) follows: crate::chat_follows::Follows,
+    /// Live events of chats being reopened, until the open is through.
+    pub(crate) held_events: crate::chat_reopen_events::HeldEvents,
     /// Waits for re-advertised options a model pick asked for: (due on the frame clock, run).
     pub(crate) readvertise: Vec<(f64, model::acp::RunId)>,
     /// Per agent config, the saved composer picks as last written, or the patches waiting
@@ -439,6 +441,13 @@ impl State {
             self.prompt_suggestions_event(&event);
             return;
         }
+        if let Some(event) = self.hold_for_reopen(event) {
+            self.apply_chat_event(event);
+        }
+    }
+
+    pub(crate) fn apply_chat_event(&mut self, event: WsEvent) {
+        let Some(session) = event.sid.as_deref() else { return };
         match to_event(&event) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();
@@ -676,8 +685,18 @@ impl State {
         Some(self.session.chat.reader.plan_collapsed(session, ui::chat::plan::is_settled(entries), self.session.chat.motion.phone()))
     }
 
-    /// Runs the turn ends the events of this pump asked for.
+    /// Runs the turn ends the events of this pump asked for. A reopen's replay ends here too, so
+    /// the events that waited for the reopen come after it.
     pub(crate) fn flush_chat(&mut self) -> bool {
+        let changed = self.run_deferred();
+        if !self.release_held_events() {
+            return changed;
+        }
+        self.run_deferred();
+        true
+    }
+
+    fn run_deferred(&mut self) -> bool {
         let deferred = std::mem::take(&mut self.session.chat.deferred);
         let changed = !deferred.is_empty();
         for event in deferred {

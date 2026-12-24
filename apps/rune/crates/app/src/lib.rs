@@ -90,6 +90,9 @@ mod chat_lifecycle;
 mod chat_lifecycle_tests;
 mod chat_lightbox;
 mod chat_notices;
+mod chat_reopen_events;
+#[cfg(test)]
+mod chat_reopen_events_tests;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;

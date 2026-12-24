@@ -12,18 +12,18 @@ use troupe_protocol::ws::{
 use crate::State;
 use crate::host::Host;
 
-const CHAT: &str = "chat-1";
+pub(crate) const CHAT: &str = "chat-1";
 /// A chat's cursor as a subscribe carries it.
 type Start = (Option<String>, u64);
 
 /// One poll with one output, turn ends included.
-fn hear(s: &mut State, output: Output) {
+pub(crate) fn hear(s: &mut State, output: Output) {
     s.apply(output);
     s.flush_chat();
 }
 
 /// A chat that finished one turn at seq 3 of log `e1`.
-fn idle_chat() -> State {
+pub(crate) fn idle_chat() -> State {
     let mut s = crate::tests::loaded();
     s.session.host = Some(Host::quiet());
     s.install_new_chat(CHAT, "agent-1");
@@ -40,15 +40,15 @@ fn event(seq: u64, kind: WsEventType, mut payload: Value) -> Output {
     Output::Event(WsEvent { sid: Some(CHAT.into()), seq, kind, payload })
 }
 
-fn prompt(seq: u64, turn: &str, text: &str) -> Output {
+pub(crate) fn prompt(seq: u64, turn: &str, text: &str) -> Output {
     event(seq, WsEventType::UserPrompt, json!({ "turnId": turn, "content": [{ "type": "text", "text": text }] }))
 }
 
-fn words(seq: u64, text: &str) -> Output {
+pub(crate) fn words(seq: u64, text: &str) -> Output {
     event(seq, WsEventType::MessageChunk, json!({ "role": "agent", "content": { "type": "text", "text": text } }))
 }
 
-fn done(seq: u64, turn: &str) -> Output {
+pub(crate) fn done(seq: u64, turn: &str) -> Output {
     event(seq, WsEventType::PromptComplete, json!({ "turnId": turn, "stopReason": "end_turn" }))
 }
 
@@ -79,7 +79,7 @@ fn signed_in(host_id: &str) -> Output {
 }
 
 /// Where each subscribe of the chat sent after `at` starts.
-fn follows_since(s: &State, at: usize) -> Vec<Start> {
+pub(crate) fn follows_since(s: &State, at: usize) -> Vec<Start> {
     s.session.sync.sent[at..]
         .iter()
         .filter_map(|command| match command {
@@ -98,11 +98,11 @@ fn relink(s: &mut State, host: Host) -> Vec<Start> {
     follows_since(s, at)
 }
 
-fn at(seq: u64) -> Vec<Start> {
+pub(crate) fn at(seq: u64) -> Vec<Start> {
     vec![(Some("e1".to_owned()), seq)]
 }
 
-fn text_of(s: &State) -> String {
+pub(crate) fn text_of(s: &State) -> String {
     let messages = s.session.chat.acp.messages.get(CHAT).into_iter().flatten();
     messages
         .flat_map(|message| message.blocks.iter())
@@ -111,7 +111,7 @@ fn text_of(s: &State) -> String {
         .join("\n")
 }
 
-fn tail_reads(s: &State) -> Vec<u64> {
+pub(crate) fn tail_reads(s: &State) -> Vec<u64> {
     s.session
         .sync
         .sent

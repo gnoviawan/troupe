@@ -183,6 +183,8 @@ impl State {
         let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
         let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
+        // The log sends them again from there.
+        self.session.chat.held_events.remove(session_id);
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
