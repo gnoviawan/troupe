@@ -77,6 +77,9 @@ pub struct CrewStore {
     committed_view: Mutex<CrewView>,
     pub(super) asking: Asking,
     listeners: Mutex<Vec<Listener>>,
+    /// Fields because the store that tests share has room for all of them.
+    pub(super) max_members: usize,
+    pub(super) max_groups: usize,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -153,6 +156,8 @@ impl CrewStore {
             state: Mutex::new(state),
             unsaved_uses: AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
+            max_members: MAX_MEMBERS,
+            max_groups: MAX_GROUPS,
         }
     }
 
@@ -315,10 +320,10 @@ impl CrewStore {
         if hired {
             self.refuse_a_let_go_id(&id, &next)?;
         }
-        if existing.is_none() && next.members.len() >= MAX_MEMBERS {
+        if existing.is_none() && next.members.len() >= self.max_members {
             return Err(CrewError::TooLarge {
                 what: "the crew (members)".into(),
-                limit: MAX_MEMBERS,
+                limit: self.max_members,
             });
         }
         member.created_at = existing
@@ -668,13 +673,13 @@ impl CrewStore {
         if changes {
             group.touch();
         }
-        let full = next.groups.len() >= MAX_GROUPS;
+        let full = next.groups.len() >= self.max_groups;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
             None if full => {
                 return Err(CrewError::TooLarge {
                     what: "the crew (groups)".into(),
-                    limit: MAX_GROUPS,
+                    limit: self.max_groups,
                 });
             }
             None => next.groups.push(group),
