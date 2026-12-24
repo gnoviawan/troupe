@@ -209,7 +209,7 @@
       "sources": {
         "src/renderer/stores/recent-commands-store.ts": "8cb3a560de957bd4eab9ed77aa764fdbefc3c49f",
         "src/renderer/stores/pinned-commands-store.ts": "ee65cf14413418dd352e14a4f39a6fc8baf4f763",
-        "src/renderer/components/CommandPalette.tsx": "0d824a4bdea0c2bd7551d231a99f5fe57d135fcb",
+        "src/renderer/components/CommandPalette.tsx": "53b80cbe7bd756a36f99a22035179a12c0761797",
         "src/renderer/components/CommandPaletteChats.tsx": "b9540dcbd37b5ce74f5b848f9304a3a4bb9605b9",
         "src/renderer/components/CommandPaletteQuickChats.tsx": "b4042eb74883fe407379a5e2e85491789092de01",
         "src/renderer/components/shell/chat-cards.ts": "ed06f4a1aeb10580de0fb63e3f0d5310b4472e6b"
