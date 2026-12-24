@@ -621,9 +621,10 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, readOnly, readOnlyReason? }`, where `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
-| `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll`; it is stored and has no effect yet. An `archived` group takes no new messages. Leaving out `approvals` or `archived` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
+| `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. Leaving out `approvals` or `archived` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. A group already gone is not an error. Replies the new view. |
 | `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50. See Crew group chats below. |
+| `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions}` posts a person's message and returns `{entries}`: the message and the turns it began. |
 | `crew_turn_stop` | idempotent | Write access; exactly one of `{turnId}` and `{requestId}`; returns `{stopped}`, how many turns were still open. |
 | `crew_turn_retry` | command | Write access and `command_id`; `{turnId}` of a `failed` or `stopped` turn queues the same work again and returns `{turn}`. |
@@ -1469,8 +1470,8 @@ answers in its own home chat, with its role, memory, apps and approval rules, an
 what it said there is copied into the group. One piece of work by one member is a
 turn.
 
-`crew_group_messages` and `crew_handoffs` need View access, the others Write. The three
-commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
+`crew_group_messages`, `crew_handoffs` and `crew_turn_steps` need View access, the others
+Write. The three commands (`crew_group_send`, `crew_turn_retry`, `crew_turn_continue`) need an
 envelope `command_id` and replay through the command ledger with their reply;
 clients should send one with `crew_turn_stop` too. The same command sent again after a
 host restart, or after a reply over 32 KiB that the ledger does not keep, does nothing
@@ -1492,6 +1493,10 @@ state they have by then:
 
 ```json
 { "id": "req-2", "type": "crew_group_messages", "command_id": "cmd-2", "payload": { "groupId": "launch", "before": 120, "limit": 50 } }
+```
+
+```json
+{ "id": "req-5", "type": "crew_turn_steps", "command_id": "cmd-5", "payload": { "turnId": "<turn id>" } }
 ```
 
 ```json
@@ -1554,9 +1559,56 @@ An entry is a message or a turn. `seq` orders a conversation and never changes.
   `continue` turn the `cap` turn (without a member), and a `cap` turn has none.
 - `title` and `ask` are what a hand-off asks. `hop` counts the hand-offs in a row and
   `hopCap` is their limit; both are 0 for a `message` turn of a group.
-- `canContinue` is true on a `cap` turn until somebody continues. `question` is `null`
-  for now.
+- `canContinue` is true on a `cap` turn until somebody continues.
 - `groupId` is `null` for work handed over outside a group.
+
+While a `running` turn waits for an answer, `question` is the oldest question of its work
+that nobody answered yet (one left in the chat from other work is not shown):
+
+```json
+{
+  "questionId": "<question id>", "agentId": "<agent id>", "text": "Which plan?",
+  "options": [{ "label": "Basic", "description": "Up to 3 people" }, { "label": "Pro" }],
+  "multiSelect": false, "allowFreeText": true
+}
+```
+
+- Answer it with `answer_question {agentId, questionId, values}` (Write access), as in the
+  member's chat. A value is the `value` of an option, or its `label` when it has no `value`.
+- It is at most 4096 bytes of text and 20 options, with 256 bytes for each `label`, `value`
+  and `description`. An option with a longer `label` or `value` is left out. When something
+  is missing, `truncated` is `true` and the member's chat shows the rest.
+- It goes back to `null` when it is answered anywhere, withdrawn, or the turn ends; the next
+  waiting question then takes its place. Each change is a delta of the group's watch.
+- A form or a link an agent asks for and the MCP install card are not shown here. The
+  `needsYou` flag of the turn's `chatId` in `chat_activity` says that its chat waits.
+  Use the flag as well for a question a member asks after its turn is `done`, when a
+  sub-agent reported and it went on.
+- An approval is not part of the turn either: it is the entry of `crew_requests` whose
+  `turnId` is the turn's `chatTurnId`.
+
+`crew_turn_steps` reads the tool calls of a turn from the member's chat:
+
+```json
+{
+  "steps": [
+    {
+      "id": "<tool call id>", "title": "edit posts/launch.md", "kind": "edit",
+      "status": "completed", "startedAt": 1766102401000, "finishedAt": 1766102402000
+    }
+  ]
+}
+```
+
+- A chat does not save the titles, arguments or results of its tool calls. So `title` is the
+  kind and the files the call changed, `subagent` for a sub-agent that was started, or a
+  saved title when there is one, without secrets. Use `kind` for wording of your own.
+- `status` is `pending`, `in_progress`, `completed` or `failed`. `kind` and `finishedAt` are
+  left out when they are not known. A call the turn left open keeps its last status.
+- What a sub-agent did and writes of the plan are left out. The steps after an account move
+  and after a sub-agent reported belong to the turn too.
+- A running turn has the steps saved so far; read it again to follow them. The list is empty
+  when the chat never got the turn or is gone. An unknown turn is `not_found`.
 
 How it runs:
 
@@ -1598,7 +1650,8 @@ Members hand work to each other:
   Nothing waits, so two members can ask each other.
 - **Refused calls** answer `{code, message}`. In a chat that is no member's:
   `not_a_member_chat`. With no running turn: `no_turn`. An unknown target, the member
-  itself or bad text: `VALIDATION_ERROR`. These store nothing. The checks after them store
+  itself or bad text: `VALIDATION_ERROR`. Work of a group from which the new turn would
+  leave the group: `group_work`, see below. These store nothing. The checks after them store
   a `refused` turn with the code as its `reason`, at most 5 per asking turn: `not_in_group`
   (in a group, anyone may ask anyone in it), `not_teammate` (outside a group, only members
   in the asker's `canAsk`), `turn_cap` (5 per turn), `hop_cap` (the group's `hopCap` in a
@@ -1624,6 +1677,27 @@ Members hand work to each other:
   its `fromTurnId`, the same request, `hop` and limits, and its own id as `fromChatTurnId`.
   When the host does not know that turn any more, because it restarted since, a hand-off is
   refused with `no_turn`.
+- **A group's work stays in the group.** A hand-off counts for the chat's newest work. It is
+  refused with `group_work` when the turn is for a group and that newest work is not in the
+  same group:
+  - the host started the turn after a group's sub-agent reported, and the chat has done work
+    outside that group since. After another turn of the same group the hand-off is allowed
+    and counts for that newer turn;
+  - the turn hands over an edited draft of a group's turn. When the host cannot tell whose
+    draft it was, the code is `no_turn`.
+
+  While a sub-agent of a group's turn runs inside the member's own agent, hand-offs outside
+  that group are refused with the same code, because the host cannot tell which of the two
+  calls the tool. They work again once the sub-agent has ended. When its end is never
+  reported, they work again once the member's agent process stops.
+
+  The host cannot see two ways out of the group:
+  - a sub-agent of an agent that does not report its sub-agents (recent Claude and Codex
+    adapters do), when it calls the tool while the user talks to the member about something
+    else;
+  - the member's own agent, when it goes on by itself, in a later turn that is not the
+    group's, with what a finished sub-agent or a background command of the group's turn
+    brought.
 - **Limit:** a call refused with `hop_cap` or `request_cap` ends the queued hand-offs and
   replies of the request as `stopped`. Turns that run go on. Then one `cap` turn goes to
   the group's lead, or to the member with the request's first turn. It tells the user what
@@ -1758,8 +1832,8 @@ described under Crew routines. The unscoped `crew`
 watch continues to publish the Crew view, now schema 2 with `rules` in
 `crew.json`. Version 1 records load with an empty rules list.
 
-`ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), nullable
-`memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
+`ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), optional
+`turnId`, nullable `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
 nullable `alwaysAsks`, `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
@@ -1790,6 +1864,24 @@ obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
 JSON, or empty when the call reported no input. An object lists at most 12
 fields; the ones left out there, or to keep the size limit, are counted by one
 trailing `{"…": "N more fields"}` entry (`"1 more field"` for one).
+
+`turnId` is the turn that began the work the agent asked in. In a group's turn and in a
+hand-off it is `crew-<turn id>`, the turn's `chatTurnId`, so a client can show the request
+in the group. It stays that turn:
+
+- when the host goes on with the work in a turn of another name, after a sub-agent reported
+  or after an account move;
+- for what the agent still does in its chat after the turn ended, until other work begins there;
+- for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
+  chat does by then. One that gets more to do from a turn that has it ask counts for that
+  turn from then on, and so does a `subagent_start` one that was done, from any turn. When
+  the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
+  that approves everything;
+- in the turn that delivers an edited draft (`crew_request_edit`).
+
+`permission_request` keeps the id of the turn the chat runs. When the host restarted since
+the work began, `turnId` names the turn that goes on with it, which is no group's.
+It is left out when the host knows of no turn, and by older hosts.
 
 `draft` is the exact message a member's tool is about to send, or `null`. It is
 never redacted and never cut, so a client may seed an editor with it as it is.
@@ -1876,6 +1968,32 @@ semicolon-separated entries. Kind `other` is auto-allowed only by a rule whose
 `match.kind` is `other`, or by member AllowAll. The guard also applies to a
 member's sub-agent children (native or `subagent_start`): the member is resolved
 through the child's chat, its parent session and its root chat.
+
+A group's `approvals: "ask"` holds for all work its turns begin (see `turnId`): a member
+with `allowAll` then asks too, also after an account move, once the turn is over, and in
+the sub-agents it started there, while the user talks to the member about something else.
+It asks as well when the host does not know what began the work, when it cannot read what
+the group says, and when the request behind an edited draft is gone. A saved rule still
+allows what it matches. `allowAll` on a group changes nothing, so a member that asks still
+asks. Three limits:
+
+- The host judges only what an agent asks about: a member whose agent runs in a mode that
+  never asks is not held back by its group.
+- What the agent does in its own chat counts for the newest work there. A background command
+  a group's turn left running follows the user's own turn once the user writes to the member.
+- Outside a group nobody asks for others: a member that asks can hand work to a teammate on
+  `allowAll`, which then acts without asking. `canAsk` of the member says whom it may ask.
+
+Two of the host's own MCP tools, `crew_hand_off` and `crew_routine_propose`, are allowed
+once without the user, before the guard, and leave no entry in `crew_requests`. Each
+checks the member itself, and the work it starts is judged again. This needs an
+allow-once option and a call the host can place at its own server, which only Claude's
+adapter lets it do: `_meta.claudeCode` of the request has the `toolName`
+`mcp__troupe__<tool>` and the `mcpServer` `{name: "troupe", source: "dynamic"}`, a server the
+client gave the session. One of that name from the user's own Claude settings has another
+source and asks. On every other agent, Codex among them, a member asks for the two tools as
+for every tool. The name `troupe` is the host's: a server a client or the user's list gives
+under it is left out of the session.
 
 A call is a delete when its kind is `delete`, or its tool name says so: a verb
 such as `delete`, `remove`, `trash`, `purge`, `clear`, `empty` or `discard`,

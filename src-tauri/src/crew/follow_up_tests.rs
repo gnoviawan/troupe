@@ -27,6 +27,7 @@ fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
             request_id: id.into(),
             agent_id: "agent-gone".into(),
             session_id: chat.into(),
+            turn_id: None,
             member_id: Some("ana".into()),
             created_at: now_ms(),
             tool_call_id: "call".into(),

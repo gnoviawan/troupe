@@ -32,6 +32,9 @@ const GROUP: &str = "launch";
 
 type Prompts = Arc<Mutex<Vec<Vec<ContentBlock>>>>;
 
+#[path = "engine/in_chat_tests.rs"]
+mod in_chat_tests;
+
 struct Host {
     engine: Arc<RoomsEngine>,
     crew: Arc<CrewStore>,

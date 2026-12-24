@@ -64,6 +64,7 @@ async fn a_wake_reopens_a_stopped_parent_and_delivers_the_update() {
             agent_name: "Codex".to_string(),
             agent_id: "agent-child".to_string(),
             config_id: None,
+            work: Default::default(),
         },
         message: "all 42 tests passed".to_string(),
     };
