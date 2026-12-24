@@ -56,7 +56,7 @@ fn says(rt: &Runtime<S>, words: &str) -> bool {
 }
 
 fn is_card(rt: &Runtime<S>) -> bool {
-    rt.elements().iter().any(|e| e.key.as_deref() == Some("card"))
+    rt.elements().iter().any(|e| e.label.as_deref() == Some("Card"))
 }
 
 fn rect(rt: &Runtime<S>, words: &str) -> [f32; 4] {

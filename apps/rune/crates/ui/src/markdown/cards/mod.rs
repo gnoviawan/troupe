@@ -92,7 +92,7 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     let view = (cards.view)(key);
     let pen = draw::Pen::new(t, key, &view, streaming, hooks, cards);
     let drawn = root.and_then(|root| pen.element(&root, "0"));
-    let card = |body: El| col().key("card").role("group").label("Card").w_full().min_w(0.0).my(8.0).gap(8.0).child(body);
+    let card = |body: El| col().role("group").label("Card").w_full().min_w(0.0).my(8.0).gap(8.0).child(body);
     if live.parse {
         return Some(card(drawn.unwrap_or_else(|| shimmer_text(t, "Drawing the card", TEXT_SM, false))));
     }
