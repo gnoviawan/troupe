@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use parking_lot::Mutex;
@@ -172,16 +173,29 @@ pub fn write_unchecked(path: &Path, content: &[u8]) -> io::Result<()> {
 }
 
 /// The file a write to `path` must update: the symlink's target when `path` is
-/// a link (a dangling link resolves to where it points), else `path` itself.
+/// a link (dangling links resolve to where the last one points), else `path`
+/// itself, also for links that go in a circle.
 pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return path.to_path_buf();
     }
-    fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
-        Ok(target) if target.is_absolute() => target,
-        Ok(target) => path.parent().map_or(target.clone(), |dir| dir.join(&target)),
-        Err(_) => path.to_path_buf(),
-    })
+    if let Ok(target) = fs::canonicalize(path) {
+        return target;
+    }
+    let mut last = path.to_path_buf();
+    // As many links as the Linux kernel follows.
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&last) else {
+            return last;
+        };
+        // An absolute target replaces the folder it is joined to.
+        last = last.parent().map_or(target.clone(), |dir| dir.join(&target));
+    }
+    if last.is_symlink() {
+        path.to_path_buf()
+    } else {
+        last
+    }
 }
 
 /// Copy the file `from` and its permissions to `to`, under the same lock and
@@ -189,6 +203,10 @@ pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
 /// appears there after the caller's checks is not followed, and a copy of a
 /// file onto itself does not empty it.
 pub(super) fn copy_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    // Before the source is read: a write to the same file must not land in
+    // between and be undone.
+    let lock = lock_for(to);
+    let _held = lock.lock();
     let mut source = fs::File::open(from)?;
     let metadata = source.metadata()?;
     if !metadata.is_file() {
@@ -197,8 +215,6 @@ pub(super) fn copy_replacing(from: &Path, to: &Path) -> io::Result<()> {
             "only a file can be copied",
         ));
     }
-    let lock = lock_for(to);
-    let _held = lock.lock();
     replace_atomic(to, Some(metadata.permissions()), |file| {
         io::copy(&mut source, file).map(|_| ())
     })
@@ -222,15 +238,17 @@ fn replace_atomic(
     fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
 ) -> io::Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
+    if path.file_name().is_none() {
+        let error = "path has no file name";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, error));
+    }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos());
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(name);
-    temp_name.push(format!(".termul-{}-{nanos}.tmp", std::process::id()));
+    // Without the file's own name, which may be as long as a name can be.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp_name = format!(".termul-{}-{nanos}-{next}.tmp", std::process::id());
     let temp = match parent {
         Some(dir) => dir.join(&temp_name),
         None => PathBuf::from(&temp_name),

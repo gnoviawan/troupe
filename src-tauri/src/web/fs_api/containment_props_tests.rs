@@ -205,10 +205,11 @@ proptest! {
     }
 }
 
-/// A project whose link `link` leads to `target`, and a copy of its file onto that link.
-async fn copy_onto_link(
+/// The reply to `request` for a project with a file `a` and `links`.
+async fn send_to_link(
     root: &Path,
-    links: &[(&'static str, &'static str)],
+    links: &[(String, String)],
+    request: &Request,
     peer: [u8; 4],
 ) -> IpcBody<()> {
     let root = root.canonicalize().expect("a folder");
@@ -216,45 +217,94 @@ async fn copy_onto_link(
     for (link, target) in links {
         symlink(target, project.join(link)).expect("a link");
     }
-    let state = server(&project);
-    send(&state, &project, &Request::Copy("a", "link"), peer).await
+    send(&server(&project), &project, request, peer).await
+}
+
+/// `links` links, one to the next, and the last one out of the project.
+fn chain(links: usize) -> Vec<(String, String)> {
+    let mut chain = vec![("link".to_owned(), "../outside/new".to_owned())];
+    for at in 1..links {
+        chain[at - 1].1 = format!("next-{at}");
+        chain.push((format!("next-{at}"), "../outside/new".to_owned()));
+    }
+    chain
 }
 
 #[tokio::test]
-async fn a_remote_copy_does_not_follow_a_link_out_of_the_project() {
-    let root = tempfile::tempdir().expect("a folder");
-    let links = [("link", "../outside/new")];
-    let reply = copy_onto_link(root.path(), &links, [10, 0, 0, 5]).await;
-    assert_eq!(reply.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
-    assert!(!root.path().join("outside/new").exists());
-
-    // Through another link in the project: that one is replaced, as a write does.
-    let root = tempfile::tempdir().expect("a folder");
-    let links = [("link", "next"), ("next", "../outside/new")];
-    let reply = copy_onto_link(root.path(), &links, [10, 0, 0, 5]).await;
-    assert!(reply.success, "{reply:?}");
-    assert!(!root.path().join("outside/new").exists());
-    let next = root.path().join("project/next");
-    assert!(!next.is_symlink());
-    assert_eq!(fs::read_to_string(next).expect("the copy"), "a");
+async fn a_remote_change_does_not_follow_a_link_out_of_the_project() {
+    for (links, request) in [
+        (1, Request::Copy("a", "link")),
+        (2, Request::Copy("a", "link")),
+        (40, Request::Copy("a", "link")),
+        (2, Request::Write("link")),
+    ] {
+        let root = tempfile::tempdir().expect("a folder");
+        let reply = send_to_link(root.path(), &chain(links), &request, [10, 0, 0, 5]).await;
+        assert_eq!(
+            reply.code.as_deref(),
+            Some("OUTSIDE_PROJECT_ROOT"),
+            "{links} {request:?}"
+        );
+        assert!(
+            !root.path().join("outside/new").exists(),
+            "{links} {request:?}"
+        );
+    }
 }
 
-/// A client on the host itself may copy anywhere, but not onto a host credential.
+/// A client on the host itself may change anything, but not a host credential.
 #[tokio::test]
-async fn a_local_copy_follows_a_link_but_not_to_a_host_credential() {
-    let links = [("link", "../outside/new")];
-    let root = tempfile::tempdir().expect("a folder");
-    let reply = copy_onto_link(root.path(), &links, [127, 0, 0, 1]).await;
-    assert!(reply.success, "{reply:?}");
-    let copied = fs::read_to_string(root.path().join("outside/new"));
-    assert_eq!(copied.expect("the copy"), "a");
+async fn a_local_change_follows_links_but_not_to_a_host_credential() {
+    for (links, request, content) in [
+        (1, Request::Copy("a", "link"), "a"),
+        (2, Request::Copy("a", "link"), "a"),
+        (40, Request::Copy("a", "link"), "a"),
+        (2, Request::Write("link"), "written"),
+    ] {
+        let root = tempfile::tempdir().expect("a folder");
+        let target = root.path().join("outside/new");
+        let reply = send_to_link(root.path(), &chain(links), &request, [127, 0, 0, 1]).await;
+        assert!(reply.success, "{links} {request:?}: {reply:?}");
+        assert_eq!(fs::read_to_string(target).expect("the file"), content);
 
-    let root = tempfile::tempdir().expect("a folder");
-    let secret = root.path().join("outside/new");
-    crate::web::host_secrets::protect(&secret);
-    let reply = copy_onto_link(root.path(), &links, [127, 0, 0, 1]).await;
-    assert_eq!(reply.code.as_deref(), Some("FORBIDDEN"));
-    assert!(!secret.exists());
+        let root = tempfile::tempdir().expect("a folder");
+        let secret = root.path().join("outside/new");
+        crate::web::host_secrets::protect(&secret);
+        let reply = send_to_link(root.path(), &chain(links), &request, [127, 0, 0, 1]).await;
+        assert_eq!(
+            reply.code.as_deref(),
+            Some("FORBIDDEN"),
+            "{links} {request:?}"
+        );
+        assert!(!secret.exists(), "{links} {request:?}");
+    }
+}
+
+/// Directly or through a link.
+#[tokio::test]
+async fn a_file_copied_onto_itself_keeps_its_content() {
+    let links = [("link".to_owned(), "a".to_owned())];
+    for request in [
+        Request::Copy("a", "a"),
+        Request::Copy("a", "link"),
+        Request::Copy("link", "a"),
+    ] {
+        let root = tempfile::tempdir().expect("a folder");
+        let reply = send_to_link(root.path(), &links, &request, [127, 0, 0, 1]).await;
+        assert!(reply.success, "{request:?}: {reply:?}");
+        let kept = fs::read_to_string(root.path().join("project/a"));
+        assert_eq!(kept.expect("the file"), "a", "{request:?}");
+    }
+}
+
+/// A file name can be 255 bytes long, and the temporary file next to it must fit too.
+#[test]
+fn a_long_file_name_can_be_copied_and_written() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let [from, to] = ["a", "b"].map(|letter| dir.path().join(letter.repeat(255)));
+    write_unchecked(&from, b"text").expect("written");
+    precondition::copy_replacing(&from, &to).expect("copied");
+    assert_eq!(fs::read_to_string(to).expect("the copy"), "text");
 }
 
 /// A link that another request puts at the destination after the checks is replaced, not
