@@ -84,11 +84,29 @@ fn an_older_page_joins_before_what_is_here() {
 }
 
 #[test]
+fn an_old_turn_that_changes_does_not_hide_the_page_it_is_from() {
+    let messages = |from: i64, to: i64| (from..=to).map(|n| message(&format!("m{n}"), n)).collect::<Vec<_>>();
+    let mut room = Room::default();
+    room.newest(&json!({"entries": messages(51, 100), "hasMore": true}));
+    room.changed(&json!({"entries": [turn("t5", 5, json!({"rev": 101, "state": "done", "text": "Done at last"}))]}));
+    assert_eq!(room.oldest_seq(), Some(51), "entries 6 to 50 are still to be read");
+    // The same after a reconnect, whose newest page joins what is here.
+    room.newest(&json!({"entries": messages(60, 109), "hasMore": true}));
+    assert_eq!(room.oldest_seq(), Some(51));
+    let mut older = messages(1, 50);
+    older[4] = turn("t5", 5, json!({"rev": 101, "state": "done", "text": "Done at last"}));
+    room.older(&json!({"entries": older, "hasMore": false}));
+    assert_eq!((room.oldest_seq(), room.has_more), (Some(1), false));
+    assert_eq!(shown(&simple(&room)).len(), 109, "each entry once, none skipped");
+}
+
+#[test]
 fn a_page_that_does_not_join_starts_over() {
     let mut room = room(&[message("m1", 1), message("m2", 2)]);
     room.newest(&json!({"entries": [message("m8", 80)], "hasMore": true}));
     assert_eq!(shown(&simple(&room)), ["m:m8"]);
     assert!(room.has_more);
+    assert_eq!(room.oldest_seq(), Some(80));
 }
 
 #[test]

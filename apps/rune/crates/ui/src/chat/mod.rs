@@ -25,6 +25,7 @@ pub mod background;
 mod cache;
 pub mod comu_consent;
 pub mod consent;
+pub mod crew_post;
 pub mod diff;
 pub mod enter;
 pub mod latest;

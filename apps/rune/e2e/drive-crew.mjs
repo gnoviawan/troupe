@@ -119,6 +119,30 @@ async function poll(description, match, timeoutMs = 15_000) {
   }
 }
 
+/** Waits for an element that `match` finds inside one that `outer` finds. */
+async function pollInside(description, match, outer, timeoutMs) {
+  const box = ({ rect: r }) =>
+    Array.isArray(r) ? r : [r?.x ?? 0, r?.y ?? 0, r?.width ?? 0, r?.height ?? 0]
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const elements = await tree()
+    const around = findElement(elements, outer)
+    if (around) {
+      const [x, y, w, h] = box(around)
+      const inside = elements.filter((el) => {
+        const [left, top, width, height] = box(el)
+        return (
+          left >= x - 1 && top >= y - 1 && left + width <= x + w + 1 && top + height <= y + h + 1
+        )
+      })
+      const found = findElement(inside, match)
+      if (found) return found
+    }
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${description}`)
+    await sleep(150)
+  }
+}
+
 async function pollAny(description, matches, timeoutMs = 15_000) {
   const deadline = Date.now() + timeoutMs
   let lastCount = 0
@@ -516,9 +540,11 @@ async function run() {
 
   await step('toggle Detailed and Simple', async () => {
     await clickKey('crew-mode/1')
-    const detailed = await snap('member-detailed')
+    // Only Detailed has a Copy row under each reply.
+    await poll('the Copy row', { text: 'Copy' }, 10_000)
+    const detailed = await snapSettled('member-detailed')
     await clickKey('crew-mode/0')
-    const simple = await snap('member-simple')
+    const simple = await snapSettled('member-simple')
     return `${detailed}, ${simple}`
   })
 
@@ -768,6 +794,10 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await poll('the conversation again', { keyPrefix: 'crew-group-turn-' }, 15_000)
     await clickKey('crew-mode/1')
+    // Detailed takes the whole page: the panel beside the conversation leaves.
+    await pollGone('About this group beside the conversation', { key: 'crew-group-side' }, 10_000)
+    // The whole page fades here, and the software renderer needs longer than one settle.
+    await sleep(1500)
     const shot = await snapSettled('group-detailed')
     await clickKey('crew-mode/0')
     return shot
@@ -998,6 +1028,12 @@ async function run() {
     await clickKey('crew-hire-save')
     await poll("Budi's card over the chat", { key: 'code-crew-card-budi' }, 30_000)
     await firstTurn('Budi')
+    await pollInside(
+      'his name over the answer',
+      { text: 'Budi' },
+      { keyPrefix: 'speaker-' },
+      10_000
+    )
     const tabs = await codeTabs()
     if (tabs.length !== 1) throw new Error(`the hire opened ${tabs.length} tabs: ${tabs}`)
     return `${form}, ${await snapSettled('code-first-chat')}`

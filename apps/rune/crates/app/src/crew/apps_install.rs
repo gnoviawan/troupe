@@ -17,8 +17,8 @@ use crate::mcp_install::For;
 
 /// The dialog's width in the design.
 pub(crate) const WIDTH: f32 = 520.0;
-/// True of every app: the host's always-asks list covers these whatever a member may do alone.
-const ALWAYS_ASKS: &str = "Your crew asks before paying, deleting, or messaging many people.";
+/// The host's always-asks list covers these in every app, whatever a member may do alone.
+const ALWAYS_ASKS: &str = "Paying, deleting and messaging many people are always set to ask you.";
 
 pub(crate) fn title(s: &State, who: &For, app: &str) -> String {
     let member = match who {

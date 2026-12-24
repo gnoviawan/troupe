@@ -520,6 +520,19 @@ fn older_messages_are_read_one_page_at_a_time() {
     assert!(!s.read_older_messages("shop-team"), "that was all");
 }
 
+#[test]
+fn an_old_entry_that_changes_during_a_read_does_not_drop_the_page() {
+    let mut s = scene(crew::group_empty_scene);
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "group:shop-team".into(), state: page(201, 250) });
+    assert!(s.read_older_messages("shop-team"));
+    let mut changed = page(160, 160)["entries"][0].clone();
+    changed["rev"] = json!(900);
+    s.apply(room_delta(&json!([changed])));
+    answer(&mut s, "crew_group_messages", Ok(page(151, 200)));
+    let room = &s.crew_ui.rooms.group("shop-team").expect("the room").room;
+    assert_eq!(room.oldest_seq(), Some(151), "the page is in, and the next one starts before it");
+}
+
 /// Answer every read of steps on the wire.
 fn answer_steps(s: &mut State) {
     for (call, _, _) in calls(s, STEPS) {
@@ -630,13 +643,76 @@ fn every_scene_draws_on_a_desktop_and_a_phone() {
 fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     let mut s = scene(crew::simple_scene);
     let post = json!({
-        "id": "post", "role": "user", "streaming": false, "timestamp": 0.0,
+        "id": "turn:crew-post", "role": "user", "streaming": false, "timestamp": 0.0,
         "blocks": [{"type": "text", "text": "Group · Shop team\n\nCount the beans."}],
     });
     let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
     messages.insert(0, serde_json::from_value(post).expect("a message"));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-marker-post") && !says(&rt, "Count the beans."));
+    assert!(present(&rt, "crew-group-marker-turn:crew-post") && !says(&rt, "Count the beans."));
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(present(&rt, "crew-group-marker-body-post") && says(&rt, "Count the beans."));
+    assert!(present(&rt, "crew-group-marker-body-turn:crew-post") && says(&rt, "Count the beans."));
+}
+
+#[test]
+fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
+    let mut s = scene(crew::simple_scene);
+    let post = |id: &str, words: &str| {
+        let post = json!({
+            "id": id, "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": words}],
+        });
+        serde_json::from_value(post).expect("a message")
+    };
+    let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
+    messages.insert(0, post("mine", "From Nina\n\nShe says thanks."));
+    messages.insert(0, post("turn:crew-replies", "Replies · Shop team\n\n- Bima: Check the stock"));
+    messages.insert(0, post("turn:crew-asked", "From Nina · Shop team\n\nStock\n\nCount the beans."));
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team · "));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Replies · Shop team · "));
+    assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
+    assert!(present(&rt, "crew-message-mine") && says(&rt, "She says thanks."), "a person's own words stay theirs");
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(says(&rt, "Count the beans.") && says(&rt, "- Bima: Check the stock"));
+}
+
+#[test]
+fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
+    let mut s = scene(crew::simple_scene);
+    let moved = "Troupe moved this chat from Claude account Work to Home because Work reached its weekly limit.";
+    let items = json!([
+        {"kind": "settled", "runId": "r1", "title": "Count the stock", "agentName": "Codex", "state": "failed", "error": "The sheet is locked."},
+        {"kind": "settled", "runId": "r2", "title": "Sort the mail", "agentName": "Codex", "state": "completed", "excerpt": "42 sorted."},
+        {"kind": "question", "runId": "r3", "title": "Order beans", "agentName": "Codex", "questionId": "q1", "question": "How many bags?", "options": []},
+    ]);
+    let sub_agents = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": items}});
+    let posts = json!([
+        {"id": "turn:claude-limit-1", "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": moved}]},
+        {"id": "turn:subagent-wake-1", "role": "user", "streaming": false, "timestamp": 0.0,
+         "blocks": [{"type": "text", "text": "[Troupe] 3 reported back.", "_meta": sub_agents}]},
+    ]);
+    let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
+    s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
+    let mut rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home · "));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates · "));
+    assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
+    update(&mut rt, |s| s.crew.detailed = true);
+    assert!(says(&rt, "reached its weekly limit"));
+    assert!(says(&rt, "Count the stock · Failed\nThe sheet is locked."), "a failed one says why");
+    assert!(says(&rt, "Sort the mail · Done\n42 sorted.") && says(&rt, "Order beans · Asks\nHow many bags?"));
+}
+
+#[test]
+fn a_long_job_does_not_shrink_the_face_before_it() {
+    let mut s = scene(crew::group_chat_scene);
+    let title = "Write the Instagram post for Saturday with the roast date, the price and the cap";
+    let asked = json!({"cause": "handoff", "fromTurnId": "t-nina", "fromMemberId": "nina", "fromMemberName": "Nina", "title": title});
+    s.apply(room_delta(&json!([turn("t-raka", 30, &asked)])));
+    let rt = runtime_with(s, PHONE);
+    let row = rect(&rt, "crew-group-row-t-raka");
+    let inside = |r: [f32; 4]| r[1] >= row[1] && r[1] + r[3] <= row[1] + row[3];
+    let face = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("face") && !e.exiting && inside(e.rect));
+    let face = face.expect("Raka's face").rect;
+    assert!((face[2] - 20.0).abs() < 0.5 && (face[3] - 20.0).abs() < 0.5, "{face:?}");
 }

@@ -381,6 +381,8 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
         .child(field(t, "Runs on", phone, runs_on(s, t, phone, locked)).child(runs_on_hint(s, t, phone)));
     if e.in_code {
         body = body.children(super::code_hire_brain::fields(s, t));
+    } else if e.id.is_none() {
+        body = body.children(super::code_hire_brain::acting_note(s, t, phone));
     }
     let editing = e.id.is_some();
     if !editing {

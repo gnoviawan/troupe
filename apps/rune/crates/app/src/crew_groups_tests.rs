@@ -467,6 +467,7 @@ fn a_phone_group_has_one_header_with_its_name() {
     assert!(present(&rt, "crew-group-about-bar") && present(&rt, "crew-phone-tabs"));
     tap(&mut rt, "crew-group-about-back");
     tap(&mut rt, "crew-group-back");
+    assert!(rt.state.in_crew());
     assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
 }
 
