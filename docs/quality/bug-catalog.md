@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo 745.
+Progress on rows that aren't skipped: no property 3, partial 88, tested 28, todo 744.
 
 ## Rows
 
@@ -348,7 +348,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `6f88f97a5` | 2026-11-08 | #1789 | updates | needs Rune check | todo |  |  | fix(updates): tell AUR users to update with yay -S troupe (#1789) |
 | `6faac81d5` | 2026-11-07 | #1757 | install | in scope | todo |  |  | fix(install): preload the host libwayland for the Linux AppImage on Wayland (#1757) |
 | `b69fdaa2e` | 2026-11-07 | #1756 | mcp-catalog | needs Rune check | todo |  |  | fix(mcp-catalog): reserve the catalog source card's space while status loads (#1756) |
-| `581495214` | 2026-11-07 | #1754 | mcp-catalog | in scope | todo |  |  | fix(mcp-catalog): start a fresh delta cache when the stamp predates the snapshot (#1754) |
+| `581495214` | 2026-11-07 | #1754 | mcp-catalog | in scope | tested | The planning, cache, stamp and merge code driven by a model of the service that syncs, fails, loads, restarts, upgrades and finds its cache or stamp damaged, against a registry with a known history: every catalog is the registry at its own cursor, a restart after a sync shows the same, and only a sample snapshot or damaged files lead to a full crawl. Downgrades fail (#3474, pinned by an ignored test) | `a_catalog_is_the_registry_at_its_cursor` in `src-tauri/src/mcp_catalog/sync_props_tests.rs`; the service's own fallback to a full crawl: `a_loaded_catalog_with_a_stamp_and_no_cache_recovers_with_a_full_crawl` in `src-tauri/src/mcp_catalog/sync_tests.rs` | fix(mcp-catalog): start a fresh delta cache when the stamp predates the snapshot (#1754) |
 | `9f2e08d40` | 2026-11-06 | #1740 | chat-list | in scope | todo |  |  | fix(chat-list): publish chat history when the first prompt sets the title (#1740) |
 | `990cfa815` | 2026-11-06 | #1722 | build | in scope | todo |  |  | fix(build): fail release builds that lack the figcraft canvas bundle (#1722) |
 | `8fc81454b` | 2026-11-06 | #1736 | chat | needs Rune check | todo |  |  | fix(chat): keep busy-retry prompts ahead of follow-ups (#1736) |
