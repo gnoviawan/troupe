@@ -1,0 +1,298 @@
+{
+  "id": "troupe-chat",
+  "version": "1",
+  "root": "Stack",
+  "schema": {
+    "properties": {
+      "Stack": { "$ref": "#/$defs/Stack" },
+      "Card": { "$ref": "#/$defs/Card" },
+      "CardHeader": { "$ref": "#/$defs/CardHeader" },
+      "TextContent": { "$ref": "#/$defs/TextContent" },
+      "MarkDownRenderer": { "$ref": "#/$defs/MarkDownRenderer" },
+      "Callout": { "$ref": "#/$defs/Callout" },
+      "CodeBlock": { "$ref": "#/$defs/CodeBlock" },
+      "Table": { "$ref": "#/$defs/Table" },
+      "Col": { "$ref": "#/$defs/Col" },
+      "BarChart": { "$ref": "#/$defs/BarChart" },
+      "LineChart": { "$ref": "#/$defs/LineChart" },
+      "Series": { "$ref": "#/$defs/Series" },
+      "Tabs": { "$ref": "#/$defs/Tabs" },
+      "TabItem": { "$ref": "#/$defs/TabItem" },
+      "Accordion": { "$ref": "#/$defs/Accordion" },
+      "AccordionItem": { "$ref": "#/$defs/AccordionItem" },
+      "Steps": { "$ref": "#/$defs/Steps" },
+      "StepsItem": { "$ref": "#/$defs/StepsItem" },
+      "Separator": { "$ref": "#/$defs/Separator" },
+      "TagBlock": { "$ref": "#/$defs/TagBlock" },
+      "Tag": { "$ref": "#/$defs/Tag" }
+    },
+    "$defs": {
+      "Stack": {
+        "type": "object",
+        "description": "Lays its children out in a column or a row",
+        "properties": {
+          "children": { "type": "array" },
+          "direction": { "type": "string", "enum": ["row", "column"] },
+          "gap": { "type": "string", "enum": ["none", "xs", "s", "m", "l", "xl"] },
+          "align": { "type": "string", "enum": ["start", "center", "end", "stretch"] },
+          "justify": { "type": "string", "enum": ["start", "center", "end", "between"] },
+          "wrap": { "type": "boolean" }
+        },
+        "required": ["children"]
+      },
+      "Card": {
+        "type": "object",
+        "description": "A framed container",
+        "properties": {
+          "children": { "type": "array" },
+          "variant": { "type": "string", "enum": ["card", "sunk", "clear"] },
+          "direction": { "type": "string", "enum": ["row", "column"] },
+          "gap": { "type": "string", "enum": ["none", "xs", "s", "m", "l", "xl"] },
+          "align": { "type": "string", "enum": ["start", "center", "end", "stretch"] },
+          "justify": { "type": "string", "enum": ["start", "center", "end", "between"] },
+          "wrap": { "type": "boolean" }
+        },
+        "required": ["children"]
+      },
+      "CardHeader": {
+        "type": "object",
+        "description": "A card's title and subtitle",
+        "properties": { "title": { "type": "string" }, "subtitle": { "type": "string" } },
+        "required": []
+      },
+      "TextContent": {
+        "type": "object",
+        "description": "Plain text",
+        "properties": {
+          "text": { "type": "string" },
+          "size": {
+            "type": "string",
+            "enum": ["small", "default", "large", "small-heavy", "large-heavy"]
+          }
+        },
+        "required": ["text"]
+      },
+      "MarkDownRenderer": {
+        "type": "object",
+        "description": "Markdown text",
+        "properties": { "textMarkdown": { "type": "string" }, "variant": { "type": "string" } },
+        "required": ["textMarkdown"]
+      },
+      "Callout": {
+        "type": "object",
+        "description": "A notice with a tone",
+        "properties": {
+          "variant": {
+            "type": "string",
+            "enum": ["info", "warning", "error", "success", "neutral"]
+          },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "visible": { "type": "boolean" }
+        },
+        "required": ["variant", "title", "description"]
+      },
+      "CodeBlock": {
+        "type": "object",
+        "description": "Code",
+        "properties": { "language": { "type": "string" }, "codeString": { "type": "string" } },
+        "required": ["language", "codeString"]
+      },
+      "Table": {
+        "type": "object",
+        "description": "A table built from columns",
+        "properties": { "columns": { "type": "array" } },
+        "required": ["columns"]
+      },
+      "Col": {
+        "type": "object",
+        "description": "One table column",
+        "properties": {
+          "label": { "type": "string" },
+          "data": { "type": "array" },
+          "type": { "type": "string", "enum": ["string", "number"] }
+        },
+        "required": ["label"]
+      },
+      "BarChart": {
+        "type": "object",
+        "description": "Bars for one to four series",
+        "properties": {
+          "labels": { "type": "array" },
+          "series": { "type": "array" },
+          "variant": { "type": "string", "enum": ["grouped", "stacked"] },
+          "xLabel": { "type": "string" },
+          "yLabel": { "type": "string" },
+          "height": { "type": "number" }
+        },
+        "required": ["labels", "series"]
+      },
+      "LineChart": {
+        "type": "object",
+        "description": "Lines for one to four series",
+        "properties": {
+          "labels": { "type": "array" },
+          "series": { "type": "array" },
+          "variant": { "type": "string", "enum": ["linear", "natural", "step"] },
+          "xLabel": { "type": "string" },
+          "yLabel": { "type": "string" },
+          "height": { "type": "number" }
+        },
+        "required": ["labels", "series"]
+      },
+      "Series": {
+        "type": "object",
+        "description": "One chart series",
+        "properties": { "category": { "type": "string" }, "values": { "type": "array" } },
+        "required": ["category", "values"]
+      },
+      "Tabs": {
+        "type": "object",
+        "description": "Tabs, one shown at a time",
+        "properties": { "items": { "type": "array" } },
+        "required": ["items"]
+      },
+      "TabItem": {
+        "type": "object",
+        "description": "One tab",
+        "properties": {
+          "value": { "type": "string" },
+          "trigger": { "type": "string" },
+          "content": { "type": "array" }
+        },
+        "required": ["value", "trigger", "content"]
+      },
+      "Accordion": {
+        "type": "object",
+        "description": "Sections that open one at a time",
+        "properties": { "items": { "type": "array" } },
+        "required": ["items"]
+      },
+      "AccordionItem": {
+        "type": "object",
+        "description": "One section",
+        "properties": {
+          "value": { "type": "string" },
+          "trigger": { "type": "string" },
+          "content": { "type": "array" }
+        },
+        "required": ["value", "trigger", "content"]
+      },
+      "Steps": {
+        "type": "object",
+        "description": "Numbered steps",
+        "properties": { "items": { "type": "array" } },
+        "required": ["items"]
+      },
+      "StepsItem": {
+        "type": "object",
+        "description": "One step",
+        "properties": { "title": { "type": "string" }, "details": { "type": "string" } },
+        "required": ["title", "details"]
+      },
+      "Separator": {
+        "type": "object",
+        "description": "A line between parts",
+        "properties": { "orientation": { "type": "string" }, "decorative": { "type": "boolean" } },
+        "required": []
+      },
+      "TagBlock": {
+        "type": "object",
+        "description": "A row of tags",
+        "properties": { "tags": { "type": "array" }, "size": { "type": "string" } },
+        "required": ["tags"]
+      },
+      "Tag": {
+        "type": "object",
+        "description": "A small label with a tone",
+        "properties": {
+          "text": { "type": "string" },
+          "icon": {},
+          "size": { "type": "string" },
+          "variant": {
+            "type": "string",
+            "enum": ["neutral", "info", "success", "warning", "danger"]
+          }
+        },
+        "required": ["text"]
+      }
+    }
+  },
+  "components": {
+    "Stack": {
+      "signature": "Stack(children: array, direction?: \"row\" | \"column\", gap?: \"none\" | \"xs\" | \"s\" | \"m\" | \"l\" | \"xl\", align?: \"start\" | \"center\" | \"end\" | \"stretch\", justify?: \"start\" | \"center\" | \"end\" | \"between\", wrap?: boolean)",
+      "description": "Lays its children out in a column or a row"
+    },
+    "Card": {
+      "signature": "Card(children: array, variant?: \"card\" | \"sunk\" | \"clear\", direction?: \"row\" | \"column\", gap?: \"none\" | \"xs\" | \"s\" | \"m\" | \"l\" | \"xl\", align?: \"start\" | \"center\" | \"end\" | \"stretch\", justify?: \"start\" | \"center\" | \"end\" | \"between\", wrap?: boolean)",
+      "description": "A framed container"
+    },
+    "CardHeader": {
+      "signature": "CardHeader(title?: string, subtitle?: string)",
+      "description": "A card's title and subtitle"
+    },
+    "TextContent": {
+      "signature": "TextContent(text: string, size?: \"small\" | \"default\" | \"large\" | \"small-heavy\" | \"large-heavy\")",
+      "description": "Plain text"
+    },
+    "MarkDownRenderer": {
+      "signature": "MarkDownRenderer(textMarkdown: string, variant?: string)",
+      "description": "Markdown text"
+    },
+    "Callout": {
+      "signature": "Callout(variant: \"info\" | \"warning\" | \"error\" | \"success\" | \"neutral\", title: string, description: string, visible?: boolean)",
+      "description": "A notice with a tone"
+    },
+    "CodeBlock": {
+      "signature": "CodeBlock(language: string, codeString: string)",
+      "description": "Code"
+    },
+    "Table": { "signature": "Table(columns: array)", "description": "A table built from columns" },
+    "Col": {
+      "signature": "Col(label: string, data?: array, type?: \"string\" | \"number\")",
+      "description": "One table column"
+    },
+    "BarChart": {
+      "signature": "BarChart(labels: array, series: array, variant?: \"grouped\" | \"stacked\", xLabel?: string, yLabel?: string, height?: number)",
+      "description": "Bars for one to four series"
+    },
+    "LineChart": {
+      "signature": "LineChart(labels: array, series: array, variant?: \"linear\" | \"natural\" | \"step\", xLabel?: string, yLabel?: string, height?: number)",
+      "description": "Lines for one to four series"
+    },
+    "Series": {
+      "signature": "Series(category: string, values: array)",
+      "description": "One chart series"
+    },
+    "Tabs": { "signature": "Tabs(items: array)", "description": "Tabs, one shown at a time" },
+    "TabItem": {
+      "signature": "TabItem(value: string, trigger: string, content: array)",
+      "description": "One tab"
+    },
+    "Accordion": {
+      "signature": "Accordion(items: array)",
+      "description": "Sections that open one at a time"
+    },
+    "AccordionItem": {
+      "signature": "AccordionItem(value: string, trigger: string, content: array)",
+      "description": "One section"
+    },
+    "Steps": { "signature": "Steps(items: array)", "description": "Numbered steps" },
+    "StepsItem": {
+      "signature": "StepsItem(title: string, details: string)",
+      "description": "One step"
+    },
+    "Separator": {
+      "signature": "Separator(orientation?: string, decorative?: boolean)",
+      "description": "A line between parts"
+    },
+    "TagBlock": {
+      "signature": "TagBlock(tags: array, size?: string)",
+      "description": "A row of tags"
+    },
+    "Tag": {
+      "signature": "Tag(text: string, icon?: object, size?: string, variant?: \"neutral\" | \"info\" | \"success\" | \"warning\" | \"danger\")",
+      "description": "A small label with a tone"
+    }
+  }
+}

@@ -13,7 +13,10 @@ model = { path = "../model" }
 troupe-fuzzy = { path = "../../../../crates/troupe-fuzzy" }
 troupe-term = { path = "../term" }
 troupe-editor = { path = "../editor" }
-rune-kit = { workspace = true, features = ["markdown", "mermaid", "syntax"] }
+rune-kit = { workspace = true, features = ["chart", "markdown", "mermaid", "syntax"] }
+# OpenUI Lang, the text an ```openui fence holds. Parser and evaluator only: it draws nothing and
+# reaches no network. Exact pin: a young crate, so a bump is a reviewed change.
+openui-lang = "=0.1.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 roxmltree = "0.20"

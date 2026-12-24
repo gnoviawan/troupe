@@ -11,6 +11,7 @@
 //! New words draw on the frame they arrive. A chained word fade held the tail at alpha 0
 //! (`pace_tests.rs`).
 
+mod cards;
 mod chips;
 mod fences;
 mod gallery;
@@ -59,6 +60,7 @@ use rune_kit::Markdown;
 use theme::Tokens;
 use theme::icons as i;
 
+pub use cards::{CardHooks, CardPick, CardView};
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
@@ -161,6 +163,8 @@ pub struct Hooks<S> {
     pub chips: Option<crate::chat::user_chips::ChipHooks>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
+    /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
+    pub cards: Option<CardHooks<S>>,
     /// A configured MCP server's icon, by the name a tool call parsed.
     /// None when that server has no resolved icon.
     pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
@@ -225,6 +229,7 @@ impl<S> Clone for Hooks<S> {
             chat_media: self.chat_media.clone(),
             chips: self.chips.clone(),
             diagrams: self.diagrams.clone(),
+            cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
@@ -251,6 +256,7 @@ impl<S> Default for Hooks<S> {
             chat_media: None,
             chips: None,
             diagrams: None,
+            cards: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),
             href_as_written: false,
@@ -304,7 +310,11 @@ fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: boo
                 Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
                 Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
                 // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
-                Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
+                Segment::Code(src) => {
+                    let key = format!("{key}-seg{n}");
+                    cards::fenced(t, &key, src, live, streaming, hooks)
+                        .unwrap_or_else(|| prose_run(t, &key, src.clone(), Live { fade: false, ..live }, streaming, hooks))
+                }
             };
             let block = block.key(format!("seg{n}"));
             if top > 0.0 { block.mt(top) } else { block }
