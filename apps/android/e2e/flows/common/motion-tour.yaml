@@ -4,7 +4,7 @@ appId: ${APP_ID}
 ---
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "Send message"
+    visible: "More options"
     timeout: 30000
 - waitForAnimationToEnd
 - tapOn: "Back"
@@ -14,7 +14,7 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "Send message"
+    visible: "More options"
     timeout: 30000
 - waitForAnimationToEnd
 - tapOn: "Add to chat"

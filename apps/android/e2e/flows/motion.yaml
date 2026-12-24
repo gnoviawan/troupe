@@ -10,8 +10,11 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /device?animations=1&nav=buttons
 - runFlow: common/workspace.yaml
+# Ends a turn that an earlier flow left running in the chat.
+- runFlow: common/open-seeded-chat.yaml
+- tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*Seeded chat from the fixture, .*"
+    visible: "(?s).*switch computer.*"
     timeout: 30000
 
 # Real speed, three-button navigation.
@@ -91,7 +94,7 @@ appId: ${APP_ID}
       MATCH: Q5 send
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
-    visible: "Send message"
+    visible: "More options"
     timeout: 30000
 - waitForAnimationToEnd
 - startRecording: Q5-swipe
@@ -100,13 +103,13 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /swipe?edge=left&to=50&end=cancel&shot=motion/swipe-left-half
 - waitForAnimationToEnd
-- assertVisible: "Send message"
+- assertVisible: "More options"
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /swipe?edge=right&to=50&end=cancel&shot=motion/swipe-right-half
 - waitForAnimationToEnd
-- assertVisible: "Send message"
+- assertVisible: "More options"
 - runScript:
     file: scripts/control.js
     env:
