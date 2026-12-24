@@ -198,7 +198,8 @@ fn codes_crew_page_and_its_hire_form_open_in_one_frame() {
         rt.update(|s, _| open(s));
         rt.frame(0.016);
         let first = rt.state.crew_ui.pane_width.get();
-        assert!(present(&rt, "code-crew-home-page") && all(&rt, "crew-today").is_empty());
+        assert!(present(&rt, "code-crew-home-page"), "Code's Crew page is there");
+        assert!(all(&rt, "crew-today").is_empty(), "Today left at once");
         rt.settle_all();
         rt.update(|_, _| {});
         rt.frame(0.016);

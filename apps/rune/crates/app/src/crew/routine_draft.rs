@@ -320,7 +320,9 @@ impl Draft {
             && self.missed == new.missed
             && self.member == new.member
             && self.picked() == new.picked()
-            && self.event.blank()
+            && self.event.picker.app.is_none()
+            && self.event.between == new.event.between
+            && self.event.every_ms == new.event.every_ms
     }
 
     pub fn set_member(&mut self, member: &str) {

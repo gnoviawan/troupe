@@ -280,7 +280,11 @@ impl State {
             let g = self.account_group_mut(p);
             *g = Group { loading: g.loading || g.snapshot.is_some(), list_asked: g.list_asked, ..Group::default() };
         }
-        self.session.composer.account_chips.computer_left();
+        // The chips ask for the next one's lists, and no longer wait for a pick on the last one.
+        let chips = &mut self.session.composer.account_chips;
+        let restarts = std::mem::take(&mut chips.restarts);
+        *chips = Default::default();
+        chips.restarts = restarts;
     }
 
     /// The link was replaced: a first account list still on its way went with it.
