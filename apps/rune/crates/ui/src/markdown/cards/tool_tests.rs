@@ -36,6 +36,14 @@ fn drag(rt: &mut Runtime<S>, label: &str, to: f32) {
 }
 
 #[test]
+fn a_picture_keeps_its_shape_before_it_loads() {
+    let rt = drawn("root = Col([Image(\"https://example.com/a.png\", \"A cat\", 2), Text(\"Under it\")])");
+    let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A cat")).expect("the picture").rect;
+    assert!(picture[2] > 300.0 && (picture[2] / picture[3] - 2.0).abs() < 0.02, "{picture:?}");
+    assert!(rect(&rt, "Under it")[1] >= picture[1] + picture[3], "nothing lies over it");
+}
+
+#[test]
 fn a_dragged_slider_changes_what_is_worked_out_from_it_and_reset_puts_it_back() {
     let mut rt = drawn(LOAN);
     assert!(is_card(&rt) && shows(&rt, "$110") && shows(&rt, "10%"), "{:?}", texts(&rt));
