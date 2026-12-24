@@ -280,6 +280,8 @@ mod tests;
 // `;` on Windows, while the fixtures use `:` lists and `/` paths. The scrub
 // itself is a no-op outside Linux. Declared here (beside `mod appimage_env`) so
 // the sibling `process_util/appimage_env_tests.rs` is found without a `#[path]`.
+#[cfg(all(test, target_os = "linux"))]
+mod appimage_env_props_tests;
 #[cfg(all(test, unix))]
 mod appimage_env_tests;
 #[cfg(all(test, not(target_os = "windows")))]
