@@ -15,15 +15,21 @@
     "Grid": {
       "signature": "Grid(children: Node[], columns?: number, minChildWidth?: number, gap?: number)"
     },
-    "Spacer": { "signature": "Spacer()" },
-    "Divider": { "signature": "Divider()" },
+    "Spacer": {
+      "signature": "Spacer()"
+    },
+    "Divider": {
+      "signature": "Divider()"
+    },
     "Title": {
       "signature": "Title(text: string, size?: \"sm\" | \"md\" | \"lg\" | \"xl\" | \"2xl\" | \"3xl\", color?: Color)"
     },
     "Text": {
       "signature": "Text(text: string | Node[], size?: \"xs\" | \"sm\" | \"md\" | \"lg\", color?: Color, weight?: \"normal\" | \"medium\" | \"semibold\", italic?: boolean, lineThrough?: boolean, tabularNums?: boolean, maxLines?: number)"
     },
-    "Caption": { "signature": "Caption(text: string, color?: Color)" },
+    "Caption": {
+      "signature": "Caption(text: string, color?: Color)"
+    },
     "Badge": {
       "signature": "Badge(text: string, color?: \"neutral\" | \"info\" | \"success\" | \"warning\" | \"danger\" | \"purple\" | \"pink\", icon?: string)"
     },
@@ -39,34 +45,76 @@
     "Chart": {
       "signature": "Chart(type: \"bar\" | \"line\" | \"area\", data: Record<string, string | number>[], x?: string, series?: string[], format?: \"number\" | \"percent\", stacked?: boolean, height?: number)"
     },
-    "Table": { "signature": "Table(columns: string[], rows: any[][])" }
+    "Table": {
+      "signature": "Table(columns: string[], rows: any[][])"
+    }
   },
   "schema": {
     "properties": {
-      "Card": { "$ref": "#/$defs/Card" },
-      "Col": { "$ref": "#/$defs/Col" },
-      "Row": { "$ref": "#/$defs/Row" },
-      "Grid": { "$ref": "#/$defs/Grid" },
-      "Spacer": { "$ref": "#/$defs/Spacer" },
-      "Divider": { "$ref": "#/$defs/Divider" },
-      "Title": { "$ref": "#/$defs/Title" },
-      "Text": { "$ref": "#/$defs/Text" },
-      "Caption": { "$ref": "#/$defs/Caption" },
-      "Badge": { "$ref": "#/$defs/Badge" },
-      "Button": { "$ref": "#/$defs/Button" },
-      "Slider": { "$ref": "#/$defs/Slider" },
-      "SegmentedControl": { "$ref": "#/$defs/SegmentedControl" },
-      "Chart": { "$ref": "#/$defs/Chart" },
-      "Table": { "$ref": "#/$defs/Table" }
+      "Card": {
+        "$ref": "#/$defs/Card"
+      },
+      "Col": {
+        "$ref": "#/$defs/Col"
+      },
+      "Row": {
+        "$ref": "#/$defs/Row"
+      },
+      "Grid": {
+        "$ref": "#/$defs/Grid"
+      },
+      "Spacer": {
+        "$ref": "#/$defs/Spacer"
+      },
+      "Divider": {
+        "$ref": "#/$defs/Divider"
+      },
+      "Title": {
+        "$ref": "#/$defs/Title"
+      },
+      "Text": {
+        "$ref": "#/$defs/Text"
+      },
+      "Caption": {
+        "$ref": "#/$defs/Caption"
+      },
+      "Badge": {
+        "$ref": "#/$defs/Badge"
+      },
+      "Button": {
+        "$ref": "#/$defs/Button"
+      },
+      "Slider": {
+        "$ref": "#/$defs/Slider"
+      },
+      "SegmentedControl": {
+        "$ref": "#/$defs/SegmentedControl"
+      },
+      "Chart": {
+        "$ref": "#/$defs/Chart"
+      },
+      "Table": {
+        "$ref": "#/$defs/Table"
+      }
     },
     "$defs": {
       "Card": {
         "type": "object",
         "properties": {
-          "children": { "type": "array", "items": {} },
-          "variant": { "type": "string", "enum": ["outline", "soft"] },
-          "gap": { "type": "number" },
-          "padding": { "type": "number" }
+          "children": {
+            "type": "array",
+            "items": {}
+          },
+          "variant": {
+            "type": "string",
+            "enum": ["outline", "soft"]
+          },
+          "gap": {
+            "type": "number"
+          },
+          "padding": {
+            "type": "number"
+          }
         },
         "required": ["children"],
         "additionalProperties": false,
@@ -75,9 +123,17 @@
       "Col": {
         "type": "object",
         "properties": {
-          "children": { "type": "array", "items": {} },
-          "gap": { "type": "number" },
-          "align": { "type": "string", "enum": ["start", "center", "end", "stretch"] }
+          "children": {
+            "type": "array",
+            "items": {}
+          },
+          "gap": {
+            "type": "number"
+          },
+          "align": {
+            "type": "string",
+            "enum": ["start", "center", "end", "stretch"]
+          }
         },
         "required": ["children"],
         "additionalProperties": false,
@@ -86,11 +142,24 @@
       "Row": {
         "type": "object",
         "properties": {
-          "children": { "type": "array", "items": {} },
-          "gap": { "type": "number" },
-          "align": { "type": "string", "enum": ["start", "center", "end", "stretch"] },
-          "justify": { "type": "string", "enum": ["start", "center", "end", "between"] },
-          "wrap": { "type": "boolean" }
+          "children": {
+            "type": "array",
+            "items": {}
+          },
+          "gap": {
+            "type": "number"
+          },
+          "align": {
+            "type": "string",
+            "enum": ["start", "center", "end", "stretch"]
+          },
+          "justify": {
+            "type": "string",
+            "enum": ["start", "center", "end", "between"]
+          },
+          "wrap": {
+            "type": "boolean"
+          }
         },
         "required": ["children"],
         "additionalProperties": false,
@@ -99,10 +168,19 @@
       "Grid": {
         "type": "object",
         "properties": {
-          "children": { "type": "array", "items": {} },
-          "columns": { "type": "number" },
-          "minChildWidth": { "type": "number" },
-          "gap": { "type": "number" }
+          "children": {
+            "type": "array",
+            "items": {}
+          },
+          "columns": {
+            "type": "number"
+          },
+          "minChildWidth": {
+            "type": "number"
+          },
+          "gap": {
+            "type": "number"
+          }
         },
         "required": ["children"],
         "additionalProperties": false,
@@ -123,9 +201,16 @@
       "Title": {
         "type": "object",
         "properties": {
-          "text": { "type": "string" },
-          "size": { "type": "string", "enum": ["sm", "md", "lg", "xl", "2xl", "3xl"] },
-          "color": { "type": "string" }
+          "text": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string",
+            "enum": ["sm", "md", "lg", "xl", "2xl", "3xl"]
+          },
+          "color": {
+            "type": "string"
+          }
         },
         "required": ["text"],
         "additionalProperties": false,
@@ -134,14 +219,40 @@
       "Text": {
         "type": "object",
         "properties": {
-          "text": { "anyOf": [{ "type": "string" }, { "type": "array", "items": {} }] },
-          "size": { "type": "string", "enum": ["xs", "sm", "md", "lg"] },
-          "color": { "type": "string" },
-          "weight": { "type": "string", "enum": ["normal", "medium", "semibold"] },
-          "italic": { "type": "boolean" },
-          "lineThrough": { "type": "boolean" },
-          "tabularNums": { "type": "boolean" },
-          "maxLines": { "type": "number" }
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {}
+              }
+            ]
+          },
+          "size": {
+            "type": "string",
+            "enum": ["xs", "sm", "md", "lg"]
+          },
+          "color": {
+            "type": "string"
+          },
+          "weight": {
+            "type": "string",
+            "enum": ["normal", "medium", "semibold"]
+          },
+          "italic": {
+            "type": "boolean"
+          },
+          "lineThrough": {
+            "type": "boolean"
+          },
+          "tabularNums": {
+            "type": "boolean"
+          },
+          "maxLines": {
+            "type": "number"
+          }
         },
         "required": ["text"],
         "additionalProperties": false,
@@ -150,8 +261,12 @@
       "Caption": {
         "type": "object",
         "properties": {
-          "text": { "type": "string" },
-          "color": { "type": "string" }
+          "text": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          }
         },
         "required": ["text"],
         "additionalProperties": false,
@@ -160,12 +275,16 @@
       "Badge": {
         "type": "object",
         "properties": {
-          "text": { "type": "string" },
+          "text": {
+            "type": "string"
+          },
           "color": {
             "type": "string",
             "enum": ["neutral", "info", "success", "warning", "danger", "purple", "pink"]
           },
-          "icon": { "type": "string" }
+          "icon": {
+            "type": "string"
+          }
         },
         "required": ["text"],
         "additionalProperties": false,
@@ -174,14 +293,33 @@
       "Button": {
         "type": "object",
         "properties": {
-          "label": { "type": "string" },
-          "action": { "$ref": "#/$defs/ActionExpression" },
-          "variant": { "type": "string", "enum": ["solid", "outline", "soft", "ghost"] },
-          "color": { "type": "string", "enum": ["primary", "danger", "success"] },
-          "size": { "type": "string", "enum": ["sm", "md", "lg"] },
-          "icon": { "type": "string" },
-          "disabled": { "type": "boolean" },
-          "block": { "type": "boolean" }
+          "label": {
+            "type": "string"
+          },
+          "action": {
+            "$ref": "#/$defs/ActionExpression"
+          },
+          "variant": {
+            "type": "string",
+            "enum": ["solid", "outline", "soft", "ghost"]
+          },
+          "color": {
+            "type": "string",
+            "enum": ["primary", "danger", "success"]
+          },
+          "size": {
+            "type": "string",
+            "enum": ["sm", "md", "lg"]
+          },
+          "icon": {
+            "type": "string"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "block": {
+            "type": "boolean"
+          }
         },
         "required": ["label"],
         "additionalProperties": false,
@@ -190,12 +328,24 @@
       "Slider": {
         "type": "object",
         "properties": {
-          "value": { "type": "number" },
-          "min": { "type": "number" },
-          "max": { "type": "number" },
-          "step": { "type": "number" },
-          "label": { "type": "string" },
-          "unit": { "type": "string" }
+          "value": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "max": {
+            "type": "number"
+          },
+          "step": {
+            "type": "number"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
         },
         "required": ["value", "min", "max"],
         "additionalProperties": false,
@@ -204,22 +354,35 @@
       "SegmentedControl": {
         "type": "object",
         "properties": {
-          "value": { "type": "string" },
+          "value": {
+            "type": "string"
+          },
           "options": {
             "type": "array",
             "items": {
               "anyOf": [
-                { "type": "string" },
+                {
+                  "type": "string"
+                },
                 {
                   "type": "object",
-                  "properties": { "value": { "type": "string" }, "label": { "type": "string" } },
+                  "properties": {
+                    "value": {
+                      "type": "string"
+                    },
+                    "label": {
+                      "type": "string"
+                    }
+                  },
                   "required": ["value", "label"],
                   "additionalProperties": false
                 }
               ]
             }
           },
-          "block": { "type": "boolean" }
+          "block": {
+            "type": "boolean"
+          }
         },
         "required": ["value", "options"],
         "additionalProperties": false,
@@ -228,20 +391,41 @@
       "Chart": {
         "type": "object",
         "properties": {
-          "type": { "type": "string", "enum": ["bar", "line", "area"] },
+          "type": {
+            "type": "string",
+            "enum": ["bar", "line", "area"]
+          },
           "data": {
             "type": "array",
             "items": {
               "type": "object",
-              "propertyNames": { "type": "string" },
-              "additionalProperties": { "type": ["string", "number"] }
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {
+                "type": ["string", "number"]
+              }
             }
           },
-          "x": { "type": "string" },
-          "series": { "type": "array", "items": { "type": "string" } },
-          "format": { "type": "string", "enum": ["number", "percent"] },
-          "stacked": { "type": "boolean" },
-          "height": { "type": "number" }
+          "x": {
+            "type": "string"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "format": {
+            "type": "string",
+            "enum": ["number", "percent"]
+          },
+          "stacked": {
+            "type": "boolean"
+          },
+          "height": {
+            "type": "number"
+          }
         },
         "required": ["type", "data"],
         "additionalProperties": false,
@@ -250,8 +434,19 @@
       "Table": {
         "type": "object",
         "properties": {
-          "columns": { "type": "array", "items": { "type": "string" } },
-          "rows": { "type": "array", "items": { "type": "array", "items": {} } }
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {}
+            }
+          }
         },
         "required": ["columns", "rows"],
         "additionalProperties": false,
@@ -262,8 +457,13 @@
           {
             "type": "object",
             "properties": {
-              "type": { "type": "string", "const": "open_url" },
-              "url": { "type": "string" }
+              "type": {
+                "type": "string",
+                "const": "open_url"
+              },
+              "url": {
+                "type": "string"
+              }
             },
             "required": ["type", "url"],
             "additionalProperties": false
@@ -271,8 +471,13 @@
           {
             "type": "object",
             "properties": {
-              "type": { "type": "string", "const": "continue_conversation" },
-              "context": { "type": "string" }
+              "type": {
+                "type": "string",
+                "const": "continue_conversation"
+              },
+              "context": {
+                "type": "string"
+              }
             },
             "required": ["type"],
             "additionalProperties": false
@@ -280,10 +485,14 @@
           {
             "type": "object",
             "properties": {
-              "type": { "type": "string" },
+              "type": {
+                "type": "string"
+              },
               "params": {
                 "type": "object",
-                "propertyNames": { "type": "string" },
+                "propertyNames": {
+                  "type": "string"
+                },
                 "additionalProperties": {}
               }
             },
@@ -294,129 +503,841 @@
       }
     },
     "functions": {
+      "Append": {
+        "description": "Copy of the list with item added at the end",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "item": {}
+          },
+          "required": ["list", "item"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Prepend": {
+        "description": "Copy of the list with item added at the start",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "item": {}
+          },
+          "required": ["list", "item"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Concat": {
+        "description": "Joins two lists",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "more": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list", "more"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Remove": {
+        "description": "Copy without the items whose field equals value; field \"\" compares the items themselves",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "value": {}
+          },
+          "required": ["list", "field", "value"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "RemoveAt": {
+        "description": "Copy without the item at index (0-based; negative counts from the end)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "index": {
+              "type": "number"
+            }
+          },
+          "required": ["list", "index"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Update": {
+        "description": "Copy where items whose field equals value get setField set to setValue",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "value": {},
+            "setField": {
+              "type": "string"
+            },
+            "setValue": {}
+          },
+          "required": ["list", "field", "value", "setField", "setValue"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Toggle": {
+        "description": "Adds item if missing, removes it if present (a set of strings or numbers)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "item": {}
+          },
+          "required": ["list", "item"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Includes": {
+        "description": "True if the list has item, or the text contains it",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {}
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "item": {}
+          },
+          "required": ["list", "item"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "boolean"
+        }
+      },
+      "Find": {
+        "description": "First item whose field equals value, or null",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "value": {}
+          },
+          "required": ["list", "field", "value"],
+          "additionalProperties": false
+        },
+        "returns": {}
+      },
+      "IndexOf": {
+        "description": "Index of item in the list, or -1",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "item": {}
+          },
+          "required": ["list", "item"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
+      },
+      "Take": {
+        "description": "The first n items; a negative n takes the last n",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "n": {
+              "type": "number"
+            }
+          },
+          "required": ["list", "n"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Slice": {
+        "description": "Items, or characters of text, from start up to end (not included); negative counts from the end",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {}
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "start": {
+              "type": "number"
+            },
+            "end": {
+              "type": "number"
+            }
+          },
+          "required": ["list", "start"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {}
+            },
+            {
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "Unique": {
+        "description": "Distinct items in first-seen order",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Reverse": {
+        "description": "Copy in reverse order",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
       "Range": {
         "description": "Numbers from start up to end (not included) by step (default 1), e.g. @Range(0, 3) is [0, 1, 2]",
         "params": {
           "type": "object",
           "properties": {
-            "start": { "type": "number" },
-            "end": { "type": "number" },
-            "step": { "type": "number" }
+            "start": {
+              "type": "number"
+            },
+            "end": {
+              "type": "number"
+            },
+            "step": {
+              "type": "number"
+            }
           },
           "required": ["start", "end"],
           "additionalProperties": false
         },
-        "returns": { "type": "array", "items": { "type": "number" } }
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "Pick": {
+        "description": "A random item, or null for an empty list; draws anew each time, so call it inside @Set",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list"],
+          "additionalProperties": false
+        },
+        "returns": {}
+      },
+      "Shuffle": {
+        "description": "Copy in random order; call it inside @Set",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Flatten": {
+        "description": "One list from a list of lists, e.g. [[1, 2], [3]] is [1, 2, 3]",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            }
+          },
+          "required": ["list"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Chunk": {
+        "description": "The list cut into lists of size items, e.g. for weeks of 7 days or pages",
+        "params": {
+          "type": "object",
+          "properties": {
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "size": {
+              "type": "number"
+            }
+          },
+          "required": ["list", "size"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {}
+          }
+        }
       },
       "Pow": {
         "description": "base raised to exponent",
         "params": {
           "type": "object",
           "properties": {
-            "base": { "type": "number" },
-            "exponent": { "type": "number" }
+            "base": {
+              "type": "number"
+            },
+            "exponent": {
+              "type": "number"
+            }
           },
           "required": ["base", "exponent"],
           "additionalProperties": false
         },
-        "returns": { "type": "number" }
+        "returns": {
+          "type": "number"
+        }
       },
       "Sqrt": {
         "description": "Square root; null for a negative number",
         "params": {
           "type": "object",
           "properties": {
-            "number": { "type": "number" }
+            "number": {
+              "type": "number"
+            }
           },
           "required": ["number"],
           "additionalProperties": false
         },
-        "returns": { "type": ["number", "null"] }
+        "returns": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "Random": {
+        "description": "Random number from min to max (integer true: a whole number, max included); draws anew each time, so call it inside @Set",
+        "params": {
+          "type": "object",
+          "properties": {
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "integer": {
+              "type": "boolean"
+            }
+          },
+          "required": ["min", "max"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
       },
       "Clamp": {
         "description": "number kept between min and max",
         "params": {
           "type": "object",
           "properties": {
-            "number": { "type": "number" },
-            "min": { "type": "number" },
-            "max": { "type": "number" }
+            "number": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
           },
           "required": ["number", "min", "max"],
           "additionalProperties": false
         },
-        "returns": { "type": "number" }
+        "returns": {
+          "type": "number"
+        }
       },
       "Percent": {
         "description": "part / total * 100, e.g. @Percent(3, 4) is 75; 0 when total is 0",
         "params": {
           "type": "object",
           "properties": {
-            "part": { "type": "number" },
-            "total": { "type": "number" }
+            "part": {
+              "type": "number"
+            },
+            "total": {
+              "type": "number"
+            }
           },
           "required": ["part", "total"],
           "additionalProperties": false
         },
-        "returns": { "type": "number" }
+        "returns": {
+          "type": "number"
+        }
       },
-      "Payment": {
-        "description": "Payment per period that repays principal over periods at rate percent per period (\"decimal\": 0.065 / 12 rather than 6.5 / 12), e.g. a 30-year loan at 6% a year: @Payment(300000, 6 / 12, 360)",
+      "Lerp": {
+        "description": "The value a fraction t of the way from a to b",
         "params": {
           "type": "object",
           "properties": {
-            "principal": { "type": "number" },
-            "rate": { "type": "number" },
-            "periods": { "type": "number" },
-            "rateUnit": { "type": "string", "enum": ["percent", "decimal"] }
+            "a": {
+              "type": "number"
+            },
+            "b": {
+              "type": "number"
+            },
+            "t": {
+              "type": "number"
+            }
+          },
+          "required": ["a", "b", "t"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
+      },
+      "Allocate": {
+        "description": "Splits total in proportion to weights, rounded to decimals (default 2), so the parts add up to exactly total, e.g. @Allocate(100, [1, 1, 1]) is [33.34, 33.33, 33.33]",
+        "params": {
+          "type": "object",
+          "properties": {
+            "total": {
+              "type": "number"
+            },
+            "weights": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "decimals": {
+              "type": "number"
+            }
+          },
+          "required": ["total", "weights"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "Payment": {
+        "description": "Payment per period that repays principal over periods. Use rate per period. The rate is a percent (6.5 / 12) unless the fourth argument is \"decimal\" (0.065 / 12). For a $400k mortgage at 6.5% over 30 years, @Payment(400000, 6.5 / 12, 360, \"percent\") = 2528.27.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "principal": {
+              "type": "number"
+            },
+            "rate": {
+              "type": "number"
+            },
+            "periods": {
+              "type": "number"
+            },
+            "rateUnit": {
+              "type": "string",
+              "enum": ["percent", "decimal"]
+            }
           },
           "required": ["principal", "rate", "periods"],
           "additionalProperties": false
         },
-        "returns": { "type": "number" }
+        "returns": {
+          "type": "number"
+        }
+      },
+      "Convert": {
+        "description": "value from one unit to another: mm cm m km in ft yd mi; mg g kg oz lb st; ml l tsp tbsp floz cup pt qt gal (US); m/s km/h mph kn; m2 km2 ft2 ha acre; c f k",
+        "params": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "type": "number"
+            },
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": ["value", "from", "to"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
       },
       "Format": {
         "description": "Number as text: \"number\" 12,345.6, \"currency\" $12,345.68 (currency is a code like \"EUR\"), \"percent\" 45 -> 45%, \"compact\" 1.2M ($1.2M with a currency)",
         "params": {
           "type": "object",
           "properties": {
-            "value": { "type": "number" },
-            "kind": { "type": "string", "enum": ["number", "currency", "percent", "compact"] },
-            "decimals": { "type": "number" },
-            "currency": { "type": "string" }
+            "value": {
+              "type": "number"
+            },
+            "kind": {
+              "type": "string",
+              "enum": ["number", "currency", "percent", "compact"]
+            },
+            "decimals": {
+              "type": "number"
+            },
+            "currency": {
+              "type": "string"
+            }
           },
           "required": ["value"],
           "additionalProperties": false
         },
-        "returns": { "type": "string" }
-      },
-      "Plural": {
-        "description": "Count and word: @Plural(1, \"guest\") is \"1 guest\", 3 gives \"3 guests\"; plural defaults to word + \"s\"",
-        "params": {
-          "type": "object",
-          "properties": {
-            "n": { "type": "number" },
-            "word": { "type": "string" },
-            "plural": { "type": "string" }
-          },
-          "required": ["n", "word"],
-          "additionalProperties": false
-        },
-        "returns": { "type": "string" }
+        "returns": {
+          "type": "string"
+        }
       },
       "Join": {
         "description": "Joins the items (or their field) into text with sep (default \", \"), skipping nulls",
         "params": {
           "type": "object",
           "properties": {
-            "list": { "type": "array", "items": {} },
-            "sep": { "type": "string" },
-            "field": { "type": "string" }
+            "list": {
+              "type": "array",
+              "items": {}
+            },
+            "sep": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            }
           },
           "required": ["list"],
           "additionalProperties": false
         },
-        "returns": { "type": "string" }
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Plural": {
+        "description": "Count and word: @Plural(1, \"guest\") is \"1 guest\", 3 gives \"3 guests\"; plural defaults to word + \"s\"",
+        "params": {
+          "type": "object",
+          "properties": {
+            "n": {
+              "type": "number"
+            },
+            "word": {
+              "type": "string"
+            },
+            "plural": {
+              "type": "string"
+            }
+          },
+          "required": ["n", "word"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Pad": {
+        "description": "Pads the start of value to length with char (default \"0\"), e.g. 7 -> \"07\"",
+        "params": {
+          "type": "object",
+          "properties": {
+            "value": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "length": {
+              "type": "number"
+            },
+            "char": {
+              "type": "string"
+            }
+          },
+          "required": ["value", "length"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Upper": {
+        "description": "Text in upper case",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Lower": {
+        "description": "Text in lower case",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Trim": {
+        "description": "Text without spaces at the start and end",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Capitalize": {
+        "description": "Each word with a capital first letter, e.g. \"new york\" is \"New York\"",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Split": {
+        "description": "List of the parts of text between sep (default \",\"), each trimmed, empty parts dropped, e.g. @Split(\"a, b,,c\") is [\"a\", \"b\", \"c\"]",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "sep": {
+              "type": "string"
+            }
+          },
+          "required": ["text"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "Replace": {
+        "description": "Text with every find replaced by replacement",
+        "params": {
+          "type": "object",
+          "properties": {
+            "text": {
+              "type": "string"
+            },
+            "find": {
+              "type": "string"
+            },
+            "replacement": {
+              "type": "string"
+            }
+          },
+          "required": ["text", "find", "replacement"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "Duration": {
+        "description": "Seconds as text: \"short\" 1h 20m, 4m 05s, 45s (default); \"clock\" 1:20:00, 4:05",
+        "params": {
+          "type": "object",
+          "properties": {
+            "seconds": {
+              "type": "number"
+            },
+            "style": {
+              "type": "string",
+              "enum": ["short", "clock"]
+            }
+          },
+          "required": ["seconds"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
       },
       "Default": {
         "description": "value, or fallback when value is null, \"\" or not a number, e.g. an empty number input: @Default($weight, 0)",
@@ -431,71 +1352,569 @@
         },
         "returns": {}
       },
-      "Includes": {
-        "description": "True if the list has item, or the text contains it",
+      "MixColor": {
+        "description": "The hex color a fraction t of the way from one hex color to another, e.g. @MixColor(\"#ffffff\", \"#0285ff\", 0.5) for a heatmap or a tint",
         "params": {
           "type": "object",
           "properties": {
-            "list": { "anyOf": [{ "type": "array", "items": {} }, { "type": "string" }] },
-            "item": {}
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            },
+            "t": {
+              "type": "number"
+            }
           },
-          "required": ["list", "item"],
+          "required": ["from", "to", "t"],
           "additionalProperties": false
         },
-        "returns": { "type": "boolean" }
+        "returns": {
+          "type": "string"
+        }
       },
-      "Toggle": {
-        "description": "Adds item if missing, removes it if present (a set of strings or numbers)",
+      "Now": {
+        "description": "The current date and time as an ISO string",
         "params": {
           "type": "object",
-          "properties": {
-            "list": { "type": "array", "items": {} },
-            "item": {}
-          },
-          "required": ["list", "item"],
+          "properties": {},
           "additionalProperties": false
         },
-        "returns": { "type": "array", "items": {} }
+        "returns": {
+          "type": "string"
+        }
       },
-      "Append": {
-        "description": "Copy of the list with item added at the end",
+      "Today": {
+        "description": "Today's date in the viewer's time zone, as \"YYYY-MM-DD\"",
         "params": {
           "type": "object",
-          "properties": {
-            "list": { "type": "array", "items": {} },
-            "item": {}
-          },
-          "required": ["list", "item"],
+          "properties": {},
           "additionalProperties": false
         },
-        "returns": { "type": "array", "items": {} }
+        "returns": {
+          "type": "string"
+        }
       },
-      "Remove": {
-        "description": "Copy without the items whose field equals value; field \"\" compares the items themselves",
+      "FormatDate": {
+        "description": "A date as text: \"date\" Oct 9, 2026 (default), \"short\" Oct 9, \"long\" Friday, October 9, 2026, \"weekday\" Fri, \"month\" Oct 2026, \"time\" 9:30 PM, \"datetime\", \"iso\" 2026-10-09. Dates are \"YYYY-MM-DD\", ISO or a timestamp; \"time\" and \"datetime\" need a timestamp or an ISO date-time, as a plain date has no time",
         "params": {
           "type": "object",
           "properties": {
-            "list": { "type": "array", "items": {} },
-            "field": { "type": "string" },
-            "value": {}
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "style": {
+              "type": "string",
+              "enum": ["date", "short", "long", "weekday", "month", "time", "datetime", "iso"]
+            }
           },
-          "required": ["list", "field", "value"],
+          "required": ["date"],
           "additionalProperties": false
         },
-        "returns": { "type": "array", "items": {} }
+        "returns": {
+          "type": "string"
+        }
       },
-      "Take": {
-        "description": "The first n items; a negative n takes the last n",
+      "AddDays": {
+        "description": "The date days later (negative: earlier), as \"YYYY-MM-DD\"",
         "params": {
           "type": "object",
           "properties": {
-            "list": { "type": "array", "items": {} },
-            "n": { "type": "number" }
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "days": {
+              "type": "number"
+            }
           },
-          "required": ["list", "n"],
+          "required": ["date", "days"],
           "additionalProperties": false
         },
-        "returns": { "type": "array", "items": {} }
+        "returns": {
+          "type": "string"
+        }
+      },
+      "AddMonths": {
+        "description": "The date months later (negative: earlier), kept within the month (Jan 31 + 1 is Feb 28), as \"YYYY-MM-DD\"; 12 months is a year",
+        "params": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "months": {
+              "type": "number"
+            }
+          },
+          "required": ["date", "months"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "DaysBetween": {
+        "description": "Calendar days from one date to another (negative if to is earlier)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          },
+          "required": ["from", "to"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
+      },
+      "MonthsBetween": {
+        "description": "Whole months from one date to another (negative if to is earlier); @Floor(@MonthsBetween(birthday, @Today()) / 12) is an age",
+        "params": {
+          "type": "object",
+          "properties": {
+            "from": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "to": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          },
+          "required": ["from", "to"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "number"
+        }
+      },
+      "StartOf": {
+        "description": "First day of the date's \"week\" (Monday), \"month\" or \"year\", as \"YYYY-MM-DD\"",
+        "params": {
+          "type": "object",
+          "properties": {
+            "date": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            },
+            "unit": {
+              "type": "string",
+              "enum": ["week", "month", "year"]
+            }
+          },
+          "required": ["date", "unit"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "string"
+        }
+      },
+      "GroupBy": {
+        "description": "One row per distinct key, in first-seen order; value is agg of field (default \"sum\"), or the row count without a field",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "key": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "agg": {
+              "type": "string",
+              "enum": ["sum", "avg", "count", "min", "max"]
+            }
+          },
+          "required": ["rows", "key"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": ["key", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "Pivot": {
+        "description": "One row per rowKey value, under key, with a column per colKey value holding agg of field, for stacked or grouped charts",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "rowKey": {
+              "type": "string"
+            },
+            "colKey": {
+              "type": "string"
+            },
+            "field": {
+              "type": "string"
+            },
+            "agg": {
+              "type": "string",
+              "enum": ["sum", "avg", "count", "min", "max"]
+            }
+          },
+          "required": ["rows", "rowKey", "colKey"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Top": {
+        "description": "The n rows with the largest field (\"asc\": the smallest)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "n": {
+              "type": "number"
+            },
+            "direction": {
+              "type": "string",
+              "enum": ["desc", "asc"]
+            }
+          },
+          "required": ["rows", "field", "n"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Between": {
+        "description": "Rows whose field is from min to max, both included; compares numbers, dates by day (\"YYYY-MM-DD\", ISO or a timestamp), or text. Leave min or max null for an open end",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "min": {},
+            "max": {}
+          },
+          "required": ["rows", "field"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Bucket": {
+        "description": "Rows per day, week (from Monday) or month of dateField, in date order, empty periods 0 for sum and count; key is \"YYYY-MM-DD\", or \"YYYY-MM\" for months",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "dateField": {
+              "type": "string"
+            },
+            "unit": {
+              "type": "string",
+              "enum": ["day", "week", "month"]
+            },
+            "field": {
+              "type": "string"
+            },
+            "agg": {
+              "type": "string",
+              "enum": ["sum", "avg", "count", "min", "max"]
+            }
+          },
+          "required": ["rows", "dateField", "unit"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "number"
+                  }
+                ]
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": ["key", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "Cumulative": {
+        "description": "Copy of the rows with field replaced by its running total (field \"\" for a list of numbers)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            }
+          },
+          "required": ["rows", "field"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "MovingAvg": {
+        "description": "Copy of the rows with field replaced by the average of its last window values (field \"\" for a list of numbers)",
+        "params": {
+          "type": "object",
+          "properties": {
+            "rows": {
+              "type": "array",
+              "items": {}
+            },
+            "field": {
+              "type": "string"
+            },
+            "window": {
+              "type": "number"
+            }
+          },
+          "required": ["rows", "field", "window"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {}
+        }
+      },
+      "Change": {
+        "description": "Percent change from previous to current, e.g. @Change(120, 100) is 20; null when previous is 0",
+        "params": {
+          "type": "object",
+          "properties": {
+            "current": {
+              "type": "number"
+            },
+            "previous": {
+              "type": "number"
+            }
+          },
+          "required": ["current", "previous"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "Histogram": {
+        "description": "Counts numbers into equal-width bins as {key, value} rows: key is the bin's start, value the count; min and max fix the range, default the data's",
+        "params": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            },
+            "bins": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            }
+          },
+          "required": ["values", "bins"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number"
+              }
+            },
+            "required": ["key", "value"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "Stats": {
+        "description": "Summary of numbers, all zeros for an empty list",
+        "params": {
+          "type": "object",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              }
+            }
+          },
+          "required": ["values"],
+          "additionalProperties": false
+        },
+        "returns": {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "number"
+            },
+            "min": {
+              "type": "number"
+            },
+            "max": {
+              "type": "number"
+            },
+            "mean": {
+              "type": "number"
+            },
+            "median": {
+              "type": "number"
+            },
+            "stdev": {
+              "type": "number"
+            }
+          },
+          "required": ["count", "min", "max", "mean", "median", "stdev"],
+          "additionalProperties": false
+        }
       }
     }
   }

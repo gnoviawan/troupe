@@ -129,7 +129,11 @@ fn symbol(code: &str) -> String {
         "PHP" => "₱",
         "TWD" => "NT$",
         "VND" => "₫",
+        "XAF" => "FCFA\u{a0}",
         "XCD" => "EC$",
+        "XXX" => "¤",
+        "XOF" => "F\u{a0}CFA\u{a0}",
+        "XPF" => "CFPF\u{a0}",
         _ => return format!("{code}\u{a0}"),
     };
     sign.to_owned()

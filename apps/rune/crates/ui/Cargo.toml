@@ -33,6 +33,8 @@ jpeg-decoder = { version = "0.3", default-features = false }
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The reader's time zone, for a card's dates (the browser's own on the web).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The video viewer stages a clip for ffmpeg in a private temporary file.
 tempfile = "3"
 
