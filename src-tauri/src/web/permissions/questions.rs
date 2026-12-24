@@ -79,6 +79,9 @@ struct QuestionTicket {
     /// The original `question_request` payload, re-delivered to a client that
     /// subscribes while the question is pending.
     request: Value,
+    /// The turn that began the work its chat did when it was raised, for a
+    /// crew member's chat.
+    turn: Option<String>,
     /// Registration order, so pending questions list oldest first.
     order: u64,
     /// `Some(client)` once a client has won the ticket (first-response-wins).
@@ -170,6 +173,7 @@ impl QuestionRendezvous {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             request: payload.clone(),
+            turn: field("sessionId").and_then(crate::crew::rooms::chat_turn_of),
             order: self.next_order.fetch_add(1, Ordering::Relaxed),
             resolved_by: None,
         };
@@ -190,6 +194,19 @@ impl QuestionRendezvous {
             .into_iter()
             .map(|ticket| ticket.request.clone())
             .collect()
+    }
+
+    /// The oldest of [`Self::pending_requests`] that was raised in the work
+    /// the turn `turn` began.
+    #[must_use]
+    pub(crate) fn oldest_of_turn(&self, session_id: &str, turn: &str) -> Option<Value> {
+        let tickets = self.tickets.lock();
+        tickets
+            .values()
+            .filter(|ticket| ticket.session_id == session_id && ticket.resolved_by.is_none())
+            .filter(|ticket| ticket.turn.as_deref() == Some(turn))
+            .min_by_key(|ticket| ticket.order)
+            .map(|ticket| ticket.request.clone())
     }
 
     /// The rejection for a `question_id` with no outstanding ticket: a recently

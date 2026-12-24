@@ -23,6 +23,7 @@ use crate::acp::atomic_file;
 use crate::acp::config::SessionId;
 use crate::acp::orchestrator::run::{ChildRun, RunBody, RunCapture, RunEnd, RunId};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace};
+use crate::acp::work_turn::WorkTurn;
 
 pub const FILE_NAME: &str = "subagent-runs.json";
 const SCHEMA_VERSION: u32 = 1;
@@ -68,6 +69,9 @@ pub(crate) struct LedgerEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) parent_run_id: Option<String>,
     pub(crate) depth: u8,
+    /// The chat turn the run works for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) work_turn: Option<String>,
     /// The child's ACP session (the child chat), reloaded on resume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) child_session_id: Option<String>,
@@ -138,6 +142,7 @@ impl LedgerEntry {
             parent_session_id: run.parent_session_id.clone(),
             parent_run_id: run.parent_run.as_ref().map(|parent| parent.0.clone()),
             depth: run.depth,
+            work_turn: run.work.get(),
             child_session_id: run.session_id.as_ref().map(|session| session.0.clone()),
             child_cwd: run.child_cwd.clone(),
             agent: run.identity.clone(),
@@ -196,6 +201,7 @@ impl LedgerEntry {
             parent_session_id: self.parent_session_id.clone(),
             parent_run: self.parent_run_id.clone().map(RunId),
             depth: self.depth,
+            work: WorkTurn::new(self.work_turn.clone()),
             identity: self.agent.clone(),
             profile_id: self.profile_id.clone(),
             execution_policy: None,

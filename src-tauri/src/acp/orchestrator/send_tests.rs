@@ -201,6 +201,13 @@ fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendH
     }
 }
 
+impl SendHarness {
+    /// Lets a `gated` turn end.
+    pub(crate) fn release(&self) {
+        std::fs::write(&self.gate_path, "go").expect("release gate");
+    }
+}
+
 pub(crate) fn start_req(task: &str) -> StartRequest {
     StartRequest {
         agent: "mock-sub".to_string(),
@@ -259,7 +266,7 @@ async fn queue_while_working_delivers_followup_after_current_turn_ends() {
     assert!(sent.queued, "send to a live run queues the message");
 
     // Release turn 1 so supervise delivers the queued follow-up on the same session.
-    std::fs::write(&test.gate_path, "go").expect("release gate");
+    test.release();
     let settled = wait_settled(&engine, &caller, &run).await;
     assert_eq!(settled.state, RunState::Completed);
     assert_eq!(
@@ -374,6 +381,7 @@ async fn resume_after_complete_loads_kept_session_and_returns_to_running() {
             parent_session_id: entry.parent_session_id.clone(),
             parent_run: None,
             depth: 1,
+            work: entry.work.clone(),
             profile_id: entry.profile_id.clone(),
             execution_policy: Some((config.clone(), profile.clone(), model.clone())),
             child_cwd: entry.child_cwd.clone(),
@@ -608,6 +616,7 @@ async fn ownership_failed_run_and_input_limits_are_enforced() {
             diff_stat: None,
         },
         base_commit: None,
+        work: Default::default(),
         body,
         stop_origin: None,
         result: None,

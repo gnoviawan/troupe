@@ -489,6 +489,7 @@ fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
             diff_stat: None,
         },
         base_commit: None,
+        work: Default::default(),
         body: RunBody::Live {
             child_agent: AgentId("agent-seeded".to_string()),
             session: SessionId(session.to_string()),

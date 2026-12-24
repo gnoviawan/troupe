@@ -29,6 +29,7 @@ pub mod follow_up;
 pub mod requests;
 pub mod chat;
 pub mod draft;
+pub mod host_tools;
 mod secrets;
 mod tool_name;
 pub mod home;

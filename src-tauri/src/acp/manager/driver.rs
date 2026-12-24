@@ -829,7 +829,18 @@ pub(super) async fn drive_connection(
                     let chats = perm_state.lock().crew_chat_candidates(session_id.0.as_ref());
                     store.member_for_chats(&chats)
                 }).map(|id| id.to_string());
+                // The turn that began the work: a sub-agent's own, or that of
+                // what the chat does or did last, for the host goes on with a
+                // turn under other ids and work outlives its turn.
+                let (child_work, active) = {
+                    let state = perm_state.lock();
+                    (state.subagent_work(session_id.0.as_ref()), state.active_turn_id(&session_string))
+                };
+                let child_asks = child_work.as_deref().is_some_and(crate::crew::rooms::asks_first);
+                let turn_id = child_work.or_else(|| crate::crew::rooms::work_turn(&session_string, active));
+                let asks_first = member_id.is_some() && turn_id.as_deref().is_some_and(crate::crew::rooms::asks_first);
                 let (kind, tool_name, title, mut guard_context) = perm_state.lock().crew_tool_details(session_id.0.as_ref(), &tool_call);
+                guard_context.own_tool = crate::crew::host_tools::never_asks(tool_call.meta.as_ref());
                 let kind = kind.and_then(|k| serde_json::to_value(k).ok()).and_then(|v| v.as_str().map(str::to_string));
                 let raw_title = title.unwrap_or_default();
                 // The ledger and default rule labels keep only a redacted title;
@@ -840,6 +851,7 @@ pub(super) async fn drive_connection(
                     request_id: format!("perm-{}", uuid::Uuid::new_v4()),
                     agent_id: perm_agent_id.0.clone(),
                     session_id: session_string.clone(),
+                    turn_id,
                     member_id,
                     created_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
                     tool_call_id: tool_call.tool_call_id.0.to_string(),
@@ -858,7 +870,7 @@ pub(super) async fn drive_connection(
                 // Crew policy is authoritative: a guard refusal must not fall
                 // through to a profile's broader auto-approval policy.
                 let approved = if crew_request.member_id.is_some() {
-                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, &guard_context, &mcp_registry("")) {
+                    crew.as_ref().and_then(|store| match store.approve_request(&mut crew_request, &guard_context, &mcp_registry(""), asks_first) {
                         Ok(option) => option.map(|id| RequestPermissionOutcome::Selected(
                             agent_client_protocol::schema::v1::SelectedPermissionOutcome::new(id),
                         )),
@@ -867,18 +879,26 @@ pub(super) async fn drive_connection(
                             None
                         }
                     })
+                } else if child_asks {
+                    // Its member was let go since, and a group's work still
+                    // asks, whatever the sub-agent's profile says.
+                    None
                 } else {
                     perm_state.lock().auto_approval(session_id.0.as_ref(), &tool_call, &options)
                 };
                 if let Some(outcome) = approved {
-                    log::info!(
-                        "[acp] {perm_agent_id} session {}: tool call {} allowed once by {}",
-                        crate::logging::redact_session_id(session_id.0.as_ref()),
-                        tool_call.tool_call_id.0,
-                        if crew_request.member_id.is_some() { "Crew host policy" } else { "its sub-agent profile" }
-                    );
+                    // The host's own tools leave no ledger entry.
+                    let recorded = crew_request.state == crate::crew::requests::RequestState::AutoAllowed;
+                    if recorded || crew_request.member_id.is_none() {
+                        log::info!(
+                            "[acp] {perm_agent_id} session {}: tool call {} allowed once by {}",
+                            crate::logging::redact_session_id(session_id.0.as_ref()),
+                            tool_call.tool_call_id.0,
+                            if recorded { "Crew host policy" } else { "its sub-agent profile" }
+                        );
+                    }
                     if responder.respond(RequestPermissionResponse::new(outcome)).is_err() {
-                        if let Some(store) = crew.as_ref().filter(|_| crew_request.member_id.is_some()) {
+                        if let Some(store) = crew.as_ref().filter(|_| recorded) {
                             if store.requests.expire(std::slice::from_ref(&crew_request.request_id)).is_err() {
                                 log::warn!("[crew-approvals] failed automatic handoff expiry could not be synced");
                             }

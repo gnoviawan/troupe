@@ -60,6 +60,7 @@ use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,
 };
+use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod chat_mcp;
@@ -142,6 +143,8 @@ mod native_subagents_loop_tests;
 mod native_subagents_tests;
 #[cfg(test)]
 mod subagent_settle_tests;
+#[cfg(test)]
+mod crew_approvals_loop_tests;
 #[cfg(test)]
 mod orchestrated_cards_tests;
 #[cfg(test)]
@@ -272,6 +275,8 @@ pub struct ChildOrigin {
     /// the child's own permission requests with their allow-once option
     /// instead of asking in the chat. Never set from an agent's input.
     pub auto_approve: bool,
+    /// The chat turn the child works for.
+    pub work: crate::acp::work_turn::WorkTurn,
 }
 
 /// Commands sent from Tauri command handlers to an agent's driver thread.
@@ -1814,7 +1819,7 @@ impl AcpManager {
                     build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
                 // Prepend so the internal server is first in the agent's tool list.
                 let mut combined = internal;
-                combined.extend(mcp_servers);
+                combined.extend(only_the_hosts(mcp_servers));
                 (combined, Some(token))
             } else {
                 (mcp_servers, None)
@@ -2034,7 +2039,7 @@ impl AcpManager {
         self.host_plan_server
             .bind_reopen_session(&token, &session_id.0);
         let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
-        combined.extend(inherited);
+        combined.extend(only_the_hosts(inherited));
         let combined = inject_oauth_tokens(combined).await;
         if let Err(error) = gate_mcp_servers(&caps, &combined) {
             self.settle_reopen_plan_token(&session_id.0, Some(&token), false);
@@ -2223,7 +2228,7 @@ impl AcpManager {
             }
         };
         let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
-        combined.extend(mcp_servers);
+        combined.extend(only_the_hosts(mcp_servers));
         // Count before OAuth injection. `inject_oauth_tokens` returns servers
         // that can carry bearer tokens. Logging that value, including its
         // length, is clear-text logging of the tokens.

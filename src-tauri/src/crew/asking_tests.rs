@@ -668,6 +668,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
         request_id: id.into(),
         agent_id: "agent-gone".into(),
         session_id: chat.0.clone(),
+        turn_id: None,
         member_id: Some(id.into()),
         created_at: 1,
         tool_call_id: "draft".into(),

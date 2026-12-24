@@ -181,6 +181,7 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         request_id: "gate-rule-request".into(),
         agent_id: "gate-agent".into(),
         session_id: "gate-chat".into(),
+        turn_id: None,
         member_id: Some("gate-rules".into()),
         created_at: 1,
         tool_call_id: "draft".into(),

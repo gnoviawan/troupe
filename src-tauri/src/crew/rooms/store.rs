@@ -379,6 +379,17 @@ impl RoomStore {
         )
     }
 
+    /// What a running turn waits on the user for. `None` when that did not
+    /// change or the turn is over.
+    pub fn set_question(&self, id: &str, question: Option<&Value>) -> Result<Option<Turn>> {
+        self.change(
+            id,
+            "question_json = ?3",
+            "state = 'running' AND question_json IS NOT ?3",
+            &[&question.map(Value::to_string)],
+        )
+    }
+
     /// Ends a turn that is in `from`. `None` when it already left it.
     pub fn finish(&self, id: &str, from: TurnState, end: End, now: i64) -> Result<Option<Turn>> {
         let (state, text, reason) = match end {
@@ -390,7 +401,8 @@ impl RoomStore {
         let kept = whole.map(|text| cut(text, MAX_REPLY_BYTES));
         self.change_and(
             id,
-            "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL",
+            "state = ?3, text = ?4, truncated = ?5, reason = ?6, finished_at = ?7, waiting = NULL,
+             question_json = NULL",
             "state = ?8",
             &[
                 &wire_name(&state),
