@@ -303,6 +303,7 @@ function VirtualizedTimeline({
   // avoids spamming on rapid range notifications. `anchorTo: 'end'` keeps the
   // reader's position across the prepend.
   const loadingOlderRef = useRef(false)
+  // The first message a page before it failed for: Try again moves it, and filling resumes.
   const failedFillRef = useRef<string | null>(null)
   const startIndex = virtualizer.range?.startIndex
   requestOlderRef.current = () => {
@@ -311,19 +312,19 @@ function VirtualizedTimeline({
     if (groupedItems.length === 0 || loadingOlderRef.current) return
     if (viewportEl === null || viewportEl.clientHeight === 0) return
     const loaded = () => useAcpStore.getState().messages[sessionId]
+    const head = loaded()?.[0]?.id
     if (virtualizer.getTotalSize() > viewportEl.clientHeight) {
       if (pinned || isHistoryHeadLoaded(sessionId, loaded())) return
-    } else if (failedFillRef.current === sessionId || !hasUnloadedHistory(sessionId, loaded())) {
+    } else if (failedFillRef.current === head || !hasUnloadedHistory(sessionId, loaded())) {
       return
     }
-    const head = loaded()?.[0]?.id
     loadingOlderRef.current = true
     onOlderPhase('loading')
     void useAcpStore
       .getState()
       .loadOlderMessages(sessionId, 50)
       .then((result) => {
-        failedFillRef.current = result === 'failed' ? sessionId : null
+        failedFillRef.current = result === 'failed' ? (head ?? null) : null
         onOlderPhase(result === 'failed' ? 'error' : 'idle')
       })
       .finally(() => {
