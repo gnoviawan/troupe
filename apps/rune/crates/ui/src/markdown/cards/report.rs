@@ -151,7 +151,7 @@ impl<S: 'static> Pen<'_, S> {
                 tag => Some(words(tag)).filter(|w| !w.is_empty()).map(|w| self.pill(&w, None)),
             })),
             // In a row of its own, so a column does not stretch it.
-            "Tag" => row().w_full().min_w(0.0).child(self.tag(e)),
+            "Tag" => row().min_w(0.0).child(self.tag(e)),
             "Icon" => self.standard_icon(e, 18.0).color(self.fore()).self_start(),
             "Label" => text(string(e, "text")).font(crate::type_::TEXT_SM_MEDIUM).color(self.fore()).wrap(),
             "Button" => row().child(self.standard_button(e)),
