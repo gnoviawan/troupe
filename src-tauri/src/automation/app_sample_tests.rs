@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::app_sample::{find_lists, AppSample, SampleRequest};
-use super::events::{check_source, read_found, unwrap_text, AppItems, MIN_EVERY_MS};
+use super::events::{check_source, read_found, unwrap_text, AppItems, MAX_LISTED, MIN_EVERY_MS};
 use super::mcp::test_support::{registry, server, tool, FakeMcp};
 use super::mcp::{McpFailure, ToolResponse, ToolSchema};
 use super::model::{IssueCode, Template};
@@ -444,6 +444,22 @@ async fn a_chosen_time_is_tried_on_a_list_without_a_key() {
 
     host.answers(json!([]));
     assert!(host.sample(timed("{{item.recieved}}")).await.is_ok());
+}
+
+/// The code is the one for paths that do not fit, so the editor tells the two
+/// apart by how this message ends.
+#[tokio::test]
+async fn too_many_items_says_to_ask_for_fewer() {
+    let host = host();
+    let item = |at: usize| json!({ "id": format!("m{at}") });
+    host.answers(json!((0..=MAX_LISTED).map(item).collect::<Vec<_>>()));
+    let chosen = SampleRequest {
+        items: template("{{result}}"),
+        ..request()
+    };
+    let (code, message) = issue(host.sample(chosen).await);
+    assert_eq!(code, IssueCode::AppItemsInvalid);
+    assert!(message.ends_with("; ask it for fewer"), "{message}");
 }
 
 /// Someone may want one run per thread.

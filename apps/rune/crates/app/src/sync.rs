@@ -377,13 +377,14 @@ impl State {
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
         // The old link's client holds its ledger: replacing it drops the commands still
-        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
-        let orphaned: Vec<CallId> = if self.session.host.is_some() {
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`,
+        // except the ones a chat's open waits on.)
+        let (orphaned, open_reads): (Vec<CallId>, Vec<CallId>) = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+            (std::mem::take(&mut self.session.sync.ledgered).into_iter().collect(), self.history_open_reads())
         } else {
-            Vec::new()
+            Default::default()
         };
         if let Some(old) = &self.session.host {
             self.session.chat.follows.link_replaced(old.config(), host.config());
@@ -395,6 +396,7 @@ impl State {
         self.begin();
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
+        self.ask_history_reads_again(open_reads);
         self.link_previews_tick();
     }
 
