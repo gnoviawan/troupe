@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 88, tested 28, todo 744.
+Progress on rows that aren't skipped: no property 3, partial 88, tested 29, todo 743.
 
 ## Rows
 
@@ -431,7 +431,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 28, todo
 | `57e7ab649` | 2026-10-22 | #1491 | chat | needs Rune check | todo |  |  | fix(chat): move the Claude limit warning into the composer card so it is clickable (#1491) |
 | `10d342d83` | 2026-10-22 | #1489 | acp | needs Rune check | todo |  |  | fix(acp): disable agent-rejected option values in the selector (#1489) |
 | `b15af5454` | 2026-10-20 | #1454 | acp | needs Rune check | todo |  |  | fix(acp): clarify npx package executable not found errors (#1454) |
-| `212742ee1` | 2026-10-20 | #1460 | canvas | in scope | todo |  |  | fix(canvas): name the link when an export path leaves the project (#1460) |
+| `212742ee1` | 2026-10-20 | #1460 | canvas | in scope | tested | A canvas export to a random path in random trees of folders, files and links (inside, outside, nowhere, in circles, out and back in), against a resolver that follows links itself: refused exactly when malformed or leading outside, naming the cause and the first link to blame with its target; otherwise written inside the project; no other entry changes | `an_export_writes_in_the_project_or_says_what_leads_out` in `src-tauri/src/acp/host_mcp/canvas_policy/path_props_tests.rs` | fix(canvas): name the link when an export path leaves the project (#1460) |
 | `cd474ae85` | 2026-10-20 | #1462 | canvas | needs Rune check | todo |  |  | fix(canvas): name the canvas document after its file with host.file (#1462) |
 | `e056bf3cc` | 2026-10-20 | #1466 | canvas | in scope | todo |  |  | fix(canvas): size export waits by output pixels and deliver late exports (#1466) |
 | `2b4f0a4cf` | 2026-10-19 | #1418 | canvas | in scope | todo |  |  | fix(canvas): close the data-loss and agent issues found in the canvas stack reviews (#1418) |
