@@ -2,10 +2,10 @@
 # effort, so the pill names both before a chat starts.
 # Pass on Home: the pill (one-home-pill.png); `/` lists the models above the keyboard and a pick
 # changes the pill (one-home-slash.png); `@guide` finds the file and a tap picks it
-# (one-home-mention.png).
-# Pass on New chat: `/` (one-new-slash.png) and `@guide` (one-new-mention.png) do the same, and in
-# a quick chat `@` says there is no project folder (one-new-no-project.png); a project picked from
-# there answers the same `@guide` (one-new-picked-project.png).
+# (one-home-mention.png) as a highlighted pill (one-home-picked.png).
+# Pass on New chat: `/` (one-new-slash.png) and `@guide` (one-new-mention.png, one-new-picked.png)
+# do the same, and in a quick chat `@` says there is no project folder (one-new-no-project.png); a
+# project picked from there answers the same `@guide` (one-new-picked-project.png).
 # Video Q1-review.mp4 covers the whole flow.
 appId: ${APP_ID}
 ---
@@ -49,9 +49,13 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: one-home-mention
 - tapOn: "Mention docs/guide.md"
+# The field draws the file as a pill: a no-break space holds the glyph before its name.
 - extendedWaitUntil:
-    notVisible: "Mention docs/guide.md"
-    timeout: 5000
+    visible:
+      text: "(?s)Read .guide\\.md ?"
+      focused: true
+    timeout: 10000
+- takeScreenshot: one-home-picked
 - eraseText: 60
 
 - hideKeyboard
@@ -69,9 +73,13 @@ appId: ${APP_ID}
     timeout: 15000
 - takeScreenshot: one-new-mention
 - tapOn: "Mention docs/guide.md"
+# The field draws the file as a pill: a no-break space holds the glyph before its name.
 - extendedWaitUntil:
-    notVisible: "Mention docs/guide.md"
-    timeout: 5000
+    visible:
+      text: "(?s)Read .guide\\.md ?"
+      focused: true
+    timeout: 10000
+- takeScreenshot: one-new-picked
 - eraseText: 60
 
 # A quick chat has no folder: `@` says so and offers a project, and then it searches there.

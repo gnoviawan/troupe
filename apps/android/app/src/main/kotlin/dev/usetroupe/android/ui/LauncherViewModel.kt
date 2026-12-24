@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -217,7 +218,13 @@ class LauncherViewModel(
                 is ModelPickerEvent.SetOption -> local.update { it.copy(effort = e.value) }
                 else -> Unit
             }
-            LauncherEvent.Launch -> if (current.canLaunch) current.draft.prompt()?.let { launch(it, current.picker) }
+            LauncherEvent.Launch -> if (current.canLaunch) {
+                when (val composed = current.draft.prompt(current.assist.skills)) {
+                    ComposeResult.Empty -> Unit
+                    is ComposeResult.MissingSkill -> local.update { it.copy(error = composed.message) }
+                    is ComposeResult.Ready -> launch(composed.prompt, current.picker)
+                }
+            }
             is LauncherEvent.BannerActionTapped -> if (event.label == "Retry") viewModelScope.launch { sessions.workspace.value?.refresh() }
             is LauncherEvent.OpenRecent -> _nav.tryEmit(LauncherNav.OpenChat(event.chatId))
             else -> Unit

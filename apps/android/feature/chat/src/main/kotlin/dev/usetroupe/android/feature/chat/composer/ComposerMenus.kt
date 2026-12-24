@@ -223,7 +223,7 @@ internal fun MenuHeader(text: String, modifier: Modifier = Modifier) {
 /** A file or folder hit: the name, matched letters bold, over its parent folder. */
 @Composable
 private fun FileRow(file: FileMention, query: String, highlighted: Boolean, onClick: () -> Unit) {
-    val path = file.display.trimEnd('/')
+    val path = file.path.trimEnd('/')
     val name = path.substringAfterLast('/') + if (file.isFolder) "/" else ""
     val folder = path.substringBeforeLast('/', missingDelimiterValue = "")
     MenuRow(
@@ -231,7 +231,7 @@ private fun FileRow(file: FileMention, query: String, highlighted: Boolean, onCl
         title = boldMatches(name, query),
         hint = folder.ifEmpty { null },
         highlighted = highlighted,
-        description = "Mention ${file.display}",
+        description = "Mention ${file.path}",
         onClick = onClick,
     )
 }

@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +51,9 @@ import dev.usetroupe.android.core.design.StreamingCaret
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.tokenGlyphs
+import dev.usetroupe.android.feature.chat.composer.tokenText
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
@@ -109,11 +113,9 @@ internal fun UserMessage(
                     Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
                 }
                 SelectableText(selecting) {
-                    Text(
+                    PromptText(
                         row.text,
-                        style = TroupeTheme.typography.body.copy(lineHeight = 22.sp),
-                        color = colors.foreground,
-                        modifier = Modifier
+                        Modifier
                             .bubbleSurface()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     )
@@ -131,6 +133,21 @@ internal fun UserMessage(
             if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.copyText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
         }
     }
+}
+
+/** A sent prompt with its pills drawn as the composer drew them ([tokenText]), from either client's tokens. */
+@Composable
+private fun PromptText(display: String, modifier: Modifier) {
+    val colors = TroupeTheme.colors
+    val styled = remember(display, colors) { ComposerDraft.fromDisplay(display).let { tokenText(it.text, it.tokens, colors) } }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        styled.text,
+        style = TroupeTheme.typography.body.copy(lineHeight = 22.sp),
+        color = colors.foreground,
+        onTextLayout = { layout = it },
+        modifier = modifier.tokenGlyphs(styled) { layout },
+    )
 }
 
 /** v2 `.ub`: 18dp corners with the tail corner (bottom end) at 6dp. */

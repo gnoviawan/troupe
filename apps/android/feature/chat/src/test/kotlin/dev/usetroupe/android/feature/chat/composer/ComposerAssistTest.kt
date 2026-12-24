@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
@@ -79,6 +80,27 @@ class ComposerAssistTest {
         val start = typed("fix it /co")
         val state = start.reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("compact", "Shorten"), slash(start).trigger)))
         assertEquals("fix it /compact ", state.draft.text)
+        assertEquals("fix it \uE004compact\uE005 ", state.draft.displayText())
+        assertNull(state.menu)
+    }
+
+    @Test
+    fun `a second command is refused and the draft stays as typed`() {
+        val first = typed("/re").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"), null)))
+        val again = first.reduce(ComposerEvent.DraftChanged(first.draft.insert("then /co")))
+        val state = again.reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("compact", "Shorten"), slash(again).trigger)))
+        assertEquals(again.draft, state.draft)
+        assertEquals("This message already has a command.", state.assist.local.notice)
+        assertNull(state.menu)
+    }
+
+    @Test
+    fun `a skill from the sheet goes after the command that must stay first`() {
+        val command = typed("the diff").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"), null)))
+        val skill = MenuFakes.attachSheet.assist.sheetItems.first() as SlashItem.Skill
+        val state = command.reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill, null)))
+        assertEquals("/review bmad-build the diff", state.draft.text)
+        assertEquals(listOf(0 to 7, 8 to 18), state.draft.tokens.map { it.start to it.end })
     }
 
     @Test
@@ -90,11 +112,11 @@ class ComposerAssistTest {
     @Test
     fun `picking a file writes the mention and the send links it`() {
         val state = typed("see @log").reduce(ComposerEvent.Assist(AssistEvent.PickFile(login)))
-        assertEquals("see @src/auth/login.ts ", state.draft.text)
-        assertEquals(listOf(login), state.draft.mentions)
+        assertEquals("see login.ts ", state.draft.text)
+        assertEquals(listOf(DraftToken(4, 12, login.token)), state.draft.tokens)
         assertNull(state.menu)
-        val blocks = state.draft.prompt()!!.blocks!!
-        assertEquals(ContentBlock.Text("see (src/auth/login.ts)"), blocks.wire.first())
+        val blocks = sent(state.draft).blocks!!
+        assertEquals(ContentBlock.Text("see (login.ts)"), blocks.wire.first())
         assertTrue(blocks.wire.last() is ContentBlock.ResourceLink)
     }
 
@@ -104,18 +126,23 @@ class ComposerAssistTest {
         val state = MenuFakes.attachSheet.copy(draft = ComposerDraft("the login story"))
             .reduce(ComposerEvent.Assist(AssistEvent.PickSlash(skill, null)))
         assertNull(state.sheet)
-        assertEquals("/bmad-build the login story", state.draft.text)
-        val wire = (state.draft.prompt()!!.blocks!!.wire.single() as ContentBlock.Text).text
+        assertEquals("bmad-build the login story", state.draft.text)
+        val wire = (sent(state.draft).blocks!!.wire.single() as ContentBlock.Text).text
         assertTrue(wire.startsWith("# Agent Skills\n\nbmad-build: "))
         assertTrue(wire.endsWith("---\n\n(bmad-build) the login story"))
     }
 
     @Test
-    fun `a command stays plain text on the wire`() {
+    fun `a picked command reads as plain text on the wire and as a pill in the bubble, a typed one is only text`() {
         val state = typed("/re").reduce(ComposerEvent.Assist(AssistEvent.PickSlash(SlashItem.Command("review", "Review"), null)))
         assertEquals("/review ", state.draft.text)
-        assertNull(state.draft.prompt()!!.blocks)
+        val blocks = sent(state.draft).blocks!!
+        assertEquals(listOf<ContentBlock>(ContentBlock.Text("/review")), blocks.wire)
+        assertEquals(listOf<ContentBlock>(ContentBlock.Text("\uE004review\uE005")), blocks.display)
+        assertNull(sent(ComposerDraft("/review ")).blocks)
     }
+
+    private fun sent(draft: ComposerDraft) = (draft.prompt() as ComposeResult.Ready).prompt
 
     @Test
     fun `Back closes a menu until its word goes away`() {
@@ -160,7 +187,7 @@ class ComposerAssistTest {
     fun `the launcher menus run on the same reducer`() {
         val skill = MenuFakes.launcherSlash.assist.sheetItems.single()
         val state = MenuFakes.launcherSlash.reduce(LauncherEvent.Assist(AssistEvent.PickSlash(skill, (MenuFakes.launcherSlash.menu as InlineMenu.Slash).trigger)))
-        assertEquals("/bmad-build ", state.draft.text)
-        assertEquals(listOf("bmad-build"), state.draft.skills.map { it.name })
+        assertEquals("bmad-build ", state.draft.text)
+        assertEquals(setOf("bmad-build"), state.draft.skillPaths.keys)
     }
 }

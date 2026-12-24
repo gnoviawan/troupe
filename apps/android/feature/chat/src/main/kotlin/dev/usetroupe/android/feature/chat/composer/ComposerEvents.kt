@@ -104,7 +104,7 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     ComposerEvent.DismissError -> if (notice is ComposerNotice.TurnError) copy(notice = null) else this
     is ComposerEvent.EditQueued -> {
         val item = queue.firstOrNull { it.id == event.id }
-        if (item == null || !item.textOnly) this else copy(draft = draft.appendBlock(item.summary))
+        if (item == null || !item.textOnly) this else copy(draft = draft.appendBlock(ComposerDraft.fromDisplay(item.editText)))
     }
     is ComposerEvent.Picker -> copy(picker = picker.reduce(event.event))
     is ComposerEvent.Question -> copy(question = question?.reduce(event.event))

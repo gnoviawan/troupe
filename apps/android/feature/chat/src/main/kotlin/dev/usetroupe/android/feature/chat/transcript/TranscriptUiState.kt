@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 
@@ -95,15 +96,16 @@ sealed interface TranscriptRow {
     val key: String
 
     /**
-     * A user message. [copyText] is the display-safe text (`ChatMessage.tsx:458-464`); [editText]
-     * seeds the composer on Edit and defaults to [text].
+     * A user message. [text] is the prompt in display form: its pills are sentinel tokens, which the
+     * bubble draws and [editText] carries back into the composer. [copyText] is the readable text
+     * Copy, Share and a quote take (`ChatMessage.tsx:458-464`).
      */
     @Immutable
     data class User(
         override val key: String,
         val messageId: String,
         val text: String,
-        val copyText: String = text,
+        val copyText: String = promptCopyText(text),
         val editText: String = text,
         /** Another agent wrote it: a subagent's prompt reads "From Claude Code" (mockup `d-subagent-detail`). */
         val from: String? = null,

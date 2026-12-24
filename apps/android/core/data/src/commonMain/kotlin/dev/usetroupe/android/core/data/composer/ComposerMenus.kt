@@ -18,9 +18,6 @@ data class MentionTrigger(val start: Int, val end: Int, val query: String)
  */
 data class SlashTrigger(val start: Int, val end: Int, val filter: String)
 
-/** A text edit's result: the new text and where the caret goes. */
-data class TextEdit(val text: String, val caret: Int)
-
 fun findMentionTrigger(text: String, caret: Int): MentionTrigger? {
     if (caret <= 0 || caret > text.length) return null
     var at = caret - 1
@@ -39,40 +36,6 @@ fun findSlashTrigger(text: String, caret: Int): SlashTrigger? {
     while (start > 0 && !text[start - 1].isWhitespace()) start--
     if (text[start] != '/') return null
     return SlashTrigger(start, caret, text.substring(start + 1, caret))
-}
-
-/** Replaces the `@word` with `@[display] ` and puts the caret after the space. */
-fun applyMention(text: String, trigger: MentionTrigger, display: String): TextEdit {
-    val insert = "@$display "
-    val rest = text.substring(trigger.end).let { if (it.startsWith(" ")) it.substring(1) else it }
-    return TextEdit(text.substring(0, trigger.start) + insert + rest, trigger.start + insert.length)
-}
-
-/**
- * Writes `/[name] ` for a pick (`slash-menu-model.ts` `applyCommandToInput`). From the `/` menu it
- * replaces the [trigger] word where it is; from the sheet ([trigger] null) it replaces a leading
- * `/word` or goes before the text, since a command only runs as the first word. The caret goes
- * after the space.
- */
-fun applySlash(text: String, name: String, trigger: SlashTrigger? = null): TextEdit {
-    val insert = "/$name "
-    if (trigger != null) {
-        val rest = text.substring(trigger.end).let { if (it.startsWith(" ")) it.substring(1) else it }
-        return TextEdit(text.substring(0, trigger.start) + insert + rest, trigger.start + insert.length)
-    }
-    val rest = if (text.startsWith("/")) {
-        val end = text.indexOfFirst { it.isWhitespace() }.let { if (it < 0) text.length else it }
-        text.substring(end).trimStart(' ')
-    } else {
-        text
-    }
-    return TextEdit(insert + rest, insert.length)
-}
-
-/** Removes the [trigger] word, as a pick that writes no text does (a Model or Mode row). */
-fun clearSlash(text: String, trigger: SlashTrigger): TextEdit {
-    val rest = text.substring(trigger.end).removePrefix(" ")
-    return TextEdit(text.substring(0, trigger.start) + rest, trigger.start)
 }
 
 /** One row of the `/` menu and of the sheet's Commands list. */
@@ -118,15 +81,15 @@ private fun matches(filter: String, vararg fields: String): Boolean {
  * `src-tauri/src/web/router/mod.rs:283`, `search_api.rs` `file_names`): at most
  * [MAX_FILE_RESULTS] files, then at most [MAX_FOLDER_RESULTS] folders, ignored paths last in each
  * (`use-composer-mentions.ts` `capMatches`). Each hit's root-relative path becomes the mention's
- * display and, joined to [root], its absolute path; a folder keeps a trailing `/` on both
+ * path and, joined to [root], its absolute path; a folder keeps a trailing `/` on both
  * (`toMentionMatch`), which is how a send tells it from a file.
  */
 fun fileMentions(root: String, hits: List<FileNameHit>): List<FileMention> {
     val base = root.trimEnd('/')
     val files = hits.filter { !it.isDirectory }.sortedBy { it.ignored }.take(MAX_FILE_RESULTS)
-        .map { FileMention(display = it.path, absPath = "$base/${it.path}") }
+        .map { FileMention(path = it.path, absPath = "$base/${it.path}") }
     val folders = hits.filter { it.isDirectory }.sortedBy { it.ignored }.take(MAX_FOLDER_RESULTS)
-        .map { hit -> hit.path.trimEnd('/').let { FileMention(display = "$it/", absPath = "$base/$it/") } }
+        .map { hit -> hit.path.trimEnd('/').let { FileMention(path = "$it/", absPath = "$base/$it/") } }
     return files + folders
 }
 

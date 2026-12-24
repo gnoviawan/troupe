@@ -3,10 +3,14 @@ package dev.usetroupe.android
 import android.content.ComponentName
 import android.content.IntentFilter
 import android.speech.RecognitionService
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -349,7 +353,7 @@ class AppRoutesScreenshotTest {
         assertEquals("New chat's card is the chat's card", chat, newChat)
     }
 
-    /** Captures idle, typing and the `/` menu, and returns each control's left, top, right and bottom, from the input down. */
+    /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */
     private fun composerStates(screen: String, type: (String) -> Unit): Map<String, List<Int>> {
         listOf("idle" to "", "typing" to "Fix the flaky login test", "slash" to "/").forEach { (name, text) ->
             type(text)
@@ -357,6 +361,14 @@ class AppRoutesScreenshotTest {
             if (name == "slash") composeRule.onNodeWithTag("slash-menu").assertIsDisplayed()
             composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/one_composer/$name-$screen.png")
         }
+        type("Write it with /release")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("/release-notes, ", substring = true).performClick()
+        composeRule.waitForIdle()
+        val shown = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("composer-input")))
+            .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("$screen draws the pill, with a no-break space for its glyph", "Write it with \u00A0release-notes ", shown)
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/one_composer/picked-$screen.png")
         type("")
         composeRule.waitForIdle()
         val tags = listOf("composer-input", "composer-add", "agent-picker", "composer-mic", "composer-send")

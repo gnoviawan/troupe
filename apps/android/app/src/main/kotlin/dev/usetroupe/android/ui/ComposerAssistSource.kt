@@ -77,7 +77,7 @@ internal class ComposerAssistSource(scope: CoroutineScope, target: Flow<AssistTa
         .stateIn(scope, SharingStarted.WhileSubscribed(5_000), SkillsLoad())
 
     private val query: Flow<String?> = draft
-        .map { d -> d.caret?.let { findMentionTrigger(d.text, it) }?.query }
+        .map { d -> d.caret?.let { findMentionTrigger(d.triggerText, it) }?.query }
         .distinctUntilChanged()
 
     val files: StateFlow<FileSearch> = combine(target.map { it.workspace to it.searchRoot }.distinctUntilChanged(), query, searchRetries) { (ws, root), q, _ ->

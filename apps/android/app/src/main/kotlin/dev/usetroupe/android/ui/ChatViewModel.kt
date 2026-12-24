@@ -2,7 +2,11 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.composer.ComposeResult
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.composer.composePrompt
+import dev.usetroupe.android.core.data.composer.promptTitleText
+import dev.usetroupe.android.core.data.composer.resendPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ElicitationReply
@@ -423,7 +427,7 @@ class ChatViewModel(
             i.model != null && lens == null -> ChatMapping.Opening.Failed(SUBAGENT_GONE)
             else -> open
         }
-        val parentTitle = i.chat?.displayTitle ?: i.model?.title ?: "this chat"
+        val parentTitle = i.chat?.displayTitle ?: i.model?.title?.let(::promptTitleText) ?: "this chat"
         val agentName = agentEntry(i)?.name
         val chatLogo = agentEntry(i)?.let(ChatMapping::logo)
         val canControl = agentLive && (link as? LinkState.Connected)?.write == true
@@ -555,7 +559,7 @@ class ChatViewModel(
     fun onTranscript(event: TranscriptEvent) {
         when (event) {
             is TranscriptEvent.Copy -> _nav.tryEmit(ChatNav.Copy(event.text))
-            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft(event.text), editing = true) }
+            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft.fromDisplay(event.text), editing = true) }
             is TranscriptEvent.Retry -> retryLastTurn()
             TranscriptEvent.LoadOlder -> loadOlder()
             is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
@@ -693,9 +697,9 @@ class ChatViewModel(
         when (event) {
             ComposerEvent.Send -> {
                 // A waiting question that takes free text: the draft is the answer in your own words (v2 `D2`).
-                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.text)
+                val ownWords = current.question?.takeIf { current.draft.attachments.isEmpty() }?.answerInOwnWords(current.draft.readableText())
                 when {
-                    ownWords == null -> current.draft.prompt()?.let { send(ws, id, it, restore = current.draft) }
+                    ownWords == null -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft)
                     ownWords.submit -> {
                         local.update { it.copy(draft = ComposerDraft()) }
                         onQuestion(ws, id, ownWords.question, QuestionEvent.Submit)
@@ -713,7 +717,7 @@ class ChatViewModel(
                     viewModelScope.launch { ws.stop(id) }
                 } else {
                     ws.cancelQueued(id, queued.id)
-                    send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = ComposerDraft(queued.text))
+                    send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = ComposerDraft.fromDisplay(queued.displayText))
                 }
             }
             is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
@@ -866,7 +870,16 @@ class ChatViewModel(
 
     /** Sends plain [text] (a retry or "ask to fix"), which comes back into the composer if it does not go out. */
     private fun sendText(ws: HostWorkspace, id: SessionId, text: String) {
-        if (text.isNotBlank()) send(ws, id, OutgoingPrompt(text), restore = ComposerDraft(text))
+        sendComposed(ws, id, composePrompt(text), restore = ComposerDraft(text))
+    }
+
+    /** Sends what the composer made of a draft, or says why it cannot go; [restore] stays in the composer. */
+    private fun sendComposed(ws: HostWorkspace, id: SessionId, composed: ComposeResult, restore: ComposerDraft) {
+        when (composed) {
+            ComposeResult.Empty -> Unit
+            is ComposeResult.MissingSkill -> local.update { it.copy(localError = composed.message, localErrorTitle = SEND_FAILED) }
+            is ComposeResult.Ready -> send(ws, id, composed.prompt, restore)
+        }
     }
 
     /**
@@ -931,9 +944,9 @@ class ChatViewModel(
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
-        val text = transcriptModel()?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced }
-            ?.let { (it as TranscriptItem.UserMessage).text }?.takeIf { it.isNotBlank() } ?: return
-        sendText(ws, id, text)
+        val prompt = transcriptModel()?.items?.filterIsInstance<TranscriptItem.UserMessage>()?.lastOrNull { !it.spliced } ?: return
+        val skills = assistSource.skills.value.skills.associate { it.name to it.path }
+        sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text))
     }
 
     private fun loadOlder() {
