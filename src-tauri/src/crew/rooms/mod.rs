@@ -16,6 +16,7 @@
 pub mod engine;
 pub mod model;
 pub mod sink;
+pub mod steps;
 pub mod store;
 pub mod text;
 pub mod watch;
@@ -24,7 +25,12 @@ use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
 pub use engine::{HandOffError, RoomsEngine};
+pub(crate) use sink::goes_on;
 pub use sink::RoomsSink;
+
+pub(crate) use engine::{
+    asks_first, chat_turn_of, helper_works, is_for_a_group, member_turn_of, wakes_for, work_turn,
+};
 
 use crate::acp::AcpManager;
 use crate::automation::service::AutomationService;

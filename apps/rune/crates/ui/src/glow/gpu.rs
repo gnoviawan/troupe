@@ -16,6 +16,10 @@ use super::{DT_CAP, FRAME_SEC, GLYPH_ALPHA, Place, end_frame, live_marks, pixel_
 
 const SOURCE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+#[cfg(test)]
+#[path = "gpu_tests.rs"]
+mod tests;
+
 /// What one frame gives the glow while the UI pass is not yet open.
 pub struct Prep<'a> {
     pub device: &'a wgpu::Device,
@@ -31,7 +35,6 @@ pub struct Prep<'a> {
 }
 
 struct Pipes {
-    key: DeviceKey,
     format: wgpu::TextureFormat,
     srgb: bool,
     field: wgpu::RenderPipeline,
@@ -72,6 +75,8 @@ struct Picture {
 
 /// GPU resources for every glow slot.
 pub struct Gpu {
+    /// The device the pipelines were built on.
+    key: Option<DeviceKey>,
     pipes: Option<Pipes>,
     atlas: Option<Atlas>,
     slots: HashMap<u32, SlotGpu>,
@@ -91,6 +96,7 @@ impl Default for Gpu {
 impl Gpu {
     pub fn new() -> Self {
         Self {
+            key: None,
             pipes: None,
             atlas: None,
             slots: HashMap::new(),
@@ -224,10 +230,11 @@ impl Gpu {
         if self.broken {
             return false;
         }
-        if self
-            .pipes
-            .as_ref()
-            .is_some_and(|p| p.key == key && p.format == format && p.srgb == srgb)
+        if self.key == Some(key)
+            && self
+                .pipes
+                .as_ref()
+                .is_some_and(|p| p.format == format && p.srgb == srgb)
         {
             return true;
         }
@@ -246,7 +253,13 @@ impl Gpu {
         let Some(atlas) = self.atlas.as_ref() else {
             return false;
         };
-        self.pipes = Some(Pipes::new(device, queue, format, srgb, key, atlas));
+        self.pipes = Some(Pipes::new(device, queue, format, srgb, atlas));
+        if self.key.replace(key) != Some(key) {
+            // A picture lives on the device that made it.
+            for slot in self.slots.values_mut() {
+                slot.picture = None;
+            }
+        }
         if !self.ready_logged {
             self.ready_logged = true;
             log::info!("[glow] ASCII glow surface ready");
@@ -261,7 +274,6 @@ impl Pipes {
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         srgb: bool,
-        key: DeviceKey,
         atlas: &Atlas,
     ) -> Self {
         let uniform = |binding, stages| wgpu::BindGroupLayoutEntry {
@@ -369,7 +381,6 @@ impl Pipes {
         });
         let glyphs = upload_atlas(device, queue, atlas);
         Self {
-            key,
             format,
             srgb,
             field,

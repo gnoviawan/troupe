@@ -28,10 +28,17 @@ impl WsRelaySink {
         let Some(event) = ActivityEvent::parse(type_, payload) else {
             return;
         };
+        let questions_changed = matches!(
+            event,
+            ActivityEvent::Prompt { .. } | ActivityEvent::TurnEnded | ActivityEvent::Closed
+        );
         let changed = self
             .chat_activity
             .observe(sid, seq, event, || self.activity_inputs(sid));
         self.announce_activity(sid, changed);
+        if questions_changed {
+            announce_question(sid);
+        }
     }
 
     /// Re-derive the activity of `sid` (its read marker moved, its log
@@ -41,6 +48,8 @@ impl WsRelaySink {
             .chat_activity
             .refresh(sid, || self.activity_inputs(sid));
         self.announce_activity(sid, changed);
+        // Also when the record stays: one question may follow another.
+        announce_question(sid);
     }
 
     /// A pending prompt was answered or released: re-derive every session
@@ -116,5 +125,12 @@ impl WsRelaySink {
             "chat activity changed"
         );
         publish_chat_activity(self, sid);
+    }
+}
+
+/// The turn a crew member works on in `sid` shows the question it waits on.
+fn announce_question(sid: &str) {
+    if let Some(rooms) = crate::crew::rooms::installed() {
+        rooms.question_changed(sid);
     }
 }

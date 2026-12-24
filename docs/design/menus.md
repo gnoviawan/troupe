@@ -31,6 +31,12 @@ Rune's model picker is one panel of a fixed size: 340×398, in every state. From
 - A model row is one line of 28px. What the agent says about the model is in the row's tooltip; on touch it is a second line.
 - The phone's sheet is the same panel with 44px targets, at one height. It has no pages of its own.
 
+## Where a composer menu opens (Rune)
+
+- A menu opens at the control that opened it, lined up with one of its edges, 4px off it. The account menu of a limit notice also clears the notice, so the words it answers stay readable (`Menu::clear_of`).
+- Every one mounts in the window's own layer (`overlay::PANELS`): a composer in a split pane is clipped to its pane.
+- The slash and mention menu is as wide as the card, 12px over it, and no taller than the room above. It shows only while the field has focus and takes input.
+
 ## Rows
 
 | Row | Height | Text | Radius | Source |

@@ -207,6 +207,7 @@ fn start_setup(profile: &SubagentProfile) -> StartSetup<'_> {
         agent: &profile.agent_id,
         mode: profile.mode.as_deref(),
         options: &profile.config_options,
+        asks_when_unset: false,
     }
 }
 

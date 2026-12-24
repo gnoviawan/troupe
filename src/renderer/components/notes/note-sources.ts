@@ -10,6 +10,7 @@ import {
 } from '@/lib/thread-notes/note-model'
 import { type ChatMessage, type LoadOlderResult, useAcpStore } from '@/stores/acp-store'
 import { isHistoryHeadLoaded } from '@/stores/acp-store/history-head'
+import { useQuickChatOpen, useQuickChatSessionId } from '@/stores/quick-chat-store'
 import { useThreadNotesStore } from '@/stores/thread-notes-store'
 import { findPaneById, useWorkspaceStore } from '@/stores/workspace-store'
 
@@ -116,9 +117,12 @@ export async function jumpToNote(note: ThreadNote): Promise<void> {
 /**
  * The chat the Notes panel follows: the focused pane's chat when it shows
  * one, else the first chat on screen. Only chats of `projectId` count (the
- * right panel belongs to that project). Null when no chat of it is shown.
+ * right panel belongs to that project). While the quick chat view covers the
+ * panes, its chat. Null when no such chat is shown.
  */
 export function useActiveNotesChat(projectId: string): string | null {
+  const quickOpen = useQuickChatOpen()
+  const quickChatId = useQuickChatSessionId()
   const candidates = useWorkspaceStore(
     useShallow((state) => {
       const ids = activeChatSessionIds(state, false)
@@ -129,7 +133,8 @@ export function useActiveNotesChat(projectId: string): string | null {
       return [tab.sessionId, ...ids.filter((id) => id !== tab.sessionId)]
     })
   )
-  return useAcpStore(
+  const projectChatId = useAcpStore(
     (s) => candidates.find((id) => s.sessions[id]?.projectId === projectId) ?? null
   )
+  return quickOpen ? quickChatId : projectChatId
 }

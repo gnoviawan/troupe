@@ -24,6 +24,10 @@ use tokio_util::sync::CancellationToken;
 mod clean_up;
 mod hand_offs;
 pub use hand_offs::HandOffError;
+mod in_chat;
+pub(crate) use in_chat::{
+    asks_first, chat_turn_of, helper_works, is_for_a_group, member_turn_of, wakes_for, work_turn,
+};
 mod moves;
 
 use super::model::{
@@ -84,6 +88,9 @@ pub struct RoomsEngine {
     store: RoomStore,
     sink: Arc<RoomsSink>,
     resolve: OwnedResolver,
+    /// Held to read what a chat waits on and store it.
+    questions: Mutex<()>,
+    prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
     /// The queue may have a turn to start.
@@ -120,6 +127,8 @@ impl RoomsEngine {
             store,
             sink,
             resolve,
+            questions: Mutex::default(),
+            prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
             groups_due: Arc::default(),

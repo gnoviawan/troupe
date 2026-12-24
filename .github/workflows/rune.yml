@@ -5,7 +5,8 @@ name: Rune
 # PR; macOS and Windows run on dev after the merge, on a PR that changes a file
 # with platform code (scripts/ci/native-legs.mjs), and on a dispatch with
 # `all_os`. On Linux it also opens `hello` under Xvfb and drives the real
-# window through the live driver (scripts/rune/drive-hello.sh), and snapshots one
+# window through the live driver (scripts/rune/drive-hello.sh), does the same with
+# the FigCraft canvas (scripts/rune/drive-canvas.sh), and snapshots one
 # scene of the design-system gallery. A wasm job builds hello and the gallery for
 # wasm32-unknown-unknown, and the Troupe shell (troupe-dev natively, troupe-web
 # as a web bundle).
@@ -382,7 +383,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libxkbcommon-x11-0 xvfb
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev mesa-vulkan-drivers libxkbcommon-x11-0 xvfb xdotool imagemagick
 
       # Keep `toolchain` equal to apps/rune/rust-toolchain.toml's channel.
       - name: Setup Rust
@@ -414,6 +415,8 @@ jobs:
         # OS gets 8 MiB.
         env:
           RUST_MIN_STACK: '8388608'
+          # The canvas and glow GPU tests fail, instead of skipping, without an adapter.
+          TROUPE_REQUIRE_GPU: '1'
         run: cargo test --workspace --all-features
 
       # GitHub's Ubuntu image names lavapipe's ICD lvp_icd.<arch>.json.
@@ -436,6 +439,18 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
             bash ../../scripts/rune/drive-hello.sh ./target/release/hello hello-drive-Linux.png
+
+      # `cargo test` built the example. Opens a FigCraft document in a real window,
+      # creates a node through the live driver and checks that both are drawn, then
+      # clicks with xdotool. A Rune pin bump that breaks the canvas or the driver
+      # fails here.
+      - name: Drive the FigCraft canvas (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: |
+          icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
+          VK_ICD_FILENAMES="$icd" RUNE_CPU_FIRST=off xvfb-run -a -s '-screen 0 1280x800x24' \
+            bash ../../scripts/rune/drive-canvas.sh ./target/debug/examples/canvas-live canvas-drive-Linux
 
       # `cargo test` built the example; renders Troupe dark's token swatches.
       - name: Snapshot theme swatches (Linux)
@@ -528,6 +543,14 @@ jobs:
         with:
           name: hello-drive-Linux
           path: apps/rune/hello-drive-Linux.png
+
+      - name: Upload the FigCraft canvas frames (Linux)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: canvas-drive-Linux
+          path: apps/rune/canvas-drive-Linux
+          if-no-files-found: ignore
 
   wasm:
     name: hello (wasm32)

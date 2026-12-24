@@ -16,6 +16,7 @@ pub(crate) fn entry(id: &str, state: LedgerState, started_at: u64) -> LedgerEntr
         parent_session_id: "chat-1".to_string(),
         parent_run_id: None,
         depth: 1,
+        work_turn: Some("crew-1".to_string()),
         child_session_id: Some(format!("child-{id}")),
         child_cwd: "/tmp/work".to_string(),
         agent: SubagentAgent {
