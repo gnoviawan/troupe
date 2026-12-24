@@ -233,14 +233,15 @@ fn check(steps: Vec<Step>) -> Result<(), TestCaseError> {
                 }
             }
         }
-        // Reading the token without a start gives the same one, or an error.
+        // Reading the token without a start gives the same one. Only a file that isn't there is
+        // no token: one that can't be used is an error.
         let found = look(&state_dir);
         let read = load_persisted_token(&state_dir);
-        if found == Found::Nothing {
-            prop_assert!(matches!(read, Ok(None)), "{read:?}");
-        } else {
-            let read = read.ok().flatten();
-            prop_assert_eq!(read.map(|token| token.as_str().to_owned()), usable(&found));
+        match (usable(&found), read) {
+            (Some(token), Ok(Some(read))) => prop_assert_eq!(read.as_str(), token),
+            (None, Ok(None)) => prop_assert_eq!(found, Found::Nothing),
+            (None, Err(_)) => prop_assert_ne!(found, Found::Nothing),
+            (_, read) => prop_assert!(false, "{found:?} read as {read:?}"),
         }
     }
     Ok(())
@@ -260,8 +261,8 @@ proptest! {
     }
 }
 
-/// Two servers that start at once both find no file. The second one must learn that it lost, or
-/// the two would accept different tokens.
+/// The second of two servers to write its token must learn that it lost, or the two would accept
+/// different ones.
 #[test]
 fn a_new_token_never_replaces_another_servers() {
     let dir = tempfile::tempdir().expect("a folder");
@@ -271,4 +272,32 @@ fn a_new_token_never_replaces_another_servers() {
     let lost = persist_token(&path, &second).expect_err("the file is taken");
     assert_eq!(lost.kind(), std::io::ErrorKind::AlreadyExists);
     assert_eq!(load_persisted_token(dir.path()), Ok(Some(first)));
+}
+
+/// Servers that start at the same moment on an empty state folder: at least one starts, and all
+/// that do accept the one token in the file. Another may refuse, if it looks before it is written.
+#[test]
+fn servers_that_start_at_once_share_one_token() {
+    for _ in 0..200 {
+        let dir = tempfile::tempdir().expect("a folder");
+        let start = std::sync::Barrier::new(4);
+        let started: Vec<_> = std::thread::scope(|scope| {
+            let server = || {
+                start.wait();
+                resolve(Some(BindMode::All), None, dir.path())
+            };
+            let servers: Vec<_> = (0..4).map(|_| scope.spawn(server)).collect();
+            let results = servers.into_iter().map(|one| one.join().expect("no panic"));
+            results.filter_map(Result::ok).collect()
+        });
+        assert!(!started.is_empty(), "no server started");
+        let stored = load_persisted_token(dir.path()).expect("a safe file");
+        let stored = stored.expect("a token");
+        for server in started {
+            let WebAuthResolution::Gated { auth, .. } = server else {
+                panic!("a reachable server without a gate");
+            };
+            assert!(auth.accepts(stored.as_str()), "two servers, two tokens");
+        }
+    }
 }
