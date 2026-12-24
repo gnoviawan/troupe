@@ -125,11 +125,24 @@ pub fn token_generation(server_url: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn bump_token_generation(server_url: &str) {
-    *TOKEN_GENERATIONS
-        .lock()
+/// Run `write` on the stored token and count it, as one step. With `since`,
+/// only when the token has not changed after that generation; returns whether
+/// it ran.
+fn change_token(
+    server_url: &str,
+    since: Option<u64>,
+    write: impl FnOnce() -> Result<(), McpOAuthError>,
+) -> Result<bool, McpOAuthError> {
+    let mut generations = TOKEN_GENERATIONS.lock();
+    let generation = generations
         .entry(server_url.trim_end_matches('/').to_string())
-        .or_default() += 1;
+        .or_default();
+    if since.is_some_and(|since| since != *generation) {
+        return Ok(false);
+    }
+    write()?;
+    *generation += 1;
+    Ok(true)
 }
 
 pub fn load_stored_token(server_url: &str) -> Result<Option<StoredToken>, McpOAuthError> {
@@ -146,6 +159,10 @@ pub fn load_stored_token(server_url: &str) -> Result<Option<StoredToken>, McpOAu
 }
 
 pub fn store_token(server_url: &str, token: &StoredToken) -> Result<(), McpOAuthError> {
+    change_token(server_url, None, || write_token_file(server_url, token)).map(|_| ())
+}
+
+fn write_token_file(server_url: &str, token: &StoredToken) -> Result<(), McpOAuthError> {
     let path = token_file_path(server_url)?;
     let json = serde_json::to_string(token)
         .map_err(|e| McpOAuthError::Keychain(format!("serialize: {e}")))?;
@@ -175,19 +192,19 @@ pub fn store_token(server_url: &str, token: &StoredToken) -> Result<(), McpOAuth
     {
         std::fs::write(&path, json).map_err(|e| McpOAuthError::Keychain(format!("write: {e}")))?;
     }
-    bump_token_generation(server_url);
     Ok(())
 }
 
 pub fn delete_stored_token(server_url: &str) -> Result<(), McpOAuthError> {
-    let path = token_file_path(server_url)?;
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(McpOAuthError::Keychain(format!("delete: {e}"))),
+    change_token(server_url, None, || remove_token_file(server_url)).map(|_| ())
+}
+
+fn remove_token_file(server_url: &str) -> Result<(), McpOAuthError> {
+    match std::fs::remove_file(token_file_path(server_url)?) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(McpOAuthError::Keychain(format!("delete: {e}"))),
     }
-    bump_token_generation(server_url);
-    Ok(())
 }
 
 /// Resolve the file path for storing an OAuth token. Tokens are stored as
@@ -254,6 +271,7 @@ fn refresh_lock(server_url: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// connection error, a timeout or a server error keeps it for the next call
 /// and the caller continues without a token.
 pub async fn get_valid_token(server_url: &str) -> Result<Option<String>, McpOAuthError> {
+    let generation = token_generation(server_url);
     match load_stored_token(server_url)? {
         Some(t) if !is_token_expired(&t) => Ok(Some(t.access_token)),
         Some(t) if t.refresh_token.is_some() => {
@@ -266,7 +284,9 @@ pub async fn get_valid_token(server_url: &str) -> Result<Option<String>, McpOAut
             }
         }
         Some(_) => {
-            let _ = delete_stored_token(server_url);
+            let _ = change_token(server_url, Some(generation), || {
+                remove_token_file(server_url)
+            });
             Ok(None)
         }
         None => Ok(None),
@@ -276,6 +296,9 @@ pub async fn get_valid_token(server_url: &str) -> Result<Option<String>, McpOAut
 async fn refresh_expired(server_url: &str) -> Result<Option<String>, McpOAuthError> {
     let lock = refresh_lock(server_url);
     let _guard = lock.lock().await;
+    // The user can sign in or out while the request is on its way. Its answer
+    // is about the token it sent, so it only applies while that one is stored.
+    let generation = token_generation(server_url);
     // A caller ahead in the queue may have refreshed or removed the token.
     let Some(stored) = load_stored_token(server_url)? else {
         return Ok(None);
@@ -283,22 +306,36 @@ async fn refresh_expired(server_url: &str) -> Result<Option<String>, McpOAuthErr
     if !is_token_expired(&stored) {
         return Ok(Some(stored.access_token));
     }
-    match refresh_token(&stored).await {
+    let applied = match refresh_token(&stored).await {
         Ok(new) => {
-            store_token(server_url, &new)?;
-            log::info!("[mcp-oauth] expired token refreshed (url redacted)");
-            Ok(Some(new.access_token))
+            if change_token(server_url, Some(generation), || {
+                write_token_file(server_url, &new)
+            })? {
+                log::info!("[mcp-oauth] expired token refreshed (url redacted)");
+                return Ok(Some(new.access_token));
+            }
+            false
         }
         Err(McpOAuthError::RefreshRejected(_)) => {
-            log::warn!("[mcp-oauth] refresh token rejected, stored token removed (url redacted)");
-            let _ = delete_stored_token(server_url);
-            Ok(None)
+            log::warn!("[mcp-oauth] refresh token rejected (url redacted)");
+            change_token(server_url, Some(generation), || {
+                remove_token_file(server_url)
+            })
+            .unwrap_or(true)
         }
         Err(_) => {
             log::warn!("[mcp-oauth] token refresh failed, stored token kept (url redacted)");
-            Ok(None)
+            token_generation(server_url) == generation
         }
+    };
+    if applied {
+        return Ok(None);
     }
+    log::info!("[mcp-oauth] token changed during its refresh, answer dropped (url redacted)");
+    let current = load_stored_token(server_url)?;
+    Ok(current
+        .filter(|token| !is_token_expired(token))
+        .map(|token| token.access_token))
 }
 
 /// Pick the `WWW-Authenticate` challenge from a `401` response, checking all
@@ -717,5 +754,7 @@ pub fn bearer_header(token: &str) -> String {
     token.to_string()
 }
 
+#[cfg(test)]
+mod refresh_props_tests;
 #[cfg(test)]
 pub(crate) mod tests;
