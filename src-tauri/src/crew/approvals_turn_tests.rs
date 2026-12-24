@@ -64,30 +64,68 @@ fn call(tool: &str) -> ApprovalRequest {
     }
 }
 
+/// A request to run a command, as agents name their shell.
+fn command(tool: &str, kind: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        kind: Some(kind.into()),
+        title: "ls".into(),
+        tool_name: Some(tool.into()),
+        mcp_server: None,
+        ..request()
+    }
+}
+
 #[test]
-fn in_work_a_member_began_alone_only_a_rule_for_a_tool_that_does_not_send_passes() {
+fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_commands_passes() {
     use SubagentApprovals::{AllowAll, Ask};
-    // (its tool, the arguments, whether a guard fires, whether it may send)
+    // (the request, the arguments, whether a guard fires, whether it may send,
+    // whether it may run a command)
+    let ls = json!({ "command": "ls" });
     let tools = [
-        ("create_draft", json!({}), false, false),
-        ("label_mail", json!({ "action": "archive" }), false, false),
-        ("send_mail", json!({}), false, true),
-        ("forward_mail", json!({}), false, true),
-        ("manage_mail", json!({ "action": "send" }), false, true),
-        ("delete_draft", json!({}), true, false),
-        ("create_post", json!({}), true, true),
+        (call("create_draft"), json!({}), false, false, false),
+        (
+            call("label_mail"),
+            json!({ "action": "archive" }),
+            false,
+            false,
+            false,
+        ),
+        (call("send_mail"), json!({}), false, true, false),
+        (call("forward_mail"), json!({}), false, true, false),
+        (
+            call("manage_mail"),
+            json!({ "action": "send" }),
+            false,
+            true,
+            false,
+        ),
+        (call("delete_draft"), json!({}), true, false, false),
+        (call("create_post"), json!({}), true, true, false),
+        (command("Bash", "execute"), ls.clone(), false, false, true),
+        (command("shell", "other"), ls.clone(), false, false, true),
+        // Only the kind tells.
+        (command("Go", "execute"), ls.clone(), false, false, true),
+        (call("run_command"), ls, false, false, true),
+        (
+            call("manage_mail"),
+            json!({ "action": "run_script" }),
+            false,
+            false,
+            true,
+        ),
     ];
     for approvals in [Ask, AllowAll] {
         for rule in [false, true] {
             for asks_first in [false, true] {
-                for (tool, arguments, guard, sends) in &tools {
+                for (asked, arguments, guard, sends, runs) in &tools {
+                    let tool = asked.tool_name.as_deref().unwrap();
                     let case = format!("{approvals:?}, rule {rule}, {tool}, group {asks_first}");
                     let (_dir, store) = store(approvals);
                     if rule {
-                        store.rule_from_request(&call(tool), None, None).unwrap();
+                        store.rule_from_request(asked, None, None).unwrap();
                     }
                     let decide = |began_alone: bool| {
-                        let mut entry = call(tool);
+                        let mut entry = asked.clone();
                         let context = GuardContext {
                             began_alone,
                             ..GuardContext::from_raw(Some(arguments))
@@ -100,7 +138,7 @@ fn in_work_a_member_began_alone_only_a_rule_for_a_tool_that_does_not_send_passes
                         assert_eq!(entry.rule_id.is_some(), option.is_some() && rule, "{case}");
                         option.is_some()
                     };
-                    assert_eq!(decide(true), rule && !guard && !sends, "{case}");
+                    assert_eq!(decide(true), rule && !guard && !sends && !runs, "{case}");
                     // The same call in work a person asked for.
                     let all = approvals == AllowAll && !asks_first;
                     assert_eq!(decide(false), (rule || all) && !guard, "{case}");

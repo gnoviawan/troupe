@@ -272,6 +272,22 @@ fn what_may_send_is_told_strictly() {
 }
 
 #[test]
+fn what_may_run_commands_is_told_strictly() {
+    for name in [
+        "Bash", "BashOutput", "shell", "exec_command", "run_terminal_cmd", "runcommand", "mcp__shell__start", "mcp__box__execute_code",
+        "mcp__box__run_python", "mcp__box__start_process", "browser_evaluate", "GMAIL_REMOTE_BASH_TOOL", "sh",
+    ] {
+        assert!(may_run_commands(name), "may run commands: {name}");
+    }
+    for name in [
+        "Edit", "Write", "mcp__mail__create_draft", "run_tool", "EXECUTE_ACTION", "process_refund", "publish_page", "share_file",
+        "mcp__crm__update_contact", "mcp__docs__recommend", "",
+    ] {
+        assert!(!may_run_commands(name), "runs no commands: {name}");
+    }
+}
+
+#[test]
 fn a_plain_name_leaves_the_app_out() {
     for (name, plain) in [
         ("mcp__mail__create_draft", "Create draft"), ("mcp__files__write-file", "Write file"), ("Edit", "Edit"), ("NotebookEdit", "NotebookEdit"),

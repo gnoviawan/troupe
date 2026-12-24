@@ -73,7 +73,8 @@ pub fn asks_first(turn_id: &str) -> bool {
 }
 
 /// Whether nobody asked for the work the chat turn `turn_id` began, as far as
-/// the host can tell. Then only a rule allows something, and never a message.
+/// the host can tell. Then only a rule allows something, and never a
+/// message or a command.
 #[must_use]
 pub fn began_alone(turn_id: &str) -> bool {
     matches!(

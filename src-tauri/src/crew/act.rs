@@ -1,6 +1,6 @@
 //! Act: a member starts one of its own ideas. Only a member a person let act,
 //! only an idea that names rules of the member, and only while each of them is
-//! on. What a rule does not cover asks as ever: the turn's id
+//! on and counts in such work. What a rule does not cover asks as ever: the turn's id
 //! ([`is_begun_alone`](crate::automation::initiative::is_begun_alone)) tells
 //! the approvals that nobody asked for the work. Logs carry ids and reasons,
 //! never what an idea says.
@@ -13,7 +13,9 @@ use crate::automation::engine::LookRule;
 use crate::automation::initiative::{Hire, Idea, KeptIdea, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, TurnOrigin};
 
-/// The rules an idea of `whose` can name: those that are on.
+/// The rules an idea of `whose` can name: those that are on and count in work
+/// it begins by itself. One for a shell or for sending does not: it would ask
+/// anyway.
 pub(super) fn rules(crew: &CrewState, whose: &Hire) -> Vec<LookRule> {
     let on = crew
         .member(whose.member.as_str())
@@ -24,7 +26,7 @@ pub(super) fn rules(crew: &CrewState, whose: &Hire) -> Vec<LookRule> {
     let its = crew
         .rules
         .iter()
-        .filter(|rule| rule.enabled && rule.member_id == member.id);
+        .filter(|rule| rule.enabled && rule.member_id == member.id && rule.counts_alone());
     its.map(|rule| LookRule {
         id: rule.id.clone(),
         label: rule.label.split_whitespace().collect::<Vec<_>>().join(" "),

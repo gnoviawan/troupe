@@ -1602,8 +1602,10 @@ has to hold:
 
 - A person set the level from a device that may approve. No member acts by default.
 - The look that had the idea named the rules the idea needs. The agent that thinks gets the
-  member's rules that are on, by id and label. Only an idea that names at least one rule can
-  start, and only when each it names is a rule of this member that is on.
+  member's rules that are on, by id and label, without those for a tool that may run
+  commands or send something: these always ask in such work. Only an idea that names at least
+  one rule can start, and only when each it names is one the agent was given. An idea that
+  names a rule for a shell stays a suggestion.
 - The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
   no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
 
@@ -1621,8 +1623,10 @@ What the member does in that work is judged more strictly than otherwise:
 - The member's own `allowAll` does not count. Only a saved rule allows something. What the
   idea says it needs allows nothing.
 - What may send something to someone always asks, also with a rule. The host goes by the
-  name of the tool and the action in its arguments, and asks when it is not sure. It cannot
-  tell what a shell command does, so a rule for a shell also covers a command that sends.
+  name of the tool and the action in its arguments, and asks when it is not sure.
+- A command always asks, also with a rule for the shell. The host cannot tell what a command
+  does, so it could send something unseen. This covers every request of the kind `execute` and
+  every tool that may run commands or code by the name of the tool, its app or its action.
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.

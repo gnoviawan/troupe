@@ -490,7 +490,7 @@ pub(super) fn prompt(
     } else {
         "\n- rules: may be left out. The ids of your rules, listed below, that together allow every \
          action the idea needs. Such an idea may start at once, without the user. Name none when \
-         it needs anything else, or when it sends something to someone."
+         it needs anything else, runs a command, or sends something to someone."
     };
     let intro = format!(
         "You are {}, a member of the user's crew. You looked around in one of your apps and \

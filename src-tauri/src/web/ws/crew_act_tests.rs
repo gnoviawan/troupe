@@ -137,13 +137,19 @@ async fn an_idea_that_names_anything_but_rules_of_the_member_that_are_on_stays()
     let off = host.rule("act-names", "Write");
     host.crew.change_rule(&off, Some(false)).unwrap();
     let theirs = host.rule("act-names-other", "Edit");
-    let names: [&[&str]; 6] = [
+    // These always ask in work nobody asked for.
+    let shell = host.rule("act-names", "Bash");
+    let sends = host.rule("act-names", "mcp__mail__send_mail");
+    let names: [&[&str]; 9] = [
         &[],
         &["r1"],
         &[&off],
         &[&theirs],
         &[&on, &off],
         &[&on, &theirs],
+        &[&shell],
+        &[&on, &shell],
+        &[&sends],
     ];
     for rules in names {
         host.acts("act-names", vec![kept(&idea, rules)]).await;

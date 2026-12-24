@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, may_send, may_send_as, on_public_network, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -52,6 +52,17 @@ impl ApprovalRule {
     pub fn matches(&self, request: &ApprovalRequest) -> bool {
         self.enabled && request.member_id.as_deref() == Some(&self.member_id) && self.matcher.covers(request)
     }
+
+    /// Whether it may allow something in work the member began by itself.
+    pub(super) fn counts_alone(&self) -> bool {
+        !asks_alone(self.matcher.kind.as_deref(), self.matcher.tool_name.as_deref().unwrap_or_default())
+    }
+}
+
+/// Whether a tool always asks in work a member began by itself, also with a
+/// rule: what may send a message, and a command, which may do that unseen.
+fn asks_alone(kind: Option<&str>, tool_name: &str) -> bool {
+    kind == Some("execute") || may_run_commands(tool_name) || may_send(tool_name)
 }
 
 pub fn always_asks() -> Value {
@@ -84,7 +95,7 @@ pub struct GuardContext {
     pub own_tool: bool,
     /// The member began this work by itself, or nobody knows who did
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
-    /// what may send a message always asks.
+    /// what may send a message or run a command always asks.
     pub began_alone: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
@@ -142,6 +153,14 @@ impl GuardContext {
 
     fn may_send(&self, tool_name: &str) -> bool {
         may_send(tool_name) || self.actions.iter().any(|action| may_send_as(action, tool_name))
+    }
+
+    /// Whether nothing allows `request` but a person: see [`asks_alone`].
+    fn asks_alone(&self, request: &ApprovalRequest) -> bool {
+        self.began_alone
+            && (request.sends
+                || asks_alone(request.kind.as_deref(), request.tool_name.as_deref().unwrap_or_default())
+                || self.actions.iter().any(|action| may_run_commands(action)))
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -431,8 +450,8 @@ impl CrewStore {
     /// None means ask the user. Persistence failure also fails closed.
     /// `asks_first` is the group's word on the turn (`rooms::asks_first`): it
     /// takes the member's `AllowAll` away, not its rules. In work the member
-    /// began alone a message asks as well. One of the host's own tools is
-    /// allowed without a ledger entry and leaves the request pending.
+    /// began alone a message and a command ask as well. One of the host's own
+    /// tools is allowed without a ledger entry and leaves the request pending.
     pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
@@ -443,7 +462,7 @@ impl CrewStore {
         request.sends = context.may_send(request.tool_name.as_deref().unwrap_or_default());
         // Before `prepare`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
-        if request.always_asks.is_some() || (context.began_alone && request.sends) { return Ok(None); }
+        if request.always_asks.is_some() || context.asks_alone(request) { return Ok(None); }
         let mut next = self.prepare()?;
         let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first && !context.began_alone;
         // `other` says nothing about what the tool does: only a rule made for
