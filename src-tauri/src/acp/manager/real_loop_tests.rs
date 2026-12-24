@@ -35,7 +35,8 @@ def chunk(text, sid="mock-1"):
 # MOCK_SET_MODE_STAY the agent takes a switch and stays where it is, and says
 # so by its "mode" or by its "option". While the file MOCK_SET_MODE_HOLD exists
 # a switch waits, after writing the file with ".seen" added; it is refused if
-# one with ".fail" added exists. MOCK_AUTO_APPROVE is the value of an option of
+# one with ".fail" added exists, and taken without effect if one with ".stay"
+# does. MOCK_AUTO_APPROVE is the value of an option of
 # that kind.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
@@ -112,12 +113,12 @@ for line in sys.stdin:
         if failed or wanted not in offered:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "mock mode refused"}})
-        elif os.environ.get("MOCK_SET_MODE_STAY"):
+        elif os.environ.get("MOCK_SET_MODE_STAY") or (hold and os.path.exists(hold + ".stay")):
             says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
                     "option": dict(controls(), sessionUpdate="config_option_update")}
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": msg["params"]["sessionId"],
-                "update": says[os.environ["MOCK_SET_MODE_STAY"]]}})
+                "update": says[os.environ.get("MOCK_SET_MODE_STAY", "mode")]}})
             send({"jsonrpc": "2.0", "id": rid, "result": {}})
         else:
             mode = wanted

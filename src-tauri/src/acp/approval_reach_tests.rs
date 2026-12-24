@@ -14,7 +14,6 @@ fn in_mode(mode: &str) -> SessionControls {
         modes: Some(json!({ "currentModeId": mode })),
         models: None,
         controls_seq: 1,
-        options_seq: None,
     }
 }
 

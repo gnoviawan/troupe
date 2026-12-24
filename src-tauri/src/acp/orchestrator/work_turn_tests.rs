@@ -68,6 +68,16 @@ impl SendHarness {
         wait_settled(&self.engine, &self.caller, run).await.result
     }
 
+    /// Whether a device that may not approve is held back in the session of
+    /// `run`.
+    fn is_held(&self, run: &RunId) -> bool {
+        let session = {
+            let ledger = self.engine.ledger.lock();
+            ledger.runs[run].session_id.clone().unwrap()
+        };
+        self.engine.child_asks_first(&session.0)
+    }
+
     async fn sends(&self, run: &RunId) {
         self.says(run, "one more thing").await;
     }
@@ -143,11 +153,14 @@ async fn a_run_for_an_asking_group_runs_in_an_asking_mode_whatever_its_profile_s
     assert_eq!(test.mode_of(&run).await, mode("default"));
     test.says(&run, "mode").await;
     assert_eq!(test.mode_of(&run).await, mode("default"));
+    assert!(test.is_held(&run));
+    assert!(!test.engine.child_asks_first("another"));
 
     // Done, it gets more to do from the user.
     sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
     test.says(&run, "mode").await;
     assert_eq!(test.mode_of(&run).await, mode("bypassPermissions"));
+    assert!(!test.is_held(&run));
     let own = test.starts("mode").await;
     assert_eq!(test.mode_of(&own).await, mode("bypassPermissions"));
 
@@ -179,4 +192,38 @@ async fn a_run_for_an_asking_group_on_an_agent_that_never_asks_does_not_start() 
     let refused = refused.await.unwrap_err().to_string();
     assert!(refused.contains("has to ask first"), "{refused}");
     assert!(refused.contains("use another agent"), "{refused}");
+}
+
+/// The agent says yes to the switch, stays where it was and says that too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_that_stays_in_a_mode_that_never_asks_does_not_get_the_groups_work() {
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    for says in ["mode", "option"] {
+        let modes = format!("bypassPermissions;default,bypassPermissions;{says}");
+        let Some(test) = harness_with_modes(&modes) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, sink) = rooms(dir.path(), CHAT);
+        let _installed = test_install::install(engine);
+        sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+        let run = test.starts("mode").await;
+        let own = Some("mode=bypassPermissions".to_string());
+        assert_eq!(test.mode_of(&run).await, own, "{says}");
+
+        sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+        let started = test.engine.start(test.caller.clone(), start_req("mode"));
+        let refused = started.await.unwrap_err().to_string();
+        assert!(refused.contains("did not switch"), "{says}: {refused}");
+        let request = SendRequest {
+            subagent_id: run.0.clone(),
+            message: "mode".to_string(),
+            interrupt: false,
+        };
+        let sent = test.engine.send(test.caller.clone(), request).await;
+        let refused = sent.unwrap_err().to_string();
+        assert!(refused.contains("did not switch"), "{says}: {refused}");
+    }
 }

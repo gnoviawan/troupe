@@ -43,7 +43,9 @@ can_load = os.environ.get("MOCK_LOAD_CAP", "1") == "1"
 fail_load = os.environ.get("MOCK_FAIL_LOAD", "0") == "1"
 gate_file = os.environ.get("MOCK_GATE_FILE", "")
 # "<start>;<id>,<id>": the mode each process starts in and those it offers.
-mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+# With ";mode" or ";option" at the end the agent takes a switch, stays where it
+# is and says so in that way.
+mode, offered, stays = (os.environ.get("MOCK_MODES", "") + ";;").split(";")[:3]
 offered = [m for m in offered.split(",") if m]
 
 def with_modes(result):
@@ -83,7 +85,16 @@ for line in sys.stdin:
         write_turns(0)
         send({"jsonrpc": "2.0", "id": rid, "result": with_modes({"sessionId": sid})})
     elif method == "session/set_mode":
-        mode = msg["params"]["modeId"]
+        says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
+                "option": {"sessionUpdate": "config_option_update", "configOptions": [{
+                    "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+                    "currentValue": mode,
+                    "options": [{"value": m, "name": m} for m in offered]}]}}
+        if stays:
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": says[stays]}})
+        else:
+            mode = msg["params"]["modeId"]
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/load":
         if fail_load:
@@ -153,7 +164,8 @@ pub(crate) fn harness(load_cap: bool, fail_load: bool) -> Option<SendHarness> {
     Some(harness_with_command(python, load_cap, fail_load, ""))
 }
 
-/// Its agent starts in the mode before the `;` and offers those after it.
+/// Its agent starts in the mode before the `;` and offers those after it. See
+/// `MOCK_MODES`.
 pub(crate) fn harness_with_modes(modes: &str) -> Option<SendHarness> {
     let python = find_python()?;
     Some(harness_with_command(python, true, false, modes))

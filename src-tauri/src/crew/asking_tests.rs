@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 
+use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
@@ -321,19 +322,61 @@ async fn a_member_whose_mode_does_not_come_back_stays_in_the_asking_one_and_the_
     assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
     assert_eq!(not_set(), None);
 
-    std::fs::write(hold.beside("fail"), "").unwrap();
-    for _ in 0..2 {
-        assert_eq!(crew.turn(&chat).await.unwrap(), "default");
-        let stuck = NotSet {
-            mode: Some("default".into()),
-            wanted: "bypassPermissions".into(),
-        };
-        assert_eq!(not_set(), Some(stuck));
+    // It refuses the switch, or takes it and stays where it is.
+    for fault in ["fail", "stay"] {
+        std::fs::write(hold.beside(fault), "").unwrap();
+        for _ in 0..2 {
+            assert_eq!(crew.turn(&chat).await.unwrap(), "default", "{fault}");
+            let stuck = NotSet {
+                mode: Some("default".into()),
+                wanted: "bypassPermissions".into(),
+            };
+            assert_eq!(not_set(), Some(stuck), "{fault}");
+        }
+        std::fs::remove_file(hold.beside(fault)).unwrap();
+        assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+        assert_eq!(not_set(), None, "{fault}");
+        assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
     }
-    std::fs::remove_file(hold.beside("fail")).unwrap();
-    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
-    assert_eq!(not_set(), None);
     crew.stop_agents().await;
+}
+
+/// The own turn runs, in the mode of the group's turn before it.
+#[tokio::test]
+async fn an_own_turn_whose_modes_cannot_be_read_is_shown() {
+    let id = "asking-unread";
+    let (store, chat) = member_in(id, &["default", "bypassPermissions"]);
+    let mut member = store.state().member(id).unwrap().clone();
+    just_does_it(&mut member);
+    store.upsert_member(member.clone(), None).unwrap();
+    let (acp, _relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-unread-agent".into());
+    let own_turn = || {
+        let turn = Turn {
+            needs: Needs::Own { asks: false },
+            asks_for: None,
+            opened: false,
+        };
+        let modes = Err(CannotAskWhy::Unreadable);
+        store.prepare_chat(&acp, &member, &agent, &chat, modes, turn)
+    };
+    let not_set = || store.view().asks.own_mode_not_set.get(id).cloned();
+    own_turn().await.unwrap();
+    assert_eq!(not_set(), None, "nothing is known to be missing");
+
+    let after_a_group = ChatMode {
+        set: Some("default".into()),
+        before: Some("bypassPermissions".into()),
+        chosen: Some("bypassPermissions".into()),
+        start: None,
+    };
+    store.asking.modes.put(&chat.0, after_a_group);
+    own_turn().await.unwrap();
+    let missing = NotSet {
+        mode: Some("default".into()),
+        wanted: "bypassPermissions".into(),
+    };
+    assert_eq!(not_set(), Some(missing));
 }
 
 /// Two turns at the same moment, while the agent takes its time to switch.

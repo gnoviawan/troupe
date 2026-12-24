@@ -42,13 +42,13 @@ use serde::Serialize;
 use serde_json::json;
 
 pub use super::cannot_ask::{CannotAsk, CannotAskWhy};
-use super::chat_modes::{decide, mode_option_value, ChatModes, Modes, Needs};
+use super::chat_modes::{decide, ChatModes, Modes, Needs};
 use super::model::{CrewGroup, CrewMember, CrewState, MemberBrain};
 use super::rooms::{open_work_asks_for, turn_asks_for, AsksFor};
 use super::store::CrewStore;
 use crate::acp::approval_reach::{
-    approval_options_reach, is_listed, is_mode_id, listed_agents, mode_reach_on, rating,
-    registry_id, unset_mode, ASKS, NEVER_ASKS,
+    approval_options_reach, is_listed, is_mode_id, listed_agents, mode_option_value, mode_reach_on,
+    rating, registry_id, unset_mode, ASKS, NEVER_ASKS,
 };
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::ConfigOptionValue;
@@ -281,35 +281,56 @@ fn chosen_mode(brain: &MemberBrain, option: Option<&str>) -> Option<String> {
         .or_else(|| brain.mode.clone())
 }
 
-/// Set `mode` on the chat, the way its agent takes it. Answers the mode the
-/// agent reports in return, when it does.
-pub(super) async fn set(
+/// The agent did not go to a mode.
+#[derive(Debug)]
+pub(super) struct NotSwitched {
+    why: String,
+    /// The mode it reports instead, when it took the switch.
+    stays_in: Option<String>,
+}
+
+/// Put `chat` in `mode`, the way its agent takes it, and check that the agent
+/// says so too. Where the chat must ask, a stricter mode will do as well.
+pub(super) async fn switch(
     acp: &AcpManager,
     agent: &AgentId,
     chat: &SessionId,
     modes: &Modes,
     mode: &str,
-) -> Result<Option<String>, String> {
-    let mode = mode.to_string();
+    must_ask: bool,
+) -> Result<(), NotSwitched> {
     let setting = async {
         let Some(option) = &modes.option else {
-            acp.set_mode(agent, chat.clone(), mode).await?;
-            return Ok(None);
+            return acp.switch_mode(agent, chat.clone(), mode.to_string()).await;
         };
-        let value = ConfigOptionValue::Text(mode);
+        let value = ConfigOptionValue::Text(mode.to_string());
         let options = acp
             .set_config_option(agent, chat.clone(), option.clone(), value)
             .await?;
-        Ok(options.and_then(|options| mode_option_value(&json!(options)).map(str::to_string)))
+        let reported = options.map(|options| json!(options));
+        let reported = reported.as_ref().and_then(mode_option_value);
+        Ok(reported.map(str::to_string).into_iter().collect())
     };
-    tokio::time::timeout(SET_LIMIT, setting)
+    let reported: Vec<String> = tokio::time::timeout(SET_LIMIT, setting)
         .await
         .unwrap_or_else(|_| Err("the agent did not answer".to_string()))
+        .map_err(|why| NotSwitched {
+            why,
+            stays_in: None,
+        })?;
+    let is_wrong = |other: &String| other != mode && (!must_ask || is_looser(modes, mode, other));
+    match reported.into_iter().find(is_wrong) {
+        None => Ok(()),
+        Some(other) => Err(NotSwitched {
+            why: format!("the agent is in {other} instead"),
+            stays_in: Some(other),
+        }),
+    }
 }
 
 /// Whether a chat that should be in `mode` and whose agent reports `other`
 /// asks less than it should, as far as the host knows.
-pub(super) fn is_looser(modes: &Modes, mode: &str, other: &str) -> bool {
+fn is_looser(modes: &Modes, mode: &str, other: &str) -> bool {
     let reported = modes.reach(other).unwrap_or(NEVER_ASKS);
     other != mode && reported > modes.reach(mode).unwrap_or(ASKS)
 }
@@ -375,44 +396,6 @@ impl CrewStore {
         Ok(modes.unwrap_or_default())
     }
 
-    /// Put the chat in `mode` and check that the agent says so too.
-    async fn switch(
-        &self,
-        acp: &AcpManager,
-        agent: &AgentId,
-        chat: &SessionId,
-        modes: &Modes,
-        mode: &str,
-    ) -> Result<(), String> {
-        let recorded = || self.chat_modes(acp, &modes.agent, chat);
-        let is_recorded = acp.persistence().is_some();
-        let earlier = if is_recorded {
-            recorded().await.ok().and_then(|now| now.options_seq)
-        } else {
-            None
-        };
-        let answer = set(acp, agent, chat, modes, mode).await?;
-        let reported = match answer {
-            Some(reported) => vec![reported],
-            None if is_recorded => {
-                let now = recorded().await.unwrap_or_default();
-                // An agent may tell its mode as an option too and not keep that
-                // up to date: an old report says nothing about this switch.
-                let is_fresh = earlier.is_some() && now.options_seq > earlier;
-                let by_option = now.by_option.filter(|_| is_fresh);
-                now.by_mode.into_iter().chain(by_option).collect()
-            }
-            None => Vec::new(),
-        };
-        if let Some(other) = reported.iter().find(|other| is_looser(modes, mode, other)) {
-            return Err(format!("the agent is in {other} instead"));
-        }
-        if let Some(opened) = self.asking.opened.lock().get_mut(&chat.0) {
-            opened.current = vec![mode.to_string()];
-        }
-        Ok(())
-    }
-
     /// Put `chat` of `member` in the mode this turn needs, and keep what that
     /// means for the view.
     async fn prepare_chat(
@@ -445,7 +428,10 @@ impl CrewStore {
         let modes = match modes {
             Ok(modes) => modes,
             Err(why) if must_ask => return Err(refuse(why)),
-            Err(_) => return Ok(()),
+            Err(_) => {
+                self.note_owed(member, chat);
+                return Ok(());
+            }
         };
         let chosen = chosen_mode(&member.brain, modes.option.as_deref());
         let memory = self.asking.modes.get(&chat.0);
@@ -464,11 +450,11 @@ impl CrewStore {
             self.asking.modes.put(&chat.0, during);
         }
         if let Some(mode) = &decision.mode {
-            if let Err(error) = self.switch(acp, agent, chat, &modes, mode).await {
+            if let Err(not) = switch(acp, agent, chat, &modes, mode, must_ask).await {
                 log::warn!(
-                    "[crew-asking] the agent of member {} refused a mode: {}",
+                    "[crew-asking] the agent of member {} did not take a mode: {}",
                     member.id,
-                    crate::acp::limit_runtime::scrub(&error, chat)
+                    crate::acp::limit_runtime::scrub(&not.why, chat)
                 );
                 if must_ask {
                     return Err(refuse(CannotAskWhy::NotSet(mode.clone())));
@@ -476,14 +462,14 @@ impl CrewStore {
                 // On "Just do it" it is tried again at the next turn: nothing
                 // was remembered.
                 let not_set = NotSet {
-                    mode: modes.current.first().cloned(),
+                    mode: not.stays_in.or_else(|| modes.current.first().cloned()),
                     wanted: mode.clone(),
                 };
-                let asking = &self.asking;
-                if asking.note_not_set(&member.id, &chat.0, Some(not_set)) {
-                    self.announce_asks();
-                }
+                self.show_not_set(member, chat, Some(not_set));
                 return Ok(());
+            }
+            if let Some(opened) = self.asking.opened.lock().get_mut(&chat.0) {
+                opened.current = vec![mode.clone()];
             }
         }
         self.asking.modes.put(&chat.0, decision.after);
@@ -491,9 +477,7 @@ impl CrewStore {
             return Err(refuse(CannotAskWhy::OptionNeverAsks(option)));
         }
         if !must_ask {
-            if self.asking.note_not_set(&member.id, &chat.0, None) {
-                self.announce_asks();
-            }
+            self.show_not_set(member, chat, None);
             return Ok(());
         }
         let asks = decision
@@ -517,6 +501,24 @@ impl CrewStore {
         }
         self.announce_asks();
         Ok(())
+    }
+
+    fn show_not_set(&self, member: &CrewMember, chat: &SessionId, not_set: Option<NotSet>) {
+        if self.asking.note_not_set(&member.id, &chat.0, not_set) {
+            self.announce_asks();
+        }
+    }
+
+    /// The modes of `chat` cannot be read before a turn that need not ask. It
+    /// runs, and when the chat still has to get a mode, the view says so.
+    fn note_owed(&self, member: &CrewMember, chat: &SessionId) {
+        let Some(memory) = self.asking.modes.get(&chat.0) else {
+            return;
+        };
+        if let Some(wanted) = memory.owed(chosen_mode(&member.brain, None).as_deref()) {
+            let mode = memory.set;
+            self.show_not_set(member, chat, Some(NotSet { mode, wanted }));
+        }
     }
 
     /// Set the mode of a chat that was just opened for `member`, so the chat

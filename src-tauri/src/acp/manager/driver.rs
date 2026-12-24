@@ -385,10 +385,13 @@ pub(super) async fn handle_session_notification(
     if let agent_client_protocol::schema::v1::SessionUpdate::ConfigOptionUpdate(update) =
         &notification.update
     {
+        let mut state = state.lock();
         state
-            .lock()
             .turn_models()
             .note_options(&session_id, &update.config_options);
+        state
+            .mode_switches()
+            .note_options(&session_id, &serde_json::json!(update.config_options));
     }
     if let agent_client_protocol::schema::v1::SessionUpdate::CurrentModeUpdate(update) =
         &notification.update

@@ -1846,7 +1846,7 @@ What reaches an open chat, always at its next turn:
 
 - **Another mode chosen for the member**: the chat gets it, for `allowAll`, and for `ask` unless it is known to never ask.
 - **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
-- **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in. When the agent does not take that mode, the turn still runs, the chat stays in the stricter one, `asks.ownModeNotSet` says so, and the host tries again at the next turn.
+- **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in. When the agent does not take that mode, or takes it and reports another one, or when the host cannot read the chat's modes, the turn still runs in the mode the chat is in, `asks.ownModeNotSet` says so, and the host tries again at the next turn.
 - **The mode chosen for the member is removed**: the chat goes back to the mode it had before that choice, for `allowAll`, or to the mode above, for `ask`. A removed choice never comes back.
 - **A mode picked in the chat itself**: a stricter one stays. A looser one lasts until the next turn of a member that asks; to keep it, choose it for the member. No client says so in the chat yet.
 
@@ -1895,7 +1895,7 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
 - `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused. An agent that is not there is not known.
 - `groups` holds, by group id and member id, how much each member asks in the turns of a group whose `approvals` is `ask`, also a member that is on `allowAll` itself. A group on `allowAll` is not there. A member that is not there is not known: do not say that it asks. `never` means that the group's turns of that member are refused. `readOnly` is set here also where only the agent's own word says so: the member only answers in that group.
-- `ownModeNotSet` holds the members on `allowAll` whose agent did not take the member's own mode back. `mode` is the mode the chat stays in (left out when not known), `wanted` the one it should have. It is left out when there is none.
+- `ownModeNotSet` holds the members on `allowAll` whose chat did not get the member's own mode back. `mode` is the mode the chat stays in (left out when not known), `wanted` the one it should have. It is left out when there is none.
 - A host without `asks` does not set the mode, so on it "Ask me first" is not a promise. On a host without `asks.groups` the same holds for groups.
 
 #### Groups that ask first
@@ -1911,16 +1911,21 @@ A wake for the member's own sub-agent is the member's own turn. Updates of sub-a
 
 In these turns only a mode that asks about everything counts. Another one chosen for the member, such as Claude `acceptEdits`, gives way to the agent's asking mode; an agent that has none gets the strictest one it has (`some`), and the turn is refused when that never asks. The member's own mode and choice stay saved, and come back at its next turn that is not for such a group. The refusal names the group and never tells the user to change the member's setting.
 
-A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, it does not start, or does not get the follow-up, and the member hears why.
+A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, or when its agent takes the switch and reports a mode that asks less, it does not start, or does not get the follow-up, and the member hears why.
 
-While a chat works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
+While a chat, or a sub-agent started with `subagent_start`, works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
 
 Not covered:
 
 - Outside such a group, sub-agents a member starts with `subagent_start` run in the mode of their own profile.
-- A native sub-agent is taken to run in the mode of its parent. An agent definition the user wrote may name another mode, which the host does not see.
-- A sub-agent whose session names no modes still runs, as a member does.
-- The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.
+- A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks.
+- A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
+- Without the store of the groups, a turn that goes on with earlier work asks, also when that work was the member's own.
+- A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks.
+
+A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
+
+The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.
 
 ### Crew approvals (B9)
 

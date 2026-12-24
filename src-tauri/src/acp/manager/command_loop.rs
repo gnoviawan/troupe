@@ -1715,7 +1715,7 @@ pub(super) async fn run_command_loop(
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
                             // One it did send says which mode it is in.
-                            let mode_id = reported.map_or(mode_id, Into::into);
+                            let mode_id = reported.by_mode.clone().map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1728,7 +1728,7 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_MODE_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(reported.all()));
                         }
                         Err(e) => send_reply(&task_slot, Err(e.to_string())),
                     }

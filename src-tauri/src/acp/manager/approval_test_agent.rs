@@ -73,7 +73,7 @@ impl AcpManager {
                     AcpCommand::SetMode { reply, .. } => {
                         let refuses = refusals > 0;
                         refusals = refusals.saturating_sub(1);
-                        let _ = reply.send(if refuses { Err("not now".to_string()) } else { Ok(()) });
+                        let _ = reply.send(if refuses { Err("not now".to_string()) } else { Ok(Vec::new()) });
                     }
                     AcpCommand::SendPrompt { session_id, content, turn_id, on_accept, accepted, reply } => {
                         got.lock().push(content);

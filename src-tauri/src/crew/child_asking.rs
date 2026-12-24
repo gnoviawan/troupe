@@ -7,7 +7,7 @@
 use agent_client_protocol::schema::v1::{SessionConfigOption, SessionModeState};
 use serde_json::{json, Value};
 
-use super::asking::{is_looser, set};
+use super::asking::switch;
 use super::chat_modes::{decide, Modes, Needs};
 use crate::acp::approval_reach::{is_mode_id, registry_id};
 use crate::acp::config::{AgentId, SessionId};
@@ -58,14 +58,9 @@ impl ChildModes {
             // It offers none the host knows, as for a member.
             return Ok(());
         };
-        let is_set = match set(acp, agent, session, &self.0, &mode).await {
-            Ok(reported) => reported.is_none_or(|other| !is_looser(&self.0, &mode, &other)),
-            Err(_) => false,
-        };
-        if is_set {
-            Ok(())
-        } else {
-            refused(&format!("the agent did not switch to its {mode} mode"))
+        match switch(acp, agent, session, &self.0, &mode, true).await {
+            Ok(()) => Ok(()),
+            Err(_) => refused(&format!("the agent did not switch to its {mode} mode")),
         }
     }
 }

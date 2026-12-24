@@ -102,8 +102,8 @@ fn asks_for(turn_id: &str) -> Option<AsksFor> {
 #[must_use]
 pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Option<AsksFor> {
     let Some(rooms) = installed() else {
-        // Without groups a chat goes on with nobody's work but its own.
-        let turn = turn.filter(|turn| !(origin == TurnOrigin::Host && goes_on(turn)));
+        // The store of the groups did not open, so what a turn goes on with is
+        // not known.
         return turn.and_then(asks_for);
     };
     let began = turn.map(|turn| rooms.sink.will_work_for(chat, turn, origin));

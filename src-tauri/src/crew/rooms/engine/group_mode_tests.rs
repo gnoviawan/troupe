@@ -222,6 +222,16 @@ async fn what_a_turn_will_work_for_is_what_it_works_for() {
     }
 }
 
+/// Nothing is installed here, as when the store of the groups did not open.
+#[test]
+fn without_the_groups_a_turn_that_goes_on_with_unknown_work_asks() {
+    let asks_for = |turn: &str| turn_asks_for("mode-no-rooms", Some(turn), TurnOrigin::Host);
+    for turn in ["subagent-wake-1", "claude-limit-1", "crew-1"] {
+        assert_eq!(asks_for(turn), Some(AsksFor::Unknown), "{turn}");
+    }
+    assert_eq!(asks_for("own-1"), None);
+}
+
 #[tokio::test]
 async fn a_turn_that_finds_the_chat_busy_leaves_the_mode_of_the_running_one() {
     let mut room = Room::open("mode-ben", 4).await;

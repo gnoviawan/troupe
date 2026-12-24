@@ -458,7 +458,8 @@ enum AcpCommand {
     SetMode {
         session_id: SessionId,
         mode_id: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Answers the modes the agent reported meanwhile.
+        reply: oneshot::Sender<Result<Vec<String>, String>>,
     },
     SetModel {
         session_id: SessionId,
@@ -2730,6 +2731,18 @@ impl AcpManager {
         session_id: SessionId,
         mode_id: String,
     ) -> Result<(), String> {
+        self.switch_mode(agent_id, session_id, mode_id).await?;
+        Ok(())
+    }
+
+    /// [`Self::set_mode`]. Answers the modes the agent reported while it
+    /// switched: one that takes a switch may stay where it was.
+    pub(crate) async fn switch_mode(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        mode_id: String,
+    ) -> Result<Vec<String>, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetMode {
             session_id,
@@ -3218,7 +3231,7 @@ impl AcpManager {
                         };
                         let chat = Some(event.session_id.0.as_str());
                         events::fan_out(&sinks, chat, events::EVENT_MODE_UPDATE, &event);
-                        let _ = reply.send(Ok(()));
+                        let _ = reply.send(Ok(Vec::new()));
                     }
                     // Story 10 (cross-client continuity): `IsEphemeralSession`
                     // → false (so the accepted `user_prompt` is the durable

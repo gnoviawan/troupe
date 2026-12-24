@@ -137,6 +137,21 @@ impl OrchestratorEngine {
         entry.session().cloned()
     }
 
+    /// Whether `session` is that of a run that asks first in its work.
+    pub(crate) fn child_asks_first(&self, session: &str) -> bool {
+        let work: Vec<WorkTurn> = {
+            let ledger = self.ledger.lock();
+            let runs = ledger.runs.values();
+            let of_session = runs.filter(|entry| {
+                let id = entry.session_id.as_ref();
+                id.is_some_and(|id| id.0 == session)
+            });
+            of_session.map(|entry| entry.work.clone()).collect()
+        };
+        // Looked up without the lock: it reads the store of the groups.
+        work.iter().any(|work| work.asking().is_some())
+    }
+
     /// The caller session's workspace root, from the caller agent's
     /// authoritative session roots.
     async fn caller_cwd(&self, caller: &CallerRef) -> Result<String, StartError> {
