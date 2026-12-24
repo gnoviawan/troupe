@@ -155,7 +155,7 @@ impl State {
                         _ => true,
                     });
                     if doc.parts.len() != before {
-                        draft.edit = ui::composer::field::edit_of(&doc);
+                        ui::composer::field::set_doc(&mut draft.edit, &doc);
                     }
                 }
             }

@@ -59,6 +59,19 @@ test('fails when a Rune patch rev differs', () => {
   assert.match(errors[0], /rune-shim/)
 })
 
+test('fails when a Rune patch entry names a branch, a short rev or a URL spelled another way', () => {
+  const patch = (spec) => `${toml(PIN)}rune-kit = { ${spec} }\n`
+  const url = 'https://github.com/anomalyco/rune.git'
+  assert.match(check(patch(`git = "${url}", branch = "dev"`), PIN)[0], /rune-kit has no rev/)
+  assert.match(check(patch(`"git" = "${url}", rev = "0123456"`), PIN)[0], /rune-kit rev 0123456/)
+  assert.match(
+    check(patch(`git = "https://github.com/Anomalyco/Rune/", rev = "${OTHER}"`), PIN)[0],
+    /rune-kit rev 0123/
+  )
+  const byUrl = `${toml(PIN)}\n[patch."${url}"]\nrune-kit = { git = "${url}", rev = "${OTHER}" }\n`
+  assert.match(check(byUrl, PIN)[0], /rune-kit rev 0123/)
+})
+
 test('fails when the rune dependency rev differs', () => {
   const errors = check(toml(OTHER), PIN)
   assert.equal(errors.length, 1)

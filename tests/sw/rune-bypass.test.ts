@@ -196,6 +196,7 @@ describe('public/sw.js isolates the Rune client from the React shell', () => {
     const worker = loadWorker()
     await worker.navigate('/rune/app.js', 'cors')
     await worker.navigate('/rune/mermaid.aaaaaaaaaaaa.wasm', 'cors')
+    await worker.navigate('/rune/highlights.wasm', 'cors')
     await worker.navigate('/rune/highlights.aaaaaaaaaaaa.wasm', 'cors')
     await worker.navigate('/rune/highlights.bbbbbbbbbbbb.wasm', 'cors')
     await Bun.sleep(0)

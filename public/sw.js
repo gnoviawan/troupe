@@ -222,7 +222,8 @@ async function dropOldRuneVersions(cache, pathname) {
     const old = (await cache.keys()).filter((req) => {
       const key = new URL(req.url).pathname
       const match = HASHED_RUNE_ASSET.exec(key)
-      return key !== pathname && match?.[1] === stem && match[2] === ext
+      // Builds before the hashed names cached the file as plain `<stem>.<ext>`.
+      return key === stem + ext || (key !== pathname && match?.[1] === stem && match[2] === ext)
     })
     await Promise.all(old.map((req) => cache.delete(req)))
   } catch {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks that apps/rune pins one Rune rev: every Rune git dependency in the workspace's,
 // a member crate's (`apps/rune/crates/*`, such as `rune-notify`) and a vendored crate's
-// (`apps/rune/vendor/*`) Cargo.toml, every Rune `[patch.crates-io]` entry, and
+// (`apps/rune/vendor/*`) Cargo.toml, every Rune `[patch]` entry, and
 // `apps/rune/rune.pin` must all be the same 40-character commit. Prints each disagreement
 // and exits 1 when they differ.
 // `node scripts/rune/check-pin.mjs [--root DIR]` (default root: the repo).
@@ -18,7 +18,7 @@ const REV = /rev\s*=\s*"([0-9a-f]{40})"/
 const GIT = /git\s*=\s*"([^"]+)"/
 const TABLE = /^\[\s*([^\]]+?)\s*\]/
 const ENTRY = /^([A-Za-z0-9_-]+)\s*=/
-const RUNE_GIT = /github\.com\/anomalyco\/rune(?:\.git)?$/
+const RUNE_GIT = /github\.com\/anomalyco\/rune(?:\.git)?\/?$/i
 
 // Every `{ ... rev = "..." }` dependency entry in the TOML text, tagged with the
 // table it sits under. Dep lines in this repo are single-line; a `rev` inside a
@@ -45,20 +45,14 @@ export function entries(toml) {
 // The disagreements between a workspace Cargo.toml and the pinned rev.
 export function check(toml, pin) {
   const errors = checkMember(toml, pin, WORKSPACE_TOML)
-  const all = entries(toml)
-  if (!all.some((e) => e.name === 'rune' && e.table.endsWith('dependencies'))) {
+  if (!entries(toml).some((e) => e.name === 'rune' && e.table.endsWith('dependencies'))) {
     errors.push('no `rune` dependency with a rev found')
-  }
-  for (const p of all) {
-    if (p.table === 'patch.crates-io' && RUNE_GIT.test(p.git ?? '') && p.rev !== pin) {
-      errors.push(`[patch.crates-io] ${p.name} rev ${p.rev} != rune.pin ${pin}`)
-    }
   }
   return errors
 }
 
 // The disagreements between one member crate's Cargo.toml and the pinned rev:
-// any dependency taken from the Rune repository at another rev.
+// any dependency or `[patch]` entry taken from the Rune repository at another rev.
 // A Rune git dependency without a full 40-character `rev` (a short rev, a
 // branch or a tag) is a disagreement too.
 //
@@ -166,7 +160,8 @@ export function checkMember(toml, pin, label) {
     }
     for (const [parts, value] of pairs(line)) {
       const full = [...table, ...parts]
-      const at = full.findLastIndex((p) => /dependencies$/.test(p))
+      // `[patch.<registry or URL>]` holds dependencies just as `[dependencies]` does.
+      const at = full[0] === 'patch' ? 1 : full.findLastIndex((p) => /dependencies$/.test(p))
       if (at < 0 || full.length !== at + 3) continue
       const field = full[at + 2]
       if (field === 'git' || field === 'rev')

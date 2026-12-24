@@ -734,3 +734,22 @@ fn an_unreadable_skills_list_is_asked_again_on_send() {
     s.composer_send(&host);
     assert!(s.session.composer.skills_loading.contains(&root), "the send asks for the list again");
 }
+
+#[test]
+fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
+    use crate::composer_accounts_tests::{claude_chat, settle};
+    let mut rt = claude_chat();
+    let host = Host::Chat("chat-1".into());
+    rt.update_if(|_, tx| {
+        tx.focus(format!("{}-field", Host::Chat("chat-1".into()).key()), true);
+        true
+    });
+    settle(&mut rt);
+    rt.update_if(|s, _| s.restore_saved_text(&host, "saved"));
+    settle(&mut rt);
+    for ch in ["!", "?"] {
+        rt.key(rune::KeyEvent { key: rune::Key::Text(ch.into()), mods: rune::Mods::default() });
+    }
+    settle(&mut rt);
+    assert_eq!(text(&rt.state, &host), "saved!?");
+}

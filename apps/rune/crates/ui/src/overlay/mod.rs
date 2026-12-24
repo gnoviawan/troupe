@@ -11,8 +11,8 @@
 //! - Rune's modal stack (`El::modal`) traps focus in the top surface, makes the rest inert,
 //!   hands Escape and presses outside to the top surface only, and returns focus to where it
 //!   was when the surface opened.
-//! - [`corner`] hangs a surface from a point every modal surface carries, which keeps it
-//!   pressable above the top modal.
+//! - [`corner`] hangs a surface at the window's corner and exempts it from the modal stack, so
+//!   it takes presses above the top modal. Tab stays in the modal.
 //! - [`Overlays`] is the app's back stack of open keys. A surface's close handler closes its
 //!   own key, so Escape closes one surface at a time, top first.
 //! - [`history`] maps that stack to the browser's history in the web build.

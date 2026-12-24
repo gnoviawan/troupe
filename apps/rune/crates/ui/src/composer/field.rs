@@ -92,6 +92,16 @@ pub fn edit_of(doc: &Doc) -> TextEdit {
     edit
 }
 
+/// Puts `doc` in `edit` with the caret at its end, for a change nobody typed. A focused field
+/// stays focused: Rune drops the focus of a field whose edit does not say it has it.
+pub fn set_doc(edit: &mut TextEdit, doc: &Doc) {
+    let focused = edit.focused;
+    *edit = edit_of(doc);
+    edit.focused = focused;
+    let end = edit.text.len();
+    edit.set_caret(end);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerKind {
     Slash,
