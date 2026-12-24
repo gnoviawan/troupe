@@ -1,6 +1,9 @@
 pub mod agent_usage;
 pub mod catalog;
+pub mod chat_opens;
+pub mod client;
 pub mod crash;
+pub mod daily;
 pub mod debug_image;
 pub mod exception;
 pub mod heartbeat;
@@ -16,6 +19,10 @@ pub mod state;
 mod agent_usage_tests;
 #[cfg(test)]
 mod catalog_tests;
+#[cfg(test)]
+mod chat_opens_tests;
+#[cfg(test)]
+mod client_tests;
 #[cfg(test)]
 mod crash_tests;
 #[cfg(test)]
@@ -39,6 +46,7 @@ mod state_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -48,9 +56,15 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
+use uuid::Uuid;
 
-use agent_usage::{FinishedTurn, UsageLog};
-use catalog::{AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version};
+use agent_usage::{AgentUsage, FinishedTurn};
+use catalog::{
+    AcquisitionSource, AgentKind, DailyPing, EventSpec, Surface, TelemetryEvent, Tier, Version,
+};
+use chat_opens::ChatOpens;
+use client::Occurrence;
+use daily::Daily;
 use heartbeat::{Tally, Tick};
 use once::Once;
 use policy::{DisabledBy, EnvSwitches};
@@ -73,9 +87,9 @@ pub struct Telemetry {
     /// `state.json` misses a change, because writing it failed.
     state_dirty: AtomicBool,
     heartbeat_forced: AtomicBool,
-    agent_usage: Mutex<UsageLog>,
-    agent_usage_file: Mutex<()>,
-    agent_usage_forced: AtomicBool,
+    agent_usage: Daily<AgentUsage>,
+    chat_opens: Daily<ChatOpens>,
+    daily_totals_forced: AtomicBool,
     wake: Notify,
     /// Wakes a send in progress when consent goes or the install ID is reset.
     withdrawn: Arc<Notify>,
@@ -95,6 +109,8 @@ struct Pending {
     limiter: Limiter,
     ping_queued_for: Option<i64>,
     once_queued: Vec<Once>,
+    /// The [`Occurrence::id`] of every report taken in this run.
+    occurrences: HashSet<Uuid>,
     /// The UTC day this process last saw and when its ping may be queued.
     ping_due: Option<(i64, DateTime<Utc>)>,
 }
@@ -137,6 +153,11 @@ pub struct ConsentChange {
     /// field refused after it is ignored. Absent: every answer applies.
     #[serde(default)]
     pub consent_count: Option<u64>,
+    /// The onboarding answer to "How did you hear about Troupe?". It is sent
+    /// as `acquisition_answered`, once per host, if usage stats are allowed
+    /// after this change. `state.json` keeps only that it was sent.
+    #[serde(default)]
+    pub heard_from: Option<AcquisitionSource>,
 }
 
 /// A client reports that the user left an onboarding step forward.
@@ -237,7 +258,7 @@ pub fn agent_turn(turn: FinishedTurn) {
         return;
     };
     if telemetry.count_agent_turn(turn, Utc::now()) {
-        tokio::task::spawn_blocking(move || telemetry.save_agent_usage());
+        tokio::task::spawn_blocking(move || telemetry.agent_usage.save(&telemetry.dir));
     }
 }
 
@@ -354,8 +375,10 @@ impl Telemetry {
         if milestones_begin {
             state.reached = Some(Reached::at_first_open(had_chats()));
         }
+        let grant_dated = state.date_errors_grant(Utc::now().timestamp_millis());
         let tally = heartbeat::load(&dir);
-        let agent_usage = agent_usage::load(&dir);
+        let agent_usage = Daily::load(&dir);
+        let chat_opens = Daily::load(&dir);
         let telemetry = Self {
             dir,
             surface,
@@ -367,13 +390,13 @@ impl Telemetry {
             tally_dirty: AtomicBool::new(false),
             state_dirty: AtomicBool::new(false),
             heartbeat_forced: AtomicBool::new(process_var(heartbeat::FORCE_ENV).is_some()),
-            agent_usage: Mutex::new(agent_usage),
-            agent_usage_file: Mutex::new(()),
-            agent_usage_forced: AtomicBool::new(process_var(agent_usage::FORCE_ENV).is_some()),
+            agent_usage,
+            chat_opens,
+            daily_totals_forced: AtomicBool::new(process_var(daily::FORCE_ENV).is_some()),
             wake: Notify::new(),
             withdrawn: Arc::default(),
         };
-        if milestones_begin && writable {
+        if (milestones_begin || grant_dated) && writable {
             telemetry.save_state(&telemetry.state.lock());
         }
         telemetry
@@ -432,12 +455,23 @@ impl Telemetry {
     }
 
     pub fn record(&self, event: TelemetryEvent) -> bool {
+        self.record_occurrence(event, None)
+    }
+
+    fn record_occurrence(&self, event: TelemetryEvent, occurrence: Option<Occurrence>) -> bool {
         let now = Utc::now();
         let state = self.state.lock();
         if !policy::allowed(event.tier(), &state, &self.env.lock()) {
             return false;
         }
-        let queued = Queued::new(event, state.install_id, now);
+        let mut queued = Queued::new(event, state.install_id, now);
+        if let Some(occurrence) = occurrence {
+            if !occurrence.may_be_sent(&state, now) {
+                return false;
+            }
+            queued.uuid = occurrence.id;
+            queued.timestamp = occurrence.at;
+        }
         let once = Once::of(&queued);
         if once.is_some_and(|once| once.sent(&state)) {
             return false;
@@ -450,10 +484,16 @@ impl Telemetry {
         if once.is_some_and(|once| pending.once_queued.contains(&once)) {
             return false;
         }
+        if occurrence.is_some_and(|occurrence| pending.occurrences.contains(&occurrence.id)) {
+            return false;
+        }
         if !pending.limiter.admit(spec, now.timestamp().max(0) as u64) || !sender::sampled(spec) {
             return false;
         }
         pending.once_queued.extend(once);
+        pending
+            .occurrences
+            .extend(occurrence.map(|occurrence| occurrence.id));
         pending.queue.push(queued);
         // Not `>=`: a batch that could not leave waits in the queue, and every
         // event after it would send again at once.
@@ -463,13 +503,6 @@ impl Telemetry {
             self.wake.notify_one();
         }
         true
-    }
-
-    /// Scrubbing is skipped while error reports are off.
-    pub fn record_frontend(&self, error: &exception::FrontendError<'_>) -> bool {
-        self.allows(Tier::Errors)
-            && exception::ExceptionReport::frontend(error, exception::source_maps_uploaded())
-                .is_some_and(|report| self.record(TelemetryEvent::Exception(report)))
     }
 
     pub fn count(&self, tick: Tick) {
@@ -500,10 +533,12 @@ impl Telemetry {
         let mut state = self.state.lock();
         let before = state.clone();
         let mut next = state.clone();
-        let stale_grant = next.apply(change, Utc::now().timestamp_millis());
+        let now_ms = Utc::now().timestamp_millis();
+        let stale_grant = next.apply(change, now_ms);
         let reset = change.reset_install_id == Some(true);
         if reset {
             next.reset_install_id();
+            next.date_errors_grant(now_ms);
         }
         state::save(&self.dir, &next)?;
         self.state_dirty.store(false, Ordering::Relaxed);
@@ -528,6 +563,7 @@ impl Telemetry {
             install_id_reset = reset,
             consent_count = next.consent_count,
             stale_grant_ignored = stale_grant,
+            heard_from = change.heard_from.is_some(),
             "consent changed"
         );
         let mut pending = self.pending.lock();
@@ -562,7 +598,10 @@ impl Telemetry {
         if errors_off {
             crash::clear(&self.spool_dir());
         }
-        self.prune_agent_usage(Utc::now());
+        if let Some(source) = change.heard_from {
+            self.record(TelemetryEvent::AcquisitionAnswered(source));
+        }
+        self.prune_daily_totals(Utc::now());
         Ok(self.view())
     }
 
@@ -600,7 +639,7 @@ impl Telemetry {
             tracing::info!(target: "telemetry", "disabled by {}", off.label());
             self.pending.lock().queue.clear();
             spool::clear(&self.spool_dir());
-            self.prune_agent_usage(Utc::now());
+            self.prune_daily_totals(Utc::now());
             return;
         }
         let transport = match Transport::from_env() {
@@ -619,7 +658,7 @@ impl Telemetry {
                 first_version: Version::current(),
             });
             self.tick_heartbeat(at);
-            self.queue_agent_usage(at);
+            self.queue_daily_totals(at);
             self.save_state_if_dirty();
             let now = tokio::time::Instant::now();
             let flushed = self.flush(&transport).await;
@@ -807,7 +846,7 @@ impl Telemetry {
     }
 
     fn mark_sent(&self, batch: &[Queued]) {
-        self.forget_sent_agent_usage(batch, Utc::now());
+        self.forget_sent_totals(batch, Utc::now());
         let ping_day = batch
             .iter()
             .filter(|queued| matches!(queued.event, TelemetryEvent::DailyPing(_)))

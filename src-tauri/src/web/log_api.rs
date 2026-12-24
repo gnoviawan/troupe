@@ -29,6 +29,8 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 
 use crate::commands::{sanitize_log_field, MAX_FRONTEND_FIELD_LEN};
+use crate::telemetry::client::{self, ClientKind, Occurrence};
+use crate::telemetry::exception::{FrontendError, FrontendFrame};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::{write_decision, WriteFlags};
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -104,7 +106,19 @@ pub struct FrontendErrorRequest {
     #[serde(default)]
     pub error_type: Option<String>,
     #[serde(default)]
-    pub frames: Option<Vec<crate::telemetry::exception::FrontendFrame>>,
+    pub frames: Option<Vec<FrontendFrame>>,
+    /// `react-web`, `react-desktop`, `rune-web` or `rune-desktop`.
+    #[serde(default)]
+    pub client: Option<String>,
+    /// Where a panic struck, as `file:line:col`.
+    #[serde(default)]
+    pub location: Option<String>,
+    /// A UUID the client keeps for each error, so one sent again counts once.
+    #[serde(default)]
+    pub report_id: Option<String>,
+    /// How long ago the error happened.
+    #[serde(default)]
+    pub age_ms: Option<f64>,
 }
 
 async fn frontend_error(
@@ -141,12 +155,18 @@ async fn frontend_error(
         return (StatusCode::OK, Json(forbidden));
     }
 
-    crate::telemetry::exception::record_frontend(&crate::telemetry::exception::FrontendError {
-        source: req.source.as_deref(),
-        error_type: req.error_type.as_deref(),
-        message: &req.message,
-        frames: req.frames.as_deref().unwrap_or_default(),
-    });
+    client::record_frontend(
+        &FrontendError {
+            client: req.client.as_deref().and_then(ClientKind::from_wire),
+            source: req.source.as_deref(),
+            error_type: req.error_type.as_deref(),
+            message: &req.message,
+            frames: req.frames.as_deref().unwrap_or_default(),
+            location: req.location.as_deref(),
+            stack: req.stack.as_deref(),
+        },
+        Occurrence::parse(req.report_id.as_deref(), req.age_ms, chrono::Utc::now()),
+    );
     let context = sanitize_log_field(&req.source.unwrap_or_else(|| "renderer".to_string()));
     let message = sanitize_log_field(&req.message);
     let stack_part = req

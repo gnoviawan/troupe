@@ -441,15 +441,17 @@ impl State {
     }
 
     /// A switch through Troupe Connect drops the link before the next computer is known. Takes what
-    /// would hang if that is this computer again: the transcript reads a chat waits on, and the
-    /// crew commands, whose pages wait for a yes or no. The rest starts over with the window.
+    /// would hang if that is this computer again: the reads of older pages, and the crew commands,
+    /// whose pages wait for a yes or no. The opens of chats have ended by then
+    /// (`end_opens_for_host_switch`), so nothing takes the answers to their reads. The rest starts
+    /// over with the window.
     pub(crate) fn take_open_requests(&mut self) -> Vec<Pending> {
         let sync = &mut self.session.sync;
         let mut calls: Vec<CallId> = sync
             .pending
             .iter()
             .filter(|(call, pending)| {
-                crate::history_host::reads_a_transcript(pending)
+                crate::history_host::reads_an_older_page(pending)
                     || matches!(pending, Pending::Crew(_)) && sync.ledgered.contains(*call)
             })
             .map(|(call, _)| *call)
@@ -1002,6 +1004,7 @@ impl State {
                 crate::host::Fetch::TroupeConnect(tag) => self.troupe_connect_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Privacy(tag) => self.privacy_fetched(tag, result),
+                crate::host::Fetch::ClientReport(report) => self.client_reported(report, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv {
                     request,

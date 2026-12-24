@@ -1,15 +1,19 @@
 use std::net::SocketAddr;
 
 use axum::extract::rejection::JsonRejection;
-use axum::extract::{ConnectInfo, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, State};
 use axum::http::request::Parts;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
+use crate::telemetry::chat_opens::ChatsOpenedReport;
 use crate::telemetry::{ConsentChange, OnboardingStepReport, Telemetry, TelemetryView};
 use crate::web::auth::BearerVerified;
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
+
+/// Room for far more than the chats one report may name.
+const MAX_CHATS_OPENED_BYTES: usize = 4 * 1024;
 
 #[derive(Clone)]
 pub struct TelemetryRouteState {
@@ -21,6 +25,10 @@ pub fn telemetry_router<S>(state: TelemetryRouteState) -> Router<S> {
     Router::new()
         .route("/api/telemetry", get(get_consent).put(put_consent))
         .route("/api/telemetry/onboarding-step", post(post_onboarding_step))
+        .route(
+            "/api/telemetry/chats-opened",
+            post(post_chats_opened).layer(DefaultBodyLimit::max(MAX_CHATS_OPENED_BYTES)),
+        )
         .with_state(state)
 }
 
@@ -115,3 +123,29 @@ async fn post_onboarding_step(
     telemetry.record(report.event());
     Json(IpcBody::ok(()))
 }
+
+async fn post_chats_opened(
+    State(state): State<TelemetryRouteState>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    parts: Parts,
+    report: Result<Json<ChatsOpenedReport>, JsonRejection>,
+) -> Json<IpcBody<()>> {
+    let telemetry = match caller(&state, &parts, peer, false) {
+        Ok(telemetry) => telemetry,
+        Err(refused) => return *refused,
+    };
+    let Ok(Json(report)) = report else {
+        return Json(IpcBody::err(
+            "malformed chat open times",
+            "INVALID_CHATS_OPENED",
+        ));
+    };
+    tokio::task::spawn_blocking(move || {
+        telemetry.count_chat_opens(&report, chrono::Utc::now());
+    });
+    Json(IpcBody::ok(()))
+}
+
+#[cfg(test)]
+#[path = "telemetry_api_tests.rs"]
+mod tests;

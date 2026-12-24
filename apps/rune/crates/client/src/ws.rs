@@ -29,6 +29,9 @@ use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine
 #[path = "ws_watch.rs"]
 mod watch;
 pub use watch::{WATCH_RETRIES, WATCH_RETRY_S};
+#[path = "ws_snapshot.rs"]
+mod snapshot;
+use snapshot::{raw_event, read_snapshot};
 
 /// A request from the app.
 #[derive(Clone, Debug, PartialEq)]
@@ -970,25 +973,21 @@ impl WsClient {
     }
 
     fn emit_raw_event(&mut self, value: &Value, fx: &mut Fx) -> bool {
-        let Some(kind) = value.get("type").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(payload) = value.get("payload").cloned() else {
+        let Some((seq, kind, payload)) = raw_event(value) else {
             return false;
         };
         let sid = value.get("sid").and_then(Value::as_str).map(str::to_owned);
-        let seq = value.get("seq").and_then(Value::as_u64).unwrap_or(0);
         if let Some(session_id) = sid.as_deref()
             && seq > 0
             && self.sessions.contains_key(session_id)
         {
-            self.session_item(session_id, HeldItem::Raw { seq, kind: kind.to_owned(), payload }, fx);
+            self.session_item(session_id, HeldItem::Raw { seq, kind, payload }, fx);
             return true;
         }
         fx.push(Effect::Output(Output::RawEvent {
             sid,
             seq,
-            kind: kind.to_owned(),
+            kind,
             payload,
         }));
         true
@@ -1374,12 +1373,10 @@ impl WsClient {
             }
         };
         let snapshot = match result {
-            Ok(payload) => {
-                payload.and_then(|p| serde_json::from_value::<SessionSnapshotEvent>(p).ok())
-            }
+            Ok(payload) => payload.and_then(read_snapshot),
             Err(error) => return self.lose(session_id, error, fx),
         };
-        let Some(snapshot) = snapshot else {
+        let Some((snapshot, mut raw)) = snapshot else {
             let error = WsError {
                 code: "bad_reply".into(),
                 message: "unreadable snapshot".into(),
@@ -1387,7 +1384,19 @@ impl WsClient {
             };
             return self.lose(session_id, error, fx);
         };
-        let shown = session.cursor.last_seq;
+        // A place in another log says nothing about this one, and the raw events of a log that was
+        // not followed are history: a browser tab they opened can be long gone.
+        let same_log = session.cursor.log_epoch.as_ref() == Some(&snapshot.log_epoch);
+        let shown = if same_log { session.cursor.last_seq } else { 0 };
+        if !same_log {
+            raw.clear();
+        }
+        // The host keeps some raw events out of its log. Those are only among the held ones.
+        for item in &held.items {
+            if let HeldItem::Raw { seq, kind, payload } = item {
+                raw.entry(*seq).or_insert_with(|| (kind.clone(), payload.clone()));
+            }
+        }
         let watermark = snapshot.watermark;
         session.cursor = Cursor {
             log_epoch: Some(snapshot.log_epoch.clone()),
@@ -1402,22 +1411,15 @@ impl WsClient {
             .map(str::to_owned)
             .collect();
         session.sync = Sync::Live;
-        fx.push(Effect::Output(Output::Snapshot(snapshot)));
-        // The snapshot covers the typed events up to its watermark, and no raw one: those are
-        // shown here, and `release` skips them.
-        for item in &held.items {
-            if let HeldItem::Raw { seq, kind, payload } = item
-                && *seq > shown
-                && *seq <= watermark
-            {
-                fx.push(Effect::Output(Output::RawEvent {
-                    sid: Some(session_id.clone()),
-                    seq: *seq,
-                    kind: kind.clone(),
-                    payload: payload.clone(),
-                }));
+        // The snapshot holds typed events only. The raw ones nobody was shown go out before it:
+        // once it is installed, everything up to its watermark counts as seen. `release` skips
+        // them then.
+        for (seq, (kind, payload)) in raw {
+            if seq > shown && seq <= watermark {
+                fx.push(Effect::Output(Output::RawEvent { sid: Some(session_id.clone()), seq, kind, payload }));
             }
         }
+        fx.push(Effect::Output(Output::Snapshot(snapshot)));
         self.release(&session_id, held, fx);
     }
 

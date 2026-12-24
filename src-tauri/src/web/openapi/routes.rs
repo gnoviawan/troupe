@@ -38,6 +38,7 @@ use crate::skills::{AgentSkillContent, AgentSkillSummary};
 use crate::trackers::git_tracker::{
     GitCommit, GitCommitContext, GitCommitDetail, GitCommitFileDiff, GitDiffStat, GitStatusDetail,
 };
+use crate::telemetry::chat_opens::ChatsOpenedReport;
 use crate::telemetry::{ConsentChange, OnboardingStepReport, TelemetryView};
 use crate::web::acp_api::{FactoryKeySave, FactoryKeyStatus};
 use crate::web::agent_reaper::AgentIdleWindowStatus;
@@ -169,10 +170,13 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::put("/api/telemetry", Tag::Host, "Change this host's telemetry consent")
         .json::<ConsentChange>()
         .ipc::<TelemetryView>()
-        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one and deletes unsent events that carry the old one. Turning usage off sends one final `telemetry_opted_out` event. Send the `consent_count` of the view the user acted on with a grant: the host ignores a grant of a field that was refused after it and returns the current state. A refusal always applies."),
+        .describe("Absent fields stay as they are. `noticed: true` records the one-time notice; usage stats wait for it. `reset_install_id: true` replaces the install id with a new random one and deletes unsent events that carry the old one. Turning usage off sends one final `telemetry_opted_out` event. Send the `consent_count` of the view the user acted on with a grant: the host ignores a grant of a field that was refused after it and returns the current state. A refusal always applies. `heard_from` is sent once as `acquisition_answered` when usage stats are allowed after the change; the host then keeps only that it was sent."),
     ApiRoute::post("/api/telemetry/onboarding-step", Tag::Host, "Report leaving an onboarding step")
         .json::<OnboardingStepReport>()
         .describe("Records one `onboarding_step` usage event. It is dropped unless usage stats are allowed, so before the notice nothing leaves. Any device with the host token may report; it changes no host state."),
+    ApiRoute::post("/api/telemetry/chats-opened", Tag::Host, "Report how long opened chats took to show")
+        .json::<ChatsOpenedReport>()
+        .describe("Adds at most 50 times to today's counts of this client. The counts leave as one `chat_opens_daily` usage event after the day (UTC) ends. The times are dropped unless usage stats are allowed. Any device with the host token may report."),
     ApiRoute::get("/host/browser-policy/app", Tag::BrowserPolicy, "App-wide browser policy")
         .ipc::<AppPolicyView>(),
     ApiRoute::post("/host/browser-policy/app", Tag::BrowserPolicy, "Change the app-wide browser policy")
@@ -606,7 +610,8 @@ pub static ROUTES: &[ApiRoute] = &[
         .describe("The session token in the path authorizes the request instead of the bearer token; an unknown token answers 404. Only files in the page's folder are served, of web page types, each under a sandbox `Content-Security-Policy`. Only `GET` and `HEAD` are served."),
     // Diagnostics
     ApiRoute::post("/log/frontend-error", Tag::Diagnostics, "Forward a frontend error to the host log")
-        .json::<FrontendErrorRequest>(),
+        .json::<FrontendErrorRequest>()
+        .describe("Also sent as an error report when the source is an uncaught error, an error boundary or a panic, and error reports are on. A panic needs `reportId` and `ageMs`: the host drops one that is older than the grant or that it already took."),
     ApiRoute::post("/log/diagnostics", Tag::Diagnostics, "Collect bug-report context")
         .ipc::<BugReportContext>(),
     ApiRoute::post("/log/report-bug", Tag::Diagnostics, "File a bug report through the host's `gh`")

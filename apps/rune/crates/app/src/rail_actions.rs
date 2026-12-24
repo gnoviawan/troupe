@@ -44,6 +44,7 @@ impl State {
             log::info!("[rail] {source}: placement dropped: the workspace has not settled");
             return;
         }
+        self.chat_open_asked(session_id);
         if model::workspace::find_leaf(self.session.workspace.root(), pane).is_none() {
             log::info!("[rail] {source}: target pane gone, opening in place");
             self.session.workspace.step(WorkspaceEvent::AddAgentChatTab(session_id.to_owned(), None));

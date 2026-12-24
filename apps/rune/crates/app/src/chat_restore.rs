@@ -83,6 +83,12 @@ pub struct ChatRestore {
 }
 
 impl ChatRestore {
+    /// Nobody waits for the opens in flight any more.
+    pub(crate) fn forget_opens(&mut self) {
+        self.opens.clear();
+        self.started.clear();
+    }
+
     /// The composer's render: whether the chat's draft is empty while its stop is resumable.
     pub(crate) fn note_draft(&self, session_id: &str, empty: bool) {
         let mut drafts = self.empty_drafts.borrow_mut();

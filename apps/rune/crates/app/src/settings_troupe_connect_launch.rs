@@ -379,6 +379,7 @@ impl State {
 
     pub(crate) fn reset_for_host_switch(&mut self) {
         self.cancel_launch("host-switch");
+        self.end_opens_for_host_switch();
         self.first_run_leave_token_gate();
         self.session.projects = Default::default();
         self.session.chats = Default::default();

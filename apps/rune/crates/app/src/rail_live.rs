@@ -330,6 +330,7 @@ impl State {
             return;
         };
         log::info!("[rail] open a needs-you chat outside the visible rows");
+        self.chat_open_asked(session_id);
         // The rail also shows over Snapshots: the chat opens on the workspace.
         self.route = crate::Route::Workspace;
         self.leave_quick_view("project-rail.needs-you");

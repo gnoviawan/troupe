@@ -396,9 +396,10 @@ impl RequestStore {
         }
     }
 
-    /// Whether a group's or a routine's turn has to wait for an edit of chat
-    /// `session`: the edit belongs to the work the chat just did, and a queue
-    /// that is woken by each free chat would always be there first.
+    /// Whether a turn the crew starts, for a group, a routine or an idea, has
+    /// to wait for an edit of chat `session`: the edit belongs to the work the
+    /// chat just did, and a queue that is woken by each free chat would always
+    /// be there first.
     pub(super) fn edit_goes_first(&self, session: &str) -> bool {
         self.sending.lock().get(session).copied().unwrap_or(false)
     }

@@ -288,9 +288,13 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
     let start = !member_chat && crate::chat_start::shown(s, t, session_id);
+    let loaded = s.session.chat.loaded.contains(session_id);
+    if start || loaded {
+        s.session.chat.opens.shown(session_id);
+    }
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
-    } else if s.session.chat.loaded.contains(session_id) {
+    } else if loaded {
         let transcript = if let Some(member) = s.crew_member_for_chat(session_id) { crate::crew::member_transcript(s,t,member,session_id,phone) } else { ui::chat::transcript_mode_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone, simple) };
         crate::chat_start::stage(s, session_id, transcript)
     } else {

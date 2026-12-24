@@ -112,6 +112,24 @@ fn only_the_shown_chat_tab_restores_and_a_hidden_one_waits_until_it_shows() {
 }
 
 #[test]
+fn a_chat_that_stays_on_screen_is_read_again_after_pairing_again() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        index(s, "c1");
+        add_tab(s, "c1");
+    });
+    restore(&mut rt);
+    let s = &mut rt.state;
+    assert!(read_of(s, "c1").is_some());
+    s.reset_for_host_switch();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(read_of(s, "c1"), None);
+    // As a chat outside the panes, a member's or the quick one: the switch leaves it on screen.
+    s.restore_shown_chats(&["c1".to_owned()]);
+    assert!(read_of(s, "c1").is_some(), "no endless Loading chat…");
+}
+
+#[test]
 fn a_failed_restore_shows_retry_which_restores_again() {
     let mut rt = shell();
     set(&mut rt, |s| {

@@ -125,7 +125,8 @@ fn main() {
 /// Hands the crash the previous run left to the shell, which opens its prompt on the next frame
 /// with the crash file and the end of the application log. The file is consumed as it is read,
 /// so dismissing the prompt, quitting, a re-crash or a prompt that panics can never offer the
-/// same crash twice. Nothing is sent: the prompt only offers to open the report dialog.
+/// same crash twice. The prompt files nothing: it only offers to open the report dialog. The shell
+/// also hands the crash to the host for its error reports (`client_reports`).
 fn offer_last_crash(app: &rune::App<State>, log_dir: &std::path::Path, log_file: &std::path::Path, rotated: bool) {
     let Some(summary) = logs::read_crash(log_dir) else {
         return;
