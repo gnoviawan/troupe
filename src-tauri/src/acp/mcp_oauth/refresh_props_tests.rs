@@ -255,7 +255,12 @@ proptest! {
             .enable_all()
             .build()
             .expect("a runtime")
-            .block_on(play(rounds))?;
+            .block_on(async {
+                // A call that never reaches the endpoint would leave the user's part waiting.
+                let limit = std::time::Duration::from_secs(60);
+                let played = tokio::time::timeout(limit, play(rounds)).await;
+                played.unwrap_or_else(|_| Err(TestCaseError::fail("the rounds never ended")))
+            })?;
     }
 }
 
@@ -276,4 +281,42 @@ async fn every_change_of_the_token_is_counted() {
         let _ = get_valid_token(&url).await;
         assert_eq!(token_generation(&url), before + changes, "{reply:?}");
     }
+}
+
+/// Read apart, a token could come with the generation before it, and the answer to its refresh
+/// would be dropped although nobody changed it since.
+#[test]
+fn a_token_is_read_with_its_own_generation() {
+    let _tokens = TokenDirGuard::new("refresh-snapshot");
+    let url = "http://127.0.0.1:9/snapshot";
+    let dir = super::tests::TOKEN_DIR_OVERRIDE.with(|slot| slot.borrow().clone());
+    let sign_in = |n: u64| act(url, format!("signed-{n}"), Some((false, true)));
+    sign_in(0);
+    let first = token_generation(url);
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(move || {
+            super::tests::TOKEN_DIR_OVERRIDE.with(|slot| *slot.borrow_mut() = dir);
+            for n in 1..=2000 {
+                sign_in(n);
+            }
+        });
+        while !writer.is_finished() {
+            let (stored, generation) = load_token_and_generation(url).expect("a whole file");
+            let name = stored.expect("a token").access_token;
+            assert_eq!(name, format!("signed-{}", generation - first));
+        }
+    });
+}
+
+/// Slow file access for one server holds up only that server.
+#[test]
+fn servers_do_not_wait_for_each_other() {
+    let _tokens = TokenDirGuard::new("refresh-apart");
+    let slow = generation_lock("http://127.0.0.1:9/slow");
+    let _held = slow.lock();
+    let other = "http://127.0.0.1:9/other";
+    let lock = generation_lock(other);
+    assert!(lock.try_lock().is_some(), "the other server's lock is free");
+    act(other, "signed".to_owned(), Some((false, true)));
+    assert_eq!(token_generation(other), 1);
 }

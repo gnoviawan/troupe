@@ -114,15 +114,21 @@ fn keychain_key(server_url: &str) -> String {
 /// Per-server count of stored-token writes and deletes, keyed like the token
 /// file. The MCP probe dedupe reads it so a probe that read the old token is
 /// never joined after a sign-in or sign-out.
-static TOKEN_GENERATIONS: LazyLock<Mutex<HashMap<String, u64>>> =
+/// Each count has a lock of its own, held while that server's token file is
+/// read or written with it, so slow file access holds up no other server.
+static TOKEN_GENERATIONS: LazyLock<Mutex<HashMap<String, std::sync::Arc<Mutex<u64>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-pub fn token_generation(server_url: &str) -> u64 {
+fn generation_lock(server_url: &str) -> std::sync::Arc<Mutex<u64>> {
     TOKEN_GENERATIONS
         .lock()
-        .get(server_url.trim_end_matches('/'))
-        .copied()
-        .unwrap_or(0)
+        .entry(server_url.trim_end_matches('/').to_string())
+        .or_default()
+        .clone()
+}
+
+pub fn token_generation(server_url: &str) -> u64 {
+    *generation_lock(server_url).lock()
 }
 
 /// Run `write` on the stored token and count it, as one step. With `since`,
@@ -133,16 +139,24 @@ fn change_token(
     since: Option<u64>,
     write: impl FnOnce() -> Result<(), McpOAuthError>,
 ) -> Result<bool, McpOAuthError> {
-    let mut generations = TOKEN_GENERATIONS.lock();
-    let generation = generations
-        .entry(server_url.trim_end_matches('/').to_string())
-        .or_default();
+    let lock = generation_lock(server_url);
+    let mut generation = lock.lock();
     if since.is_some_and(|since| since != *generation) {
         return Ok(false);
     }
     write()?;
     *generation += 1;
     Ok(true)
+}
+
+/// The stored token with its generation, as one snapshot: read apart, a
+/// sign-in in between would pair its token with the generation before it.
+fn load_token_and_generation(
+    server_url: &str,
+) -> Result<(Option<StoredToken>, u64), McpOAuthError> {
+    let lock = generation_lock(server_url);
+    let generation = lock.lock();
+    Ok((load_stored_token(server_url)?, *generation))
 }
 
 pub fn load_stored_token(server_url: &str) -> Result<Option<StoredToken>, McpOAuthError> {
@@ -271,8 +285,8 @@ fn refresh_lock(server_url: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
 /// connection error, a timeout or a server error keeps it for the next call
 /// and the caller continues without a token.
 pub async fn get_valid_token(server_url: &str) -> Result<Option<String>, McpOAuthError> {
-    let generation = token_generation(server_url);
-    match load_stored_token(server_url)? {
+    let (stored, generation) = load_token_and_generation(server_url)?;
+    match stored {
         Some(t) if !is_token_expired(&t) => Ok(Some(t.access_token)),
         Some(t) if t.refresh_token.is_some() => {
             match tokio::time::timeout(REFRESH_TIMEOUT, refresh_expired(server_url)).await {
@@ -298,9 +312,9 @@ async fn refresh_expired(server_url: &str) -> Result<Option<String>, McpOAuthErr
     let _guard = lock.lock().await;
     // The user can sign in or out while the request is on its way. Its answer
     // is about the token it sent, so it only applies while that one is stored.
-    let generation = token_generation(server_url);
+    let (stored, generation) = load_token_and_generation(server_url)?;
     // A caller ahead in the queue may have refreshed or removed the token.
-    let Some(stored) = load_stored_token(server_url)? else {
+    let Some(stored) = stored else {
         return Ok(None);
     };
     if !is_token_expired(&stored) {
