@@ -84,31 +84,26 @@ pub fn root(base: El, layer: Vec<El>) -> El {
 /// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).
 pub const CORNER_INSET: f32 = 16.0;
 
-/// The key of the point [`corner`] surfaces hang from. [`root`] puts it first, at the window's
-/// corner, so an anchor lookup finds that one; every modal surface carries a copy too, which
-/// brings what hangs from it into the modal's input scope.
+/// The key of the point [`corner`] surfaces hang from, which [`root`] puts at the window's corner.
 const CORNER_POINT: &str = "overlay-corner-point";
 
 /// Puts `e` at the window's bottom-right corner, [`CORNER_INSET`] in, over the rest of the layer
-/// (push it last). Rune's modal stack makes everything outside the top modal inert, except the
-/// overlays anchored inside it: `e` hangs from the corner point, which every modal surface
-/// carries, so it takes presses while a modal is open, and the modal keeps focus, typing and
-/// Escape, as React's `z-60` Computer Use corner host sits above its `z-50` dialogs.
+/// (push it last). Rune's modal stack makes everything outside the top modal inert, and `e` is
+/// exempt: it takes presses while a modal is open, and the modal keeps focus, typing and Escape,
+/// as React's `z-60` Computer Use corner host sits above its `z-50` dialogs.
 pub fn corner(e: El) -> El {
-    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0)
+    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0).modal_exempt(true)
 }
 
 thread_local! {
     static MODAL_BUILT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// [`El::modal`] for every modal surface the views build: it carries the corner point, so a
-/// [`corner`] surface stays pressable above it, and it is noted for [`take_modal_built`], as
-/// Rune has no query for an open modal.
+/// [`El::modal`] for every modal surface the views build: it is noted for [`take_modal_built`],
+/// as Rune has no query for an open modal.
 pub fn modal<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
     MODAL_BUILT.with(|m| m.set(true));
-    let point = el().key(CORNER_POINT).absolute(0.0, 0.0).a11y_hidden();
-    e.child(point).modal(click_outside, dismiss)
+    e.modal(click_outside, dismiss)
 }
 
 /// [`modal`] as a method, for a surface built in one chain.
