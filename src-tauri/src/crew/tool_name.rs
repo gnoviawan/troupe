@@ -260,6 +260,22 @@ pub(super) fn may_run_commands(tool_name: &str) -> bool {
     runs || process || shell
 }
 
+/// More words of a tool whose arguments say what happens, next to [`GENERIC`].
+const OPEN_ENDED: [&str; 9] = [
+    "invoke", "perform", "dispatch", "proxy", "graphql", "http", "webhook", "function", "operation",
+];
+
+/// Whether the arguments decide what the tool does, by its name: `run_tool`,
+/// `manage_messages`. One yes then says nothing about the next call.
+pub(super) fn is_generic(tool_name: &str) -> bool {
+    word_parts(split(tool_name).1).iter().any(|part| holds(&GENERIC, part) || holds(&OPEN_ENDED, part))
+}
+
+/// Whether the tool's name, or its app's, says that it works on files.
+pub(super) fn names_files(tool_name: &str) -> bool {
+    word_parts(tool_name).iter().any(|part| holds(&["file", "filesystem"], part))
+}
+
 const MAX_PLAIN_NAME_CHARS: usize = 100;
 
 /// The tool's name as a person reads it, without its app:

@@ -904,7 +904,7 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
         draft: None,
         always_asks: None,
         rule_id: None,
-        sends: false,
+        beyond_offer: false,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

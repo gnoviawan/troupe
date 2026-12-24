@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, is_generic, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -46,22 +46,27 @@ pub struct ApprovalRule {
     pub uses: u64,
     pub last_used_at: Option<u64>,
     pub enabled: bool,
+    /// Made from an offer of the host (`super::offers`), not by a person's own
+    /// hand. It never covers what [`ApprovalRequest::beyond_offer`] marks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offered: bool,
 }
 
 impl ApprovalRule {
     pub fn matches(&self, request: &ApprovalRequest) -> bool {
         self.enabled && request.member_id.as_deref() == Some(&self.member_id) && self.matcher.covers(request)
+            && !(self.offered && request.beyond_offer)
     }
 
     /// Whether it may allow something in work the member began by itself.
     pub(super) fn counts_alone(&self) -> bool {
-        !asks_alone(self.matcher.kind.as_deref(), self.matcher.tool_name.as_deref().unwrap_or_default())
+        !may_send_or_run(self.matcher.kind.as_deref(), self.matcher.tool_name.as_deref().unwrap_or_default())
     }
 }
 
-/// Whether a tool always asks in work a member began by itself, also with a
-/// rule: what may send a message, and a command, which may do that unseen.
-fn asks_alone(kind: Option<&str>, tool_name: &str) -> bool {
+/// Whether a tool may send a message or run a command, which may do that
+/// unseen, by its kind and name.
+fn may_send_or_run(kind: Option<&str>, tool_name: &str) -> bool {
     kind == Some("execute") || may_run_commands(tool_name) || may_send(tool_name)
 }
 
@@ -97,6 +102,10 @@ pub struct GuardContext {
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
     /// what may send a message or run a command always asks.
     pub began_alone: bool,
+    /// The arguments hold a command or code, as in `{command: "ls"}`.
+    holds_command: bool,
+    /// The arguments choose what the tool does, whatever they say.
+    names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
@@ -125,6 +134,8 @@ impl GuardContext {
                 for (key, value) in map {
                     // An action may be spelled out ("Delete Event"), a sentence is not one.
                     let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
+                    self.names_action |= longest > 0;
+                    self.holds_command |= command_key(key);
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -155,12 +166,21 @@ impl GuardContext {
         may_send(tool_name) || self.actions.iter().any(|action| may_send_as(action, tool_name))
     }
 
-    /// Whether nothing allows `request` but a person: see [`asks_alone`].
+    /// Whether nothing allows `request` but a person: in work the member began
+    /// by itself that is what may send a message or run a command.
     fn asks_alone(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
         self.began_alone
-            && (request.sends
-                || asks_alone(request.kind.as_deref(), request.tool_name.as_deref().unwrap_or_default())
+            && (self.holds_command || self.may_send(tool_name)
+                || may_send_or_run(request.kind.as_deref(), tool_name)
                 || self.actions.iter().any(|action| may_run_commands(action)))
+    }
+
+    /// See [`ApprovalRequest::beyond_offer`].
+    pub(super) fn beyond_offer(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.names_action || self.holds_command || is_generic(tool_name)
+            || self.may_send(tool_name) || may_send_or_run(request.kind.as_deref(), tool_name)
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -176,6 +196,12 @@ fn action_key(key: &str) -> bool {
         "action" | "actions" | "actionname" | "actionslug" | "actiontype" | "operation" | "operations" | "operationname"
         | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
         | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
+}
+
+/// Whether an argument of this name holds a command or code.
+fn command_key(key: &str) -> bool {
+    matches!(word_parts(key).concat().as_str(),
+        "command" | "commands" | "commandline" | "cmd" | "shell" | "script" | "code" | "argv")
 }
 
 /// Conservative: a false positive only costs one extra ask.
@@ -416,29 +442,39 @@ impl CrewStore {
         let rule = next.rules.iter_mut().find(|r| r.id == id)
             .ok_or_else(|| CrewError::Invalid("unknown ruleId".into()))?;
         if let Some(enabled) = enabled { rule.enabled = enabled; }
-        else { next.rules.retain(|r| r.id != id); }
+        let deleted = enabled.is_none().then(|| rule.clone());
+        if deleted.is_some() { next.rules.retain(|r| r.id != id); }
         self.finish(next)?;
+        if let Some(rule) = &deleted { self.hold_offers(rule); }
         log::info!("[crew-approvals] rule changed");
         Ok(())
     }
 
+    /// The rule a person makes from `request` by hand.
     pub fn rule_from_request(&self, request: &ApprovalRequest, label: Option<&str>, device: Option<String>) -> Result<ApprovalRule, CrewError> {
         let _writer = self.writer.lock();
+        self.save_rule(request, label.unwrap_or(&request.title), device, false)
+    }
+
+    /// Makes the rule from `request`, or turns it on. Call with the writer
+    /// lock held.
+    pub(super) fn save_rule(&self, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<ApprovalRule, CrewError> {
         let mut next = self.prepare()?;
         let member = request.member_id.as_ref().filter(|id| next.member(id).is_some())
             .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
         if request.tool_name.is_none() && request.mcp_server.is_none() {
             return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
         }
-        let label = label.unwrap_or(&request.title).trim();
+        let label = label.trim();
         if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
         let matcher = RuleMatch::of(request);
         let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == member && r.matcher == matcher) {
             rule.enabled = true;
+            rule.offered &= offered;
             rule.clone()
         } else {
             if next.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true };
+            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true, offered };
             next.rules.push(rule.clone());
             rule
         };
@@ -459,7 +495,7 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        request.sends = context.may_send(request.tool_name.as_deref().unwrap_or_default());
+        request.beyond_offer = context.beyond_offer(request);
         // Before `writable`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() || context.asks_alone(request) { return Ok(None); }

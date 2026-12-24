@@ -88,7 +88,7 @@ async fn an_accepted_offer_answers_the_rule_and_is_gone() {
         offers,
         json!([{
             "id": id, "memberId": "offer-yes", "label": "Edit", "toolName": "Edit",
-            "yeses": 5, "lastAt": host.hired_at() + 4,
+            "allFiles": true, "yeses": 5, "lastAt": host.hired_at() + 4,
         }])
     );
     let request = "crew_rule_offer_answer";
@@ -96,6 +96,7 @@ async fn an_accepted_offer_answers_the_rule_and_is_gone() {
     let made = host.ok(request, Some("offer-yes-1"), accept.clone()).await;
     assert_eq!(made["rule"]["memberId"], "offer-yes");
     assert_eq!(made["rule"]["label"], "Edit");
+    assert_eq!(made["rule"]["offered"], true);
     assert_eq!(made["rule"]["match"]["toolName"], "Edit");
     assert_eq!(host.offers().await, json!([]));
 

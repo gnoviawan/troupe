@@ -864,7 +864,7 @@ pub(super) async fn drive_connection(
                     draft: None,
                     always_asks: None,
                     rule_id: None,
-                    sends: false,
+                    beyond_offer: false,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,

@@ -78,10 +78,11 @@ pub struct ApprovalRequest {
     /// allowed, and in entries of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<String>,
-    /// The call may send a message to someone. Kept for rule offers; clients
-    /// do not get it.
+    /// No rule from an offer covers this call, and a yes to it counts toward
+    /// none: it may send a message or run a command, or its arguments decide
+    /// what the tool does. Clients do not get it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub sends: bool,
+    pub beyond_offer: bool,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -103,7 +104,7 @@ impl ApprovalRequest {
         let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
         let draft = self.draft.as_ref().filter(|_| self.state == RequestState::Pending);
         view["draft"] = json!(draft.map(DraftText::as_str));
-        if let Some(fields) = view.as_object_mut() { fields.remove("sends"); }
+        if let Some(fields) = view.as_object_mut() { fields.remove("beyondOffer"); }
         view
     }
 
@@ -395,9 +396,10 @@ impl RequestStore {
         self.ledger.lock().requests.iter().any(|r| r.turn_id.as_deref() == Some(turn) && refused(r))
     }
 
-    /// Notes that a person answered the offer `id`, whose newest yes was at `at`.
-    pub(super) fn answer_offer(&self, id: &str, at: u64) -> Result<(), CrewError> {
-        self.change(|ledger| { ledger.offers.insert(id.to_string(), at); Ok(()) })
+    /// Notes that a person answered these offers: their ids, each with the
+    /// time of its newest yes.
+    pub(super) fn answer_offers(&self, answered: BTreeMap<String, u64>) -> Result<(), CrewError> {
+        self.change(|ledger| { ledger.offers.extend(answered); Ok(()) })
     }
 
     pub fn is_expired(&self, id: &str) -> bool {

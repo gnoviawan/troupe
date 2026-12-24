@@ -1,7 +1,7 @@
 //! What the approval ledger says about each member: the kinds of action a
 //! person allowed so often that a rule may help ([`RuleOffer`]), and what the
-//! member did without asking ([`DoneAlone`]). The ledger keeps 7 days and 500
-//! answered requests, so both know nothing older.
+//! member did without asking ([`DoneAlone`]). Both look back 7 days, and the
+//! ledger keeps 500 answered requests.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use super::approvals::{fired_guard, ApprovalRule, GuardContext, RuleMatch};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{may_send, plain_name};
+use super::tool_name::{names_files, plain_name};
 use super::{CrewError, CrewMember, CrewState, CrewStore};
 use crate::automation::mcp::McpServerEntry;
 
@@ -20,8 +20,8 @@ use crate::automation::mcp::McpServerEntry;
 pub const YESES: usize = 5;
 /// Yeses in a row since the last offer was answered, before the next one.
 pub const YESES_AFTER_ANSWER: usize = 10;
-/// How far back [`CrewStore::done_alone`] looks.
-const DONE_ALONE_MS: u64 = 7 * 24 * 60 * 60 * 1000;
+/// How far back all of this looks. The ledger keeps some older entries.
+const LOOK_BACK_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 /// "Should I just do it from now on?"
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -36,6 +36,10 @@ pub struct RuleOffer {
     pub tool_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_server: Option<String>,
+    /// The rule covers every file, not only those of the yeses. The offer has
+    /// to say so.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub all_files: bool,
     pub yeses: usize,
     pub last_at: u64,
     /// The newest of the allowed requests, which the rule is made from.
@@ -82,7 +86,7 @@ fn offer_id(member: &CrewMember, matcher: &RuleMatch) -> String {
 fn is_plain_yes(request: &ApprovalRequest) -> bool {
     request.state == RequestState::Answered
         && request.always_asks.is_none()
-        && !request.sends
+        && !request.beyond_offer
         && request.answer.as_ref().is_some_and(|answer| {
             !answer.edited
                 && answer.option_id.is_some()
@@ -91,8 +95,8 @@ fn is_plain_yes(request: &ApprovalRequest) -> bool {
 }
 
 /// Whether a rule made from `request` would help `member`: none is there, on
-/// or off, and nothing would ask anyway. A shell is left out, because one rule
-/// for it covers every command.
+/// or off, and nothing would ask anyway. The name is looked at again, because
+/// entries of older hosts do not say that they are beyond an offer.
 fn may_be_offered(
     crew: &CrewState,
     member: &CrewMember,
@@ -105,18 +109,24 @@ fn may_be_offered(
         .iter()
         .any(|rule| rule.member_id == member.id && rule.matcher.covers(request));
     !has_rule
-        && request.kind.as_deref() != Some("execute")
-        && request
-            .tool_name
-            .as_deref()
-            .is_some_and(|tool| !may_send(tool))
+        && !known.beyond_offer(request)
         && fired_guard(member, request, &known, registry).is_none()
 }
 
-/// The offers in `requests`, oldest first there, newest first here. `answered`
-/// holds the time of the newest yes of each offer that was answered.
+/// Whether a rule made from `request` covers every file.
+fn covers_all_files(request: &ApprovalRequest) -> bool {
+    let kind = request.kind.as_deref();
+    let of_agent = request.mcp_server.is_none();
+    (of_agent && matches!(kind, Some("read" | "edit" | "move" | "search")))
+        || request.tool_name.as_deref().is_some_and(names_files)
+}
+
+/// The offers in `requests` since `since`, oldest first there, newest first
+/// here. `answered` holds the time of the newest yes of each offer that was
+/// answered.
 fn offers_in(
     crew: &CrewState,
+    since: u64,
     requests: &[ApprovalRequest],
     answered: &BTreeMap<String, u64>,
     registry: &[McpServerEntry],
@@ -129,7 +139,8 @@ fn offers_in(
             RequestState::Answered | RequestState::Expired
         );
         let member = request.member_id.as_deref().and_then(|id| crew.member(id));
-        let Some(member) = member.filter(|m| asked && request.created_at >= m.created_at) else {
+        let counted = asked && request.resolved_at() >= since;
+        let Some(member) = member.filter(|m| counted && request.created_at >= m.created_at) else {
             continue;
         };
         let id = offer_id(member, &RuleMatch::of(request));
@@ -162,6 +173,7 @@ fn offers_in(
             label: tool_label(row.newest),
             tool_name: row.newest.tool_name.clone(),
             mcp_server: row.newest.mcp_server.clone(),
+            all_files: covers_all_files(row.newest),
             yeses: row.yeses,
             last_at: row.newest.resolved_at(),
             newest: row.newest.clone(),
@@ -178,13 +190,27 @@ fn tool_label(request: &ApprovalRequest) -> String {
         .unwrap_or_else(|| "Something else".to_string())
 }
 
-/// [`CrewStore::rule_offers`] with the MCP servers the host knows. Without an
-/// automation service it knows none, and then no app's tool is offered.
-#[must_use]
-pub fn rule_offers(crew: &CrewStore, only: Option<&str>) -> Vec<RuleOffer> {
+/// The MCP servers the host knows. Without an automation service it knows
+/// none, and then no app's tool is offered.
+fn known_apps() -> Vec<McpServerEntry> {
     let service = crate::automation::service::installed();
     let registry = service.map(|service| service.engine().mcp().servers(""));
-    crew.rule_offers(only, &registry.unwrap_or_default())
+    registry.unwrap_or_default()
+}
+
+/// The rules to offer now, for everyone on the crew or for `only`.
+#[must_use]
+pub fn rule_offers(crew: &CrewStore, only: Option<&str>) -> Vec<RuleOffer> {
+    crew.rule_offers(only, &known_apps())
+}
+
+/// Makes the rule of the offer `id`. `None` when it is no longer open.
+pub fn accept_offer(
+    crew: &CrewStore,
+    id: &str,
+    device: Option<String>,
+) -> Result<Option<ApprovalRule>, CrewError> {
+    crew.accept_offer(id, &known_apps(), device)
 }
 
 impl CrewStore {
@@ -195,34 +221,58 @@ impl CrewStore {
         registry: &[McpServerEntry],
     ) -> Vec<RuleOffer> {
         let crew = self.state();
+        let since = now_ms().saturating_sub(LOOK_BACK_MS);
         let mut offers = self
             .requests
-            .read(|requests, answered| offers_in(&crew, requests, answered, registry));
+            .read(|requests, answered| offers_in(&crew, since, requests, answered, registry));
         offers.retain(|offer| only.is_none_or(|only| offer.member_id == only));
         offers
     }
 
-    /// Makes the rule of `offer`. When the rule is deleted later, the yeses
-    /// from before it do not offer it again.
-    pub fn accept_offer(
+    /// Makes the rule of the offer `id`. `None` when it is not open any more:
+    /// the ledger or the rules changed since the person saw it.
+    pub(crate) fn accept_offer(
         &self,
-        offer: &RuleOffer,
+        id: &str,
+        registry: &[McpServerEntry],
         device: Option<String>,
-    ) -> Result<ApprovalRule, CrewError> {
-        let rule = self.rule_from_request(&offer.newest, Some(&offer.label), device)?;
-        if self
-            .requests
-            .answer_offer(&offer.id, offer.last_at)
-            .is_err()
-        {
-            log::warn!("[crew-approvals] an accepted offer could not be noted");
-        }
-        Ok(rule)
+    ) -> Result<Option<ApprovalRule>, CrewError> {
+        // No rule changes between the look and the save.
+        let _writer = self.writer.lock();
+        let offers = self.rule_offers(None, registry);
+        let Some(offer) = offers.into_iter().find(|offer| offer.id == id) else {
+            return Ok(None);
+        };
+        self.save_rule(&offer.newest, &offer.label, device, true)
+            .map(Some)
     }
 
     /// The member goes on asking; see [`YESES_AFTER_ANSWER`].
     pub fn keep_asking(&self, offer: &RuleOffer) -> Result<(), CrewError> {
-        self.requests.answer_offer(&offer.id, offer.last_at)
+        let answered = BTreeMap::from([(offer.id.clone(), offer.last_at)]);
+        self.requests.answer_offers(answered)
+    }
+
+    /// A person deleted `rule`: what it covered so far does not offer it
+    /// again.
+    pub(super) fn hold_offers(&self, rule: &ApprovalRule) {
+        let crew = self.state();
+        let Some(member) = crew.member(&rule.member_id) else {
+            return;
+        };
+        let mut held = BTreeMap::new();
+        self.requests.read(|requests, _| {
+            for request in requests.iter().filter(|request| {
+                request.member_id.as_deref() == Some(&member.id) && rule.matcher.covers(request)
+            }) {
+                let id = offer_id(member, &RuleMatch::of(request));
+                let newest = held.entry(id).or_insert(0);
+                *newest = request.resolved_at().max(*newest);
+            }
+        });
+        if !held.is_empty() && self.requests.answer_offers(held).is_err() {
+            log::warn!("[crew-approvals] the offers of a deleted rule could not be held back");
+        }
     }
 
     /// What the members on the crew, or `only`, did without asking since
@@ -230,7 +280,7 @@ impl CrewStore {
     #[must_use]
     pub fn done_alone(&self, only: Option<&str>, since: u64) -> DoneAloneView {
         let crew = self.state();
-        let since = since.max(now_ms().saturating_sub(DONE_ALONE_MS));
+        let since = since.max(now_ms().saturating_sub(LOOK_BACK_MS));
         let mut groups: Vec<DoneAlone> = Vec::new();
         self.requests.read(|requests, _| {
             let mut places: HashMap<(&str, Option<&str>, String), usize> = HashMap::new();

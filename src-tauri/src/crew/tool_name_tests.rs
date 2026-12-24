@@ -288,6 +288,18 @@ fn what_may_run_commands_is_told_strictly() {
 }
 
 #[test]
+fn a_tool_whose_arguments_say_what_it_does_is_generic() {
+    for name in [
+        "run_tool", "mcp__hub__MULTI_EXECUTE_TOOL", "manage_messages", "mcp__crm__api_request", "call", "list_actions", "graphql", "http_post",
+    ] {
+        assert!(is_generic(name), "generic: {name}");
+    }
+    for name in ["Edit", "Write", "mcp__mail__create_draft", "mcp__mail__label_mail", "mcp__api__get_event", ""] {
+        assert!(!is_generic(name), "says what it does: {name}");
+    }
+}
+
+#[test]
 fn a_plain_name_leaves_the_app_out() {
     for (name, plain) in [
         ("mcp__mail__create_draft", "Create draft"), ("mcp__files__write-file", "Write file"), ("Edit", "Edit"), ("NotebookEdit", "NotebookEdit"),
