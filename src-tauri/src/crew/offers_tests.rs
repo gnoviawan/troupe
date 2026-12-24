@@ -154,7 +154,7 @@ fn anything_but_a_plain_yes_ends_the_row() {
             (r.state, r.answer) = (RequestState::Expired, None);
         }),
         ("a guard", |r| r.always_asks = Some("payments".into())),
-        ("arguments that say what it does", |r| r.beyond_offer = true),
+        ("a file outside the folder", |r| r.beyond_offer = true),
     ];
     for (name, change) in changes {
         let mut crew = crew();
@@ -220,20 +220,21 @@ fn what_no_rule_should_cover_is_not_offered() {
 }
 
 #[test]
-fn an_offer_for_files_says_that_it_covers_all_of_them() {
+fn an_offer_for_files_says_that_it_covers_all_in_the_folder() {
     let mut crew = crew();
-    for (tool, all_files) in [
+    for (tool, in_folder) in [
         ("Edit", true),
         ("Write", true),
-        ("mcp__mail__create_document", true),
+        // Its documents are in no folder of the chat.
+        ("mcp__mail__create_document", false),
         ("mcp__mail__label_mail", false),
     ] {
         crew.yeses(tool, 5);
         let offers = crew.offers();
         let offer = offers.iter().find(|o| o.tool_name.as_deref() == Some(tool));
         let shown = json!(offer.unwrap());
-        assert_eq!(shown["allFiles"] == true, all_files, "{tool}");
-        assert_eq!(shown.get("allFiles").is_some(), all_files, "{tool}");
+        assert_eq!(shown["allFilesInFolder"] == true, in_folder, "{tool}");
+        assert_eq!(shown.get("allFilesInFolder").is_some(), in_folder, "{tool}");
     }
 }
 

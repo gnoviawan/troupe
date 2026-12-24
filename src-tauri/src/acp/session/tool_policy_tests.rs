@@ -391,18 +391,25 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
 }
 
-/// Links in `root` to protected files, and a protected folder that is a link.
+/// Links in `root`: to files that ask, and to one that does not.
 #[cfg(unix)]
 fn linked(root: &Path, elsewhere: &Path) -> Option<Vec<(PathBuf, bool, bool)>> {
     use std::os::unix::fs::symlink;
     std::fs::create_dir(root.join(".git")).unwrap();
+    std::fs::create_dir(root.join("plain")).unwrap();
     symlink(root.join(".git"), root.join("hidden")).unwrap();
-    symlink(elsewhere, root.join(".codex")).unwrap();
+    symlink(root.join("plain"), root.join(".codex")).unwrap();
     symlink(root.join("ROLE.md"), root.join("link.md")).unwrap();
+    symlink(elsewhere, root.join("out")).unwrap();
+    symlink(elsewhere.join("later.md"), root.join("later.md")).unwrap();
+    symlink(root.join("plain"), root.join("docs")).unwrap();
     Some(vec![
         (root.join("hidden/config"), true, true),
         (root.join(".codex/config.toml"), true, true),
         (root.join("link.md"), false, true),
+        (root.join("out/notes.md"), true, true),
+        (root.join("later.md"), true, true),
+        (root.join("docs/notes.md"), false, false),
     ])
 }
 
@@ -412,7 +419,7 @@ fn linked(_: &Path, _: &Path) -> Option<Vec<(PathBuf, bool, bool)>> {
 }
 
 #[test]
-fn a_member_asks_for_files_that_allow_commands_and_to_change_its_role() {
+fn a_member_asks_for_files_elsewhere_and_for_those_that_allow_commands_or_steer_it() {
     let f = Fixture::new(&[]);
     let root = f.root();
     let elsewhere = tempfile::tempdir().unwrap();
@@ -421,19 +428,23 @@ fn a_member_asks_for_files_that_allow_commands_and_to_change_its_role() {
     // (the file, whether reading it asks, whether changing it does)
     let mut files = vec![
         (root.join("notes.md"), false, false),
+        (root.join("new/../new/notes.md"), false, false),
         (root.join("ROLE-notes.md"), false, false),
-        (elsewhere.join("notes.md"), false, false),
-        (PathBuf::from("notes.md"), false, false),
+        (elsewhere.join("notes.md"), true, true),
+        (root.join("../notes.md"), true, true),
+        // The home folder: a shell runs this file when it starts.
+        (elsewhere.join(".bashrc"), true, true),
+        (PathBuf::from("~/.bashrc"), true, true),
+        // It is in the folder the agent is in now, which may be another one.
+        (PathBuf::from("notes.md"), true, true),
         (root.join(".claude/settings.json"), true, true),
         (root.join(".Claude/settings.json"), true, true),
-        (elsewhere.join(".claude/settings.json"), true, true),
-        (root.join("docs/../.mcp.json"), true, true),
+        (root.join("new/../.mcp.json"), true, true),
         (root.join(".git/hooks/pre-commit"), true, true),
         (root.join(".env.local"), true, true),
-        (PathBuf::from("~/.npmrc"), true, true),
         (root.join("ROLE.md"), false, true),
-        (root.join("docs/../Role.MD"), false, true),
-        (elsewhere.join("ROLE.md"), false, true),
+        (root.join("new/../Role.MD"), false, true),
+        (elsewhere.join("ROLE.md"), true, true),
     ];
     if let Some(links) = linked(&root, &elsewhere) {
         files.extend(links);
@@ -449,16 +460,19 @@ fn a_member_asks_for_files_that_allow_commands_and_to_change_its_role() {
             let mut policies = ToolPolicies::default();
             policies.note_crew_call("chat", "one", Some(kind), Some(tool), Some(tool), Some(&json!({})));
             let mut request = tool_call("one", None, &[]);
-            assert!(policies.names_protected_file("chat", Some(&root), &request), "{case}: no file yet");
+            assert!(!policies.crew_paths_permitted("chat", Some(&root), &request), "{case}: no file yet");
             // The file is told by an update before the request.
             policies.note_crew_paths("chat", "one", Some(vec![file.clone()]));
             policies.note_crew_paths("chat", "one", None);
-            assert_eq!(policies.names_protected_file("chat", Some(&root), &request), asks, "{case}");
-            assert!(policies.names_protected_file("chat", None, &request), "{case}: no folder");
-            // Or by the arguments alone.
+            assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), !asks, "{case}");
+            assert!(!policies.crew_paths_permitted("chat", None, &request), "{case}: no folder");
+            // One more file that asks makes the call ask.
+            policies.note_crew_paths("chat", "one", Some(vec![file.clone(), elsewhere.join("b.md")]));
+            assert!(!policies.crew_paths_permitted("chat", Some(&root), &request), "{case}: and another");
+            // Or it is told by the arguments alone.
             policies.note_crew_paths("chat", "one", Some(Vec::new()));
             request.fields.raw_input = Some(json!({ "file_path": file }));
-            assert_eq!(policies.names_protected_file("chat", Some(&root), &request), asks, "{case}");
+            assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), !asks, "{case}");
         }
     }
 }

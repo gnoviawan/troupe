@@ -133,7 +133,7 @@ fn a_guard_reads_the_name_with_the_apps_own_in_front() {
 }
 
 #[test]
-fn a_rule_from_an_offer_never_covers_a_protected_file() {
+fn a_rule_from_an_offer_covers_a_file_only_in_the_chats_own_folder() {
     for tool in ["Read", "Edit", "Write"] {
         let request = ApprovalRequest {
             kind: Some(if tool == "Read" { "read" } else { "edit" }.into()),
@@ -142,22 +142,22 @@ fn a_rule_from_an_offer_never_covers_a_protected_file() {
             mcp_server: None,
             ..request()
         };
-        for (offered, protected_file) in
-            [(true, false), (true, true), (false, false), (false, true)]
+        for (offered, in_own_folder) in [(true, true), (true, false), (false, true), (false, false)]
         {
             let (_dir, store) = store(SubagentApprovals::Ask);
             store.save_rule(&request, tool, None, offered).unwrap();
             let context = GuardContext {
-                protected_file,
+                in_own_folder,
                 ..GuardContext::from_raw(Some(&json!({ "file_path": "/a.md" })))
             };
             let mut entry = request.clone();
             let option = store.approve_request(&mut entry, &context, &registry(), false);
-            let case = format!("{tool}, offered {offered}, protected {protected_file}");
-            assert_eq!(entry.beyond_offer, protected_file, "{case}");
+            let case = format!("{tool}, offered {offered}, own folder {in_own_folder}");
+            // A yes to a file elsewhere offers nothing either.
+            assert_eq!(entry.beyond_offer, !in_own_folder, "{case}");
             assert_eq!(
                 option.unwrap().is_some(),
-                !(offered && protected_file),
+                in_own_folder || !offered,
                 "{case}"
             );
         }

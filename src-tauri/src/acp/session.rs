@@ -639,7 +639,7 @@ impl DriverState {
 
     pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let mut details = self.tool_policies.details(session, call);
-        details.3.protected_file = self.tool_policies.names_protected_file(session, self.canonical_root(session).as_deref(), call);
+        details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
         details
     }
 

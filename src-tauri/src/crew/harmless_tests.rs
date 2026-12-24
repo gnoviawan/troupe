@@ -15,8 +15,11 @@ fn request(tool: &str, kind: &str) -> ApprovalRequest {
     .unwrap()
 }
 
+/// Whether the call is, with its file in the folder of the chat.
 fn is_harmless(tool: &str, kind: &str, arguments: &Value) -> bool {
-    GuardContext::from_raw(Some(arguments)).is_harmless(&request(tool, kind))
+    let mut context = GuardContext::from_raw(Some(arguments));
+    context.in_own_folder = true;
+    context.is_harmless(&request(tool, kind))
 }
 
 /// A call of an app's tool.
@@ -364,6 +367,7 @@ fn updates_of_one_call_add_up() {
             next.keep(&all);
             all = next;
         }
+        all.in_own_folder = true;
         all.is_harmless(&request(tool, kind))
     };
     let (nothing, file) = (json!({}), json!({ "file_path": "/a.md" }));

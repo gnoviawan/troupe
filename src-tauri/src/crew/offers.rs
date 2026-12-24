@@ -10,10 +10,10 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::approvals::{fired_guard, ApprovalRule, GuardContext, RuleMatch};
-use super::harmless::known_tool;
+use super::harmless::{known_tool, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{names_files, plain_name};
+use super::tool_name::plain_name;
 use super::{CrewError, CrewMember, CrewState, CrewStore};
 use crate::automation::mcp::McpServerEntry;
 
@@ -37,10 +37,11 @@ pub struct RuleOffer {
     pub tool_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mcp_server: Option<String>,
-    /// The rule covers every file, not only those of the yeses. The offer has
-    /// to say so.
+    /// The rule is for the agent's own file tool. It covers all files in the
+    /// folder of the chat but the protected ones, not only those of the yeses,
+    /// and none outside. The offer has to say so.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub all_files: bool,
+    pub all_files_in_folder: bool,
     pub yeses: usize,
     pub last_at: u64,
     /// The newest of the allowed requests, which the rule is made from.
@@ -105,21 +106,19 @@ fn may_be_offered(
     registry: &[McpServerEntry],
 ) -> bool {
     let nothing_said = GuardContext::from_raw(Some(&json!({})));
-    let tool_name = request.tool_name.as_deref().unwrap_or_default();
-    let is_known = known_tool(request.kind.as_deref(), tool_name, &BTreeSet::new()).is_some();
     let has_rule = crew
         .rules
         .iter()
         .any(|rule| rule.member_id == member.id && rule.matcher.covers(request));
-    !has_rule && is_known && fired_guard(member, request, &nothing_said, registry).is_none()
+    !has_rule
+        && tool_of(request).is_some()
+        && fired_guard(member, request, &nothing_said, registry).is_none()
 }
 
-/// Whether a rule made from `request` covers every file.
-fn covers_all_files(request: &ApprovalRequest) -> bool {
-    let kind = request.kind.as_deref();
-    let of_agent = request.mcp_server.is_none();
-    (of_agent && matches!(kind, Some("read" | "edit" | "move" | "search")))
-        || request.tool_name.as_deref().is_some_and(names_files)
+/// The tool of `request`, when its name says that it is harmless.
+fn tool_of(request: &ApprovalRequest) -> Option<KnownTool> {
+    let name = request.tool_name.as_deref().unwrap_or_default();
+    known_tool(request.kind.as_deref(), name, &BTreeSet::new())
 }
 
 /// The offers in `requests` since `since`, oldest first there, newest first
@@ -174,7 +173,7 @@ fn offers_in(
             label: tool_label(row.newest),
             tool_name: row.newest.tool_name.clone(),
             mcp_server: row.newest.mcp_server.clone(),
-            all_files: covers_all_files(row.newest),
+            all_files_in_folder: tool_of(row.newest) == Some(KnownTool::File),
             yeses: row.yeses,
             last_at: row.newest.resolved_at(),
             newest: row.newest.clone(),

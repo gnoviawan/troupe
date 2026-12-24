@@ -5031,7 +5031,7 @@
             "memberId": "ana",
             "label": "Edit",
             "toolName": "Edit",
-            "allFiles": true,
+            "allFilesInFolder": true,
             "yeses": 7,
             "lastAt": 1766019500000
           }

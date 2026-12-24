@@ -248,24 +248,24 @@ impl ToolPolicies {
         if let (Some(seen), Some(paths)) = (seen, paths) { seen.paths = paths; }
     }
 
-    /// Whether a file tool's `call` is for a file that may not be used without
-    /// asking wherever it is ([`is_protected`]), or the host cannot tell. A
-    /// member's role may be read: what is written there steers its later turns.
-    pub(super) fn names_protected_file(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+    /// Whether every file that a crew member's `call` names is one a headless
+    /// session could touch ([`path_permitted`]), and it names one. Only an
+    /// absolute path says where a file is: the agent may have changed its
+    /// folder. A member's role may be read, but not changed: what is written
+    /// there steers its later turns.
+    pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+        let Some(root) = root else { return false; };
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
         let reads = call.fields.kind.or_else(|| seen.and_then(|s| s.kind)) == Some(ToolKind::Read);
         let argument = call.fields.raw_input.as_ref().and_then(|raw| raw.get("file_path")?.as_str());
         let mut paths = paths_of(call, seen);
         paths.extend(argument.map(Path::new));
-        let is_open = |path: &Path| {
-            let Some(root) = root else { return false; };
-            let is_free = |path: &Path| {
-                !is_protected(path.strip_prefix(root).unwrap_or(path)) && (reads || !is_role_file(path))
-            };
-            // Both what it is called and what a link leads to.
-            is_free(path) && resolve(root, path).is_some_and(|path| is_free(&path))
+        let is_free = |path: &Path| {
+            !is_protected(path.strip_prefix(root).unwrap_or(path)) && (reads || !is_role_file(path))
         };
-        paths.is_empty() || !paths.into_iter().all(is_open)
+        // Both what it is called and what a link leads to.
+        paths_permitted(Some(root), &paths)
+            && paths.iter().all(|path| is_free(path) && resolve(root, path).is_some_and(|path| is_free(&path)))
     }
 
     pub(super) fn forget_crew(&mut self, session: &str) {
