@@ -14,6 +14,7 @@ fn in_mode(mode: &str) -> SessionControls {
         modes: Some(json!({ "currentModeId": mode })),
         models: None,
         controls_seq: 1,
+        options_seq: None,
     }
 }
 
@@ -28,19 +29,19 @@ type AgentModes = (&'static str, &'static str, &'static [(&'static str, u8)]);
 fn every_mode_the_agents_report_has_its_level() {
     let agents: [AgentModes; 6] = [
         (CLAUDE, "default", &[
-            ("default", ASKS), ("acceptEdits", PARTLY), ("plan", ASKS),
-            ("auto", SELF_REVIEW), ("bypassPermissions", NEVER_ASKS),
+            ("default", ASKS), ("acceptEdits", PARTLY), ("auto", SELF_REVIEW),
+            ("bypassPermissions", NEVER_ASKS),
         ]),
         (CODEX, "agent", &[
             ("read-only", ASKS), ("workspace-write", PARTLY),
             ("agent", SELF_REVIEW), ("agent-full-access", NEVER_ASKS),
         ]),
-        (CURSOR, "agent", &[("agent", SELF_REVIEW), ("plan", ASKS), ("ask", ASKS)]),
+        (CURSOR, "agent", &[("agent", SELF_REVIEW), ("ask", ASKS)]),
         (DEVIN, "accept-edits", &[
             ("accept-edits", PARTLY), ("smart", SELF_REVIEW), ("ask", ASKS),
             ("plan", ASKS), ("bypass", NEVER_ASKS),
         ]),
-        (ANTIGRAVITY, "default", &[("default", ASKS), ("accept-edits", PARTLY), ("plan", ASKS)]),
+        (ANTIGRAVITY, "default", &[("default", ASKS), ("accept-edits", PARTLY)]),
         // Its `auto` approves everything, and its start mode is the user's.
         (GOOSE, "approve", &[
             ("approve", ASKS), ("smart_approve", SELF_REVIEW), ("auto", NEVER_ASKS), ("chat", ASKS),
@@ -128,9 +129,34 @@ fn a_mode_option_follows_the_mode_and_another_option_its_own_value() {
 
 #[test]
 fn an_on_off_option_asks_less_by_what_it_names() {
-    for (id, value) in [("sandbox", json!(false)), ("auto_approval", json!(true)), ("skip_permissions", json!(true))] {
+    for (id, value) in [
+        ("sandbox", json!(false)), ("auto_approval", json!(true)), ("auto_approve", json!(true)),
+        ("skip_permissions", json!(true)),
+    ] {
         assert!(option_asks_less(None, CLAUDE, ASKS, id, &value), "{id}");
         assert!(!option_asks_less(None, CLAUDE, ASKS, id, &json!(value == json!(false))), "{id}");
+    }
+}
+
+#[test]
+fn an_option_that_turns_every_question_off_is_found_in_what_a_chat_reports() {
+    let found = |id: &str, value: Value| {
+        let options = json!([
+            { "id": "mode", "category": "mode", "currentValue": "yolo" },
+            { "id": "model", "currentValue": "auto" },
+            { "id": id, "currentValue": value },
+        ]);
+        option_that_never_asks(&options).map(str::to_string)
+    };
+    for (id, value) in [("auto_approve", json!(true)), ("approval_policy", json!("never"))] {
+        assert_eq!(found(id, value).as_deref(), Some(id));
+    }
+    for (id, value) in [
+        ("auto_approve", json!(false)), ("approval_policy", json!("on-request")),
+        // The agent may still ask before it acts outside a sandbox.
+        ("sandbox", json!(false)), ("sandbox_mode", json!("danger-full-access")),
+    ] {
+        assert_eq!(found(id, value), None, "{id}");
     }
 }
 
@@ -207,19 +233,58 @@ fn the_best_asking_mode_lets_the_agent_act_once_the_user_agrees() {
         (CODEX, "read-only", false),
         (GOOSE, "approve", false),
         (ANTIGRAVITY, "default", false),
+        ("cline", "act", false),
         (CURSOR, "ask", true),
         (DEVIN, "ask", true),
-        ("opencode", "plan", true),
-        ("opencode-v2", "plan", true),
-        ("kilo", "plan", true),
-        ("cline", "plan", true),
-        ("github-copilot-cli", "plan", true),
+        ("kilo", "ask", true),
         ("nca", "plan", true),
     ] {
         assert_eq!(listed_asking_mode(agent), Some(mode), "{agent}");
         assert_eq!(rating(agent, mode).map(|r| r.read_only), Some(read_only), "{agent}");
     }
-    assert_eq!(listed_asking_mode("someone"), None);
+    for agent in ["opencode", "opencode-v2", "github-copilot-cli", "someone"] {
+        assert_eq!(listed_asking_mode(agent), None, "{agent}");
+    }
+}
+
+/// Without settings of the user, every OpenCode mode runs commands unasked:
+/// `plan` refuses edits only.
+#[test]
+fn opencode_has_no_mode_that_asks() {
+    for agent in ["opencode", "acp-registry:opencode-v2"] {
+        for mode in ["build", "plan"] {
+            assert_eq!(rating(agent, mode), Some(acts(NEVER_ASKS)), "{agent} {mode}");
+            // An ordinary chat starts in one of them, so a device that may not
+            // approve may switch between them.
+            assert!(!mode_asks_less(None, agent, start_baseline(agent), mode), "{agent} {mode}");
+        }
+        assert_eq!(unset_mode(agent), Some("build"), "{agent}");
+    }
+    // Copilot may ask; the host does not know.
+    assert_eq!(unset_mode("github-copilot-cli"), None);
+
+    let none = BTreeMap::new();
+    let setup = |agent: &'static str, mode: Option<&'static str>, asks: bool| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: asks,
+    };
+    assert!(setup_asks_less(None, setup("opencode", Some("plan"), true)));
+    assert!(!setup_asks_less(None, setup("opencode", Some("build"), false)));
+    assert!(unsets_a_known_mode(setup(CLAUDE, Some("default"), false), setup("opencode", None, false)));
+}
+
+/// A mode that only plans by its name may still run commands.
+#[test]
+fn a_plan_mode_counts_only_where_commands_are_covered() {
+    for (agent, covered) in [
+        (DEVIN, true), ("kilo", true), ("nca", true), ("cline", true),
+        (CLAUDE, false), (CURSOR, false), (ANTIGRAVITY, false), ("github-copilot-cli", false),
+        ("opencode", false),
+    ] {
+        assert_eq!(asking_rank(agent, "plan").is_some(), covered, "{agent}");
+    }
 }
 
 /// The names that mean different things in different agents.
@@ -232,11 +297,13 @@ fn a_mode_is_judged_by_its_agent_and_a_name_alone_only_when_it_is_clear() {
     assert_eq!(reach(CURSOR, "ask"), Some(ASKS));
     for (agent, mode) in [
         ("someone", "auto"), ("someone", "agent"), ("someone", "smart"), ("someone", "approve"),
-        ("opencode", "build"), ("cline", "act"), (GOOSE, "architect"),
+        (GOOSE, "architect"), (GOOSE, "default"), ("kilo", "code"), ("kilo", "default"),
+        ("opencode", "manual"), ("opencode", "accept-edits"),
     ] {
         assert_eq!(rating(agent, mode), None, "{agent} {mode}");
         assert_eq!(asking_rank(agent, mode), None, "{agent} {mode}");
     }
+    assert_eq!(reach("kilo", "yolo"), Some(NEVER_ASKS));
     assert_eq!(reach("someone", "default"), Some(ASKS));
     assert_eq!(reach("someone", "accept-edits"), Some(PARTLY));
     assert_eq!(reach("someone", "yolo"), Some(NEVER_ASKS));

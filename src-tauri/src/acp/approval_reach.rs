@@ -6,8 +6,8 @@
 //! Agents name their own modes, and most names say nothing about approvals,
 //! so a mode this table does not know counts as asking and is logged. One name
 //! can mean different things: `auto` approves everything in Goose and reviews
-//! itself in Claude. So an agent's own list ([`AGENT_MODES`]) comes first, and
-//! a name alone counts only for the agents without one.
+//! itself in Claude. So an agent's own list ([`AGENT_MODES`]) comes first. For
+//! a device, a mode that is missing there still counts by its name.
 
 use std::collections::BTreeMap;
 
@@ -46,41 +46,48 @@ const fn acts(reach: u8) -> Rating {
 
 const ANSWERS: Rating = Rating { reach: ASKS, read_only: true };
 
-/// The modes of the agents whose meaning is known from their source or their
-/// sessions, by registry id. The first asking one that is not read-only, else
-/// the first asking one, is the best to put a chat in. A mode that is missing
-/// here is one the host cannot vouch for, such as `build` of OpenCode, which
-/// follows the user's OpenCode settings.
+/// The modes of the agents whose meaning is known from their source, their own
+/// words or their sessions, by registry id. The first asking one that is not
+/// read-only, else the first asking one, is the best to put a chat in.
+///
+/// A mode counts as asking or read-only only when that is known for shell
+/// commands too: a "plan" mode may stop edits alone. One the host cannot vouch
+/// for is missing here: `plan` of Antigravity, Copilot and Cursor, which say
+/// nothing about commands, and of Claude, where the agent may judge them itself
+/// (`useAutoModeDuringPlan`).
 static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
-    ("antigravity-acp", &[
-        ("default", acts(ASKS)), ("accept-edits", acts(PARTLY)), ("plan", ANSWERS),
-    ]),
+    ("antigravity-acp", &[("default", acts(ASKS)), ("accept-edits", acts(PARTLY))]),
     ("claude-acp", &[
-        ("default", acts(ASKS)), ("acceptEdits", acts(PARTLY)), ("plan", ANSWERS),
-        ("auto", acts(SELF_REVIEW)), ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", ANSWERS),
+        ("default", acts(ASKS)), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
+        ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", ANSWERS),
     ]),
-    ("cline", &[("plan", ANSWERS)]),
+    // Both ask about every tool while the option `auto_approve` is off.
+    ("cline", &[("act", acts(ASKS)), ("plan", acts(ASKS))]),
+    // `read-only` runs commands in a sandbox that cannot write.
     ("codex-acp", &[
         ("read-only", acts(ASKS)), ("workspace-write", acts(PARTLY)),
         ("agent", acts(SELF_REVIEW)), ("agent-full-access", acts(NEVER_ASKS)),
     ]),
-    ("cursor", &[("agent", acts(SELF_REVIEW)), ("ask", ANSWERS), ("plan", ANSWERS)]),
+    ("cursor", &[("agent", acts(SELF_REVIEW)), ("ask", ANSWERS)]),
     ("devin", &[
         ("accept-edits", acts(PARTLY)), ("smart", acts(SELF_REVIEW)), ("ask", ANSWERS),
         ("plan", ANSWERS), ("bypass", acts(NEVER_ASKS)),
     ]),
-    ("github-copilot-cli", &[("plan", ANSWERS), ("autopilot", acts(NEVER_ASKS))]),
+    ("github-copilot-cli", &[("autopilot", acts(NEVER_ASKS))]),
     ("goose", &[
         ("approve", acts(ASKS)), ("smart_approve", acts(SELF_REVIEW)), ("auto", acts(NEVER_ASKS)),
         ("chat", ANSWERS),
     ]),
-    ("kilo", &[("plan", ANSWERS)]),
+    // Commands that only read run, all others are refused or asked about.
+    ("kilo", &[("ask", ANSWERS), ("plan", ANSWERS)]),
     // Its `ask` asks only about commands it finds dangerous.
     ("nca", &[
-        ("plan", ANSWERS), ("ask", acts(PARTLY)), ("dont-ask", acts(PARTLY)),
+        ("plan", ANSWERS), ("ask", acts(PARTLY)), ("dont-ask", ANSWERS),
         ("accept-edits", acts(PARTLY)), ("bypass", acts(NEVER_ASKS)),
     ]),
-    ("opencode", &[("plan", ANSWERS)]),
+    // Without settings of the user both run every command, and `plan` only
+    // refuses edits.
+    ("opencode", &[("build", acts(NEVER_ASKS)), ("plan", acts(NEVER_ASKS))]),
 ];
 
 /// Lowercase, without a URL-style prefix, `-`, `_` and spaces.
@@ -133,6 +140,11 @@ fn listed_modes(agent: &str) -> &'static [(&'static str, Rating)] {
     listed.map_or(&[], |(_, modes)| modes)
 }
 
+/// Whether the host knows the modes of `agent` from more than their names.
+pub(crate) fn is_listed(agent: &str) -> bool {
+    !listed_modes(agent).is_empty()
+}
+
 /// The mode's place in its agent's list, and its rating there.
 fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
     let mode = normalized(mode);
@@ -141,13 +153,18 @@ fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
 }
 
 /// What `mode` lets `agent` do, or `None` when the host cannot vouch for it.
-/// `auto`, `agent` and `smart` say something only in an agent's own list.
+/// In an agent with a list, the name of a mode that is missing there counts
+/// only when it says that the mode never asks. In one without a list a name is
+/// a guess: enough to pick a mode, not to say that it asks. `auto`, `agent` and
+/// `smart` say nothing by name.
 pub(crate) fn rating(agent: &str, mode: &str) -> Option<Rating> {
     if let Some((_, rating)) = listed(agent, mode) {
         return Some(rating);
     }
     match (known_reach(mode)?, normalized(mode).as_str()) {
+        (NEVER_ASKS, _) => Some(acts(NEVER_ASKS)),
         (SELF_REVIEW, _) => None,
+        _ if is_listed(agent) => None,
         (_, "plan" | "dontask") => Some(ANSWERS),
         (reach, _) => Some(acts(reach)),
     }
@@ -168,6 +185,14 @@ pub(crate) fn asking_rank(agent: &str, mode: &str) -> Option<(bool, usize)> {
 pub(crate) fn listed_asking_mode(agent: &str) -> Option<&'static str> {
     let modes = listed_modes(agent).iter().map(|(mode, _)| *mode);
     modes.filter_map(|mode| Some((asking_rank(agent, mode)?, mode))).min().map(|(_, mode)| mode)
+}
+
+/// What a member that asks gets on `agent` with no mode chosen: its best asking
+/// mode, or the one it starts in and never asks in, so the host refuses its
+/// turns. `None` when the host does not know.
+pub(crate) fn unset_mode(agent: &str) -> Option<&'static str> {
+    let start = listed_modes(agent).first().map(|(mode, _)| *mode);
+    listed_asking_mode(agent).or(start.filter(|_| start_reach(agent) == Some(NEVER_ASKS)))
 }
 
 /// The registry ids of the agents whose modes the host knows.
@@ -192,6 +217,7 @@ pub fn start_reach(agent: &str) -> Option<u8> {
         "codex-acp" | "cursor" => Some(mode_reach("agent")),
         "devin" => Some(mode_reach("accept-edits")),
         "antigravity-acp" => Some(ASKS),
+        "opencode" => Some(mode_reach_on(agent, "build")),
         _ => None,
     }
 }
@@ -218,7 +244,7 @@ pub(crate) fn is_mode_id(id: &str) -> bool {
 /// Whether a config option of this id decides when the agent asks.
 fn is_approval_option(id: &str) -> bool {
     let id = normalized(id);
-    ["permission", "approval", "sandbox"].iter().any(|word| id.contains(word))
+    ["permission", "approv", "sandbox"].iter().any(|word| id.contains(word))
 }
 
 /// The reach of the value of an approval option. An on/off value depends on
@@ -236,6 +262,18 @@ fn option_reach(id: &str, value: &str) -> u8 {
     let id = normalized(id);
     let shortcut = ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word));
     if on == shortcut { NEVER_ASKS } else { ASKS }
+}
+
+/// The option among `options`, as an agent reports them, that turns every
+/// question off, such as `auto_approve` of Cline. A sandbox that is off does
+/// not: the agent may still ask.
+pub(crate) fn option_that_never_asks(options: &Value) -> Option<&str> {
+    let mut options = options.as_array()?.iter().filter(|option| !is_mode_option(option));
+    options.find_map(|option| {
+        let id = option["id"].as_str().filter(|id| !is_mode_id(id) && is_approval_option(id))?;
+        let reach = option_reach(id, value_text(&option["currentValue"]));
+        (reach == NEVER_ASKS && !normalized(id).contains("sandbox")).then_some(id)
+    })
 }
 
 /// The loosest reach of the approval options in `options`, modes left out.
@@ -289,7 +327,7 @@ impl StartSetup<'_> {
 #[must_use]
 pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool {
     !new.sets_mode()
-        && start_reach(new.agent).is_none()
+        && start_reach(new.agent).is_none_or(|reach| reach == NEVER_ASKS)
         && stored.reach() < NEVER_ASKS
         && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }

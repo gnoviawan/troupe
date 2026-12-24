@@ -17,7 +17,7 @@ use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::sink::{AcpEvent, EventSink, WsRelaySink};
 
-const CLAUDE_LIKE: &str = "bypassPermissions;default,acceptEdits,plan,bypassPermissions";
+const CLAUDE_LIKE: &str = "bypassPermissions;default,acceptEdits,dontAsk,bypassPermissions";
 
 struct Crew {
     host: Host,
@@ -224,7 +224,7 @@ async fn a_mode_chosen_for_the_member_stays_and_a_stricter_one_picked_in_the_cha
     crew.move_account(&chat).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
 
-    for (picked, runs) in [("plan", "plan"), ("bypassPermissions", "acceptEdits")] {
+    for (picked, runs) in [("dontAsk", "dontAsk"), ("bypassPermissions", "acceptEdits")] {
         crew.pick(&chat, picked).await;
         assert_eq!(crew.turn(&chat).await.unwrap(), runs, "after {picked}");
     }
@@ -279,12 +279,12 @@ async fn an_agent_that_asks_for_some_things_runs_and_one_without_modes_is_not_ju
     // Before a chat exists, the view says what the agent is known to do.
     crew.set("asking-partly", |_| {});
     assert_eq!(crew.asks("asking-partly"), asks(AskLevel::First, "default"));
-    let modes = "bypass;bypass,agent,accept-edits";
+    let modes = "bypassPermissions;bypassPermissions,agent,acceptEdits";
     let chat = crew.hire("asking-partly", modes, |_| {}).await;
-    assert_eq!(crew.turn(&chat).await.unwrap(), "accept-edits");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
     assert_eq!(
         crew.asks("asking-partly"),
-        asks(AskLevel::Some, "accept-edits")
+        asks(AskLevel::Some, "acceptEdits")
     );
 
     let chat = crew.hire("asking-modeless", "", |_| {}).await;
@@ -298,7 +298,9 @@ async fn a_mode_that_is_a_config_option_is_set_as_one() {
     let Some(crew) = Crew::start().await else {
         return;
     };
-    crew.set("asking-option", |_| {});
+    crew.set("asking-option", |member| {
+        member.brain.agent_id = "acp-registry:codex-acp".into()
+    });
     let env = [
         ("MOCK_MODES", "agent;read-only,agent,agent-full-access"),
         ("MOCK_MODE_OPTION", "1"),
@@ -319,28 +321,135 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         json!({
             "antigravity-acp": { "level": "first", "mode": "default" },
             "claude-acp": { "level": "first", "mode": "default" },
-            "cline": { "level": "first", "mode": "plan", "readOnly": true },
+            "cline": { "level": "first", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "first", "mode": "ask", "readOnly": true },
             "devin": { "level": "first", "mode": "ask", "readOnly": true },
-            "github-copilot-cli": { "level": "first", "mode": "plan", "readOnly": true },
             "goose": { "level": "first", "mode": "approve" },
-            "kilo": { "level": "first", "mode": "plan", "readOnly": true },
+            "kilo": { "level": "first", "mode": "ask", "readOnly": true },
             "nca": { "level": "first", "mode": "plan", "readOnly": true },
-            "opencode": { "level": "first", "mode": "plan", "readOnly": true },
+            "opencode": { "level": "never", "mode": "build" },
         })
     );
 }
 
-/// The view says that an unset member only plans, and says nothing about a
-/// mode it cannot judge once one is chosen.
 #[test]
-fn choosing_a_mode_is_the_way_out_of_only_planning() {
-    let mut member = test_member("asking-plans");
-    member.brain.agent_id = "acp-registry:opencode".into();
-    assert!(asks_of(&member, None).unwrap().read_only);
-    member.brain.mode = Some("build".into());
-    assert_eq!(asks_of(&member, None), None);
+fn the_view_says_what_a_chosen_mode_does_and_never_guesses_that_it_asks() {
+    let mut member = test_member("asking-chooses");
+    let mut asks_on = |agent: &str, mode: Option<&str>| {
+        member.brain.agent_id = agent.into();
+        member.brain.mode = mode.map(str::to_string);
+        asks_of(&member, None)
+    };
+    assert!(asks_on("cursor", None).unwrap().read_only);
+    assert_eq!(
+        asks_on("cursor", Some("agent")),
+        asks(AskLevel::Some, "agent")
+    );
+    assert_eq!(
+        asks_on("opencode", Some("plan")),
+        asks(AskLevel::Never, "plan")
+    );
+    assert_eq!(asks_on("claude-acp", Some("plan")), None);
+    assert_eq!(asks_on("github-copilot-cli", None), None);
+    // An agent the host knows nothing about but the names of its modes.
+    for mode in ["default", "plan", "ask"] {
+        assert_eq!(asks_on("someone", Some(mode)), None, "{mode}");
+    }
+    assert_eq!(
+        asks_on("someone", Some("yolo")),
+        asks(AskLevel::Never, "yolo")
+    );
+}
+
+/// Neither mode of OpenCode asks about commands, so the member does not run
+/// until the user picks one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_on_an_agent_that_never_asks_does_not_run() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-opencode";
+    let opencode = |member: &mut CrewMember| member.brain.agent_id = "opencode".into();
+    let chat = crew.hire(id, "build;build,plan", opencode).await;
+    match crew.turn(&chat).await {
+        Err(PromptTurnError::CannotAsk(refusal)) => {
+            assert_eq!(refusal.why, CannotAskWhy::NoAskingMode)
+        }
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.sent(&chat).await, 0);
+    assert_eq!(crew.asks(id), asks(AskLevel::Never, "build"));
+
+    crew.set(id, |member| member.brain.mode = Some("plan".into()));
+    assert_eq!(crew.turn(&chat).await.unwrap(), "plan");
+    assert_eq!(crew.asks(id), asks(AskLevel::Never, "plan"));
+    crew.stop_agents().await;
+}
+
+/// The agent says yes to the switch and stays in the mode it had.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stays_in_its_looser_mode_gets_no_prompt() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    for says in ["mode", "option"] {
+        let env = [
+            ("MOCK_MODES", CLAUDE_LIKE),
+            ("MOCK_MODE_OPTION", "both"),
+            ("MOCK_SET_MODE_STAY", says),
+        ];
+        let id = format!("asking-stays-by-{says}");
+        crew.set(&id, |_| {});
+        let chat = crew.open(&id, &env).await;
+        match crew.turn(&chat).await {
+            Err(PromptTurnError::CannotAsk(refusal)) => {
+                assert_eq!(
+                    refusal.why,
+                    CannotAskWhy::NotSet("default".into()),
+                    "{says}"
+                )
+            }
+            other => panic!("{says}: the turn was not refused: {other:?}"),
+        }
+        assert_eq!(crew.sent(&chat).await, 0, "{says}");
+    }
+
+    // One that switches and leaves its option as it was did what it was asked.
+    let env = [("MOCK_MODES", CLAUDE_LIKE), ("MOCK_MODE_OPTION", "both")];
+    crew.set("asking-old-option", |_| {});
+    let chat = crew.open("asking-old-option", &env).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    crew.stop_agents().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let cline = |member: &mut CrewMember| member.brain.agent_id = "cline".into();
+    let env = |value| [("MOCK_MODES", "act;act,plan"), ("MOCK_AUTO_APPROVE", value)];
+    crew.set("asking-cline", cline);
+    let chat = crew.open("asking-cline", &env("false")).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "act");
+    assert_eq!(crew.asks("asking-cline"), asks(AskLevel::First, "act"));
+
+    let id = "asking-cline-auto";
+    crew.set(id, cline);
+    let chat = crew.open(id, &env("true")).await;
+    let error = crew.turn(&chat).await.unwrap_err().into_message();
+    assert!(error.contains("the option auto_approve"), "{error}");
+    assert_eq!(crew.sent(&chat).await, 0);
+    // The user may choose it for the member, and the view says so.
+    crew.set(id, |member| {
+        let on = ("auto_approve".to_string(), "true".to_string());
+        member.brain.config_options.extend([on]);
+    });
+    assert_eq!(crew.turn(&chat).await.unwrap(), "act");
+    assert_eq!(crew.asks(id), asks(AskLevel::Never, "act"));
+    crew.stop_agents().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

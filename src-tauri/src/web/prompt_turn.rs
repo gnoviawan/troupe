@@ -319,6 +319,10 @@ pub async fn accept_prompt_turn(
         turn_id: turn_id.clone(),
         armed: true,
     };
+    // With the claim held: a first try notes the Stop before it lets go.
+    if named.is_some_and(|turn| turns.was_stopped(&claim.session_id, turn)) {
+        return Err(PromptTurnError::Stopped);
+    }
 
     // Everything from here on is non-cancellable. The driver may accept the
     // prompt at any point inside `start_prompt` (and sequence the durable
@@ -401,13 +405,13 @@ async fn start_claimed_prompt(
     // Dropping the switch halfway is safe: the crew noted what it was doing.
     tokio::select! {
         biased;
-        () = starting.stopped() => return Err(PromptTurnError::Stopped),
+        () = starting.stopped() => return Err(starting.end_stopped()),
         ready = crate::crew::asking::before_turn(acp, &agent_id, &session_id, false) => {
             ready.map_err(PromptTurnError::CannotAsk)?;
         }
     }
     if starting.is_stopped() {
-        return Err(PromptTurnError::Stopped);
+        return Err(starting.end_stopped());
     }
     starting.hand_over();
 

@@ -390,6 +390,14 @@ pub(super) async fn handle_session_notification(
             .turn_models()
             .note_options(&session_id, &update.config_options);
     }
+    if let agent_client_protocol::schema::v1::SessionUpdate::CurrentModeUpdate(update) =
+        &notification.update
+    {
+        state
+            .lock()
+            .mode_switches()
+            .note(&session_id, &update.current_mode_id.0);
+    }
     let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| {
         locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>()
     };

@@ -37,6 +37,9 @@ pub struct SessionControls {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub models: Option<Value>,
     pub controls_seq: u64,
+    /// The seq of the record that last set the options, for the host.
+    #[serde(skip)]
+    pub options_seq: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -178,6 +181,7 @@ impl ControlsFold {
             }),
             models: value(&self.models),
             controls_seq,
+            options_seq: self.config_options.as_ref().map(|stamped| stamped.seq),
         })
     }
 }

@@ -30,21 +30,31 @@ def chunk(text, sid="mock-1"):
 
 # MOCK_MODES="<start>;<id>,<id>": the mode every new process starts in, also
 # for a chat it resumes, and the modes it offers. MOCK_MODE_OPTION=1 offers
-# them as a config option, MOCK_SET_MODE_FAIL=1 refuses every switch. While
-# the file MOCK_SET_MODE_HOLD exists a switch waits, after writing the file
-# with ".seen" added; it is refused if one with ".fail" added exists.
+# them as a config option, "both" as modes too, where a switch of the mode does
+# not update the option. MOCK_SET_MODE_FAIL=1 refuses every switch. With
+# MOCK_SET_MODE_STAY the agent takes a switch and stays where it is, and says
+# so by its "mode" or by its "option". While the file MOCK_SET_MODE_HOLD exists
+# a switch waits, after writing the file with ".seen" added; it is refused if
+# one with ".fail" added exists. MOCK_AUTO_APPROVE is the value of an option of
+# that kind.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
 def controls():
     if not offered:
         return {}
-    if os.environ.get("MOCK_MODE_OPTION") == "1":
-        return {"configOptions": [{
-            "id": "mode", "name": "Mode", "category": "mode", "type": "select",
-            "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
-    return {"modes": {"currentModeId": mode,
-                      "availableModes": [{"id": m, "name": m} for m in offered]}}
+    by_option = {"configOptions": [{
+        "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+        "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
+    by_mode = {"modes": {"currentModeId": mode,
+                         "availableModes": [{"id": m, "name": m} for m in offered]}}
+    if "MOCK_AUTO_APPROVE" in os.environ:
+        value = os.environ["MOCK_AUTO_APPROVE"]
+        by_mode["configOptions"] = [{
+            "id": "auto_approve", "name": "Auto-approve", "type": "select",
+            "currentValue": value, "options": [{"value": v, "name": v} for v in ("true", "false")]}]
+    kind = os.environ.get("MOCK_MODE_OPTION")
+    return by_option if kind == "1" else dict(by_mode, **by_option) if kind == "both" else by_mode
 
 hung = None
 auth = None
@@ -102,6 +112,13 @@ for line in sys.stdin:
         if failed or wanted not in offered:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "mock mode refused"}})
+        elif os.environ.get("MOCK_SET_MODE_STAY"):
+            says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
+                    "option": dict(controls(), sessionUpdate="config_option_update")}
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"],
+                "update": says[os.environ["MOCK_SET_MODE_STAY"]]}})
+            send({"jsonrpc": "2.0", "id": rid, "result": {}})
         else:
             mode = wanted
             send({"jsonrpc": "2.0", "id": rid,

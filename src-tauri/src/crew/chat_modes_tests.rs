@@ -5,11 +5,12 @@ use super::*;
 
 const ASK: Needs = Needs::Own { asks: true };
 const JUST_DO_IT: Needs = Needs::Own { asks: false };
-const CLAUDE: [&str; 5] = [
+const CLAUDE: [&str; 6] = [
     "auto",
     "default",
     "acceptEdits",
     "plan",
+    "dontAsk",
     "bypassPermissions",
 ];
 
@@ -34,6 +35,7 @@ fn some(mode: &str) -> Option<String> {
 struct Chat {
     is: String,
     memory: Option<ChatMode>,
+    began: Option<String>,
 }
 
 impl Chat {
@@ -41,13 +43,15 @@ impl Chat {
         let mut chat = Self {
             is: chosen.unwrap_or(start).to_string(),
             memory: None,
+            began: some(start),
         };
         chat.step(chosen, needs, true);
         chat
     }
 
     fn step(&mut self, chosen: Option<&str>, needs: Needs, opened: bool) {
-        let modes = modes("claude-acp", &self.is, &CLAUDE);
+        let mut modes = modes("claude-acp", &self.is, &CLAUDE);
+        modes.began = self.began.take();
         let decision = decide(&modes, chosen, self.memory.as_ref(), needs, opened).unwrap();
         self.is = decision.mode.unwrap_or_else(|| self.is.clone());
         self.memory = Some(decision.after);
@@ -62,7 +66,7 @@ impl Chat {
 /// The modes each agent offers, with the one its new chats start in first.
 #[test]
 fn each_agent_gets_its_best_asking_mode() {
-    let agents: [(&str, &[&str], &str); 11] = [
+    let agents: [(&str, &[&str], &str); 9] = [
         ("claude-acp", &CLAUDE, "default"),
         (
             "codex-acp",
@@ -85,17 +89,8 @@ fn each_agent_gets_its_best_asking_mode() {
             &["auto", "approve", "smart_approve", "chat"],
             "approve",
         ),
-        ("opencode", &["build", "plan"], "plan"),
-        ("kilo", &["code", "plan"], "plan"),
-        ("cline", &["act", "plan"], "plan"),
-        (
-            "github-copilot-cli",
-            &[
-                "https://a.example/modes#agent",
-                "https://a.example/modes#plan",
-            ],
-            "https://a.example/modes#plan",
-        ),
+        ("kilo", &["code", "plan", "ask"], "ask"),
+        ("cline", &["act", "plan"], "act"),
         (
             "nca",
             &["ask", "plan", "accept-edits", "dont-ask", "bypass"],
@@ -105,6 +100,43 @@ fn each_agent_gets_its_best_asking_mode() {
     for (agent, offered, asking) in agents {
         assert_eq!(first_mode(agent, offered), Ok(some(asking)), "{agent}");
     }
+}
+
+/// OpenCode runs commands unasked in both. A mode chosen for the member is the
+/// user's own decision.
+#[test]
+fn a_member_on_an_agent_that_never_asks_is_refused_until_a_mode_is_chosen() {
+    let offered = ["build", "plan"];
+    for now in offered {
+        let chat = modes("opencode", now, &offered);
+        for needs in [ASK, Needs::AskingGroup] {
+            assert_eq!(decide(&chat, None, None, needs, false), Err(NoAskingMode));
+        }
+        let chosen = decide(&chat, Some("plan"), None, ASK, true).unwrap();
+        assert_eq!(chosen.mode, some("plan"));
+        let group = decide(&chat, Some("plan"), None, Needs::AskingGroup, false);
+        assert_eq!(group, Err(NoAskingMode));
+    }
+}
+
+/// The host knows no mode of Copilot that asks and says so, but does not move
+/// it to one that never asks.
+#[test]
+fn an_agent_whose_modes_are_not_known_keeps_its_own() {
+    let offered = [
+        "https://a.example/modes#agent",
+        "https://a.example/modes#plan",
+    ];
+    for now in offered {
+        let chat = modes("github-copilot-cli", now, &offered);
+        let decision = decide(&chat, None, None, ASK, false).unwrap();
+        assert_eq!(decision.mode, some(now));
+    }
+    let autopilot = "https://a.example/modes#autopilot";
+    assert_eq!(
+        first_mode("github-copilot-cli", &[autopilot]),
+        Err(NoAskingMode)
+    );
 }
 
 #[test]
@@ -196,7 +228,7 @@ fn a_mode_chosen_for_the_member_applies_from_the_next_turn() {
     let memory = ChatMode {
         set: some("plan"),
         before: some("build"),
-        chosen: None,
+        ..ChatMode::default()
     };
     let chosen = decide(&build, Some("build"), Some(&memory), ASK, false).unwrap();
     assert_eq!(chosen.mode, some("build"));
@@ -208,7 +240,7 @@ fn a_mode_chosen_for_the_member_applies_from_the_next_turn() {
 #[test]
 fn a_stricter_mode_picked_in_the_chat_stays_and_a_looser_one_does_not() {
     let mut chat = Chat::open("bypassPermissions", Some("acceptEdits"), ASK);
-    for picked in ["plan", "default"] {
+    for picked in ["dontAsk", "default"] {
         chat.is = picked.into();
         assert_eq!(chat.turn(Some("acceptEdits"), ASK), picked);
         assert_eq!(chat.turn(Some("acceptEdits"), ASK), picked, "still");
@@ -242,12 +274,12 @@ fn a_group_that_asks_leaves_the_members_own_mode_to_come_back() {
             JUST_DO_IT,
             "bypassPermissions",
         ),
-        ("default", Some("plan"), ASK, "plan"),
+        ("default", Some("dontAsk"), ASK, "dontAsk"),
     ] {
         let mut chat = Chat::open(start, chosen, needs);
         assert_eq!(chat.turn(chosen, needs), own);
         for _ in 0..2 {
-            let asked = if own == "plan" { "plan" } else { "default" };
+            let asked = if own == "dontAsk" { own } else { "default" };
             assert_eq!(chat.turn(chosen, Needs::AskingGroup), asked);
         }
         assert_eq!(chat.turn(chosen, needs), own);
@@ -265,6 +297,62 @@ fn a_group_that_asks_leaves_the_members_own_mode_to_come_back() {
     assert_eq!(chat.turn(Some("auto"), ASK), "auto");
 }
 
+/// "Just do it" gives back the mode the chat had before a choice, never the
+/// choice itself once it is gone, whatever ran in between.
+#[test]
+fn a_choice_that_is_gone_does_not_come_back() {
+    let between: [&[Needs]; 6] = [
+        &[],
+        &[ASK],
+        &[JUST_DO_IT],
+        &[Needs::AskingGroup],
+        &[Needs::AskingGroup, ASK],
+        &[ASK, Needs::AskingGroup],
+    ];
+    for start in ["default", "acceptEdits"] {
+        for before in between {
+            for after in between {
+                let mut chat = Chat::open(start, None, ASK);
+                for chosen in ["auto", "bypassPermissions"] {
+                    assert_eq!(chat.turn(Some(chosen), ASK), chosen);
+                }
+                for needs in before {
+                    chat.turn(Some("bypassPermissions"), *needs);
+                }
+                for needs in after {
+                    chat.turn(None, *needs);
+                }
+                assert_eq!(chat.turn(None, JUST_DO_IT), start, "{before:?} {after:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_choice_made_before_the_chat_opened_does_not_come_back_either() {
+    for needs in [ASK, JUST_DO_IT] {
+        let mut chat = Chat::open("default", Some("bypassPermissions"), needs);
+        assert_eq!(
+            chat.turn(Some("bypassPermissions"), needs),
+            "bypassPermissions"
+        );
+        assert_eq!(chat.turn(None, JUST_DO_IT), "default");
+    }
+    // The switch to the choice was cut off, but the agent took it.
+    let start = modes("claude-acp", "default", &CLAUDE);
+    let memory = ChatMode::default();
+    let chosen = Some("bypassPermissions");
+    for needs in [ASK, JUST_DO_IT] {
+        let decision = decide(&start, chosen, Some(&memory), needs, false).unwrap();
+        let mut chat = Chat {
+            is: "bypassPermissions".into(),
+            memory: decision.during,
+            began: None,
+        };
+        assert_eq!(chat.turn(None, JUST_DO_IT), "default");
+    }
+}
+
 /// The host remembers what it is about to do, so a switch that is cut off, by
 /// a Stop or a timeout, does not cost the way back, whether the agent switched
 /// or not.
@@ -279,6 +367,7 @@ fn a_switch_that_is_cut_off_keeps_the_way_back() {
         let mut chat = Chat {
             is: is.into(),
             memory: Some(during.clone()),
+            began: None,
         };
         assert_eq!(chat.turn(None, ASK), "default");
         assert_eq!(chat.turn(None, JUST_DO_IT), "bypassPermissions");
@@ -292,7 +381,7 @@ fn the_memory_outlives_a_restart_for_the_chats_of_members() {
     let mode = ChatMode {
         set: some("default"),
         before: some("auto"),
-        chosen: None,
+        ..ChatMode::default()
     };
     let store = ChatModes::open(dir.path(), &both);
     store.put("ana-chat", mode.clone());

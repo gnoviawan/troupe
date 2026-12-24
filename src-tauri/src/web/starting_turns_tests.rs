@@ -23,6 +23,23 @@ fn a_stop_ends_the_named_turn_or_all_of_its_chat_and_nothing_else() {
     assert!(!turns.begin("chat", Some("one")).is_stopped());
 }
 
+#[test]
+fn a_stopped_turn_is_remembered_for_a_while() {
+    let turns = turns();
+    let stop = |chat: &str, turn: Option<&str>| {
+        let error = turns.begin(chat, turn).end_stopped();
+        assert!(matches!(error, PromptTurnError::Stopped));
+    };
+    stop("chat", Some("one"));
+    stop("chat", None);
+    assert!(turns.was_stopped("chat", "one"));
+    assert!(!turns.was_stopped("chat", "two") && !turns.was_stopped("other", "one"));
+    for later in 0..STOPPED_LIMIT {
+        stop("other", Some(&later.to_string()));
+    }
+    assert!(!turns.was_stopped("chat", "one"));
+}
+
 #[tokio::test]
 async fn a_second_request_hears_how_the_first_try_ended() {
     let turns = turns();

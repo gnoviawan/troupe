@@ -228,6 +228,7 @@ async fn a_chat_cannot_be_switched_to_a_mode_that_asks_less() {
         assert!(refused(send(&phone.env, "set_config_option", "o", option("mode", json!(looser))).await), "{looser}");
     }
     assert!(refused(send(&phone.env, "set_config_option", "o", option("approval_policy", json!("never"))).await));
+    assert!(refused(send(&phone.env, "set_config_option", "a", option("auto_approve", json!(true))).await));
     // These reach the handler, which finds no such agent.
     for (kind, payload) in [
         ("set_mode", mode("plan")),
@@ -260,6 +261,11 @@ async fn a_running_agents_mode_is_judged_by_what_it_means_there() {
     }
     for mode in ["approve", "chat"] {
         assert_eq!(switch("gate-goose", mode).await, None, "{mode}");
+    }
+    // Both modes of OpenCode are alike to it.
+    chat("gate-opencode", "opencode");
+    for mode in ["plan", "build"] {
+        assert_eq!(switch("gate-opencode", mode).await, None, "{mode}");
     }
     // An ordinary chat may go back to where its agent starts.
     chat("gate-codex-chat", "codex-acp");

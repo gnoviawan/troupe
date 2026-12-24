@@ -5,7 +5,9 @@
 //! The host moves a chat to a stricter mode for "Ask me first", or for a turn
 //! of a group that asks. It keeps the mode the chat had before, so it can give
 //! it back, and tells its own doing from a mode a person picked in the chat:
-//! what a person picked stays as long as it asks as much as the turn needs.
+//! what a person picked stays as long as it asks as much as the turn needs. A
+//! mode chosen for the member counts only as long as it is chosen: when the
+//! choice is gone, the chat's mode is the one it had before the choice.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -15,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::acp::approval_reach::{
-    asking_rank, is_mode_option, rating, value_text, ASKS, NEVER_ASKS,
+    asking_rank, is_mode_option, option_that_never_asks, rating, value_text, ASKS, NEVER_ASKS,
 };
 use crate::acp::atomic_file;
 use crate::acp::session_payload::SessionControls;
@@ -34,6 +36,16 @@ pub(super) struct Modes {
     /// The mode the chat is in, the strictest first where the agent reports
     /// two that differ: only one of them may be up to date.
     pub(super) current: Vec<String>,
+    /// The same, by how the agent reports it.
+    pub(super) by_mode: Option<String>,
+    pub(super) by_option: Option<String>,
+    /// The mode a chat that was just opened started in, before the one chosen
+    /// for the member was set.
+    pub(super) began: Option<String>,
+    /// The option of the chat that turns every question off, if one does.
+    pub(super) never_asks: Option<String>,
+    /// The place in the record of the last report of the options.
+    pub(super) options_seq: Option<u64>,
 }
 
 fn texts<'a>(list: Option<&'a Value>, key: &'a str) -> impl Iterator<Item = String> + 'a {
@@ -63,13 +75,13 @@ impl Modes {
                 .collect()
         };
         let set_by_option = by_mode.is_empty() && option.is_some();
-        let current_mode = modes.and_then(|modes| modes["currentModeId"].as_str());
-        let mut current: Vec<String> = [options.and_then(mode_option_value), current_mode]
-            .into_iter()
-            .flatten()
+        let current_mode = modes
+            .and_then(|modes| modes["currentModeId"].as_str())
             .filter(|mode| !mode.is_empty())
-            .map(str::to_string)
-            .collect();
+            .map(str::to_string);
+        let current_option = options.and_then(mode_option_value).map(str::to_string);
+        let current = [current_option.clone(), current_mode.clone()];
+        let mut current: Vec<String> = current.into_iter().flatten().collect();
         current.dedup();
         current.sort_by_key(|mode| {
             let rating = rating(agent, mode);
@@ -86,12 +98,20 @@ impl Modes {
                 .map(str::to_string),
             offered: if set_by_option { by_option() } else { by_mode },
             current,
+            by_mode: current_mode,
+            by_option: current_option,
+            began: None,
+            never_asks: options.and_then(option_that_never_asks).map(str::to_string),
+            options_seq: None,
         }
     }
 
     pub(super) fn of_controls(agent: &str, controls: &SessionControls) -> Self {
         let (modes, options) = (controls.modes.as_ref(), controls.config_options.as_ref());
-        Self::read(agent, modes, options)
+        Self {
+            options_seq: controls.options_seq,
+            ..Self::read(agent, modes, options)
+        }
     }
 
     fn offers(&self, mode: &str) -> bool {
@@ -111,10 +131,11 @@ impl Modes {
             .current
             .iter()
             .find(|m| Some(*m) == memory.set.as_ref());
+        let earlier = [set, memory.before.as_ref(), memory.start.as_ref()];
         let mut picked = self
             .current
             .iter()
-            .filter(|mode| Some(*mode) != set && Some(*mode) != memory.before.as_ref());
+            .filter(|mode| !earlier.contains(&Some(*mode)));
         match set {
             Some(set) => Some(picked.next().unwrap_or(set)),
             None => self.current.first(),
@@ -173,6 +194,10 @@ pub(super) struct ChatMode {
     /// one now is a new choice, which the chat gets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) chosen: Option<String>,
+    /// The mode the chat had before the one chosen for the member, to go back
+    /// to when the choice is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) start: Option<String>,
 }
 
 /// Who a turn is for, and so what it needs.
@@ -207,36 +232,71 @@ pub(super) fn decide(
     needs: Needs,
     opened: bool,
 ) -> Result<Decision, NoAskingMode> {
-    let owned = |mode: &str| mode.to_string();
     let known = memory.cloned().unwrap_or_default();
     let is_new = opened || memory.is_some_and(|m| m.chosen.as_deref() != chosen);
     let new_choice = is_new && needs != Needs::AskingGroup;
-    let after = |set: Option<String>, before: Option<String>| ChatMode {
-        set,
-        before,
-        chosen: match (needs, memory) {
-            (Needs::AskingGroup, Some(memory)) => memory.chosen.clone(),
-            _ => chosen.map(owned),
-        },
-    };
     let now = modes.now(&known);
-    // The mode the chat has when the host asks for nothing.
-    let replaced = known
-        .before
+    let is_ours = now.is_some() && now == known.set.as_ref();
+    // The mode the chat has when nothing is chosen for the member and the host
+    // asks for nothing. The mode of a choice that is gone is not one.
+    let gone = known
+        .chosen
         .as_ref()
-        .filter(|_| now.is_some() && now == known.set.as_ref());
+        .filter(|mode| chosen != Some(mode.as_str()));
+    let home = if opened {
+        modes.began.as_ref().or(now)
+    } else {
+        let mode = known.before.as_ref().filter(|_| is_ours).or(now);
+        if gone.is_some() && mode == gone {
+            known.start.as_ref()
+        } else {
+            mode
+        }
+    };
     let has_modes = !modes.offered.is_empty() || !modes.current.is_empty();
     let offered = chosen.filter(|mode| has_modes && modes.offers(mode));
 
+    let start = match offered {
+        None => None,
+        Some(_) if is_new || memory.is_none() => home.cloned(),
+        Some(_) => known.start.clone(),
+    };
+    let after = |set: Option<String>, before: Option<String>| match (needs, memory) {
+        (Needs::AskingGroup, Some(memory)) => ChatMode {
+            set,
+            before,
+            ..memory.clone()
+        },
+        _ => ChatMode {
+            set,
+            before,
+            chosen: chosen.map(str::to_string),
+            start: start.clone(),
+        },
+    };
+    let during = |mode: &String| ChatMode {
+        set: Some(mode.clone()),
+        before: home
+            .filter(|home| *home != mode && modes.offers(home))
+            .cloned(),
+        chosen: match memory {
+            Some(memory) => memory.chosen.clone(),
+            None => chosen.map(str::to_string),
+        },
+        start: start.clone().or_else(|| known.start.clone()),
+    };
+
     if needs == (Needs::Own { asks: false }) {
         let mode = match offered.filter(|_| new_choice && !opened) {
-            Some(chosen) => Some(owned(chosen)),
-            None => replaced.filter(|mode| modes.offers(mode)).cloned(),
+            Some(chosen) => Some(chosen.to_string()),
+            None => home
+                .filter(|mode| !opened && now != Some(*mode) && modes.offers(mode))
+                .cloned(),
         };
-        let set = mode.clone().or(known.set);
+        let set = mode.clone().or_else(|| known.set.clone());
         return Ok(Decision {
+            during: mode.as_ref().filter(|mode| home != Some(*mode)).map(during),
             mode,
-            during: None,
             after: after(set, None),
         });
     }
@@ -246,26 +306,22 @@ pub(super) fn decide(
     let most = offered.and_then(|mode| modes.reach(mode)).unwrap_or(ASKS);
     let allowed =
         |mode: &str| offered == Some(mode) || modes.reach(mode).is_some_and(|reach| reach <= most);
-    let base = replaced.or(now).filter(|mode| modes.offers(mode));
+    let base = home.or(now).filter(|mode| modes.offers(mode));
     let kept = base.filter(|mode| !new_choice && allowed(mode));
     let mode = match (kept, offered) {
         (Some(kept), _) => Some(kept.clone()),
-        (None, Some(chosen)) => Some(owned(chosen)),
+        (None, Some(chosen)) => Some(chosen.to_string()),
         (None, None) => match modes.best_asking() {
             Some(asking) => Some(asking.clone()),
             None => modes.least_unasked(base)?,
         },
     };
-    let earlier = base.filter(|base| mode.as_ref() != Some(*base)).cloned();
+    let during = mode.as_ref().filter(|mode| home != Some(*mode)).map(during);
     // The mode chosen for the member is its own, so there is none to go back
-    // to: a looser one may be where a relaunched agent started again.
+    // to while it is chosen.
     let is_own = own && offered.is_some() && mode.as_deref() == offered;
-    let before = earlier.clone().filter(|mode| !is_own && !allowed(mode));
-    let during = (mode.is_some() && replaced != mode.as_ref()).then(|| ChatMode {
-        set: mode.clone(),
-        before: earlier,
-        chosen: memory.map_or_else(|| chosen.map(owned), |memory| memory.chosen.clone()),
-    });
+    let earlier = during.as_ref().and_then(|during| during.before.clone());
+    let before = earlier.filter(|mode| !is_own && !allowed(mode));
     Ok(Decision {
         after: after(mode.clone(), before),
         mode,

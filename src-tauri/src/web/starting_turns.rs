@@ -4,8 +4,10 @@
 //!
 //! In that time the driver knows no turn, so a Stop has to end the prompt
 //! here. And a client that lost its connection asks for the same turn again:
-//! it has to hear how the first try ended.
+//! it has to hear how the first try ended, also when that was a while ago. A
+//! turn that someone stopped is never sent.
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
@@ -31,9 +33,14 @@ struct Entry {
     progress: watch::Receiver<Progress>,
 }
 
+/// How many stopped turns are remembered. A client asks again within moments.
+const STOPPED_LIMIT: usize = 64;
+
 #[derive(Default)]
 pub struct StartingTurns {
     entries: Mutex<Vec<Entry>>,
+    /// The chat and id of the last turns that were stopped.
+    stopped: Mutex<VecDeque<(String, String)>>,
     next: AtomicU64,
 }
 
@@ -70,6 +77,25 @@ impl StartingTurns {
             }
         }
         found
+    }
+
+    /// Whether `turn` was stopped before the agent got it.
+    pub(super) fn was_stopped(&self, chat: &str, turn: &str) -> bool {
+        let stopped = self.stopped.lock();
+        stopped.iter().any(|(c, t)| c == chat && t == turn)
+    }
+
+    fn note_stopped(&self, id: u64) {
+        let entries = self.entries.lock();
+        let entry = entries.iter().find(|entry| entry.id == id);
+        let Some((chat, turn)) = entry.and_then(|e| Some((e.chat.clone(), e.turn.clone()?))) else {
+            return;
+        };
+        let mut stopped = self.stopped.lock();
+        if stopped.len() == STOPPED_LIMIT {
+            stopped.pop_front();
+        }
+        stopped.push_back((chat, turn));
     }
 
     /// The try of `turn` that is under way.
@@ -110,6 +136,13 @@ impl StartingTurn {
 
     pub(super) fn is_stopped(&self) -> bool {
         self.stop.is_cancelled()
+    }
+
+    /// The agent never gets the prompt, also not when a client asks for the
+    /// turn again. Call it with the turn still claimed.
+    pub(super) fn end_stopped(&self) -> PromptTurnError {
+        self.turns.note_stopped(self.id);
+        PromptTurnError::Stopped
     }
 
     /// The driver gets the prompt now. A Stop still counts.

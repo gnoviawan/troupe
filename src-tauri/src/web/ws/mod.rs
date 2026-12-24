@@ -748,6 +748,8 @@ mod spawn_rejection_tests;
 #[cfg(test)]
 mod ssh_tests;
 #[cfg(test)]
+mod stop_before_sent_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod push_tests;
