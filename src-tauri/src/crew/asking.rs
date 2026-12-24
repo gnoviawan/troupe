@@ -183,7 +183,10 @@ impl Asking {
             Some((agent, asks))
         });
         let not_set = self.not_set.lock();
-        let not_set = state.members.iter().filter_map(|member| {
+        // One that asks now no longer wants its own mode.
+        let own = state.members.iter();
+        let own = own.filter(|member| member.approvals != SubagentApprovals::Ask);
+        let not_set = own.filter_map(|member| {
             let (_, not_set) = not_set
                 .get(&member.id)
                 .filter(|(chat, _)| Some(chat) == member.chat_id.as_ref())?;
@@ -290,7 +293,8 @@ pub(super) struct NotSwitched {
 }
 
 /// Put `chat` in `mode`, the way its agent takes it, and check that the agent
-/// says so too. Where the chat must ask, a stricter mode will do as well.
+/// says so too. Where the chat must ask, another mode that asks as much will do
+/// as well. Answers the mode the chat is in then.
 pub(super) async fn switch(
     acp: &AcpManager,
     agent: &AgentId,
@@ -298,7 +302,7 @@ pub(super) async fn switch(
     modes: &Modes,
     mode: &str,
     must_ask: bool,
-) -> Result<(), NotSwitched> {
+) -> Result<String, NotSwitched> {
     let setting = async {
         let Some(option) = &modes.option else {
             return acp.switch_mode(agent, chat.clone(), mode.to_string()).await;
@@ -322,14 +326,18 @@ pub(super) async fn switch(
             why,
             stays_in: None,
         })?;
+    let is_told = reported.iter().any(|told| told == mode);
     let is_wrong = |other: &String| other != mode && (!must_ask || is_looser(modes, mode, other));
-    match reported.into_iter().find(is_wrong) {
-        None => Ok(()),
-        Some(other) => Err(NotSwitched {
+    if let Some(other) = reported.iter().find(|other| is_wrong(other)) {
+        return Err(NotSwitched {
             why: format!("the agent is in {other} instead"),
-            stays_in: Some(other),
-        }),
+            stays_in: Some(other.clone()),
+        });
     }
+    // One of two reports may be old, so the mode asked for counts if it is
+    // among them.
+    let other = reported.into_iter().next().filter(|_| !is_told);
+    Ok(other.unwrap_or_else(|| mode.to_string()))
 }
 
 /// Whether a chat that should be in `mode` and whose agent reports `other`
@@ -453,30 +461,40 @@ impl CrewStore {
         if let Some(during) = decision.during {
             self.asking.modes.put(&chat.0, during);
         }
+        let mut after = decision.after;
+        // The mode the chat is in from here on, if the host set one.
+        let mut set = None;
         if let Some(mode) = &decision.mode {
-            if let Err(not) = switch(acp, agent, chat, &modes, mode, must_ask).await {
-                log::warn!(
-                    "[crew-asking] the agent of member {} did not take a mode: {}",
-                    member.id,
-                    crate::acp::limit_runtime::scrub(&not.why, chat)
-                );
-                if must_ask {
-                    return Err(refuse(CannotAskWhy::NotSet(mode.clone())));
+            let now = match switch(acp, agent, chat, &modes, mode, must_ask).await {
+                Ok(now) => now,
+                Err(not) => {
+                    log::warn!(
+                        "[crew-asking] the agent of member {} did not take a mode: {}",
+                        member.id,
+                        crate::acp::limit_runtime::scrub(&not.why, chat)
+                    );
+                    if must_ask {
+                        return Err(refuse(CannotAskWhy::NotSet(mode.clone())));
+                    }
+                    // On "Just do it" it is tried again at the next turn:
+                    // nothing was remembered.
+                    let not_set = NotSet {
+                        mode: not.stays_in.or_else(|| modes.current.first().cloned()),
+                        wanted: mode.clone(),
+                    };
+                    self.show_not_set(member, chat, Some(not_set));
+                    return Ok(());
                 }
-                // On "Just do it" it is tried again at the next turn: nothing
-                // was remembered.
-                let not_set = NotSet {
-                    mode: not.stays_in.or_else(|| modes.current.first().cloned()),
-                    wanted: mode.clone(),
-                };
-                self.show_not_set(member, chat, Some(not_set));
-                return Ok(());
-            }
+            };
             if let Some(opened) = self.asking.opened.lock().get_mut(&chat.0) {
-                opened.current = vec![mode.clone()];
+                opened.current = vec![now.clone()];
             }
+            // Its own mode in place of the one asked for is no pick of a
+            // person.
+            after.set = Some(now.clone());
+            set = Some(now);
         }
-        self.asking.modes.put(&chat.0, decision.after);
+        self.asking.modes.put(&chat.0, after);
         if let Some(option) = modes.never_asks.filter(|_| must_ask) {
             return Err(refuse(CannotAskWhy::OptionNeverAsks(option)));
         }
@@ -484,9 +502,7 @@ impl CrewStore {
             self.show_not_set(member, chat, None);
             return Ok(());
         }
-        let asks = decision
-            .mode
-            .and_then(|mode| Asks::of(&modes.agent, &mode, &member.brain));
+        let asks = set.and_then(|mode| Asks::of(&modes.agent, &mode, &member.brain));
         if asks.is_none() {
             log::info!(
                 "[crew-asking] the host cannot tell how much member {} asks",
