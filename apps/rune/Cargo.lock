@@ -6121,6 +6121,7 @@ dependencies = [
 name = "troupe-canvas"
 version = "0.0.1"
 dependencies = [
+ "automation",
  "base64 0.22.1",
  "egui",
  "egui-wgpu",
@@ -6312,6 +6313,7 @@ dependencies = [
  "js-sys",
  "log",
  "model",
+ "pollster",
  "proptest",
  "pulldown-cmark",
  "roxmltree 0.20.0",

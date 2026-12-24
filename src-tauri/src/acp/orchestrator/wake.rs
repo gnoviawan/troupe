@@ -142,14 +142,20 @@ impl WakeNotice {
 /// the chat may have done other work since, or none this host knows of. All of
 /// them are for the same group or for none, except in a wake that an earlier
 /// host put together: there one that has it ask first counts, or else one of a
-/// group.
+/// group. The member's own turn counts only when it is known of every run:
+/// one that is not known may be a group's, and then the chat has the rule of
+/// its newest work, or asks when there is none.
 fn asks_as(notices: &[WakeNotice]) -> Option<String> {
     let works = || notices.iter().map(WakeNotice::work);
     let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
+    let own = || {
+        let turns: Option<Vec<String>> = works().map(WorkTurn::get).collect();
+        turns?.into_iter().next()
+    };
     works()
         .find_map(WorkTurn::asking)
         .or_else(|| works().find_map(of_a_group))
-        .or_else(|| works().find_map(WorkTurn::get))
+        .or_else(own)
 }
 
 /// Host event sink that connects `AcpManager`'s root-chat lifecycle events

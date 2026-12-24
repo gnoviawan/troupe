@@ -367,8 +367,11 @@ pub(super) async fn join_thread_bounded(handle: JoinHandle<()>) {
 /// Backend-ephemeral sessions (un-promoted warm-pool seeds, one-shot
 /// generations) were never registered, so finalizing them would surface a
 /// spurious "history finalization failed" — they skip the call entirely.
+/// Only `agent_id`'s own writer is finalized: another agent the chat moved to
+/// goes on writing its history (#3485).
 pub(super) async fn finalize_closed_session_if_durable(
     persistence: Option<&Arc<SessionPersistence>>,
+    agent_id: &AgentId,
     session_id: &str,
     was_ephemeral: bool,
 ) -> Result<(), String> {
@@ -379,7 +382,11 @@ pub(super) async fn finalize_closed_session_if_durable(
         return Ok(());
     };
     persistence
-        .finalize_session(session_id, PersistedSessionStatus::Closed)
+        .finalize_session_for(
+            session_id,
+            PersistedSessionStatus::Closed,
+            Some(agent_id.0.as_str()),
+        )
         .await
         .map_err(|error| format!("session closed but history finalization failed: {error}"))
 }

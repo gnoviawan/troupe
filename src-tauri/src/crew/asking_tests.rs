@@ -952,8 +952,10 @@ async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
     assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
     assert!(notices.0.lock().is_empty());
 
+    // This host does not know the work that the chat goes on with.
     send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
-    notices.are_one(&chat, "Member asking-told has to ask first");
+    let words = "Troupe cannot tell which work this goes on with, so Member asking-told has to";
+    notices.are_one(&chat, words);
     assert!(prompts.lock().is_empty());
 }
 
