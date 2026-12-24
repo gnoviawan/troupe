@@ -15,8 +15,8 @@ export class Agent {
   asked = []
   /** Called for each request, before it is answered. */
   onAsk = () => {}
-  /** Whether the user says yes. */
-  allows = false
+  /** Whether the user says yes to a tool call. */
+  allows = () => false
   /** What the adapter reported of the session, one JSON text for each update. */
   updates = []
 
@@ -82,7 +82,7 @@ export class Agent {
     }
     this.asked.push(message.params)
     this.onAsk()
-    const kind = this.allows ? 'allow_once' : 'reject_once'
+    const kind = this.allows(message.params.toolCall) ? 'allow_once' : 'reject_once'
     const option = message.params.options.find((candidate) => candidate.kind === kind)
     const outcome = option
       ? { outcome: 'selected', optionId: option.optionId }

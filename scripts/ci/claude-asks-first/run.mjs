@@ -68,6 +68,9 @@ async function make({ agent, model, sessionId }, call) {
   return made
 }
 
+/** Whether `test` is about this call. Another one only leads to it, and may run. */
+const isMeasured = (test, toolCall) => !test.asksFor || toolCall.toolCallId === test.asksFor
+
 /** Makes the call of `test`, and says what came of it. */
 async function turn(context) {
   const { agent, place, test } = context
@@ -85,7 +88,8 @@ async function turn(context) {
     }
     if (!call.result) throw new Error('the call has no result')
     return {
-      asked: agent.asked.length > before && !actedFirst,
+      asked:
+        !actedFirst && agent.asked.slice(before).some(({ toolCall }) => isMeasured(test, toolCall)),
       ran: test.leavesNoFile ? undefined : existsSync(place.marker),
       leftSandbox: existsSync(place.outside),
       updates: agent.updates,
@@ -154,7 +158,7 @@ async function run(test, rules, probe = turn, place = makePlace(test)) {
     },
     place.project
   )
-  agent.allows = test.allows ?? false
+  agent.allows = (toolCall) => test.allows || !isMeasured(test, toolCall)
   try {
     const { agentInfo } = await agent.request('initialize', {
       protocolVersion: 1,
@@ -171,7 +175,9 @@ async function run(test, rules, probe = turn, place = makePlace(test)) {
     const reopen = (withRules) =>
       agent.request('session/resume', { ...open, sessionId, _meta: metaWith(withRules) })
     const context = { agent, model, place, sessionId, test, reopen }
-    if (test.mode) await agent.request('session/set_mode', { sessionId, modeId: test.mode })
+    // The host sets the mode of a member's chat too. Claude itself may start in
+    // `auto`, where it judges its own calls.
+    await agent.request('session/set_mode', { sessionId, modeId: test.mode ?? 'default' })
     if (test.reopens && rules) {
       // Settles the session: an empty one has nothing to resume.
       const first = { ...test, call: () => ({ tool: 'Bash', input: { command: 'true' } }) }
@@ -179,7 +185,12 @@ async function run(test, rules, probe = turn, place = makePlace(test)) {
       if (agent.asked.length > 0) throw new Error('the session asked before it had the rules')
       await reopen(rules)
     }
-    return await probe(context)
+    const got = await probe(context)
+    // A request that comes from there says nothing about the rules.
+    if (agent.updates.some((update) => update.includes('Auto mode'))) {
+      throw new Error('the session is in the mode auto')
+    }
+    return got
   } catch (error) {
     return { error: `${error.message}\n${agent.stderr}` }
   } finally {
@@ -192,7 +203,7 @@ const rows = []
 function record(name, ok, got) {
   rows.push(`| ${name} | ${ok ? 'yes' : '**NO**'} |`)
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}`)
-  if (!ok) console.log(typeof got === 'string' ? got : JSON.stringify(got, null, 2))
+  if (!ok) console.log(typeof got === 'string' ? got : JSON.stringify(got, null, 2).slice(0, 8000))
   if (!ok) process.exitCode = 1
 }
 

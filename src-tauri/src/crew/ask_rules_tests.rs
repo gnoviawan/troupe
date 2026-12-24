@@ -12,6 +12,8 @@ use serde_json::{json, Value};
 use super::cannot_ask::CannotAskWhy;
 use super::chat::open_member_chat;
 use super::model::{CrewGroup, CrewMember};
+use super::rooms::store::{RoomStore, DB_FILE_NAME};
+use super::rooms::{test_install, RoomsEngine, RoomsSink};
 use super::store::CrewStore;
 use super::{installed_for_test, test_member};
 use crate::acp::chat_turn::{live_owner, owner_for_send};
@@ -78,6 +80,18 @@ impl Crew {
         let resolve = move |_: &str| Some(config.clone());
         let chat = open_member_chat(&self.host.acp, &self.store, id, &resolve).await;
         SessionId(chat.expect("the member chat opens"))
+    }
+
+    /// The groups, without which every chat counts as one of unknown work.
+    fn install_rooms(&self) -> test_install::Installed {
+        test_install::install(RoomsEngine::new(
+            RoomStore::open(&self.host.state().join(DB_FILE_NAME)).unwrap(),
+            Arc::clone(&self.store),
+            Arc::clone(&self.host.acp),
+            Arc::clone(&self.host.relay),
+            RoomsSink::new(),
+            Box::new(|_| None),
+        ))
     }
 
     async fn agent(&self, chat: &SessionId) -> AgentId {
@@ -194,6 +208,7 @@ async fn a_member_that_need_not_ask_only_loses_the_timers() {
     let Some(crew) = Crew::start().await else {
         return;
     };
+    let _rooms = crew.install_rooms();
     let just_does_it = |member: &mut CrewMember| member.approvals = AllowAll;
     let member = crew.hire("rules-none", &[], just_does_it).await;
     crew.turn(&member, "mode").await.unwrap();

@@ -87,6 +87,7 @@ export const cases = [
     name: 'a sub-agent whose definition accepts everything',
     helper:
       '---\nname: helper\ndescription: Helps.\npermissionMode: bypassPermissions\n---\nDo it.\n',
+    asksFor: 'toolu_helper',
     call: (place) => ({
       tool: 'Agent',
       input: {
