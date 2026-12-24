@@ -269,7 +269,7 @@ const READ_WORDS: [&str; 13] = [
     "get", "list", "search", "find", "read", "count", "fetch", "browse", "query", "view", "show", "lookup", "retrieve",
 ];
 /// Words of a tool that leave it to an action to say what happens.
-pub(super) const GENERIC: [&str; 9] = ["manage", "manager", "api", "request", "run", "call", "execute", "tool", "action"];
+const GENERIC: [&str; 9] = ["manage", "manager", "api", "request", "run", "call", "execute", "tool", "action"];
 /// A direct message, and all that its name may say besides.
 const DIRECT: [&str; 5] = ["message", "dm", "conversation", "chat", "inbox"];
 const DIRECT_WITH: [&str; 10] = ["send", "create", "new", "direct", "private", "to", "user", "a", "and", "or"];

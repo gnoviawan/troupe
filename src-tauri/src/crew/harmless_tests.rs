@@ -54,6 +54,17 @@ fn plain_work_on_the_users_own_things_is_harmless() {
         ),
         ("update_ticket", json!({ "id": 4, "status": "In progress" })),
         ("close_issue", json!({ "issueId": "ABC-4" })),
+        (
+            "add_task",
+            json!({ "title": "Call Sam", "due": "2026-12-24 15:00" }),
+        ),
+        ("list_email", json!({ "start": 1_798_000_000 })),
+        (
+            "create_event",
+            json!({ "start": "24/12/2026", "all_day": true }),
+        ),
+        // The app's own name in front.
+        ("work_create_note", json!({ "title": "Lunch" })),
         // The action passes on what the tool's name says.
         ("manage_mail", json!({ "action": "archive", "id": 1 })),
         (
@@ -80,6 +91,27 @@ fn a_name_with_a_word_the_host_does_not_know_asks() {
         "add_note_to_ticket",
         "list_or_send",
         "notify_user",
+        // The first word is what it does.
+        "email_list",
+        "mail_to_list",
+        "message_list",
+        "email_tag",
+        "mail_tag",
+        "notes_list",
+        "list",
+        "label",
+        // Comments on it.
+        "add_to_ticket",
+        "append_to_ticket",
+        "append_ticket",
+        "write_to_issue",
+        "write_issue",
+        "add_in_task",
+        // The app's name counts as such only once, in front and in full.
+        "work_work_create_note",
+        "work_list",
+        "create_work_note",
+        "notion_create_note",
         // Changes what guests get mailed.
         "update_event",
         "move_event",
@@ -146,6 +178,23 @@ fn a_name_with_a_word_the_host_does_not_know_asks() {
 }
 
 #[test]
+fn an_apps_full_name_in_front_of_its_tool_says_nothing() {
+    for (tool, passes) in [
+        ("mcp__my-notes__my_notes_create_note", true),
+        ("mcp__my-notes__my-notes-list_notes", true),
+        ("mcp__my-notes__notes_create_note", false),
+        ("mcp__notion__notion_send_note", false),
+        ("mcp__sms__sms_list", false),
+        // The hub is another app.
+        ("mcp__hub__GMAIL_CREATE_DRAFT", false),
+    ] {
+        assert_eq!(is_harmless(tool, "other", &json!({})), passes, "{tool}");
+    }
+    let slug = json!({ "tool_slug": "GMAIL_CREATE_DRAFT" });
+    assert!(!is_harmless("mcp__hub__run_tool", "other", &slug));
+}
+
+#[test]
 fn an_argument_the_host_does_not_know_asks() {
     // On tools that are harmless without it.
     let of_note = [
@@ -197,6 +246,25 @@ fn an_argument_the_host_does_not_know_asks() {
         json!({ "timezone": "/etc/passwd" }),
         // Marks and states that do more.
         json!({ "labels": ["TRASH"] }),
+        json!({ "labels": [{ "name": "TRASH" }] }),
+        json!({ "labels": [{ "name": "Bills" }] }),
+        json!({ "label": ["SPAM"] }),
+        json!({ "tags": ["Bin"] }),
+        json!({ "labels": ["Deleted Items"] }),
+        json!({ "labels": ["Bills", "move to trash"] }),
+        json!({ "labelId": "MOVETOTRASH" }),
+        json!({ "labels": "Bills, Trash" }),
+        json!({ "labels": 7 }),
+        // Flags under the name of a time or of content.
+        json!({ "start": true }),
+        json!({ "end": false }),
+        json!({ "start": 1 }),
+        json!({ "start": "true" }),
+        json!({ "start": "now" }),
+        json!({ "start": [true] }),
+        json!({ "due": true }),
+        json!({ "text": true }),
+        json!({ "all_day": "yes" }),
         json!({ "status": "published" }),
         json!({ "status": "cancelled" }),
         json!({ "status": 3 }),
@@ -226,6 +294,12 @@ fn an_action_has_to_pass_like_a_name() {
         ("computer", json!({ "action": "left_click" })),
         ("run_tool", json!({ "tool_slug": "GMAIL_SEND_EMAIL" })),
         ("run_tool", json!({ "tools": ["create_note"] })),
+        ("run_tool", json!({ "tool": "work_create_note" })),
+        ("manage_list", json!({ "action": "email" })),
+        ("run_task", json!({ "action": "update" })),
+        ("execute_task", json!({ "action": "update" })),
+        ("call_list", json!({ "action": "read" })),
+        ("run_task_with_tool", json!({ "action": "update" })),
         (
             "run_tool",
             json!({ "slug": "GITHUB_CREATE_ISSUE_COMMENT", "payload": {} }),

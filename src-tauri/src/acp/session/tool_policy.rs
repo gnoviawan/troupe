@@ -249,14 +249,30 @@ impl ToolPolicies {
     }
 
     /// Whether a headless session could touch every file `call` names, and it
-    /// names one: see [`Self::answer`]. A member's role may only be read: what
-    /// is written there steers its later turns.
+    /// names one: see [`Self::answer`].
     pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
-        let paths = paths_of(call, seen);
+        paths_permitted(root, &paths_of(call, seen))
+    }
+
+    /// Whether a file tool's `call` is for a file that may not be used without
+    /// asking wherever it is ([`is_protected`]), or the host cannot tell. A
+    /// member's role may be read: what is written there steers its later turns.
+    pub(super) fn names_protected_file(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
         let reads = call.fields.kind.or_else(|| seen.and_then(|s| s.kind)) == Some(ToolKind::Read);
-        let is_role = |path: &Path| root.and_then(|root| resolve(root, path)).is_some_and(|path| is_role_file(&path));
-        paths_permitted(root, &paths) && (reads || !paths.iter().any(|path| is_role(path)))
+        let argument = call.fields.raw_input.as_ref().and_then(|raw| raw.get("file_path")?.as_str());
+        let mut paths = paths_of(call, seen);
+        paths.extend(argument.map(Path::new));
+        let is_open = |path: &Path| {
+            let Some(root) = root else { return false; };
+            let is_free = |path: &Path| {
+                !is_protected(path.strip_prefix(root).unwrap_or(path)) && (reads || !is_role_file(path))
+            };
+            // Both what it is called and what a link leads to.
+            is_free(path) && resolve(root, path).is_some_and(|path| is_free(&path))
+        };
+        paths.is_empty() || !paths.into_iter().all(is_open)
     }
 
     pub(super) fn forget_crew(&mut self, session: &str) {
@@ -376,14 +392,21 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
     let Ok(inside) = resolved.strip_prefix(root) else {
         return false;
     };
-    inside.components().all(|component| {
+    !is_protected(inside)
+}
+
+/// Whether `path` is one of [`PROTECTED_FILES`], an env file or in one of
+/// [`PROTECTED_DIRS`]. Give a path in the root without the root, which may be
+/// in such a folder itself.
+fn is_protected(path: &Path) -> bool {
+    path.components().any(|component| {
         let Component::Normal(name) = component else {
-            return true;
+            return false;
         };
         let name = plain_name(name);
-        !PROTECTED_DIRS.contains(&name.as_str())
-            && !PROTECTED_FILES.contains(&name.as_str())
-            && !name.starts_with(".env")
+        PROTECTED_DIRS.contains(&name.as_str())
+            || PROTECTED_FILES.contains(&name.as_str())
+            || name.starts_with(".env")
     })
 }
 

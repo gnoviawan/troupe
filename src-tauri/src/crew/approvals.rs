@@ -94,12 +94,15 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
+    /// The agent's file tool is for a file that can allow commands or steer
+    /// the member, or the host cannot tell for which (`acp::session::tool_policy`).
+    pub protected_file: bool,
     /// The member began this work by itself, or nobody knows who did
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
     /// only for what the host recognises as harmless.
     pub began_alone: bool,
-    /// Every file the call names is in the folder of the chat and none is
-    /// protected: the check of a headless session (`acp::session::tool_policy`).
+    /// Every file the call names is in the folder of the chat, as a headless
+    /// session needs it (`acp::session::tool_policy`).
     pub in_own_folder: bool,
     /// An app's tool gets an argument that is not on the list of plain ones,
     /// see [`is_plain_argument`].
@@ -190,9 +193,9 @@ impl GuardContext {
     pub(super) fn is_harmless(&self, request: &ApprovalRequest) -> bool {
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
         self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
-            // In work begun alone also only in the member's own folder, and not
-            // the settings there, which can allow commands.
-            Some(KnownTool::File) => self.file == FileArguments::OneFile && (self.in_own_folder || !self.began_alone),
+            // In work begun alone also only in the member's own folder.
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && !self.protected_file
+                && (self.in_own_folder || !self.began_alone),
             Some(KnownTool::App) => !self.holds_unknown,
             None => false,
         }
