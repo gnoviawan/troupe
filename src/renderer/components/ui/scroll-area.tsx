@@ -9,6 +9,8 @@ const ScrollArea = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <ScrollAreaPrimitive.Root
     ref={ref}
+    // Shown whenever the content overflows, as every other scroll bar in the app.
+    type="auto"
     className={cn('relative overflow-hidden', className)}
     {...props}
   >
@@ -30,14 +32,14 @@ const ScrollBar = React.forwardRef<
     ref={ref}
     orientation={orientation}
     className={cn(
-      'flex touch-none select-none transition-colors',
-      orientation === 'vertical' && 'h-full w-2.5 border-l border-l-transparent p-[1px]',
-      orientation === 'horizontal' && 'h-2.5 flex-col border-t border-t-transparent p-[1px]',
+      'scroll-area-bar flex touch-none select-none p-px',
+      orientation === 'vertical' && 'h-full w-2',
+      orientation === 'horizontal' && 'h-2 flex-col',
       className
     )}
     {...props}
   >
-    <ScrollAreaPrimitive.ScrollAreaThumb className="relative flex-1 rounded-full bg-muted" />
+    <ScrollAreaPrimitive.ScrollAreaThumb className="scroll-area-thumb relative flex-1" />
   </ScrollAreaPrimitive.ScrollAreaScrollbar>
 ))
 ScrollBar.displayName = ScrollAreaPrimitive.ScrollAreaScrollbar.displayName

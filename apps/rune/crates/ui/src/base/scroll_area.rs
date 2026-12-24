@@ -1,18 +1,62 @@
-//! `ScrollArea` (`components/ui/scroll-area.tsx`): a clipped viewport with Radix's thin `muted`
-//! pill thumb over its edge (a 10 px gutter, a 1 px transparent border on its inner side and
-//! 1 px padding: a 7 px thumb). [`scroll_area`] scrolls vertically, the common case; React's
-//! area also draws a horizontal bar, which [`scroll_area_xy`] adds for content wider than the
-//! viewport. The caller bounds the height.
+//! The app's scroll bar and `ScrollArea` (`components/ui/scroll-area.tsx`). [`ThinBar::thin_bar`]
+//! puts the bar on any viewport: a 3 px thumb over the viewport's end edge, there whenever the
+//! content overflows, 6 px and a step stronger under the pointer. It takes no room from the
+//! content, and a press beside the thumb goes to what is under it. [`scroll_area`] is a clipped
+//! viewport that has it, the common case; React's area also draws a horizontal bar, which
+//! [`scroll_area_xy`] adds for content wider than the viewport. The caller bounds the height.
 
-use rune::{El, ScrollSpec, col};
+use std::sync::LazyLock;
+
+use rune::{Color, El, ScrollSpec, col};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 use theme::Tokens;
 
-/// The thumb's thickness: `w-2.5` less the 1 px border and 1 px padding either side.
-pub const THUMB: f32 = 7.0;
+/// The thumb's thickness at rest, and under the pointer or held.
+pub const THUMB: f32 = 3.0;
+pub const THUMB_HOVER: f32 = 6.0;
+/// How wide the edge is that takes the pointer (the thumb sits 1 px in from it).
+const STRIP: f32 = 8.0;
+
+/// The thumb's ink over what it scrolls: `--scrollbar-thumb-alpha`, `-hover-alpha` and
+/// `-active-alpha` (`apply-color-theme.ts`).
+const INK_DARK: [f32; 3] = [0.22, 0.45, 0.6];
+const INK_LIGHT: [f32; 3] = [0.28, 0.5, 0.65];
 
 fn bar(t: &Tokens) -> ScrollBarStyle {
-    ScrollBarStyle::native(t.colors.muted, t.colors.muted).width(THUMB).hover_width(THUMB)
+    // The kit's own bar, for its short spring as the thumb widens; only its colours follow the theme.
+    static BASE: LazyLock<ScrollBarStyle> = LazyLock::new(|| {
+        ScrollBarStyle::neutral(true).webkit_parts(STRIP, 1.0, 4.0).width(THUMB).hover_width(THUMB_HOVER).thumb_only().always_visible()
+    });
+    let ink = t.colors.foreground;
+    let [rest, hover, press] = if t.dark { INK_DARK } else { INK_LIGHT };
+    BASE.thumb(ink.alpha(rest)).thumb_hover(ink.alpha(hover)).thumb_press(ink.alpha(press))
+}
+
+/// The app's scroll bar on a viewport that scrolls down.
+pub trait ThinBar {
+    /// This viewport with the thin bar over its end edge. Call it last: it returns the box that
+    /// holds the viewport and the bar, sized and placed as the viewport was, so a child added
+    /// after it is not in the scrolled content.
+    #[track_caller]
+    fn thin_bar(self, t: &Tokens) -> El;
+
+    /// The same tree with no bar to see or press, for a viewport that shows one only in some
+    /// states: adding and removing the box would mount the content again.
+    #[track_caller]
+    fn no_bar(self) -> El;
+}
+
+impl ThinBar for El {
+    #[track_caller]
+    fn thin_bar(self, t: &Tokens) -> El {
+        self.scroll_bar_styled(bar(t))
+    }
+
+    #[track_caller]
+    fn no_bar(self) -> El {
+        let clear = Color::TRANSPARENT;
+        self.scroll_bar_styled(ScrollBarStyle::native(clear, clear).webkit_parts(1.0, 0.0, 0.0).inside().thumb_only())
+    }
 }
 
 /// A list's bar: a 3 px thumb a point in from the edge, clear of the rows' own buttons, over the list's own edge that stays up while there is more, for a
@@ -34,7 +78,7 @@ pub fn scroll_area(t: &Tokens, key: &str, content: El) -> El {
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(content);
-    viewport.scroll_bar_styled(bar(t))
+    viewport.thin_bar(t)
 }
 
 /// [`scroll_area`] that scrolls both ways, with the horizontal bar along its bottom edge.
