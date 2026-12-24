@@ -31,6 +31,7 @@ vi.mock('@/hooks/use-agent-skills', () => ({
 }))
 
 vi.mock('@/stores/acp-store', () => ({
+  sessionProjectId: () => undefined,
   useAcpStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({
       sessions: {} as Record<string, unknown>,

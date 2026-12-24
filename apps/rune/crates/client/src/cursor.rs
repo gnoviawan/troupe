@@ -7,6 +7,7 @@
 //! anything else means an event was lost, and the client installs a snapshot
 //! instead of waiting for it.
 
+use serde_json::Value;
 use troupe_protocol::ws::WsEvent;
 
 /// Where a session's stream stands on this client.
@@ -47,8 +48,22 @@ pub const HELD_LIMIT: usize = 2_048;
 #[derive(Clone, Debug, PartialEq)]
 pub enum HeldItem {
     Event(WsEvent),
+    /// An event whose `type` this client does not know yet. It has a seq of the same log.
+    Raw { seq: u64, kind: String, payload: Value },
     /// The host's `gap` frame for the session.
     Gap,
+}
+
+impl HeldItem {
+    /// The place in the log; none for a gap frame.
+    #[must_use]
+    pub fn seq(&self) -> Option<u64> {
+        match self {
+            HeldItem::Event(event) => Some(event.seq),
+            HeldItem::Raw { seq, .. } => Some(*seq),
+            HeldItem::Gap => None,
+        }
+    }
 }
 
 /// Frames that overtook a reply on the wire, judged once the reply says

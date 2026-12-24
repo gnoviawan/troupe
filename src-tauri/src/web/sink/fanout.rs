@@ -466,8 +466,29 @@ impl WsRelaySink {
                     ("prompt_complete", None) => {
                         self.release_session_tickets(sid, turn_agent.as_ref());
                     }
+                    // The chat is gone with everything waiting under it, its
+                    // subagents' approvals included, unless another agent holds
+                    // it: then only a copy closed (#3485). A chat that isn't
+                    // saved has no holder on record, only an agent at work.
                     ("session_closed", _) => {
-                        self.release_session_tickets(sid, None);
+                        let copy_of = event
+                            .payload
+                            .get("agentId")
+                            .and_then(Value::as_str)
+                            .filter(|agent| {
+                                self.persistence
+                                    .as_ref()
+                                    .is_some_and(|saved| saved.held_by_another(sid, agent))
+                                    || self.chat_activity.works_for_another(sid, agent)
+                            })
+                            .map(|agent_id| crate::acp::AgentId(agent_id.to_string()));
+                        if copy_of.is_some() {
+                            tracing::info!(
+                                session = %crate::logging::redact_session_id(sid),
+                                "an agent the chat left closed its copy"
+                            );
+                        }
+                        self.release_session_tickets(sid, copy_of.as_ref());
                     }
                     _ => {}
                 }
