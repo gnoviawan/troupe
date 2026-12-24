@@ -9,7 +9,7 @@ use theme::icons as i;
 use troupe_protocol::ws::DeviceAccess;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h, panel_icon_button_press};
 use ui::base::{Spinner, Switch, SwitchSize};
-use ui::overlay::{Menu, MenuItem};
+use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
