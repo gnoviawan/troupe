@@ -60,18 +60,18 @@ fn settings_opens_changes_page_and_closes_at_once() {
 fn a_quick_chat_and_a_project_swap_at_once() {
     let mut rt = window();
     tap(&mut rt, "rail-new-quick-chat");
-    lands_at_once(&mut rt, &["quick-chat-main"], &["workspace"]);
+    lands_at_once(&mut rt, &["quick-chat-main"], &[]);
     tap(&mut rt, "project-item-p-a");
-    lands_at_once(&mut rt, &["workspace"], &["quick-chat-main"]);
+    lands_at_once(&mut rt, &["shell-main"], &["quick-chat-main"]);
 }
 
 #[test]
 fn snapshots_and_the_workspace_swap_at_once() {
     let mut rt = window();
     change(&mut rt, State::open_snapshots);
-    lands_at_once(&mut rt, &["snapshots-page"], &["workspace"]);
+    lands_at_once(&mut rt, &["snapshots-page"], &["shell-main"]);
     change(&mut rt, |s| s.route = Route::Workspace);
-    lands_at_once(&mut rt, &["workspace"], &["snapshots-page"]);
+    lands_at_once(&mut rt, &["shell-main"], &["snapshots-page"]);
 }
 
 #[test]
@@ -85,11 +85,12 @@ fn the_command_palette_opens_and_closes_at_once() {
 
 /// The swap lands its own commit alone: a small part moving afterwards still animates.
 #[test]
-fn a_menu_opened_after_a_swap_still_fades_in() {
+fn a_panel_opened_after_a_swap_still_fades_in() {
     let mut rt = window();
     tap(&mut rt, "rail-settings");
     tap(&mut rt, "settings-back");
-    tap(&mut rt, "rail-view-toggle");
-    let entering = rt.elements().iter().any(|e| e.opacity > 0.0 && e.opacity < 1.0 && e.role == "menu");
-    assert!(entering, "the View options menu is part way in");
+    tap(&mut rt, "tool-strip-changes");
+    let panel = all(&rt, "side-panel");
+    assert_eq!(panel.len(), 1);
+    assert!(panel[0].opacity < 1.0, "the side panel is part way in, at {}", panel[0].opacity);
 }
