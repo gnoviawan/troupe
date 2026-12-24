@@ -12,6 +12,7 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
+use crate::acp::config::AgentConfig;
 use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
@@ -47,7 +48,10 @@ impl Crew {
     async fn open(&self, id: &str, env: &[(&str, &str)]) -> SessionId {
         let mut vars = vec![("MOCK_SESSION_IDS", "unique")];
         vars.extend(env);
-        let config = self.host.mock_agent_config(&vars);
+        self.open_on(id, self.host.mock_agent_config(&vars)).await
+    }
+
+    async fn open_on(&self, id: &str, config: AgentConfig) -> SessionId {
         let resolve = move |_: &str| Some(config.clone());
         let chat = open_member_chat(&self.host.acp, &self.store, id, &resolve).await;
         let chat = SessionId(chat.expect("the member chat opens"));
@@ -650,6 +654,36 @@ async fn an_agent_that_stays_in_its_looser_mode_gets_no_prompt() {
     let chat = crew.open("asking-old-option", &env).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    crew.stop_agents().await;
+}
+
+/// Factory Droid takes its mode as an option and answers without its options.
+/// It says in an update that it stayed where it was.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_answers_an_option_with_nothing_is_checked_too() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let vars = [
+        ("MOCK_SESSION_IDS", "unique"),
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_MODE_OPTION", "1"),
+        ("MOCK_SET_MODE_STAY", "option"),
+    ];
+    let mut config = crew.host.mock_agent_config(&vars);
+    config.config_id = Some("acp-registry:factory-droid".into());
+    let id = "asking-droid";
+    crew.set(id, |member| {
+        member.brain.agent_id = "acp-registry:factory-droid".into();
+    });
+    let chat = crew.open_on(id, config).await;
+    match crew.turn(&chat).await {
+        Err(PromptTurnError::CannotAsk(refusal)) => {
+            assert_eq!(refusal.why, CannotAskWhy::NotSet("default".into()));
+        }
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.sent(&chat).await, 0);
     crew.stop_agents().await;
 }
 

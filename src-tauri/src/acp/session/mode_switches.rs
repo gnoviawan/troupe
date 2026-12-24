@@ -2,8 +2,6 @@
 //! agent may take a switch and still say that it stays in another mode. What
 //! it says counts, not what was asked for.
 
-use std::collections::HashMap;
-
 use serde_json::{Map, Value};
 
 use crate::acp::approval_reach::mode_option_value;
@@ -23,29 +21,52 @@ impl ModeReports {
     }
 }
 
-/// By session, for each switch that is not answered yet.
+struct OpenSwitch {
+    id: u64,
+    session_id: String,
+    reported: ModeReports,
+}
+
+/// The switches that are not answered yet. A session may have several: a
+/// client can set an option while the host sets the mode.
 #[derive(Default)]
-pub(crate) struct ModeSwitches(HashMap<String, ModeReports>);
+pub(crate) struct ModeSwitches {
+    last_id: u64,
+    open: Vec<OpenSwitch>,
+}
 
 impl ModeSwitches {
-    pub(crate) fn begin(&mut self, session_id: &str) {
-        self.0
-            .insert(session_id.to_string(), ModeReports::default());
+    /// The id is for [`Self::end`].
+    pub(crate) fn begin(&mut self, session_id: &str) -> u64 {
+        self.last_id += 1;
+        self.open.push(OpenSwitch {
+            id: self.last_id,
+            session_id: session_id.to_string(),
+            reported: ModeReports::default(),
+        });
+        self.last_id
+    }
+
+    fn reports_of(&mut self, session_id: &str) -> impl Iterator<Item = &mut ModeReports> {
+        let session_id = session_id.to_string();
+        let open = self.open.iter_mut();
+        open.filter(move |switch| switch.session_id == session_id)
+            .map(|switch| &mut switch.reported)
     }
 
     /// The agent reports `mode`.
     pub(crate) fn note(&mut self, session_id: &str, mode: &str) {
-        if let Some(reported) = self.0.get_mut(session_id) {
+        for reported in self.reports_of(session_id) {
             reported.by_mode = Some(mode.to_string());
         }
     }
 
     /// The agent reports its config options.
     pub(crate) fn note_options(&mut self, session_id: &str, options: &Value) {
-        let Some(reported) = self.0.get_mut(session_id) else {
+        let Some(mode) = mode_option_value(options) else {
             return;
         };
-        if let Some(mode) = mode_option_value(options) {
+        for reported in self.reports_of(session_id) {
             reported.by_option = Some(mode.to_string());
         }
     }
@@ -73,9 +94,11 @@ impl ModeSwitches {
         }
     }
 
-    /// The agent answered. Returns what it reported meanwhile.
-    pub(crate) fn end(&mut self, session_id: &str) -> ModeReports {
-        self.0.remove(session_id).unwrap_or_default()
+    /// The agent answered the switch `id`. Returns what it reported meanwhile.
+    pub(crate) fn end(&mut self, id: u64) -> ModeReports {
+        let at = self.open.iter().position(|switch| switch.id == id);
+        at.map(|at| self.open.swap_remove(at).reported)
+            .unwrap_or_default()
     }
 }
 

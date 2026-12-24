@@ -304,12 +304,16 @@ pub(super) async fn switch(
             return acp.switch_mode(agent, chat.clone(), mode.to_string()).await;
         };
         let value = ConfigOptionValue::Text(mode.to_string());
-        let options = acp
-            .set_config_option(agent, chat.clone(), option.clone(), value)
+        let set = acp
+            .switch_option(agent, chat.clone(), option.clone(), value)
             .await?;
-        let reported = options.map(|options| json!(options));
-        let reported = reported.as_ref().and_then(mode_option_value);
-        Ok(reported.map(str::to_string).into_iter().collect())
+        let options = set.options.map(|options| json!(options));
+        // An agent may answer without its options. Then what it said before
+        // the answer counts.
+        Ok(match options.as_ref().and_then(mode_option_value) {
+            Some(mode) => vec![mode.to_string()],
+            None => set.reported,
+        })
     };
     let reported: Vec<String> = tokio::time::timeout(SET_LIMIT, setting)
         .await

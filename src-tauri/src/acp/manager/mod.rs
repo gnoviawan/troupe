@@ -470,7 +470,7 @@ enum AcpCommand {
         session_id: SessionId,
         config_id: String,
         value: ConfigOptionValue,
-        reply: oneshot::Sender<Result<Option<Vec<SessionConfigOption>>, String>>,
+        reply: oneshot::Sender<Result<OptionSet, String>>,
     },
     RespondPermission {
         request_id: String,
@@ -499,6 +499,14 @@ enum AcpCommand {
     },
     /// Ask the driver thread to wind down its connection and exit.
     Shutdown,
+}
+
+/// The answer of an agent that took a config option.
+pub(crate) struct OptionSet {
+    /// All its options after that, if it answered with them.
+    pub(crate) options: Option<Vec<SessionConfigOption>>,
+    /// The modes it reported meanwhile.
+    pub(crate) reported: Vec<String>,
 }
 
 pub(crate) struct StartedPrompt {
@@ -2776,6 +2784,21 @@ impl AcpManager {
         config_id: String,
         value: ConfigOptionValue,
     ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        let set = self
+            .switch_option(agent_id, session_id, config_id, value)
+            .await?;
+        Ok(set.options)
+    }
+
+    /// [`Self::set_config_option`], with the modes the agent reported while it
+    /// did so.
+    pub(crate) async fn switch_option(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        config_id: String,
+        value: ConfigOptionValue,
+    ) -> Result<OptionSet, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetConfigOption {
             session_id,

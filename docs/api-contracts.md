@@ -1920,6 +1920,7 @@ Not covered:
 - Outside such a group, sub-agents a member starts with `subagent_start` run in the mode of their own profile.
 - A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks.
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
+- The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups, a turn that goes on with earlier work asks, also when that work was the member's own.
 - A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks.
 
