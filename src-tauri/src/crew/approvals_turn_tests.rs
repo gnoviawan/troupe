@@ -229,3 +229,35 @@ fn an_entry_keeps_its_turn_and_one_without_a_turn_loads() {
     assert_eq!(turn_of("permission-one"), Some(json!("crew-turn-1")));
     assert_eq!(turn_of("older"), None);
 }
+
+#[test]
+fn a_no_is_a_refusal_in_its_turn_and_an_edit_is_not() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let requests = &store.requests;
+    let ask = |id: &str, turn: &str| {
+        let mut entry = request();
+        (entry.request_id, entry.turn_id) = (id.into(), Some(turn.into()));
+        requests.insert(entry).unwrap();
+    };
+    let answer = |id: &str, option: Option<&str>, edit: Option<&str>| {
+        let option = option.map(str::to_string);
+        requests.answer(id, option, None, edit).unwrap();
+    };
+    for id in ["allowed", "edited", "ran-out"] {
+        ask(id, "idea-1-self");
+    }
+    answer("allowed", Some("once"), None);
+    answer("edited", Some("no"), Some("Another text"));
+    requests.expire(&["ran-out".into()]).unwrap();
+    assert!(!requests.refused_in("idea-1-self"));
+
+    ask("refused", "idea-1-self");
+    answer("refused", Some("no"), None);
+    ask("closed", "idea-2-self");
+    assert!(!requests.refused_in("idea-2-self"), "it still waits");
+    answer("closed", None, None);
+    for turn in ["idea-1-self", "idea-2-self"] {
+        assert!(requests.refused_in(turn), "{turn}");
+    }
+    assert!(!requests.refused_in("idea-3-self"));
+}

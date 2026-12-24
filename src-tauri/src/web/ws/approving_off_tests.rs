@@ -418,3 +418,78 @@ async fn the_host_itself_is_never_held_back() {
     assert_eq!(send(&phone.env, "device_set_can_approve", "host-own", own).await, None);
     assert!(phone.auth.device("off-phone").unwrap().may_approve());
 }
+
+#[tokio::test]
+async fn a_rule_offer_can_be_turned_down_but_not_accepted() {
+    use crate::crew::offers::rule_offers;
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-offers"), None).unwrap();
+    let hired_at = store.state().member("gate-offers").unwrap().created_at;
+    for n in 0..5 {
+        let at = hired_at + n;
+        let yes = json!({
+            "requestId": format!("gate-offer-{n}"), "agentId": "gate-agent", "sessionId": "gate-chat",
+            "memberId": "gate-offers", "createdAt": at, "toolCallId": "call", "kind": "edit",
+            "title": "Edit notes", "toolName": "Edit", "preview": "", "state": "answered",
+            "options": [{ "kind": "allow_once", "optionId": "once" }],
+            "answer": { "optionId": "once", "at": at, "edited": false },
+        });
+        store.requests.insert(serde_json::from_value(yes).unwrap()).unwrap();
+    }
+    let offers = || rule_offers(&store, Some("gate-offers"));
+    let answer = |answer: &str| json!({ "offerId": offers()[0].id, "answer": answer });
+    let kind = "crew_rule_offer_answer";
+    let accept = answer("accept");
+    assert!(refused(send(&phone.env, kind, "gate-offer-yes", accept.clone()).await));
+    assert!(!store.state().rules.iter().any(|rule| rule.member_id == "gate-offers"));
+    assert_eq!(offers().len(), 1);
+    // Refused before the ledger.
+    let keep = answer("keep_asking");
+    assert!(approve_before_ledger(&frame(kind, "x", &accept), &phone.env).is_some());
+    assert!(approve_before_ledger(&frame(kind, "x", &keep), &phone.env).is_none());
+    assert_eq!(send(&phone.env, kind, "gate-offer-no", keep).await, None);
+    assert!(offers().is_empty());
+}
+
+#[tokio::test]
+async fn a_member_can_be_let_act_less_but_not_more() {
+    use crate::automation::service::AutomationService;
+    use crate::automation::test_support::{no_history, test_engine_with_chats, test_install, FakeChats};
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-acts"), None).unwrap();
+    let te = test_engine_with_chats(Some(FakeChats::delivering()));
+    let service = Arc::new(AutomationService::new(te.engine.clone(), no_history()));
+    let _installed = test_install::install(service);
+    let kind = "crew_initiative_set";
+    let set = |revision: u64, more: Value| {
+        let mut payload = json!({ "memberId": "gate-acts", "baseRevision": revision });
+        for (name, value) in more.as_object().unwrap() { payload[name] = value.clone(); }
+        payload
+    };
+    let env = &phone.env;
+    let act = set(0, json!({ "level": "act" }));
+    assert!(refused(send(env, kind, "gate-act", act.clone()).await));
+    assert!(approve_before_ledger(&frame(kind, "x", &act), env).is_some());
+    let more = set(0, json!({ "level": "suggest", "maxActsPerDay": 11 }));
+    assert!(refused(send(env, kind, "gate-more", more).await));
+    // Over another revision nothing is saved, so the form says so.
+    let stale = set(7, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-stale", stale).await.as_deref(), Some("REVISION_CONFLICT"));
+
+    let fewer = set(0, json!({ "level": "suggest", "maxActsPerDay": 5 }));
+    assert_eq!(send(env, kind, "gate-fewer", fewer).await, None);
+    let back = set(1, json!({ "maxActsPerDay": 6 }));
+    assert!(refused(send(env, kind, "gate-back", back).await));
+
+    // Allowed by the owner: this device may leave it, and lower it.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    let act = set(1, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-owner", act).await, None);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", false).unwrap();
+    let same = set(2, json!({ "level": "act", "maxActsPerDay": 5, "maxLooksPerDay": 3 }));
+    assert_eq!(send(env, kind, "gate-same", same).await, None);
+    let quiet = set(3, json!({ "level": "quiet", "maxActsPerDay": 1 }));
+    assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
+}

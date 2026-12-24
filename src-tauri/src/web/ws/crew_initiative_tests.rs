@@ -31,6 +31,9 @@ use crate::web::prompt_turn::{
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
+#[path = "crew_act_tests.rs"]
+mod act_tests;
+
 pub(super) struct Host {
     te: TestEngine,
     pub(super) service: Arc<AutomationService>,
@@ -204,9 +207,8 @@ impl Host {
         }
     }
 
-    /// A member with an idea whose chat is busy until the sender fires.
-    async fn busy(&self, member: &str) -> (String, IdeaHost, oneshot::Sender<()>) {
-        let idea = self.idea(member).await;
+    /// Keeps the chat of `member` busy until the sender fires.
+    async fn works(&self, member: &str) -> oneshot::Sender<()> {
         let chat = format!("{member}-chat");
         self.home_chat(member, &chat);
         let (release, held) = oneshot::channel();
@@ -226,6 +228,13 @@ impl Host {
         let acp = Arc::clone(&self.env.acp);
         tokio::spawn(async move { complete_prompt_turn(&acp, turn).await });
         running.await.unwrap();
+        release
+    }
+
+    /// A member with an idea whose chat is busy until the sender fires.
+    async fn busy(&self, member: &str) -> (String, IdeaHost, oneshot::Sender<()>) {
+        let idea = self.idea(member).await;
+        let release = self.works(member).await;
         let host = IdeaHost {
             acp: Arc::clone(&self.env.acp),
             relay: Arc::clone(&self.env.relay),
@@ -264,7 +273,7 @@ async fn a_member_is_quiet_until_a_person_sets_it() {
         (&quiet["looks"], &quiet["looksToday"]),
         (&json!([]), &json!(0))
     );
-    for absent in ["model", "holding", "planUnknown"] {
+    for absent in ["model", "holding", "planUnknown", "droppedBack"] {
         assert!(quiet.get(absent).is_none(), "{absent}");
     }
     assert_eq!(view["ideas"], json!([]));
