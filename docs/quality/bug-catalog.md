@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 86, tested 26, todo 748.
+Progress on rows that aren't skipped: no property 3, partial 86, tested 27, todo 747.
 
 ## Rows
 
@@ -423,7 +423,7 @@ Progress on rows that aren't skipped: no property 3, partial 86, tested 26, todo
 | `68537d18f` | 2026-10-27 | #1444 | linux | needs review | todo |  |  | fix(linux): grant core:window:allow-hide so close hides the window to the tray (#1444) |
 | `eb2d1031b` | 2026-10-27 | #1410 | macos | needs review | todo |  |  | fix(macos): declare microphone access so terminal voice tools can record (#1410) |
 | `d5992dccb` | 2026-10-26 | #1517 | linux | in scope | todo |  |  | fix(linux): scrub AppImage env from spawned child processes (#1517) |
-| `419bce3f8` | 2026-10-24 | #1499 | git | in scope | todo |  |  | fix(git): expand untracked directories in the Changes panel (#1499) |
+| `419bce3f8` | 2026-10-24 | #1499 | git | in scope | tested | git_get_status_detail on real repositories with odd names (spaces, quotes, backslashes, control characters, non-ASCII, pathspec magic) in nested directories, with files untracked, beside ignored ones, added, changed, deleted or renamed, staged or not, lists exactly what git status -z reports file by file; a rename to a name with an arrow and four control characters are decoded wrong (#3428, pinned by an ignored test) | `the_changes_list_is_gits_own_file_by_file` in `src-tauri/src/trackers/git_tracker/status_props_tests.rs` | fix(git): expand untracked directories in the Changes panel (#1499) |
 | `bd44499d3` | 2026-10-24 | #1488 | acp | needs Rune check | todo |  |  | fix(acp): re-apply persisted composer picks when a session's options drift to defaults (#1488) |
 | `47a26931d` | 2026-10-24 | #1505 | server | in scope | todo |  |  | fix(server): stop linking GTK/WebKit into termul-server (#1505) |
 | `3aab5a0e0` | 2026-10-24 | #1506 | acp | needs Rune check | todo |  |  | fix(acp): stop a deleted server's MCP probe leaking into the next test (#1506) |

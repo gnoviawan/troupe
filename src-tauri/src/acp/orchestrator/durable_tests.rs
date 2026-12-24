@@ -189,6 +189,7 @@ fn completed_entry(run: &str) -> LedgerEntry {
         error: None,
         continued_boot: None,
         resumes: 0,
+        owed_wake: None,
     }
 }
 

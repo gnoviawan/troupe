@@ -4465,5 +4465,86 @@
         "deleted": true
       }
     }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "update_project.project_busy",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/projects.rs",
+    "frame": {
+      "id": "req-update_project",
+      "ok": false,
+      "err": {
+        "code": "project_busy",
+        "message": "project 'p-1' has live sessions or terminals; resend with cascade to stop them",
+        "details": {
+          "sessions": ["s-1"],
+          "terminals": []
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_save.revision_conflict",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_save",
+      "ok": false,
+      "err": {
+        "code": "REVISION_CONFLICT",
+        "message": "the routine changed since it was read: it is at revision 1",
+        "details": {
+          "currentRevision": 1
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_save.issues",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_save",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "the time of this routine has passed; pick a new time",
+        "details": {
+          "issues": [
+            {
+              "node_id": null,
+              "code": "schedule_in_past",
+              "message": "the time of this routine has passed; pick a new time"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_app_sample.issues",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_sample",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "Mail does not mark \"send_mail\" as read-only, so a routine cannot check with it",
+        "details": {
+          "issues": [
+            {
+              "node_id": null,
+              "code": "mcp_tool_not_read_only",
+              "message": "Mail does not mark \"send_mail\" as read-only, so a routine cannot check with it"
+            }
+          ]
+        }
+      }
+    }
   }
 ]

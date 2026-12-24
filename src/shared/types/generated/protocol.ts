@@ -1479,8 +1479,12 @@ export type WsError = {
    * store and install handlers.
    */
   code: string
-  /** Set on `project_busy`: the live entities bound to the project. */
-  details?: ProjectBusyDetails
+  /**
+   * What else the client needs, shaped by `code`: `ProjectBusyDetails` on
+   * `project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`
+   * on `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted.
+   */
+  details?: unknown
   message: string
 }
 

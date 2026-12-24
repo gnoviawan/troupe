@@ -11,6 +11,7 @@ use crate::automation::mcp::{ToolResponse, ToolSchema};
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{no_history, test_engine_with_apps, test_install, FakeChats};
 use crate::web::capabilities::{ws_requirement, Requirement};
+use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_access, test_env, test_outbound, test_policy};
 
 struct Host {
@@ -122,12 +123,7 @@ async fn a_refusal_names_its_issue_and_calls_nothing() {
         sample_of("ac-refuse", "send_mail"),
     )
     .await;
-    let refusal = refused.err.unwrap();
-    assert_eq!(refusal.code, "VALIDATION_ERROR");
-    assert_eq!(
-        refusal.details.unwrap()["issues"][0]["code"],
-        "mcp_tool_not_read_only"
-    );
+    assert_refusal("crew_app_sample.issues", &refused);
 
     let nobody = json!({ "memberId": "ac-nobody" });
     let mut misspelled = sample_of("ac-refuse", "search_mail");

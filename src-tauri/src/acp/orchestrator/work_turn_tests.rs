@@ -12,12 +12,12 @@ use crate::crew::{test_member, CrewStore, MemberId};
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::{EventSink, WsRelaySink};
 
-/// The rooms of a crew with one member, whose chat is [`CHAT`].
-fn rooms(dir: &std::path::Path) -> (Arc<RoomsEngine>, Arc<RoomsSink>) {
+/// The rooms of a crew with one member, whose chat is `chat`.
+pub(super) fn rooms(dir: &std::path::Path, chat: &str) -> (Arc<RoomsEngine>, Arc<RoomsSink>) {
     let crew = Arc::new(CrewStore::open(dir));
     let view = crew.upsert_member(test_member("ana"), None).unwrap();
     let hire = view.state.member("ana").unwrap().created_at;
-    crew.set_member_chat(&MemberId::parse("ana").unwrap(), hire, Some(CHAT))
+    crew.set_member_chat(&MemberId::parse("ana").unwrap(), hire, Some(chat))
         .unwrap();
     let sink = RoomsSink::new();
     let engine = RoomsEngine::new(
@@ -61,7 +61,7 @@ async fn a_run_works_for_the_turn_that_gave_it_its_work() {
         .lock()
         .await;
     let dir = tempfile::tempdir().unwrap();
-    let (engine, sink) = rooms(dir.path());
+    let (engine, sink) = rooms(dir.path(), CHAT);
     let _installed = test_install::install(engine);
     let group = Some("crew-1".to_string());
     let own = Some("own-1".to_string());

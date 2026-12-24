@@ -219,8 +219,7 @@ wire_enum! {
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`. `request_edit` may also answer
-        // `CREW_FOLLOW_UP_NOT_DELIVERED` (tool rejected, chat agent stopped).
+        // `CREW_WRITE_FAILED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",

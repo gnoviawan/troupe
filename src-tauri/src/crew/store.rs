@@ -119,6 +119,9 @@ impl CrewStore {
                 ""
             }
         );
+        if read_only.is_none() {
+            make_missing_homes(&state, &homes);
+        }
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
         Self {
             committed_view,
@@ -208,18 +211,29 @@ impl CrewStore {
     /// Save `next` when it differs from the stored record and store it.
     /// Answers whether it changed. Call with the writer lock held.
     fn save(&self, next: CrewState) -> Result<bool, CrewError> {
-        let changed = next != *self.state.lock();
-        if changed {
-            let durability = persist(&self.path, &next)?;
-            self.store_state(next);
-            if let Durability::VisibleNotDurable(error) = durability {
-                // The replacement landed: publish it, never roll it back, but
-                // prevent callers (especially let_go) from proceeding to a move.
-                self.announce();
-                return Err(error);
-            }
+        let (changed, unsynced) = self.save_visible(next)?;
+        if let Some(error) = unsynced {
+            // The replacement landed: publish it, never roll it back, but
+            // prevent callers (especially let_go) from proceeding to a move.
+            self.announce();
+            return Err(error);
         }
         Ok(changed)
+    }
+
+    /// [`Self::save`] for a caller with more to write once the record landed:
+    /// a replacement that landed but was not synced answers its error beside
+    /// the change, and the caller announces it.
+    fn save_visible(&self, next: CrewState) -> Result<(bool, Option<CrewError>), CrewError> {
+        if next == *self.state.lock() {
+            return Ok((false, None));
+        }
+        let durability = persist(&self.path, &next)?;
+        self.store_state(next);
+        Ok(match durability {
+            Durability::Durable => (true, None),
+            Durability::VisibleNotDurable(error) => (true, Some(error)),
+        })
     }
 
     /// Send the current view to every listener and answer it. Call with
@@ -301,7 +315,9 @@ impl CrewStore {
         // Save JSON before replacing ROLE.md. Pre-rename errors preserve the
         // old role; post-rename sync errors leave a visible replacement. Both
         // landed JSON and landed role changes must reach watchers on errors.
-        let changed = self.save(next)?;
+        // A record that landed gets its home and role also when its sync
+        // failed: the member is on the crew, and the typed role is only here.
+        let (changed, unsynced) = self.save_visible(next)?;
         if hired {
             crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::CrewMemberHired);
         }
@@ -313,7 +329,12 @@ impl CrewStore {
         } else {
             self.view()
         };
-        home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source))?;
+        let home =
+            home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source));
+        if let Some(error) = unsynced {
+            return Err(error);
+        }
+        home?;
         Ok(view)
     }
 
@@ -681,6 +702,29 @@ fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
             &error.source,
         ))),
         Err(error) => Err(io_error("saving the crew", &error.source)),
+    }
+}
+
+/// Give each member on the crew a home when it has none: a crash can come
+/// between saving the record and making the folder.
+fn make_missing_homes(state: &CrewState, homes: &CrewHomes) {
+    for member in &state.members {
+        let Ok(id) = MemberId::parse(&member.id) else {
+            continue;
+        };
+        // An error is no proof that the folder is missing.
+        if !matches!(homes.home_dir(&id).try_exists(), Ok(false)) {
+            continue;
+        }
+        match homes.ensure(&id, None) {
+            Ok(_) => log::warn!("[crew] made the missing home of {id}; its role is empty"),
+            Err(error) => {
+                log::warn!(
+                    "[crew] the missing home of {id} could not be made: {}",
+                    error.source
+                );
+            }
+        }
     }
 }
 

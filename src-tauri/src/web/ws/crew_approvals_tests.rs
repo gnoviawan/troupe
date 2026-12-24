@@ -149,14 +149,14 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let reply = super::super::subscribe::handle_respond_permission("dead".into(), &json!({"requestId":entry.request_id,"optionId":"no"}), &relay, ClientId::new()).await;
     assert!(reply.ok, "ordinary browser acknowledgement stays compatible");
     assert!(store.requests.is_expired(&entry.request_id));
-    store.requests.answer(&entry.request_id, Some("no".into()), None, false).unwrap();
+    store.requests.answer(&entry.request_id, Some("no".into()), None, None).unwrap();
     let view = store.requests.view();
     let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
     assert_eq!(request["answer"], Value::Null);
 }
 
 #[tokio::test]
-async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
+async fn an_edit_whose_chat_has_no_running_agent_waits_for_one() {
     use crate::crew::requests::{ApprovalRequest, RequestState};
     use crate::web::permissions::PermissionRendezvous;
     let store = crate::crew::installed_for_test();
@@ -179,13 +179,22 @@ async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
     let reply = handle_crew_approvals("orphan".into(), "crew_request_edit", &json!({"requestId":entry.request_id, "text":"Replacement"}), &env).await;
-    assert_eq!(reply.err.unwrap().code, FOLLOW_UP_NOT_DELIVERED);
+    assert!(reply.ok, "{reply:?}");
+    let follow_up = || {
+        let view = store.requests.view();
+        let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == "orphan-edit-request").unwrap().clone();
+        assert_eq!(request["answer"]["edited"], true);
+        request["answer"]["followUp"].clone()
+    };
+    assert_eq!(follow_up(), "queued");
     assert_eq!(capture.lock().len(), 1, "the tool was rejected and no prompt was sent");
     assert_eq!(capture.lock()[0]["permission"]["optionId"], "reject");
-    let view = store.requests.view();
-    let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
-    assert_eq!(request["answer"]["edited"], true);
-    assert_eq!(request["answer"]["followUp"], "not_delivered");
+
+    let sent = acp.install_approval_test_agent(crate::acp::AgentId("reopened-edit-agent".into()), "orphan-edit-chat");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while follow_up() != "delivered" { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+    }).await.unwrap();
+    assert_eq!(sent.lock()[0]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nReplacement");
 }
 
 #[tokio::test]

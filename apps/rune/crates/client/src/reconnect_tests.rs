@@ -23,7 +23,7 @@ pub(crate) fn config() -> Config {
     }
 }
 
-struct Host {
+pub(crate) struct Host {
     client: WsClient,
     now: f64,
     socket: Option<Attempt>,
@@ -31,7 +31,7 @@ struct Host {
 }
 
 impl Host {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             client: WsClient::new(config()),
             now: 0.0,
@@ -59,17 +59,17 @@ impl Host {
         out
     }
 
-    fn command(&mut self, command: Command) -> Vec<Output> {
+    pub(crate) fn command(&mut self, command: Command) -> Vec<Output> {
         self.step(Event::Command(command))
     }
 
-    fn frame(&mut self, frame: Value) -> Vec<Output> {
+    pub(crate) fn frame(&mut self, frame: Value) -> Vec<Output> {
         let socket = self.socket.unwrap();
         self.step(Event::Socket(SocketEvent::Text(socket, frame.to_string())))
     }
 
     /// The last request of `kind` the machine sent.
-    fn request(&self, kind: &str) -> Value {
+    pub(crate) fn request(&self, kind: &str) -> Value {
         self.sent
             .iter()
             .rev()
@@ -97,7 +97,7 @@ impl Host {
     }
 
     /// Open the socket and authenticate.
-    fn connect(&mut self) -> Vec<Output> {
+    pub(crate) fn connect(&mut self) -> Vec<Output> {
         let mut out = self.step(Event::Start);
         out.extend(self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap()))));
         out.extend(self.reply(

@@ -28,18 +28,18 @@ use crate::web::sink::ReplayResult;
 use crate::web::{EventSink, StreamItem, WsRelaySink};
 
 const PARENT_AGENT: &str = "agent-parent";
-const CHAT: &str = "chat-wake-1";
+pub(super) const CHAT: &str = "chat-wake-1";
 
-struct WakeHarness {
-    engine: Arc<OrchestratorEngine>,
-    acp: Arc<AcpManager>,
-    relay: Arc<WsRelaySink>,
-    caller: CallerRef,
-    _data: tempfile::TempDir,
+pub(super) struct WakeHarness {
+    pub(super) engine: Arc<OrchestratorEngine>,
+    pub(super) acp: Arc<AcpManager>,
+    pub(super) relay: Arc<WsRelaySink>,
+    pub(super) caller: CallerRef,
+    pub(super) _data: tempfile::TempDir,
 }
 
 impl WakeHarness {
-    fn with_turns(turns: Vec<FakeTurn>) -> Self {
+    pub(super) fn with_turns(turns: Vec<FakeTurn>) -> Self {
         let data = tempfile::tempdir().expect("tempdir");
         let relay = Arc::new(WsRelaySink::new());
         let wake_sink = WakeSink::new();
@@ -81,7 +81,7 @@ impl WakeHarness {
         }
     }
 
-    fn seed_run(
+    pub(super) fn seed_run(
         &self,
         title: &str,
         agent_name: &str,
@@ -132,7 +132,7 @@ impl WakeHarness {
         run
     }
 
-    fn shared_workspace() -> SubagentWorkspace {
+    pub(super) fn shared_workspace() -> SubagentWorkspace {
         SubagentWorkspace {
             mode: SubagentWorkspaceMode::Shared,
             path: None,
@@ -173,7 +173,7 @@ impl WakeHarness {
     }
 
     /// Return all recorded wake `user_prompt` events (`(turnId, text)`) on `CHAT`.
-    async fn recorded_wakes(&self) -> Vec<(String, String)> {
+    pub(super) async fn recorded_wakes(&self) -> Vec<(String, String)> {
         self.recorded_wake_blocks()
             .await
             .into_iter()
@@ -182,7 +182,7 @@ impl WakeHarness {
     }
 
     /// Poll until `recorded_wakes().len() >= expected` or fail after 3s.
-    async fn wait_for_wakes(&self, expected: usize) -> Vec<(String, String)> {
+    pub(super) async fn wait_for_wakes(&self, expected: usize) -> Vec<(String, String)> {
         for _ in 0..300 {
             let wakes = self.recorded_wakes().await;
             if wakes.len() >= expected {
@@ -197,7 +197,7 @@ impl WakeHarness {
     }
 
     /// Poll until `prompt_complete` count for wake turns reaches `expected`.
-    async fn wait_for_wake_completions(&self, expected: usize) {
+    pub(super) async fn wait_for_wake_completions(&self, expected: usize) {
         for _ in 0..300 {
             let cancel = CancellationToken::new();
             let (client_id, mut stream, replay, _) =
@@ -228,7 +228,7 @@ impl WakeHarness {
     }
 
     /// Start a user prompt turn on `CHAT`, returning a handle to its completion task.
-    async fn start_user_prompt(
+    pub(super) async fn start_user_prompt(
         &self,
         turn_id: &str,
         text: &str,
@@ -254,7 +254,7 @@ impl WakeHarness {
     }
 }
 
-fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
+pub(super) fn hold_turn() -> (FakeTurn, oneshot::Sender<()>, oneshot::Receiver<()>) {
     let (release_tx, release_rx) = oneshot::channel();
     let (entered_tx, entered_rx) = oneshot::channel();
     (
@@ -766,6 +766,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             diff_stat: Some("2 files changed, +15 -3".to_string()),
         }),
         graph_line: None,
+        owed: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert_eq!(prompt.lines().next(), Some(WAKE_PROMPT_HEADER));
@@ -835,6 +836,7 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
         error: None,
         workspace: None,
         graph_line: None,
+        owed: None,
     };
     assert!(wake.enqueue(CHAT, notice));
 
