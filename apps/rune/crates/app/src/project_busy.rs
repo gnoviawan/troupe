@@ -124,7 +124,7 @@ impl State {
                 }
             }
             Err(e) if e.code == PROJECT_BUSY_CODE => {
-                let (sessions, terminals) = e.details.as_ref().map_or((0, 0), |d| (d.sessions.len(), d.terminals.len()));
+                let (sessions, terminals) = e.project_busy().map_or((0, 0), |d| (d.sessions.len(), d.terminals.len()));
                 log::info!("[projects] {:?} refused: project busy ({sessions} chat(s), {terminals} terminal(s))", command.kind);
                 let project_name = self.project_by_id(&command.project_id).map_or_else(|| "This project".to_owned(), |p| p.name.clone());
                 self.session.busy.requests.retain(|r| r.command.project_id != command.project_id);

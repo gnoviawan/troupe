@@ -170,6 +170,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::AddProjectPayload>(g);
     add::<ws::UpdateProjectPayload>(g);
     add::<ws::RemoveProjectPayload>(g);
+    add::<ws::ProjectBusyDetails>(g);
     add::<ws::WsCanvasMountReply>(g);
     add::<ws::WsCanvasReplyPayload>(g);
     add::<ws::WsAgentSummary>(g);
