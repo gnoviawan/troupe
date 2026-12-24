@@ -20,6 +20,8 @@ pub mod message;
 pub mod panel_styles;
 pub mod resizable;
 pub mod scroll_area;
+#[cfg(test)]
+mod scroll_area_tests;
 pub mod separator;
 pub mod shimmer_text;
 #[cfg(test)]
