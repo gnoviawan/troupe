@@ -39,6 +39,10 @@ pub struct TelemetryState {
     pub noticed_at_ms: Option<i64>,
     #[serde(default = "default_undecided")]
     pub errors: Choice,
+    /// When error reports were turned on, `None` while they are off. A crash
+    /// a client recorded before this is never sent.
+    #[serde(default)]
+    pub errors_granted_at_ms: Option<i64>,
     #[serde(default)]
     pub last_ping_day: Option<i64>,
     #[serde(default)]
@@ -104,6 +108,7 @@ impl TelemetryState {
             usage: Choice::Granted,
             noticed_at_ms: None,
             errors: Choice::Undecided,
+            errors_granted_at_ms: None,
             last_ping_day: None,
             last_active_day: None,
             reached: None,
@@ -112,11 +117,21 @@ impl TelemetryState {
         }
     }
 
-    /// The new ID starts without the old one's milestones and active day.
+    /// The new ID starts without the old one's milestones, active day and
+    /// crashes.
     pub fn reset_install_id(&mut self) {
         self.install_id = InstallId::mint();
         self.reached = Some(Reached::default());
         self.last_active_day = None;
+        self.errors_granted_at_ms = None;
+    }
+
+    /// Dates a grant that has no date yet. Returns whether that changed anything.
+    pub fn date_errors_grant(&mut self, now_ms: i64) -> bool {
+        let before = self.errors_granted_at_ms;
+        self.errors_granted_at_ms =
+            (self.errors == Choice::Granted).then(|| before.unwrap_or(now_ms));
+        self.errors_granted_at_ms != before
     }
 
     pub fn answer(&mut self, usage: bool, errors: bool, now_ms: i64) {
@@ -171,6 +186,7 @@ impl TelemetryState {
                 None => {}
             }
         }
+        self.date_errors_grant(now_ms);
         left_out
     }
 }
@@ -284,6 +300,7 @@ fn recover(text: &str) -> TelemetryState {
         usage: field(text, "usage").unwrap_or(Choice::Denied),
         noticed_at_ms: field(text, "noticed_at_ms"),
         errors: field(text, "errors").unwrap_or(Choice::Undecided),
+        errors_granted_at_ms: field(text, "errors_granted_at_ms"),
         last_ping_day: field(text, "last_ping_day"),
         last_active_day: field(text, "last_active_day"),
         reached: field(text, "reached"),

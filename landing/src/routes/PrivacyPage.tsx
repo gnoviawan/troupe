@@ -48,10 +48,11 @@ export function PrivacyPage() {
       <LegalSection title="What we collect" id="what-we-collect">
         <p>
           The desktop app and troupe-server send telemetry. The browser and
-          phone clients send nothing themselves; the server they connect to
-          applies its own settings. Telemetry is new: builds made before it
-          arrived send nothing, and the changelog names the first version that
-          sends it.
+          phone clients do not send anything to us themselves. They report
+          errors, and how long a chat takes to open, to the server that they
+          connect to. That server applies its own settings and decides what to
+          send. Telemetry is new: builds made before it arrived send nothing,
+          and the changelog names the first version that sends it.
         </p>
         <LegalSubsection title="Three tiers">
           <LegalList>
@@ -65,8 +66,8 @@ export function PrivacyPage() {
             <li>
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
-              which agent you picked, how long the app takes to start, and the
-              days you use it. For each day, how many turns and tokens each
+              which agent you picked, how long the app takes to start and a chat
+              takes to open, and the days you use it. For each day, how many turns and tokens each
               agent and model used. These events carry a random install ID that
               Troupe makes on your computer, and you can reset it. If the
               computer is linked to Troupe Connect, one event ties the install
@@ -180,10 +181,12 @@ export function PrivacyPage() {
       >
         <p>
           Aplikasi desktop dan troupe-server mengirim telemetri. Klien browser
-          dan ponsel tidak mengirim apa pun sendiri; server yang mereka
-          hubungi memakai pengaturannya sendiri. Telemetri ini baru: build
-          yang dibuat sebelumnya tidak mengirim apa pun, dan changelog
-          menyebut versi pertama yang mengirimnya.
+          dan ponsel tidak mengirim apa pun langsung kepada kami. Keduanya
+          melaporkan error, dan waktu yang dibutuhkan chat untuk terbuka, ke
+          server yang mereka hubungi. Server itu memakai pengaturannya sendiri
+          dan menentukan apa yang dikirim. Telemetri ini baru: build yang
+          dibuat sebelumnya tidak mengirim apa pun, dan changelog menyebut
+          versi pertama yang mengirimnya.
         </p>
         <LegalSubsection title="Tiga tingkat">
           <LegalList>
@@ -198,10 +201,10 @@ export function PrivacyPage() {
             <li>
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
-              misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
-              mulai, dan hari Anda memakainya. Untuk setiap hari, jumlah
-              giliran dan token yang dipakai setiap agen dan model. Peristiwa
-              ini membawa ID instalasi acak yang dibuat Troupe di komputer
+              misalnya memulai chat dan agen yang Anda pilih, waktu yang
+              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, dan hari
+              Anda memakainya. Untuk setiap hari, jumlah giliran dan token
+              yang dipakai setiap agen dan model. Peristiwa ini membawa ID instalasi acak yang dibuat Troupe di komputer
               Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
               peristiwa menghubungkan ID instalasi dengan hash berkunci dari
               akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat

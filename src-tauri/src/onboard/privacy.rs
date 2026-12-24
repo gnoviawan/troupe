@@ -10,7 +10,7 @@ use super::prompt_yesno;
 
 pub(super) const NEVER_IN_PING_OR_USAGE: &str = "The anonymous ping and usage stats never contain your code, prompts, file paths or project names.";
 pub(super) const PING: &str = "Version, OS, processor type, release channel and app type, once a day, with a new random ID each time, so pings cannot be linked.";
-pub(super) const ERROR_REPORTS: &str = "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first, but text it does not recognise, such as a name, a key or part of a file, can still get through.";
+pub(super) const ERROR_REPORTS: &str = "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first.";
 pub(super) const OFF_SWITCHES: &str =
     "DO_NOT_TRACK=1, TROUPE_TELEMETRY=off or a CI run turns everything off.";
 pub(super) const USAGE_QUESTION: &str =

@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Map, Value};
 
 use super::agent_usage::AgentUsage;
+use super::chat_opens::ChatOpens;
+use super::client::ClientKind;
 pub use super::exception::ExceptionReport;
 use super::model_kind::ModelKind;
 
@@ -127,6 +129,8 @@ const EXCEPTION: EventSpec = EventSpec {
     properties: &[
         ("$debug_images", PropType::DebugImages),
         ("$exception_list", PropType::ExceptionList),
+        // Absent for the host's own panics.
+        ("client", PropType::OneOf(ClientKind::VALUES)),
     ],
 };
 
@@ -266,6 +270,23 @@ const AGENT_USAGE_DAILY: EventSpec = usage(
     ],
 );
 
+const CHAT_OPENS_DAILY: EventSpec = usage(
+    "chat_opens_daily",
+    "Once per day (UTC) for each app you opened a chat in, after that day ends",
+    true,
+    &[
+        ("client", PropType::OneOf(ClientKind::VALUES)),
+        ("opens_0_100ms", PropType::Integer),
+        ("opens_100_200ms", PropType::Integer),
+        ("opens_200_400ms", PropType::Integer),
+        ("opens_400_700ms", PropType::Integer),
+        ("opens_700_1000ms", PropType::Integer),
+        ("opens_1000_2000ms", PropType::Integer),
+        ("opens_2000_5000ms", PropType::Integer),
+        ("opens_5000ms_up", PropType::Integer),
+    ],
+);
+
 const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
     name: "install_owner_observed",
     tier: Tier::Usage,
@@ -303,6 +324,7 @@ pub const CATALOG: &[EventSpec] = &[
     CREW_MEMBER_HIRED,
     HEARTBEAT,
     AGENT_USAGE_DAILY,
+    CHAT_OPENS_DAILY,
     INSTALL_OWNER_OBSERVED,
     ONBOARDING_STEP,
     EXCEPTION,
@@ -363,6 +385,7 @@ pub enum TelemetryEvent {
     CrewMemberHired,
     Heartbeat(Heartbeat),
     AgentUsageDaily(AgentUsage),
+    ChatOpensDaily(ChatOpens),
     InstallOwnerObserved(OwnerHash),
     OnboardingStep {
         step: OnboardingStep,
@@ -392,6 +415,7 @@ impl TelemetryEvent {
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
             Self::AgentUsageDaily(_) => &AGENT_USAGE_DAILY,
+            Self::ChatOpensDaily(_) => &CHAT_OPENS_DAILY,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
             Self::OnboardingStep { .. } => &ONBOARDING_STEP,
         }
@@ -429,6 +453,9 @@ impl TelemetryEvent {
                 if let Some(images) = report.debug_images() {
                     props.insert("$debug_images".into(), images);
                 }
+                if let Some(client) = report.client() {
+                    props.insert("client".into(), client.as_str().into());
+                }
             }
             Self::AgentFailed(failure) => {
                 props.insert("agent".into(), failure.agent.as_str().into());
@@ -465,6 +492,7 @@ impl TelemetryEvent {
                 }
             }
             Self::AgentUsageDaily(usage) => props = usage.properties(),
+            Self::ChatOpensDaily(opens) => props = opens.properties(),
             Self::TelemetryOptedOut
             | Self::FirstChat
             | Self::FirstTurn

@@ -1,5 +1,6 @@
 import type { IpcResult } from '@shared/types/ipc.types'
 import type {
+  TelemetryChatsOpenedReport,
   TelemetryChoice,
   TelemetryConsentChange,
   TelemetryOnboardingStep,
@@ -19,18 +20,21 @@ export interface TelemetryApi {
   get(): Promise<IpcResult<TelemetryView>>
   set(change: TelemetryConsentChange): Promise<IpcResult<TelemetryView>>
   reportOnboardingStep(report: TelemetryOnboardingStepReport): Promise<IpcResult<null>>
+  reportChatsOpened(report: TelemetryChatsOpenedReport): Promise<IpcResult<null>>
 }
 
 export const desktopTelemetryApi: TelemetryApi = {
   get: () => invokeIpc('telemetry_get'),
   set: (change) => invokeIpc('telemetry_set', { change }),
-  reportOnboardingStep: (report) => invokeIpc('telemetry_onboarding_step', { report })
+  reportOnboardingStep: (report) => invokeIpc('telemetry_onboarding_step', { report }),
+  reportChatsOpened: (report) => invokeIpc('telemetry_chats_opened', { report })
 }
 
 export const webTelemetryApi: TelemetryApi = {
   get: () => getJson(ROUTE),
   set: (change) => putJson(ROUTE, change),
-  reportOnboardingStep: (report) => postJson(`${ROUTE}/onboarding-step`, report)
+  reportOnboardingStep: (report) => postJson(`${ROUTE}/onboarding-step`, report),
+  reportChatsOpened: (report) => postJson(`${ROUTE}/chats-opened`, report)
 }
 
 function transport(): TelemetryApi {
@@ -50,7 +54,8 @@ export const telemetryApi: TelemetryApi = {
     }
     return result
   },
-  reportOnboardingStep: (report) => transport().reportOnboardingStep(report)
+  reportOnboardingStep: (report) => transport().reportOnboardingStep(report),
+  reportChatsOpened: (report) => transport().reportChatsOpened(report)
 }
 
 export function reportOnboardingStep(
@@ -63,6 +68,18 @@ export function reportOnboardingStep(
       level: 'warn',
       source: 'telemetry-api',
       message: `onboarding step ${step} not reported: code=${result.code}`
+    })
+  })
+}
+
+export function reportChatsOpened(latenciesMs: number[]): void {
+  const client = isTauriContext() ? 'react-desktop' : 'react-web'
+  void telemetryApi.reportChatsOpened({ client, latencies_ms: latenciesMs }).then((result) => {
+    if (result.success) return
+    void logFrontendError({
+      level: 'warn',
+      source: 'telemetry-api',
+      message: `${latenciesMs.length} chat open times not reported: code=${result.code}`
     })
   })
 }

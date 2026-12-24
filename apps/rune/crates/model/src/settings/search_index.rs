@@ -169,14 +169,14 @@ pub const APP: [Entry; 78] = [
     e(
         "privacy",
         "Usage stats",
-        "Which features, agents and models you use, how many turns and tokens, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.",
+        "Which features, agents and models you use, how many turns and tokens, how long the app and your chats take to open, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.",
         &["privacy", "telemetry", "usage", "analytics", "statistics", "tracking", "opt out"],
         Some("telemetry-usage"),
     ),
     e(
         "privacy",
         "Error reports",
-        "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first, but text it does not recognise, such as a name, a key or part of a file, can still get through.",
+        "Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first.",
         &["privacy", "telemetry", "crash", "error reports", "bug", "diagnostics"],
         Some("telemetry-errors"),
     ),

@@ -2392,6 +2392,7 @@ pub fn run() {
             commands::telemetry_get,
             commands::telemetry_set,
             commands::telemetry_onboarding_step,
+            commands::telemetry_chats_opened,
             commands::troupe_mcp_get_status,
             commands::troupe_mcp_update_settings,
             commands::troupe_mcp_forget_client,

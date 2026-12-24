@@ -7,13 +7,13 @@ use model::setup::{AGENTS_STEP, PRIVACY_STEP};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use ui::settings::{card, notice, switch_row_with};
-use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_RELAXED};
+use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize};
 
 use crate::State;
 use crate::first_run_view::{back, frame, touch};
 use crate::privacy::StepFailure;
-use crate::settings_privacy::{docs_link, loading_line, off_row, retry_notice};
+use crate::settings_privacy::{Part, loading_line, off_row, retry_notice, sentence_with_docs};
 
 fn never_sent_strip(t: &Tokens) -> El {
     let c = &t.colors;
@@ -96,15 +96,10 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
     if not_saved {
         content = content.child(retry_notice(t, "privacy-save-error", copy("error.save"), p.step.saving, finger, State::privacy_step_save));
     }
-    let ping = format!("{} {}", copy("onboarding.ping"), copy("anonymous.description"));
-    content = content.child(answer_rows(t, "onboarding-privacy", p.step_answers(), locked, |s, answers| s.session.privacy.step.edited = Some(answers))).child(
-        col()
-            .w_full()
-            .gap(4.0)
-            .items_start()
-            .child(text(ping).font(TEXT_XS_RELAXED).color(t.colors.muted_foreground).wrap())
-            .child(docs_link(t, finger)),
-    );
+    let ping = [Part::Words(copy("onboarding.ping")), Part::Words(copy("anonymous.description"))];
+    content = content
+        .child(answer_rows(t, "onboarding-privacy", p.step_answers(), locked, |s, answers| s.session.privacy.step.edited = Some(answers)))
+        .child(sentence_with_docs(t, &ping, finger));
 
     let without_saving = (p.view.is_none() && p.error.is_some()) || not_saved;
     let next = touch(

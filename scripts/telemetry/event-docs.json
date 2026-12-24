@@ -23,6 +23,10 @@
     "sent_when": "Each time an automation runs",
     "tier": "Usage stats"
   },
+  "chat_opens_daily": {
+    "sent_when": "Once per day (UTC) for each app you opened a chat in, after that day ends",
+    "tier": "Usage stats"
+  },
   "chat_started": {
     "sent_when": "Each time you start a chat",
     "tier": "Usage stats"
