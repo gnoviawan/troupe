@@ -1,0 +1,87 @@
+# Q2: a picked command and file stay highlighted, act as one unit and reach the agent as the web
+# client sends them. Against the fake agent: `[COMMANDS]` lists review, compact and init;
+# `[REPLY:20]` answers with the prompt text the agent got. The flow checks:
+# - a pick from the `/` menu goes into the draft (tokens-draft.png), and one Backspace after it
+#   takes the whole command away;
+# - the agent receives `Please /review in (guide.md)`, plain text in the sentence;
+# - the sent bubble keeps both pills (tokens-sent.png);
+# - Edit and resend puts them back in the field (tokens-edit.png) and sends the same prompt again;
+# - no private-use character is on screen at any point.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- startRecording: Q2-tokens
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[COMMANDS] list them"
+- extendedWaitUntil:
+    visible: "(?s).*Commands listed\\..*"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "Please /rev"
+- extendedWaitUntil:
+    visible: "/review, Review the changes so far"
+    timeout: 10000
+- tapOn: "/review, Review the changes so far"
+- extendedWaitUntil:
+    visible:
+      text: "(?s)Please ./review ?"
+      focused: true
+    timeout: 10000
+- pressKey: Backspace
+- extendedWaitUntil:
+    visible:
+      text: "Please ?"
+      focused: true
+    timeout: 10000
+- inputText: "/rev"
+- extendedWaitUntil:
+    visible: "/review, Review the changes so far"
+    timeout: 10000
+- tapOn: "/review, Review the changes so far"
+- inputText: "in @guide"
+- extendedWaitUntil:
+    visible: "Mention docs/guide.md"
+    timeout: 15000
+- tapOn: "Mention docs/guide.md"
+- extendedWaitUntil:
+    notVisible: "Mention docs/guide.md"
+    timeout: 5000
+- inputText: "[REPLY:20]"
+- assertVisible:
+    text: "(?s)Please ./review in .guide.md \\[REPLY:20\\]"
+    focused: true
+- assertNotVisible: "(?s).*[\uE000-\uE011].*"
+- takeScreenshot: tokens-draft
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to: Please /review in \\(guide\\.md\\) \\[REPLY:20\\].*"
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- assertVisible: "(?s)Please ./review in .guide.md \\[REPLY:20\\]"
+- assertNotVisible: "(?s).*[\uE000-\uE011].*"
+- takeScreenshot: tokens-sent
+- longPressOn: "(?s)Please ./review in .guide.md \\[REPLY:20\\]"
+- tapOn: "Edit and resend"
+- extendedWaitUntil:
+    visible: "Edit message"
+    timeout: 10000
+- assertVisible:
+    text: "(?s)Please ./review in .guide.md \\[REPLY:20\\]"
+    index: 1
+- assertNotVisible: "(?s).*[\uE000-\uE011].*"
+- takeScreenshot: tokens-edit
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible:
+      text: "(?s).*Replied to: Please /review in \\(guide\\.md\\) \\[REPLY:20\\].*"
+      index: 1
+    timeout: 30000
+- takeScreenshot: tokens-resent
+- stopRecording

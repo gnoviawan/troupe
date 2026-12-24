@@ -50,32 +50,6 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `picking a file replaces the at word and leaves the caret after it`() {
-        val edit = applyMention("fix @log now", MentionTrigger(4, 8, "log"), "src/login.ts")
-        assertEquals(TextEdit("fix @src/login.ts now", 18), edit)
-        assertEquals(TextEdit("@a.ts ", 6), applyMention("@", MentionTrigger(0, 1, ""), "a.ts"))
-    }
-
-    @Test
-    fun `picking a command from the sheet replaces the leading slash word or goes first`() {
-        assertEquals(TextEdit("/review ", 8), applySlash("/rev", "review"))
-        assertEquals(TextEdit("/review the diff", 8), applySlash("/re the diff", "review"))
-        assertEquals(TextEdit("/compact keep the plan", 9), applySlash("keep the plan", "compact"))
-    }
-
-    @Test
-    fun `picking from the menu replaces the slash word where it is`() {
-        assertEquals(TextEdit("see /review now", 12), applySlash("see /re now", "review", SlashTrigger(4, 7, "re")))
-        assertEquals(TextEdit("see /review ", 12), applySlash("see /re", "review", SlashTrigger(4, 7, "re")))
-    }
-
-    @Test
-    fun `a pick that writes no text takes the slash word out`() {
-        assertEquals(TextEdit("see now", 4), clearSlash("see /mo now", SlashTrigger(4, 7, "mo")))
-        assertEquals(TextEdit("", 0), clearSlash("/mo", SlashTrigger(0, 3, "mo")))
-    }
-
-    @Test
     fun `skills come before commands and a command that repeats a skill is hidden`() {
         val items = slashItems(commands, skills, "")
         assertEquals(listOf("bmad-build", "review", "compact", "init"), items.map { it.name })

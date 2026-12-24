@@ -167,6 +167,15 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `a queued prompt with a command shows it readable and can still be edited`() {
+        val display = "\uE004review\uE005 the diff"
+        val queued = QueuedPrompt("q1", display, 1, PromptBlocks(listOf(ContentBlock.Text("/review the diff")), listOf(ContentBlock.Text(display))))
+        assertEquals("/review the diff", queued.preview)
+        assertEquals(display, queued.displayText)
+        assertTrue(queued.textOnly)
+    }
+
+    @Test
     fun `a blank prompt is rejected without a frame`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         val actions = actions(link)

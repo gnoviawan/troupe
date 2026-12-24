@@ -3,10 +3,13 @@ package dev.usetroupe.android.feature.chat.composer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,10 +29,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,10 +57,7 @@ class ComposerEditorParams(
     val onSubmitShortcut: () -> Unit,
 )
 
-/**
- * The text field inside the composer and the launcher. v1 is [PlainTextComposerEditor]; an editor
- * with inline skill/file pills implements this later without touching the composer.
- */
+/** The text field inside the composer and the launcher. */
 @Stable
 interface ComposerEditor {
     @Composable
@@ -61,9 +65,13 @@ interface ComposerEditor {
 }
 
 /**
- * Plain multiline text: 16/26 `foreground`, 24dp min and 120dp max height then it scrolls
+ * The draft field: 16/26 `foreground`, 24dp min and 120dp max height then it scrolls
  * (`ChatComposerEditor.tsx:344`, `chat-layout.ts:179-180`), a one-line muted placeholder, the
  * Enter key inserts a newline (`enterkeyhint=enter`).
+ *
+ * The value stays plain text and a visual transform draws the picked commands, skills and files
+ * ([tokenText]). The keyboard, the clipboard and TalkBack then work on readable text, and
+ * [ComposerDraft.withText] is the one place that keeps a pill whole.
  */
 object PlainTextComposerEditor : ComposerEditor {
     @Composable
@@ -73,50 +81,126 @@ object PlainTextComposerEditor : ComposerEditor {
             lineHeight = 26.sp,
             color = if (params.enabled) colors.foreground else colors.mutedForeground,
         )
-        val draft = params.draft
-        val external = TextFieldValue(draft.text, TextRange(draft.selectionStart, draft.selectionEnd))
-        var local by remember { mutableStateOf(external) }
-        // Keep the IME composition while the host echoes our own edits back.
-        val shown = if (local.text == external.text && local.selection == external.selection) local else external
-        BasicTextField(
-            value = shown,
-            onValueChange = {
-                local = it
-                params.onDraftChange(draft.withText(it.text, it.selection.start, it.selection.end))
-            },
-            enabled = params.enabled && !params.dimmed,
-            textStyle = style,
-            cursorBrush = SolidColor(colors.foreground),
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.Sentences,
-                imeAction = ImeAction.Default,
-            ),
-            minLines = 1,
-            modifier = modifier
-                .fillMaxWidth()
-                .heightIn(min = 24.dp, max = 120.dp)
-                .alpha(if (params.dimmed) 0.6f else 1f)
-                .focusRequester(params.focusRequester)
-                .onPreviewKeyEvent { event ->
-                    val submit = event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
-                        (event.isCtrlPressed || event.isMetaPressed)
-                    if (submit) params.onSubmitShortcut()
-                    submit
-                }
-                .semantics { contentDescription = params.contentDescription },
-            decorationBox = { inner ->
-                Box {
-                    if (draft.text.isEmpty()) {
-                        Text(
-                            params.placeholder,
-                            style = style.copy(color = colors.mutedForeground),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+        val editing = remember { DraftEditing(params.draft) }
+        LaunchedEffect(params.draft) { editing.sync(params.draft) }
+        val tokens = editing.draft.tokens
+        val text = editing.draft.text
+        val styled = remember(text, tokens, colors) { tokenText(text, tokens, colors) }
+        val transform = remember(styled) {
+            if (tokens.isEmpty()) {
+                VisualTransformation.None
+            } else {
+                VisualTransformation { if (it.text == text) tokenTransform(styled) else TransformedText(it, OffsetMapping.Identity) }
+            }
+        }
+        var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        // The field scrolls from outside, so the glyphs drawn behind it move with the text.
+        Box(modifier.fillMaxWidth().heightIn(min = 24.dp, max = 120.dp).verticalScroll(rememberScrollState())) {
+            BasicTextField(
+                value = editing.value,
+                onValueChange = { value -> editing.edit(value)?.let { params.onDraftChange(it.over(params.draft)) } },
+                enabled = params.enabled && !params.dimmed,
+                textStyle = style,
+                cursorBrush = SolidColor(colors.foreground),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Default,
+                ),
+                minLines = 1,
+                visualTransformation = transform,
+                onTextLayout = { layout = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(if (params.dimmed) 0.6f else 1f)
+                    .tokenGlyphs(styled) { layout }
+                    .focusRequester(params.focusRequester)
+                    .onPreviewKeyEvent { event ->
+                        val submit = event.type == KeyEventType.KeyDown && event.key == Key.Enter &&
+                            (event.isCtrlPressed || event.isMetaPressed)
+                        if (submit) params.onSubmitShortcut()
+                        submit
                     }
-                    inner()
-                }
-            },
-        )
+                    .semantics { contentDescription = params.contentDescription },
+                decorationBox = { inner ->
+                    Box {
+                        if (text.isEmpty()) {
+                            Text(
+                                params.placeholder,
+                                style = style.copy(color = colors.mutedForeground),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+            )
+        }
     }
 }
+
+/** The text, selection and pills of this draft over [current], whose attachments may be newer. */
+private fun ComposerDraft.over(current: ComposerDraft): ComposerDraft =
+    copy(attachments = current.attachments, skillPaths = current.skillPaths + skillPaths)
+
+/**
+ * What the draft field shows while the host's state catches up. The host echoes each edit back a
+ * little later; an echo is skipped, so a fast typist's newer text and the keyboard's composition
+ * stay. Any other draft (a pick, a send, an edit and resend) replaces the field.
+ */
+@Stable
+internal class DraftEditing(initial: ComposerDraft) {
+    var draft by mutableStateOf(initial)
+        private set
+    var value by mutableStateOf(initial.fieldValue())
+        private set
+
+    private val sent = ArrayDeque<ComposerDraft>()
+
+    /** The pills each recent text had. The field's undo hands back only the text. */
+    private val history = ArrayDeque<ComposerDraft>()
+
+    /** The draft after the field reports [next], or null when nothing changed for the host. */
+    fun edit(next: TextFieldValue): ComposerDraft? {
+        val before = draft
+        val undone = history.lastOrNull { it.text == next.text }?.tokens.orEmpty()
+        val edited = before.withText(next.text, next.selection.start, next.selection.end, undone)
+        // Keep the composition while the text is the keyboard's own; a corrected text ends it.
+        value = if (edited.text == next.text) next.copy(selection = edited.range) else edited.fieldValue()
+        if (edited.sameText(before)) return null
+        show(edited)
+        sent += edited
+        return edited
+    }
+
+    fun sync(host: ComposerDraft) {
+        val echo = sent.indexOfFirst { it.sameText(host) }
+        if (echo >= 0) {
+            repeat(echo + 1) { sent.removeFirst() }
+            return
+        }
+        sent.clear()
+        if (host.sameText(draft)) return
+        show(host)
+        value = host.fieldValue()
+    }
+
+    private fun show(next: ComposerDraft) {
+        if (draft.tokens.isNotEmpty()) {
+            history += draft
+            if (history.size > HISTORY) history.removeFirst()
+        }
+        draft = next
+    }
+
+    private companion object {
+        const val HISTORY = 50
+    }
+}
+
+private val ComposerDraft.range: TextRange get() = TextRange(selectionStart, selectionEnd)
+
+private fun ComposerDraft.fieldValue(): TextFieldValue = TextFieldValue(text, range)
+
+private fun ComposerDraft.sameText(other: ComposerDraft): Boolean =
+    text == other.text && range == other.range && tokens == other.tokens

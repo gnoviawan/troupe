@@ -4,12 +4,9 @@ import androidx.compose.runtime.Immutable
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.MentionTrigger
 import dev.usetroupe.android.core.data.composer.PendingAttachment
-import dev.usetroupe.android.core.data.composer.SkillRef
+import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.SlashTrigger
-import dev.usetroupe.android.core.data.composer.applyMention
-import dev.usetroupe.android.core.data.composer.applySlash
-import dev.usetroupe.android.core.data.composer.clearSlash
 import dev.usetroupe.android.core.data.composer.findMentionTrigger
 import dev.usetroupe.android.core.data.composer.findSlashTrigger
 import dev.usetroupe.android.core.data.composer.slashItems
@@ -70,12 +67,13 @@ data class ComposerAssist(
      */
     fun inlineMenu(draft: ComposerDraft, picker: ModelPickerState): InlineMenu? {
         val caret = draft.caret ?: return null
+        val text = draft.triggerText
         if (canMention) {
-            findMentionTrigger(draft.text, caret)?.let { trigger ->
+            findMentionTrigger(text, caret)?.let { trigger ->
                 return if (trigger.start == local.dismissedAt) null else InlineMenu.Mention(trigger, searchFor(trigger.query))
             }
         }
-        val slash = findSlashTrigger(draft.text, caret) ?: return null
+        val slash = findSlashTrigger(text, caret) ?: return null
         if (slash.start == local.dismissedAt) return null
         return InlineMenu.Slash(slash, slashSections(slash.filter, picker))
     }
@@ -153,7 +151,7 @@ sealed interface InlineMenu {
 @Immutable
 data class SlashSection(val heading: String, val rows: List<SlashRow>)
 
-/** One `/` menu row: a skill or command that writes `/name`, or a value the pick sets on the chat. */
+/** One `/` menu row: a skill or command that goes in as a pill, or a value the pick sets on the chat. */
 @Immutable
 sealed interface SlashRow {
     val key: String
@@ -232,27 +230,17 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
     is AssistEvent.PickFile -> {
-        val trigger = draft.caret?.let { findMentionTrigger(draft.text, it) }
+        val trigger = draft.caret?.let { findMentionTrigger(draft.triggerText, it) }
         val edited = if (trigger != null) {
-            applyMention(draft.text, trigger, event.mention.display).let { draft.withText(it.text, it.caret) }
+            draft.pick(trigger.start, trigger.end, event.mention.token)
         } else {
-            draft.insert("@${event.mention.display} ")
+            draft.pick(minOf(draft.selectionStart, draft.selectionEnd), maxOf(draft.selectionStart, draft.selectionEnd), event.mention.token)
         }
-        val mentions = draft.mentions.filterNot { it.absPath == event.mention.absPath } + event.mention
-        AssistResult(edited.copy(mentions = mentions), local.copy(dismissedAt = null))
+        AssistResult(edited, local.copy(dismissedAt = null, notice = null))
     }
-    is AssistEvent.PickSlash -> {
-        val edit = applySlash(draft.text, event.item.name, event.trigger)
-        val skills = when (val item = event.item) {
-            is SlashItem.Skill -> draft.skills.filterNot { it.name == item.name } + SkillRef(item.name, item.path)
-            is SlashItem.Command -> draft.skills
-        }
-        AssistResult(draft.withText(edit.text, edit.caret).copy(skills = skills), local.copy(dismissedAt = null, sheetQuery = ""))
-    }
-    is AssistEvent.PickControl -> {
-        val edit = clearSlash(draft.text, event.trigger)
-        AssistResult(draft.withText(edit.text, edit.caret), local.copy(dismissedAt = null))
-    }
+    is AssistEvent.PickSlash -> pickSlash(draft, event.item, event.trigger)
+    is AssistEvent.PickControl ->
+        AssistResult(draft.replace(event.trigger.start, event.trigger.end, ""), local.copy(dismissedAt = null))
     is AssistEvent.SheetQuery -> AssistResult(draft, local.copy(sheetQuery = event.query))
     AssistEvent.StartMention -> {
         val at = draft.selectionStart.coerceIn(0, draft.text.length)
@@ -261,11 +249,48 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     }
     AssistEvent.DismissMenu -> {
         val at = draft.caret?.let { caret ->
-            findMentionTrigger(draft.text, caret)?.takeIf { canMention }?.start ?: findSlashTrigger(draft.text, caret)?.start
+            findMentionTrigger(draft.triggerText, caret)?.takeIf { canMention }?.start ?: findSlashTrigger(draft.triggerText, caret)?.start
         } ?: local.dismissedAt
         AssistResult(draft, local.copy(dismissedAt = at))
     }
 }
+
+/**
+ * A skill or command goes in as a pill. From the `/` menu it takes the [trigger] word's place; from
+ * the sheet ([trigger] null) it goes first, in place of a half-typed `/word`, since an agent runs a
+ * command only as the first word. A skill then goes after a command that is already there.
+ *
+ * A prompt runs one command, so a second pick is refused with the PWA's words
+ * (`use-chat-composer.ts` `handleSelect`) and the draft stays.
+ */
+private fun ComposerAssist.pickSlash(draft: ComposerDraft, item: SlashItem, trigger: SlashTrigger?): AssistResult {
+    if (item is SlashItem.Command && draft.hasCommand) {
+        return AssistResult(draft, local.copy(dismissedAt = trigger?.start ?: local.dismissedAt, sheetQuery = "", notice = ONE_COMMAND))
+    }
+    val token = when (item) {
+        is SlashItem.Skill -> PromptToken.Skill(item.name)
+        is SlashItem.Command -> PromptToken.Command(item.name)
+    }
+    val edited = if (trigger != null) {
+        draft.pick(trigger.start, trigger.end, token)
+    } else {
+        val command = draft.tokens.firstOrNull()?.takeIf { it.token is PromptToken.Command && draft.text.substring(0, it.start).isBlank() }
+        val typed = draft.triggerText
+        when {
+            command != null -> (command.end + if (typed.getOrNull(command.end) == ' ') 1 else 0).let { draft.pick(it, it, token) }
+            typed.startsWith("/") -> {
+                val end = typed.indexOfFirst { it.isWhitespace() }.let { if (it < 0) typed.length else it }
+                draft.pick(0, if (typed.getOrNull(end) == ' ') end + 1 else end, token)
+            }
+            else -> draft.pick(0, 0, token)
+        }
+    }
+    val paths = if (item is SlashItem.Skill) edited.skillPaths + (item.name to item.path) else edited.skillPaths
+    return AssistResult(edited.copy(skillPaths = paths), local.copy(dismissedAt = null, sheetQuery = "", notice = null))
+}
+
+/** `use-chat-composer.ts` `handleSelect`: the toast for a second command. */
+internal const val ONE_COMMAND = "This message already has a command."
 
 /**
  * A typed edit: a dismissed menu stays closed only while its trigger is still there, and the
@@ -273,6 +298,6 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
  */
 fun ComposerAssist.afterEdit(draft: ComposerDraft): AssistLocal {
     val dismissed = local.dismissedAt ?: return local.copy(notice = null)
-    val stillThere = draft.text.getOrNull(dismissed).let { it == '@' || it == '/' }
+    val stillThere = draft.triggerText.getOrNull(dismissed).let { it == '@' || it == '/' }
     return local.copy(notice = null, dismissedAt = dismissed.takeIf { stillThere })
 }
