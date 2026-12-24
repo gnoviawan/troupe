@@ -62,7 +62,7 @@ fn migrates_once_and_reopens_with_data() {
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 7);
+    assert_eq!(version, 8);
 }
 
 #[test]
@@ -843,7 +843,7 @@ fn a_row_this_build_cannot_read_is_left_out_and_left_as_it_is() {
     }
     assert_eq!(ids(&store.list(None).unwrap()), ["good"]);
     assert_eq!(ids(&store.list(Some("crew:ana")).unwrap()), ["good"]);
-    assert_eq!(store.count("crew:ana").unwrap(), 2);
+    assert_eq!(store.count("crew:ana", None).unwrap(), 2);
     assert_eq!(ids(&store.list_member_scopes().unwrap()), ["good"]);
     assert!(matches!(
         store.claim_due(&"newer".to_string().into(), due, due),

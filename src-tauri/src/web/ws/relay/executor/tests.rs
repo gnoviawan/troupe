@@ -33,13 +33,20 @@ fn ssh_session_requests_never_share_a_key_with_an_acp_session() {
 }
 
 #[test]
-fn trying_out_an_app_does_not_queue_with_crew_changes() {
+fn what_waits_for_an_app_or_a_chat_does_not_queue_with_crew_changes() {
     let key = |type_| entity_key(&request(type_, json!({"memberId": "ana"})));
-    for type_ in ["crew_app_checks", "crew_app_sample"] {
+    for type_ in [
+        "crew_app_checks",
+        "crew_app_sample",
+        "crew_look_save",
+        "crew_idea_start",
+    ] {
         assert_eq!(key(type_), None, "{type_}");
     }
     for type_ in [
         "crew_set_paused",
+        "crew_initiative_set",
+        "crew_idea_answer",
         "crew_routine_cancel_run",
         "crew_routine_save",
         "crew_list",

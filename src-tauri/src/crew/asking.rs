@@ -76,6 +76,8 @@ pub enum CannotAskWhy {
 impl CannotAsk {
     /// The error code a refused turn carries.
     pub const CODE: &'static str = "CREW_CANNOT_ASK_FIRST";
+    /// Why a turn of a group or a routine failed.
+    pub const REASON: &'static str = "cannot_ask_first";
 }
 
 impl std::fmt::Display for CannotAsk {
