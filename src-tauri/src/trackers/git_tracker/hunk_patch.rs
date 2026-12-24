@@ -41,7 +41,8 @@ fn quoted(path: &str) -> String {
 /// the body is walked by the counts its `@@` line declares. A `--- ` or `+++ ` line after that
 /// is a header again, and is refused if it names another path.
 pub(super) fn validate_hunk_patch_paths(expected_path: &str, patch: &str) -> Result<(), String> {
-    if !is_safe_relative_path(expected_path) {
+    // Git reads a name up to a NUL, so one in the path would name another file.
+    if expected_path.contains('\0') || !is_safe_relative_path(expected_path) {
         return Err(format!(
             "Refusing hunk patch for unsafe path: {expected_path}"
         ));
@@ -71,10 +72,11 @@ pub(super) fn validate_hunk_patch_paths(expected_path: &str, patch: &str) -> Res
             None
         };
         if let Some(name) = header {
-            // `<prefix>/<path>`, then a tab when git wrote a name with a space in it.
+            // `<prefix>/<path>[<tab><timestamp>]`. Git writes the tab alone after a name with a
+            // space in it. The path itself may hold a tab.
             let name = strip_first_path_component(name.strip_suffix('\r').unwrap_or(name));
-            let name = name.strip_suffix('\t').unwrap_or(name);
-            if name != expected_path {
+            let after = name.strip_prefix(expected_path);
+            if !after.is_some_and(|after| after.is_empty() || after.starts_with('\t')) {
                 return Err(format!(
                     "Hunk patch path '{name}' does not match expected '{expected_path}'"
                 ));

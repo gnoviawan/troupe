@@ -183,8 +183,9 @@ proptest! {
         crlf in any::<bool>(),
         last in any::<bool>(),
         pick_second in any::<bool>(),
-        // Git's own headers end with a tab when the name has a space.
-        tab in prop_oneof![3 => Just(""), 1 => Just("\t")],
+        // Git's own headers end with a tab when the name has a space, and other tools put a
+        // timestamp after it.
+        tab in prop_oneof![3 => Just(""), 1 => Just("\t"), 1 => Just("\t2026-12-24 08:00:00 +0000")],
     ) {
         if repository_location_inherited() {
             return Ok(());
@@ -262,6 +263,35 @@ fn only_the_target_changes(
     Err(format!(
         "{done:?} for {name:?}, from {old:?} to {new:?}:\n{patch}"
     ))
+}
+
+/// Git would read the quoted name only up to the NUL, which names another file.
+#[test]
+fn a_path_with_a_nul_is_refused() {
+    if repository_location_inherited() {
+        return;
+    }
+    let (named, asked) = (NAMES[3], format!("{}\0suffix", NAMES[3]));
+    let patch = format!("--- a/{asked}\n+++ b/{asked}\n@@ -1 +1 @@\n-one\n+two\n");
+    let dir = hostile_repo(false);
+    let old = index(dir.path());
+    let cwd = dir.path().to_str().expect("a UTF-8 path");
+    for done in [
+        git_stage_hunk(cwd, &asked, &patch),
+        git_unstage_hunk(cwd, &asked, &patch),
+    ] {
+        let error = done.expect_err("a refusal");
+        assert!(error.contains("unsafe path"), "{error}");
+        assert_eq!(index(dir.path()), old, "{named} changed");
+    }
+}
+
+#[test]
+fn a_header_that_only_starts_with_the_path_is_refused() {
+    // Refused before git runs, so no repository is needed.
+    let patch = "--- a/notes.txt.bak\n+++ b/notes.txt.bak\n@@ -1 +1 @@\n-one\n+two\n";
+    let error = git_stage_hunk(".", "notes.txt", patch).expect_err("a refusal");
+    assert!(error.contains("does not match"), "{error}");
 }
 
 /// Git looks for the next file after a line that can't be in a hunk, so the check must not take
