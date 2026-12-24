@@ -96,11 +96,44 @@ fn allow_all_is_host_enforced_and_still_meets_guard() {
 }
 
 #[test]
+fn a_public_post_asks_past_a_rule_and_allow_everything() {
+    let dir = tempfile::tempdir().unwrap(); let store = CrewStore::open(dir.path());
+    let mut member = member(); member.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(member, None).unwrap();
+    let mut post = request();
+    post.tool_name = Some("mcp__mail__create_post".into()); post.kind = Some("other".into()); post.title = "Create post".into();
+    store.rule_from_request(&post, None, None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({"text": "We are live"})));
+    assert_eq!(store.approve_request(&mut post, &context, &registry()).unwrap(), None);
+    assert_eq!(post.always_asks.as_deref(), Some("public_posting"));
+    // A generic tool names the post in its arguments.
+    let mut generic = request();
+    let context = GuardContext::from_raw(Some(&json!({"tool_slug": "TWITTER_CREATE_POST"})));
+    assert_eq!(store.approve_request(&mut generic, &context, &registry()).unwrap(), None);
+    assert_eq!(generic.always_asks.as_deref(), Some("public_posting"));
+    // The tool names the network and the arguments the action.
+    let mut managed = request(); managed.tool_name = Some("mcp__twitter__manage".into());
+    let ask = |input: Value| fired_guard(&store.state().members[0], &managed, &GuardContext::from_raw(Some(&input)), &registry());
+    assert_eq!(ask(json!({"action": "post", "text": "We are live"})), Some("public_posting"));
+    assert_ne!(ask(json!({"action": "read"})), Some("public_posting"));
+    for (tool, action) in [("mcp__youtube__manage", "upload_video"), ("mcp__gateway__medium_api", "create")] {
+        let mut named = request(); named.tool_name = Some(tool.into());
+        let context = GuardContext::from_raw(Some(&json!({"action": action, "title": "We are live"})));
+        assert_eq!(store.approve_request(&mut named, &context, &registry()).unwrap(), None);
+        assert_eq!(named.always_asks.as_deref(), Some("public_posting"), "{tool} {action}");
+    }
+    assert_eq!(ask(json!({"text": "read"})), Some("public_posting"), "text is not an action");
+    managed.tool_name = Some("manage_posts".into());
+    let context = GuardContext::from_raw(Some(&json!({"text": "create"})));
+    assert_ne!(fired_guard(&store.state().members[0], &managed, &context, &registry()), Some("public_posting"));
+}
+
+#[test]
 fn boot_expires_pending_and_preserves_device_and_edit_answer() {
     let dir = tempfile::tempdir().unwrap(); let store = RequestStore::open(dir.path());
     let entry = request(); store.insert(entry.clone()).unwrap();
     let mut answered = entry; answered.request_id = "answered".into(); store.insert(answered).unwrap();
-    store.answer("answered", Some("no".into()), Some(("device".into(), Some("Phone".into()))), true).unwrap();
+    store.answer("answered", Some("no".into()), Some(("device".into(), Some("Phone".into()))), Some("Use this")).unwrap();
     let store = RequestStore::open(dir.path());
     assert!(store.pending("permission-one").is_err());
     let view = store.view();
@@ -184,7 +217,7 @@ fn recently_answered_old_requests_stay_in_the_resolved_window() {
     let before = store.view();
     assert_eq!(before["requests"][0]["requestId"], "permission-one");
     assert_eq!(before["requests"].as_array().unwrap().len(), 51);
-    store.answer("permission-one", Some("once".into()), None, false).unwrap();
+    store.answer("permission-one", Some("once".into()), None, None).unwrap();
     let after = store.view();
     assert_eq!(after["requests"].as_array().unwrap().len(), 50);
     assert_eq!(after["requests"][0]["requestId"], "permission-one");
@@ -224,7 +257,7 @@ fn expiry_stays_visible_when_its_disk_write_fails() {
     assert!(store.is_expired("permission-one"));
     assert_eq!(store.view()["requests"][0]["state"], "expired");
     assert!(store.pending("permission-one").is_err());
-    store.answer("permission-one", Some("once".into()), None, false).unwrap_err();
+    store.answer("permission-one", Some("once".into()), None, None).unwrap_err();
     assert_eq!(store.view()["requests"][0]["answer"], Value::Null);
 }
 
@@ -265,7 +298,7 @@ fn handed_off_answers_stay_visible_after_attribution_write_failure() {
     store.insert(request()).unwrap();
     let path = dir.path().join("crew-requests.json");
     std::fs::remove_file(&path).unwrap(); std::fs::create_dir(&path).unwrap();
-    assert!(store.answer("permission-one", Some("no".into()), Some(("phone".into(), Some("Phone".into()))), true).is_err());
+    assert!(store.answer("permission-one", Some("no".into()), Some(("phone".into(), Some("Phone".into()))), Some("Use this")).is_err());
     assert!(store.pending("permission-one").is_err());
     let view = store.view();
     assert_eq!(view["requests"][0]["answer"]["edited"], true);
@@ -314,6 +347,7 @@ fn corrupt_or_newer_ledgers_are_backed_up_and_the_store_stays_writable() {
         std::fs::write(dir.path().join("crew-requests.json"), bytes).unwrap();
         let store = RequestStore::open(dir.path());
         assert_eq!(backups(dir.path(), "corrupt"), 1);
+        assert!(!dir.path().join("crew-requests.json").exists(), "only the copy has it");
         store.insert(request()).unwrap();
         let reopened = RequestStore::open(dir.path());
         assert_eq!(reopened.view()["requests"][0]["requestId"], "permission-one");
@@ -646,7 +680,7 @@ fn drafts_stay_in_memory_and_only_while_pending() {
     }
     // A caller that outlives the wait does not keep the text.
     assert_eq!(store.pending("waiting").unwrap().draft, None);
-    store.answer("answered", Some("no".into()), None, true).unwrap();
+    store.answer("answered", Some("no".into()), None, Some("Use this")).unwrap();
     store.expire(&["expired".into()]).unwrap();
     on_disk();
     assert_eq!(shown("answered"), None);
@@ -669,7 +703,7 @@ fn a_draft_is_dropped_even_when_the_ledger_cannot_be_written() {
     std::fs::create_dir(dir.path().join("crew-requests.json")).unwrap();
     store.record_delivery(drafted("one", "private words"), || true);
     assert_eq!(store.view()["requests"][0]["draft"], "private words");
-    store.answer("one", Some("once".into()), None, false).unwrap_err();
+    store.answer("one", Some("once".into()), None, None).unwrap_err();
     assert_eq!(store.view()["requests"][0]["draft"], Value::Null);
 }
 
@@ -685,7 +719,7 @@ fn pending_drafts_share_one_size_limit() {
     };
     assert_eq!(store.view()["requests"].as_array().unwrap().len(), 10);
     assert_eq!(count(&store), 8);
-    store.answer("r0", None, None, false).unwrap();
+    store.answer("r0", None, None, None).unwrap();
     assert_eq!(count(&store), 7);
     store.insert(drafted("later", &text)).unwrap();
     assert_eq!(count(&store), 8);

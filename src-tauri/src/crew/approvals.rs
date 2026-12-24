@@ -1,10 +1,12 @@
 //! Host-owned Crew approval rules and the fixed must-ask boundary.
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{setup_asks_less, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -47,7 +49,7 @@ pub fn always_asks() -> Value {
         {"id":"payments", "label":"Paying, refunding or making payment links"},
         {"id":"mass_messaging", "label":"Messaging more than 10 people at once"},
         {"id":"delete", "label":"Deleting email, chats or files"},
-        {"id":"public_posting", "label":"Posting publicly in a new place"},
+        {"id":"public_posting", "label":"Posting publicly"},
         {"id":"unassigned_app", "label":"Using an app the member wasn't given"},
         {"id":"unverified", "label":"Anything Troupe can't check or allow just once"}
     ])
@@ -58,8 +60,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results and a redacted preview, never raw arguments or
-/// message text.
+/// Cache only guard results, the short names of actions and a redacted
+/// preview, never raw arguments or message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -72,6 +74,10 @@ pub struct GuardContext {
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
     delete_verbs: Vec<&'static str>,
+    /// What the arguments ask the tool to do, as in `{action: "create"}` or
+    /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
+    /// judged with the tool's name.
+    actions: BTreeSet<String>,
 }
 
 impl GuardContext {
@@ -105,6 +111,7 @@ impl GuardContext {
 
     fn note_action(&mut self, action: &str, longest: usize) {
         if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
             Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
             Some(_) => {}
@@ -114,6 +121,12 @@ impl GuardContext {
 
     fn deletes(&self, tool_name: &str) -> bool {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+
+    fn posts(&self, tool_name: &str) -> bool {
+        // On a public network the action says what a generic tool does.
+        let by_name = self.actions.is_empty() || !on_public_network(tool_name);
+        (by_name && posts_publicly(tool_name)) || self.actions.iter().any(|action| posts_as(action, tool_name))
     }
 }
 
@@ -310,6 +323,7 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
+    if context.posts(tool_name) { return Some("public_posting"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
     if app == App::NotGiven { return Some("unassigned_app"); }
     let unverified = app == App::Unknown

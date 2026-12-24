@@ -181,6 +181,37 @@ async fn a_saved_routine_is_armed_edited_run_and_deleted() {
 }
 
 #[tokio::test]
+async fn a_delete_of_a_routine_approved_meanwhile_is_a_conflict() {
+    let host = host(&["rt-stale-delete"]);
+    let env = &host.env;
+    let member = MemberId::parse("rt-stale-delete").unwrap();
+    let proposed = host
+        .service
+        .create_routine(&member, hourly("Digest", "hi"))
+        .unwrap();
+    let approve = json!({
+        "routineId": proposed.id, "revision": proposed.revision, "enabled": true,
+    });
+    let approved = ok(env, "crew_routine_approve", Some("stale-1"), approve).await;
+    let current = approved["routine"]["revision"].as_u64().unwrap();
+    assert_eq!(approved["routine"]["approvedRevision"], current);
+
+    let stale = json!({ "routineId": proposed.id, "revision": proposed.revision });
+    let refused = send(env, "crew_routine_delete", None, stale).await;
+    let error = refused.err.unwrap();
+    assert_eq!(error.code, "REVISION_CONFLICT");
+    assert_eq!(error.details, Some(json!({ "currentRevision": current })));
+    let of_member = json!({ "memberId": "rt-stale-delete" });
+    let listed = ok(env, "crew_routines", None, of_member.clone()).await;
+    assert_eq!(listed["routines"][0]["armed"], true);
+
+    let read = json!({ "routineId": proposed.id, "revision": current });
+    assert_eq!(ok(env, "crew_routine_delete", None, read).await, json!({}));
+    let listed = ok(env, "crew_routines", None, of_member).await;
+    assert_eq!(listed["routines"], json!([]));
+}
+
+#[tokio::test]
 async fn a_proposal_is_listed_and_waits_for_its_approval() {
     let host = host(&["rt-first", "rt-second"]);
     let env = &host.env;

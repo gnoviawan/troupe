@@ -127,6 +127,48 @@ fn landed_role_sync_failure_is_announced_even_for_role_only_edits() {
 }
 
 #[test]
+fn a_hire_whose_record_landed_unsynced_keeps_the_typed_role() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&seen);
+    store.on_change(move |view| {
+        sink.lock().push(view.clone());
+    });
+    let refused = sync_fault::during(dir.path(), || {
+        store.upsert_member(member("ana"), Some("Typed role.".into()))
+    });
+    assert_eq!(refused.unwrap_err().code(), "CREW_WRITE_FAILED");
+    assert!(store.state().member("ana").is_some());
+    assert_eq!(seen.lock().len(), 1);
+    assert_eq!(seen.lock()[0].roles["ana"], "Typed role.");
+    drop(store);
+    assert_eq!(
+        CrewStore::open(dir.path()).view().roles["ana"],
+        "Typed role."
+    );
+}
+
+#[test]
+fn a_member_without_a_home_gets_one_at_start_and_a_kept_role_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = CrewStore::open(dir.path());
+    store.upsert_member(member("ana"), None).unwrap();
+    store
+        .upsert_member(member("ben"), Some("Kept.".into()))
+        .unwrap();
+    // As a crash between the record and the folder leaves it.
+    let home = store.homes().root().join("ana");
+    std::fs::remove_dir_all(&home).unwrap();
+    drop(store);
+
+    let store = CrewStore::open(dir.path());
+    assert!(home.join(ROLE_FILE).is_file());
+    assert!(home.join(crate::crew::home::MEMORY_FILE).is_file());
+    assert_eq!(store.view().roles["ben"], "Kept.");
+}
+
+#[test]
 fn full_pending_journal_refuses_removal_before_changing_member() {
     let dir = tempfile::tempdir().unwrap();
     let store = CrewStore::open(dir.path());

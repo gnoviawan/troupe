@@ -114,6 +114,11 @@ pub(super) async fn start(
         if cancel.is_cancelled() {
             return Err(StartError::Cancelled);
         }
+        // The chat has an agent now, so an edit that waits for it goes out.
+        if store.requests.edit_goes_first(&chat.0) {
+            wait_for_chat(member, deadline, cancel).await?;
+            continue;
+        }
         let request = PromptTurnRequest {
             agent_id: agent.clone(),
             session_id: chat.clone(),
@@ -141,14 +146,7 @@ pub(super) async fn start(
             // An agent that stopped since it was found is reopened by the
             // next try.
             Err(error) if is_busy(&error) || matches!(error, PromptTurnError::NotOwned) => {
-                if tokio::time::Instant::now() + RETRY > deadline {
-                    log::info!("[crew] the chat of {member} stayed busy; gave up");
-                    return Err(StartError::Busy);
-                }
-                tokio::select! {
-                    () = tokio::time::sleep(RETRY) => {}
-                    () = cancel.cancelled() => return Err(StartError::Cancelled),
-                }
+                wait_for_chat(member, deadline, cancel).await?;
             }
             Err(error) => {
                 log::warn!(
@@ -158,6 +156,22 @@ pub(super) async fn start(
                 return Err(StartError::Unavailable("chat_refused_the_turn"));
             }
         }
+    }
+}
+
+/// Waits until a busy chat is tried again, unless `deadline` comes first.
+async fn wait_for_chat(
+    member: &MemberId,
+    deadline: tokio::time::Instant,
+    cancel: &CancellationToken,
+) -> Result<(), StartError> {
+    if tokio::time::Instant::now() + RETRY > deadline {
+        log::info!("[crew] the chat of {member} stayed busy; gave up");
+        return Err(StartError::Busy);
+    }
+    tokio::select! {
+        () = tokio::time::sleep(RETRY) => Ok(()),
+        () = cancel.cancelled() => Err(StartError::Cancelled),
     }
 }
 
