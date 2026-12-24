@@ -8,6 +8,7 @@ import {
   isOsFulfilledCap,
   MAX_CLIENT_ID_LEN,
   MAX_COMMAND_ID_LEN,
+  type ProjectBusyDetails,
   type ReliabilityTier,
   type RemoveProjectPayload,
   type UpdateProjectPayload,
@@ -554,13 +555,14 @@ describe('web-protocol.types — envelope shapes (AC2 + AC3)', () => {
   })
 
   it('a project_busy WsError carries the bound entity ids in details', () => {
+    const details: ProjectBusyDetails = { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
     const e: WsError = {
       code: 'project_busy',
       message: "project 'p-1' has live sessions or terminals",
-      details: { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
+      details
     }
     const reply: WsReply = { id: 'r1', ok: false, err: e }
-    expect(reply.ok === false && reply.err.details?.terminals).toEqual(['t-1', 't-2'])
+    expect(reply.ok === false && reply.err.details).toEqual(details)
   })
 
   it('remove_project / update_project payloads take an optional cascade', () => {

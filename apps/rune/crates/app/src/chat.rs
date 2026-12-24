@@ -138,6 +138,8 @@ pub struct ChatUi {
     /// Temporary one-shot sessions followed while their prompt runs (`sendPrompt` subscribes
     /// before it sends); dropped once the model disposes them.
     pub(crate) oneshot_sessions: BTreeSet<String>,
+    /// What the link follows and how far each chat got, for the link that replaces it.
+    pub(crate) follows: crate::chat_follows::Follows,
     /// Waits for re-advertised options a model pick asked for: (due on the frame clock, run).
     pub(crate) readvertise: Vec<(f64, model::acp::RunId)>,
     /// Per agent config, the saved composer picks as last written, or the patches waiting

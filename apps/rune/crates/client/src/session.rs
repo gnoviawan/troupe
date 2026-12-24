@@ -536,3 +536,6 @@ pub fn block_on<F: Future>(future: F) -> F::Output {
 #[cfg(test)]
 #[path = "session_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "session_props_tests.rs"]
+mod props_tests;

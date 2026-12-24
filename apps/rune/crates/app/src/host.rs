@@ -122,6 +122,11 @@ mod imp {
             &self.config.client_instance_id
         }
 
+        /// The computer and route this link was made for.
+        pub fn config(&self) -> &Config {
+            &self.config
+        }
+
         /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
         pub fn set_plaintext_http(&mut self, verdict: crate::host_plaintext::PlaintextHttp) {
             crate::host_plaintext::set_verdict(self, verdict);
@@ -272,6 +277,15 @@ mod imp {
                 link_live: false,
                 session_wait: Default::default(),
             }
+        }
+
+        /// A quiet host whose link is meant for the saved computer `host_id` at `base_url`.
+        #[cfg(test)]
+        pub fn quiet_for(host_id: &str, base_url: &str) -> Host {
+            let mut host = Self::quiet();
+            host.config.expected_host_id = Some(host_id.to_owned());
+            host.config.base_url = base_url.to_owned();
+            host
         }
 
         /// Hands `fetched` to the next [`Host::fetched`], as a reply would. Tests answer a quiet
