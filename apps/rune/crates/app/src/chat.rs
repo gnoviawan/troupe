@@ -80,7 +80,7 @@ pub struct ChatUi {
     pub zoomed_session: Option<String>,
     /// Mermaid views the reader moved, by diagram key.
     pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
-    /// What the reader picked in replies' cards, by card key.
+    /// What the reader did in replies' cards, by card key.
     pub(crate) card_views: std::collections::HashMap<String, ui::markdown::CardView>,
     /// The full-window diagram while it is open, and the chat it came from.
     pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,

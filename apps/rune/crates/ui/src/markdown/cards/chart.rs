@@ -1,5 +1,7 @@
 //! A card's charts: one series of bars and any lines on rune-kit's charts, several series of bars
 //! as labelled rows, which stay readable at a phone's width.
+//!
+//! A report names its series ([`view`]); a tool gives rows of data ([`rows`]).
 
 use openui_lang::{Element, Value};
 use rune::{Color, El, col, el, row, text};
@@ -7,6 +9,7 @@ use rune_kit::{BarChart, LineChart};
 use theme::Tokens;
 
 use super::draw::{elements, list, string, words};
+use super::functions;
 use crate::base::diff_stat_counts::tabular;
 use crate::type_::TEXT_XS;
 
@@ -35,47 +38,81 @@ fn number(value: &Value) -> f32 {
     }
 }
 
-/// Up to two decimals, without trailing zeros.
+/// Up to two decimals; from ten thousand up as `12.3K`, which fits beside an axis.
 fn shown(v: f32) -> String {
-    if !v.is_finite() {
-        return "–".to_owned();
-    }
-    let s = format!("{v:.2}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    let kind = if v.abs() < 10_000.0 { "number" } else { "compact" };
+    functions::format(v.into(), kind, None, None).unwrap_or_else(|_| "–".to_owned())
 }
 
-/// The chart `e`, and whether it left series or points out. None without a value to draw.
+/// What a chart draws, whichever way the program wrote it.
+struct Plot {
+    lines: bool,
+    labels: Vec<String>,
+    /// Each series' name and values.
+    series: Vec<(String, Vec<f32>)>,
+    x: String,
+    y: String,
+    height: Option<f64>,
+}
+
+/// The chart a report's `BarChart` or `LineChart` draws, and whether it left series or points
+/// out. None without a value to draw.
 pub(super) fn view(t: &'static Tokens, key: &str, e: &Element) -> Option<(El, bool)> {
-    let all = elements(e, "series", "Series");
-    let labels: Vec<String> = list(e, "labels").iter().map(words).collect();
-    let points = all.iter().map(|s| list(s, "values").len()).max().unwrap_or(0).max(labels.len());
-    let cut = all.len() > inks(t).len() || points > MAX_POINTS;
-    let series: Vec<Series> = all
+    let series = elements(e, "series", "Series").into_iter().map(|s| (string(s, "category"), list(s, "values").iter().map(number).collect())).collect();
+    let labels = list(e, "labels").iter().map(words).collect();
+    draw(t, key, Plot { lines: e.name == "LineChart", labels, series, x: string(e, "xLabel"), y: string(e, "yLabel"), height: height(e) })
+}
+
+/// A tool's `Chart`: one place on the axis per row of data. An area draws as its line, and
+/// stacked series side by side, which rune-kit's charts have no form for.
+pub(super) fn rows(t: &'static Tokens, key: &str, e: &Element) -> Option<(El, bool)> {
+    let data: Vec<_> = list(e, "data")
         .iter()
-        .zip(inks(t))
-        .map(|(s, ink)| Series { name: string(s, "category"), values: list(s, "values").iter().take(MAX_POINTS).map(number).collect(), ink })
+        .filter_map(|row| match row {
+            Value::Map(row) => Some(row),
+            _ => None,
+        })
         .collect();
+    let x = string(e, "x");
+    let mut names: Vec<String> = list(e, "series").iter().map(words).collect();
+    if names.is_empty() {
+        names = data.first()?.iter().filter(|(k, v)| **k != x && matches!(v, Value::Num(_))).map(|(k, _)| k.clone()).collect();
+    }
+    let labels = data.iter().map(|row| row.get(&x).map(words).unwrap_or_default()).collect();
+    let series = names.into_iter().map(|name| (name.clone(), data.iter().map(|row| row.get(&name).map_or(f32::NAN, number)).collect())).collect();
+    draw(t, key, Plot { lines: string(e, "type") != "bar", labels, series, x: String::new(), y: String::new(), height: height(e) })
+}
+
+fn height(e: &Element) -> Option<f64> {
+    match e.props.get("height") {
+        Some(Value::Num(h)) => Some(*h),
+        _ => None,
+    }
+}
+
+fn draw(t: &'static Tokens, key: &str, plot: Plot) -> Option<(El, bool)> {
+    let Plot { lines, labels, series: all, x, y, height } = plot;
+    let points = all.iter().map(|(_, values)| values.len()).max().unwrap_or(0).max(labels.len());
+    let cut = all.len() > inks(t).len() || points > MAX_POINTS;
+    let series: Vec<Series> =
+        all.into_iter().zip(inks(t)).map(|((name, values), ink)| Series { name, values: values.into_iter().take(MAX_POINTS).collect(), ink }).collect();
     if !series.iter().any(|s| s.values.iter().any(|v| v.is_finite())) {
         return None;
     }
     let labels: Vec<String> = (0..points.min(MAX_POINTS)).map(|n| labels.get(n).cloned().unwrap_or_default()).collect();
-    let (x, y) = (string(e, "xLabel"), string(e, "yLabel"));
-    let height = match e.props.get("height") {
-        Some(Value::Num(h)) => (*h as f32).clamp(120.0, 360.0),
-        _ => 180.0,
-    };
+    let height = height.map_or(180.0, |h| (h as f32).clamp(120.0, 360.0));
     let name = if y.is_empty() { series.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ") } else { y.clone() };
     let kit = theme::kit(&t.family, t.dark);
-    let plot = match (e.name.as_str(), series.as_slice()) {
-        ("LineChart", _) => {
-            let chart = LineChart::new(key).label(name).labels(labels).height(height);
+    let plot = match series.as_slice() {
+        _ if lines => {
+            let chart = LineChart::new(key).label(name).labels(labels).height(height).format(shown);
             series.iter().fold(chart, |chart, s| chart.series_colored(s.name.clone(), s.values.clone(), s.ink)).build(kit)
         }
-        (_, [one]) => {
+        [one] => {
             let value = |n: usize| one.values.get(n).copied().unwrap_or(f32::NAN);
-            BarChart::new(key).label(name).bars(labels.into_iter().enumerate().map(|(n, l)| (l, value(n)))).height(height).color(one.ink).build(kit)
+            BarChart::new(key).label(name).bars(labels.into_iter().enumerate().map(|(n, l)| (l, value(n)))).height(height).color(one.ink).format(shown).build(kit)
         }
-        (_, many) => grouped(t, key, &name, &labels, many),
+        many => grouped(t, key, &name, &labels, many),
     };
     let caption = |words: String| text(words).font(TEXT_XS).color(t.colors.muted_foreground).wrap();
     let mut out = col().w_full().min_w(0.0).gap(8.0);
@@ -87,7 +124,7 @@ pub(super) fn view(t: &'static Tokens, key: &str, e: &Element) -> Option<(El, bo
     }
     out = out.child(plot);
     // Grouped rows name each place themselves.
-    if !x.is_empty() && (e.name == "LineChart" || series.len() == 1) {
+    if !x.is_empty() && (lines || series.len() == 1) {
         out = out.child(caption(x).self_center());
     }
     Some((out, cut))

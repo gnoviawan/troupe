@@ -1,20 +1,26 @@
 //! Cards an agent writes as OpenUI Lang (openui.com) in a fenced `openui` block: the fence draws
 //! as tables, charts, tabs and text in Troupe's own components instead of as code.
 //!
-//! The program is data. It names components from [`library.json`](library.json) and nothing else;
-//! it runs no code and reaches no network (`Query` and `Mutation` never run). What draws is a
-//! function of the fence's text and the reader's [`CardView`], so a stored reply draws the same
-//! card again. A fence that draws nothing, or a surface with no [`CardHooks`], stays a code block.
+//! The program is data. It names components from one of two lists and nothing else: a report's
+//! ([`library.json`](library.json)), or a tool's ([`tool.json`](tool.json)), whose sliders and
+//! buttons change the program's own `$state` and draw it again. It runs no code and reaches no
+//! network (`Query` and `Mutation` never run). What draws is a function of the fence's text and
+//! the reader's [`CardView`], so a stored reply draws the same card again. A fence that draws
+//! nothing, or a surface with no [`CardHooks`], stays a code block.
 
 mod chart;
 mod draw;
+mod functions;
+mod number_text;
+mod tool;
 
 use std::collections::BTreeMap;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
-use openui_lang::Library;
 use openui_lang::runtime::Runtime;
+use openui_lang::{Library, Map, Parsed, Plan, Problem, Value};
 use rune::{El, col, text};
 use theme::Tokens;
 
@@ -28,11 +34,25 @@ const MAX_PROGRAM: usize = 64 * 1024;
 static LIBRARY: LazyLock<Arc<Library>> =
     LazyLock::new(|| Arc::new(Library::from_text(include_str!("library.json")).expect("the bundled card library parses")));
 
-/// What the reader picked in one card: the open item of each tab strip and accordion they
-/// touched, by widget. A widget they left alone is absent and draws its default.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+/// The published Intelligent UI library's names and params, as far as they are drawn here.
+static TOOL: LazyLock<Arc<Library>> =
+    LazyLock::new(|| Arc::new(Library::from_text(include_str!("tool.json")).expect("the bundled tool library parses")));
+
+/// What the reader did in one card: the open item of each tab strip and accordion they touched,
+/// by widget, and the `$state` they changed. What they left alone is absent and draws its default.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardView {
     picks: BTreeMap<String, Option<usize>>,
+    state: Arc<Map>,
+    /// Counts the changes to `state`, which stand in for it in the hash.
+    changes: u64,
+}
+
+impl Hash for CardView {
+    fn hash<H: Hasher>(&self, into: &mut H) {
+        self.picks.hash(into);
+        self.changes.hash(into);
+    }
 }
 
 impl CardView {
@@ -41,27 +61,77 @@ impl CardView {
         self.picks.get(widget).copied().unwrap_or(default)
     }
 
-    pub fn apply(&mut self, pick: CardPick) {
-        self.picks.insert(pick.widget, pick.item);
+    pub fn apply(&mut self, edit: CardEdit) {
+        match edit {
+            CardEdit::Open { widget, item } => {
+                self.picks.insert(widget, item);
+            }
+            CardEdit::Write { name, value } => {
+                if self.state.get(&name) != Some(&value) {
+                    Arc::make_mut(&mut self.state).insert(name, value);
+                    self.changes += 1;
+                }
+            }
+            CardEdit::Run { program, plan } => {
+                let mut page = Page::open(&program, &self.state);
+                let _ = page.runtime.act("", None, Some(&plan));
+                self.state = Arc::new(page.runtime.store().changed());
+                self.changes += 1;
+            }
+        }
     }
 }
 
-/// The reader opened `item` of a card's `widget`, or closed the open one (`None`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CardPick {
-    pub widget: String,
-    pub item: Option<usize>,
+/// One thing the reader did in a card.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CardEdit {
+    /// Opened `item` of a tab strip or accordion, or closed the open one (`None`).
+    Open { widget: String, item: Option<usize> },
+    /// Moved a control bound to `$name`.
+    Write { name: String, value: Value },
+    /// Pressed a button of `program` whose steps set or reset `$state`.
+    Run { program: String, plan: Plan },
+}
+
+/// A program with the reader's state in it, ready to draw or to run a button's steps.
+struct Page {
+    runtime: Runtime,
+    /// Whether it is written in the tool's components rather than a report's.
+    tool: bool,
+    problems: Vec<Problem>,
+}
+
+impl Page {
+    fn open(program: &str, state: &Map) -> Page {
+        let unknown = |parsed: &Parsed| parsed.errors.iter().filter(|p| matches!(p.code, "unknown-component" | "unknown-function")).count();
+        let mut parsed = openui_lang::parse(program, &TOOL);
+        let mut tool = true;
+        // Both lists have a `Card`, so the list that knows more of the program's names reads it.
+        if unknown(&parsed) > 0 {
+            let report = openui_lang::parse(program, &LIBRARY);
+            if unknown(&report) < unknown(&parsed) {
+                (parsed, tool) = (report, false);
+            }
+        }
+        let problems = parsed.errors.clone();
+        let mut runtime = Runtime::new(if tool { TOOL.clone() } else { LIBRARY.clone() });
+        runtime.functions = functions::call;
+        // Always as a stream that has not ended: queries wait for its end, so none ever runs.
+        let _ = runtime.set_program(parsed, true);
+        runtime.restore(state, Default::default());
+        Page { runtime, tool, problems }
+    }
 }
 
 /// What a reply's cards read and ask of the app, by card key. Without it an `openui` fence is code.
 pub struct CardHooks<S> {
     pub view: Rc<dyn Fn(&str) -> CardView>,
-    pub pick: Rc<dyn Fn(&mut S, &str, CardPick)>,
+    pub edit: Rc<dyn Fn(&mut S, &str, CardEdit)>,
 }
 
 impl<S> Clone for CardHooks<S> {
     fn clone(&self) -> Self {
-        CardHooks { view: self.view.clone(), pick: self.pick.clone() }
+        CardHooks { view: self.view.clone(), edit: self.edit.clone() }
     }
 }
 
@@ -82,15 +152,11 @@ fn program(src: &str) -> Option<&str> {
 pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live: Live, streaming: bool, hooks: &Hooks<S>) -> Option<El> {
     let cards = hooks.cards.as_ref()?;
     let program = program(src).filter(|p| p.len() <= MAX_PROGRAM)?;
-    let mut page = Runtime::new(LIBRARY.clone());
-    let parsed = openui_lang::parse(program, &LIBRARY);
-    let mut problems = parsed.errors.clone();
-    // Always as a stream that has not ended: queries wait for its end, so none ever runs.
-    let _ = page.set_program(parsed, true);
-    let (root, evaluated) = page.tree();
-    problems.extend(evaluated);
     let view = (cards.view)(key);
-    let pen = draw::Pen::new(t, key, &view, streaming, hooks, cards);
+    let page = Page::open(program, &view.state);
+    let (root, evaluated) = page.runtime.tree();
+    let problems: Vec<&Problem> = page.problems.iter().chain(&evaluated).collect();
+    let pen = draw::Pen::new(t, key, program, &page, &view, streaming, hooks, cards);
     let drawn = root.and_then(|root| pen.element(&root, "0"));
     let card = |body: El| col().role("group").label("Card").w_full().min_w(0.0).my(8.0).gap(8.0).child(body);
     if live.parse {

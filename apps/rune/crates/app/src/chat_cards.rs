@@ -1,12 +1,12 @@
 //! Cards in chat replies: the setting that draws an agent's `openui` fences as cards, and what
-//! the reader picked in each one. Off until the reader turns it on; while off a fence is code.
+//! the reader did in each one. Off until the reader turns it on; while off a fence is code.
 
 use std::rc::Rc;
 
 use rune::El;
 use serde_json::json;
 use theme::Tokens;
-use ui::markdown::{CardHooks, CardPick};
+use ui::markdown::{CardEdit, CardHooks};
 use ui::settings::{card, described, switch_row};
 
 use crate::State;
@@ -23,7 +23,7 @@ pub(crate) fn hooks(s: &State) -> Option<CardHooks<State>> {
     let views = s.session.chat.card_views.clone();
     Some(CardHooks {
         view: Rc::new(move |key: &str| views.get(key).cloned().unwrap_or_default()),
-        pick: Rc::new(|s: &mut State, key: &str, pick: CardPick| s.session.chat.card_views.entry(key.to_owned()).or_default().apply(pick)),
+        edit: Rc::new(|s: &mut State, key: &str, edit: CardEdit| s.session.chat.card_views.entry(key.to_owned()).or_default().apply(edit)),
     })
 }
 

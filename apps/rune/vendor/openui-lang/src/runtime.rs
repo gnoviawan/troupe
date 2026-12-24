@@ -154,6 +154,8 @@ pub struct Runtime {
     waiting: Option<Waiting>,
     /// The shortest refresh interval honoured.
     pub min_refresh_ms: u64,
+    /// Runs the library's own functions: `@name(args)`.
+    pub functions: fn(&str, &Map) -> Result<Value, String>,
     now_ms: u64,
 }
 
@@ -170,6 +172,7 @@ impl Runtime {
             next_id: 0,
             waiting: None,
             min_refresh_ms: 0,
+            functions: |name, _| Err(format!("no implementation of @{name}")),
             now_ms: 0,
         }
     }
@@ -598,6 +601,10 @@ impl Runtime {
 struct Page<'a>(&'a Runtime);
 
 impl Host for Page<'_> {
+    fn function(&self, name: &str, args: &Map) -> Result<Value, String> {
+        (self.0.functions)(name, args)
+    }
+
     fn state(&self, name: &str) -> Value {
         self.0.store.get(name).cloned().unwrap_or(Value::Null)
     }

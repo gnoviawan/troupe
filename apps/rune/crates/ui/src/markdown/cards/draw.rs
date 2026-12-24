@@ -6,7 +6,7 @@ use openui_lang::{Element, Value};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 
-use super::{CardHooks, CardPick, CardView, chart};
+use super::{CardEdit, CardHooks, CardView, Page, chart};
 use crate::base::accordion::{Accordion, AccordionItem};
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::{Hooks, Live, render_markdown, table};
@@ -24,12 +24,14 @@ const MAX_ROWS: usize = 300;
 
 /// Draws one card: what every component of it reads, and how much it may still draw.
 pub(super) struct Pen<'a, S> {
-    t: &'static Tokens,
-    key: &'a str,
+    pub t: &'static Tokens,
+    pub key: &'a str,
+    pub program: &'a str,
+    pub page: &'a Page,
     view: &'a CardView,
     streaming: bool,
-    hooks: &'a Hooks<S>,
-    cards: &'a CardHooks<S>,
+    pub hooks: &'a Hooks<S>,
+    pub cards: &'a CardHooks<S>,
     drawn: Cell<usize>,
     cut: Cell<bool>,
 }
@@ -71,7 +73,7 @@ fn fills(value: &Value) -> bool {
 }
 
 /// A cell's text in a GFM table: every character Markdown would read is escaped.
-fn cell(value: &Value) -> String {
+pub(super) fn cell(value: &Value) -> String {
     let shown = match value {
         Value::Element(e) => string(e, "text"),
         v => words(v),
@@ -94,20 +96,37 @@ fn cell(value: &Value) -> String {
     out
 }
 
-/// The GFM source of a `Table`, and whether it left rows out. None without a column.
-fn table_source(e: &Element) -> Option<(String, bool)> {
+/// A table to write as GFM: each column's heading and whether it holds numbers, and the cells,
+/// already escaped.
+pub(super) struct Grid {
+    pub columns: Vec<(String, bool)>,
+    pub rows: Vec<Vec<String>>,
+}
+
+impl Grid {
+    /// The GFM source, and whether it left rows out. None without a column.
+    fn source(&self) -> Option<(String, bool)> {
+        if self.columns.is_empty() {
+            return None;
+        }
+        let line = |cells: Vec<&str>| format!("| {} |\n", cells.join(" | "));
+        let mut out = line(self.columns.iter().map(|(label, _)| label.as_str()).collect());
+        out += &line(self.columns.iter().map(|(_, number)| if *number { "---:" } else { "---" }).collect());
+        for row in self.rows.iter().take(MAX_ROWS) {
+            out += &line((0..self.columns.len()).map(|n| row.get(n).map_or("", String::as_str)).collect());
+        }
+        Some((out, self.rows.len() > MAX_ROWS))
+    }
+}
+
+/// A report's `Table`, written column by column.
+fn by_column(e: &Element) -> Grid {
     let columns = elements(e, "columns", "Col");
-    if columns.is_empty() {
-        return None;
+    let rows = columns.iter().map(|c| list(c, "data").len()).max().unwrap_or(0).min(MAX_ROWS + 1);
+    Grid {
+        rows: (0..rows).map(|n| columns.iter().map(|c| list(c, "data").get(n).map(cell).unwrap_or_default()).collect()).collect(),
+        columns: columns.iter().map(|c| (c.props.get("label").map(cell).unwrap_or_default(), string(c, "type") == "number")).collect(),
     }
-    let rows = columns.iter().map(|c| list(c, "data").len()).max().unwrap_or(0);
-    let line = |cells: Vec<String>| format!("| {} |\n", cells.join(" | "));
-    let mut out = line(columns.iter().map(|c| c.props.get("label").map(cell).unwrap_or_default()).collect());
-    out += &line(columns.iter().map(|c| if string(c, "type") == "number" { "---:" } else { "---" }.to_owned()).collect());
-    for n in 0..rows.min(MAX_ROWS) {
-        out += &line(columns.iter().map(|c| list(c, "data").get(n).map(cell).unwrap_or_default()).collect());
-    }
-    Some((out, rows > MAX_ROWS))
 }
 
 /// `code` as a fence no line of it can close.
@@ -118,7 +137,7 @@ fn fence(language: &str, code: &str) -> String {
     format!("{ticks}{language}\n{code}\n{ticks}\n")
 }
 
-fn tone(variant: &str) -> Tone {
+pub(super) fn tone(variant: &str) -> Tone {
     match variant {
         "success" => Tone::Success,
         "warning" => Tone::Warning,
@@ -128,8 +147,18 @@ fn tone(variant: &str) -> Tone {
 }
 
 impl<'a, S: 'static> Pen<'a, S> {
-    pub fn new(t: &'static Tokens, key: &'a str, view: &'a CardView, streaming: bool, hooks: &'a Hooks<S>, cards: &'a CardHooks<S>) -> Pen<'a, S> {
-        Pen { t, key, view, streaming, hooks, cards, drawn: Cell::new(0), cut: Cell::new(false) }
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        t: &'static Tokens,
+        key: &'a str,
+        program: &'a str,
+        page: &'a Page,
+        view: &'a CardView,
+        streaming: bool,
+        hooks: &'a Hooks<S>,
+        cards: &'a CardHooks<S>,
+    ) -> Pen<'a, S> {
+        Pen { t, key, program, page, view, streaming, hooks, cards, drawn: Cell::new(0), cut: Cell::new(false) }
     }
 
     /// Whether the card left something out to stay within its limits.
@@ -144,6 +173,11 @@ impl<'a, S: 'static> Pen<'a, S> {
             self.cut.set(true);
             return None;
         }
+        if self.page.tool { self.tool(e, path) } else { self.report(e, path) }
+    }
+
+    /// One of a report's components.
+    fn report(&self, e: &Element, path: &str) -> Option<El> {
         let t = self.t;
         let c = &t.colors;
         let el = match e.name.as_str() {
@@ -166,16 +200,8 @@ impl<'a, S: 'static> Pen<'a, S> {
                 }
                 self.callout(e)
             }
-            "Table" => {
-                let (src, cut) = table_source(e)?;
-                self.cut.set(self.cut.get() || cut);
-                table::framed(t, &src, &src, self.live(), self.hooks, &format!("{}-{path}", self.key))
-            }
-            "BarChart" | "LineChart" => {
-                let (chart, cut) = chart::view(t, &format!("{}-{path}", self.key), e)?;
-                self.cut.set(self.cut.get() || cut);
-                chart
-            }
+            "Table" => self.table(&by_column(e), path)?,
+            "BarChart" | "LineChart" => self.within(chart::view(t, &self.keyed(path), e)?),
             "Tabs" => self.tabs(e, path)?,
             "Accordion" => self.accordion(e, path),
             "Steps" => self.steps(e),
@@ -191,18 +217,38 @@ impl<'a, S: 'static> Pen<'a, S> {
         Some(el)
     }
 
+    /// The key of what draws at `path`.
+    pub fn keyed(&self, path: &str) -> String {
+        format!("{}-{path}", self.key)
+    }
+
+    /// What drew, noting whether it left something out.
+    pub fn within(&self, (drawn, cut): (El, bool)) -> El {
+        self.cut.set(self.cut.get() || cut);
+        drawn
+    }
+
+    pub fn table(&self, grid: &Grid, path: &str) -> Option<El> {
+        let (src, cut) = grid.source()?;
+        Some(self.within((table::framed(self.t, &src, &src, self.live(), self.hooks, &self.keyed(path)), cut)))
+    }
+
     /// A finished fence or table inside the card: nothing left to parse, its actions inert
     /// while the reply streams.
-    fn live(&self) -> Live {
+    pub fn live(&self) -> Live {
         Live { parse: false, fade: self.streaming }
     }
 
     fn markdown(&self, src: String, path: &str) -> El {
-        render_markdown(self.t, &format!("{}-{path}", self.key), src, self.live(), self.streaming, self.hooks)
+        self.markdown_with(src, path, self.hooks)
+    }
+
+    pub fn markdown_with(&self, src: String, path: &str, hooks: &Hooks<S>) -> El {
+        render_markdown(self.t, &self.keyed(path), src, self.live(), self.streaming, hooks)
     }
 
     /// A child: an element, or bare text.
-    fn value(&self, value: &Value, path: &str) -> Option<El> {
+    pub fn value(&self, value: &Value, path: &str) -> Option<El> {
         match value {
             Value::Element(e) => self.element(e, path),
             v => Some(words(v)).filter(|w| !w.is_empty()).map(|w| text(w).font(TEXT_SM).color(self.t.colors.foreground).wrap().selectable(true)),
@@ -303,7 +349,7 @@ impl<'a, S: 'static> Pen<'a, S> {
             .child(words)
     }
 
-    fn tag(&self, label: &str, variant: &str) -> El {
+    pub fn tag(&self, label: &str, variant: &str) -> El {
         let c = &self.t.colors;
         // A long label wraps inside its card, so the ends are not full pills.
         let mut out = row().shrink().max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted);
@@ -321,10 +367,10 @@ impl<'a, S: 'static> Pen<'a, S> {
     }
 
     fn picks(&self, widget: String, toggles: bool, open: Option<usize>) -> impl Fn(&mut S, usize) + Clone + 'static + use<S> {
-        let (pick, card) = (self.cards.pick.clone(), self.key.to_owned());
+        let (edit, card) = (self.cards.edit.clone(), self.key.to_owned());
         move |s: &mut S, i: usize| {
             let item = if toggles && open == Some(i) { None } else { Some(i) };
-            pick(s, &card, CardPick { widget: widget.clone(), item });
+            edit(s, &card, CardEdit::Open { widget: widget.clone(), item });
         }
     }
 

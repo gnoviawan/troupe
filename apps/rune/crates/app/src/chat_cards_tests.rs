@@ -15,10 +15,10 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
 }
 
-fn chat() -> Runtime<State> {
+fn chat(reply: &str) -> Runtime<State> {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
-        let message = json!({ "id": "m1", "role": "agent", "blocks": [{ "type": "text", "text": REPLY }], "streaming": false, "timestamp": 1.0 });
+        let message = json!({ "id": "m1", "role": "agent", "blocks": [{ "type": "text", "text": reply }], "streaming": false, "timestamp": 1.0 });
         s.session.chat.acp.messages.entry("chat-1".into()).or_default().push(serde_json::from_value(message).expect("a message"));
         true
     });
@@ -29,7 +29,7 @@ fn chat() -> Runtime<State> {
 
 #[test]
 fn a_reply_is_code_until_the_setting_is_on_and_a_card_keeps_its_tab() {
-    let mut rt = chat();
+    let mut rt = chat(REPLY);
     assert!(!says(&rt, "Alpha"), "off by default: the fence is code");
     rt.update_if(|s, _| {
         s.set_setting(SETTING, json!(true));
@@ -43,6 +43,24 @@ fn a_reply_is_code_until_the_setting_is_on_and_a_card_keeps_its_tab() {
     settle(&mut rt);
     assert!(says(&rt, "Beta") && !says(&rt, "Alpha"), "a cached row follows the pick");
     assert_eq!(rt.state.session.chat.card_views.len(), 1);
+}
+
+#[test]
+fn a_cards_button_changes_a_reply_already_drawn() {
+    let mut rt = chat("```openui\nroot = Col([Text(\"count \" + $n), Button(\"More\", @Set($n, $n + 1))])\n$n = 1\n```\n");
+    rt.update_if(|s, _| {
+        s.set_setting(SETTING, json!(true));
+        true
+    });
+    settle(&mut rt);
+    settle(&mut rt);
+    assert!(says(&rt, "count 1"));
+    for _ in 0..2 {
+        tap(&mut rt, "md-m1-seg0-0-0.1");
+        settle(&mut rt);
+    }
+    settle(&mut rt);
+    assert!(says(&rt, "count 3"));
 }
 
 #[test]

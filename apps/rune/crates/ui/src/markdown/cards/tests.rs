@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use rune::{Cx, El, Env, Runtime, col};
 
-use super::{CardHooks, CardPick, CardView, LIBRARY, program};
+use super::{CardEdit, CardHooks, CardView, LIBRARY, TOOL, program};
 use crate::markdown::{Hooks, prose};
 
 #[derive(Default)]
@@ -21,7 +21,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let views = s.views.clone();
     let cards = CardHooks {
         view: Rc::new(move |key: &str| views.get(key).cloned().unwrap_or_default()),
-        pick: Rc::new(|s: &mut S, key: &str, pick: CardPick| s.views.entry(key.to_owned()).or_default().apply(pick)),
+        edit: Rc::new(|s: &mut S, key: &str, edit: CardEdit| s.views.entry(key.to_owned()).or_default().apply(edit)),
     };
     let hooks = Hooks::<S> { cards: (!s.off).then_some(cards), ..Hooks::default() };
     col().key("root").w_full().h_full().child(prose(theme::tokens("termul", true), "reply", &s.reply, s.streaming, &hooks))
@@ -228,4 +228,8 @@ fn the_program_is_the_fences_body() {
 fn the_library_lists_what_it_draws() {
     assert_eq!(LIBRARY.components.len(), 21);
     assert_eq!(LIBRARY.root.as_deref(), Some("Stack"));
+    assert_eq!(TOOL.components.len(), 15);
 }
+
+#[path = "tool_tests.rs"]
+mod tool;
