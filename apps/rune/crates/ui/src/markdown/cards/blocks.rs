@@ -211,7 +211,7 @@ impl<S: 'static> Pen<'_, S> {
         let media = self.hooks.chat_media.as_ref();
         let source = model::chat_media::markdown_image(src, None).filter(|s| !matches!(s, model::chat_media::ImageSource::File(_)));
         let ready = source.as_ref().and_then(|s| (self.hooks.images)(s.key())).filter(|p| p.is_ready() && p.error().is_none() && p.size().is_some());
-        let frame = el().key(self.keyed(path)).w_full().aspect_fit(ratio.clamp(0.2, 5.0) as f32).radius(radius).clip_rounded(radius).fill(c.muted.alpha(0.5));
+        let frame = el().key(self.keyed(path)).w_full().aspect_ratio(ratio.clamp(0.2, 5.0) as f32).radius(radius).clip_rounded(radius).fill(c.muted.alpha(0.5));
         let name = if alt.is_empty() { "Image".to_owned() } else { alt };
         let (Some(picture), Some(source)) = (ready, source) else {
             let caption = text(name.clone()).font(TEXT_XS).color(c.muted_foreground).truncate().max_w_full();
