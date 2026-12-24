@@ -383,6 +383,43 @@ async fn an_own_turn_whose_modes_cannot_be_read_is_shown() {
     assert_eq!(not_set(), Some(missing));
 }
 
+/// A group's turn runs in the mode that asks most. Work nobody asked for does
+/// not run in one that is not known to ask about everything.
+#[tokio::test]
+async fn work_a_member_began_alone_needs_a_mode_that_is_known_to_ask() {
+    let id = "asking-alone";
+    let (store, chat) = member_in(id, &["default"]);
+    let member = store.state().member(id).unwrap().clone();
+    let (acp, _relay, _notices) = host_that_notices();
+    let agent = AgentId("asking-alone-agent".into());
+    acp.install_approval_test_agent(agent.clone(), &chat.0);
+    let runs = async |modes: &[&str], asks_for: AsksFor| {
+        let offered: Vec<_> = modes.iter().map(|mode| json!({ "id": mode })).collect();
+        let modes = json!({ "currentModeId": modes.first(), "availableModes": offered });
+        let modes = Modes::read("claude-acp", Some(&modes), None);
+        let turn = Turn {
+            needs: Needs::AskingGroup,
+            asks_for: Some(asks_for),
+            opened: false,
+        };
+        let ready = store.prepare_chat(&acp, &member, &agent, &chat, Ok(modes), turn);
+        ready.await.map_err(|refusal| refusal.why)
+    };
+    let group = || AsksFor::Group("Launch".into());
+    let cases: [(&[&str], bool); 4] = [
+        (&["default", "acceptEdits"], true),
+        (&["acceptEdits"], false),
+        (&["house-rules"], false),
+        (&[], false),
+    ];
+    for (modes, is_known) in cases {
+        assert_eq!(runs(modes, group()).await, Ok(()), "{modes:?}");
+        let alone = runs(modes, AsksFor::Alone).await;
+        let wanted = is_known.then_some(()).ok_or(CannotAskWhy::NotKnownToAsk);
+        assert_eq!(alone, wanted, "{modes:?}");
+    }
+}
+
 /// Two turns at the same moment, while the agent takes its time to switch.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_group_and_an_own_turn_at_the_same_moment_do_not_swap_modes() {

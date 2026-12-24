@@ -67,6 +67,8 @@ for line in sys.stdin:
         session = home.rsplit("/", 1)[-1]
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
+    elif method == "session/set_mode":
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/prompt":
         session = msg["params"]["sessionId"]
         tool = msg["params"]["prompt"][0]["text"]

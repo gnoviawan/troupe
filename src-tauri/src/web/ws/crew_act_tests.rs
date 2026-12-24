@@ -95,6 +95,7 @@ impl Host {
     fn answers(&self, member: &str) -> Arc<parking_lot::Mutex<Vec<Value>>> {
         let chat = format!("{member}-chat");
         self.home_chat(member, &chat);
+        self.crew.chat_offers(&chat, "claude-acp", "default");
         let agent = AgentId(format!("{member}-agent"));
         self.env.acp.install_approval_test_agent(agent, &chat)
     }
@@ -140,7 +141,8 @@ async fn an_idea_that_names_anything_but_rules_of_the_member_that_are_on_stays()
     // These always ask in work nobody asked for.
     let shell = host.rule("act-names", "Bash");
     let sends = host.rule("act-names", "mcp__mail__send_mail");
-    let names: [&[&str]; 9] = [
+    let clicks = host.rule("act-names", "mcp__browser__browser_click");
+    let names: [&[&str]; 10] = [
         &[],
         &["r1"],
         &[&off],
@@ -150,6 +152,7 @@ async fn an_idea_that_names_anything_but_rules_of_the_member_that_are_on_stays()
         &[&shell],
         &[&on, &shell],
         &[&sends],
+        &[&clicks],
     ];
     for rules in names {
         host.acts("act-names", vec![kept(&idea, rules)]).await;

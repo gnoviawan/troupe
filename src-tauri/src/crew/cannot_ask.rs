@@ -20,6 +20,9 @@ pub enum CannotAskWhy {
     /// The chat is in a mode that never asks. It offers others, but the host
     /// cannot tell whether they ask.
     UnclearModes,
+    /// No mode the chat can be put in is known to ask about everything. Only
+    /// work the member began by itself needs one.
+    NotKnownToAsk,
     /// This option of the chat turns every question off.
     OptionNeverAsks(String),
     /// The same, and the option is saved for the member: turned off only in
@@ -85,6 +88,10 @@ impl CannotAsk {
             CannotAskWhy::UnclearModes => format!(
                 "{member}'s chat is in a mode that never asks. Pick another mode there, or \
                  {instead}."
+            ),
+            CannotAskWhy::NotKnownToAsk => format!(
+                "Troupe does not know a mode of {member}'s agent that asks about everything. \
+                 Give {member} another agent, or {instead}."
             ),
             CannotAskWhy::OptionNeverAsks(option) => format!(
                 "the option {option} lets {member}'s agent act without asking. Turn it off in \

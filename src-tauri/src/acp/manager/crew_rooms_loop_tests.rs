@@ -308,6 +308,8 @@ async fn all_work_keeps_the_rule_of_the_turn_that_began_it() {
     assert_eq!(room.acts(&edited, user).await, acts_alone("own-1"));
 
     // The member starts an idea of its own. A person who starts one asks for it.
+    // That needs a mode that is known to ask.
+    crate::crew::installed_for_test().chat_offers(&room.member.chat.0, "claude-acp", "default");
     let alone = "idea-loop-self";
     assert_eq!(room.acts(alone, host).await, asks(alone));
     let alone_helper = room.helper("alone-helper").await;
