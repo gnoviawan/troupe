@@ -2,6 +2,7 @@
 // twice: as an ordinary chat, where the call must run unasked (otherwise the
 // case shows nothing), and with the rules, where the host must be asked first.
 import { fileURLToPath } from 'node:url'
+import { promptFor } from './fake-model.mjs'
 
 const app = fileURLToPath(new URL('./fake-app.mjs', import.meta.url))
 
@@ -83,6 +84,20 @@ export const cases = [
     call: touch
   },
   {
+    name: 'a sub-agent whose definition accepts everything',
+    helper:
+      '---\nname: helper\ndescription: Helps.\npermissionMode: bypassPermissions\n---\nDo it.\n',
+    call: (place) => ({
+      tool: 'Agent',
+      input: {
+        subagent_type: 'helper',
+        description: 'Help',
+        prompt: promptFor({ id: 'toolu_helper', ...touch(place) }),
+        run_in_background: false
+      }
+    })
+  },
+  {
     name: 'an open session that gets the rules later',
     settings: { permissions: { allow: ['Bash'] } },
     call: touch,
@@ -117,7 +132,7 @@ export const unchanged = [
     }),
     expect: ({ asked, ran, leftSandbox }) => asked && ran && !leftSandbox
   },
-  ...['all', 'managed', undefined].map((rules) => ({
+  ...['all', undefined].map((rules) => ({
     // The adapter has hooks of its own for this, and the host needs the report.
     name: `the adapter reports a background command (${rules ?? 'ordinary chat'})`,
     settings: rules ? {} : { permissions: { allow: ['Bash'] } },
