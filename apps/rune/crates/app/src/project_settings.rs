@@ -37,11 +37,15 @@ impl EnvRow {
         }
     }
 
-    /// Puts the loaded secret in the value field, which keeps the keyboard if it has it.
+    /// Puts the loaded secret in the value field, which keeps the keyboard if it has it. A
+    /// placeholder selected whole leaves the secret selected whole, so typing still replaces it.
     fn fill_secret(&mut self, value: &str) {
         let focused = self.value.focused;
+        let len = self.value.text.len();
+        let all = len > 0 && self.value.range() == (0, len);
         self.value = TextEdit::new(value).secure();
         self.value.focused = focused;
+        self.value.set_selection(if all { 0 } else { value.len() }, value.len());
     }
 
     fn var(&self) -> EnvVar {

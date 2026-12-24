@@ -45,8 +45,12 @@ export function entries(toml) {
 // The disagreements between a workspace Cargo.toml and the pinned rev.
 export function check(toml, pin) {
   const errors = checkMember(toml, pin, WORKSPACE_TOML)
-  if (!entries(toml).some((e) => e.name === 'rune' && e.table.endsWith('dependencies'))) {
-    errors.push('no `rune` dependency with a rev found')
+  const rune = entries(toml).filter((e) => e.name === 'rune' && e.table.endsWith('dependencies'))
+  if (rune.length === 0) errors.push('no `rune` dependency with a rev found')
+  // `rune` itself follows the pin from a fork too, which checkMember leaves out.
+  for (const e of rune) {
+    if (e.rev !== pin && !RUNE_GIT.test(e.git ?? ''))
+      errors.push(`[${e.table}] rune rev ${e.rev} != rune.pin ${pin}`)
   }
   return errors
 }

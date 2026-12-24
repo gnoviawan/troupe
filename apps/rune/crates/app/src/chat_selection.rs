@@ -116,7 +116,7 @@ impl State {
         let Some(selection) = tx.text_selection().filter(|s| !s.truncated()).filter(here) else { return };
         let Some(context) = ui::chat::selection_context(selection) else { return };
         let messages = self.session.chat.acp.messages.get(&held.session).map_or(&[][..], Vec::as_slice);
-        held.source = ui::chat::selection_source(selection, messages).or_else(|| held.source.take());
+        held.source = ui::chat::selection_source(selection, messages);
         held.context = context;
     }
 

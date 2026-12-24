@@ -538,7 +538,7 @@ impl State {
         if let Some(edit) = self.device_trust.manual_codes.get_mut(device_id) {
             let cleaned = sanitize_digits(&edit.text);
             if edit.text != cleaned {
-                edit.replace_text(cleaned);
+                edit.amend_text(cleaned);
             }
         }
     }

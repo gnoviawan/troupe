@@ -102,6 +102,22 @@ pub fn set_doc(edit: &mut TextEdit, doc: &Doc) {
     edit.set_caret(end);
 }
 
+/// Takes the pills `gone` names out of `edit`, for a change nobody typed: the caret and the
+/// selection stay at the text they were at. Returns whether there were any.
+pub fn remove_pills(edit: &mut TextEdit, gone: impl Fn(&Pill) -> bool) -> bool {
+    let cut: Vec<Range<usize>> = edit.pills().filter(|(_, id)| pill_of(id).is_some_and(|p| gone(&p))).map(|(range, _)| range).collect();
+    if cut.is_empty() {
+        return false;
+    }
+    let kept = |at: usize| at - cut.iter().map(|r| at.min(r.end).saturating_sub(r.start)).sum::<usize>();
+    let (anchor, focus) = (kept(edit.anchor), kept(edit.focus));
+    let mut doc = doc_of(edit);
+    doc.parts.retain(|part| !matches!(part, Part::Pill(pill) if gone(pill)));
+    set_doc(edit, &doc);
+    edit.set_selection(anchor, focus);
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriggerKind {
     Slash,

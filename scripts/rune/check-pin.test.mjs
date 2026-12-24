@@ -53,6 +53,14 @@ test('allows non-Rune [patch.crates-io] entries such as FigCraft egui forks', ()
   assert.deepEqual(check(withEgui, PIN), [])
 })
 
+test('fails when `rune` comes from a fork at another rev', () => {
+  const fork = (rev) => toml(rev).replace('anomalyco/rune.git"', 'example/rune.git"')
+  assert.deepEqual(check(fork(PIN), PIN), [])
+  assert.deepEqual(check(fork(OTHER), PIN), [
+    `[workspace.dependencies] rune rev ${OTHER} != rune.pin ${PIN}`
+  ])
+})
+
 test('fails when a Rune patch rev differs', () => {
   const errors = check(toml(PIN, OTHER), PIN)
   assert.equal(errors.length, 1)

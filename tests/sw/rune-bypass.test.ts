@@ -16,7 +16,8 @@ const ORIGIN = 'https://troupe.example'
 
 type Handler = (event: object) => void
 
-function loadWorker(options?: { runeAvailable?: boolean }) {
+function loadWorker(options?: { runeAvailable?: boolean; rejectPut?: (url: string) => boolean }) {
+  const rejectPut = options?.rejectPut ?? (() => false)
   const runeAvailable = options?.runeAvailable ?? true
   const handlers = new Map<string, Handler[]>()
   const store = new Map<string, Response>()
@@ -35,6 +36,11 @@ function loadWorker(options?: { runeAvailable?: boolean }) {
     },
     match: async (input: string | { url: string }) => store.get(keyOf(input))?.clone(),
     put: async (input: string | { url: string }, response: Response) => {
+      if (rejectPut(keyOf(input))) {
+        throw new DOMException('full', 'QuotaExceededError')
+      }
+      // A real cache moves an entry it writes again to the end.
+      store.delete(keyOf(input))
       store.set(keyOf(input), response)
     },
     keys: async () => [...store.keys()].map((url) => ({ url })),
@@ -192,19 +198,54 @@ describe('public/sw.js isolates the Rune client from the React shell', () => {
     )
   })
 
-  it('keeps one version of each hashed Rune side file', async () => {
+  const runeFiles = (worker: ReturnType<typeof loadWorker>) =>
+    [...worker.store.keys()]
+      .filter((key) => key.includes('/rune/'))
+      .map((key) => key.slice(`${ORIGIN}/rune/`.length))
+      .sort()
+
+  const load = async (worker: ReturnType<typeof loadWorker>, files: string[]) => {
+    for (const file of files) {
+      await worker.navigate(`/rune/${file}`, 'cors')
+      await Bun.sleep(0)
+    }
+  }
+
+  it('keeps the two newest versions of each hashed Rune side file', async () => {
     const worker = loadWorker()
-    await worker.navigate('/rune/app.js', 'cors')
-    await worker.navigate('/rune/mermaid.aaaaaaaaaaaa.wasm', 'cors')
-    await worker.navigate('/rune/highlights.wasm', 'cors')
-    await worker.navigate('/rune/highlights.aaaaaaaaaaaa.wasm', 'cors')
-    await worker.navigate('/rune/highlights.bbbbbbbbbbbb.wasm', 'cors')
-    await Bun.sleep(0)
-    expect([...worker.store.keys()].filter((key) => key.includes('/rune/')).sort()).toEqual([
-      `${ORIGIN}/rune/app.js`,
-      `${ORIGIN}/rune/highlights.bbbbbbbbbbbb.wasm`,
-      `${ORIGIN}/rune/mermaid.aaaaaaaaaaaa.wasm`
+    await load(worker, [
+      'app.js',
+      'mermaid.aaaaaaaaaaaa.wasm',
+      'highlights.wasm',
+      'highlights.aaaaaaaaaaaa.wasm',
+      'highlights.bbbbbbbbbbbb.wasm'
     ])
+    expect(runeFiles(worker)).toEqual([
+      'app.js',
+      'highlights.aaaaaaaaaaaa.wasm',
+      'highlights.bbbbbbbbbbbb.wasm',
+      'mermaid.aaaaaaaaaaaa.wasm'
+    ])
+  })
+
+  it("keeps the new version when an older tab's file arrives after it", async () => {
+    const worker = loadWorker()
+    await load(worker, [
+      'highlights.aaaaaaaaaaaa.wasm',
+      'highlights.bbbbbbbbbbbb.wasm',
+      'highlights.aaaaaaaaaaaa.wasm'
+    ])
+    expect(runeFiles(worker)).toEqual([
+      'highlights.aaaaaaaaaaaa.wasm',
+      'highlights.bbbbbbbbbbbb.wasm'
+    ])
+  })
+
+  it('drops no version when the new one cannot be stored', async () => {
+    const worker = loadWorker({ rejectPut: (url) => url.includes('cccccccccccc') })
+    const cached = ['highlights.aaaaaaaaaaaa.wasm', 'highlights.bbbbbbbbbbbb.wasm']
+    await load(worker, [...cached, 'highlights.cccccccccccc.wasm'])
+    expect(runeFiles(worker)).toEqual(cached)
   })
 
   it('keeps intercepting React navigations whose path only starts with "rune"', async () => {

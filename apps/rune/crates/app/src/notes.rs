@@ -148,15 +148,7 @@ impl State {
                 let host = crate::composer::Host::Chat(chat.clone());
                 let live: BTreeSet<String> = self.notes_of(&chat).iter().map(|n| n.id.clone()).collect();
                 if let Some(draft) = self.session.composer.drafts.get_mut(&host) {
-                    let mut doc = ui::composer::field::doc_of(&draft.edit);
-                    let before = doc.parts.len();
-                    doc.parts.retain(|part| match part {
-                        ui::composer::doc::Part::Pill(ui::composer::Pill::Note { note_id, .. }) => live.contains(note_id),
-                        _ => true,
-                    });
-                    if doc.parts.len() != before {
-                        ui::composer::field::set_doc(&mut draft.edit, &doc);
-                    }
+                    ui::composer::field::remove_pills(&mut draft.edit, |pill| matches!(pill, ui::composer::Pill::Note { note_id, .. } if !live.contains(note_id)));
                 }
             }
         }

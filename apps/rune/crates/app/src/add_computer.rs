@@ -231,7 +231,7 @@ impl State {
         let mut changed = false;
         let cleaned = code_digits(&self.add_computer.code.text);
         if cleaned != self.add_computer.code.text {
-            self.add_computer.code.replace_text(cleaned);
+            self.add_computer.code.amend_text(cleaned);
             changed = true;
         }
         if self.add_computer.copied_until.is_some_and(|until| until <= now) {

@@ -130,15 +130,15 @@ async function openCache() {
   }
 }
 
-/** Best-effort `cache.put` covered by the fetch event's lifetime. */
-function putAsync(event, cache, key, response) {
+/** Best-effort `cache.put` covered by the fetch event's lifetime; `stored` runs once it wrote. */
+function putAsync(event, cache, key, response, stored) {
   if (!cache) {
     return
   }
   // waitUntil keeps the worker alive until the write finishes — a floating
   // put could be killed mid-write once respondWith's promise resolves. The
   // catch keeps a quota/serialization failure from poisoning the event.
-  event.waitUntil(cache.put(key, response).catch(() => {}))
+  event.waitUntil(cache.put(key, response).then(stored).catch(() => {}))
 }
 
 /**
@@ -209,9 +209,14 @@ async function trimAssetEntries(cache) {
   }
 }
 
+/** How many versions of one hashed Rune side file stay cached. */
+const MAX_RUNE_FILE_VERSIONS = 2
+
 /**
- * Drop the other versions of the hashed Rune side file at `pathname`. A new
+ * Keep the newest versions of the hashed Rune side file at `pathname`. A new
  * build renames the file, so without this each deploy leaves one copy behind.
+ * Two stay: a tab on the build before still asks for its own, and its late
+ * answer must not push out the new one. cache.keys() is insertion-ordered.
  */
 async function dropOldRuneVersions(cache, pathname) {
   const [, stem, ext] = HASHED_RUNE_ASSET.exec(pathname) ?? []
@@ -219,13 +224,13 @@ async function dropOldRuneVersions(cache, pathname) {
     return
   }
   try {
-    const old = (await cache.keys()).filter((req) => {
+    const versions = (await cache.keys()).filter((req) => {
       const key = new URL(req.url).pathname
       const match = HASHED_RUNE_ASSET.exec(key)
       // Builds before the hashed names cached the file as plain `<stem>.<ext>`.
-      return key === stem + ext || (key !== pathname && match?.[1] === stem && match[2] === ext)
+      return key === stem + ext || (match?.[1] === stem && match[2] === ext)
     })
-    await Promise.all(old.map((req) => cache.delete(req)))
+    await Promise.all(versions.slice(0, -MAX_RUNE_FILE_VERSIONS).map((req) => cache.delete(req)))
   } catch {
     // Best-effort, like trimAssetEntries: the next write retries.
   }
@@ -334,10 +339,8 @@ async function networkFirstRune(request, event) {
   try {
     const response = await fetch(request, navigationFetchInit(request))
     if (response.ok && cacheKey && isWithinByteLimit(response, MAX_RUNE_ASSET_BYTES)) {
-      putAsync(event, cache, cacheKey, response.clone())
-      if (cache) {
-        event.waitUntil(dropOldRuneVersions(cache, cacheKey))
-      }
+      // Only a stored file replaces an older one: a failed write drops nothing.
+      putAsync(event, cache, cacheKey, response.clone(), () => dropOldRuneVersions(cache, cacheKey))
     }
     if (response.ok && isNav) {
       recordPreferredClient(event, cache, 'rune')
