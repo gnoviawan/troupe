@@ -2,8 +2,9 @@
 //! agent may take a switch and still say that it stays in another mode. What
 //! it says counts, not what was asked for.
 //!
-//! Also the modes and options of a sub-agent's session as its agent reports
-//! them now. Those of a chat are in its record.
+//! Also the modes and options of each session as its agent reports them now.
+//! The record of a chat has them too, a moment later; a session that is not
+//! recorded has them only here.
 
 use std::collections::HashMap;
 
@@ -51,7 +52,8 @@ impl ReportedControls {
         modes["currentModeId"] = json!(mode);
     }
 
-    fn set_option(&mut self, id: &str, value: &Value) {
+    /// The agent took `value` for the option `id` and did not send its options.
+    pub(crate) fn set_option(&mut self, id: &str, value: &Value) {
         let options = self.options.get_or_insert_with(|| json!([]));
         let Some(options) = options.as_array_mut() else {
             return;
@@ -98,6 +100,11 @@ impl ModeSwitches {
     /// session with `controls`.
     pub(crate) fn follow(&mut self, session_id: &str, controls: ReportedControls) {
         self.followed.insert(session_id.to_string(), controls);
+    }
+
+    /// The session is closed.
+    pub(crate) fn forget(&mut self, session_id: &str) {
+        self.followed.remove(session_id);
     }
 
     /// What the agent reports of a session that is followed.
@@ -185,17 +192,18 @@ impl ModeSwitches {
     }
 
     /// The agent took the switch `id` to `mode`, or to the one it reported
-    /// meanwhile. Returns what [`Self::end`] does.
+    /// meanwhile, in either way. Returns what [`Self::end`] does.
     ///
     /// The mode in an answer counts as a report for the switches that were
     /// asked for earlier and are still open: this one came after them. It says
     /// nothing about a later one, which the agent had not done yet.
     pub(crate) fn took_mode(&mut self, id: u64, session_id: &str, mode: &str) -> ModeReports {
         let reported = self.end(id);
-        let mode = reported.by_mode.as_deref().unwrap_or(mode);
+        let told = reported.by_mode.as_deref();
         if let Some(controls) = self.followed.get_mut(session_id) {
-            controls.set_mode(mode);
+            controls.set_mode(told.or(reported.by_option.as_deref()).unwrap_or(mode));
         }
+        let mode = told.unwrap_or(mode);
         for earlier in self.reports_before(id, session_id) {
             earlier.by_mode = Some(mode.to_string());
         }

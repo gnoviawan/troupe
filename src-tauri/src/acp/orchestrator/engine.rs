@@ -26,7 +26,7 @@ use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
-use crate::crew::child_asking::ask_first;
+use crate::crew::session_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own

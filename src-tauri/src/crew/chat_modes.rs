@@ -110,6 +110,11 @@ impl Modes {
         self.offered.iter().any(|mode| self.reach(mode).is_none())
     }
 
+    /// Whether the agent names no modes at all.
+    pub(super) fn is_empty(&self) -> bool {
+        self.offered.is_empty() && self.current.is_empty()
+    }
+
     fn offers(&self, mode: &str) -> bool {
         self.offered.is_empty() || self.offered.iter().any(|id| id == mode)
     }
@@ -273,8 +278,7 @@ pub(super) fn decide(
             mode
         }
     };
-    let has_modes = !modes.offered.is_empty() || !modes.current.is_empty();
-    let offered = chosen.filter(|mode| has_modes && modes.offers(mode));
+    let offered = chosen.filter(|mode| !modes.is_empty() && modes.offers(mode));
 
     let start = match offered {
         None => None,
@@ -303,7 +307,9 @@ pub(super) fn decide(
             .cloned(),
         chosen: match memory {
             Some(memory) => memory.chosen.clone(),
-            None => stored.map(str::to_string),
+            // A chat that was just opened gets the choice as a new one next
+            // time.
+            None => stored.filter(|_| !opened).map(str::to_string),
         },
         start: start
             .clone()
@@ -312,7 +318,10 @@ pub(super) fn decide(
     };
 
     if needs == (Needs::Own { asks: false }) {
-        let mode = match offered.filter(|_| new_choice && !opened) {
+        // A chat that was just opened is in the chosen mode, unless its agent
+        // refused it.
+        let is_there = |mode: &str| opened && modes.current.iter().any(|now| now == mode);
+        let mode = match offered.filter(|mode| new_choice && !is_there(mode)) {
             Some(chosen) => Some(chosen.to_string()),
             None => home
                 .filter(|mode| !opened && now != Some(*mode) && modes.offers(mode))

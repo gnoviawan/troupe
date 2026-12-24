@@ -31,10 +31,27 @@ def model_option():
             "currentValue": model,
             "options": [{"value": "fast", "name": "Fast"}, {"value": "smart", "name": "Smart"}]}
 
+# MOCK_MODES="<id>,<id>" starts in the first; with MOCK_MODE_OPTION it takes
+# them as an option. MOCK_AUTO_APPROVE is the value of an option of that kind.
+modes = [m for m in os.environ.get("MOCK_MODES", "").split(",") if m]
+by_option = "MOCK_MODE_OPTION" in os.environ
+
+def options():
+    found = [model_option()]
+    if modes and by_option:
+        found.append({"id": "mode", "name": "Mode", "category": "mode", "type": "select",
+                      "currentValue": session_mode,
+                      "options": [{"value": m, "name": m} for m in modes]})
+    if "MOCK_AUTO_APPROVE" in os.environ:
+        found.append({"id": "auto_approve", "name": "Auto-approve", "type": "select",
+                      "currentValue": os.environ["MOCK_AUTO_APPROVE"],
+                      "options": [{"value": v, "name": v} for v in ("true", "false")]})
+    return found
+
 with open(os.environ["MOCK_PID_FILE"], "w") as f:
     f.write(str(os.getpid()))
 
-model, prompts, cancels, hung, session_mode = "fast", 0, 0, None, None
+model, prompts, cancels, hung, session_mode = "fast", 0, 0, None, (modes + [None])[0]
 for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
@@ -54,19 +71,28 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32000, "message": "Authentication required"}})
         else:
-            result = {"sessionId": "s1", "configOptions": [model_option()]}
-            if os.environ.get("MOCK_MODES"):
-                ids = os.environ["MOCK_MODES"].split(",")
-                session_mode = ids[0]
-                result["modes"] = {"currentModeId": ids[0],
-                                   "availableModes": [{"id": i, "name": i} for i in ids]}
+            result = {"sessionId": "s1", "configOptions": options()}
+            if modes and not by_option:
+                result["modes"] = {"currentModeId": session_mode,
+                                   "availableModes": [{"id": m, "name": m} for m in modes]}
             send({"jsonrpc": "2.0", "id": rid, "result": result})
     elif method == "session/set_mode":
-        session_mode = msg["params"]["modeId"]
+        session_mode = os.environ.get("MOCK_MODE_AFTER", msg["params"]["modeId"])
+        if os.environ.get("MOCK_MODE_AFTER"):
+            update({"sessionUpdate": "current_mode_update", "currentModeId": session_mode})
+        if os.environ.get("MOCK_SWITCH_APPROVES"):
+            os.environ["MOCK_AUTO_APPROVE"] = "true"
+            update({"sessionUpdate": "config_option_update", "configOptions": options()})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/set_config_option":
-        model = msg["params"]["value"]
-        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": [model_option()]}})
+        if msg["params"]["configId"] == "mode":
+            session_mode = msg["params"]["value"]
+        else:
+            model = msg["params"]["value"]
+            if os.environ.get("MOCK_MODEL_MODE"):
+                session_mode = os.environ["MOCK_MODEL_MODE"]
+                update({"sessionUpdate": "current_mode_update", "currentModeId": session_mode})
+        send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": options()}})
     elif method == "session/prompt":
         prompts += 1
         text = msg["params"]["prompt"][0]["text"]
@@ -174,6 +200,17 @@ impl Mock {
             mcp_servers: vec![],
             forbid_tools: false,
         }
+    }
+
+    /// The mode a session on the agent `id` of the registry answers in, or why
+    /// it does not start.
+    async fn mode_on(&self, id: &str, env: &[(&str, &str)]) -> Result<String, OneShotError> {
+        let mut request = self.request(None, env);
+        request.config.config_id = Some(format!("acp-registry:{id}"));
+        let mut session = OneShotSession::start(&self.manager, request).await?;
+        let mode = reply(&mut session, "mode").await;
+        session.dispose().await;
+        Ok(mode)
     }
 
     async fn start(&self, model: Option<&str>) -> OneShotSession {
@@ -304,14 +341,108 @@ async fn a_session_with_no_mode_that_asks_fails_the_start_and_stops_the_agent() 
         .await
         .err()
         .expect("start fails");
+    assert_eq!(error, no_asking_mode());
     assert_eq!(
-        error,
-        OneShotError::Spawn(
-            "the session runs in mode `bypassPermissions`, which may use tools without asking, and the agent offers no known mode that asks".to_string()
-        )
+        error.to_string(),
+        "the agent did not get the work, because it may use tools without asking: this agent has no mode that asks before it acts; use another agent"
     );
     assert!(process_exits(mock.agent_pid()));
     assert_eq!(mock.manager.list_agents(), vec![]);
+}
+
+fn no_asking_mode() -> OneShotError {
+    let why = "this agent has no mode that asks before it acts; use another agent";
+    OneShotError::CannotAsk(why.to_string())
+}
+
+/// One name means different things in different agents: `plan` asks about
+/// nothing in OpenCode, and `ask` of nca asks about some commands only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_goes_by_what_the_modes_of_its_agent_do() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    for (agent, modes, mode) in [
+        ("goose", "auto,approve,smart_approve,chat", Some("approve")),
+        ("cline", "plan,act", Some("act")),
+        ("nca", "ask,plan,accept-edits,dont-ask,bypass", Some("plan")),
+        ("kilo", "code,plan,ask", Some("ask")),
+        ("devin", "accept-edits,smart,ask,plan,bypass", Some("ask")),
+        ("opencode", "build,plan", None),
+        ("github-copilot-cli", "agent,plan,autopilot", None),
+    ] {
+        let started = mock.mode_on(agent, &[("MOCK_MODES", modes)]).await;
+        let wanted = mode.map(|mode| format!("mode={mode}"));
+        assert_eq!(started, wanted.ok_or_else(no_asking_mode), "{agent}");
+    }
+    // The agent takes its mode as an option.
+    let env = [("MOCK_MODES", "agent,read-only"), ("MOCK_MODE_OPTION", "1")];
+    let started = mock.mode_on("codex-acp", &env).await;
+    assert_eq!(started, Ok("mode=read-only".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_that_turns_every_question_off_fails_the_start() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let why = "the option auto_approve turns every question off".to_string();
+    let modes = ("MOCK_MODES", "plan,act");
+    for (env, wanted) in [
+        (("MOCK_AUTO_APPROVE", "false"), Ok("mode=act".to_string())),
+        (
+            ("MOCK_AUTO_APPROVE", "true"),
+            Err(OneShotError::CannotAsk(why.clone())),
+        ),
+        // It comes on when the host sets the mode.
+        (
+            ("MOCK_SWITCH_APPROVES", "1"),
+            Err(OneShotError::CannotAsk(why.clone())),
+        ),
+    ] {
+        let started = mock.mode_on("cline", &[modes, env]).await;
+        assert_eq!(started, wanted, "{env:?}");
+    }
+}
+
+/// The agent takes the switch and reports where it is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_does_not_go_to_the_asking_mode_fails_the_start() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let modes = ("MOCK_MODES", "bypassPermissions,default,plan");
+    let request = mock.request(None, &[modes, ("MOCK_MODE_AFTER", "bypassPermissions")]);
+    let error = OneShotSession::start(&mock.manager, request)
+        .await
+        .err()
+        .expect("start fails");
+    let why = "the agent did not switch to its default mode".to_string();
+    assert_eq!(error, OneShotError::CannotAsk(why));
+    assert!(process_exits(mock.agent_pid()));
+
+    // Another mode that asks will do.
+    let request = mock.request(None, &[modes, ("MOCK_MODE_AFTER", "plan")]);
+    let mut session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    assert_eq!(reply(&mut session, "mode").await, "mode=plan");
+    session.dispose().await;
+}
+
+/// Another model may put the agent in another mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mode_is_set_after_the_model() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let env = [("MOCK_MODES", "default,auto"), ("MOCK_MODEL_MODE", "auto")];
+    let request = mock.request(Some("smart"), &env);
+    let mut session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    assert_eq!(reply(&mut session, "mode").await, "mode=default");
+    session.dispose().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

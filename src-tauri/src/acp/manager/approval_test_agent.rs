@@ -79,6 +79,7 @@ impl AcpManager {
                         got.lock().push(content);
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
                     }
+                    AcpCommand::ReportedControls { reply, .. } => { let _ = reply.send(Ok(None)); }
                     _ => {}
                 }
             }
@@ -110,6 +111,7 @@ impl AcpManager {
                         captured_driver.lock().push(serde_json::json!({"prompt":content}));
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
                     }
+                    AcpCommand::ReportedControls { reply, .. } => { let _ = reply.send(Ok(None)); }
                     _ => {}
                 }
             }

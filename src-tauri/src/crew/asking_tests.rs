@@ -719,6 +719,118 @@ async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
     crew.stop_agents().await;
 }
 
+/// The option was off before the turn. The agent turns it on when the host
+/// sets the mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_that_comes_on_with_the_switch_stops_the_turn() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-comes-on";
+    crew.set(id, |member| {
+        member.brain.agent_id = "cline".into();
+        member.approvals = SubagentApprovals::AllowAll;
+    });
+    let env = [
+        ("MOCK_MODES", "act;act,plan"),
+        ("MOCK_AUTO_APPROVE", "false"),
+        ("MOCK_SWITCH_APPROVES", "1"),
+    ];
+    let chat = crew.open(id, &env).await;
+    crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
+    match crew.turn(&chat).await {
+        Err(PromptTurnError::CannotAsk(refusal)) => {
+            let option = "auto_approve".to_string();
+            assert_eq!(refusal.why, CannotAskWhy::OptionNeverAsks(option));
+        }
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.sent(&chat).await, 0);
+    crew.stop_agents().await;
+}
+
+/// Factory Droid answers a new value for an option without its options. The
+/// record of the chat has the value all the same, also when the agent named no
+/// options for the chat it reopened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_answered_with_nothing_is_in_the_record_of_the_chat() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-droid-option";
+    crew.set(id, |member| {
+        member.brain.agent_id = "acp-registry:factory-droid".into();
+    });
+    let env = [
+        ("MOCK_MODES", "default;default,plan"),
+        ("MOCK_AUTO_APPROVE", "false"),
+        ("MOCK_OPTION_ACK", "bare"),
+        ("MOCK_RESUME_BARE", "1"),
+    ];
+    let chat = crew.open(id, &env).await;
+    let set = async |value: &str| {
+        let agent = owner_for_send(&crew.host.acp, &chat).await.unwrap();
+        let (acp, option) = (&crew.host.acp, "auto_approve".to_string());
+        let text = ConfigOptionValue::Text(value.into());
+        acp.set_config_option(&agent, chat.clone(), option, text)
+            .await
+            .unwrap();
+        crew.host.persistence.flush_session(&chat.0).await.unwrap();
+        let saved = crew.host.persistence.last_controls_async(&chat.0).await;
+        let options = saved.unwrap().unwrap().config_options.unwrap();
+        assert_eq!(options[0]["name"], "Auto-approve");
+        options[0]["currentValue"].clone()
+    };
+    for reopened in [false, true] {
+        if reopened {
+            crew.stop_agents().await;
+        }
+        assert_eq!(set("true").await, "true", "{reopened}");
+        let sent = crew.sent(&chat).await;
+        let error = crew.turn(&chat).await.unwrap_err().into_message();
+        assert!(error.contains("the option auto_approve"), "{error}");
+        assert_eq!(crew.sent(&chat).await, sent, "{reopened}");
+        assert_eq!(set("false").await, "false", "{reopened}");
+        assert_eq!(crew.turn(&chat).await.unwrap(), "default", "{reopened}");
+    }
+    crew.stop_agents().await;
+}
+
+/// The host does not take the member's mode for the one the chat is in when
+/// the agent refused it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_the_agent_refused_for_a_new_chat_is_shown_and_tried_again() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-refused-at-start";
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        (
+            "MOCK_MODES",
+            "default;default,acceptEdits,bypassPermissions",
+        ),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set(id, just_does_it);
+    std::fs::write(hold.beside("fail"), "").unwrap();
+    let chat = crew.open(id, &env).await;
+    let not_set = || crew.store.view().asks.own_mode_not_set.get(id).cloned();
+    let refused = NotSet {
+        mode: Some("default".into()),
+        wanted: "bypassPermissions".into(),
+    };
+    assert_eq!(not_set(), Some(refused.clone()));
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    assert_eq!(not_set(), Some(refused));
+
+    std::fs::remove_file(hold.beside("fail")).unwrap();
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    assert_eq!(not_set(), None);
+    crew.stop_agents().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_goose_member_is_put_in_the_mode_that_approves_each_call() {
     let Some(crew) = Crew::start().await else {

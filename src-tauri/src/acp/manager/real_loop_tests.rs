@@ -39,7 +39,10 @@ def chunk(text, sid="mock-1"):
 # does. If one with ".late" does, a switch of the mode writes that ".seen" and is
 # answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
-# value of an option of that kind.
+# value of an option of that kind. With MOCK_OPTION_ACK=bare the agent answers a
+# new value for it without its options, and MOCK_SWITCH_APPROVES=1 turns it on
+# with a switch of the mode and says so. MOCK_RESUME_BARE=1 names no modes and
+# options for a chat it resumes.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
@@ -105,6 +108,10 @@ for line in sys.stdin:
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
+        os.environ["MOCK_AUTO_APPROVE"] = msg["params"]["value"]
+        bare = os.environ.get("MOCK_OPTION_ACK") == "bare"
+        send({"jsonrpc": "2.0", "id": rid, "result": {} if bare else controls()})
     elif method in ("session/set_mode", "session/set_config_option"):
         wanted = msg["params"].get("modeId") or msg["params"].get("value")
         hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
@@ -133,6 +140,12 @@ for line in sys.stdin:
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {
                     "sessionId": msg["params"]["sessionId"], "update": {
                         "sessionUpdate": "current_mode_update", "currentModeId": mode}}})
+            if os.environ.get("MOCK_SWITCH_APPROVES") == "1":
+                os.environ["MOCK_AUTO_APPROVE"] = "true"
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "config_option_update",
+                        "configOptions": controls()["configOptions"]}}})
             send({"jsonrpc": "2.0", "id": rid,
                   "result": {} if method == "session/set_mode" else controls()})
             if late is not None:
@@ -345,7 +358,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
-        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        bare = os.environ.get("MOCK_RESUME_BARE") == "1"
+        send({"jsonrpc": "2.0", "id": rid, "result": {} if bare else controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,
               "error": {"code": -32603, "message": "reopen reached the agent"}})

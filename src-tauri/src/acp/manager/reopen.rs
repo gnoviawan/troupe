@@ -34,6 +34,18 @@ pub struct SessionReopenOutcome {
     pub recovered_cwd: Option<String>,
 }
 
+/// Keep what the agent reports of the session from here on.
+pub(super) fn follow_reopened(
+    state: &Mutex<DriverState>,
+    session_id: &str,
+    outcome: &SessionReopenOutcome,
+) {
+    let controls =
+        ReportedControls::opened(outcome.modes.as_ref(), outcome.config_options.as_deref());
+    let mut state = state.lock();
+    state.mode_switches().follow(session_id, controls);
+}
+
 /// Whether a reopen outcome means the agent took the reopen's MCP list. A
 /// reopen the host answered left the agent on its earlier plan token.
 pub(super) fn reached_agent(outcome: &Result<SessionReopenOutcome, String>) -> bool {

@@ -45,6 +45,7 @@ pub use super::cannot_ask::{CannotAsk, CannotAskWhy};
 use super::chat_modes::{decide, ChatModes, Modes, Needs};
 use super::model::{CrewGroup, CrewMember, CrewState, MemberBrain};
 use super::rooms::{open_work_asks_for, turn_asks_for, AsksFor};
+use super::session_asking::option_after_switch;
 use super::store::CrewStore;
 use crate::acp::approval_reach::{
     approval_options_reach, is_listed, is_mode_id, listed_agents, mode_option_value, mode_reach_on,
@@ -437,7 +438,7 @@ impl CrewStore {
                 why,
             }
         };
-        let modes = match modes {
+        let mut modes = match modes {
             Ok(modes) => modes,
             Err(why) if must_ask => return Err(refuse(why)),
             Err(_) => {
@@ -493,6 +494,12 @@ impl CrewStore {
             // person.
             after.set = Some(now.clone());
             set = Some(now);
+            if must_ask {
+                match option_after_switch(acp, agent, chat).await {
+                    Ok(option) => modes.never_asks = modes.never_asks.or(option),
+                    Err(_) => return Err(refuse(CannotAskWhy::Unreadable)),
+                }
+            }
         }
         self.asking.modes.put(&chat.0, after);
         if let Some(option) = modes.never_asks.filter(|_| must_ask) {
@@ -542,8 +549,9 @@ impl CrewStore {
     }
 
     /// Set the mode of a chat that was just opened for `member`, so the chat
-    /// shows it before the first turn. A failure is not final: the turn tries
-    /// again and is refused if it fails too.
+    /// shows it before the first turn. `modes` and `options` are those it
+    /// started with. A failure is not final: the turn tries again and is
+    /// refused if it fails too.
     pub(super) async fn opened_chat(
         &self,
         acp: &AcpManager,
@@ -553,15 +561,23 @@ impl CrewStore {
         modes: Option<SessionModeState>,
         options: Option<Vec<SessionConfigOption>>,
     ) {
-        let mut modes = Modes::read(
-            &agent_kind(acp, agent, member),
+        let kind = agent_kind(acp, agent, member);
+        let start = Modes::read(
+            &kind,
             modes.map(|modes| json!(modes)).as_ref(),
             options.map(|options| json!(options)).as_ref(),
         );
-        // It was set a moment ago; the agent's answer still names its start
-        // mode.
-        modes.began = modes.current.first().cloned();
-        if let Some(chosen) = chosen_mode(&member.brain, modes.option.as_deref()) {
+        let began = start.current.first().cloned();
+        // The member's mode and options were set a moment ago. The agent may
+        // have refused any of them.
+        let mut modes = match acp.reported_controls(agent, chat.clone()).await {
+            Ok(Some(now)) => Modes::read(&kind, now.modes.as_ref(), now.options.as_ref()),
+            _ => start,
+        };
+        modes.began = began;
+        // An agent that tells its mode in two ways may update only one.
+        let chosen = chosen_mode(&member.brain, modes.option.as_deref());
+        if let Some(chosen) = chosen.filter(|mode| modes.current.contains(mode)) {
             modes.current = vec![chosen];
         }
         if acp.persistence().is_none() {

@@ -419,6 +419,7 @@ fn start_failure(error: &OneShotError) -> &'static str {
         OneShotError::Spawn(_) => "agent_did_not_start",
         OneShotError::AuthRequired(_) => "agent_sign_in_needed",
         OneShotError::ModelUnavailable(_) => "model_unavailable",
+        OneShotError::CannotAsk(_) => "agent_cannot_ask",
         OneShotError::Timeout(_) => "agent_timeout",
         OneShotError::ToolUsed => "agent_used_tool",
         OneShotError::Cancelled | OneShotError::Agent(_) => "agent_failed",

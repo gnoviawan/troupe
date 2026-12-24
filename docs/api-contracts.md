@@ -395,6 +395,9 @@ Factory Droid may acknowledge `session/set_config_option` with `{}` rather than
 the ACP-required `configOptions` snapshot. Only for this agent, the host
 interprets that response as success without a snapshot; desktop and web
 clients retain their known options and update the chosen value locally.
+The host then sends the list it knows, with the new value in it, as
+`acp:config_options_update`, so the chat's record and its other clients have
+the value too.
 Creating another Factory session in the same Droid process resets the model
 of its existing sessions. Troupe therefore does not refill a Factory warm
 session after launch; a later chat uses a new Droid process while keeping
@@ -1536,6 +1539,8 @@ CrewIdea = {
   deleted, or whose member went quiet; it gives nothing back.
   `reason` on a failed one is `agent_not_installed`, `agent_did_not_start`,
   `agent_sign_in_needed`, `model_unavailable` (no other model is tried),
+  `agent_cannot_ask` (the agent may use tools without asking, see
+  [Headless sessions](#headless-sessions)),
   `agent_timeout`, `agent_failed`, `agent_used_tool`, `agent_output_invalid`,
   `no_work_folder`,
   `look_without_items`, `look_unreadable`, `member_gone`, `host_stopped`, `stranded` or a failed
@@ -2007,6 +2012,7 @@ What reaches an open chat, always at its next turn:
 - **Another mode chosen for the member**: the chat gets it, for `allowAll`, and for `ask` unless it is known to never ask.
 - **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
 - **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in. When the agent does not take that mode, or takes it and reports another one, or when the host cannot read the chat's modes, the turn still runs in the mode the chat is in, `asks.ownModeNotSet` says so, and the host tries again at the next turn.
+- **The agent refuses the chosen mode for a new chat**: the chat counts as being in the mode it reports. The host tries the chosen one again at the next turn. Until then `asks.ownModeNotSet` says so for `allowAll`, and a turn that must ask is refused.
 - **The mode chosen for the member is removed**: the chat goes back to the mode it had before that choice, for `allowAll`, or to the mode above, for `ask`. A removed choice never comes back.
 - **A mode picked in the chat itself**: a stricter one stays. A looser one lasts until the next turn of a member that asks; to keep it, choose it for the member. No client says so in the chat yet.
 
@@ -2021,6 +2027,7 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member.
 - The modes cannot be read.
+- An option that turns every question off comes on when the host sets the mode.
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
 
@@ -2071,6 +2078,8 @@ A wake for the member's own sub-agent is the member's own turn. Updates of sub-a
 
 In these turns only a mode that asks about everything counts. Another one chosen for the member, such as Claude `acceptEdits`, gives way to the agent's asking mode; an agent that has none gets the strictest one it has (`some`), and the turn is refused when that never asks. The member's own mode and choice stay saved, and come back at its next turn that is not for such a group. The refusal names the group and never tells the user to change the member's setting.
 
+A member's home chat cannot start a worker chat: `start_chat` answers `quick_chat` there. So no part of such work goes on in a chat with a mode of its own.
+
 A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, when its agent takes the switch and reports a mode that asks less, or when one of its options turns every question off, it does not start, or does not get the follow-up, and the member hears why. What counts is what its agent reports at that moment, not what the profile asked for.
 
 While a chat, or a sub-agent started with `subagent_start`, works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
@@ -2087,6 +2096,25 @@ Not covered:
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
 
 The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.
+
+### Headless sessions
+
+A headless session has no chat and nobody who answers a question. The host answers its permission requests from a list of allowed tools, so that list holds only while the agent asks. Two things run in one: an `agent` step of an automation, and a [look](#crew-initiative-c8) of a crew member.
+
+After the host selected the model, and before the first prompt, it puts the session in the best mode that asks about everything, by the same table and with the same check as for a member. The mode the agent starts in does not count. A mode that asks about some things only, or that the host does not know, is not enough here: the session has no view that could say so.
+
+| Agent | Mode of a headless session |
+| --- | --- |
+| Codex | `read-only` |
+| Goose | `approve` |
+| Cline | `act` |
+| Claude, Antigravity | `default` |
+| Cursor, Devin, Kilo | `ask` |
+| nca | `plan`: it only answers |
+| GitHub Copilot, OpenCode | none: the session does not start |
+| Another agent | the best mode whose name says that it asks (`plan` when there is no other), else the session does not start |
+
+The session does not start either when the agent does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs, and the host cannot tell whether it asks.
 
 ### Crew approvals (B9)
 

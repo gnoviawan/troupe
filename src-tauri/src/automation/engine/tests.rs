@@ -257,7 +257,13 @@ for line in sys.stdin:
         cwd = msg["params"]["cwd"]
         with open(os.environ["SESSION_LOG"], "a") as f:
             f.write(json.dumps([s["name"] for s in msg["params"]["mcpServers"]]) + "\n")
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}})
+        result = {"sessionId": "s1"}
+        if os.path.exists(os.environ["MODES"]):
+            with open(os.environ["MODES"]) as f:
+                ids = f.read().split(",")
+            result["modes"] = {"currentModeId": ids[0],
+                               "availableModes": [{"id": i, "name": i} for i in ids]}
+        send({"jsonrpc": "2.0", "id": rid, "result": result})
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0]["text"]
         with open(os.environ["PROMPT_LOG"], "a") as f:
@@ -314,6 +320,7 @@ impl MockAgent {
             env: [
                 ("PROMPT_LOG", "prompts.log"),
                 ("SESSION_LOG", "sessions.log"),
+                ("MODES", "modes"),
             ]
             .map(|(name, file)| {
                 let path = dir.path().join(file).to_string_lossy().into_owned();
@@ -326,6 +333,11 @@ impl MockAgent {
             dir,
             _serial: serial,
         })
+    }
+
+    /// Its sessions name `modes`, and start in the first.
+    fn offers(&self, modes: &str) {
+        std::fs::write(self.dir.path().join("modes"), modes).unwrap();
     }
 
     /// The MCP server names of each `session/new`, in order.
@@ -641,6 +653,34 @@ async fn exhausted_attempts_fail_the_step() {
     );
     assert_eq!(run.status, RunStatus::Failed);
     assert_eq!(mock.prompts().len(), 2);
+}
+
+/// The tools of the step are only checked when the agent asks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_cannot_be_made_to_ask_fails_the_step_and_says_so() {
+    let f = fixture().await;
+    let Some(mock) = MockAgent::install(&f.te).await else {
+        return;
+    };
+    mock.offers("yolo,accept-edits");
+    let a = manual(
+        &f.te,
+        json!({
+            "nodes": [node("extract", agent("MODE=ok", 1))],
+            "edges": [edge("trigger", "out", "extract")]
+        }),
+    );
+
+    let run = run_to_end(&f.te, &a).await;
+
+    assert_eq!(
+        steps(&f.te.store, &run.id)["extract"],
+        ok(Some(
+            "agent_failed: the agent did not get the work, because it may use tools without asking: this agent has no mode that asks before it acts; use another agent"
+        ))
+    );
+    assert_eq!(run.status, RunStatus::Failed);
+    assert!(mock.prompts().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

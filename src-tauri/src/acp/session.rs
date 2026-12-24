@@ -704,6 +704,7 @@ impl DriverState {
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);
         self.turn_models.forget(session_id);
+        self.mode_switches.forget(session_id);
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
