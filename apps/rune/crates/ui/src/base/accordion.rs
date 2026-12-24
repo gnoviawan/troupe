@@ -91,7 +91,7 @@ impl Accordion {
             // pinned, so the row's layout doesn't move.
             let title = el()
                 .shrink()
-                .child(text(item.title.clone()).font(sans(16.0, 500.0, 24.0)).color(c.foreground).wrap())
+                .child(text(item.title.clone()).font(sans(16.0, 500.0, 24.0)).color(c.foreground).wrap().shrink())
                 .child(
                     el().h(1.0)
                         .fill(c.foreground)
