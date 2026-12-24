@@ -19,7 +19,7 @@ import {
 } from '@/lib/thread-notes/excerpt-dom'
 import type { NoteColor, NoteSourceState, ThreadNote } from '@/lib/thread-notes/note-model'
 import { whenScrollSettled } from '@/lib/thread-notes/scroll-settle'
-import { useAcpStore } from '@/stores/acp-store'
+import { sessionProjectId, useAcpStore } from '@/stores/acp-store'
 import { findThreadNote, useThreadNotesStore } from '@/stores/thread-notes-store'
 import type { TimelineItem, TurnTimelineItem } from '../chat-timeline'
 
@@ -340,7 +340,7 @@ const SAVED_TOAST_ID = 'thread-note-saved'
 export function useSaveExcerptNote(
   chatId: string
 ): ((payload: ExcerptPayload, index?: number) => void) | undefined {
-  const projectId = useAcpStore((s) => s.sessions[chatId]?.projectId)
+  const projectId = useAcpStore((s) => sessionProjectId(s, chatId))
   const authorOf = useExcerptAuthor(chatId)
   const save = useCallback(
     (payload: ExcerptPayload, index?: number) => {

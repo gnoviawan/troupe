@@ -331,16 +331,7 @@ impl State {
     /// phone shell, which has no panel. A quick chat has no project and no panel.
     fn confirm_note_saved(&mut self, session: &str) {
         let phone = self.session.chat.selection.phone.get();
-        let project = self
-            .session.chat
-            .acp
-            .sessions
-            .get(session)
-            .and_then(|session| session.rest.get("projectId"))
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned);
-        let Some(project) = project else { return };
+        let Some(project) = self.notes_project(session) else { return };
         if phone {
             if let Some(old) = self.session.chat.notes.saved_toast.take() {
                 self.toasts.dismiss(old);

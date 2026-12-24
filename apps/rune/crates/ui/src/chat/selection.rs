@@ -99,6 +99,8 @@ pub fn button<S: 'static>(
             .px(10.0)
             .items_center()
             .radius(8.0)
+            .hover(c.foreground.alpha(crate::overlay::menu::MENU_HIGHLIGHT))
+            .press(c.foreground.alpha(crate::base::button::GHOST_PRESS))
             .focusable(true)
             .child(rune::icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
             .child(text(label).font(font).color(c.popover_foreground).single_line());

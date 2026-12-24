@@ -216,9 +216,41 @@ fn a_quick_chat_offers_no_save_to_notes() {
     assert!(!present(&rt, "message-sheet-save-note"), "no Save to Notes in its sheet");
     rt.update_if(|s, _| {
         s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.remove("projectId");
+        s.session.chat.acp.session_index.clear();
         true
     });
+    assert!(rt.state.session.chats.get(CHAT).is_none_or(|c| c.project().is_none()), "the chat list names no project");
     assert!(!rt.state.keeps_notes(CHAT), "nor without any project id");
+}
+
+/// A `session_created` stub has an empty project id until its chat's metadata arrives.
+#[test]
+fn a_project_chat_whose_live_record_names_no_project_still_saves_to_notes() {
+    let mut rt = noted_chat();
+    rt.update_if(|s, _| {
+        s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(""));
+        true
+    });
+    settle(&mut rt);
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["Dragged", "newer", "older"]);
+    assert_eq!(rt.state.layout.tab("p-a"), model::shell_layout::Tab::Notes, "its project's Notes panel opens");
+}
+
+#[test]
+fn the_floating_bar_chips_light_up_under_the_pointer() {
+    let mut rt = noted_chat();
+    for key in ["chat-selection-add", "chat-selection-save-note"] {
+        let fill = |rt: &Runtime<State>| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("the chip").effective_fill;
+        rt.pointer_move(1.0, 1.0);
+        settle(&mut rt);
+        let rest = fill(&rt);
+        let (x, y) = rt.find(key).expect("the chip shows");
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+        let hovered = fill(&rt);
+        assert!(hovered.is_some() && hovered != rest, "{key} washes under the pointer: {rest:?} -> {hovered:?}");
+    }
 }
 
 #[test]

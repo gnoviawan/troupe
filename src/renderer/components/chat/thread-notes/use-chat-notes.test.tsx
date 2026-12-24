@@ -104,6 +104,28 @@ describe('note author after a reload', () => {
   })
 })
 
+describe('which chats keep notes', () => {
+  const seed = (live: string | undefined, indexed: string | undefined): void =>
+    useAcpStore.setState({
+      sessions: { [CHAT]: mockAcpSession({ id: CHAT, projectId: live }) },
+      sessionIndex: [mockSessionIndexEntry({ id: CHAT, projectId: indexed })]
+    })
+
+  it('takes the project from the session index while the live record names none', () => {
+    seed('', 'p1')
+    const { result } = renderHook(() => useSaveExcerptNote(CHAT))
+    act(() => result.current?.(payload()))
+    expect(notesOf()).toHaveLength(1)
+    expect(openNotesTab).toHaveBeenCalledWith('p1', { focus: false })
+  })
+
+  it('offers no save in a chat without a project', () => {
+    seed('__unassigned__', '__unassigned__')
+    const { result } = renderHook(() => useSaveExcerptNote(CHAT))
+    expect(result.current).toBeUndefined()
+  })
+})
+
 describe('save confirmation', () => {
   it('opens the Notes panel without a toast on desktop', () => {
     const { result } = renderHook(() => useSaveExcerptNote(CHAT))

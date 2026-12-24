@@ -57,11 +57,17 @@ impl State {
     /// Whether the chat saves excerpts: only a chat in a project (`useSaveExcerptNote` has
     /// no saver without a project id), so a quick chat offers no Save to Notes.
     pub(crate) fn keeps_notes(&self, session_id: &str) -> bool {
-        // The session's own project id (`sessions[chatId]?.projectId`); the host files quick
-        // chats under the unassigned sentinel.
-        let rest = self.session.chat.acp.sessions.get(session_id).map(|s| &s.rest);
-        let project = rest.and_then(|r| r.get("projectId")).and_then(serde_json::Value::as_str);
-        project.is_some_and(|p| !p.is_empty() && p != model::chats::UNASSIGNED_PROJECT)
+        self.notes_project(session_id).is_some()
+    }
+
+    /// The project whose Notes panel shows the chat's notes. A project id on the live record
+    /// decides, the unassigned sentinel of a quick chat included. A record without one (a
+    /// `session_created` stub has an empty id) takes it from the session index, else the chat list.
+    pub(crate) fn notes_project(&self, session_id: &str) -> Option<String> {
+        let acp = &self.session.chat.acp;
+        let live = acp.sessions.get(session_id).and_then(|s| s.rest.get("projectId")).and_then(serde_json::Value::as_str);
+        let listed = || self.session.chats.get(session_id).filter(|_| live.is_none_or(str::is_empty)).and_then(|c| c.project());
+        acp.session_project_id(session_id).or_else(listed).map(str::to_owned)
     }
 
     /// A long press or `⋯` on a message with actions.
