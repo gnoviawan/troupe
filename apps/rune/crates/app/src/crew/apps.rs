@@ -24,6 +24,7 @@ pub(crate) enum SettingsPage {
     #[default]
     Approvals,
     Apps,
+    Initiative,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -127,6 +128,13 @@ impl State {
 
     pub(crate) fn open_crew_approvals(&mut self) {
         self.crew_apps_left();
+        self.open_crew_page(CrewPage::Settings);
+    }
+
+    /// Who on the crew looks around.
+    pub(crate) fn open_crew_initiative(&mut self) {
+        self.crew_apps_left();
+        self.crew_apps.page = SettingsPage::Initiative;
         self.open_crew_page(CrewPage::Settings);
     }
 

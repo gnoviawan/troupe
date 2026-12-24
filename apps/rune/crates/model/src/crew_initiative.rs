@@ -261,7 +261,7 @@ impl MemberInitiative {
             return None;
         }
         if let Some(held) = self.held(now) {
-            let words = format!("{name} · {}", self.why(held, waiting, slot));
+            let words = format!("{name} · {}", self.held_words(held, waiting, slot));
             return Some(Looked { words, at: None, held: true });
         }
         if let Some(look) = self.looks.iter().find(|look| look.enabled && look.failing) {
@@ -284,7 +284,9 @@ impl MemberInitiative {
         Some(Looked { words, at: Some(at), held: false })
     }
 
-    fn why(&self, held: Holding, waiting: usize, slot: impl Fn(i64) -> String) -> String {
+    /// Why nothing looks. `waiting` and `slot` are as in [`Self::looked`].
+    #[must_use]
+    pub fn held_words(&self, held: Holding, waiting: usize, slot: impl Fn(i64) -> String) -> String {
         match held.reason {
             HoldReason::NoLooks => "Nothing to look at yet".to_owned(),
             HoldReason::AgentNotSupported => "Can't look around with this AI".to_owned(),
@@ -347,6 +349,40 @@ impl Initiative {
     #[must_use]
     pub fn member(&self, id: &str) -> Option<&MemberInitiative> {
         self.members.iter().find(|m| m.member_id == id)
+    }
+
+    /// Put a member's settings and looks a command answered with in the list, ahead of the watch.
+    pub fn set_member(&mut self, member: MemberInitiative) {
+        match self.members.iter_mut().find(|old| old.member_id == member.member_id) {
+            Some(old) => *old = member,
+            None => self.members.push(member),
+        }
+    }
+
+    /// Put a look a command answered with among its member's, ahead of the watch.
+    pub fn set_look(&mut self, look: CrewLook) {
+        let Some(member) = self.members.iter_mut().find(|m| m.member_id == look.member_id) else { return };
+        match member.looks.iter_mut().find(|old| old.id == look.id) {
+            Some(old) => *old = look,
+            None => member.looks.push(look),
+        }
+    }
+
+    pub fn remove_look(&mut self, id: &str) {
+        for member in &mut self.members {
+            member.looks.retain(|look| look.id != id);
+        }
+    }
+
+    #[must_use]
+    pub fn look(&self, id: &str) -> Option<&CrewLook> {
+        self.members.iter().flat_map(|m| &m.looks).find(|look| look.id == id)
+    }
+
+    /// How many ideas a member had since `at`. The host lists a week of them.
+    #[must_use]
+    pub fn ideas_since(&self, member: &str, at: i64) -> usize {
+        self.ideas.iter().filter(|idea| idea.member_id == member && idea.created_at >= at).count()
     }
 
     /// Every idea the host lists, newest first, those answered of late included.

@@ -12,7 +12,9 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsError, WsWatchName};
 use ui::overlay::ToastKind;
 
+use super::about_state::AboutTab;
 use super::idea_places::IdeaPlaces;
+use super::initiative_settings::SettingsUi;
 use super::members::Call;
 use super::routines::unknown_read;
 use crate::State;
@@ -149,6 +151,8 @@ pub(crate) struct InitiativeUi {
     pub scratch: TextEdit,
     /// When a reason not to look next ends by the clock, in epoch ms.
     next_change: Option<i64>,
+    /// What a person is changing of a member's settings and looks.
+    pub settings: SettingsUi,
 }
 
 impl InitiativeUi {
@@ -358,8 +362,33 @@ impl State {
         self.in_crew() && self.crew.crew_page == CrewPage::Today
     }
 
-    /// Today reads the crew's ideas while it is on screen. Never at boot.
+    /// Whether the page on screen can show who looks around: Today, Settings, and About a member,
+    /// whose Initiative tab is whole in its first frame because the view is there before it.
+    fn initiative_wanted(&self) -> bool {
+        let settings = self.in_crew() && self.crew.crew_page == CrewPage::Settings;
+        self.on_today() || settings || (self.in_crew() && self.about_member_id().is_some())
+    }
+
+    /// The pages that show it read the crew's initiative while they are on screen. Never at boot.
     pub(crate) fn crew_initiative_tick(&mut self) -> bool {
+        let wanted = self.initiative_wanted();
+        let mut changed = self.ideas_tick();
+        if !wanted {
+            self.crew_ui.initiative.settings.leave();
+            return changed;
+        }
+        let wall = now_ms() as i64;
+        let ui = &mut self.crew_ui.initiative;
+        changed |= ui.next_change.is_some_and(|at| at <= wall);
+        ui.next_change = ui.list.next_change(wall);
+        if self.session.status != client::link::Status::Live || !self.crew.loaded {
+            return changed;
+        }
+        changed | self.watch_initiative()
+    }
+
+    /// Today's rows: the ones that have had their time go, and so do those of members let go.
+    fn ideas_tick(&mut self) -> bool {
         let now = self.now;
         let today = self.on_today();
         let crew: BTreeSet<&str> = self.crew.members.iter().map(|m| m.id.as_str()).collect();
@@ -384,13 +413,7 @@ impl State {
             changed = true;
         }
         ui.pin();
-        let wall = now_ms() as i64;
-        changed |= ui.next_change.is_some_and(|at| at <= wall);
-        ui.next_change = ui.list.next_change(wall);
-        if self.session.status != client::link::Status::Live || !self.crew.loaded {
-            return changed;
-        }
-        changed | self.watch_initiative()
+        changed
     }
 
     /// The tick, with where the pointer and the focus are, and a wake for when a line has had its time or a
@@ -414,7 +437,7 @@ impl State {
         if let Some(at) = ui.places.touch_ends(self.now).filter(|_| !ui.notes.is_empty()) {
             tx.wake_at(at);
         }
-        if let Some(at) = ui.next_change.filter(|_| self.on_today()) {
+        if let Some(at) = ui.next_change.filter(|_| self.initiative_wanted()) {
             tx.wake_at(self.now + (at as f64 - now_ms()).max(0.0) / 1000.0);
         }
     }
@@ -448,6 +471,7 @@ impl State {
             ui.list.ideas().len(),
             ui.order.len()
         );
+        self.initiative_settings_watched();
     }
 
     /// The host refused the watch. The plain read says why: an older host does not know it.
@@ -455,8 +479,13 @@ impl State {
         log::warn!("[crew.initiative] watch refused: {}", error.code);
         // The link asks a refused watch again a few times; one answer is enough.
         if error.code != "rate_limited" && self.crew_ui.initiative.list.status != Status::Unsupported {
-            self.raw_call_with("crew_initiative", json!({}), |_| Pending::Crew(Call::Initiative(IdeaCall::List)));
+            self.read_initiative();
         }
+    }
+
+    /// The host's view once more, now rather than with its next change.
+    pub(super) fn read_initiative(&mut self) {
+        self.raw_call_with("crew_initiative", json!({}), |_| Pending::Crew(Call::Initiative(IdeaCall::List)));
     }
 
     fn initiative_read(&mut self, result: Result<Option<Value>, WsError>) {
@@ -693,10 +722,11 @@ impl State {
         }
     }
 
-    /// Where a member's looks are set. That is their About page until it has a tab for them.
+    /// Where a member's looks are set.
     pub(crate) fn open_member_initiative(&mut self, member: &str) {
         self.crew_ui.initiative.menu = None;
         self.open_crew_member(member);
         self.open_crew_about(member);
+        self.select_about_tab(AboutTab::Initiative);
     }
 }

@@ -7,6 +7,7 @@ use rune::{El, col, row, text};
 use theme::Tokens;
 use ui::type_::sans;
 
+use super::apps::SettingsPage;
 use crate::State;
 
 /// The synthetic tab `chat_view::tab_body` needs to draw a chat outside the Code tabs.
@@ -26,8 +27,11 @@ pub fn main_pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
     }
     match &s.crew.crew_page {
         CrewPage::Chat { session_id } => chat_pane(s, t, session_id, phone),
-        CrewPage::Settings if s.crew_apps_open() => super::apps_view::pane(s, t, phone),
-        CrewPage::Settings => super::approval_settings_view::pane(s, t, phone),
+        CrewPage::Settings => match s.crew_apps.page {
+            SettingsPage::Approvals => super::approval_settings_view::pane(s, t, phone),
+            SettingsPage::Apps => super::apps_view::pane(s, t, phone),
+            SettingsPage::Initiative => super::initiative_page::pane(s, t, phone, layer),
+        },
         CrewPage::Member { id } => super::member_view::pane(s, t, id, phone, layer),
         CrewPage::Group { id } => super::group_page::pane(s, t, id, phone, layer),
         CrewPage::Schedule => super::schedule::page(s, t, phone, layer),

@@ -3,6 +3,8 @@
 
 use model::crew::{CrewPage, MemberChat};
 
+use super::about_state::AboutTab;
+use super::apps::SettingsPage;
 use crate::State;
 
 /// Every switch of a page: Crew's pages and their tabs, Crew and Code, the page over Code's
@@ -30,7 +32,14 @@ pub(crate) fn place(s: &State) -> String {
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
         CrewPage::Activity => "activity".to_owned(),
         CrewPage::Chat { session_id } => format!("chat {session_id}"),
+        CrewPage::Settings if s.crew_apps.page == SettingsPage::Initiative => {
+            format!("settings initiative {loaded} {:?}", ui.initiative.list.status)
+        }
         CrewPage::Settings => format!("settings {:?} {:?}", s.crew_apps.page, s.crew_apps.tab),
+        CrewPage::Member { id } if ui.about && ui.about_tab == AboutTab::Initiative => {
+            let read = ui.initiative.list.member(id).is_some();
+            format!("about {id} {loaded} initiative {read} {:?}", ui.initiative.list.status)
+        }
         CrewPage::Member { id } if ui.about => format!("about {id} {loaded} {:?}", ui.about_tab),
         CrewPage::Member { id } => {
             let chat = super::member_view::shown_chat(s, id);
