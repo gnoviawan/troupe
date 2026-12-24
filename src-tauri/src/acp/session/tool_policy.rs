@@ -237,6 +237,20 @@ impl ToolPolicies {
         if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
     }
 
+    /// The files an update of a call that [`Self::note_crew_call`] knows names.
+    /// `None` keeps those of an earlier one.
+    pub(super) fn note_crew_paths(&mut self, session: &str, id: &str, paths: Option<Vec<PathBuf>>) {
+        let seen = self.crew_calls.get_mut(session).and_then(|calls| calls.get_mut(id));
+        if let (Some(seen), Some(paths)) = (seen, paths) { seen.paths = paths; }
+    }
+
+    /// Whether a headless session could touch every file `call` names, and it
+    /// names one: see [`Self::answer`].
+    pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        paths_permitted(root, &paths_of(call, seen))
+    }
+
     pub(super) fn forget_crew(&mut self, session: &str) {
         self.crew_calls.remove(session);
         self.crew_order.retain(|(owner, _)| owner != session);
@@ -270,14 +284,7 @@ impl ToolPolicies {
         let policy = self.sessions.get(session_id)?;
         let seen = self.seen_calls.get(session_id).and_then(|calls| calls.get(tool_call.tool_call_id.0.as_ref()));
         let kind = tool_call.fields.kind.or_else(|| seen.and_then(|s| s.kind));
-        let paths: Vec<&Path> = match &tool_call.fields.locations {
-            Some(locations) if !locations.is_empty() => {
-                locations.iter().map(|l| l.path.as_path()).collect()
-            }
-            _ => seen
-                .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
-                .unwrap_or_default(),
-        };
+        let paths = paths_of(tool_call, seen);
         let name = claude_tool_name(tool_call.meta.as_ref())
             .or_else(|| seen.and_then(|s| s.name.as_deref()));
         let permitted = if name == Some(SUBAGENT_TOOL) {
@@ -322,6 +329,18 @@ fn subagent_input_permitted(raw_input: Option<&serde_json::Value>) -> bool {
             .get("subagent_type")
             .and_then(serde_json::Value::as_str)
             != Some("fork")
+}
+
+/// The files a request names, or else what was seen of its call before.
+fn paths_of<'a>(call: &'a ToolCallUpdate, seen: Option<&'a SeenCall>) -> Vec<&'a Path> {
+    match &call.fields.locations {
+        Some(locations) if !locations.is_empty() => {
+            locations.iter().map(|l| l.path.as_path()).collect()
+        }
+        _ => seen
+            .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
+            .unwrap_or_default(),
+    }
 }
 
 fn is_file_kind(kind: ToolKind) -> bool {

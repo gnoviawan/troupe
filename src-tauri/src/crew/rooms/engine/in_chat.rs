@@ -73,14 +73,21 @@ pub fn asks_first(turn_id: &str) -> bool {
 }
 
 /// Whether nobody asked for the work the chat turn `turn_id` began, as far as
-/// the host can tell. Then only a rule allows something, and never a
-/// message or a command.
+/// the host can tell. Then only a rule allows something, and never what the
+/// host cannot judge, such as a message, a command or a click.
 #[must_use]
 pub fn began_alone(turn_id: &str) -> bool {
     matches!(
         installed_work_for(turn_id),
         WorkFor::Alone | WorkFor::Unknown
     )
+}
+
+/// Whether work without a turn may be anyone's: the store of the groups did
+/// not open, and only that knows what a chat worked on.
+#[must_use]
+pub fn cannot_tell_work() -> bool {
+    installed().is_none()
 }
 
 /// Why a member's chat asks first whatever the member itself is set to.

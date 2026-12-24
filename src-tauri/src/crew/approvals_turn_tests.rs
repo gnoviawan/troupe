@@ -80,8 +80,8 @@ fn command(tool: &str, kind: &str) -> ApprovalRequest {
 #[test]
 fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_commands_passes() {
     use SubagentApprovals::{AllowAll, Ask};
-    // (the request, the arguments, whether a guard fires, whether it may send
-    // or run a command)
+    // (the request, the arguments, whether a guard fires, whether it asks in
+    // such work also with a rule)
     let ls = json!({ "command": "ls" });
     let tools = [
         (call("create_draft"), json!({}), false, false),
@@ -113,6 +113,31 @@ fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_comm
             false,
             true,
         ),
+        (call("browser_click"), json!({ "ref": "e1" }), false, true),
+        (
+            call("computer"),
+            json!({ "action": "left_click" }),
+            false,
+            true,
+        ),
+        (call("create_event"), json!({}), false, false),
+        (
+            call("create_event"),
+            json!({ "attendees": ["mia@x"] }),
+            false,
+            true,
+        ),
+        // A web address can carry text out.
+        (command("WebFetch", "fetch"), json!({}), false, true),
+        (
+            call("load_page"),
+            json!({ "url": "https://x" }),
+            false,
+            true,
+        ),
+        (call("save_note"), json!({ "path": "a.md" }), false, true),
+        // Not in the folder of the chat, as far as the host knows.
+        (command("Edit", "edit"), json!({}), false, true),
     ];
     for approvals in [Ask, AllowAll] {
         for rule in [false, true] {
@@ -144,6 +169,26 @@ fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_comm
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_rule_for_a_file_tool_covers_only_the_chats_own_folder_in_work_begun_alone() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let edit = command("Edit", "edit");
+    store.rule_from_request(&edit, None, None).unwrap();
+    for (began_alone, in_own_folder, allowed) in [
+        (true, true, true),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let context = GuardContext {
+            began_alone,
+            in_own_folder,
+            ..GuardContext::from_raw(Some(&json!({ "file_path": "notes.md" })))
+        };
+        let option = store.approve_request(&mut edit.clone(), &context, &registry(), false);
+        assert_eq!(option.unwrap().is_some(), allowed, "{began_alone}");
     }
 }
 

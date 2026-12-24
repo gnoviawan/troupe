@@ -383,6 +383,37 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
 }
 
 #[test]
+fn a_members_files_are_judged_like_those_of_a_headless_session() {
+    let f = Fixture::new(&[]);
+    let root = f.root();
+    let mut policies = ToolPolicies::default();
+    let mut permitted = |paths: &[&Path]| {
+        // The paths come with the call, not with the request.
+        policies.note_crew_call("chat", "edit", Some(ToolKind::Edit), Some("Edit"), Some("Edit"), Some(&json!({})));
+        let named = paths.iter().map(|path| path.to_path_buf()).collect();
+        policies.note_crew_paths("chat", "edit", Some(named));
+        policies.note_crew_paths("chat", "edit", None);
+        policies.crew_paths_permitted("chat", Some(&root), &tool_call("edit", None, &[]))
+    };
+    let notes = root.join("notes.md");
+    assert!(permitted(&[&notes]));
+    for asks in [
+        root.join(".claude/settings.local.json"),
+        root.join(".claude/skills/mail/SKILL.md"),
+        root.join(".mcp.json"),
+        root.join(".git/hooks/pre-commit"),
+        root.join("../other/notes.md"),
+        PathBuf::from("notes.md"),
+    ] {
+        assert!(!permitted(&[&notes, &asks]), "{}", asks.display());
+    }
+    assert!(!permitted(&[]), "it names no file");
+    let unseen = tool_call("unseen", None, &[&notes]);
+    assert!(policies.crew_paths_permitted("chat", Some(&root), &unseen));
+    assert!(!policies.crew_paths_permitted("chat", None, &unseen));
+}
+
+#[test]
 fn crew_context_eviction_fails_closed_and_session_forget_releases_capacity() {
     let mut policies = ToolPolicies::default();
     for i in 0..4097 {

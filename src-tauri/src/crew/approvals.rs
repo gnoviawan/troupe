@@ -60,7 +60,8 @@ impl ApprovalRule {
 
     /// Whether it may allow something in work the member began by itself.
     pub(super) fn counts_alone(&self) -> bool {
-        !tool_acts_unseen(self.matcher.kind.as_deref(), self.matcher.tool_name.as_deref().unwrap_or_default())
+        let kind = self.matcher.kind.as_deref();
+        kind != Some("fetch") && !tool_acts_unseen(kind, self.matcher.tool_name.as_deref().unwrap_or_default())
     }
 }
 
@@ -102,12 +103,17 @@ pub struct GuardContext {
     pub own_tool: bool,
     /// The member began this work by itself, or nobody knows who did
     /// ([`began_alone`](super::rooms::began_alone)): only a rule counts, and
-    /// what may send a message or run a command always asks.
+    /// only for what `asks_alone` leaves to rules.
     pub began_alone: bool,
+    /// Every file the call names is in the folder of the chat and none is
+    /// protected: the check of a headless session (`acp::session::tool_policy`).
+    pub in_own_folder: bool,
     /// The arguments hold what the host does not judge: a command, code or a
     /// query (`{sql: ".."}`), someone who gets something (`{attendees: [..]}`),
     /// an action told in a sentence, or arguments packed into a text.
     holds_unjudged: bool,
+    /// The arguments name a file or a web address.
+    names_place: bool,
     /// The arguments choose what the tool does, whatever they say.
     names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
@@ -136,6 +142,7 @@ impl GuardContext {
     pub fn keep(&mut self, earlier: &Self) {
         self.many_recipients |= earlier.many_recipients;
         self.holds_unjudged |= earlier.holds_unjudged;
+        self.names_place |= earlier.names_place;
         self.names_action |= earlier.names_action;
         self.names_delete |= earlier.names_delete;
         self.delete_verbs.extend(&earlier.delete_verbs);
@@ -155,6 +162,7 @@ impl GuardContext {
                     self.names_action |= longest > 0;
                     self.holds_unjudged |= command_key(key) || (addressee_key(key) && says_something(value))
                         || (ARGUMENT_KEYS.contains(&key.as_str()) && is_packed(value));
+                    self.names_place |= place_key(key) && says_something(value);
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -192,9 +200,18 @@ impl GuardContext {
             || self.actions.iter().any(|action| tool_acts_unseen(None, action) || may_send_as(action, tool_name))
     }
 
-    /// Whether nothing allows `request` but a person: in work the member began
-    /// by itself that is what can do more than its name says.
-    fn asks_alone(&self, request: &ApprovalRequest) -> bool { self.began_alone && self.acts_unseen(request) }
+    /// Whether nothing allows `request` but a person in work the member began
+    /// by itself: it can do more than its name says, it loads a web address,
+    /// which can carry text out, or it touches files outside the chat's own
+    /// folder or the settings in it, which can allow commands. An app says
+    /// nothing about the files it touches, so there any path asks.
+    fn asks_alone(&self, request: &ApprovalRequest) -> bool {
+        let (kind, of_app) = (request.kind.as_deref(), request.mcp_server.is_some());
+        let on_files = matches!(kind, Some("read" | "search" | "edit" | "move" | "delete"));
+        self.began_alone
+            && (self.acts_unseen(request) || kind == Some("fetch") || (on_files && !self.in_own_folder)
+                || (of_app && self.names_place))
+    }
 
     /// See [`ApprovalRequest::beyond_offer`].
     pub(super) fn beyond_offer(&self, request: &ApprovalRequest) -> bool {
@@ -233,6 +250,13 @@ fn addressee_key(key: &str) -> bool {
     recipient_key(key) || matches!(word_parts(key).concat().as_str(),
         "channel" | "channelid" | "chatid" | "phone" | "phonenumber" | "tonumber" | "email" | "emailaddress"
         | "toemail" | "attendee" | "participant" | "contact" | "guest" | "guests" | "invitee" | "invitees")
+}
+
+/// Whether an argument of this name holds a file or a web address.
+fn place_key(key: &str) -> bool {
+    let key = word_parts(key).concat();
+    ["path", "paths", "url", "urls", "uri", "uris", "filename", "directory"].iter().any(|end| key.ends_with(end))
+        || matches!(key.as_str(), "file" | "files" | "folder" | "destination" | "href" | "link" | "endpoint")
 }
 
 fn says_something(value: &Value) -> bool {

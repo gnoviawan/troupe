@@ -621,7 +621,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
-| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"` and a higher `maxActsPerDay` also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
+| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"`, a higher `maxActsPerDay` and another time zone while the member acts also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
 | `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
@@ -1616,10 +1616,11 @@ has to hold:
 
 - A person set the level from a device that may approve. No member acts by default.
 - The look that had the idea named the rules the idea needs. The agent that thinks gets the
-  member's rules that are on, by id and label, without those for a tool that may run
-  commands or send something: these always ask in such work. Only an idea that names at least
-  one rule can start, and only when each it names is one the agent was given. An idea that
-  names a rule for a shell stays a suggestion.
+  member's rules that are on, by id and label, without those for a tool that always asks in
+  such work (see below). Only an idea that names at least one rule can start, and only when
+  each it names is one the agent was given. An idea that names a rule for a shell or a browser
+  stays a suggestion. The named rules open the turn and do not limit it: in the turn all rules
+  of the member count.
 - The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
   no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
 
@@ -1629,7 +1630,9 @@ the idea stays `new`: a suggestion like any other. Nothing tries it again.
 
 Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`. Its turn
 is a host turn with the id `idea-<ideaId>-self`, and each idea gets at most one: when the host
-stopped before it knew the end, it looks for that turn in the chat at the next start.
+stopped before it knew the end, it looks for that turn in the chat at the next start. The
+level is read again right before the agent gets the turn, so lowering it while the chat opens
+still stops the start.
 
 What the member does in that work is judged more strictly than otherwise:
 
@@ -1637,7 +1640,15 @@ What the member does in that work is judged more strictly than otherwise:
 - The member's own `allowAll` does not count. Only a saved rule allows something. What the
   idea says it needs allows nothing.
 - What may send something to someone always asks, also with a rule. The host goes by the
-  name of the tool and the action in its arguments, and asks when it is not sure.
+  name of the tool, the action in its arguments, and arguments that name who gets something
+  (`to`, `attendees`, `channel`), and asks when it is not sure.
+- A click, a key press and any other use of a browser or a screen always asks, also with a
+  rule, and so does a query that can write: the call does not say what it does.
+- Loading a web address asks, because the address can carry text out.
+- A rule for an agent's own file tool covers only files inside the folder of the chat, and
+  not agent or editor settings, hooks, version control or env files there: the check of a
+  headless session. An app does not say which files it touches, so its calls that name a path
+  or an address ask.
 - A command always asks, also with a rule for the shell. The host cannot tell what a command
   does, so it could send something unseen. This covers every request of the kind `execute` and
   every tool that may run commands or code by the name of the tool, its app or its action, or
@@ -1646,6 +1657,11 @@ What the member does in that work is judged more strictly than otherwise:
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
 - When the host cannot tell what began some work, that work is judged the same way.
+- The agent has to be in a mode that is known to ask about everything. Another agent, also
+  that of a teammate the work was handed to, does not get the turn (`cannot_ask_first`).
+
+What the agent's own settings allow is not covered: it runs without a request, so none of the
+above sees it (see [Members that ask first](#members-that-ask-first)).
 
 When a person stopped such a turn, or refused something it asked, twice in a row, the member
 falls back: its `level` is `suggest`, its `revision` goes up, and `droppedBack` says when. It
@@ -2031,7 +2047,7 @@ A signed full-control device whose approving is off keeps write access, but the 
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
 | `crew_rule_offer_answer` | `accept` | `keep_asking` |
-| `crew_initiative_set` | `level` becomes `act`; a higher `maxActsPerDay` | every other setting, and a lower one |
+| `crew_initiative_set` | `level` becomes `act`; a higher `maxActsPerDay`; another zone in `hours` while the member acts | every other setting, and a lower one |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; a member that already allows everything loses its mode, or moves to another agent without one, where the host does not know the agent's start mode; a member moves to an agent whose start mode never asks and that mode is set by name; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking; the start mode of another agent is no excuse when it never asks); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
