@@ -12,6 +12,7 @@ import { ChatRowTrail, type ProjectChatLiveState } from '@/components/sidebar/pr
 import { Button } from '@/components/ui/button'
 import { useMobileTabActions } from '@/hooks/use-mobile-tab-actions'
 import { olderChats, QUICK_CHATS_GROUP } from '@/lib/acp-history-persistence'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { copyChatReference } from '@/lib/chat-reference'
 import { renameChat } from '@/lib/chat-rename'
 import { logFrontendError } from '@/lib/log-api'
@@ -631,6 +632,7 @@ export function MobileRecentsList({
                         time={time}
                         isActive={open.tab.id === activeTabId}
                         onSelect={() => {
+                          chatOpenAsked(open.tab.sessionId)
                           selectTab(open.paneId, open.tab.id)
                           onNavigate()
                         }}

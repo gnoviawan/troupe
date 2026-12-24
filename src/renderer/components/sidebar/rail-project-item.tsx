@@ -1,5 +1,6 @@
 import { memo, useMemo } from 'react'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { openChatInOtherProject } from '@/lib/open-agent-chat'
 import { useSidebarLayout } from '@/stores/sidebar-layout-store'
@@ -113,6 +114,7 @@ function openOutsideNeedsYou(
 ): void {
   logRailEvent(`open needs-you ${sessionId} outside visible chats`)
   if (isActive) {
+    chatOpenAsked(sessionId)
     leaveSshWorkspaceIfOpen()
     leaveQuickChatView('project-rail.needs-you')
     useWorkspaceStore.getState().addAgentChatTab(sessionId)
