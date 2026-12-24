@@ -37,9 +37,13 @@ This link is pseudonymous, not anonymous. The Troupe project runs Connect and ho
 
 The event follows the usage stats switch. If you have not seen the notice, or usage stats are off, Troupe sends no event. It sends the event later only if usage stats are on and the computer is still linked.
 
+#### Starts
+
+Each time Troupe starts, it sends one `app_started` event with the time that the start took. The event also says whether error reports are on, so that we can tell how many installs run without a crash.
+
 #### Chat open times
 
-After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. The event contains eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
+After each day ends (UTC), Troupe sends one `chat_opens_daily` event for each app you opened a chat in that day: Troupe or Troupe Rune, on the desktop or in a browser. If the app was updated during the day, each version has an event of its own. The event contains the version, if Troupe knows it, and eight counts. Each count is the number of chats that took a certain time to show, for example 200 to 400 ms. It contains nothing about a single chat, such as when you opened it. A count stops at 1,000.
 
 An open counts when you press to open a chat: on its row in a chat list or in the rail, on a quick chat, on a "Needs you" mark, on a link to the chat, or on a notification. Opening it in a split counts too. Opening the chat's address in a browser counts as a link.
 
@@ -73,20 +77,28 @@ A report contains an error message and a stack trace. Before a report leaves you
 
 When Troupe crashes on Linux or macOS, the report also contains Troupe's build ID and memory addresses, so that we can find the line of code that failed. The build ID is the same for everyone who runs that build. The addresses change each time Troupe starts.
 
+## Which version an event is about
+
+Error reports, `app_started` and `chat_opens_daily` contain `version`, `os` and `surface`, with the same values as the ping. They describe the program that failed or was measured, so that we can see which release has a problem.
+
+- **The desktop app or `troupe-server`:** its own version. A crash report keeps the version that crashed, also when a newer version sends it.
+- **Troupe Rune on a desktop:** the version and operating system of the Rune app, not of the server that it connects to.
+- **A page in a browser or on a phone:** the version and the type of the server, if that server sent the page since it last started. For any other page, such as one from the Troupe Connect web app, or one that Back or a restored tab took from the browser's own copy, Troupe leaves them out. In rare cases the browser shows an older saved page because the server did not answer in time, and the event then names the server's newer version. Troupe never sends the operating system of the browser.
+
 ## Event list
 
 {/* telemetry-events:start */}
 
 | Event | Tier | Sent when | Properties |
 | --- | --- | --- | --- |
-| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |
+| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
 | `acquisition_answered` | Usage stats | Once, if you answer "How did you hear about Troupe?" in onboarding | `source` (`github`, `x`, `youtube`, `friend`, `search`, `newsletter` or `other`) |
 | `active_day` | Usage stats | Once per day (UTC), when you send your first prompt that day | None |
-| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |
+| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `os` (`macos`, `windows`, `linux` or `other`), `stage` (`spawn`, `initialize`, `session_new` or `running`), `surface` (`desktop` or `server`), `version` |
 | `agent_usage_daily` | Usage stats | Once per day (UTC) for each agent and model used in a finished turn, after that day ends | `agent` (one of 49 fixed values), `cache_tokens`, `input_tokens`, `model` (one of 103 fixed values), `output_tokens`, `thought_tokens`, `tokens_reported`, `turns` |
-| `app_started` | Usage stats | Each time Troupe starts | `startup_ms` |
+| `app_started` | Usage stats | Each time Troupe starts | `error_reports`, `os` (`macos`, `windows`, `linux` or `other`), `startup_ms`, `surface` (`desktop` or `server`), `version` |
 | `automation_run` | Usage stats | Each time an automation runs | None |
-| `chat_opens_daily` | Usage stats | Once per day (UTC) for each app you opened a chat in, after that day ends | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `opens_0_100ms`, `opens_100_200ms`, `opens_200_400ms`, `opens_400_700ms`, `opens_700_1000ms`, `opens_1000_2000ms`, `opens_2000_5000ms`, `opens_5000ms_up` |
+| `chat_opens_daily` | Usage stats | Once per day (UTC) for each app and app version you opened a chat in, after that day ends | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `opens_0_100ms`, `opens_100_200ms`, `opens_200_400ms`, `opens_400_700ms`, `opens_700_1000ms`, `opens_1000_2000ms`, `opens_2000_5000ms`, `opens_5000ms_up`, `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |
 | `chat_started` | Usage stats | Each time you start a chat | `agent` (one of 49 fixed values) |
 | `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |
 | `connect_linked` | Usage stats | Each time you link this computer to Troupe Connect | None |
@@ -105,8 +117,8 @@ When Troupe crashes on Linux or macOS, the report also contains Troupe's build I
 | `mcp_installed` | Usage stats | Each time you install an MCP server from the catalog or from a chat | `source` (`registry` or `custom`) |
 | `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |
 | `telemetry_opted_out` | Usage stats | Each time you turn usage stats off after the notice | None |
-| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`) |
-| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `reason` (`disk_full`, `io` or `other`) |
+| `update_failed` | Error reports | When troupe-server fails to check for, download or install an update | `os` (`macos`, `windows`, `linux` or `other`), `stage` (`check`, `download` or `install`), `surface` (`desktop` or `server`), `version` |
+| `writer_unhealthy` | Error reports | When Troupe can no longer save a chat to disk | `os` (`macos`, `windows`, `linux` or `other`), `reason` (`disk_full`, `io` or `other`), `surface` (`desktop` or `server`), `version` |
 
 {/* telemetry-events:end */}
 

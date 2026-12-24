@@ -67,6 +67,8 @@ fn a_crash_goes_to_the_host_once_its_prompt_closes() {
     assert_eq!(body["message"], "boom");
     assert_eq!(body["location"], "crates/app/src/view.rs:12:5");
     assert!(body["stack"].as_str().is_some_and(|stack| stack.starts_with("   0: troupe_app::view")), "{body}");
+    assert_eq!(body["version"], "0.8.0", "the build that crashed, not this one");
+    assert_eq!(body["os"], "linux");
     let age = body["ageMs"].as_f64().expect("an age");
     assert!((4_000.0..60_000.0).contains(&age), "the host dates the crash by its age: {age}");
 
@@ -93,6 +95,24 @@ fn a_crash_waits_for_an_offline_host_across_a_restart_and_keeps_its_id() {
     next.client_reports_tick(0.0);
     assert_eq!(messages(&next), ["boom"]);
     assert_eq!(sent(&next)[0].body.as_ref().expect("a body")["reportId"], first, "the host can tell a repeat");
+}
+
+#[test]
+fn a_crash_that_an_older_app_stored_goes_without_a_version() {
+    let store = Arc::new(MemoryStore::default());
+    state(&store).report_crash_file(&crash_file("boom", 0.0), false);
+    let kept = store.get_raw(UNSENT_CRASHES_KEY).expect("the crash");
+    let mut kept: Value = serde_json::from_str(&kept).expect("json");
+    let crash = kept[0].as_object_mut().expect("a crash");
+    assert_eq!(crash.remove("version"), Some(json!("0.8.0")));
+    assert_eq!(crash.remove("os"), Some(json!("linux")));
+    store.insert_raw(UNSENT_CRASHES_KEY, &kept.to_string());
+
+    let mut s = state(&store);
+    s.client_reports_tick(0.0);
+    assert_eq!(messages(&s), ["boom"]);
+    let body = sent(&s)[0].body.as_ref().expect("a body");
+    assert_eq!((&body["version"], &body["os"]), (&Value::Null, &Value::Null));
 }
 
 #[test]
@@ -227,6 +247,8 @@ fn quick_chat_opens_travel_in_one_request() {
     let body = sent(&s)[0].body.as_ref().expect("a body");
     assert_eq!(body["client"], "rune-desktop");
     assert_eq!(body["latencies_ms"].as_array().map(Vec::len), Some(2), "{body}");
+    assert!(body["version"].as_str().is_some_and(|version| version.split('.').count() == 3), "{body}");
+    assert_eq!(body["os"], std::env::consts::OS);
     s.client_reports_tick(2.0 * REPORT_AFTER_SECS);
     assert_eq!(sent(&s).len(), 1, "nothing new, no request");
 }

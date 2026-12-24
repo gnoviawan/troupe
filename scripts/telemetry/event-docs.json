@@ -28,7 +28,7 @@
     "tier": "Usage stats"
   },
   "chat_opens_daily": {
-    "sent_when": "Once per day (UTC) for each app you opened a chat in, after that day ends",
+    "sent_when": "Once per day (UTC) for each app and app version you opened a chat in, after that day ends",
     "tier": "Usage stats"
   },
   "chat_started": {

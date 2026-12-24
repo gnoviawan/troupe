@@ -114,6 +114,21 @@ impl Host {
         client::report_target::publish(&self.config.base_url, plaintext);
     }
 
+    /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,
+    /// whose relay is a path of its own origin, or another computer. Also `None` after Back or in a
+    /// restored tab: the browser then shows its stored copy, which can be from before an update.
+    pub fn served_page_age_ms(&self) -> Option<f64> {
+        if crate::chat_route::load_type().as_deref() == Some("back_forward") {
+            return None;
+        }
+        let window = web_sys::window()?;
+        if window.location().origin().ok()? != self.config.base_url.trim_end_matches('/') {
+            return None;
+        }
+        // Not `performance.now()`, which can stop while the computer sleeps.
+        Some((js_sys::Date::now() - window.performance()?.time_origin()).max(0.0))
+    }
+
     fn extra_headers(&self) -> Vec<(String, String)> {
         self.relay_auth.iter().cloned().collect()
     }
