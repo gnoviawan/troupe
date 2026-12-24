@@ -251,7 +251,6 @@ impl State {
             self.troupe_connect.switch_seq += 1;
             self.overlays.close(crate::settings_view::APP);
             self.route = Route::Workspace;
-            self.crew_opens_computer(host_id);
             self.reset_for_host_switch();
             self.session.server = local_cfg.base_url.clone();
             self.session.remote_host = None;
@@ -348,7 +347,6 @@ impl State {
 
         self.overlays.close(crate::settings_view::APP);
         self.route = Route::Workspace;
-        self.crew_opens_computer(host_id);
         self.reset_for_host_switch();
         self.session.server = base_url.clone();
         let race_host = remote_host.as_ref().map(|h| h.id.clone());

@@ -13,6 +13,7 @@ use crate::automation::test_support::{
 };
 use crate::crew::routine_watch;
 use crate::web::capabilities::{ws_requirement, Requirement};
+use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound};
 
 struct Host {
@@ -102,9 +103,7 @@ async fn a_saved_routine_is_armed_edited_run_and_deleted() {
     );
     edit["baseRevision"] = json!(9);
     let stale = send(env, "crew_routine_save", Some("save-3"), edit.clone()).await;
-    let refusal = stale.err.unwrap();
-    assert_eq!(refusal.code, "REVISION_CONFLICT");
-    assert_eq!(refusal.details.unwrap()["currentRevision"], 1);
+    assert_refusal("crew_routine_save.revision_conflict", &stale);
     edit["baseRevision"] = json!(1);
     edit["missed"] = json!("skip");
     let edited = ok(env, "crew_routine_save", Some("save-4"), edit.clone()).await;
@@ -432,13 +431,7 @@ async fn seen_clears_the_failures_and_a_past_time_is_refused() {
     let mut past = digest("rt-seen");
     past["when"] = json!({ "kind": "at", "at": 1 });
     let refused = send(env, "crew_routine_save", Some("seen-3"), past).await;
-    let refusal = refused.err.unwrap();
-    assert_eq!(refusal.code, "VALIDATION_ERROR");
-    assert_eq!(
-        refusal.details.unwrap()["issues"][0]["code"],
-        "schedule_in_past"
-    );
-    assert!(refusal.message.contains("pick a new time"));
+    assert_refusal("crew_routine_save.issues", &refused);
 
     // The run id only breaks a tie on `before`.
     let runs = json!({ "beforeRunId": run.as_str() });

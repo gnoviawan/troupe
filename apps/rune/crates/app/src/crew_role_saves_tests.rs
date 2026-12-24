@@ -189,10 +189,14 @@ fn on_host_a() -> State {
 
 /// What a switch through Troupe Connect does to the crew: the link moves, `active_host_id` stays.
 /// The commands sent before it are no longer listed.
-fn open_computer(s: &mut State, host_id: &str) {
-    s.crew_opens_computer(host_id);
+fn switch(s: &mut State, host: Host) {
+    s.session.host.get_or_insert_with(Host::quiet);
     s.reset_for_host_switch();
-    s.connect(Host::quiet_for(host_id, &format!("https://relay.example/{host_id}")));
+    s.connect(host);
+}
+
+fn open_computer(s: &mut State, host_id: &str) {
+    switch(s, Host::quiet_for(host_id, &format!("https://relay.example/{host_id}")));
     s.crew_watched(crew(json!({"mia": HOST_ROLE})));
 }
 
@@ -259,11 +263,8 @@ fn pairing_again_with_the_same_computer_keeps_the_waiting_text() {
 fn pairing_again_twice_keeps_the_waiting_text() {
     let mut s = on_host_a();
     write_role(&mut s, "mia", "Mia, first try.");
-    // The first try never signed in, so the link has not said who it reached.
-    s.crew_opens_computer("host-a");
-    s.reset_for_host_switch();
-    s.session.remote_host = None;
-    s.connect(Host::quiet_for("host-a", "https://studio.example"));
+    // The first try never signs in, so only its link says who it is for.
+    switch(&mut s, Host::quiet_for("host-a", "https://studio.example"));
     open_computer(&mut s, "host-a");
     assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
     assert!(toasts(&s).is_empty());
@@ -272,14 +273,10 @@ fn pairing_again_twice_keeps_the_waiting_text() {
 #[test]
 fn opening_this_desktops_own_server_again_keeps_the_waiting_text() {
     let mut s = about();
-    s.session.host = Some(Host::quiet());
     s.crew.host = Some(s.host_switcher.active_host_id.clone());
     write_role(&mut s, "mia", "Mia, first try.");
-    // Its link carries no id. The switch reads the desktop's own.
-    s.troupe_connect.orig_local_host_id = Some("host-self".into());
-    s.crew_opens_computer("host-self");
-    s.reset_for_host_switch();
-    s.connect(Host::quiet());
+    // Neither link carries an id. Both go to the same address.
+    switch(&mut s, Host::quiet());
     s.crew_watched(crew(json!({"mia": HOST_ROLE})));
     assert_eq!(pairs(&saves(&s)), [("mia", "Mia, first try.")]);
     assert!(toasts(&s).is_empty());

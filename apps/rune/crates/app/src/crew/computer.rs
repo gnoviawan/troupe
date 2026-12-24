@@ -17,16 +17,16 @@ impl State {
         asked.unwrap_or_else(|| self.host_switcher.active_host_id.clone())
     }
 
-    /// Troupe Connect opens `host_id` in this window. Pairing again with the same computer goes
-    /// this way too, and keeps what was typed for it.
-    pub(crate) fn crew_opens_computer(&mut self, host_id: &str) {
-        let signed_in = self.session.remote_host.as_ref().is_some_and(|host| host.id == host_id);
-        let named = self.crew.host.as_deref() == Some(host_id);
-        // This desktop's own server: its link has no id, only the switch away from it learns one.
-        let unnamed_link = self.session.host.as_ref().is_none_or(|host| host.config().expected_host_id.is_none());
-        let own = unnamed_link && self.troupe_connect.orig_local_host_id.as_deref() == Some(host_id);
-        if !(signed_in || named || own) {
+    /// The link was replaced. The new one can name the same computer in another way, by its id
+    /// where the old one had none, so what was typed is filed under that name.
+    pub(crate) fn crew_link_replaced(&mut self, same_computer: bool) {
+        if !same_computer {
             self.leave_crew();
+            return;
+        }
+        let computer = self.crew_computer();
+        for host in [&mut self.crew.host, &mut self.first_run.crew.host].into_iter().flatten() {
+            host.clone_from(&computer);
         }
     }
 

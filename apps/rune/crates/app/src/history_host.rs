@@ -167,9 +167,7 @@ impl State {
                 let chat = &mut self.session.chat;
                 chat.requested.insert(session_id.clone());
                 // The transcript shows now; only the subscribe needs the cursor.
-                if chat.loaded.insert(session_id.clone()) {
-                    chat.unfollowed.insert(session_id.clone());
-                }
+                chat.loaded.insert(session_id.clone());
                 chat.deferred_history_follows.insert(
                     open,
                     DeferredHistoryFollow { session_id, log_epoch: epoch, generation, indexed },
@@ -223,7 +221,6 @@ impl State {
                 self.follow_history(&follow.session_id, follow.log_epoch);
             }
         }
-        self.session.chat.unfollowed.clear();
     }
 
     /// The reads a chat in the window waits on: the ones of its open, and the older page the
@@ -302,10 +299,11 @@ impl State {
     /// cannot check that cursor, so it recovers a snapshot: the whole durable log,
     /// folded again over the installed history.
     pub(crate) fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
-        let chat = &mut self.session.chat;
-        chat.requested.insert(session_id.to_owned());
-        let unfollowed = chat.unfollowed.remove(session_id);
-        if !chat.loaded.insert(session_id.to_owned()) && !unfollowed {
+        self.session.chat.requested.insert(session_id.to_owned());
+        let shown = !self.session.chat.loaded.insert(session_id.to_owned());
+        // A chat shown from the offline copy, one whose open still looked for the cursor, or one
+        // the host refused before, is not followed yet.
+        if shown && self.session.chat.follows.contains(session_id) {
             return;
         }
         let book = &self.session.chat.acp.book;

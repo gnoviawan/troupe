@@ -18,6 +18,7 @@ fn opening() -> Runtime<State> {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {
         s.session.chat.loaded.remove("chat-1");
+        s.send(Command::Unsubscribe { session_id: "chat-1".into() });
         s.open_chat("chat-1");
     });
     rt.state.session.host = Some(Host::quiet());
@@ -196,7 +197,7 @@ fn a_waiting_chat_is_not_asked_of_the_next_computer() {
     s.connect(Host::quiet_for("host-b", "https://b.example"));
     s.flush_chat();
     assert!(follows(s, switched).is_empty(), "host-b has no such chat");
-    assert!(s.session.chat.deferred_history_follows.is_empty() && s.session.chat.unfollowed.is_empty());
+    assert!(s.session.chat.deferred_history_follows.is_empty());
 }
 
 #[test]

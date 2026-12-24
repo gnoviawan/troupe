@@ -73,8 +73,6 @@ pub struct ChatUi {
     open_tabs: Vec<String>,
     /// Sessions whose transcript is in and shows.
     pub loaded: BTreeSet<String>,
-    /// Loaded sessions not subscribed yet: their open still looks for the cursor.
-    pub(crate) unfollowed: BTreeSet<String>,
     pub(crate) deferred_history_follows: BTreeMap<u64, DeferredHistoryFollow>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.
     pub copy_ticks: BTreeMap<String, f64>,
@@ -140,6 +138,8 @@ pub struct ChatUi {
     /// Temporary one-shot sessions followed while their prompt runs (`sendPrompt` subscribes
     /// before it sends); dropped once the model disposes them.
     pub(crate) oneshot_sessions: BTreeSet<String>,
+    /// What the link follows and how far each chat got, for the link that replaces it.
+    pub(crate) follows: crate::chat_follows::Follows,
     /// Waits for re-advertised options a model pick asked for: (due on the frame clock, run).
     pub(crate) readvertise: Vec<(f64, model::acp::RunId)>,
     /// Per agent config, the saved composer picks as last written, or the patches waiting
