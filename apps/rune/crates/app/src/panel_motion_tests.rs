@@ -55,6 +55,8 @@ fn the_side_panel_opens_in_200_ms_and_closes_in_150() {
     frames(&mut rt, 14);
     assert_eq!(drawn(&rt, "side-panel").expect("the panel").opacity, 1.0);
     tap(&mut rt, "close-panel");
+    let closing = drawn(&rt, "side-panel").expect("the panel is on its way out");
+    assert!(closing.exiting && closing.opacity > 0.0 && closing.opacity < 1.0, "it fades out, at {}", closing.opacity);
     frames(&mut rt, 11);
     assert!(drawn(&rt, "side-panel").is_none(), "gone by 200 ms");
 }
