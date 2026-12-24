@@ -2077,16 +2077,16 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 
 Claude asks the host only when it decides to ask. What the user allowed in Claude's own settings files (an allow rule, a hook that allows, a command in Claude's sandbox) runs without a request, so the host cannot ask the user, apply an approval rule or refuse.
 
-For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps and, unless the mode is `acceptEdits`, edits of files. In Claude an ask rule wins over an allow rule. The user's instructions, skills, apps and refusals still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter.
+For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps and, unless the mode is `acceptEdits`, edits of files. In Claude an ask rule wins over an allow rule and over a hook that allows the call. A `PermissionRequest` hook could still answer the question before the user does, so the user's hooks do not run in these chats. The user's instructions, skills, apps and rules that refuse still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter.
 
 - **Who gets them**: a chat of a member whose `approvals` is `ask`, or that is in a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. A chat that is no member's is opened as before.
 - **Timers**: every chat of a member, also one on "Just do it", and the sub-agents it starts with `subagent_start` are opened without Claude's own timers (`CronCreate`, `ScheduleWakeup`, `/loop`). Work a timer starts later would count for the newest turn of the chat, whoever set it. Timers that were set before do not go off there either, also saved ones. A member uses routines.
-- **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer.
+- **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer. No hook of the user runs, also none that would refuse a call.
 - **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The same happens when Claude does not reopen the session.
 - **Back to "Just do it"**: the chat keeps its rules until it is opened again. The host answers the requests itself.
 - **A sub-agent** started before the group asked is not reopened. It gets no work of that group; the member has to start a new one.
 
-Not covered: the mode `auto`, which gets no ask rules, and other agents, whose own settings may also allow things unasked and which may have timers.
+Not covered: hooks that the administrator of the machine set in Claude's managed settings, the mode `auto`, which gets no ask rules, and other agents, whose own settings may also allow things unasked and which may have timers.
 
 #### Groups that ask first
 

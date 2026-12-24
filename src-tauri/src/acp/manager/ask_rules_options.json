@@ -25,7 +25,8 @@
         ],
         "deny": ["CronCreate", "ScheduleWakeup"]
       },
-      "sandbox": { "autoAllowBashIfSandboxed": false }
+      "sandbox": { "autoAllowBashIfSandboxed": false },
+      "disableAllHooks": true
     }
   },
   "allButEdits": {
@@ -45,7 +46,8 @@
         ],
         "deny": ["CronCreate", "ScheduleWakeup"]
       },
-      "sandbox": { "autoAllowBashIfSandboxed": false }
+      "sandbox": { "autoAllowBashIfSandboxed": false },
+      "disableAllHooks": true
     }
   }
 }

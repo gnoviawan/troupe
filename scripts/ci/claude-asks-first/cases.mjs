@@ -116,5 +116,17 @@ export const unchanged = [
       input: { command: `touch '${place.outside}'; touch '${place.marker}'` }
     }),
     expect: ({ asked, ran, leftSandbox }) => asked && ran && !leftSandbox
-  }
+  },
+  ...['all', 'managed', undefined].map((rules) => ({
+    // The adapter has hooks of its own for this, and the host needs the report.
+    name: `the adapter reports a background command (${rules ?? 'ordinary chat'})`,
+    settings: rules ? {} : { permissions: { allow: ['Bash'] } },
+    rules,
+    allows: true,
+    call: (place) => ({
+      tool: 'Bash',
+      input: { command: `sleep 2; touch '${place.marker}'`, run_in_background: true }
+    }),
+    expect: ({ updates }) => updates.some((update) => update.includes('"backgroundTaskId"'))
+  }))
 ]

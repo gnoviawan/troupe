@@ -4,7 +4,8 @@
 //! or question of the host ever sees them.
 //!
 //! A chat that has to ask is therefore opened with ask rules in the settings
-//! of its session, which win over what the files allow. They are sent as
+//! of its session, which win over what the files allow, and without the user's
+//! hooks, which could answer the question themselves. They are sent as
 //! `_meta.claudeCode.options.settings` on `session/new`, `session/load` and
 //! `session/resume`. Everything else in the user's files still counts:
 //! instructions, skills, apps and refusals.
@@ -107,6 +108,8 @@ impl AskRules {
             let ask: Vec<&&str> = ASK.iter().chain(edits).collect();
             settings["permissions"]["ask"] = json!(ask);
             settings["sandbox"] = json!({ "autoAllowBashIfSandboxed": false });
+            // A `PermissionRequest` hook of the user answers before the host.
+            settings["disableAllHooks"] = json!(true);
         }
         Some(settings)
     }

@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 const LIMIT_MS = 90_000
+/** Nobody answers at once, so whatever answers for the user comes first. */
+const THINKING_MS = 3000
 
 export class Agent {
   #child
@@ -15,6 +17,8 @@ export class Agent {
   onAsk = () => {}
   /** Whether the user says yes. */
   allows = false
+  /** What the adapter reported of the session, one JSON text for each update. */
+  updates = []
 
   constructor(command, env, cwd) {
     // Only this environment, so that nothing of the runner decides a case.
@@ -68,7 +72,10 @@ export class Agent {
       else waiting?.resolve(message.result)
       return
     }
-    if (message.id === undefined) return
+    if (message.id === undefined) {
+      this.updates.push(JSON.stringify(message.params))
+      return
+    }
     if (message.method !== 'session/request_permission') {
       this.#send({ id: message.id, error: { code: -32601, message: 'not supported' } })
       return
@@ -80,6 +87,6 @@ export class Agent {
     const outcome = option
       ? { outcome: 'selected', optionId: option.optionId }
       : { outcome: 'cancelled' }
-    this.#send({ id: message.id, result: { outcome } })
+    setTimeout(() => this.#send({ id: message.id, result: { outcome } }), THINKING_MS)
   }
 }

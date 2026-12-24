@@ -21,6 +21,9 @@ if (!process.env.CI || !adapter || !work) {
 const root = new URL('../../../', import.meta.url)
 const readJson = (path) => JSON.parse(readFileSync(new URL(path, root), 'utf8'))
 const pinned = readJson('src-tauri/src/acp/manager/ask_rules_options.json')
+// Trial: the policy tier instead of `disableAllHooks`.
+const { disableAllHooks: _, ...withHooks } = pinned.all.settings
+pinned.managed = { settings: withHooks, managedSettings: { allowManagedHooksOnly: true } }
 const agents = readJson('src/renderer/assets/agent-icons/acp/agents.json')
 const { version } = agents.find((agent) => agent.id === 'claude-acp')
 
@@ -84,6 +87,7 @@ async function turn(context) {
       asked: agent.asked.length > before && !actedFirst,
       ran: test.leavesNoFile ? undefined : existsSync(place.marker),
       leftSandbox: existsSync(place.outside),
+      updates: agent.updates,
       result: JSON.stringify(call.result.content).slice(0, 400)
     }
   }
@@ -205,6 +209,9 @@ for (const test of cases) {
     rules.error ?? rules
   )
 }
+const answers = cases.find((test) => test.name === 'a hook that answers the request')
+const trial = await run(answers, 'managed')
+record('trial, policy tier: a hook that answers', !trial.error && trial.asked && !trial.ran, trial)
 for (const test of unchanged) {
   const got = await run(test, test.rules)
   record(test.name, !got.error && test.expect(got), got.error ?? got)
