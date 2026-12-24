@@ -1558,8 +1558,8 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
   waits and those answered in the last 7 days, at most 20 per member, newest first.
 - **Start** sends `Idea · <title>`, a blank line and the text as a user turn with the id
   `idea-<ideaId>`. A start that a person stops before the agent got it never runs, so the
-  next one has another id: `idea-<ideaId>-<n>` after `n` stopped starts. `text` replaces the idea's own (1 to 2048 bytes, `edited`); one
-  with characters that do not show or that reorder others is `VALIDATION_ERROR`, and the
+  next one has another id: `idea-<ideaId>-<n>` after `n` stopped starts. `text` replaces the
+  idea's own (1 to 2048 bytes, `edited`); one with characters that do not show or that reorder others is `VALIDATION_ERROR`, and the
   idea stays as it was. `\r\n` becomes `\n`. The idea is
   `starting` until the member's agent took the turn, for up to 120 seconds while the chat
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
@@ -1569,8 +1569,9 @@ DoneAlone = { memberId, ruleId?, label, count, lastAt }
   person's own Stop it is `TURN_STOPPED_BEFORE_SENT`. Two starts send one turn: the second is
   `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
   the member's chat: the idea is `started` with the text that was sent when it is there,
-  and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
-  that finds the turn sends nothing and shows the text that ran.
+  and `new` when it is not. A start that finds the turn sends nothing and shows the text that
+  ran. While the chat cannot be read nobody can tell, so the idea is `new` and a start is refused
+  with `CREW_CHAT_FAILED`: sending it could run it twice.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
   either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.

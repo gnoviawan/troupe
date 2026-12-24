@@ -228,6 +228,46 @@ async fn an_idea_waits_for_the_edited_message_of_its_chat() {
     assert!(sent[1].to_string().contains("Idea · Answer Sam"));
 }
 
+/// Sending it could run it twice.
+#[tokio::test]
+async fn an_idea_is_not_sent_while_nobody_can_read_whether_it_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, idea, history) = asking(dir.path(), "in-unread", "default", &["default"]).await;
+    let chat = chat_of("in-unread");
+    let prompts = host
+        .env
+        .acp
+        .install_approval_test_agent(agent_of("in-unread"), &chat);
+    host.service.claim_idea(&idea, None).unwrap();
+    host.service
+        .end_start(&idea, StartOutcome::Unknown)
+        .unwrap();
+    let key = history.metadata(&chat).unwrap().storage_key;
+    let log = history.root().join(key).join("tool-calls.jsonl");
+    let away = log.with_extension("away");
+    std::fs::rename(&log, &away).unwrap();
+
+    let start = json!({ "ideaId": idea, "text": "Answer Sam in French" });
+    let refused = host
+        .send("crew_idea_start", Some("in-unread-1"), start)
+        .await;
+    assert_eq!(refused.err.unwrap().code, "CREW_CHAT_FAILED");
+    assert!(prompts.lock().is_empty());
+    let waits = host.service.engine().store().idea(&idea).unwrap().unwrap();
+    assert_eq!(waits.state, IdeaState::New);
+    let maybe_sent = Some(("Draft an answer to Sam".to_string(), false));
+    assert_eq!(waits.body.maybe_sent, maybe_sent);
+
+    // The chat can be read again, and holds no such turn.
+    std::fs::rename(&away, &log).unwrap();
+    let start = json!({ "ideaId": idea });
+    let started = host
+        .send("crew_idea_start", Some("in-unread-2"), start)
+        .await;
+    assert!(started.ok, "{started:?}");
+    assert_eq!(prompts.lock().len(), 1);
+}
+
 impl Host {
     /// Lets `member` act by one rule, and gives it `idea` to start.
     async fn acts_on(&self, member: &str, idea: &str) {
