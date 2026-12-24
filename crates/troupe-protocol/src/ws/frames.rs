@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::names::{WsEventType, WsRequestType};
+use super::names::{WsErrorCode, WsEventType, WsRequestType};
 use super::payloads::ProjectBusyDetails;
 use super::watch::WsWatchFrame;
 use crate::literal::present;
@@ -77,9 +77,23 @@ pub struct WsError {
     /// store and install handlers.
     pub code: String,
     pub message: String,
-    /// Set on `project_busy`: the live entities bound to the project.
+    /// What else the client needs, shaped by `code`: `ProjectBusyDetails` on
+    /// `project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`
+    /// on `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<ProjectBusyDetails>,
+    pub details: Option<Value>,
+}
+
+impl WsError {
+    /// The live entities a `project_busy` refusal lists. `None` for any other
+    /// code, and for details that do not list them.
+    #[must_use]
+    pub fn project_busy(&self) -> Option<ProjectBusyDetails> {
+        if self.code != WsErrorCode::ProjectBusy.as_str() {
+            return None;
+        }
+        serde_json::from_value(self.details.clone()?).ok()
+    }
 }
 
 /// A session log event, host to client. `sid` is `null` and `seq` is `0` for

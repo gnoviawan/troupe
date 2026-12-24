@@ -41,6 +41,10 @@ static INSTALLED: OnceLock<Arc<AutomationService>> = OnceLock::new();
 /// Make the host's service reachable by the transports and the agent spawn
 /// path, which are built without a handle to it. The first call wins.
 pub fn install(service: Arc<AutomationService>) {
+    // A test sees it on its own thread only, until it drops its guard.
+    #[cfg(test)]
+    std::mem::forget(super::test_support::test_install::install(service));
+    #[cfg(not(test))]
     if INSTALLED.set(service).is_err() {
         log::warn!("[Automation] a service was already installed");
     }
@@ -369,12 +373,22 @@ impl AutomationService {
     /// Soft-deletes and cancels a run in flight.
     pub fn delete(&self, id: &AutomationId) -> ServiceResult<()> {
         let automation = self.load(id)?;
-        self.delete_loaded(&automation)
+        self.delete_loaded(&automation, None)
     }
 
-    pub(super) fn delete_loaded(&self, automation: &Automation) -> ServiceResult<()> {
+    /// With a `revision`, only while the stored one is still at it.
+    pub(super) fn delete_loaded(
+        &self,
+        automation: &Automation,
+        revision: Option<u64>,
+    ) -> ServiceResult<()> {
         let id = &automation.id;
-        if !self.engine.store().soft_delete(id, self.engine.now_ms())? {
+        let (store, now) = (self.engine.store(), self.engine.now_ms());
+        let deleted = match revision {
+            Some(revision) => store.soft_delete_at(id, revision, now)?,
+            None => store.soft_delete(id, now)?,
+        };
+        if !deleted {
             return Err(ServiceError::NotFound(id.to_string()));
         }
         self.engine.cancel_automation(id);

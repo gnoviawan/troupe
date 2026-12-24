@@ -12,7 +12,7 @@ use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
 use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
-use crate::crew::requests::{ApprovalRequest, FollowUp, RequestState};
+use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::sink::{AcpEvent, EventSink, WsRelaySink};
@@ -627,69 +627,135 @@ impl EventSink for Notices {
     }
 }
 
-/// Nobody waits for the answer of a turn the host starts, so the chat says why
-/// it did not run. A client that sent the turn itself gets it as the reply.
-#[tokio::test]
-async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
-    let store = installed_for_test();
-    let view = store
-        .upsert_member(test_member("asking-told"), None)
-        .unwrap();
-    let hire = view.state.member("asking-told").unwrap().created_at;
-    let member = crate::crew::MemberId::parse("asking-told").unwrap();
-    let chat = SessionId("asking-told-chat".into());
-    store.set_member_chat(&member, hire, Some(&chat.0)).unwrap();
-    let modes = json!({ "currentModeId": "yolo", "availableModes": [{ "id": "yolo" }] });
-    let never = Modes::read("claude-acp", Some(&modes), None);
-    store.asking.opened.lock().insert(chat.0.clone(), never);
+impl Notices {
+    /// The chats got one notice, for `chat`, that begins with `words`.
+    fn are_one(&self, chat: &SessionId, words: &str) {
+        let told = self.0.lock();
+        let [(sid, message)] = told.as_slice() else {
+            panic!("one notice, not {told:?}");
+        };
+        assert_eq!(sid.as_ref(), Some(&chat.0));
+        assert!(message.starts_with(words), "{message}");
+    }
+}
 
+/// A member with a home chat in the first of `modes`, on a host that keeps no
+/// history.
+fn member_in(id: &str, modes: &[&str]) -> (Arc<CrewStore>, SessionId) {
+    let store = installed_for_test();
+    let view = store.upsert_member(test_member(id), None).unwrap();
+    let hire = view.state.member(id).unwrap().created_at;
+    let member = crate::crew::MemberId::parse(id).unwrap();
+    let chat = SessionId(format!("{id}-chat"));
+    store.set_member_chat(&member, hire, Some(&chat.0)).unwrap();
+    let offered: Vec<_> = modes.iter().map(|mode| json!({ "id": mode })).collect();
+    let modes = json!({ "currentModeId": modes[0], "availableModes": offered });
+    let modes = Modes::read("claude-acp", Some(&modes), None);
+    store.asking.opened.lock().insert(chat.0.clone(), modes);
+    (store, chat)
+}
+
+fn host_that_notices() -> (Arc<AcpManager>, Arc<WsRelaySink>, Arc<Notices>) {
     let notices = Arc::new(Notices::default());
     let relay = Arc::new(WsRelaySink::new());
     let acp = Arc::new(AcpManager::new(vec![relay.clone(), notices.clone()]));
-    let agent = AgentId("asking-told-agent".into());
-    let prompts = acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
-    let told = || std::mem::take(&mut *notices.0.lock());
+    (acp, relay, notices)
+}
 
-    let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
-    let refused = run_prompt_turn(&acp, &relay, own).await;
-    assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
-    assert!(told().is_empty());
-
-    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
-    let after_a_move = told();
+/// The user edited a draft of member `id` in `chat`; the edit is queued.
+fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
     let request = ApprovalRequest {
-        request_id: "asking-told-request".into(),
-        agent_id: agent.0.clone(),
+        request_id: id.into(),
+        agent_id: "agent-gone".into(),
         session_id: chat.0.clone(),
-        member_id: Some("asking-told".into()),
+        member_id: Some(id.into()),
         created_at: 1,
         tool_call_id: "draft".into(),
         kind: None,
         title: "Draft".into(),
         tool_name: None,
         mcp_server: None,
-        options: vec![],
+        options: vec![json!({ "kind": "reject_once", "optionId": "no" })],
         preview: String::new(),
         draft: None,
         always_asks: None,
-        state: RequestState::Answered,
+        state: RequestState::Pending,
         answer: None,
         resolved_at: None,
     };
-    let wait = Duration::from_secs(5);
-    let edited = crate::crew::follow_up::deliver(&acp, &relay, &request, "Hi", wait).await;
-    assert_eq!(edited, FollowUp::NotDelivered);
-    for told in [after_a_move, told()] {
-        let [(sid, message)] = told.as_slice() else {
-            panic!("one notice, not {told:?}");
-        };
-        assert_eq!(sid.as_ref(), Some(&chat.0));
-        assert!(
-            message.starts_with("Member asking-told has to ask first"),
-            "{message}"
-        );
+    store.requests.insert(request).unwrap();
+    let no = Some("no".to_string());
+    store.requests.answer(id, no, None, Some("Hi")).unwrap();
+    assert!(store.requests.is_edit_queued(id));
+}
+
+/// Wait until the edit of `id` is given up, and for as long as several more
+/// tries of a queued one would take.
+async fn edit_is_given_up(store: &CrewStore, id: &str) {
+    let began = std::time::Instant::now();
+    while store.requests.is_edit_queued(id) {
+        assert!(began.elapsed() < Duration::from_secs(5), "still queued");
+        tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    let view = store.requests.view();
+    let requests = view["requests"].as_array().unwrap();
+    let request = requests.iter().find(|r| r["requestId"] == id).unwrap();
+    assert_eq!(request["answer"]["followUp"], "not_delivered");
+}
+
+/// Nobody waits for the answer of a turn the host starts, so the chat says why
+/// it did not run. A client that sent the turn itself gets it as the reply.
+#[tokio::test]
+async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
+    let (_store, chat) = member_in("asking-told", &["yolo"]);
+    let (acp, relay, notices) = host_that_notices();
+    let agent = AgentId("asking-told-agent".into());
+    let prompts = acp.install_scripted_agent(agent.clone(), &chat.0, vec![]);
+
+    let own = ask_for_mode(&agent, &chat, "own", TurnOrigin::User);
+    let refused = run_prompt_turn(&acp, &relay, own).await;
+    assert!(matches!(refused, Err(PromptTurnError::CannotAsk(_))));
+    assert!(notices.0.lock().is_empty());
+
+    send_notice(&acp, &relay, &agent, &chat, "Go on", "claude-limit").await;
+    notices.are_one(&chat, "Member asking-told has to ask first");
     assert!(prompts.lock().is_empty());
+}
+
+/// An edited draft waits for a busy chat, but not for a member that cannot
+/// ask: that ends it, and the chat says so once.
+#[tokio::test]
+async fn an_edit_of_a_member_that_cannot_ask_is_told_once() {
+    let id = "asking-edit";
+    let (store, chat) = member_in(id, &["yolo"]);
+    let (acp, relay, notices) = host_that_notices();
+    let agent = AgentId("asking-edit-agent".into());
+    let prompts = acp.install_scripted_agent(agent, &chat.0, vec![]);
+    accept_edit(&store, id, &chat);
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_given_up(&store, id).await;
+    notices.are_one(&chat, "Member asking-edit has to ask first");
+    assert!(prompts.lock().is_empty());
+}
+
+/// Someone stops the chat while the host gets it ready for the edit.
+#[tokio::test]
+async fn a_stopped_edit_is_never_sent_again() {
+    let id = "asking-edit-stopped";
+    let (store, chat) = member_in(id, &["bypassPermissions", "default"]);
+    let (acp, relay, notices) = host_that_notices();
+    let agent = AgentId("asking-edit-stopped-agent".into());
+    let (mut asked, prompts) = acp.install_agent_that_never_switches(agent.clone(), &chat.0);
+    accept_edit(&store, id, &chat);
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    let mode = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await;
+    assert_eq!(mode.unwrap().as_deref(), Some("default"));
+    acp.cancel_prompt(&agent, chat.clone()).await.unwrap();
+    edit_is_given_up(&store, id).await;
+    assert!(asked.try_recv().is_err(), "it was tried again");
+    assert_eq!(*prompts.lock(), 0);
+    notices.are_one(&chat, PromptTurnError::STOPPED_MESSAGE);
 }
 
 #[test]

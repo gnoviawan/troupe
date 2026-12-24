@@ -11,11 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rune_core::machine::{Attempt, Effects};
 use serde_json::{Value, json};
+use troupe_protocol::False;
 use troupe_protocol::version::WS_PROTOCOL_VERSION;
 use troupe_protocol::ws::{
     AcpAuthenticatePayload, AcpRuntimePolicy, AuthChallenge, AuthDevice, AuthHost,
-    HistoryMode, Route, SessionSnapshotEvent, SessionSubscribeReply, WsError, WsErrorCode,
-    WsEvent, WsEventType, WsReply, WsRequest, WsRequestType, WsServerFrame, WsWatchName,
+    HistoryMode, Route, SessionSnapshotEvent, SessionSubscribeReply, WsErrReply, WsError,
+    WsErrorCode, WsEvent, WsEventType, WsReply, WsRequest, WsRequestType, WsServerFrame, WsWatchName,
     WsWatchRevision,
 };
 
@@ -829,7 +830,12 @@ impl WsClient {
         let frame = match serde_json::from_str::<WsServerFrame>(text) {
             Ok(frame) => frame,
             Err(e) => {
-                if self.raw_event_frame(text, now, fx) {
+                let value = serde_json::from_str::<Value>(text).unwrap_or_default();
+                if let Some(reply) = self.unreadable_reply(&value) {
+                    self.reply(reply, now, fx);
+                    return;
+                }
+                if self.raw_event_frame(&value, now, fx) {
                     return;
                 }
                 log::warn!("[client] unreadable /ws frame ({} bytes): {e}", text.len());
@@ -853,13 +859,35 @@ impl WsClient {
         }
     }
 
+    /// The failure that settles a request whose reply `WsReply` cannot read, so no reply
+    /// shape leaves its caller waiting. Without a code of its own nobody knows whether the
+    /// command ran: that is `outcome_unknown`. A frame with a `type` is not a reply.
+    fn unreadable_reply(&self, value: &Value) -> Option<WsReply> {
+        let id = value.get("id").and_then(Value::as_str)?;
+        if value.get("type").is_some() || !self.inflight.contains_key(id) {
+            return None;
+        }
+        let said = |key: &str| value.get("err")?.get(key)?.as_str();
+        let code = said("code").unwrap_or(WsErrorCode::OutcomeUnknown.as_str());
+        let message = said("message")
+            .unwrap_or("This app could not read the host's answer. Check whether it took effect.");
+        log::warn!("[client] unreadable reply to {id}, settled as {code}");
+        Some(WsReply::Err(WsErrReply {
+            id: id.to_owned(),
+            ok: False,
+            err: WsError {
+                code: code.to_owned(),
+                message: message.to_owned(),
+                details: None,
+            },
+            visible_at: None,
+        }))
+    }
+
     /// Fallback for `/ws` frames whose event `type` is outside `WsEventType` (such as
     /// `browser_agent_tab`, `browser_stop_changed`, `browser_tab_updated`, `browser_tab_closed`).
     /// Also handles `"events"` batches that mix known and raw events without dropping the batch.
-    fn raw_event_frame(&mut self, text: &str, now: f64, fx: &mut Fx) -> bool {
-        let Ok(value) = serde_json::from_str::<Value>(text) else {
-            return false;
-        };
+    fn raw_event_frame(&mut self, value: &Value, now: f64, fx: &mut Fx) -> bool {
         if value.get("type").and_then(Value::as_str) == Some("events")
             && let Some(events) = value.get("events").and_then(Value::as_array)
         {
@@ -872,7 +900,7 @@ impl WsClient {
             }
             return true;
         }
-        self.emit_raw_event(&value, fx)
+        self.emit_raw_event(value, fx)
     }
 
     fn emit_raw_event(&mut self, value: &Value, fx: &mut Fx) -> bool {

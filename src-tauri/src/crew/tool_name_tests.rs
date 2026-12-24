@@ -109,3 +109,141 @@ fn only_message_tools_send() {
     assert!(comments("mcp__github__add_issue_comment"));
     assert!(!comments("mcp__review__send_file"));
 }
+
+#[test]
+fn only_tools_with_an_audience_post_publicly() {
+    for name in [
+        "tweet", "mcp__x__post_tweet", "mcp__x__createTweet", "tweet_text", "retweet", "quote_tweet", "mcp__fb__create_post",
+        "publish_post", "share_update", "publish_page", "mcp__cms__publish_site", "mcp__cms__publish", "publish_draft",
+        "create_blog_post", "schedule_post", "submit_reddit_post", "TWITTER_CREATION_OF_A_POST", "LINKEDIN_CREATE_LINKED_IN_POST",
+        "instagram_media_publish", "post_status_update", "post_to_linkedin", "post_to_x", "mcp__linkedin__share",
+        "mcp__twitter__post", "linkedin_post", "createpost", "search_and_create_post",
+        // Whatever is made on a public network, or by an app that posts to them.
+        "YOUTUBE_UPLOAD_VIDEO", "TIKTOK_UPLOAD_VIDEO", "FACEBOOK_UPLOAD_VIDEO", "mcp__instagram__upload_photo",
+        "LINKEDIN_CREATE_ARTICLE_OR_URL_SHARE", "WORDPRESS_CREATE_PAGE", "mcp__medium__create_article", "MEDIUM_CREATE_ARTICLE",
+        "mcp__x__create_thread", "mcp__threads__create_thread", "mcp__reddit__submit", "mcp__reddit__create_submission",
+        "mcp__bluesky__create_record", "mcp__youtube__videos_insert", "mcp__mastodon__create_status", "mcp__mastodon__toot", "mcp__buffer__create_update",
+        // `publish` wins over what it publishes, and a detail of the post is not the post.
+        "mcp__webflow__collections_items_publish_items", "publish_template", "create_post_with_tags", "create_post_in_category",
+        "create_post_from_draft",
+    ] {
+        assert!(posts_publicly(name), "must ask: {name}");
+    }
+    for name in [
+        // Messages to someone.
+        "send_message", "mcp__slack__chat_postMessage", "post_message", "mcp__mail__reply", "create_issue_comment",
+        "publish_comment", "create_post_comment", "send_email", "post_to_channel", "share_file",
+        // Web calls and event buses.
+        "http_post", "post_request", "post_form", "mcp__web__post", "mcp__x__api_get", "publish_event",
+        // Looking, or changing what is already there.
+        "get_post", "list_posts", "search_tweets", "tweet_lookup", "like_tweet", "bookmark_post", "get_publish_status",
+        "update_post", "delete_post", "unpublish_page", "cancel_scheduled_post",
+        // Not live, or something else.
+        "create_draft_post", "create_post_category", "create_story", "create_pull_request", "update_status", "Bash", "Write", "",
+        "add_tag_to_post", "create_post_template", "create_tag_for_post",
+        // Private on a network, or no network at all.
+        "TWITTER_CREATE_DM", "mcp__twitter__create_dm_conversation", "mcp__reddit__create_message", "mcp__docs__create_document", "GOOGLEDOCS_CREATE_DOCUMENT", "mcp__notion__create_page",
+        "mcp__drive__upload_file", "mcp__drive__share_file", "mcp__calendar__create_event", "create_medium_task", "mcp__nvim__create_buffer",
+        "mcp__mail__create_threads", "mcp__slack__create_channel", "mcp__github__create_issue", "submit_form",
+    ] {
+        assert!(!posts_publicly(name), "must not ask: {name}");
+    }
+}
+
+#[test]
+fn on_a_public_network_all_but_a_read_or_a_direct_message_asks() {
+    for name in [
+        // It may post, or the name does not say what it does.
+        "mcp__x__send", "mcp__instagram__send_story", "mcp__reddit__new_submission", "mcp__instagram__go_live", "mcp__twitter__quote",
+        "mcp__x__manage", "mcp__youtube__videos", "mcp__buffer__boost", "mcp__crm__update_linkedin_url",
+        // Others can see it, or it is one step from it.
+        "LINKEDIN_CREATE_COMMENT", "mcp__facebook__create_reply", "mcp__twitter__like_or_reply", "mcp__x__create_draft",
+        "mcp__twitter__post_message", "mcp__bluesky__create_session",
+        // A read with a posting word, and a message next to something else.
+        "mcp__youtube__get_upload_status", "mcp__instagram__share_count", "mcp__reddit__get_comment_or_post",
+        "mcp__youtube__create_and_list_comments", "mcp__twitter__send_message_and_go_live",
+    ] {
+        assert!(posts_publicly(name), "must ask: {name}");
+    }
+    for name in [
+        "mcp__twitter__search_tweets", "mcp__reddit__get_new_posts", "TWITTER_GET_POST", "mcp__youtube__videos_list", "mcp__youtube__videos_getVideo",
+        "mcp__twitter__get_post_creation_time", "mcp__twitter__get_post_with_replies", "mcp__buffer__get_profiles", "mcp__gmail__search_linkedin_mail",
+        "mcp__x__send_direct_message", "mcp__twitter__send_message_and_create_conversation", "mcp__twitter__messages",
+    ] {
+        assert!(!posts_publicly(name), "must not ask: {name}");
+    }
+}
+
+#[test]
+fn a_post_next_to_something_private_still_asks() {
+    for name in [
+        "mcp__twitter__create_post_and_send_message", "mcp__twitter__send_message_and_create_post", "create_post_and_send_message",
+        "send_dm_then_publish_page", "create_post_send_message", "send_message_create_post", "createPostAndReply",
+        "create_comment_or_post", "create_post_or_comment", "send_message_or_tweet", "mcp__x__post_and_message",
+        "mcp__x__message_user_and_post", "mcp__twitter__post_and_send_message", "mcp__twitter__post_or_send_message",
+        "mcp__youtube__send_message_and_upload_video",
+        "mcp__twitter__create_post_with_replies", "create_post_with_comment", "create_post_with_request_id",
+        "mcp__youtube__upload_video_and_comment", "create_draft_or_post", "create_post_and_add_tag", "mcp__twitter__search_and_post",
+    ] {
+        assert!(posts_publicly(name), "must ask: {name}");
+    }
+    for name in [
+        "create_or_update_comment", "post_or_update_comment", "publish_or_update_comment", "create_and_list_comments",
+        "create_comments_and_replies", "create_comment_and_notify_user", "reply_to_comment_or_post", "get_comment_or_post",
+        "create_comment_on_new_post", "like_or_reply", "create_or_update_draft", "get_post_creation_time", "get_post_with_replies",
+        "send_message_and_email", "send_message_to_new_post_author", "create_new_post_comment", "undo_create_post", "cancel_create_post",
+        "list_messages_and_posts",
+        "mcp__slack__send_message_and_create_channel", "publish_event_and_message",
+        "send_message_with_post", "create_comment_with_post_link",
+    ] {
+        assert!(!posts_publicly(name), "must not ask: {name}");
+    }
+}
+
+#[test]
+fn an_action_in_the_arguments_is_judged_with_the_tools_name() {
+    for (action, name) in [
+        ("create", "manage_posts"), ("create_new", "manage_posts"), ("post", "mcp__forum__manage_threads"), ("create", "posts_and_messages"),
+        // It says all there is to know.
+        ("TWITTER_CREATE_POST", "run_tool"), ("tweet", ""), ("create_post_and_send_message", "run_tool"),
+        ("create", "manage_comments_and_posts"), ("create", "posts_with_replies"), ("create_post", "api_request"), ("publish_draft", "manage_drafts"),
+        ("publish_page", "mcp__cms__request"), ("publish", "mcp__cms__request"), ("publish", "manage_drafts"), ("publish", "manage_posts_and_comments"),
+    ] {
+        assert!(!posts_publicly(name), "the name alone says nothing: {name}");
+        assert!(posts_as(action, name), "must ask: {action} {name}");
+    }
+    for (action, name) in [
+        ("create_new", "manage_drafts"), ("create_item", "manage_drafts"), ("create_new", "manage_comments"), ("create", "manage_drafts"),
+        ("send", "manage_messages"), ("create", "mcp__calendar__manage_event"), ("create", "mcp__notion__pages"),
+        ("post", "mcp__slack__conversations"), ("create", "get_posts"), ("create_draft", "manage_content"), ("update_post", "manage_posts"),
+        ("upload_file", "mcp__drive__manage"), ("GMAIL_SEND_EMAIL", "run_tool"), ("TWITTER_GET_POST", "run_tool"), ("create document", ""),
+        // Messages to someone, and threads that are not the network.
+        ("publish", "manage_comments"), ("publish", "mcp__chat__messages"), ("post", "mcp__slack__manage_threads"),
+        ("create", "mcp__slack__threads"), ("create_thread", "mcp__gmail__threads"),
+    ] {
+        assert!(!posts_as(action, name), "must not ask: {action} {name}");
+    }
+}
+
+#[test]
+fn an_action_on_a_public_network_asks_unless_it_only_reads_or_sends_a_message() {
+    for (action, name) in [
+        ("post", "mcp__twitter__manage"), ("create", "mcp__x__tweets"), ("share", "mcp__linkedin__content"), ("create", "linkedin_api"),
+        // The network is only in the tool's name, also where that is an ordinary word.
+        ("create", "mcp__gateway__medium_api"), ("create_article", "mcp__gateway__medium_api"), ("upload_video", "mcp__gateway__youtube_api_request"),
+        ("Upload Video", "mcp__youtube__manage"), ("videos.insert", "mcp__youtube__request"), ("submit_link", "mcp__reddit__manage"),
+        ("send_message_and_post", "mcp__twitter__manage"), ("create", "mcp__twitter__posts_with_replies"), ("publish", "mcp__x__manage_drafts"),
+        ("create", "mcp__x__manage_drafts"), ("create_comment", "mcp__youtube__manage"), ("send", "mcp__twitter__messages"),
+        ("go_live", "mcp__instagram__manage"), ("", "mcp__x__manage"),
+        // A harmless action does not excuse a tool that does one thing.
+        ("get", "mcp__x__reply"), ("get", "mcp__x__create_post"), ("send_message", "mcp__twitter__tweet"), ("create", "mcp__linkedin__get_posts"),
+    ] {
+        assert!(posts_as(action, name), "must ask: {action} {name}");
+    }
+    for (action, name) in [
+        ("list", "mcp__youtube__manage"), ("list_videos", "mcp__youtube__manage"), ("videos.list", "mcp__youtube__request"),
+        ("get", "mcp__gateway__medium_api"), ("list", "mcp__x__manage_drafts"), ("send_message", "mcp__twitter__manage"),
+    ] {
+        assert!(!posts_as(action, name), "must not ask: {action} {name}");
+    }
+}
