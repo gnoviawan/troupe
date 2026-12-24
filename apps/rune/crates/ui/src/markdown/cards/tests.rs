@@ -189,6 +189,13 @@ fn code_inside_a_card_cannot_close_its_own_fence() {
 }
 
 #[test]
+fn sorted_text_ignores_case_and_accents() {
+    let mut names = ["b", "Éa", "C", "eb", "a", "10x", "A", "-"];
+    names.sort_by(|a, b| openui_lang::builtins::collate(a, b));
+    assert_eq!(names, ["-", "10x", "a", "A", "b", "C", "Éa", "eb"]);
+}
+
+#[test]
 fn the_program_is_the_fences_body() {
     assert_eq!(program("```openui\na = 1\n```\n"), Some("a = 1\n"));
     assert_eq!(program("```openui title\na = 1"), Some("a = 1"), "still open");
