@@ -122,6 +122,16 @@ pub fn word(status: Status) -> Word {
     }
 }
 
+/// The word on Crew's row. The whole crew runs on this pick, so an agent whose login the host
+/// cannot read is not called ready there.
+#[must_use]
+pub fn crew_word(status: Status, sign_in: Option<SignIn>) -> Word {
+    if status == Status::Ready && sign_in != Some(SignIn::Ready) {
+        return Word::new("Can't check sign-in", Tone::Muted);
+    }
+    word(status)
+}
+
 /// `ManagedNpmInstallPolicy`: the host installs Claude from a pinned npm package.
 fn managed_npm(id: &str) -> bool {
     id == "claude-acp"
@@ -241,10 +251,30 @@ pub fn chosen<'a>(ready: &[&'a SupportedEntry], picked: Option<&str>) -> Option<
     picked.and_then(|id| ready.iter().find(|e| serves(e, id)).copied()).or_else(|| default_pick(ready))
 }
 
+/// The agent the crew starts on: the user's pick, else one that is `signed_in` for sure, else
+/// any `ready` one.
+#[must_use]
+pub fn crew_chosen<'a>(ready: &[&'a SupportedEntry], signed_in: &[&'a SupportedEntry], picked: Option<&str>) -> Option<&'a SupportedEntry> {
+    picked
+        .and_then(|id| ready.iter().find(|e| serves(e, id)).copied())
+        .or_else(|| default_pick(signed_in))
+        .or_else(|| default_pick(ready))
+}
+
 /// The group's title.
 #[must_use]
 pub fn heading(loading: bool, ready: usize) -> String {
     if loading { "Looking for agents…".to_owned() } else { format!("Found {ready} ready on this computer") }
+}
+
+/// Crew's title: `signed_in` of the `usable` agents are ready for sure.
+#[must_use]
+pub fn crew_heading(loading: bool, signed_in: usize, usable: usize) -> String {
+    match usable {
+        1 if !loading && signed_in == 0 => "1 agent can run on this computer".to_owned(),
+        2.. if !loading && signed_in == 0 => format!("{usable} agents can run on this computer"),
+        _ => heading(loading, signed_in),
+    }
 }
 
 /// The footnote's toggle, shown only when some agents sit behind it.

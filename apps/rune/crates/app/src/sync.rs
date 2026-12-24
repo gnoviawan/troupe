@@ -379,18 +379,21 @@ impl State {
         self.publish_relay_bearer();
         self.session.chat.previews.borrow_mut().requeue_inflight();
         // The old link's client holds its ledger: replacing it drops the commands still
-        // waiting on it, and their replies never come. (Reads are asked again by `begin`.)
-        let orphaned: Vec<CallId> = if self.session.host.is_some() {
+        // waiting on it, and their replies never come. (Reads are asked again by `begin`,
+        // except the ones a chat's open waits on.)
+        let (orphaned, open_reads): (Vec<CallId>, Vec<CallId>) = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-            std::mem::take(&mut self.session.sync.ledgered).into_iter().collect()
+            (std::mem::take(&mut self.session.sync.ledgered).into_iter().collect(), self.history_open_reads())
         } else {
-            Vec::new()
+            Default::default()
         };
-        if let Some(old) = &self.session.host {
-            self.session.chat.follows.link_replaced(old.config(), host.config());
-        }
+        let same_computer =
+            self.session.host.as_ref().map(|old| self.session.chat.follows.link_replaced(old.config(), host.config()));
         self.session.host = Some(host);
+        if let Some(same) = same_computer {
+            self.crew_link_replaced(same);
+        }
         self.acp_catalog_link_replaced();
         self.catalog_link_replaced();
         self.reset_host_probe();
@@ -398,6 +401,8 @@ impl State {
         self.begin();
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
+        self.ask_history_reads_again(open_reads);
+        self.accounts_link_replaced();
         self.link_previews_tick();
     }
 
@@ -432,7 +437,11 @@ impl State {
         self.session.status = Status::Connecting;
         // The host's Crew view and pending edits are read again on every link. This
         // device's place survives a reconnect to the same host, so the screen keeps it.
-        let kept = self.crew.relink(&self.host_switcher.active_host_id);
+        let computer = self.crew_computer();
+        if self.crew.host.as_ref().is_some_and(|host| *host != computer) {
+            self.leave_crew();
+        }
+        let kept = self.crew.relink(&computer);
         // About and its unsaved ROLE.md drafts are screen state, not link state: replacing
         // the link to the same host must not throw away text the user typed before the blur
         // save can run again. Memory and the mutation flags do re-read or settle on the new
@@ -444,12 +453,11 @@ impl State {
         };
         // The old link took every in-flight upsert's reply. Requeue an unanswered role save
         // for the fresh Crew watch rather than letting its `sending` marker suppress retries.
-        if let Some((id, text)) = role.sending.take()
-            && role.queued.is_none()
-        {
-            role.queued = Some((id, text));
+        // A text of that member already waiting is newer, so it stays.
+        if let Some((id, text)) = role.sending.take() {
+            role.queued.entry(id).or_insert(text);
         }
-        role.flush_queued_after_watch |= role.queued.is_some();
+        role.flush_queued_after_watch |= !role.queued.is_empty();
         let about = kept && self.crew_ui.about;
         let about_tab = if kept {
             self.crew_ui.about_tab
@@ -489,7 +497,7 @@ impl State {
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
         rooms.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
-        let intro = if kept { std::mem::take(&mut self.crew_ui.intro) } else { Default::default() };
+        let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
         let (mut approvals, mut approval) = if kept {
             (std::mem::take(&mut self.crew_ui.approvals), std::mem::take(&mut self.crew_ui.approval))

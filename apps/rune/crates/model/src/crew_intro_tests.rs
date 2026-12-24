@@ -107,10 +107,20 @@ fn ideas_come_from_the_jobs_once_each_with_the_targets_first() {
         {"id": "e", "name": "E", "title": "Instagram"},
         {"id": "f", "name": "F", "title": "Researcher"}
     ]));
-    let words = |team: &State| ideas(team).iter().map(|i| i.words).collect::<Vec<_>>();
-    assert_eq!(words(&team), ["Sort this week's email", "Who hasn't paid yet?", "A post for this week"]);
+    let offered = |team: &State| {
+        ideas(team).iter().map(|(idea, m)| (idea.words, m.name.clone())).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        offered(&team),
+        [
+            ("Sort this week's email", "A".to_owned()),
+            ("Who hasn't paid yet?", "C".to_owned()),
+            ("A post for this week", "E".to_owned())
+        ],
+        "each names whose job it came from"
+    );
     team.last_member = Some("f".into());
-    assert_eq!(words(&team)[0], "Compare three suppliers");
+    assert_eq!(offered(&team)[0], ("Compare three suppliers", "F".to_owned()));
     team.members.retain(|m| m.id == "d");
     assert!(ideas(&team).is_empty());
 }

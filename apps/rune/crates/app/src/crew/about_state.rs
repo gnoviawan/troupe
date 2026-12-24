@@ -70,8 +70,12 @@ pub(crate) struct RoleEdit {
     pub locked: bool,
     pub focused: bool,
     pub drafts: BTreeMap<String, RoleDraft>,
-    pub queued: Option<(String, String)>,
+    /// Saves waiting for the change on the wire: the newest text of each member.
+    pub queued: BTreeMap<String, String>,
     pub sending: Option<(String, String)>,
+    /// The last text sent per member while the host has not said yes or no. Once the host
+    /// shows that text, it is this device's own save and not somebody else's change.
+    pub unanswered: BTreeMap<String, String>,
     /// A reconnect requeued a save whose reply the old link took; send it once the fresh Crew watch has members.
     pub flush_queued_after_watch: bool,
 }
@@ -85,10 +89,20 @@ impl Default for RoleEdit {
             locked: false,
             focused: false,
             drafts: BTreeMap::new(),
-            queued: None,
+            queued: BTreeMap::new(),
             sending: None,
+            unanswered: BTreeMap::new(),
             flush_queued_after_watch: false,
         }
+    }
+}
+
+impl RoleEdit {
+    /// Some text is typed or waits its turn. A save on its way is in `unanswered`.
+    pub(super) fn unsaved(&self) -> bool {
+        self.edit.text != self.opened
+            || self.drafts.values().any(|draft| draft.edit.text != draft.opened)
+            || !self.queued.is_empty()
     }
 }
 
@@ -217,7 +231,9 @@ impl State {
         let locked = self.crew.truncated_roles.iter().any(|x| x == id);
         if self.crew_ui.role.member.as_deref() != Some(id) {
             if let Some(old) = self.crew_ui.role.member.clone() {
-                if self.crew_ui.role.edit.text == self.crew_ui.role.opened {
+                // A save the host may still refuse is not over, even when it brings back the old text.
+                let settled = !self.crew_ui.role.unanswered.contains_key(&old);
+                if settled && self.crew_ui.role.edit.text == self.crew_ui.role.opened {
                     self.crew_ui.role.drafts.remove(&old);
                 } else {
                     self.crew_ui.role.drafts.insert(
@@ -230,26 +246,13 @@ impl State {
                     );
                 }
             }
-            let queued = self.crew_ui.role.queued.take();
-            let sending = self.crew_ui.role.sending.take();
-            let flush_queued_after_watch = self.crew_ui.role.flush_queued_after_watch;
-            let mut drafts = std::mem::take(&mut self.crew_ui.role.drafts);
-            let restored = drafts.remove(id);
-            let (edit, opened, locked) = match restored {
+            let role = &mut self.crew_ui.role;
+            (role.edit, role.opened, role.locked) = match role.drafts.remove(id) {
                 Some(draft) => (draft.edit, draft.opened, draft.locked),
                 None => (TextEdit::new(&host), host, locked),
             };
-            self.crew_ui.role = RoleEdit {
-                member: Some(id.to_owned()),
-                edit,
-                opened,
-                locked,
-                focused: false,
-                drafts,
-                queued,
-                sending,
-                flush_queued_after_watch,
-            };
+            role.member = Some(id.to_owned());
+            role.focused = false;
             return true;
         }
         let mut changed = false;
@@ -257,9 +260,10 @@ impl State {
             self.crew_ui.role.locked = locked;
             changed = true;
         }
-        // A pristine field follows a role another client wrote. A dirty draft never does.
+        // A field with nothing typed or on its way follows a role another client wrote.
         if self.crew_ui.role.edit.text == self.crew_ui.role.opened
             && self.crew_ui.role.opened != host
+            && !self.crew_ui.role.unanswered.contains_key(id)
         {
             self.crew_ui.role.edit = TextEdit::new(&host);
             self.crew_ui.role.opened = host;
@@ -320,12 +324,12 @@ impl State {
     pub(crate) fn use_saved_about_role(&mut self) {
         let Some(id) = self.crew_ui.role.member.clone() else { return };
         let host = self.crew.roles.get(&id).cloned().unwrap_or_default();
-        self.crew_ui.role.edit = TextEdit::new(&host);
-        self.crew_ui.role.opened = host;
-        self.crew_ui.role.drafts.remove(&id);
-        if matches!(&self.crew_ui.role.queued, Some((queued, _)) if queued == &id) {
-            self.crew_ui.role.queued = None;
-        }
+        let role = &mut self.crew_ui.role;
+        role.edit = TextEdit::new(&host);
+        role.opened = host;
+        role.drafts.remove(&id);
+        role.queued.remove(&id);
+        role.unanswered.remove(&id);
     }
 
     pub(crate) fn overwrite_about_role(&mut self) {
@@ -333,9 +337,6 @@ impl State {
             return;
         }
         let Some(id) = self.crew_ui.role.member.clone() else { return };
-        if matches!(&self.crew_ui.role.queued, Some((queued, _)) if queued == &id) {
-            self.crew_ui.role.queued = None;
-        }
         let role = self.crew_ui.role.edit.text.clone();
         self.send_about_role(id, role);
     }
@@ -344,44 +345,50 @@ impl State {
     /// role, exactly like the job editor, while unchanged text never overwrites a newer file.
     pub(crate) fn save_about_role(&mut self) {
         let Some(id) = self.crew_ui.role.member.clone() else { return };
-        if self.crew_ui.role.locked
-            || self.crew_ui.role.edit.text == self.crew_ui.role.opened
-            || self.crew.read_only
-        {
+        if self.crew_ui.role.locked || self.crew.read_only {
             return;
         }
-        let role = self.crew_ui.role.edit.text.clone();
-        if self.crew_ui.role.sending.as_ref() == Some(&(id.clone(), role.clone())) {
+        let state = &mut self.crew_ui.role;
+        let role = state.edit.text.clone();
+        let on_wire = state.sending.as_ref().is_some_and(|(member, text)| *member == id && *text == role);
+        let saved = role == state.opened && !state.unanswered.contains_key(&id);
+        if on_wire || saved {
+            // The user went back to this text: an older one still waiting must not follow it.
+            state.queued.remove(&id);
             return;
         }
         // A reconnect clears the member rows before their fresh watch answers. A blur while
         // that watch is still loading cannot judge conflicts or build the full-member upsert,
         // so keep the save intent instead of dropping it with the hidden editor.
         if !self.crew.loaded {
-            self.crew_ui.role.queued = Some((id, role));
-            self.crew_ui.role.flush_queued_after_watch = true;
+            state.queued.insert(id, role);
+            state.flush_queued_after_watch = true;
             return;
         }
         if self.about_role_conflict() {
             return;
         }
         if self.crew_ui.mutation_pending {
-            self.crew_ui.role.queued = Some((id, role));
+            self.crew_ui.role.queued.insert(id, role);
             return;
         }
         self.send_about_role(id, role);
     }
 
+    /// Sends one save. A member who is gone has nothing left to save.
     fn send_about_role(&mut self, id: String, role: String) {
+        let state = &mut self.crew_ui.role;
         let Some(member) = self.crew.members.iter().find(|m| m.id == id) else {
             if !self.crew.loaded {
-                self.crew_ui.role.queued = Some((id, role));
-                self.crew_ui.role.flush_queued_after_watch = true;
+                state.queued.insert(id, role);
+                state.flush_queued_after_watch = true;
             }
             return;
         };
         let value = crew::member_json(member);
-        self.crew_ui.role.sending = Some((id.clone(), role.clone()));
+        state.queued.remove(&id);
+        state.unanswered.insert(id.clone(), role.clone());
+        state.sending = Some((id.clone(), role.clone()));
         self.crew_ui.mutation_pending = true;
         log::info!("[crew.about] saving ROLE.md from the Job tab");
         self.call(
@@ -391,26 +398,111 @@ impl State {
         );
     }
 
+    /// Sends the next waiting save. The host takes one member change at a time, so the reply
+    /// to each sends the one after it.
     pub(crate) fn flush_queued_about_role(&mut self) {
         if self.crew_ui.mutation_pending || self.crew.read_only {
             return;
         }
-        let Some((id, role)) = self.crew_ui.role.queued.take() else { return };
-        if self.role_write_conflicted(&id, &role) {
+        if !self.crew.loaded {
+            self.crew_ui.role.flush_queued_after_watch |= !self.crew_ui.role.queued.is_empty();
             return;
         }
-        self.send_about_role(id, role);
+        self.drop_gone_roles();
+        while let Some((id, role)) = self.crew_ui.role.queued.pop_first() {
+            if self.role_write_conflicted(&id, &role) {
+                self.warn_role_not_saved(&id);
+                continue;
+            }
+            self.send_about_role(id, role);
+            if self.crew_ui.mutation_pending {
+                return;
+            }
+        }
     }
 
-    pub(crate) fn settle_about_role_draft(&mut self, id: &str, role: &str) {
-        if self
+    /// The texts of members who left the crew go with them.
+    pub(crate) fn drop_gone_roles(&mut self) {
+        let members = &self.crew.members;
+        let here = |id: &String| members.iter().any(|m| m.id == *id);
+        let role = &mut self.crew_ui.role;
+        let waiting = role.queued.len();
+        role.queued.retain(|id, _| here(id));
+        role.drafts.retain(|id, _| here(id));
+        role.unanswered.retain(|id, _| here(id));
+        if role.queued.len() < waiting {
+            log::info!("[crew.about] dropped {} waiting ROLE.md save(s) of removed members", waiting - role.queued.len());
+        }
+    }
+
+    /// A waiting save met a role someone else wrote. The Job tab asks which text to keep; away
+    /// from it nothing else would say that the text is still a draft.
+    fn warn_role_not_saved(&mut self, id: &str) {
+        log::warn!("[crew.about] a waiting ROLE.md save met a newer role; its text stays a draft");
+        if self.crew_ui.about_tab == AboutTab::Job && self.about_member_id().as_deref() == Some(id) {
+            return;
+        }
+        let who = self.job_of(id);
+        self.toasts.push(
+            self.now,
+            ui::overlay::ToastKind::Warning,
+            format!("{who} was changed somewhere else"),
+            Some("Your text is not saved yet. Open their job to choose which one to keep."),
+        );
+    }
+
+    /// "Leo's job", for a message about a member who may not be on screen.
+    pub(crate) fn job_of(&self, id: &str) -> String {
+        match self.crew.members.iter().find(|m| m.id == id) {
+            Some(member) => format!("{}'s job", member.name),
+            None => "The job".to_owned(),
+        }
+    }
+
+    /// The host has `role` for this member: later edits, on screen or in a draft, build on it.
+    pub(crate) fn about_role_saved(&mut self, id: &str, role: &str) {
+        let state = &mut self.crew_ui.role;
+        state.unanswered.remove(id);
+        if state.member.as_deref() == Some(id) {
+            state.opened = role.to_owned();
+        }
+        if state.drafts.get(id).is_some_and(|draft| draft.edit.text == role) {
+            state.drafts.remove(id);
+        } else if let Some(draft) = state.drafts.get_mut(id) {
+            draft.opened = role.to_owned();
+        }
+    }
+
+    /// The host refused `role`. The text can be the one the editor opened with, when an older save
+    /// went unanswered and landed. Against what the host has now, it is a draft again.
+    pub(crate) fn about_role_refused(&mut self, id: &str, role: &str) {
+        let host = self.crew.roles.get(id).cloned().unwrap_or_default();
+        let state = &mut self.crew_ui.role;
+        state.unanswered.remove(id);
+        let (edit, opened) = if state.member.as_deref() == Some(id) {
+            (&state.edit, &mut state.opened)
+        } else {
+            let Some(draft) = state.drafts.get_mut(id) else { return };
+            (&draft.edit, &mut draft.opened)
+        };
+        if edit.text == role && *opened == role {
+            *opened = host;
+        }
+    }
+
+    /// A fresh crew view can show a save before its reply does, or after the reply was lost
+    /// with its link.
+    pub(crate) fn note_landed_roles(&mut self) {
+        let landed: Vec<(String, String)> = self
             .crew_ui
             .role
-            .drafts
-            .get(id)
-            .is_some_and(|draft| draft.edit.text == role)
-        {
-            self.crew_ui.role.drafts.remove(id);
+            .unanswered
+            .iter()
+            .filter(|(id, role)| self.crew.roles.get(*id) == Some(*role))
+            .map(|(id, role)| (id.clone(), role.clone()))
+            .collect();
+        for (id, role) in landed {
+            self.about_role_saved(&id, &role);
         }
     }
 

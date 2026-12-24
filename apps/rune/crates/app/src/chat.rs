@@ -71,7 +71,7 @@ pub struct ChatUi {
     /// The open chat tabs at the last `sync_chats` (`open_chat_tabs`), kept while they walk
     /// the same.
     open_tabs: Vec<String>,
-    /// Sessions whose payload is in.
+    /// Sessions whose transcript is in and shows.
     pub loaded: BTreeSet<String>,
     pub(crate) deferred_history_follows: BTreeMap<u64, DeferredHistoryFollow>,
     /// Copy buttons showing their tick, by copy key, until this frame-clock second.

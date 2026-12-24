@@ -11,14 +11,14 @@ use crate::crew::about_state::{AboutTab, MemoryStatus};
 use crate::tests::{present, runtime_with};
 
 /// Mia on her member page with About open, the role seeded from the host watch.
-fn about() -> State {
+pub(crate) fn about() -> State {
     let mut s = State::default();
     crate::crew::simple_scene(&mut s);
     s.open_crew_about("mia");
     s
 }
 
-fn upserts(s: &State) -> Vec<Value> {
+pub(crate) fn upserts(s: &State) -> Vec<Value> {
     s.session
         .sync
         .sent
@@ -52,7 +52,7 @@ fn raw_calls(s: &State, want: &str) -> Vec<(u64, Value, Option<String>)> {
         .collect()
 }
 
-fn last_upsert_call(s: &State) -> u64 {
+pub(crate) fn last_upsert_call(s: &State) -> u64 {
     s.session
         .sync
         .sent
@@ -71,7 +71,7 @@ fn last_upsert_call(s: &State) -> u64 {
 
 /// Settle the last CrewMemberUpsert the state sent with the view the host would answer:
 /// the upserted member replacing its row, and a sent role replacing that member's ROLE.md.
-fn settle_last_upsert(s: &mut State) {
+pub(crate) fn settle_last_upsert(s: &mut State) {
     let (call, payload) = s
         .session
         .sync
@@ -175,8 +175,8 @@ fn a_reconnect_requeues_an_unanswered_role_save_for_the_fresh_watch() {
     s.begin();
     assert!(s.crew_ui.role.sending.is_none(), "the old link's send marker cannot block a retry");
     assert_eq!(
-        s.crew_ui.role.queued.as_ref().map(|(id, _)| id.as_str()),
-        Some("mia"),
+        s.crew_ui.role.queued.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["mia"],
         "the unanswered save is queued instead"
     );
 
@@ -204,8 +204,8 @@ fn a_dirty_role_blurred_while_the_fresh_watch_loads_still_saves() {
     s.crew_about_tick(None);
     assert!(upserts(&s).is_empty(), "the member row is not back yet, so nothing goes on the wire");
     assert_eq!(
-        s.crew_ui.role.queued.as_ref().map(|(id, _)| id.as_str()),
-        Some("mia"),
+        s.crew_ui.role.queued.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["mia"],
         "the blur queues its save for the fresh Crew view"
     );
 
