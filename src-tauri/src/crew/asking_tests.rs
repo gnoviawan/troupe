@@ -77,8 +77,18 @@ impl Crew {
 
     /// The mode the next turn of `chat` runs in, as the agent tells it.
     async fn turn(&self, chat: &SessionId) -> Result<String, PromptTurnError> {
+        self.turn_as(chat, "client-turn").await
+    }
+
+    /// The same for a turn of a group. This host has none, so it cannot tell
+    /// whether that group asks.
+    async fn group_turn(&self, chat: &SessionId) -> Result<String, PromptTurnError> {
+        self.turn_as(chat, "crew").await
+    }
+
+    async fn turn_as(&self, chat: &SessionId, kind: &str) -> Result<String, PromptTurnError> {
         let agent = owner_for_send(&self.host.acp, chat).await.unwrap();
-        let id = format!("client-turn-{}", uuid::Uuid::new_v4());
+        let id = format!("{kind}-{}", uuid::Uuid::new_v4());
         let request = ask_for_mode(&agent, chat, &id, TurnOrigin::User);
         run_prompt_turn(&self.host.acp, &self.host.relay, request).await?;
         let records = self
@@ -262,6 +272,110 @@ async fn a_chosen_mode_that_never_asks_counts_only_on_just_do_it() {
     crew.stop_agents().await;
 }
 
+fn just_does_it(member: &mut CrewMember) {
+    member.approvals = SubagentApprovals::AllowAll;
+    member.brain.mode = Some("bypassPermissions".into());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_turn_asks_and_the_members_own_mode_comes_back() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-in-group";
+    let chat = crew.hire(id, CLAUDE_LIKE, just_does_it).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+
+    crew.move_account(&chat).await;
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    crew.stop_agents().await;
+    // The chat reopens in the mode its agent starts in.
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+
+    // What someone picked in the chat comes back too.
+    crew.pick(&chat, "acceptEdits").await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
+    crew.stop_agents().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_whose_mode_does_not_come_back_stays_in_the_asking_one_and_the_view_says_so() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-stuck";
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set(id, just_does_it);
+    let chat = crew.open(id, &env).await;
+    let not_set = || crew.store.view().asks.own_mode_not_set.get(id).cloned();
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    assert_eq!(not_set(), None);
+
+    std::fs::write(hold.beside("fail"), "").unwrap();
+    for _ in 0..2 {
+        assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+        let stuck = NotSet {
+            mode: Some("default".into()),
+            wanted: "bypassPermissions".into(),
+        };
+        assert_eq!(not_set(), Some(stuck));
+    }
+    std::fs::remove_file(hold.beside("fail")).unwrap();
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    assert_eq!(not_set(), None);
+    crew.stop_agents().await;
+}
+
+/// Two turns at the same moment, while the agent takes its time to switch.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_group_and_an_own_turn_at_the_same_moment_do_not_swap_modes() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-both";
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    crew.set(id, just_does_it);
+    let chat = crew.open(id, &env).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+
+    for (first, second, mode) in [
+        ("crew", "client-turn", "default"),
+        ("client-turn", "crew", "bypassPermissions"),
+    ] {
+        hold.begin();
+        let late = async {
+            hold.waits().await;
+            let late = crew.turn_as(&chat, second).await;
+            hold.end();
+            late
+        };
+        let (first, late) = tokio::join!(crew.turn_as(&chat, first), late);
+        assert_eq!(first.unwrap(), mode);
+        assert!(
+            matches!(late, Err(PromptTurnError::Busy { .. })),
+            "{late:?}"
+        );
+    }
+    assert_eq!(crew.group_turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
+    crew.stop_agents().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_turn_whose_mode_cannot_be_set_is_not_sent() {
     let Some(crew) = Crew::start().await else {
@@ -361,7 +475,7 @@ fn the_view_says_what_a_chosen_mode_does_and_never_guesses_that_it_asks() {
     let mut asks_on = |agent: &str, mode: Option<&str>| {
         member.brain.agent_id = agent.into();
         member.brain.mode = mode.map(str::to_string);
-        asks_of(&member, None)
+        asks_of(&member, None, may_ask)
     };
     assert!(asks_on("kilo", None).unwrap().read_only);
     // Only Cursor itself says that it changes nothing there.
@@ -384,6 +498,49 @@ fn the_view_says_what_a_chosen_mode_does_and_never_guesses_that_it_asks() {
     for mode in ["default", "plan", "ask", "yolo"] {
         assert_eq!(asks_on("someone", Some(mode)), None, "{mode}");
     }
+}
+
+/// Only a mode that asks about everything counts in a group, and a member that
+/// cannot be judged is left out.
+#[test]
+fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
+    let member = |id: &str, agent: &str, mode: Option<&str>| {
+        let mut member = test_member(id);
+        member.brain.agent_id = agent.into();
+        member.brain.mode = mode.map(str::to_string);
+        member.approvals = SubagentApprovals::AllowAll;
+        member
+    };
+    let ids = ["claude", "codex", "cursor", "kilo", "opencode", "other"];
+    let group = |id: &str, approvals: &str| -> CrewGroup {
+        let group = json!({ "id": id, "name": id, "members": ids, "approvals": approvals });
+        serde_json::from_value(group).unwrap()
+    };
+    let state = CrewState {
+        members: vec![
+            member("claude", "claude-acp", Some("acceptEdits")),
+            member("codex", "codex-acp", Some("agent-full-access")),
+            member("cursor", "cursor", Some("agent")),
+            member("kilo", "kilo", None),
+            member("opencode", "opencode", Some("plan")),
+            member("other", "someone", Some("default")),
+        ],
+        groups: vec![group("asks", "ask"), group("acts", "allowAll")],
+        ..CrewState::default()
+    };
+    let view = serde_json::to_value(Asking::default().view(&state)).unwrap();
+    assert_eq!(view["members"], json!({}));
+    assert_eq!(view.get("ownModeNotSet"), None);
+    assert_eq!(
+        view["groups"],
+        json!({ "asks": {
+            "claude": { "level": "some", "mode": "default" },
+            "codex": { "level": "first", "mode": "read-only" },
+            "cursor": { "level": "some", "mode": "ask", "readOnly": true },
+            "kilo": { "level": "first", "mode": "ask", "readOnly": true },
+            "opencode": { "level": "never", "mode": "build" },
+        } })
+    );
 }
 
 /// No mode of OpenCode asks about commands, so the member does not run, also
@@ -693,16 +850,24 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
 /// Wait until the edit of `id` is given up, and for as long as several more
 /// tries of a queued one would take.
 async fn edit_is_given_up(store: &CrewStore, id: &str) {
+    edit_is_settled(store, id).await;
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(follow_up(store, id), "not_delivered");
+}
+
+async fn edit_is_settled(store: &CrewStore, id: &str) {
     let began = std::time::Instant::now();
     while store.requests.is_edit_queued(id) {
-        assert!(began.elapsed() < Duration::from_secs(5), "still queued");
+        assert!(began.elapsed() < Duration::from_secs(10), "still queued");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    tokio::time::sleep(Duration::from_millis(900)).await;
+}
+
+fn follow_up(store: &CrewStore, id: &str) -> serde_json::Value {
     let view = store.requests.view();
     let requests = view["requests"].as_array().unwrap();
     let request = requests.iter().find(|r| r["requestId"] == id).unwrap();
-    assert_eq!(request["answer"]["followUp"], "not_delivered");
+    request["answer"]["followUp"].clone()
 }
 
 /// Nobody waits for the answer of a turn the host starts, so the chat says why
@@ -740,6 +905,25 @@ async fn an_edit_of_a_member_that_cannot_ask_is_told_once() {
     assert!(prompts.lock().is_empty());
 }
 
+/// An agent that does not switch this time may do so later, so the edit waits
+/// and the user does not have to type it again.
+#[tokio::test]
+async fn an_edit_waits_out_an_agent_that_does_not_switch_at_first() {
+    let id = "asking-edit-late";
+    let (store, chat) = member_in(id, &["bypassPermissions", "default"]);
+    let (acp, relay, notices) = host_that_notices();
+    let agent = AgentId("asking-edit-late-agent".into());
+    let prompts = acp.install_agent_that_switches_late(agent, &chat.0, 3);
+    accept_edit(&store, id, &chat);
+    crate::crew::follow_up::queue_edit(&acp, &relay, &store, &chat.0);
+    edit_is_settled(&store, id).await;
+    assert_eq!(follow_up(&store, id), "delivered");
+    assert_eq!(prompts.lock().len(), 1);
+    notices.are_one(&chat, "Member asking-edit-late has to ask first");
+    let told = notices.0.lock()[0].1.clone();
+    assert!(told.contains("Troupe tries again."), "{told}");
+}
+
 /// Someone stops the chat while the host gets it ready for the edit.
 #[tokio::test]
 async fn a_stopped_edit_is_never_sent_again() {
@@ -763,8 +947,14 @@ async fn a_stopped_edit_is_never_sent_again() {
 fn an_option_that_lets_the_agent_skip_questions_is_said() {
     let mut member = test_member("asking-policy");
     member.brain.mode = Some("default".into());
-    assert_eq!(asks_of(&member, None), asks(AskLevel::Some, "default"));
+    assert_eq!(
+        asks_of(&member, None, may_ask),
+        asks(AskLevel::Some, "default")
+    );
     let never = ("approval_policy".to_string(), "never".to_string());
     member.brain.config_options.extend([never]);
-    assert_eq!(asks_of(&member, None), asks(AskLevel::Never, "default"));
+    assert_eq!(
+        asks_of(&member, None, may_ask),
+        asks(AskLevel::Never, "default")
+    );
 }

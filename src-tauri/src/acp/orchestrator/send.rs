@@ -20,6 +20,7 @@ use crate::acp::orchestrator::run::{
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ChildModes;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -514,6 +515,16 @@ impl OrchestratorEngine {
         )
         .await;
 
+        let modes = ChildModes::read(
+            &checks.profile,
+            loaded.modes.as_ref(),
+            loaded.config_options.as_deref(),
+        );
+        if meta.work.asking().is_some() {
+            let asks = modes.ask_first(&self.manager, &child_agent, &meta.session_id);
+            asks.await.map_err(SendError::SpawnFailed)?;
+        }
+
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(
                 "the subagent was stopped while resuming".to_string(),
@@ -594,6 +605,7 @@ impl OrchestratorEngine {
         let lease = ChildLease {
             manager: self.manager.clone(),
             child: child_agent,
+            modes,
         };
         self.handle.spawn(async move {
             engine.supervise(supervise_run, lease, started).await;

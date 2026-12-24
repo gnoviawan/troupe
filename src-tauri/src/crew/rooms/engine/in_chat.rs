@@ -17,9 +17,11 @@ use crate::crew::rooms::sink::goes_on;
 use crate::crew::rooms::steps::{steps, Step};
 use crate::crew::rooms::store::cut;
 use crate::crew::CrewStore;
+use crate::web::prompt_turn::TurnOrigin;
 
 /// Whom the work is for that a chat turn began.
-enum WorkFor {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WorkFor {
     Group(String),
     /// The user in the member's own chat, or a teammate outside a group.
     NoGroup,
@@ -47,7 +49,8 @@ fn work_for(rooms: Option<&RoomsEngine>, crew: Option<&CrewStore>, turn_id: &str
     }
 }
 
-fn installed_work_for(turn_id: &str) -> WorkFor {
+/// [`WorkFor`] of the work the chat turn `turn_id` began. It reads the store.
+pub(crate) fn installed_work_for(turn_id: &str) -> WorkFor {
     let rooms = installed();
     let crew = rooms.as_ref().map(|rooms| Arc::clone(&rooms.crew));
     let crew = crew.or_else(crate::crew::installed);
@@ -59,11 +62,73 @@ fn installed_work_for(turn_id: &str) -> WorkFor {
 /// or the host cannot tell what it is for.
 #[must_use]
 pub fn asks_first(turn_id: &str) -> bool {
-    match installed_work_for(turn_id) {
-        WorkFor::NoGroup => false,
-        WorkFor::Unknown => true,
-        WorkFor::Group(group) => installed().is_none_or(|rooms| rooms.group_asks_first(&group)),
+    asks_for(turn_id).is_some()
+}
+
+/// Why a member's chat asks first whatever the member itself is set to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AsksFor {
+    /// The turn is for this group, by its name, and the group asks.
+    Group(String),
+    /// A sub-agent inside the member's agent, which shares the mode of the
+    /// chat, still works for this group. `None` when the host cannot tell for
+    /// which.
+    Helper(Option<String>),
+    /// The host cannot tell what the turn goes on with.
+    Unknown,
+}
+
+/// Who has a member ask in the work the chat turn `turn_id` began, if anyone.
+fn asks_for(turn_id: &str) -> Option<AsksFor> {
+    let group = match installed_work_for(turn_id) {
+        WorkFor::NoGroup => return None,
+        WorkFor::Unknown => return Some(AsksFor::Unknown),
+        WorkFor::Group(group) => group,
+    };
+    let Some(rooms) = installed() else {
+        return Some(AsksFor::Unknown);
+    };
+    if !rooms.group_asks_first(&group) {
+        return None;
     }
+    let crew = rooms.crew.state();
+    let name = crew.group(&group).map(|group| group.name.clone());
+    Some(name.map_or(AsksFor::Unknown, AsksFor::Group))
+}
+
+/// Who has `chat` of a member ask first in the turn `turn`, which is about to
+/// start there: what [`asks_first`] will say of it, or a helper that shares the
+/// mode of the chat.
+#[must_use]
+pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Option<AsksFor> {
+    let Some(rooms) = installed() else {
+        // Without groups a chat goes on with nobody's work but its own.
+        let turn = turn.filter(|turn| !(origin == TurnOrigin::Host && goes_on(turn)));
+        return turn.and_then(asks_for);
+    };
+    let began = turn.map(|turn| rooms.sink.will_work_for(chat, turn, origin));
+    began
+        .and_then(|began| asks_for(&began))
+        .or_else(|| helper_asks_for(&rooms, chat))
+}
+
+/// Who has `chat` ask first in what it does now.
+#[must_use]
+pub fn open_work_asks_for(chat: &str) -> Option<AsksFor> {
+    let rooms = installed()?;
+    let open = rooms.sink.open_work_of_member(chat);
+    open.and_then(|began| asks_for(&began))
+        .or_else(|| helper_asks_for(&rooms, chat))
+}
+
+fn helper_asks_for(rooms: &RoomsEngine, chat: &str) -> Option<AsksFor> {
+    let helpers = rooms.sink.helpers_of(chat);
+    let asks = helpers.iter().find_map(|turn| asks_for(turn))?;
+    Some(match asks {
+        AsksFor::Group(group) => AsksFor::Helper(Some(group)),
+        AsksFor::Helper(group) => AsksFor::Helper(group),
+        AsksFor::Unknown => AsksFor::Helper(None),
+    })
 }
 
 /// Whether the work the chat turn `turn_id` began is a group's, or may be.

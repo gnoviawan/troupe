@@ -42,6 +42,15 @@ state_file = os.environ.get("MOCK_STATE_FILE", "")
 can_load = os.environ.get("MOCK_LOAD_CAP", "1") == "1"
 fail_load = os.environ.get("MOCK_FAIL_LOAD", "0") == "1"
 gate_file = os.environ.get("MOCK_GATE_FILE", "")
+# "<start>;<id>,<id>": the mode each process starts in and those it offers.
+mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+offered = [m for m in offered.split(",") if m]
+
+def with_modes(result):
+    if offered:
+        result["modes"] = {"currentModeId": mode,
+                           "availableModes": [{"id": m, "name": m} for m in offered]}
+    return result
 
 def read_turns():
     if not state_file or not os.path.exists(state_file):
@@ -72,7 +81,10 @@ for line in sys.stdin:
             "authMethods": []}})
     elif method == "session/new":
         write_turns(0)
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+        send({"jsonrpc": "2.0", "id": rid, "result": with_modes({"sessionId": sid})})
+    elif method == "session/set_mode":
+        mode = msg["params"]["modeId"]
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/load":
         if fail_load:
             send({"jsonrpc": "2.0", "id": rid, "error": {
@@ -83,7 +95,7 @@ for line in sys.stdin:
             # Replay an earlier message chunk to verify the host replay window
             # drops it and does not duplicate history in the chat.
             say(msg["params"]["sessionId"], "REPLAYED_OLD_CHUNK")
-            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            send({"jsonrpc": "2.0", "id": rid, "result": with_modes({})})
     elif method == "session/prompt":
         task = msg["params"]["prompt"][0].get("text", "")
         turns = read_turns() + 1
@@ -98,6 +110,9 @@ for line in sys.stdin:
                 while not os.path.exists(gate_file) and time.time() < deadline:
                     time.sleep(0.02)
             say(sid, " turn1-complete")
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif task == "mode":
+            say(sid, "mode=" + mode)
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif task == "hang":
             hung = rid
@@ -135,10 +150,21 @@ pub(crate) struct SendHarness {
 
 pub(crate) fn harness(load_cap: bool, fail_load: bool) -> Option<SendHarness> {
     let python = find_python()?;
-    Some(harness_with_command(python, load_cap, fail_load))
+    Some(harness_with_command(python, load_cap, fail_load, ""))
 }
 
-fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendHarness {
+/// Its agent starts in the mode before the `;` and offers those after it.
+pub(crate) fn harness_with_modes(modes: &str) -> Option<SendHarness> {
+    let python = find_python()?;
+    Some(harness_with_command(python, true, false, modes))
+}
+
+fn harness_with_command(
+    command: &str,
+    load_cap: bool,
+    fail_load: bool,
+    modes: &str,
+) -> SendHarness {
     let data = tempfile::tempdir().expect("data dir");
     let cwd = tempfile::tempdir().expect("cwd dir");
     let script = cwd.path().join("child.py");
@@ -146,6 +172,7 @@ fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendH
     let gate_path = cwd.path().join("release.gate");
     std::fs::write(&script, MOCK_RESUMABLE_CHILD).expect("script");
     let mut env = std::collections::HashMap::new();
+    env.insert("MOCK_MODES".to_string(), modes.to_string());
     env.insert(
         "MOCK_STATE_FILE".to_string(),
         state_file.to_string_lossy().into_owned(),
@@ -582,7 +609,7 @@ async fn unloadable_session_refuses_and_preserves_completed_run() {
 
 #[tokio::test]
 async fn ownership_failed_run_and_input_limits_are_enforced() {
-    let test = harness_with_command("troupe-test-no-such-agent", true, false);
+    let test = harness_with_command("troupe-test-no-such-agent", true, false, "");
     let engine = test.engine.clone();
     let caller = test.caller.clone();
 

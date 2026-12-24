@@ -23,7 +23,7 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::subagents::SubagentWorkspace;
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::rooms::is_for_a_group;
+use crate::crew::rooms::{installed_work_for, is_for_a_group};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
@@ -31,9 +31,9 @@ use crate::web::prompt_turn::{
 use crate::web::sink::{AcpEvent, EventSink};
 
 mod mailbox;
-pub(crate) use mailbox::WakeRegistry;
 #[cfg(test)]
 use mailbox::MAX_RETRIES;
+pub(crate) use mailbox::{ForWhom, WakeRegistry};
 
 /// Prefix of every host-initiated sub-agent wake turn id.
 pub(crate) const WAKE_TURN_PREFIX: &str = "subagent-wake-";
@@ -139,14 +139,17 @@ impl WakeNotice {
 }
 
 /// The turn one of the reported runs worked for whose rule the wake keeps, for
-/// the chat may have done other work since: one that has it ask first, or else
-/// one of a group.
+/// the chat may have done other work since, or none this host knows of. All of
+/// them are for the same group or for none, except in a wake that an earlier
+/// host put together: there one that has it ask first counts, or else one of a
+/// group.
 fn asks_as(notices: &[WakeNotice]) -> Option<String> {
     let works = || notices.iter().map(WakeNotice::work);
     let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
     works()
         .find_map(WorkTurn::asking)
         .or_else(|| works().find_map(of_a_group))
+        .or_else(|| works().find_map(WorkTurn::get))
 }
 
 /// Host event sink that connects `AcpManager`'s root-chat lifecycle events
@@ -416,7 +419,15 @@ impl OrchestratorEngine {
                 }
                 return;
             };
-            let Some(taken) = self.wake.take_for_delivery(&root) else {
+            // Looked up before the mailboxes are locked: it reads the store.
+            let turns = self.wake.pending_turns(&root).into_iter();
+            let for_whom: ForWhom = turns
+                .map(|turn| {
+                    let whom = installed_work_for(&turn);
+                    (turn, whom)
+                })
+                .collect();
+            let Some(taken) = self.wake.take_for_delivery(&root, &for_whom) else {
                 return;
             };
             let turn_id = taken.turn_id.clone();
@@ -498,6 +509,17 @@ impl OrchestratorEngine {
                         "[orchestrator] wake prompt for chat {chat} was not accepted ({})",
                         error.kind()
                     );
+                    // The chat says why; the updates go with its next turn. A
+                    // retry would only say it again. Others may be for work
+                    // that need not ask.
+                    if matches!(error, PromptTurnError::CannotAsk(_)) {
+                        let epoch = taken.streak_epoch;
+                        let left = self.wake.set_aside(&root, &turn_id, taken.notices, epoch);
+                        if left {
+                            continue;
+                        }
+                        return;
+                    }
                     let recheck = self.wake.restore_failed_delivery(
                         &root,
                         &turn_id,
@@ -507,13 +529,8 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    // The chat says why; the updates go with its next turn. A
-                    // retry would only say it again.
-                    let is_final = matches!(
-                        error,
-                        PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped
-                    );
-                    if !is_busy && !is_final {
+                    // Someone stopped it: the updates go with the next turn.
+                    if !is_busy && !matches!(error, PromptTurnError::Stopped) {
                         self.schedule_retry(root);
                     }
                     return;
@@ -753,6 +770,10 @@ mod wake_tests;
 #[cfg(test)]
 #[path = "wake_reopen_tests.rs"]
 mod wake_reopen_tests;
+
+#[cfg(test)]
+#[path = "wake_groups_tests.rs"]
+mod wake_groups_tests;
 
 #[cfg(test)]
 #[path = "wake_owed_tests.rs"]

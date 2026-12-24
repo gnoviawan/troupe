@@ -3,8 +3,11 @@
 
 use std::sync::Arc;
 
+use super::profiles::SubagentProfile;
 use super::run::{RunId, SendRequest};
-use super::send::send_tests::{harness, start_req, wait_settled, SendHarness, CHAT};
+use super::send::send_tests::{
+    harness, harness_with_modes, start_req, wait_settled, SendHarness, CHAT,
+};
 use crate::acp::AcpManager;
 use crate::crew::rooms::store::{RoomStore, DB_FILE_NAME};
 use crate::crew::rooms::{test_install, RoomsEngine, RoomsSink};
@@ -14,7 +17,15 @@ use crate::web::{EventSink, WsRelaySink};
 
 /// The rooms of a crew with one member, whose chat is `chat`.
 pub(super) fn rooms(dir: &std::path::Path, chat: &str) -> (Arc<RoomsEngine>, Arc<RoomsSink>) {
-    let crew = Arc::new(CrewStore::open(dir));
+    rooms_of(&Arc::new(CrewStore::open(dir)), dir, chat)
+}
+
+/// The same for `crew`, which gets that member: `ana`.
+pub(super) fn rooms_of(
+    crew: &Arc<CrewStore>,
+    dir: &std::path::Path,
+    chat: &str,
+) -> (Arc<RoomsEngine>, Arc<RoomsSink>) {
     let view = crew.upsert_member(test_member("ana"), None).unwrap();
     let hire = view.state.member("ana").unwrap().created_at;
     crew.set_member_chat(&MemberId::parse("ana").unwrap(), hire, Some(chat))
@@ -22,7 +33,7 @@ pub(super) fn rooms(dir: &std::path::Path, chat: &str) -> (Arc<RoomsEngine>, Arc
     let sink = RoomsSink::new();
     let engine = RoomsEngine::new(
         RoomStore::open(&dir.join(DB_FILE_NAME)).unwrap(),
-        crew,
+        Arc::clone(crew),
         Arc::new(AcpManager::new(vec![])),
         Arc::new(WsRelaySink::new()),
         Arc::clone(&sink),
@@ -41,10 +52,30 @@ impl SendHarness {
         started.await.expect("run starts").run
     }
 
+    /// The runs of this agent start in `mode`.
+    fn set_profile_mode(&self, mode: &str) {
+        let profile = serde_json::json!({
+            "id": "mock-sub", "agentId": "mock-sub", "enabled": true, "mode": mode
+        });
+        let profile: SubagentProfile = serde_json::from_value(profile).unwrap();
+        self.engine
+            .update_settings(|settings| settings.profiles = vec![profile])
+            .unwrap();
+    }
+
+    /// The mode a run says it is in once it settled.
+    async fn mode_of(&self, run: &RunId) -> Option<String> {
+        wait_settled(&self.engine, &self.caller, run).await.result
+    }
+
     async fn sends(&self, run: &RunId) {
+        self.says(run, "one more thing").await;
+    }
+
+    async fn says(&self, run: &RunId, message: &str) {
         let request = SendRequest {
             subagent_id: run.0.clone(),
-            message: "one more thing".to_string(),
+            message: message.to_string(),
             interrupt: false,
         };
         let sent = self.engine.send(self.caller.clone(), request);
@@ -88,4 +119,64 @@ async fn a_run_works_for_the_turn_that_gave_it_its_work() {
     assert_eq!(test.works_for(&live), group);
     test.release();
     wait_settled(&test.engine, &test.caller, &live).await;
+}
+
+/// The user's profile may have a sub-agent never ask. In work for a group that
+/// asks, or that may, it runs in an asking mode all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_for_an_asking_group_runs_in_an_asking_mode_whatever_its_profile_says() {
+    let modes = "default;default,acceptEdits,bypassPermissions";
+    let Some(test) = harness_with_modes(modes) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    test.set_profile_mode("bypassPermissions");
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, sink) = rooms(dir.path(), CHAT);
+    let _installed = test_install::install(engine);
+    let mode = |id: &str| Some(format!("mode={id}"));
+
+    sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+    let run = test.starts("mode").await;
+    assert_eq!(test.mode_of(&run).await, mode("default"));
+    test.says(&run, "mode").await;
+    assert_eq!(test.mode_of(&run).await, mode("default"));
+
+    // Done, it gets more to do from the user.
+    sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+    test.says(&run, "mode").await;
+    assert_eq!(test.mode_of(&run).await, mode("bypassPermissions"));
+    let own = test.starts("mode").await;
+    assert_eq!(test.mode_of(&own).await, mode("bypassPermissions"));
+
+    // The group gives a run more to do that still works for the user.
+    let live = test.starts("gated").await;
+    sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+    test.says(&live, "mode").await;
+    test.release();
+    assert_eq!(test.mode_of(&live).await, mode("default"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_for_an_asking_group_on_an_agent_that_never_asks_does_not_start() {
+    let Some(test) = harness_with_modes("yolo;yolo,bypassPermissions") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, sink) = rooms(dir.path(), CHAT);
+    let _installed = test_install::install(engine);
+    sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+    let run = test.starts("mode").await;
+    assert_eq!(test.mode_of(&run).await, Some("mode=yolo".to_string()));
+
+    sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+    let refused = test.engine.start(test.caller.clone(), start_req("mode"));
+    let refused = refused.await.unwrap_err().to_string();
+    assert!(refused.contains("has to ask first"), "{refused}");
+    assert!(refused.contains("use another agent"), "{refused}");
 }
