@@ -18,13 +18,17 @@ pub const SHELL_MENU: &str = "tool-strip-shells";
 
 /// `handleView`: a strip button opens its view, or hides the panel when that view is open.
 fn toggle_view(s: &mut State, tab: Tab) {
-    let Some(project) = s.active_project().map(|p| p.id.clone()) else {
+    let Some(shown) = s.side_panel_tab() else {
         return;
     };
+    // With no project a quick chat has its Notes and no project view.
+    if s.active_project().is_none() && tab != Tab::Notes {
+        return;
+    }
     let visible = s.layout.record.side_panel_visible;
-    let open = visible && s.layout.tab(&project) == tab;
+    let open = visible && shown == tab;
     if !open {
-        s.layout_step(LayoutEvent::SetLastColumnTab(project, json!(tab)));
+        s.layout_step(LayoutEvent::SetLastColumnTab(s.notes_panel_key(), json!(tab)));
     }
     if open || !visible {
         s.layout_step(LayoutEvent::SetSidePanelVisible(json!(!open)));
@@ -45,7 +49,7 @@ fn views_badge(s: &State, tab: Tab) -> Option<u64> {
             (count > 0).then_some(count)
         }
         Tab::Notes => {
-            let chat = crate::view::active_chat_session(s)?;
+            let chat = s.notes_chat()?;
             let count = s.notes_of(&chat).len() as u64;
             (count > 0).then_some(count)
         }
@@ -177,7 +181,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
     let project = s.active_project();
     let has_path = project.is_some_and(|p| p.path.is_some());
     let visible = s.layout.record.side_panel_visible;
-    let selected = project.map(|p| s.layout.tab(&p.id));
+    let selected = s.side_panel_tab();
     let glyph = |tab: Tab| match tab {
         Tab::Explorer => &i::FOLDER2,
         Tab::Changes => &i::GIT_BRANCH,
