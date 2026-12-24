@@ -4,9 +4,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, controls_a_screen, deletes, deletes_as, is_generic, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, takes_a_query, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -59,14 +60,6 @@ impl ApprovalRule {
     }
 }
 
-/// Whether a tool can do more than its name says, by its kind and name: it may
-/// send a message, or it runs a command, a click or a query, and any of these
-/// may send, pay or delete.
-fn tool_acts_unseen(kind: Option<&str>, tool_name: &str) -> bool {
-    kind == Some("execute") || may_run_commands(tool_name) || may_send(tool_name)
-        || controls_a_screen(tool_name) || takes_a_query(tool_name)
-}
-
 pub fn always_asks() -> Value {
     json!([
         {"id":"payments", "label":"Paying, refunding or making payment links"},
@@ -95,17 +88,18 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
-    /// The arguments hold what the host does not judge: a command, code or a
-    /// query (`{sql: ".."}`), someone who gets something (`{attendees: [..]}`),
-    /// an action told in a sentence, or arguments packed into a text.
-    holds_unjudged: bool,
+    /// An app's tool gets an argument that is not on the list of plain ones,
+    /// see [`is_plain_argument`].
+    holds_unknown: bool,
+    /// What the arguments say to one of the agent's own file tools.
+    file: FileArguments,
     /// The arguments choose what the tool does, whatever they say.
     names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
-    delete_verbs: Vec<&'static str>,
+    delete_verbs: BTreeSet<&'static str>,
     /// What the arguments ask the tool to do, as in `{action: "create"}` or
     /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
     /// judged with the tool's name.
@@ -116,7 +110,8 @@ impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
         let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
         if let Some(raw) = raw {
-            context.holds_unjudged = is_packed(raw);
+            context.holds_unknown = !raw.is_object();
+            context.file = FileArguments::of(raw);
             context.note_actions(raw);
         }
         context
@@ -126,7 +121,8 @@ impl GuardContext {
     /// that emptier ones do not hide it.
     pub fn keep(&mut self, earlier: &Self) {
         self.many_recipients |= earlier.many_recipients;
-        self.holds_unjudged |= earlier.holds_unjudged;
+        self.holds_unknown |= earlier.holds_unknown;
+        self.file = self.file.max(earlier.file);
         self.names_action |= earlier.names_action;
         self.names_delete |= earlier.names_delete;
         self.delete_verbs.extend(&earlier.delete_verbs);
@@ -144,8 +140,10 @@ impl GuardContext {
                     // An action may be spelled out ("Delete Event"), a sentence is not one.
                     let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
                     self.names_action |= longest > 0;
-                    self.holds_unjudged |= command_key(key) || (addressee_key(key) && says_something(value))
-                        || (ARGUMENT_KEYS.contains(&key.as_str()) && is_packed(value));
+                    let is_known = if longest > 0 { value.is_string() }
+                        else if ARGUMENT_KEYS.contains(&key.as_str()) { value.is_object() }
+                        else { is_plain_argument(key, value) };
+                    self.holds_unknown |= !is_known;
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -160,13 +158,12 @@ impl GuardContext {
 
     fn note_action(&mut self, action: &str, longest: usize) {
         if action.len() > 128 || action.split_whitespace().count() > longest {
-            self.holds_unjudged = true;
+            self.holds_unknown = true;
             return;
         }
         self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
-            Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
-            Some(_) => {}
+            Some(verb) => { self.delete_verbs.insert(verb); }
             None => self.names_delete |= deletes(action),
         }
     }
@@ -175,17 +172,15 @@ impl GuardContext {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
     }
 
-    /// Whether `request` can do more than its name says, also by what its
-    /// arguments hold: see [`tool_acts_unseen`].
-    fn acts_unseen(&self, request: &ApprovalRequest) -> bool {
+    /// Whether the host recognises `request` as harmless, by its tool, by what
+    /// its arguments ask for and by every argument it has: see [`super::harmless`].
+    pub(super) fn is_harmless(&self, request: &ApprovalRequest) -> bool {
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
-        self.holds_unjudged || tool_acts_unseen(request.kind.as_deref(), tool_name)
-            || self.actions.iter().any(|action| tool_acts_unseen(None, action) || may_send_as(action, tool_name))
-    }
-
-    /// See [`ApprovalRequest::beyond_offer`].
-    pub(super) fn beyond_offer(&self, request: &ApprovalRequest) -> bool {
-        self.names_action || is_generic(request.tool_name.as_deref().unwrap_or_default()) || self.acts_unseen(request)
+        self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
+            Some(KnownTool::File) => self.file == FileArguments::OneFile,
+            Some(KnownTool::App) => !self.holds_unknown,
+            None => false,
+        }
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -205,37 +200,6 @@ fn action_key(key: &str) -> bool {
 
 /// Arguments that hold the arguments of another call.
 const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
-
-/// Whether an argument of this name holds a command, code or a query that can
-/// write. Not `query`, which is mostly what to search for.
-fn command_key(key: &str) -> bool {
-    matches!(word_parts(key).concat().as_str(),
-        "command" | "commands" | "commandline" | "cmd" | "shell" | "script" | "code" | "argv"
-        | "sql" | "statement" | "statements" | "expression" | "javascript" | "js" | "python" | "mutation"
-        | "program" | "executable")
-}
-
-/// Whether an argument of this name says who gets something, also a single one.
-fn addressee_key(key: &str) -> bool {
-    recipient_key(key) || matches!(word_parts(key).concat().as_str(),
-        "channel" | "channelid" | "chatid" | "phone" | "phonenumber" | "tonumber" | "email" | "emailaddress"
-        | "toemail" | "attendee" | "participant" | "contact" | "guest" | "guests" | "invitee" | "invitees")
-}
-
-fn says_something(value: &Value) -> bool {
-    match value {
-        Value::Null | Value::Bool(false) => false,
-        Value::String(text) => !text.trim().is_empty(),
-        Value::Array(values) => !values.is_empty(),
-        Value::Object(map) => !map.is_empty(),
-        _ => true,
-    }
-}
-
-/// Whether `value` is an object or a list written as a text.
-fn is_packed(value: &Value) -> bool {
-    value.as_str().is_some_and(|text| text.trim_start().starts_with(['{', '[']))
-}
 
 /// Conservative: a false positive only costs one extra ask.
 const PAYMENT_WORDS: [&str; 12] = [
@@ -527,7 +491,9 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        request.beyond_offer = context.beyond_offer(request);
+        // One yes to a tool that does what its arguments say, tells nothing
+        // about the next call.
+        request.beyond_offer = context.names_action || !context.is_harmless(request);
         // Before `writable`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() { return Ok(None); }

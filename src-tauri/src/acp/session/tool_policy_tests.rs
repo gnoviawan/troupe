@@ -378,6 +378,11 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     let mut emptier = tool_call("draft", None, &[]);
     emptier.fields.raw_input = Some(json!({}));
     assert!(policies.details("child", &emptier).3.many_recipients);
+    // Nor do emptier ones in an update before it.
+    policies.note_crew_call("child", "draft", None, None, None, Some(&json!({})));
+    for request in [&call, &emptier] {
+        assert!(policies.details("child", request).3.many_recipients);
+    }
     policies.forget("child");
     assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
 }

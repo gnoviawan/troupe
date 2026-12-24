@@ -234,7 +234,10 @@ impl ToolPolicies {
         if kind.is_some() { seen.kind = kind; }
         if let Some(name) = name.filter(|name| !name.trim().is_empty()) { seen.name = Some(name.to_string()); }
         if let Some(title) = title.filter(|title| !title.trim().is_empty()) { seen.title = Some(title.to_string()); }
-        if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
+        if raw.is_some() {
+            let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
+            seen.guard.keep(&earlier);
+        }
     }
 
     pub(super) fn forget_crew(&mut self, session: &str) {

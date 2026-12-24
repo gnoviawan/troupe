@@ -1617,13 +1617,22 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
   There is an offer when the newest 5 that were answered are all allow-once. A refusal, an
   edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
   setting allowed is not counted.
-- There is no offer while the member has a rule for it, on or off, for what a guard would send
-  to the person anyway, for a tool that may send something to someone, run commands or code,
-  work a page or a screen (clicks, keys, typing) or take a query that can write, or for one
-  whose arguments decide what it does (`run_tool`, `manage_messages`, or any call with an
-  `action`): one yes to these says nothing about the next call. A yes to a call whose
-  arguments name who gets something (`to`, `attendees`, `channel`) does not count either.
-- `label` is the plain name of the tool (`Create draft`), because the rule covers every use of
+- There is no offer while the member has a rule for it, on or off, or for what a guard would
+  send to the person anyway.
+- Only calls the host recognises as harmless count, and only for those there is an offer:
+  - the agent's own `Read`, `Edit` and `Write`, when the call names its file;
+  - an app's tool, when the host knows every word of its name and every argument, at any depth.
+    The name has to be a plain verb on a note, a draft, a label, a list, a task, a ticket, an
+    event or a mail (`label_mail`, `update_ticket`). Mails can only be read and marked, and
+    events only read and made. The arguments have to be content, times, ids and the like, and
+    no value may be an address, a link, a path or packed JSON.
+
+  Everything else asks, also what is only unknown: sending, commands, clicks and typing,
+  queries, web addresses, an argument such as `attendees` or `send`, and names in another
+  language. The lists are in `src-tauri/src/crew/harmless.rs`. A tool whose arguments decide
+  what it does (`run_tool`, or any call with an `action`) gets no offer either: one yes says
+  nothing about the next call.
+- `label` is the plain name of the tool (`Label mail`), because the rule covers every use of
   it. `allFiles: true` means that the rule covers every file, not only those that were
   allowed; the client has to say so. `id` stays the same for one member, hire and match.
 - `accept` makes a rule with `offered: true` from the newest of those requests, without

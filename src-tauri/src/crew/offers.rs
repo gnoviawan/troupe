@@ -3,13 +3,14 @@
 //! member did without asking ([`DoneAlone`]). Both look back 7 days, and the
 //! ledger keeps 500 answered requests.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use serde::Serialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::approvals::{fired_guard, ApprovalRule, GuardContext, RuleMatch};
+use super::harmless::known_tool;
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{names_files, plain_name};
@@ -103,14 +104,14 @@ fn may_be_offered(
     request: &ApprovalRequest,
     registry: &[McpServerEntry],
 ) -> bool {
-    let known = GuardContext::from_raw(Some(&json!({})));
+    let nothing_said = GuardContext::from_raw(Some(&json!({})));
+    let tool_name = request.tool_name.as_deref().unwrap_or_default();
+    let is_known = known_tool(request.kind.as_deref(), tool_name, &BTreeSet::new()).is_some();
     let has_rule = crew
         .rules
         .iter()
         .any(|rule| rule.member_id == member.id && rule.matcher.covers(request));
-    !has_rule
-        && !known.beyond_offer(request)
-        && fired_guard(member, request, &known, registry).is_none()
+    !has_rule && is_known && fired_guard(member, request, &nothing_said, registry).is_none()
 }
 
 /// Whether a rule made from `request` covers every file.
