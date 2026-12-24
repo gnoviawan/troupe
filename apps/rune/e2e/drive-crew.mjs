@@ -11,7 +11,7 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, openSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
@@ -207,6 +207,20 @@ async function snap(name) {
 async function snapSettled(name) {
   await sleep(500)
   return snap(name)
+}
+
+/** For a page that fades in: shoots until two in a row are the same, so a slow runner gets it whole. */
+async function snapStill(name) {
+  const file = await snapSettled(name)
+  const path = join(out, file)
+  for (let tries = 0; tries < 7; tries += 1) {
+    const last = readFileSync(path)
+    await sleep(500)
+    await cmd({ cmd: 'snap', path })
+    if (last.equals(readFileSync(path))) return file
+  }
+  log(`snap ${name}: the screen never held still`)
+  return file
 }
 
 async function xdotool(args) {
@@ -491,7 +505,7 @@ async function run() {
     await openHire()
     await poll('the Hire page', { key: 'crew-hire-dialog' })
     await poll('the job picker prompt', { text: 'Who do you need?' })
-    return await snap('hire-page')
+    return await snapStill('hire-page')
   })
 
   await step('open the face picker from the avatar and close it with Escape', async () => {
@@ -1017,7 +1031,7 @@ async function run() {
       await clickKey('crew-apps-tab/1')
       const none = { key: 'crew-apps-no-catalog' }
       await pollAny('the app catalog', [{ keyPrefix: 'crew-apps-results-' }, none], 20_000)
-      const all = await snapSettled('settings-apps-all')
+      const all = await snapStill('settings-apps-all')
       await typeInto('crew-apps-search-input', 'notion')
       // Both name the search they answer, so the list from before it cannot pass.
       const answers = [

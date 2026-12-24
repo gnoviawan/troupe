@@ -6,9 +6,10 @@
 //! `useTerminalExitNotification` and `sendDesktopNotification`'s web half.
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use model::notify::chat::{self, ChatNotifier};
 use model::notify::terminal::{self as term_notify, IdleTracker};
@@ -17,6 +18,7 @@ use model::workspace::Tab;
 use serde_json::Value;
 
 use crate::State;
+use crate::crew::first_run::{Path, Step};
 
 /// Posts one notice for the shell. A click comes back through [`State::notification_clicked`]
 /// with the notice's [`Target::encode`].
@@ -30,6 +32,44 @@ pub fn set_notifier(notifier: Notifier) {
     let _ = NOTIFIER.set(notifier);
 }
 
+/// Whether the system lets this app show notifications.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permission {
+    Allowed,
+    /// The user was never asked; asking shows the system's prompt.
+    NotAsked,
+    Denied,
+    /// Nothing here can show one.
+    Unavailable,
+}
+
+/// One read of the system's [`Permission`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PermissionRead {
+    /// Counts up over the app's life, so a slow answer cannot replace a newer one.
+    pub number: u64,
+    /// Asks the user, where the system has a prompt.
+    pub ask: bool,
+}
+
+/// Reads the system's [`Permission`]. The answer comes back with its read through
+/// [`State::notification_permission`].
+pub type PermissionReader = fn(PermissionRead);
+
+static PERMISSION: OnceLock<PermissionReader> = OnceLock::new();
+
+/// The last [`PermissionRead`]'s number. Reload and a host switch put another [`State`] on
+/// screen, which then hears the answers to reads the one before it sent.
+static PERMISSION_READ: AtomicU64 = AtomicU64::new(0);
+
+/// Sets the shell's permission reader; call before the app runs. Without one the permission
+/// stays unknown.
+pub fn set_permission_reader(reader: PermissionReader) {
+    let _ = PERMISSION.set(reader);
+}
+
+const NEEDS_YOU: &str = "notifyOnAgentChatNeedsYou";
+
 pub struct NotifyUi {
     chat: ChatNotifier,
     idle: IdleTracker,
@@ -42,6 +82,16 @@ pub struct NotifyUi {
     pub(crate) pending_terminal: Option<(String, String)>,
     /// Clicks the browser's notifications reported, waiting for the next poll.
     pub(crate) clicks: Rc<RefCell<VecDeque<String>>>,
+    /// Waiting requests the approvals ledger pinged for (`crew::notices`): the chat notifier
+    /// stays quiet about them when their chat loads.
+    pub(crate) ledger_pinged: BTreeSet<String>,
+    /// The shell's last answer about the system permission; none before it answers.
+    pub(crate) permission: Option<Permission>,
+    /// Reads up to this one are answered or out of date.
+    permission_heard: u64,
+    /// Permission reads the shell was sent.
+    #[cfg(test)]
+    pub(crate) permission_reads: Vec<PermissionRead>,
     /// Every notice posted, for the tests.
     #[cfg(test)]
     pub(crate) sent: Vec<Notice>,
@@ -56,6 +106,11 @@ impl Default for NotifyUi {
             visible: true,
             pending_terminal: None,
             clicks: Rc::default(),
+            ledger_pinged: BTreeSet::new(),
+            permission: None,
+            permission_heard: 0,
+            #[cfg(test)]
+            permission_reads: Vec::new(),
             #[cfg(test)]
             sent: Vec::new(),
         }
@@ -64,7 +119,7 @@ impl Default for NotifyUi {
 
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
-    s.notify.focused = focused;
+    s.window_focused(focused);
 }
 
 impl State {
@@ -73,7 +128,53 @@ impl State {
         self.settings.get(key) != &Value::Bool(false)
     }
 
-    fn window_watched(&self) -> bool {
+    /// The window took or lost focus. Coming back from the system's settings may have changed the
+    /// permission the first run's Apps step shows.
+    pub(crate) fn window_focused(&mut self, focused: bool) {
+        self.notify.focused = focused;
+        if focused && self.onboarding_shown() && self.first_run.crew.path == Path::Crew(Step::Apps) {
+            self.read_notification_permission(false);
+        }
+    }
+
+    pub(crate) fn notifies_needs_you(&self) -> bool {
+        self.notify_setting(NEEDS_YOU)
+    }
+
+    /// Reads the system permission again, or asks the user for it.
+    pub(crate) fn read_notification_permission(&mut self, ask: bool) {
+        let request = PermissionRead { number: PERMISSION_READ.fetch_add(1, Ordering::Relaxed) + 1, ask };
+        #[cfg(test)]
+        self.notify.permission_reads.push(request);
+        if let Some(read) = PERMISSION.get() {
+            log::info!("[notify] {} the notification permission", if ask { "asking for" } else { "reading" });
+            read(request);
+        }
+    }
+
+    /// The shell's answer to a permission read. The user's own answer to the prompt also outdates
+    /// the reads sent while it was open.
+    pub fn notification_permission(&mut self, read: PermissionRead, permission: Permission) {
+        if !read.ask && read.number <= self.notify.permission_heard {
+            log::info!("[notify] a newer answer replaced this permission read");
+            return;
+        }
+        self.notify.permission_heard = if read.ask { PERMISSION_READ.load(Ordering::Relaxed) } else { read.number };
+        log::info!("[notify] the notification permission is {permission:?}");
+        self.notify.permission = Some(permission);
+    }
+
+    /// "Allow notifications": turns the "needs you" notices on, and asks the system once.
+    pub(crate) fn allow_needs_you_notices(&mut self) {
+        if !self.notifies_needs_you() {
+            self.set_setting(NEEDS_YOU, Value::Bool(true));
+        }
+        if self.notify.permission == Some(Permission::NotAsked) {
+            self.read_notification_permission(true);
+        }
+    }
+
+    pub(crate) fn window_watched(&self) -> bool {
         self.notify.focused && self.notify.visible
     }
 
@@ -152,20 +253,29 @@ impl State {
         changed |= self.show_pending_terminal();
 
         let viewing = match self.notify_active_tab() {
-            Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
+            // A Crew page in Code covers the tabs.
+            _ if !self.window_watched() || self.code_page_on().is_some() => None,
+            // Crew covers Code's tabs.
+            _ if self.in_crew() => self.crew_viewed_chat(),
+            Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
             _ => None,
         };
         let snapshot = chat::snapshot(
             &self.session.chat.acp,
             viewing,
             self.notify_setting("notifyOnAgentChatTurnFinished"),
-            self.notify_setting("notifyOnAgentChatNeedsYou"),
+            self.notifies_needs_you(),
         );
         let step = self.notify.chat.step(snapshot, now);
         if !step.deferred.is_empty() {
             log::info!("[notify] {} chat finished ping(s) deferred: a background command runs", step.deferred.len());
         }
         for event in step.send {
+            if let chat::Event::NeedsApproval { session_id, request_id } = &event
+                && (self.notify.ledger_pinged.contains(request_id) || self.crew_request_listed(session_id, request_id))
+            {
+                continue;
+            }
             let session_id = event.session_id();
             let session = self.session.chat.acp.sessions.get(session_id);
             let project = session
@@ -220,7 +330,7 @@ impl State {
         self.post_notice(term_notify::exit_notice(id, project.as_deref(), &name, exit_code));
     }
 
-    fn post_notice(&mut self, notice: Notice) {
+    pub(crate) fn post_notice(&mut self, notice: Notice) {
         let kind = match &notice.target {
             Some(Target::Chat(_)) => "chat",
             Some(Target::Terminal(_)) => "terminal",
@@ -243,6 +353,9 @@ impl State {
     pub fn notification_clicked(&mut self, target: &str) {
         match Target::decode(target) {
             Some(Target::Chat(session_id)) => {
+                if self.open_crew_notice(&session_id) {
+                    return;
+                }
                 log::info!("[notify] a click opens its chat");
                 self.route = crate::Route::Workspace;
                 self.open_chat(&session_id);
