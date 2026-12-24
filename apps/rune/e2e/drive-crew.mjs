@@ -1016,6 +1016,51 @@ async function run() {
     return `${details}, ${looked}, ${added}, ${edit}`
   })
 
+  await step('let Ana look around, with a list of the fake shop to look at', async () => {
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-initiative')
+    const shows = [{ key: 'crew-initiative-levels' }, { key: 'crew-initiative-unsupported' }]
+    await pollAny('the Initiative tab', shows, 20_000)
+    if (!(await countElements({ key: 'crew-initiative-levels' }))) {
+      await clickKey('crew-about-back')
+      return skipped('this host has no crew initiative yet')
+    }
+    if (!orders) {
+      await clickKey('crew-about-back')
+      return skipped('Ana has no app to look at')
+    }
+    const quiet = await snapSettled('initiative-quiet')
+    // The first thing to look at is picked before she starts.
+    await clickKey('crew-initiative-level-suggest')
+    await poll('the look to add', { key: 'crew-look-form' }, 10_000)
+    await sleep(500)
+    await openMenu('crew-source-app-pick', 'crew-source-app-menu')
+    await clickKey('crew-source-app-item0')
+    await openMenu('crew-source-tool-pick', 'crew-source-tool-menu')
+    const tools = { keyPrefix: 'crew-source-tool-item', text: 'List messages' }
+    const tool = await poll('the messages in the menu', tools, 10_000)
+    await sleep(500)
+    await clickKey(tool.key)
+    await clickKey('crew-source-look')
+    await poll('what the app has now', { key: 'crew-source-found' }, 60_000)
+    const look = await snapSettled('initiative-look')
+    await clickKey('crew-look-save')
+    await pollGone('the look dialog', { key: 'crew-look-form' }, 60_000)
+    const line = { keyPrefix: 'crew-look-line-', contains: 'List messages' }
+    await poll('what Ana looks at', line, 15_000)
+    const suggest = await snapSettled('initiative-suggest')
+    await clickKey('crew-about-back')
+    await clickKey('crew-settings')
+    await clickKey('crew-settings-nav-initiative')
+    // Settings only says where a member looks once they may suggest.
+    await poll('her row in Settings', { contains: 'Looks at Fake shop' }, 15_000)
+    const settings = await snapSettled('settings-initiative')
+    await clickKey('crew-settings-back')
+    await poll('Ana in the rail again', { key: 'crew-member-ana-2' }, 10_000)
+    await waitForComposerReady()
+    return `${quiet}, ${look}, ${suggest}, ${settings}`
+  })
+
   await step("start one of the crew's ideas on Today and put another away", async () => {
     const script = join(import.meta.dirname, 'ideas.ts')
     const ready = join(out, 'server', 'fixture-ready')
