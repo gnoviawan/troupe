@@ -12,7 +12,6 @@ use super::super::chat_modes::ChatMode;
 use super::*;
 use crate::acp::chat_turn::{live_owner, owner_for_send};
 use crate::acp::claude_limit::real_loop_tests::{texts, Host};
-use crate::acp::config::AgentConfig;
 use crate::acp::limit_runtime::{relaunch, send_notice, Relaunch};
 use crate::crew::requests::{ApprovalRequest, RequestState};
 use crate::crew::{chat::open_member_chat, installed_for_test, test_member};
@@ -44,14 +43,15 @@ impl Crew {
         self.store.upsert_member(member, None).unwrap();
     }
 
-    /// The home chat of member `id`, on a scripted agent that reads `env`.
+    /// The home chat of member `id`, on a scripted agent that reads `env` and
+    /// runs as the agent the member names: its modes are judged as that one's.
     async fn open(&self, id: &str, env: &[(&str, &str)]) -> SessionId {
         let mut vars = vec![("MOCK_SESSION_IDS", "unique")];
         vars.extend(env);
-        self.open_on(id, self.host.mock_agent_config(&vars)).await
-    }
-
-    async fn open_on(&self, id: &str, config: AgentConfig) -> SessionId {
+        let mut config = self.host.mock_agent_config(&vars);
+        let state = self.store.state();
+        let agent = registry_id(&state.member(id).unwrap().brain.agent_id);
+        config.config_id = Some(format!("acp-registry:{agent}"));
         let resolve = move |_: &str| Some(config.clone());
         let chat = open_member_chat(&self.host.acp, &self.store, id, &resolve).await;
         let chat = SessionId(chat.expect("the member chat opens"));
@@ -664,19 +664,16 @@ async fn an_agent_that_answers_an_option_with_nothing_is_checked_too() {
     let Some(crew) = Crew::start().await else {
         return;
     };
-    let vars = [
-        ("MOCK_SESSION_IDS", "unique"),
+    let env = [
         ("MOCK_MODES", CLAUDE_LIKE),
         ("MOCK_MODE_OPTION", "1"),
         ("MOCK_SET_MODE_STAY", "option"),
     ];
-    let mut config = crew.host.mock_agent_config(&vars);
-    config.config_id = Some("acp-registry:factory-droid".into());
     let id = "asking-droid";
     crew.set(id, |member| {
         member.brain.agent_id = "acp-registry:factory-droid".into();
     });
-    let chat = crew.open_on(id, config).await;
+    let chat = crew.open(id, &env).await;
     match crew.turn(&chat).await {
         Err(PromptTurnError::CannotAsk(refusal)) => {
             assert_eq!(refusal.why, CannotAskWhy::NotSet("default".into()));
@@ -724,17 +721,9 @@ async fn a_goose_member_is_put_in_the_mode_that_approves_each_call() {
         return;
     };
     let id = "asking-goose";
-    crew.set(id, |member| {
-        member.brain.agent_id = "acp-registry:goose".into()
-    });
+    let goose = |member: &mut CrewMember| member.brain.agent_id = "acp-registry:goose".into();
     let modes = "auto;auto,approve,smart_approve,chat";
-    let mut config = crew
-        .host
-        .mock_agent_config(&[("MOCK_SESSION_IDS", "unique"), ("MOCK_MODES", modes)]);
-    config.config_id = Some("acp-registry:goose".into());
-    let resolve = move |_: &str| Some(config.clone());
-    let chat = open_member_chat(&crew.host.acp, &crew.store, id, &resolve).await;
-    let chat = SessionId(chat.unwrap());
+    let chat = crew.hire(id, modes, goose).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
     assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
     assert_eq!(crew.asks(id), asks(AskLevel::First, "approve"));

@@ -262,10 +262,7 @@ impl MemberChats for HostMemberChats {
         let Some(crew) = super::installed().map(|crew| crew.state()) else {
             return futures::future::ready(StartOutcome::Unknown).boxed();
         };
-        let chat = crew
-            .member(hire.member.as_str())
-            .filter(|member| super::initiative::hire(member).as_ref() == Some(hire))
-            .and_then(|member| member.chat_id.clone());
+        let chat = super::initiative::home_chat(&crew, hire);
         super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
     }
 

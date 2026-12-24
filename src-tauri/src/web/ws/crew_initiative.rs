@@ -372,7 +372,8 @@ async fn start(
             IdeaStartError::Chat(StartError::Unavailable(reason)) => {
                 Refusal::new("CREW_CHAT_FAILED", reason)
             }
-            IdeaStartError::Chat(StartError::Paused | StartError::Cancelled) => {
+            IdeaStartError::Chat(StartError::Cancelled) => Refusal::stopped(),
+            IdeaStartError::Chat(StartError::Paused) => {
                 Refusal::new("CREW_CHAT_FAILED", "the member could not take the idea now")
             }
         })?;

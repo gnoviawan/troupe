@@ -33,7 +33,7 @@ use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
 pub(super) struct Host {
     te: TestEngine,
-    service: Arc<AutomationService>,
+    pub(super) service: Arc<AutomationService>,
     pub(super) crew: Arc<CrewStore>,
     pub(super) env: HandlerEnv,
     out: crate::web::ws::OutboundReceiver,
