@@ -368,6 +368,7 @@ async fn start(
             IdeaStartError::Chat(StartError::MemberGone) => {
                 Refusal::unknown_member(idea.hire.member.as_str())
             }
+            IdeaStartError::Chat(StartError::CannotAsk(refusal)) => Refusal::cannot_ask(&refusal),
             IdeaStartError::Chat(StartError::Unavailable(reason)) => {
                 Refusal::new("CREW_CHAT_FAILED", reason)
             }
@@ -405,3 +406,7 @@ fn unmute(
 #[cfg(test)]
 #[path = "crew_initiative_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "crew_initiative_start_tests.rs"]
+mod start_tests;

@@ -4,10 +4,12 @@
 use rusqlite::Connection;
 
 use super::initiative::{
-    Answer, Draft, IdeaState, Level, SettingsChange, StartOutcome, IDEA_LIFETIME_MS,
+    Answer, Draft, IdeaState, Level, SettingsChange, StartOutcome, IDEA_LIFETIME_MS, IDEA_RETRY_MS,
+    MAX_LOOKS_PER_MEMBER,
 };
 use super::looks_tests::{ana, change, closed, draft, host_with, source, vip, Host, MINUTE, T0};
 use super::model::RunStatus;
+use super::service::ServiceError;
 use super::store::AutomationStore;
 use super::test_support::suggesting;
 
@@ -184,4 +186,107 @@ async fn a_turn_that_ran_before_shows_the_text_it_ran_with() {
         assert_eq!(started.body.text, shown);
         assert_eq!(started.body.maybe_sent, None);
     }
+}
+
+#[tokio::test]
+async fn a_look_that_cannot_be_read_takes_one_of_the_places() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("automations.sqlite");
+    let host = host_with(AutomationStore::open(&path).unwrap());
+    let broken = host.look(&ana()).await;
+    for _ in 1..MAX_LOOKS_PER_MEMBER {
+        host.look(&ana()).await;
+    }
+    Connection::open(&path)
+        .unwrap()
+        .execute(
+            "UPDATE automation SET trigger_json = '{\"kind\":\"later\"}' WHERE id = ?1",
+            [broken.id.as_str()],
+        )
+        .unwrap();
+    assert_eq!(
+        host.store().looks(&ana()).unwrap().len(),
+        MAX_LOOKS_PER_MEMBER - 1
+    );
+    let one_more = host.service.save_look(&ana(), None, None, source()).await;
+    assert!(matches!(one_more, Err(ServiceError::InvalidInput(_))));
+}
+
+#[tokio::test]
+async fn an_old_idea_in_a_state_of_a_newer_build_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("automations.sqlite");
+    let host = host_with(AutomationStore::open(&path).unwrap());
+    let look = host.looking(&ana()).await;
+    let titles = ["later", "dismissed", "waits"];
+    let drafts = titles.map(|title| draft(title, "mail")).to_vec();
+    host.think(&ana(), &look, drafts);
+    let db = Connection::open(&path).unwrap();
+    for state in ["later", "dismissed"] {
+        let changed = db
+            .execute(
+                "UPDATE crew_idea SET state = ?1 WHERE json_extract(idea_json, '$.title') = ?1",
+                [state],
+            )
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+    let long_after = T0 + 100 * IDEA_LIFETIME_MS;
+    assert_eq!(host.store().prune_ideas(long_after).unwrap(), 1);
+    let states: Vec<String> = db
+        .prepare("SELECT state FROM crew_idea ORDER BY state")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(states, ["later", "new"]);
+}
+
+#[tokio::test]
+async fn an_idea_that_comes_back_unsent_waits_another_day_with_its_text() {
+    for outcome in [
+        StartOutcome::NotSent,
+        StartOutcome::Stopped,
+        StartOutcome::Unknown,
+    ] {
+        let host = host();
+        let idea = host.idea().await;
+        let state = || host.store().idea(&idea.id).unwrap().unwrap().state;
+        host.te.clock.set(idea.expires_at - 1);
+        let edited = Some("Answer Sam in Dutch".to_string());
+        host.service.claim_idea(&idea.id, edited).unwrap();
+        let back_at = idea.expires_at + MINUTE;
+        host.te.clock.set(back_at);
+        let back = host.service.end_start(&idea.id, outcome.clone()).unwrap();
+        assert_eq!(back.body.text, "Answer Sam in Dutch");
+        assert!(back.body.edited);
+        assert_eq!(back.expires_at, back_at + IDEA_RETRY_MS);
+
+        host.te.clock.set(back.expires_at - 1);
+        host.te.engine.tick();
+        assert_eq!(state(), IdeaState::New, "{outcome:?}");
+        host.te.clock.set(back.expires_at);
+        host.te.engine.tick();
+        assert_eq!(state(), IdeaState::Expired, "{outcome:?}");
+    }
+}
+
+#[tokio::test]
+async fn only_a_stopped_start_gives_the_next_one_another_turn() {
+    let host = host();
+    let idea = host.idea().await;
+    let first = format!("idea-{}", idea.id);
+    let turn_after = |outcome: StartOutcome| {
+        let claimed = host.service.claim_idea(&idea.id, None).unwrap();
+        host.service.end_start(&idea.id, outcome).unwrap();
+        claimed.turn_id()
+    };
+    assert_eq!(turn_after(StartOutcome::NotSent), first);
+    assert_eq!(turn_after(StartOutcome::Unknown), first);
+    assert_eq!(turn_after(StartOutcome::Stopped), first);
+    assert_eq!(turn_after(StartOutcome::Stopped), format!("{first}-1"));
+    assert_eq!(turn_after(StartOutcome::NotSent), format!("{first}-2"));
+    let sent = StartOutcome::Sent("chat-ana".to_string());
+    assert_eq!(turn_after(sent), format!("{first}-2"));
 }

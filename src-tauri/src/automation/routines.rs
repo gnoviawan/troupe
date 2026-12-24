@@ -691,7 +691,7 @@ impl AutomationService {
                 Err(ServiceError::NotFound(_)) => {}
                 Err(error) => {
                     log::error!(
-                        "[Automation] routine {} of a let-go member not deleted: {error}",
+                        "[Automation] automation {} of a let-go member not deleted: {error}",
                         routine.id
                     );
                     failed = failed.or(Some(error));
@@ -699,7 +699,7 @@ impl AutomationService {
             }
         }
         if deleted > 0 {
-            log::info!("[Automation] deleted {deleted} routine(s) of a member who was let go");
+            log::info!("[Automation] deleted {deleted} automation(s) of a member who was let go");
         }
         // Last, so no look that is still there can leave another idea.
         if let Err(error) = store.delete_initiative(member, made_before) {

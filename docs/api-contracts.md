@@ -617,7 +617,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId, revision?}` cancels its run and returns `{}`, also when it was already deleted; a stale `revision` is `REVISION_CONFLICT` and deletes nothing. |
-| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. |
+| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas}`: what members may do unasked, their looks and their ideas (see Crew initiative). |
@@ -1287,7 +1287,7 @@ stays `skipped`.
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
 of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
-`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_ROUTINES_FAILED` and
+`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`, `CREW_ROUTINES_FAILED` and
 `CREW_ROUTINES_UNAVAILABLE` (the host has no automation service). A replayed
 refusal keeps the code and message but not `err.details`.
 
@@ -1492,7 +1492,7 @@ CrewIdea = {
   is there. `everyMs` moves the member's looks in the same write.
 - **A look's `source`** is the `app_items` object of event routines (see Event
   routines) without `every_ms` and `active_hours`; one that has either is refused. A
-  member has at most 4 looks. `lookId` changes a look and needs `baseRevision`. A new
+  member has at most 4 looks, counting those that cannot be read. `lookId` changes a look and needs `baseRevision`. A new
   one is on unless `enabled` is `false`; an edit that leaves it out keeps it. The app is
   asked first, with the refusals of event routines, when the look will be on and did
   not watch the same list before. Any save of a look cancels its run, and a look that
@@ -1547,19 +1547,22 @@ CrewIdea = {
   wait is dropped, never cut. `source` is the look's label. The view has every idea that
   waits and those answered in the last 7 days, at most 20 per member, newest first.
 - **Start** sends `Idea · <title>`, a blank line and the text as a user turn with the id
-  `idea-<ideaId>`. `text` replaces the idea's own (1 to 2048 bytes, `edited`); one
+  `idea-<ideaId>`. A start that a person stops before the agent got it never runs, so the
+  next one has another id: `idea-<ideaId>-<n>` after `n` stopped starts. `text` replaces the idea's own (1 to 2048 bytes, `edited`); one
   with characters that do not show or that reorder others is `VALIDATION_ERROR`, and the
   idea stays as it was. `\r\n` becomes `\n`. The idea is
   `starting` until the member's agent took the turn, for up to 120 seconds while the chat
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
-  again and keeps the edited text. Two starts send one turn: the second is
+  again, keeps the edited text and waits at least another day (`expiresAt`). When the
+  member cannot ask first (see [Members that ask first](#members-that-ask-first)) the
+  answer is `CREW_CANNOT_ASK_FIRST` with a message for the person. Two starts send one turn: the second is
   `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
   the member's chat: the idea is `started` with the text that was sent when it is there,
   and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
   that finds the turn sends nothing and shows the text that ran.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
   either for 10 minutes, unless the idea is over 3 days old by then. The same answer again changes nothing. An idea nobody answers
-  is `expired` after 3 days.
+  is `expired` after 3 days, or a day after its last start that was not sent when that is later.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
 - **Rows that cannot be read**, as after a downgrade, are left out and stay stored. They
@@ -1569,7 +1572,7 @@ CrewIdea = {
 
 Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
 (`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
-`CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`,
+`CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
 `CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
 service). A replayed refusal keeps the code and message but not `err.details`.
 
@@ -2019,7 +2022,7 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
 
-- `send_prompt` answers `CREW_CANNOT_ASK_FIRST` with a message for the user.
+- `send_prompt`, `crew_idea_start` and `crew_routine_ask` answer `CREW_CANNOT_ASK_FIRST` with a message for the user.
 - A turn in a group and a routine fail with the reason `cannot_ask_first`.
 - When the host started the turn (a routine, a group, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message. The updates of a refused wake go with the chat's next turn.
 

@@ -11,6 +11,7 @@ use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
 use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
+use crate::crew::asking::CannotAsk;
 use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
 use crate::crew::routine_watch::{routine_view, routines};
@@ -112,6 +113,11 @@ impl Refusal {
 
     pub(super) fn unknown_member(id: &str) -> Self {
         Self::new("not_found", format!("no crew member is named {id}"))
+    }
+
+    /// The message says what helps, and the person reads it.
+    pub(super) fn cannot_ask(refusal: &CannotAsk) -> Self {
+        Self::new(CannotAsk::CODE, refusal.to_string())
     }
 
     pub(super) fn reply(self, id: String) -> WsReply {
@@ -427,6 +433,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         ),
         StartError::MemberGone => Refusal::unknown_member(&asked.member_id),
         StartError::Paused => Refusal::new("CREW_PAUSED", "the member is paused"),
+        StartError::CannotAsk(refusal) => Refusal::cannot_ask(&refusal),
         StartError::Unavailable(reason) => Refusal::new("CREW_CHAT_FAILED", reason),
         StartError::Cancelled => Refusal::new("CREW_CHAT_FAILED", "the request was cancelled"),
     })?;

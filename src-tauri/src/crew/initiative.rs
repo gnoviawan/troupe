@@ -20,7 +20,7 @@ use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::AcpManager;
-use crate::automation::initiative::{turn_id, Hire, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
@@ -188,7 +188,8 @@ pub struct IdeaHost {
 /// Sends the idea `id` to its member's home chat, with `text` when the person
 /// edited it, and answers the chat once the member's agent accepted it. The
 /// turn id is the idea's, so a start that is repeated after a crash finds the
-/// turn that already ran. Goes on when the caller stops waiting.
+/// turn that already ran (see [`crate::automation::initiative::Idea::turn_id`]).
+/// Goes on when the caller stops waiting.
 pub async fn start_idea(
     host: IdeaHost,
     id: &str,
@@ -204,7 +205,7 @@ pub async fn start_idea(
         let turn = Turn {
             content: text.clone(),
             record: text,
-            turn_id: turn_id(&idea.id),
+            turn_id: idea.turn_id(),
             origin: TurnOrigin::User,
             max_wait: host.busy_wait,
         };
@@ -223,6 +224,8 @@ pub async fn start_idea(
         let outcome = match &started {
             Ok(started) if started.running.is_some() => StartOutcome::Sent(started.chat.0.clone()),
             Ok(started) => StartOutcome::Found(started.chat.0.clone()),
+            // Nothing else cancels it.
+            Err(StartError::Cancelled) => StartOutcome::Stopped,
             Err(_) => StartOutcome::NotSent,
         };
         match host.service.end_start(&idea.id, outcome) {

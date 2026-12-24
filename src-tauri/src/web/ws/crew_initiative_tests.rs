@@ -31,17 +31,24 @@ use crate::web::prompt_turn::{
 use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
-struct Host {
+pub(super) struct Host {
     te: TestEngine,
     service: Arc<AutomationService>,
-    crew: Arc<CrewStore>,
-    env: HandlerEnv,
+    pub(super) crew: Arc<CrewStore>,
+    pub(super) env: HandlerEnv,
     out: crate::web::ws::OutboundReceiver,
     _installed: test_install::Installed,
 }
 
 /// A host whose crew has `id`, with one app. Its clock stands at the hire.
 fn host(id: &str) -> Host {
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    host_on(id, &acp, &relay)
+}
+
+/// [`host`] on agents of the test's own.
+pub(super) fn host_on(id: &str, acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>) -> Host {
     let crew = crate::crew::installed_for_test();
     crew.upsert_member(crate::crew::test_member(id), None)
         .unwrap();
@@ -63,13 +70,11 @@ fn host(id: &str) -> Host {
     let hired_at = crew.state().member(id).unwrap().created_at;
     te.clock.set(i64::try_from(hired_at).unwrap());
     let service = Arc::new(AutomationService::new(te.engine.clone(), no_history()));
-    let relay = Arc::new(WsRelaySink::new());
-    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
     let registry = Arc::new(ProjectRegistry::new());
     let (tx, out) = test_outbound();
     let subs = Arc::new(Subscriptions::default());
     Host {
-        env: test_env(&acp, &relay, &registry, &tx, &subs),
+        env: test_env(acp, relay, &registry, &tx, &subs),
         _installed: test_install::install(service.clone()),
         te,
         service,
@@ -80,7 +85,12 @@ fn host(id: &str) -> Host {
 
 impl Host {
     /// Sends `request` as a client does; `command` is its command id.
-    async fn send(&self, request: &str, command: Option<&str>, payload: Value) -> WsReply {
+    pub(super) async fn send(
+        &self,
+        request: &str,
+        command: Option<&str>,
+        payload: Value,
+    ) -> WsReply {
         let mut wire = json!({ "id": "r", "type": request, "payload": payload });
         if let Some(command) = command {
             wire["command_id"] = json!(command);
@@ -117,13 +127,13 @@ impl Host {
     }
 
     /// The view of one member, without the others that share the crew.
-    async fn view(&self, member: &str) -> Value {
+    pub(super) async fn view(&self, member: &str) -> Value {
         self.ok("crew_initiative", None, json!({ "memberId": member }))
             .await
     }
 
     /// An idea of `member`, left by a look of its own.
-    async fn idea(&self, member: &str) -> String {
+    pub(super) async fn idea(&self, member: &str) -> String {
         let set = json!({ "memberId": member, "baseRevision": 0, "level": "suggest" });
         let command = format!("{member}-set");
         self.ok("crew_initiative_set", Some(&command), set).await;
@@ -154,12 +164,12 @@ impl Host {
             .to_string()
     }
 
-    fn state(&self, idea: &str) -> IdeaState {
+    pub(super) fn state(&self, idea: &str) -> IdeaState {
         self.te.store.idea(idea).unwrap().unwrap().state
     }
 
     /// Makes `chat` the member's home chat.
-    fn home_chat(&self, member: &str, chat: &str) {
+    pub(super) fn home_chat(&self, member: &str, chat: &str) {
         let hire = self.crew.state().member(member).unwrap().created_at;
         self.crew
             .set_member_chat(&MemberId::parse(member).unwrap(), hire, Some(chat))

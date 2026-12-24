@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::StopReason;
 use futures::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
+use super::asking::CannotAsk;
 use super::chat::AgentResolver;
 use super::model::MemberId;
 use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
@@ -136,6 +137,7 @@ impl HostMemberChats {
             StartError::Paused => RoutinePostError::Paused,
             StartError::Busy => RoutinePostError::Busy,
             StartError::MemberGone => RoutinePostError::MemberGone,
+            StartError::CannotAsk(_) => RoutinePostError::Unavailable(CannotAsk::REASON),
             StartError::Unavailable(reason) => RoutinePostError::Unavailable(reason),
             StartError::Cancelled => RoutinePostError::Cancelled,
         })?;

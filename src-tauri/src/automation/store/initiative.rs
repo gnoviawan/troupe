@@ -15,8 +15,8 @@ use super::{
 use crate::automation::events::{day_start, EventTrigger};
 use crate::automation::initiative::{
     Answer, Draft, Hire, Idea, IdeaBody, IdeaState, Level, Settings, SettingsChange, StartOutcome,
-    IDEA_LIFETIME_MS, MAX_IDEAS_PER_LOOK, MAX_LOOKS_PER_MEMBER, MAX_OPEN_IDEAS, REPEAT_WINDOW_MS,
-    RESTORE_WINDOW_MS,
+    IDEA_LIFETIME_MS, IDEA_RETRY_MS, MAX_IDEAS_PER_LOOK, MAX_LOOKS_PER_MEMBER, MAX_OPEN_IDEAS,
+    REPEAT_WINDOW_MS, RESTORE_WINDOW_MS,
 };
 use crate::automation::model::{
     wire_name, Automation, AutomationId, RunId, RunStatus, SettledStatus, Trigger,
@@ -180,7 +180,7 @@ impl AutomationStore {
 
     /// Stores a look of `hire`: a new one without `base_revision`. It checks
     /// as often as the member's settings say when this writes. `None` when
-    /// the member has as many looks as it can.
+    /// the member has as many looks as it can, with those that cannot be read.
     pub fn save_look(
         &self,
         hire: &Hire,
@@ -196,7 +196,7 @@ impl AutomationStore {
         let saved = if let Some(base) = base_revision {
             save_approved_in(&tx, &look, base, enabled, now_ms)?
         } else {
-            if looks_in(&tx, &self.unreadable, hire)?.len() >= MAX_LOOKS_PER_MEMBER {
+            if count_looks(&tx, hire)? >= MAX_LOOKS_PER_MEMBER {
                 return Ok(None);
             }
             look.enabled = enabled.unwrap_or(true);
@@ -405,8 +405,9 @@ impl AutomationStore {
         })
     }
 
-    /// Ends a start: `started` in the chat it went to, or back to waiting. A
-    /// turn that ran before shows the text it ran with, not a later edit.
+    /// Ends a start: `started` in the chat it went to, or back to waiting,
+    /// with its text and time for another start. A turn that ran before shows
+    /// the text it ran with, not a later edit.
     pub fn end_start(
         &self,
         id: &str,
@@ -418,8 +419,9 @@ impl AutomationStore {
             if !matches!(idea.state, IdeaState::Starting | IdeaState::New) {
                 return Err(IdeaRefusal::Closed(idea.state));
             }
-            let body = &mut idea.body;
             (idea.state, idea.answered_at) = (IdeaState::New, None);
+            idea.expires_at = idea.expires_at.max(now_ms + IDEA_RETRY_MS);
+            let body = &mut idea.body;
             match outcome {
                 StartOutcome::Sent(chat) => body.chat_id = Some(chat),
                 StartOutcome::Found(chat) => {
@@ -429,6 +431,13 @@ impl AutomationStore {
                     }
                 }
                 StartOutcome::NotSent => return Ok(()),
+                StartOutcome::Stopped => {
+                    // The next start has another turn id, so it finds nothing
+                    // of an earlier one.
+                    body.stopped_starts += 1;
+                    body.maybe_sent = None;
+                    return Ok(());
+                }
                 StartOutcome::Unknown => {
                     body.maybe_sent
                         .get_or_insert_with(|| (body.text.clone(), body.edited));
@@ -493,10 +502,12 @@ impl AutomationStore {
         }
         change(&tx, &mut idea)?;
         tx.execute(
-            "UPDATE crew_idea SET state = ?1, answered_at = ?2, idea_json = ?3 WHERE id = ?4",
+            "UPDATE crew_idea SET state = ?1, answered_at = ?2, expires_at = ?3, idea_json = ?4
+             WHERE id = ?5",
             params![
                 wire_name(&idea.state),
                 idea.answered_at,
+                idea.expires_at,
                 serde_json::to_string(&idea.body)?,
                 idea.id
             ],
@@ -523,9 +534,12 @@ impl AutomationStore {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Forgets old ideas that ended. One in a state this build does not know
+    /// stays.
     pub fn prune_ideas(&self, now_ms: i64) -> StoreResult<usize> {
         Ok(self.conn()?.execute(
-            "DELETE FROM crew_idea WHERE created_at < ?1 AND state NOT IN ('new', 'starting')",
+            "DELETE FROM crew_idea WHERE created_at < ?1
+               AND state IN ('started', 'dismissed', 'muted', 'expired')",
             params![now_ms - IDEA_RETENTION_MS],
         )?)
     }
@@ -605,6 +619,7 @@ fn keep_ideas(
             chat_id: None,
             muted_topic: false,
             maybe_sent: None,
+            stopped_starts: 0,
         };
         tx.execute(
             "INSERT INTO crew_idea (id, member_id, hire, look_id, run_id, topic, title_hash,
@@ -643,6 +658,15 @@ fn unmute(db: &Connection, hire: &Hire, topic: &str) -> StoreResult<usize> {
         "DELETE FROM crew_topic_muted WHERE member_id = ?1 AND hire = ?2 AND topic = ?3",
         params![hire.member.as_str(), hire.at, topic],
     )?)
+}
+
+fn count_looks(db: &Connection, hire: &Hire) -> StoreResult<usize> {
+    let looks: i64 = db.query_row(
+        &format!("SELECT COUNT(*) FROM automation WHERE deleted_at IS NULL AND {LOOKS}"),
+        params![Scope::member_key(&hire.member), hire.at],
+        |r| r.get(0),
+    )?;
+    Ok(usize::try_from(looks).unwrap_or(0))
 }
 
 /// The looks of `hire` that this build can read.

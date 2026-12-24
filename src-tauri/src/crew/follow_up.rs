@@ -7,8 +7,8 @@
 //! is visible instead of silently dropped. After a restart [`resume_queued`]
 //! goes on with what is still queued. The turn id is the same each time, so a
 //! chat that already took an edit does not run it again. A turn the crew
-//! starts in that chat, for a group or a routine, waits for the edit. A
-//! member that cannot ask first and a Stop end the edit at once.
+//! starts in that chat, for a group, a routine or an idea, waits for the edit.
+//! A member that cannot ask first and a Stop end the edit at once.
 use std::sync::Arc;
 use std::time::Duration;
 

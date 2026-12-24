@@ -28,7 +28,7 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::agents::AgentRegistry;
-use super::initiative::{turn_id, Hire, StartOutcome};
+use super::initiative::{Hire, StartOutcome};
 use super::looks::is_look_graph;
 use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
@@ -271,7 +271,7 @@ impl Engine {
             let turn = self
                 .member_chats
                 .as_ref()
-                .map(|chats| chats.find_turn(&idea.hire, turn_id(&idea.id)));
+                .map(|chats| chats.find_turn(&idea.hire, idea.turn_id()));
             let engine = Arc::clone(self);
             self.tasks.spawn(async move {
                 let outcome = match turn {

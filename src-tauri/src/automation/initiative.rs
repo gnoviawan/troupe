@@ -30,6 +30,8 @@ pub const MAX_EDITED_TEXT_BYTES: usize = 2 * 1024;
 /// Looks that failed in a row before the member waits for the next day.
 pub const MAX_FAILURES: u32 = 3;
 pub const IDEA_LIFETIME_MS: i64 = 3 * DAY_MS;
+/// An idea that comes back unsent waits at least this long for another start.
+pub const IDEA_RETRY_MS: i64 = DAY_MS;
 /// How long a dismissed or muted idea can come back.
 pub const RESTORE_WINDOW_MS: i64 = 10 * 60 * 1000;
 /// A title is not suggested again for this long.
@@ -479,6 +481,26 @@ pub struct IdeaBody {
     /// edited it. The next start may find that turn.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub maybe_sent: Option<(String, bool)>,
+    /// How many starts a person stopped before the agent got the turn.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub stopped_starts: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
+}
+
+impl Idea {
+    /// The id of the turn a start sends: `idea-<ideaId>`, the same for each
+    /// start, so the idea runs once. A turn that was stopped never runs, so
+    /// the start after that one gets an id of its own: `idea-<ideaId>-<n>`
+    /// after `n` stopped starts. Clients know these turns by `idea-`.
+    pub fn turn_id(&self) -> String {
+        match self.body.stopped_starts {
+            0 => format!("idea-{}", self.id),
+            n => format!("idea-{}-{n}", self.id),
+        }
+    }
 }
 
 /// How the start of an idea ended.
@@ -489,13 +511,10 @@ pub enum StartOutcome {
     /// This chat already held the turn: an earlier start was accepted.
     Found(String),
     NotSent,
+    /// A person stopped it before the agent got the turn.
+    Stopped,
     /// Nobody can tell whether the turn was accepted.
     Unknown,
-}
-
-/// The id of the turn that starts `idea`. Always the same, so it runs once.
-pub fn turn_id(idea: &str) -> String {
-    format!("idea-{idea}")
 }
 
 /// What a person answers an idea with, besides Start.
