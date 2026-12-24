@@ -242,7 +242,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     /// However the log came to be, and whatever this process remembers about it, a client that
-    /// reconnects gets every event after its cursor once, or the error the full read gives.
+    /// reconnects gets every event after its cursor once, or the error the full read gives. Only
+    /// another session's line further back than the short read goes is no error for it.
     #[test]
     fn a_reconnect_gets_what_the_full_read_finds(steps in prop::collection::vec(step(), 1..24)) {
         let dir = tempfile::tempdir().expect("a folder");
