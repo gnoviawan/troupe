@@ -120,7 +120,7 @@ pub(super) fn build_internal_plan_stdio(
         log::warn!("[host-mcp] current_exe() failed ({e}); falling back to PATH lookup");
         std::path::PathBuf::from("termul-manager")
     });
-    let env = vec![
+    let mut env = vec![
         EnvVariable::new(crate::acp::host_mcp::ENV_PORT, port.to_string()),
         EnvVariable::new(crate::acp::host_mcp::ENV_TOKEN, token.to_string()),
         EnvVariable::new(
@@ -129,6 +129,9 @@ pub(super) fn build_internal_plan_stdio(
         ),
         EnvVariable::new(crate::acp::host_mcp::ENV_AGENT_ID, agent_id.to_string()),
     ];
+    if crate::acp::host_mcp::cards_guide::enabled() {
+        env.push(EnvVariable::new(crate::acp::host_mcp::ENV_CARDS, "1".to_string()));
+    }
     let stdio = McpServerStdio::new("troupe".to_string(), exe)
         .args(vec![crate::acp::host_mcp::CHILD_ARG.to_string()])
         .env(env);

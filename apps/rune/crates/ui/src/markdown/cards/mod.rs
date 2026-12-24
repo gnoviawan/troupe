@@ -166,7 +166,9 @@ impl<S> Clone for CardHooks<S> {
 fn program(src: &str) -> Option<&str> {
     let (opener, body) = src.split_once('\n')?;
     let (open, info) = fences::parse_fence(opener)?;
-    if !info.split_whitespace().next()?.eq_ignore_ascii_case("openui") {
+    let language = info.split_whitespace().next()?;
+    // The second is what the language's own documents write.
+    if !["openui", "openui-lang"].iter().any(|name| language.eq_ignore_ascii_case(name)) {
         return None;
     }
     let last = body.trim_end_matches(['\r', '\n']).rfind('\n').map_or(0, |at| at + 1);
@@ -219,6 +221,8 @@ pub fn layer<S: 'static>(t: &'static Tokens, key: &str, hooks: &Hooks<S>, layer:
     layer.append(&mut pen.floating());
 }
 
+#[cfg(test)]
+mod guide_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

@@ -117,7 +117,7 @@ pub(crate) fn settings_group(s: &State, t: &'static Tokens) -> El {
         t,
         "openui-cards",
         "Cards in replies",
-        "Draw an agent's openui code blocks as cards, tables and charts. While this is off, they show as code.",
+        "Draw an agent's openui code blocks as cards, tables and charts. New chats are told how to write them. While this is off, they show as code.",
         on,
         move |e| e.on_press(move |s: &mut State| s.set_setting(SETTING, json!(!on))),
     );
