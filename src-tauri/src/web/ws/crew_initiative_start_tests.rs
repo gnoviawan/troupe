@@ -90,7 +90,9 @@ async fn an_idea_stopped_before_it_was_sent_starts_again() {
             assert!(acp.starting_turns().stop(&chat_of("in-stop"), None));
         }
     );
-    assert_eq!(reply.err.unwrap().code, "CREW_CHAT_FAILED");
+    let error = reply.err.unwrap();
+    assert_eq!(error.code, "TURN_STOPPED_BEFORE_SENT");
+    assert_eq!(error.message, "This was stopped before it was sent.");
     assert_eq!(*prompts.lock(), 0);
     let shown = &host.view("in-stop").await["ideas"][0];
     assert_eq!(shown["state"], "new");
@@ -115,6 +117,39 @@ async fn an_idea_stopped_before_it_was_sent_starts_again() {
         find(format!("idea-{idea}-1")).await,
         StartOutcome::Found(chat_of("in-stop"))
     );
+}
+
+#[tokio::test]
+async fn a_start_finds_a_turn_that_was_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, idea, _history) = asking(dir.path(), "in-cut", "default", &["default"]).await;
+    let (acp, relay) = (&host.env.acp, &host.env.relay);
+    let prompts = acp.install_approval_test_agent(agent_of("in-cut"), &chat_of("in-cut"));
+    // The turn was recorded and has no end, and the next host could not read
+    // the chat.
+    relay.record_user_prompt(
+        &chat_of("in-cut"),
+        json!({
+            "agentId": agent_of("in-cut"),
+            "sessionId": chat_of("in-cut"),
+            "turnId": format!("idea-{idea}"),
+            "content": [{ "type": "text", "text": "Idea · Answer Sam" }],
+        }),
+    );
+    relay.flush_prompt_record(&chat_of("in-cut")).await.unwrap();
+    host.service.claim_idea(&idea, None).unwrap();
+    host.service
+        .end_start(&idea, StartOutcome::Unknown)
+        .unwrap();
+    assert_eq!(host.state(&idea), IdeaState::New);
+
+    let start = json!({ "ideaId": idea, "text": "Answer Sam in French" });
+    let reply = host.send("crew_idea_start", Some("in-cut-1"), start).await;
+    assert_eq!(reply.payload.unwrap()["chatId"], chat_of("in-cut"));
+    assert!(prompts.lock().is_empty(), "the turn is not sent again");
+    let shown = &host.view("in-cut").await["ideas"][0];
+    assert_eq!(shown["state"], "started");
+    assert_eq!(shown["text"], "Draft an answer to Sam", "what ran");
 }
 
 #[tokio::test]

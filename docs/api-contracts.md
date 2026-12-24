@@ -1287,7 +1287,7 @@ stays `skipped`.
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
 of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
-`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`, `CREW_ROUTINES_FAILED` and
+`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`, `TURN_STOPPED_BEFORE_SENT`, `CREW_ROUTINES_FAILED` and
 `CREW_ROUTINES_UNAVAILABLE` (the host has no automation service). A replayed
 refusal keeps the code and message but not `err.details`.
 
@@ -1555,13 +1555,14 @@ CrewIdea = {
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
   again, keeps the edited text and waits at least another day (`expiresAt`). When the
   member cannot ask first (see [Members that ask first](#members-that-ask-first)) the
-  answer is `CREW_CANNOT_ASK_FIRST` with a message for the person. Two starts send one turn: the second is
+  answer is `CREW_CANNOT_ASK_FIRST` with a message for the person, and after the
+  person's own Stop it is `TURN_STOPPED_BEFORE_SENT`. Two starts send one turn: the second is
   `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
   the member's chat: the idea is `started` with the text that was sent when it is there,
   and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
   that finds the turn sends nothing and shows the text that ran.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
-  either for 10 minutes, unless the idea is over 3 days old by then. The same answer again changes nothing. An idea nobody answers
+  either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
@@ -1573,6 +1574,7 @@ CrewIdea = {
 Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
 (`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
 `CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
+`TURN_STOPPED_BEFORE_SENT`,
 `CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
 service). A replayed refusal keeps the code and message but not `err.details`.
 

@@ -20,7 +20,7 @@ use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::AcpManager;
-use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, Idea, PlanReading, StartOutcome};
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
@@ -44,6 +44,14 @@ pub fn hire(member: &CrewMember) -> Option<Hire> {
         member: MemberId::parse(&member.id).ok()?,
         at: i64::try_from(member.created_at).ok()?,
     })
+}
+
+/// The home chat of the member `hire`; `None` without one, or when a later
+/// hire has the id.
+pub(super) fn home_chat(crew: &CrewState, whose: &Hire) -> Option<String> {
+    crew.member(whose.member.as_str())
+        .filter(|member| hire(member).as_ref() == Some(whose))
+        .and_then(|member| member.chat_id.clone())
 }
 
 /// Whether the host starts nothing for `member` now, and until when.
@@ -185,10 +193,21 @@ pub struct IdeaHost {
     pub busy_wait: Duration,
 }
 
+/// Whether an earlier start of `idea`, whose end nobody knows, got its turn
+/// into the chat. A turn that was cut short is in the log without its end, and
+/// the chat would take it again.
+async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
+    if idea.body.maybe_sent.is_none() {
+        return StartOutcome::NotSent;
+    }
+    let chat = home_chat(&host.crew.state(), &idea.hire);
+    find_turn(host.acp.persistence(), chat, idea.turn_id()).await
+}
+
 /// Sends the idea `id` to its member's home chat, with `text` when the person
 /// edited it, and answers the chat once the member's agent accepted it. The
 /// turn id is the idea's, so a start that is repeated after a crash finds the
-/// turn that already ran (see [`crate::automation::initiative::Idea::turn_id`]).
+/// turn that already ran (see [`Idea::turn_id`]).
 /// Goes on when the caller stops waiting.
 pub async fn start_idea(
     host: IdeaHost,
@@ -211,19 +230,25 @@ pub async fn start_idea(
         };
         let member = &idea.hire.member;
         let never = CancellationToken::new();
-        let started = start(
-            &host.acp,
-            &host.relay,
-            &host.crew,
-            member,
-            &host_agent,
-            turn,
-            &never,
-        )
-        .await;
+        let started = match earlier_start(&host, &idea).await {
+            StartOutcome::Found(chat) => Ok((chat, None)),
+            // Sending it could run it twice.
+            StartOutcome::Unknown => Err(StartError::Unavailable("chat_unavailable")),
+            _ => start(
+                &host.acp,
+                &host.relay,
+                &host.crew,
+                member,
+                &host_agent,
+                turn,
+                &never,
+            )
+            .await
+            .map(|started| (started.chat.0, started.running)),
+        };
         let outcome = match &started {
-            Ok(started) if started.running.is_some() => StartOutcome::Sent(started.chat.0.clone()),
-            Ok(started) => StartOutcome::Found(started.chat.0.clone()),
+            Ok((chat, Some(_))) => StartOutcome::Sent(chat.clone()),
+            Ok((chat, None)) => StartOutcome::Found(chat.clone()),
             // Nothing else cancels it.
             Err(StartError::Cancelled) => StartOutcome::Stopped,
             Err(_) => StartOutcome::NotSent,
@@ -236,8 +261,8 @@ pub async fn start_idea(
                 idea.id
             ),
         }
-        let started = started?;
-        if let Some(running) = started.running {
+        let (chat, running) = started?;
+        if let Some(running) = running {
             let acp = Arc::clone(&host.acp);
             tokio::spawn(async move {
                 if complete_prompt_turn(&acp, running).await.is_err() {
@@ -246,7 +271,7 @@ pub async fn start_idea(
             });
         }
         log::info!("[crew-initiative] idea {} went to {member}", idea.id);
-        Ok::<_, StartError>(started.chat.0)
+        Ok::<_, StartError>(chat)
     });
     let started = started.await.unwrap_or_else(|_| {
         // It panicked, and nothing else would end the start before a restart.
