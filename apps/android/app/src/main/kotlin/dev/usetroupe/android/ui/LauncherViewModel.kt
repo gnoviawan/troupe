@@ -29,6 +29,7 @@ import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.rowTime
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -87,8 +89,8 @@ private data class LauncherData(
     val chats: List<ChatSummary> = emptyList(),
 )
 
-/** The controls of [configId]'s newest chat. */
-private data class LastUsed(val configId: String, val controls: SessionControls)
+/** The controls of [configId]'s newest chat on [host]. Two computers can share an agent's id. */
+private data class LastUsed(val host: HostWorkspace, val configId: String, val controls: SessionControls)
 
 private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
 
@@ -160,9 +162,14 @@ class LauncherViewModel(
             emit(null)
             return@transformLatest
         }
+        // The phone keeps the controls of a chat it closed, and they no longer follow the host, so
+        // they only fill in until the stored ones arrive.
         val held = ws.controls(chatId)
-        if (!held.value.known) emit(ws.storedControls(chatId)?.let { LastUsed(configId, it) })
-        emitAll(held.filter { it.known }.map { LastUsed(configId, it) })
+        val first = held.value
+        if (first.known) emit(LastUsed(ws, configId, first))
+        val stored = ws.storedControls(chatId)?.takeIf { it.known }
+        if (stored != null || !first.known) emit(stored?.let { LastUsed(ws, configId, it) })
+        emitAll(held.dropWhile { it == first }.filter { it.known }.map { LastUsed(ws, configId, it) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val hostFacts = combine(computerName, branch, lastUsed) { computer, branch, last -> Triple(computer, branch, last) }
@@ -170,7 +177,7 @@ class LauncherViewModel(
     private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
 
     val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), (computer, branch, last) ->
-        stateOf(d, l, connected = ws != null, skills = skills, files = files, last = last).copy(computerName = computer, branch = branch)
+        stateOf(d, l, connected = ws != null, skills = skills, files = files, last = last?.takeIf { it.host === ws }).copy(computerName = computer, branch = branch)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**

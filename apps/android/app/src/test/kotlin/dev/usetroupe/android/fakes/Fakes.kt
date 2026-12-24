@@ -538,7 +538,13 @@ class FakeWorkspace(
     /** What the host kept with each chat's history, by chat id. */
     val historyControls = mutableMapOf<String, SessionControls>()
 
-    override suspend fun storedControls(chatId: SessionId): SessionControls? = historyControls[chatId.value]
+    /** Holds the answer to a [storedControls] read back. */
+    var beforeStoredControls: suspend () -> Unit = {}
+
+    override suspend fun storedControls(chatId: SessionId): SessionControls? {
+        beforeStoredControls()
+        return historyControls[chatId.value]
+    }
 
     override fun agentFor(chatId: SessionId): AgentId? = agents[chatId.value]
 

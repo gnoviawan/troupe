@@ -9,7 +9,9 @@ import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.pillDescription
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -131,5 +133,34 @@ class LauncherRecentTest {
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.PickAgent(Fixtures.claude.configId)))
         runCurrent()
         assertEquals("the old pick is gone", "Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    /** The phone still holds a closed chat's controls; the computer may have changed them since. */
+    @Test
+    fun thePillFollowsTheHostOverAClosedChatsControls() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            liveControls["c1"] = MutableStateFlow(Fixtures.controls)
+            historyControls["c1"] = Fixtures.controls.copy(models = Fixtures.controls.models!!.copy(currentModelId = "opus"))
+        }
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("Opus 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun anotherComputerNeverShowsThisOnesModel() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls })
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+
+        val answer = CompletableDeferred<Unit>()
+        sessions.workspace.value = FakeWorkspace().apply { beforeStoredControls = { answer.await() } }
+        runCurrent()
+        assertEquals("while the other computer has not answered", "Default model. Claude Code", pillDescription(vm.state.value.picker))
     }
 }
