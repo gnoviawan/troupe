@@ -397,6 +397,7 @@ impl State {
             self.troupe_connect.remote_connect_repos.clone(),
             &self.troupe_connect.local_host_repos,
         );
+        self.follow_waiting_chats();
         self.session.sync = Default::default();
         // The sidebar layout's record, queued edits and read flags were the last host's: the
         // next host's first frame must not replay them (a same-host reconnect keeps them).

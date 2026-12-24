@@ -184,6 +184,8 @@ mod crew;
 #[cfg(test)]
 mod crew_about_tests;
 #[cfg(test)]
+mod crew_role_saves_tests;
+#[cfg(test)]
 mod crew_apps_tests;
 #[cfg(test)]
 mod crew_tests;
@@ -211,6 +213,10 @@ mod crew_groups_tests;
 mod crew_rooms_tests;
 #[cfg(test)]
 mod crew_routine_events_tests;
+#[cfg(test)]
+mod crew_initiative_tests;
+#[cfg(test)]
+mod crew_idea_places_tests;
 #[cfg(test)]
 mod crew_routines_tests;
 #[cfg(test)]
@@ -339,6 +345,8 @@ mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
+#[cfg(test)]
+mod history_relink_tests;
 mod host;
 mod host_motion;
 mod host_fetch;
@@ -1376,6 +1384,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    changed |= state.crew_initiative_poll(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
     changed |= state.crew_intro_tick();
@@ -1517,6 +1526,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-hire-no-agent", crew::hire_no_agent_scene),
             ("crew-first-chat", crew::first_chat_scene),
             ("crew-today-first-day", crew::today_first_day_scene),
+            ("crew-today-ideas", crew::today_ideas_scene),
             ("crew-member-phone", crew::phone_scene),
             ("crew-faces-idle", crew::faces_idle_scene),
             ("crew-faces-working", crew::faces_working_scene),
@@ -1541,6 +1551,14 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-today-routines-all", crew::today_all_scene),
             ("crew-routine-marker-simple", crew::marker_simple_scene),
             ("crew-routine-marker-detailed", crew::marker_detailed_scene),
+            ("crew-ideas", crew::ideas_scene),
+            ("crew-ideas-starting", crew::ideas_starting_scene),
+            ("crew-ideas-notes", crew::ideas_notes_scene),
+            ("crew-ideas-menu", crew::ideas_menu_scene),
+            ("crew-ideas-edit", crew::ideas_edit_scene),
+            ("crew-ideas-hard", crew::ideas_hard_scene),
+            ("crew-looking-around", crew::looking_around_scene),
+            ("crew-idea-marker", crew::idea_marker_scene),
             ("crew-schedule", crew::schedule_scene),
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),

@@ -1,7 +1,7 @@
 //! One transcript row: the user's message, a turn's activity disclosure, or a visible reply.
 
 use model::acp::types::{ChatMessage, Role};
-use rune::{El, col, el, icon, row, text};
+use rune::{El, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
@@ -33,6 +33,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
                 let first = !messages[..*i].iter().any(is_hired_marker);
                 return if first { hired(ctx.t, &m.id, words(m.timestamp), ctx.phone) } else { el() };
             }
+            if let Some(post) = host_post(ctx, m, last) {
+                return post;
+            }
             scan_message(ctx, m);
             let steered = is_steered(m);
             let inputs = ("user", stamp(ctx, s, *i), last, steered, Shown::of(ctx, s, &m.id));
@@ -58,7 +61,12 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
-    let mut out = col().w_full().child(body.unwrap_or_else(el));
+    let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n, || (ctx.lenses.acp)(s).history_complete(&ctx.session)));
+    let speaker = speaker.map(|speaker| speaker(s, ctx.t, began_at(ctx, s, &r.kind), ctx.phone));
+    let mut out = col()
+        .w_full()
+        .children(speaker.map(|speaker| row().key(format!("speaker-{}", r.key)).w_full().pt(8.0).child(speaker)))
+        .child(body.unwrap_or_else(el));
     // A row holding the source of a live excerpt note wears a quiet tint of its hue
     // (`useThreadNoteHighlights`): the saved excerpt reads as noted while it is on screen.
     if let Some(&color) = ctx.marks.get(&r.key) {
@@ -73,21 +81,51 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
     out.radius(6.0).fill(ink.alpha(0.10)).border_sides([0.0, 0.0, 0.0, 2.0], ink)
 }
 
+/// Whether row `n` begins what the agent says after the user. The first row does only when
+/// nothing older is still to load (`complete`).
+fn answers_first(rows: &[Row], n: usize, complete: impl FnOnce() -> bool) -> bool {
+    let talk = |r: &&Row| matches!(r.kind, RowKind::User(_) | RowKind::Activity(_) | RowKind::Reply { .. });
+    rows.get(n).is_some_and(|r| talk(&r) && !matches!(r.kind, RowKind::User(_)))
+        && rows[..n].iter().rev().find(talk).map_or_else(complete, |r| matches!(r.kind, RowKind::User(_)))
+}
+
+/// The host time of a row's first message or tool call.
+fn began_at<S>(ctx: &Ctx<S>, s: &S, kind: &RowKind) -> Option<f64> {
+    let message = |index: usize| ctx.messages(s).get(index).map(|m| m.timestamp);
+    match kind {
+        RowKind::Reply { index, .. } => message(*index),
+        RowKind::Activity(activity) => match activity.items.first()? {
+            Item::Message(index) => message(*index),
+            Item::Thoughts(run) => message(*run.first()?),
+            Item::Tool(index) => ctx.tools(s).get(*index)?.get("timestamp")?.as_f64(),
+            Item::Switch(_) => None,
+        },
+        _ => None,
+    }
+}
+
 /// The message a crew hire puts on record in place of the prompt it sends.
 fn is_hired_marker(m: &ChatMessage) -> bool {
     m.role == Role::User && model::crew_intro::hired_marker(&message_text(m)).is_some()
 }
 
+/// What the host wrote in a crew member's chat, with Copy as the only action.
+fn host_post<S: 'static>(ctx: &Ctx<S>, m: &ChatMessage, last: bool) -> Option<El> {
+    // A limit notice is in ordinary chats too, and only a member's shows it as a post.
+    let members = ctx.hooks.speaker.is_some();
+    if !members && !model::crew_posts::by_host(&m.id) {
+        return None;
+    }
+    let words = message_text(m);
+    let post = model::crew_posts::read(&m.id, &words).or_else(|| model::crew_posts::notice(&m.id, &words))?;
+    let view = super::crew_post::view(ctx.t, &m.id, &post, ctx.phone);
+    let copy = actions(ctx, &m.id, words.trim().to_owned(), Second::None, last, None);
+    Some(col().w_full().hover_group().child(view).child(copy))
+}
+
 /// The hire as a work row, drawn as the Crew transcript draws it.
 fn hired(t: &Tokens, id: &str, words: String, phone: bool) -> El {
-    row()
-        .key(format!("crew-hired-marker-{id}"))
-        .w_full()
-        .min_h(20.0)
-        .gap(6.0)
-        .items_center()
-        .child(icon(&i::USER_PLUS, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(text(words).font(if phone { TEXT_TOUCH } else { TEXT_XS }).color(t.colors.muted_foreground))
+    super::crew_post::line(t, &i::USER_PLUS, words, phone).key(format!("crew-hired-marker-{id}"))
 }
 
 /// The stamp of message `index` of the chat ([`super::cache::message_stamp`]).

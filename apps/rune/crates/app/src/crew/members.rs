@@ -61,6 +61,8 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    /// The crew's ideas and how it looks around for them.
+    pub(crate) initiative: super::initiative::InitiativeUi,
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
@@ -74,6 +76,8 @@ pub struct Ui {
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
+    /// The Crew page that was opened from Code, while it is on screen.
+    pub(crate) from_code: Option<super::code_rail::FromCode>,
     /// The Crew page over Code's panes. In memory only: no record knows it.
     pub(crate) code_page: Option<super::code_home::CodePage>,
     /// The sub-agent profiles a hire can copy.
@@ -139,14 +143,17 @@ impl Editor {
         self.thinking = None;
     }
 
-    /// Why a device that may not approve cannot hire them so, naming the mode when that is it.
-    fn asks_less(&self) -> Option<String> {
-        const ELSE: &str = "or hire from a device that can approve.";
-        if self.allow {
-            return Some(format!("This device cannot let a teammate act without asking. Pick Ask me first, {ELSE}"));
+    /// Why a device that may not approve cannot hire them. A copied mode is never why: only one
+    /// known to ask first is copied.
+    fn hire_refused(&self) -> Option<&'static str> {
+        if self.id.is_some() {
+            return None;
         }
-        let mode = self.profile.as_ref().filter(|p| p.agent_id == self.agent)?.mode.as_ref()?;
-        Some(format!("This device cannot hire a teammate in the {mode} mode. Start from a job, {ELSE}"))
+        Some(if self.allow {
+            "This device cannot let a teammate act without asking. Pick Ask me first, or hire from a device that can approve."
+        } else {
+            "This device cannot approve, so it cannot hire a teammate who might act without asking you. Hire from a device that can approve."
+        })
     }
 
     /// The link closed under the form. A save on its way may have landed.
@@ -191,6 +198,8 @@ pub(crate) enum Call {
     Profiles,
     /// A routine request, with a read's call id or a command's fingerprint.
     Routine(super::routines::Act, u64),
+    /// The crew's ideas.
+    Initiative(super::initiative::IdeaCall),
     Approval(super::approvals::ApprovalCall),
     Group(super::groups::GroupCall),
     /// A request about a group's conversation, with a command's fingerprint.
@@ -252,6 +261,8 @@ impl State {
         if let Some(id) = landed.filter(|id| self.crew.members.iter().any(|m| m.id == *id)) {
             self.hire_landed(&id);
         }
+        self.drop_gone_roles();
+        self.note_landed_roles();
         if let Some(id) = self.about_member_id() {
             self.ensure_about_role(&id);
         }
@@ -259,7 +270,7 @@ impl State {
         // A reconnect requeues an unanswered role save here, not before the watch: sending it
         // needs the fresh member row, and its conflict check needs the fresh host role.
         if self.crew_ui.role.flush_queued_after_watch {
-            if self.crew_ui.role.queued.is_none() {
+            if self.crew_ui.role.queued.is_empty() {
                 self.crew_ui.role.flush_queued_after_watch = false;
             } else if !self.crew_ui.mutation_pending {
                 self.crew_ui.role.flush_queued_after_watch = false;
@@ -583,6 +594,10 @@ impl State {
                 self.crew_routine_reply(act.clone(), *tag, result);
                 return;
             }
+            Call::Initiative(call) => {
+                self.crew_initiative_reply(call.clone(), result);
+                return;
+            }
             Call::Settings(settings) => {
                 self.crew_settings_reply(settings.clone(), result);
                 return;
@@ -628,13 +643,10 @@ impl State {
             }
             match result {
                 Ok(value) => {
+                    self.about_role_saved(&id, &role);
                     if let Some(value) = value {
                         self.crew_watched(value);
                     }
-                    if self.crew_ui.role.member.as_deref() == Some(id.as_str()) {
-                        self.crew_ui.role.opened = role.clone();
-                    }
-                    self.settle_about_role_draft(&id, &role);
                     log::info!("[crew.about] ROLE.md saved");
                 }
                 Err(e) if e.code == CLOSED => {
@@ -648,7 +660,9 @@ impl State {
                 }
                 Err(e) => {
                     log::warn!("[crew.about] ROLE.md save refused: {}", e.code);
-                    self.toast_error("Could not save the job", &e.message);
+                    self.about_role_refused(&id, &role);
+                    let title = format!("{} was not saved", self.job_of(&id));
+                    self.toast_error(&title, &e.message);
                 }
             }
             self.flush_queued_about_role();
@@ -766,8 +780,8 @@ impl State {
                     editor.suggestion = (e.code == "VALIDATION_ERROR")
                         .then(|| suggested_id(&e.message))
                         .flatten();
-                    let less = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.asks_less()).flatten();
-                    editor.error = Some(less.unwrap_or_else(|| format!("{}: {}", e.code, e.message)));
+                    let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
+                    editor.error = Some(refused.map_or_else(|| format!("{}: {}", e.code, e.message), str::to_owned));
                 } else {
                     let title = match call {
                         Call::Pause(true) => PAUSE_REFUSED,

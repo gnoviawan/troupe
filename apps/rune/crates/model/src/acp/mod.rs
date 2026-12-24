@@ -80,7 +80,7 @@ mod older;
 pub mod older_chat;
 #[cfg(test)]
 mod older_chat_tests;
-mod older_band;
+pub(crate) mod older_band;
 #[cfg(test)]
 mod older_tests;
 #[cfg(test)]

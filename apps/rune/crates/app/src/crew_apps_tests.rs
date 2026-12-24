@@ -473,7 +473,7 @@ fn a_device_that_only_watches_sees_the_page_with_its_controls_off() {
     let mut rt = page(None);
     assert!(!is_disabled(&rt, ADD_NOTES));
     edit(&mut rt, |s| s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly));
-    assert_eq!(rt.state.crew_install_block(), Some(Block::ViewOnly));
+    assert_eq!(rt.state.catalog_block(), Some(Block::ViewOnly));
     assert!(is_disabled(&rt, ADD_NOTES));
 }
 

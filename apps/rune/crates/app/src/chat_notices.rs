@@ -62,7 +62,7 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
     let can = if failed_launch {
         true
     } else if stopped {
-        s.can_retry_stopped(session_id)
+        s.can_retry_stopped(session_id) || s.can_only_reopen(session_id)
     } else {
         s.can_offer_retry(session_id)
     };

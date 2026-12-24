@@ -321,7 +321,7 @@ fn all_list(s: &State, t: &'static Tokens, per_row: usize, phone: bool) -> Vec<E
         return vec![note(t, "crew-apps-nothing", format!("No apps match \"{}\".", results.query), false, Some(clear), phone)];
     }
     let mut out = Vec::new();
-    let block = s.crew_install_block();
+    let block = s.catalog_block();
     // A device that can only watch is told above the list, for every control on the page.
     if let Some(block) = block.filter(|b| *b != Block::ViewOnly) {
         let reason = if block == Block::Loading { "You can add apps once yours have loaded." } else { block.text() };

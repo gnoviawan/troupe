@@ -54,7 +54,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             phone,
             "Always asks",
             None,
-            "These ask every time, whatever a member or a group is set to.",
+            "Set to ask you every time, whatever a member or a group is set to.",
             always_card(s, t, phone),
         ))
         .child(section(

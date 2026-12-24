@@ -142,7 +142,7 @@ pub(crate) struct RoomsUi {
     /// Commands on the wire, by fingerprint.
     busy: BTreeSet<u64>,
     /// The command id each action went out with, until the host answers it.
-    commands: BTreeMap<u64, (String, f64)>,
+    pub(super) commands: BTreeMap<u64, (String, f64)>,
     /// The last question answered here, by turn: its id and the answer in words.
     answered: BTreeMap<String, (String, String)>,
     /// The element that holds its place while an older page goes in above it.
@@ -152,6 +152,11 @@ pub(crate) struct RoomsUi {
 }
 
 impl RoomsUi {
+    /// A group message is typed.
+    pub fn unsaved(&self) -> bool {
+        self.groups.values().any(|group| !group.draft.text.trim().is_empty())
+    }
+
     /// The link was replaced. A read on the old one never answers.
     pub fn relink(&mut self) {
         self.ask_afresh();
@@ -524,10 +529,11 @@ impl State {
         match result {
             // A newer page may have replaced what this one goes in front of.
             Ok(Some(page)) if group.room.oldest_seq() == Some(before) => {
-                let was = super::group_transcript::shown_keys(self, id);
+                // An older entry that changed can be here already: the page goes in below it.
+                let was = super::group_transcript::shown_keys(self, id, before);
                 self.crew_ui.rooms.group_mut(id).room.older(&page);
                 // A hand-off can go under who asked for it, now that they are here.
-                let now = super::group_transcript::shown_keys(self, id);
+                let now = super::group_transcript::shown_keys(self, id, before);
                 self.crew_ui.rooms.keep = was.into_iter().find(|key| now.contains(key));
             }
             Ok(_) => {}

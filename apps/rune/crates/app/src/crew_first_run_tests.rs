@@ -417,11 +417,22 @@ fn another_computer_gets_none_of_the_hires() {
 }
 
 #[test]
+fn leaving_with_people_in_line_says_so_and_keeps_the_answer() {
+    let mut s = suggested();
+    let answer = s.first_run.crew.answer.text.clone();
+    assert!(!answer.is_empty());
+    s.leave_crew();
+    assert!(s.first_run.crew.people.is_empty());
+    assert_eq!(s.first_run.crew.answer.text, answer, "the same words can ask for people there");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Some crew changes may not be saved"));
+}
+
+#[test]
 fn a_computer_that_tells_its_id_keeps_its_people() {
     let mut s = suggested();
     let was = s.host_switcher.active_host_id.clone();
     s.host_switcher.active_host_id = "host-1".into();
-    s.crew_hires_host_named(&was, "host-1");
+    s.crew_host_named(&was, "host-1");
     s.first_run_tick(1.0);
     assert_eq!(s.first_run.crew.people.len(), 5);
 }
@@ -695,4 +706,90 @@ fn crew_people_get_the_privacy_notice_once_first_run_ends() {
     assert!(consent(&rt.state).is_empty(), "nothing is recorded before they see it");
     tap(&mut rt, "privacy-notice-got-it");
     assert_eq!(consent(&rt.state), [json!({ "noticed": true })]);
+}
+
+#[test]
+fn an_agent_nobody_could_check_is_not_ready_and_not_the_crews_default() {
+    let mut s = State::default();
+    crew::ai_ready_scene(&mut s);
+    s.acp_catalog_fetched(Ok(json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "codex-acp", "name": "Codex", "status": "ready",
+              "installed": { "command": "/bin/codex", "args": [], "version": "1.0.0" },
+              "distribution": { "npx": { "package": "codex" } } },
+            { "id": "claude-acp", "name": "Claude Agent", "status": "ready",
+              "installed": { "command": "/bin/claude", "args": [], "version": "0.9.0" },
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+        ],
+    })));
+    let mut rt = runtime_with(s, DESKTOP);
+    for words in ["Can't check sign-in", "Ready", "Found 1 ready on this computer", "Continue with Claude Agent"] {
+        assert!(shows(&rt, words), "missing {words:?}");
+    }
+    tap(&mut rt, "agent-codex-acp");
+    assert!(shows(&rt, "Continue with Codex"), "it can still be picked");
+    edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).snapshot = None);
+    assert!(shows(&rt, "2 agents can run on this computer"));
+
+    edit(&mut rt, |s| {
+        s.first_run.agent = None;
+        s.account_group_mut(model::settings::accounts::Provider::Claude).loading = true;
+    });
+    assert!(!shows(&rt, "Continue with Codex"), "Claude may still turn out to be the one signed in");
+    assert!(shows(&rt, "Continue"));
+    edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).loading = false);
+    assert!(shows(&rt, "Continue with Codex"), "no answer: one nobody could check is offered");
+}
+
+#[test]
+fn a_sign_in_check_of_an_agent_that_is_not_installed_holds_nothing() {
+    let mut s = State::default();
+    crew::ai_ready_scene(&mut s);
+    s.acp_catalog_fetched(Ok(json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "codex-acp", "name": "Codex", "status": "ready",
+              "installed": { "command": "/bin/codex", "args": [], "version": "1.0.0" },
+              "distribution": { "npx": { "package": "codex" } } },
+            { "id": "claude-acp", "name": "Claude Agent", "status": "install-required",
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+        ],
+    })));
+    let claude = s.account_group_mut(model::settings::accounts::Provider::Claude);
+    claude.snapshot = None;
+    claude.loading = true;
+    let rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Continue with Codex"));
+}
+
+#[test]
+fn a_sign_in_check_cut_off_with_its_link_is_asked_again() {
+    use model::settings::accounts::Provider;
+    let lists = |s: &State| {
+        let asked = s.session.sync.sent.iter().filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::ListClaudeAccounts, .. } => Some(*call),
+            _ => None,
+        });
+        asked.collect::<Vec<_>>()
+    };
+    let mut s = onboarding();
+    s.session.host.get_or_insert_with(crate::host::Host::quiet);
+    s.onboarding_check_agents();
+    let first = *lists(&s).last().expect("the first check");
+
+    s.connect(crate::host::Host::quiet());
+    let again = *lists(&s).last().expect("the check on the new link");
+    assert_ne!(first, again);
+    assert!(s.account_group(Provider::Claude).loading, "it still runs");
+    s.apply(Output::Reply {
+        call: again,
+        result: Ok(Some(json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Work", "signedIn": true }] }))),
+    });
+    let claude = s.account_group(Provider::Claude);
+    assert!(!claude.loading && claude.snapshot.is_some());
+
+    let asked = lists(&s).len();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(lists(&s).len(), asked, "a list that is here is not read again for the link");
 }

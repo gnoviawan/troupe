@@ -146,3 +146,29 @@ fn the_pick_falls_back_to_the_preferred_ready_agent() {
     assert_eq!(heading(true, 0), "Looking for agents…");
     assert_eq!(heading(false, 2), "Found 2 ready on this computer");
 }
+
+#[test]
+fn crew_calls_an_agent_ready_only_when_its_login_was_read() {
+    let label = |sign_in| crew_word(Status::Ready, sign_in).label;
+    assert_eq!(label(Some(SignIn::Ready)), "Ready");
+    assert_eq!(label(None), "Can't check sign-in");
+    assert_eq!(label(Some(SignIn::Unconfirmed)), "Can't check sign-in");
+    assert_eq!(crew_word(Status::NeedsSignIn, Some(SignIn::SignedOut)).label, "Needs sign-in");
+    assert_eq!(crew_word(Status::Installable, None).label, "Not installed");
+}
+
+#[test]
+fn the_crews_default_is_an_agent_known_to_be_signed_in() {
+    let entries = [entry("codex-acp", AgentStatus::Ready), entry("claude-acp", AgentStatus::Ready)];
+    let ready: Vec<&SupportedEntry> = entries.iter().collect();
+    let id = |e: Option<&SupportedEntry>| e.map(|e| e.id.clone());
+    assert_eq!(id(crew_chosen(&ready, &ready[1..], None)).as_deref(), Some("claude-acp"));
+    assert_eq!(id(crew_chosen(&ready, &ready[1..], Some("acp-registry:codex-acp"))).as_deref(), Some("codex-acp"), "the user's pick wins");
+    assert_eq!(id(crew_chosen(&ready, &[], None)).as_deref(), Some("codex-acp"), "one nobody could check beats none");
+    assert_eq!(id(crew_chosen(&[], &[], None)), None);
+    assert_eq!(crew_heading(false, 1, 2), "Found 1 ready on this computer");
+    assert_eq!(crew_heading(false, 0, 2), "2 agents can run on this computer");
+    assert_eq!(crew_heading(false, 0, 1), "1 agent can run on this computer");
+    assert_eq!(crew_heading(false, 0, 0), "Found 0 ready on this computer");
+    assert_eq!(crew_heading(true, 0, 0), "Looking for agents…");
+}

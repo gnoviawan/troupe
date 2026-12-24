@@ -1,12 +1,16 @@
 //! A teammate's home chat as a Code tab (mockup 55): the card on top that says who this is, and
 //! the small tags that card and the hire page share.
 
+use std::rc::Rc;
+
 use model::crew::{CrewMemberView, CrewPage, MemberChat, WorkspaceMode};
+use model::crew_asks::{Asks, member_asks};
 use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 use ui::crew_face::Motion;
+use ui::markdown::Speaker;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -27,8 +31,7 @@ impl State {
 
     /// Leave Code for this member's page in the Crew workspace. Code's tab waits as it was.
     pub(crate) fn open_in_crew(&mut self, id: &str) {
-        self.crew.last_crew_page = CrewPage::Member { id: id.to_owned() };
-        self.switch_workspace(WorkspaceMode::Crew);
+        self.leave_code_for(CrewPage::Member { id: id.to_owned() });
     }
 
     /// Open a member's home chat in the workspace on screen.
@@ -76,9 +79,16 @@ pub(super) fn apps_tag(t: &Tokens, apps: usize, phone: bool) -> El {
     tag(t, mark, format!("{apps} app{}", if apps == 1 { "" } else { "s" }), phone)
 }
 
-/// Whether they ask before acting, or everything is allowed.
-pub(super) fn asks_tag(t: &Tokens, allow: bool, phone: bool) -> El {
-    let (mark, words) = if allow { (&i::ZAP, "Just do it") } else { (&i::SHIELD_CHECK, "Ask first") };
+/// Whether they ask before acting. An agent may act unasked whatever the teammate is set to.
+pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
+    let (mark, words) = match asks {
+        _ if allow => (&i::ZAP, "Just do it"),
+        Asks::First => (&i::SHIELD_CHECK, "Ask first"),
+        // What Troupe is set to: how the agent acts is not known.
+        Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Set to ask first"),
+        Asks::SomeThings => (&i::SHIELD_ALERT, "Asks sometimes"),
+        Asks::Never => (&i::ZAP, "Never asks"),
+    };
     let mark = icon(mark, 14.0).color(t.colors.muted_foreground).a11y_hidden();
     tag(t, mark, words.to_owned(), phone).key("crew-asks-tag").label(words)
 }
@@ -97,6 +107,25 @@ pub(crate) fn member_face(s: &State, session: &str, side: f32) -> Option<El> {
     s.crew_home_member(session).map(|m| super::member_view::avatar(s, m, side, Motion::Still))
 }
 
+/// Over each answer in a member's home chat in Code: face, name and time (mockup 55).
+pub(crate) fn member_speaker(s: &State, session: Option<&str>) -> Option<Speaker<State>> {
+    let id = s.crew_home_member(session?)?.id.clone();
+    Some(Rc::new(move |s: &State, t: &'static Tokens, at: Option<f64>, phone: bool| {
+        let c = &t.colors;
+        let size = if phone { 15.0 } else { 12.0 };
+        let m = s.crew.members.iter().find(|m| m.id == id);
+        let name = m.map_or(id.as_str(), |m| m.name.as_str());
+        row()
+            .gap(8.0)
+            .items_center()
+            .children(m.map(|m| super::member_view::avatar(s, m, 20.0, Motion::Still)))
+            .child(text(name.to_owned()).font(sans(size, 500.0, 20.0)).color(c.foreground).single_line().truncate().min_w(0.0))
+            .children(at.map(|at| {
+                text(super::local_time::clock(at as i64)).font(sans(size, 400.0, 20.0)).color(c.muted_foreground).single_line()
+            }))
+    }))
+}
+
 /// Over a member's home chat in Code. None for any other chat, and in the Crew workspace, which
 /// has its own header.
 pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: bool) -> Option<El> {
@@ -112,13 +141,14 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         [m.job.as_str(), if hired { "hired just now" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
     let apps = m.rest.get("mcpServers").and_then(Value::as_array).map_or(0, Vec::len);
     let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
+    let asks = member_asks(m);
     let tags = (!phone).then(|| {
         row()
             .gap(8.0)
             .items_center()
             .child(member_runs(s, t, m, false))
             .children((apps > 0).then(|| apps_tag(t, apps, false)))
-            .child(asks_tag(t, allow, false))
+            .child(asks_tag(t, allow, asks, false))
     });
     let id = m.id.clone();
     let card = row()
@@ -151,7 +181,7 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                         .truncate()
                 }))
                 .children(phone.then(|| {
-                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, true))
+                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, asks, true))
                 })),
         )
         .children(tags)

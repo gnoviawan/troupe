@@ -1,9 +1,11 @@
 //! Running the version on screen, and what an event routine says of its app: the count, the
 //! reason its checks fail, and the button that puts it right.
 
+use client::ws::Command;
 use model::crew::{CrewPage, WorkspaceMode};
 use rune::Runtime;
 use serde_json::{Value, json};
+use troupe_protocol::ws::WsRequestType;
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::routine_draft::Field;
@@ -22,6 +24,12 @@ fn reads(rt: &Runtime<State>, words: &str) -> bool {
 
 fn toasted(s: &State) -> Option<String> {
     s.toasts.visible().last().and_then(|t| t.description.clone())
+}
+
+/// How often a member's chat was asked for.
+fn chats_opened(s: &State) -> usize {
+    let open = |c: &&Command| matches!(c, Command::Call { kind: WsRequestType::CrewMemberOpenChat, .. });
+    s.session.sync.sent.iter().filter(open).count()
 }
 
 fn event(id: &str, times: u32, failing: bool) -> Value {
@@ -311,7 +319,10 @@ fn fix_from_codes_crew_page_goes_to_the_crew_workspace() {
     let mut s = broken(6, true, "app_sign_in_needed: Mail");
     registry(&mut s, json!([{"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"}]));
     s.crew.mode = WorkspaceMode::Code;
+    s.crew.last_crew_page = CrewPage::Member { id: "leo".into() };
+    let opened = chats_opened(&s);
     s.fix_routine_app("mia", Some("Mail"), None);
+    assert_eq!(chats_opened(&s), opened, "the member who was last on screen stays closed");
     assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Settings));
     assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
 }

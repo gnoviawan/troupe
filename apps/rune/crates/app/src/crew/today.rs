@@ -121,7 +121,12 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                 text(day)
                     .key("crew-today-date")
                     .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
-                    .color(t.colors.muted_foreground),
+                    .color(t.colors.muted_foreground)
+                    // The ideas' rows are placed from here (`idea_places`).
+                    .on_layout_tx(|s: &mut State, [_, y, _, _], tx| {
+                        s.crew_ui.initiative.places.page_at(y, tx.clock());
+                        tx.live_only();
+                    }),
             ),
     );
 
@@ -164,6 +169,12 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             body_size,
         ));
     }
+    let ideas = super::today_ideas::section(s, t, phone);
+    let has_ideas = ideas.is_some();
+    body = body.children(ideas);
+    if phone {
+        body = body.children(super::today_ideas::looking_around(s, t, true));
+    }
     if !board.working.is_empty() {
         body = body.child(section(
             s,
@@ -175,7 +186,7 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         ));
     }
     let hello = super::intro::hello_list(s, t, phone);
-    if board.needs_you.is_empty() && board.working.is_empty() && !has_waiting && hello.is_none() {
+    if board.needs_you.is_empty() && board.working.is_empty() && !has_waiting && !has_ideas && hello.is_none() {
         body = body.child(
             text("Nothing needs you right now.")
                 .font(sans(body_size, 400.0, 20.0))

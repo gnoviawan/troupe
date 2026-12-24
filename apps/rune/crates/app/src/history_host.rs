@@ -4,6 +4,7 @@
 //! switched chat's reopen follows its markers to the session the conversation continues in,
 //! so its tab moves there with the whole transcript.
 
+use client::CallId;
 use client::cursor::Cursor;
 use client::ws::Command;
 use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
@@ -125,10 +126,7 @@ impl State {
             }
             _ => None,
         };
-        let walk = match &effect {
-            Effect::ReadSessionPayload { read: PayloadRead::Walk(open), .. } => Some(*open),
-            _ => None,
-        };
+        let walk = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::Walk(_), .. });
         let outcome = match result {
             Ok(payload) => Ok(payload.filter(|p| !p.is_null())),
             Err(e) => {
@@ -156,23 +154,31 @@ impl State {
             self.cache_session_payload(session_id, payload);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
-        if let Some(open) = walk {
-            self.settle_deferred_history_follow(open);
+        if walk {
+            self.settle_deferred_history_follows();
         }
         // A tail the model set aside for a whole read installs nothing yet: follow once
         // that read lands, from the watermark it installs.
         if let Some((session_id, open)) = opened.filter(|(_, open)| found && !self.reading_whole_history(*open)) {
             let turn_live = self.session.chat.acp.sessions.get(&session_id).is_some_and(|session| session.active_turn);
-            let waiting_for_owner = self.owner_lookup_pending(open);
-            let walking_sources = self.session.chat.acp.history_resplicing_switch(open);
-            if turn_live && (waiting_for_owner || walking_sources) {
+            if turn_live && self.history_cursor_undecided(open) {
                 let generation = self.session.chat.acp.history_reopen_generation(&session_id);
                 let indexed = self.history_indexed(&session_id);
-                self.session.chat.requested.insert(session_id.clone());
-                self.session.chat.deferred_history_follows.insert(
+                let chat = &mut self.session.chat;
+                chat.requested.insert(session_id.clone());
+                // The transcript shows now; only the subscribe needs the cursor.
+                let first_shown = chat.loaded.insert(session_id.clone());
+                let old_follow = first_shown && chat.follows.contains(&session_id);
+                chat.deferred_history_follows.insert(
                     open,
-                    DeferredHistoryFollow { session_id, log_epoch: epoch, generation, indexed },
+                    DeferredHistoryFollow { session_id: session_id.clone(), log_epoch: epoch, generation, indexed },
                 );
+                if old_follow {
+                    // It stands at another place than this transcript, and would skip the start
+                    // of the running turn. The open follows the chat anew.
+                    self.send(Command::Unsubscribe { session_id });
+                }
+                self.settle_deferred_history_follows();
             } else {
                 self.follow_history(&session_id, epoch);
             }
@@ -188,19 +194,87 @@ impl State {
         })
     }
 
-    /// A source walk is over once its last payload lands. When it did not hand the open to
-    /// an owner lookup, the model has already chosen the reopen path, so the cursor is final.
-    fn settle_deferred_history_follow(&mut self, open: u64) {
-        if self.owner_lookup_pending(open) || self.session.chat.acp.history_resplicing_switch(open) {
-            return;
+    /// The open still walks its sources or waits for the owner lookup. Once neither is left,
+    /// the model has chosen the reopen path and the cursor is final.
+    fn history_cursor_undecided(&self, open: u64) -> bool {
+        self.owner_lookup_pending(open) || self.session.chat.acp.history_resplicing_switch(open)
+    }
+
+    /// Follows every deferred chat whose cursor is decided, and forgets the opens that are over.
+    pub(crate) fn settle_deferred_history_follows(&mut self) {
+        let settled: Vec<u64> = self
+            .session.chat
+            .deferred_history_follows
+            .iter()
+            .filter(|(open, follow)| !self.history_cursor_undecided(**open) || !self.deferred_history_follow_current(follow))
+            .map(|(open, _)| *open)
+            .collect();
+        for open in settled {
+            if let Some(follow) = self.session.chat.deferred_history_follows.remove(&open)
+                && self.deferred_history_follow_current(&follow)
+            {
+                self.follow_history(&follow.session_id, follow.log_epoch);
+            }
         }
-        let Some(follow) = self.session.chat.deferred_history_follows.remove(&open) else {
-            return;
-        };
-        if self.deferred_history_follow_current(&follow) {
-            let DeferredHistoryFollow { session_id, log_epoch, .. } = follow;
-            self.follow_history(&session_id, log_epoch);
+    }
+
+    /// The window leaves for another computer, and the lookups the deferred chats wait on go with
+    /// the link. They are followed here, from the end of their transcript, so that none of them is
+    /// asked of the next computer.
+    pub(crate) fn follow_waiting_chats(&mut self) {
+        for follow in std::mem::take(&mut self.session.chat.deferred_history_follows).into_values() {
+            if self.deferred_history_follow_current(&follow) {
+                self.follow_history(&follow.session_id, follow.log_epoch);
+            }
         }
+    }
+
+    /// The reads a chat in the window waits on: the ones of its open, and the older page the
+    /// reader scrolled up for. The client of a replaced link never answers them.
+    pub(crate) fn history_open_reads(&self) -> Vec<CallId> {
+        let mut reads: Vec<CallId> = self
+            .session.sync
+            .pending
+            .iter()
+            .filter(|(_, pending)| match pending {
+                Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect) => matches!(
+                    &**effect,
+                    Effect::ListHostAgents { .. }
+                        | Effect::ReadSessionPayload {
+                            read: PayloadRead::HistoryTail(_)
+                                | PayloadRead::History(_)
+                                | PayloadRead::Walk(_)
+                                | PayloadRead::Older { .. }
+                                | PayloadRead::OlderAt { .. }
+                                | PayloadRead::OlderBand(_),
+                            ..
+                        }
+                ),
+                _ => false,
+            })
+            .map(|(call, _)| *call)
+            .collect();
+        reads.sort_unstable();
+        reads
+    }
+
+    /// Asks for `reads` again on the link that took over. They change nothing on the host, so
+    /// the open goes on as if the first link had answered. Settling them as failed would end an
+    /// open whose whole transcript was on its way, cut a walk short, and make a live turn look
+    /// like it lost its agent.
+    pub(crate) fn ask_history_reads_again(&mut self, reads: Vec<CallId>) {
+        if !reads.is_empty() {
+            log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat waits on", reads.len());
+        }
+        for call in reads {
+            let Some(Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = self.session.sync.pending.remove(&call) else {
+                continue;
+            };
+            if let Some(effect) = self.run_history_effect(*effect) {
+                self.run_agent_command(effect);
+            }
+        }
+        self.settle_deferred_history_follows();
     }
 
     /// A deferred follow is moot once a newer reopen, close or delete supersedes it, or once
@@ -233,7 +307,8 @@ impl State {
     pub(crate) fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
         self.session.chat.requested.insert(session_id.to_owned());
         let shown = !self.session.chat.loaded.insert(session_id.to_owned());
-        // A chat shown from the offline copy, or one the host refused before, is not followed yet.
+        // A chat shown from the offline copy, one whose open still looked for the cursor, or one
+        // the host refused before, is not followed yet.
         if shown && self.session.chat.follows.contains(session_id) {
             return;
         }

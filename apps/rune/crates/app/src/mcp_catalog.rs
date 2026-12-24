@@ -257,11 +257,6 @@ impl State {
         self.crew_apps_open()
     }
 
-    /// [`Self::catalog_block`] on Crew's Apps page, which also knows a device that can only watch.
-    pub(crate) fn crew_install_block(&self) -> Option<Block> {
-        if self.crew_apps_view_only().is_some() { Some(Block::ViewOnly) } else { self.catalog_block() }
-    }
-
     /// A catalog answer.
     pub(crate) fn catalog_fetched(&mut self, tag: CatalogFetch, result: Result<Value, HttpError>) {
         match tag {
@@ -353,7 +348,10 @@ impl State {
     }
 
     /// Why Install is off for every row, if it is.
-    fn catalog_block(&self) -> Option<Block> {
+    pub(crate) fn catalog_block(&self) -> Option<Block> {
+        if self.crew_apps_view_only().is_some() {
+            return Some(Block::ViewOnly);
+        }
         (!self.session.chat.acp.mcp_servers_loaded).then_some(Block::Loading)
     }
 }

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use crate::crew_asks::{Asks, mode_asks, normalized, option_asks};
 use crate::settings::subagents::{self as rules, Object};
 
 /// One profile the hire form offers.
@@ -29,34 +30,15 @@ fn words(profile: &Object, key: &str) -> String {
     profile.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
 }
 
-/// Lowercase, without a URL-style prefix, `-`, `_` and spaces.
-fn normalized(id: &str) -> String {
-    id.rsplit('#').next().unwrap_or(id).chars().filter(|c| !matches!(c, '-' | '_' | ' ')).flat_map(char::to_lowercase).collect()
-}
-
-/// A session mode or approval policy that asks before acting: the ids the host's `ASKS` level
-/// names (`src-tauri/src/acp/approval_reach.rs`). Agents name modes as they like, so one this
-/// list does not know counts as acting unasked.
+/// A session mode known to do nothing unasked. One nobody knows counts as acting unasked.
 fn asks_first(mode: &str) -> bool {
-    matches!(
-        normalized(mode).as_str(),
-        "default" | "manual" | "normal" | "plan" | "ask" | "readonly" | "onrequest" | "untrusted" | "dontask"
-    )
+    mode_asks(mode) <= Asks::First
 }
 
 /// Whether a config option may be copied. One that decides when the agent asks must be known to
-/// ask: a shortcut (`skip_permissions`) when it is off, a safeguard (`sandbox`) when it is on.
+/// ask.
 fn option_asks_first(id: &str, value: &str) -> bool {
-    let id = normalized(id);
-    if id != "mode" && !["permission", "approval", "sandbox"].iter().any(|word| id.contains(word)) {
-        return true;
-    }
-    let on = match normalized(value).as_str() {
-        "true" | "on" | "enabled" => true,
-        "false" | "off" | "disabled" | "none" => false,
-        _ => return asks_first(value),
-    };
-    id != "mode" && on != ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word))
+    option_asks(id, value).is_none_or(|asks| asks <= Asks::First)
 }
 
 impl Profile {

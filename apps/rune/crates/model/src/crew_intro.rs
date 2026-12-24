@@ -114,19 +114,19 @@ const JOB_IDEAS: [(&[&str], Idea); 9] = [
     (&["customer", "support"], Idea { icon: "MessageSquare", words: "What do customers ask most?" }),
 ];
 
-/// Up to [`IDEAS`] ideas from the members' jobs, the target's own first.
+/// Up to [`IDEAS`] ideas, each with the member whose job it came from, the target's own first.
 #[must_use]
-pub fn ideas(crew: &State) -> Vec<Idea> {
+pub fn ideas(crew: &State) -> Vec<(Idea, &CrewMemberView)> {
     let target = today_target(crew);
     let rest = crew.members.iter().filter(|m| target.is_none_or(|t| t.id != m.id));
-    let mut out: Vec<Idea> = Vec::new();
+    let mut out: Vec<(Idea, &CrewMemberView)> = Vec::new();
     for member in target.into_iter().chain(rest) {
         let job = member.job.to_lowercase();
         let idea = JOB_IDEAS.iter().find(|(words, _)| words.iter().any(|w| job.contains(w)));
         if let Some((_, idea)) = idea
-            && !out.contains(idea)
+            && !out.iter().any(|(taken, _)| taken == idea)
         {
-            out.push(*idea);
+            out.push((*idea, member));
         }
     }
     out.truncate(IDEAS);

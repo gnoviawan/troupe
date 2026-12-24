@@ -273,6 +273,16 @@ impl State {
         );
     }
 
+    /// The link was replaced: a first account list still on its way went with it.
+    pub(crate) fn accounts_link_replaced(&mut self) {
+        for p in Provider::ALL {
+            let g = self.account_group(p);
+            if g.loading && g.snapshot.is_none() {
+                self.accounts_reload(p);
+            }
+        }
+    }
+
     pub(crate) fn accounts_usage(&mut self, p: Provider, force: bool) {
         self.account_group_mut(p).refreshing = true;
         self.call(
