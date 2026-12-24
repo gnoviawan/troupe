@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::acp::approval_reach::{
-    asking_rank, is_mode_option, option_that_never_asks, rating, value_text, ASKS, NEVER_ASKS,
+    asking_rank, is_mode_option, mode_option_value, option_that_never_asks, rating, ASKS,
+    NEVER_ASKS,
 };
 use crate::acp::atomic_file;
 use crate::acp::session_payload::SessionControls;
@@ -40,27 +41,16 @@ pub(super) struct Modes {
     /// The mode the chat is in, the strictest first where the agent reports
     /// two that differ: only one of them may be up to date.
     pub(super) current: Vec<String>,
-    /// The same, by how the agent reports it.
-    pub(super) by_mode: Option<String>,
-    pub(super) by_option: Option<String>,
     /// The mode a chat that was just opened started in, before the one chosen
     /// for the member was set.
     pub(super) began: Option<String>,
     /// The option of the chat that turns every question off, if one does.
     pub(super) never_asks: Option<String>,
-    /// The place in the record of the last report of the options.
-    pub(super) options_seq: Option<u64>,
 }
 
 fn texts<'a>(list: Option<&'a Value>, key: &'a str) -> impl Iterator<Item = String> + 'a {
     let list = list.and_then(Value::as_array).into_iter().flatten();
     list.filter_map(move |entry| entry[key].as_str().map(str::to_string))
-}
-
-/// The value of the mode option among `options`.
-pub(super) fn mode_option_value(options: &Value) -> Option<&str> {
-    let option = options.as_array()?.iter().find(|o| is_mode_option(o))?;
-    Some(value_text(&option["currentValue"])).filter(|mode| !mode.is_empty())
 }
 
 impl Modes {
@@ -84,7 +74,7 @@ impl Modes {
             .filter(|mode| !mode.is_empty())
             .map(str::to_string);
         let current_option = options.and_then(mode_option_value).map(str::to_string);
-        let current = [current_option.clone(), current_mode.clone()];
+        let current = [current_option, current_mode];
         let mut current: Vec<String> = current.into_iter().flatten().collect();
         current.dedup();
         current.sort_by_key(|mode| {
@@ -102,20 +92,17 @@ impl Modes {
                 .map(str::to_string),
             offered: if set_by_option { by_option() } else { by_mode },
             current,
-            by_mode: current_mode,
-            by_option: current_option,
             began: None,
             never_asks: options.and_then(option_that_never_asks).map(str::to_string),
-            options_seq: None,
         }
     }
 
     pub(super) fn of_controls(agent: &str, controls: &SessionControls) -> Self {
-        let (modes, options) = (controls.modes.as_ref(), controls.config_options.as_ref());
-        Self {
-            options_seq: controls.options_seq,
-            ..Self::read(agent, modes, options)
-        }
+        Self::read(
+            agent,
+            controls.modes.as_ref(),
+            controls.config_options.as_ref(),
+        )
     }
 
     /// Whether the chat offers a mode the host cannot judge.
@@ -207,6 +194,21 @@ pub(super) struct ChatMode {
     /// to when the choice is gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) start: Option<String>,
+}
+
+impl ChatMode {
+    /// The mode a chat still has to get on "Just do it", with `chosen` for its
+    /// member now: a new choice, or the mode it had before.
+    pub(super) fn owed(&self, chosen: Option<&str>) -> Option<String> {
+        let before = self.before.as_deref();
+        let owed = if self.chosen.as_deref() == chosen {
+            before
+        } else {
+            chosen.or(self.start.as_deref()).or(before)
+        };
+        owed.filter(|mode| self.set.as_deref() != Some(*mode))
+            .map(str::to_string)
+    }
 }
 
 /// Who a turn is for, and so what it needs.

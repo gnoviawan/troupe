@@ -20,6 +20,7 @@ use crate::acp::orchestrator::run::{
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ask_first;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -513,6 +514,11 @@ impl OrchestratorEngine {
             &run_log,
         )
         .await;
+
+        if meta.work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
+            asks.await.map_err(SendError::SpawnFailed)?;
+        }
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(

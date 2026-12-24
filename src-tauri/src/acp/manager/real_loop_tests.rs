@@ -35,8 +35,11 @@ def chunk(text, sid="mock-1"):
 # MOCK_SET_MODE_STAY the agent takes a switch and stays where it is, and says
 # so by its "mode" or by its "option". While the file MOCK_SET_MODE_HOLD exists
 # a switch waits, after writing the file with ".seen" added; it is refused if
-# one with ".fail" added exists. MOCK_AUTO_APPROVE is the value of an option of
-# that kind.
+# one with ".fail" added exists, and taken without effect if one with ".stay"
+# does. If one with ".late" does, a switch of the mode writes that ".seen" and is
+# answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
+# second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
+# value of an option of that kind.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
@@ -57,6 +60,7 @@ def controls():
     return by_option if kind == "1" else dict(by_mode, **by_option) if kind == "both" else by_mode
 
 hung = None
+late = None
 auth = None
 client_caps = {}
 sessions = 0
@@ -112,17 +116,29 @@ for line in sys.stdin:
         if failed or wanted not in offered:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "mock mode refused"}})
-        elif os.environ.get("MOCK_SET_MODE_STAY"):
+        elif os.environ.get("MOCK_SET_MODE_STAY") or (hold and os.path.exists(hold + ".stay")):
             says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
                     "option": dict(controls(), sessionUpdate="config_option_update")}
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": msg["params"]["sessionId"],
-                "update": says[os.environ["MOCK_SET_MODE_STAY"]]}})
+                "update": says[os.environ.get("MOCK_SET_MODE_STAY", "mode")]}})
             send({"jsonrpc": "2.0", "id": rid, "result": {}})
+        elif method == "session/set_mode" and hold and os.path.exists(hold + ".late"):
+            mode, late = wanted, rid
+            open(hold + ".seen", "w").close()
         else:
-            mode = wanted
+            asked, _, taken = os.environ.get("MOCK_SET_MODE_AS", "").partition("=")
+            mode = taken if wanted == asked else wanted
+            if mode != wanted:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": msg["params"]["sessionId"], "update": {
+                        "sessionUpdate": "current_mode_update", "currentModeId": mode}}})
             send({"jsonrpc": "2.0", "id": rid,
                   "result": {} if method == "session/set_mode" else controls()})
+            if late is not None:
+                time.sleep(0.2)
+                send({"jsonrpc": "2.0", "id": late, "result": {}})
+                late = None
     elif method == "session/prompt":
         text = msg["params"]["prompt"][0].get("text", "")
         if text == "ok":
