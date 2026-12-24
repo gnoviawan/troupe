@@ -99,6 +99,9 @@ pub(crate) const PROTECTED_DIRS: [&str; 11] = [
 /// File names a headless agent may not touch, besides `.env*`. Compared
 /// lowercase.
 pub(crate) const PROTECTED_FILES: [&str; 3] = [".mcp.json", ".npmrc", ".netrc"];
+/// What an agent reads as its instructions in later turns. Only a crew member
+/// asks to change one. Compared lowercase.
+const INSTRUCTION_FILES: [&str; 3] = ["claude.md", "claude.local.md", "agents.md"];
 
 /// The host's answer to one permission request.
 #[derive(Debug, Clone, PartialEq)]
@@ -251,8 +254,8 @@ impl ToolPolicies {
     /// Whether every file that a crew member's `call` names is one a headless
     /// session could touch ([`path_permitted`]), and it names one. Only an
     /// absolute path says where a file is: the agent may have changed its
-    /// folder. A member's role may be read, but not changed: what is written
-    /// there steers its later turns.
+    /// folder. What steers a member's later turns ([`steers_later_turns`]) may
+    /// be read, but not changed.
     pub(super) fn crew_paths_permitted(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
         let Some(root) = root else { return false; };
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
@@ -261,7 +264,7 @@ impl ToolPolicies {
         let mut paths = paths_of(call, seen);
         paths.extend(argument.map(Path::new));
         let is_free = |path: &Path| {
-            !is_protected(path.strip_prefix(root).unwrap_or(path)) && (reads || !is_role_file(path))
+            !is_protected(below(root, path)) && (reads || !steers_later_turns(path))
         };
         // Both what it is called and what a link leads to.
         paths_permitted(Some(root), &paths)
@@ -412,10 +415,25 @@ fn plain_name(name: &OsStr) -> String {
         .to_ascii_lowercase()
 }
 
-/// Whether the resolved `path` is a crew member's role, in whatever folder.
-fn is_role_file(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| plain_name(name).eq_ignore_ascii_case(crate::crew::home::ROLE_FILE))
+/// The part of `path` below the canonical `root`, which `path` may spell
+/// another way, or all of `path` when no part of it is `root`.
+fn below<'a>(root: &Path, path: &'a Path) -> &'a Path {
+    let is_root = |folder: &&Path| folder.canonicalize().is_ok_and(|folder| folder == root);
+    path.ancestors()
+        .filter(is_root)
+        .last()
+        .and_then(|folder| path.strip_prefix(folder).ok())
+        .unwrap_or(path)
+}
+
+/// Whether `path` is a crew member's role or a file that an agent reads as its
+/// instructions, in whatever folder.
+fn steers_later_turns(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        let name = plain_name(name);
+        name.eq_ignore_ascii_case(crate::crew::home::ROLE_FILE)
+            || INSTRUCTION_FILES.contains(&name.as_str())
+    })
 }
 
 /// `path` made absolute against `root`, with `.` and `..` folded the way the

@@ -1624,8 +1624,9 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
     its absolute path. It is the check of a headless session: a link that leads outside or to
     nothing counts as outside, and files there that can allow commands or hold secrets
     (`.claude`, `.git`, `.mcp.json`, `.env*` and the rest of the lists in
-    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md` can be read, but a change to
-    it asks. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
+    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md`, `CLAUDE.md`,
+    `CLAUDE.local.md` or `AGENTS.md` can be read, but a change to it asks: it steers later
+    turns. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
   - an app's tool, when the host knows every word of its name and every argument, at any depth.
     The name has to start with a plain verb and go on with a note, a draft, a label, a list, a
     task, a ticket, an event or a mail (`label_mail`, `update_ticket`, but not `email_list`).
