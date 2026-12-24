@@ -348,6 +348,7 @@ impl State {
         let Some((title, face, role)) = model::crew::JOBS.into_iter().find(|j| j.0 == title) else {
             return;
         };
+        let taken = self.faces_in_use();
         let agent = super::members::default_agent(&self.session.composer.agents).to_owned();
         if let Some(e) = &mut self.crew_ui.editor {
             if e.saving || e.id.is_some() {
@@ -359,7 +360,9 @@ impl State {
             e.job = Some(title);
             e.title = rune::TextEdit::new(if blank { "" } else { title });
             e.fill_role(role);
-            e.face = face;
+            if !e.face_picked {
+                e.face = face.free(&taken);
+            }
             // In Code the role opens as it reads, unless it is there to be written.
             if e.in_code {
                 e.preview = !blank;

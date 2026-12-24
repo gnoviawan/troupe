@@ -387,12 +387,16 @@ impl State {
         } else {
             Vec::new()
         };
+        if let Some(old) = &self.session.host {
+            self.session.chat.follows.link_replaced(old.config(), host.config());
+        }
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
         self.catalog_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
+        self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.link_previews_tick();
     }
@@ -750,6 +754,7 @@ impl State {
     pub(crate) fn send(&mut self, command: Command) {
         #[cfg(test)]
         self.session.sync.sent.push(command.clone());
+        self.session.chat.follows.sent(&command);
         if let Some(host) = &mut self.session.host {
             host.send(command);
         }
@@ -1002,6 +1007,7 @@ impl State {
     }
 
     fn apply_one(&mut self, output: Output) {
+        self.session.chat.follows.received(&output);
         match output {
             Output::Status(status) => {
                 if let Status::Halted { code, message } = &status {

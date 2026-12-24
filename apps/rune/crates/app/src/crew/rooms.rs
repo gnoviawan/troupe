@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
 use super::members::Call;
-use super::routines::{RETRY_MS, fingerprint};
+use super::routine_commands::{RETRY_MS, fingerprint};
 use crate::State;
 use crate::ids::now_ms;
 use crate::sync::{CLOSED, Pending};

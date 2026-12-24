@@ -578,7 +578,8 @@ impl CrewStore {
     }
 
     /// Add or replace the group with the edit's id. What the edit leaves out
-    /// keeps its stored value.
+    /// keeps its stored value. An edit over a revision the group is no longer
+    /// at is [`CrewError::RevisionConflict`], and nothing is saved.
     pub fn upsert_group(&self, edit: impl Into<CrewGroupEdit>) -> Result<CrewView, CrewError> {
         self.write_group(edit.into(), true)
     }
@@ -598,10 +599,28 @@ impl CrewStore {
         let mut next = self.prepare()?;
         let stored = next.group(&edit.group.id);
         let asked_before = stored.is_none_or(|group| group.approvals == SubagentApprovals::Ask);
+        let base = edit.base_revision;
+        if base.is_some() && stored.is_none() {
+            return Err(CrewError::UnknownGroup(edit.group.id));
+        }
         let mut group = edit.over(stored);
-        validate_group(&mut group, &next)?;
+        let valid = validate_group(&mut group, &next);
+        let changes = stored != Some(&group);
+        if let (Some(base), Some(stored)) = (base, stored) {
+            // What is stored already is no conflict: a client sends its edit
+            // again when the first reply got lost.
+            if base != stored.revision && (changes || valid.is_err()) {
+                return Err(CrewError::RevisionConflict {
+                    current: stored.revision,
+                });
+            }
+        }
+        valid?;
         if !may_approve && asked_before && group.approvals == SubagentApprovals::AllowAll {
             return Err(CrewError::ApproveNotAllowed);
+        }
+        if changes {
+            group.touch();
         }
         let full = next.groups.len() >= MAX_GROUPS;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {

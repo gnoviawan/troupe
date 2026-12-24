@@ -123,7 +123,7 @@ drive_crew() {
   local restarted_log="$OUT/app-stdout-restarted.log"
   rm -f "$restarted_log"
   # The drive's last step restarts the app, and the drive ends that one itself.
-  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" \
+  env "${app_env[@]}" E2E_APP_BIN="$APP_BIN" E2E_APP_PID="$app_pid" E2E_PORT="$PORT" \
     node "$REPO_ROOT/apps/rune/e2e/drive-crew.mjs" "$OUT/driver.sock" "$OUT"
   local drove=$?
   if [[ $drove -ne 0 && ! -f "$restarted_log" ]] && ! kill -0 "$app_pid" 2>/dev/null; then

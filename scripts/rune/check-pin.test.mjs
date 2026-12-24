@@ -20,7 +20,7 @@ rune = { git = "https://github.com/anomalyco/rune.git", rev = "${runeRev}" }
 
 [patch.crates-io]
 winit = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.winit ?? PIN}" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['sctk-adwaita'] ?? PIN}" }
+wgpu = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.wgpu ?? PIN}" }
 parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.parley_engine ?? PIN}" }
 wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['wgpu-hal'] ?? PIN}" }
 naga = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.naga ?? PIN}" }
@@ -58,9 +58,9 @@ test('allows non-Rune [patch.crates-io] entries such as FigCraft egui forks', ()
 })
 
 test('fails when one patch rev differs', () => {
-  const errors = check(toml(PIN, { 'sctk-adwaita': OTHER }), PIN)
+  const errors = check(toml(PIN, { wgpu: OTHER }), PIN)
   assert.equal(errors.length, 1)
-  assert.match(errors[0], /sctk-adwaita/)
+  assert.match(errors[0], /wgpu/)
 })
 
 test('fails when the rune dependency rev differs', () => {

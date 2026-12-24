@@ -1,0 +1,207 @@
+//! What an event routine's row and panel say of the app it checks: how often something arrived
+//! today, and why the checks fail, with the button that puts it right.
+
+use model::crew::{CrewMemberView, WorkspaceMode};
+use model::crew_routines::{CrewRoutine, LastRun, Remedy, RoutineRun, RunStatus};
+use model::settings::mcp::Object;
+use rune::{El, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::type_::sans;
+use ui::{Button, ButtonSize, ButtonVariant};
+
+use super::about_state::AboutTab;
+use super::routine_panel;
+use super::routines::RunsOf;
+use crate::State;
+use crate::settings_mcp::{id_of, name_of};
+
+/// Said while the failed check is in none of the runs read here.
+const NO_REASON: &str = "Couldn't check its app";
+
+/// The button of a run that failed over its app.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Fix {
+    /// The app, where it can be signed in to again.
+    App { member: String, app: Option<String>, server: Option<String> },
+    Edit(String),
+}
+
+impl Fix {
+    /// None when nothing here helps, and for an edit of a routine that is gone or that this device
+    /// can't change.
+    pub(super) fn of(s: &State, run: &RoutineRun) -> Option<Fix> {
+        let problem = run.app_problem()?;
+        let routine = s.crew_ui.routines.list.get(&run.routine_id);
+        match problem.remedy() {
+            Remedy::SignIn => Some(Fix::App {
+                member: run.member_id.clone(),
+                app: problem.app.map(str::to_owned),
+                server: routine.and_then(|r| r.app_id()).map(str::to_owned),
+            }),
+            Remedy::Edit => routine.filter(|_| !s.routines_locked()).map(|r| Fix::Edit(r.id.clone())),
+            Remedy::Wait => None,
+        }
+    }
+
+    pub(super) fn label(&self) -> &'static str {
+        match self {
+            Fix::App { .. } => "Fix",
+            Fix::Edit(_) => "Edit",
+        }
+    }
+
+    pub(super) fn run(&self, s: &mut State) {
+        match self {
+            Fix::App { member, app, server } => s.fix_routine_app(member, app.as_deref(), server.as_deref()),
+            Fix::Edit(id) => s.edit_routine(id),
+        }
+    }
+}
+
+impl State {
+    /// Opens the app a routine could not check: its own sheet, or the member's Abilities when the
+    /// registry here has no such app.
+    pub(crate) fn fix_routine_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {
+        routine_panel::close(self);
+        // The panel opens over Code's Crew page too, and apps are set up in the Crew workspace.
+        self.switch_workspace(WorkspaceMode::Crew);
+        // The routine may read another app since, so the name in the reason goes first.
+        let fits = |o: &Object| (app == Some(name_of(o)), server == Some(id_of(o)));
+        let found = self
+            .mcp_servers()
+            .iter()
+            .filter(|o| fits(o) != (false, false))
+            .max_by_key(|o| fits(o))
+            .map(|o| id_of(o).to_owned());
+        log::info!("[crew.routines] fixing a routine's app, known here: {}", found.is_some());
+        if let Some(id) = found {
+            self.open_crew_apps(None);
+            self.crew_apps.sheet = Some(id);
+            return;
+        }
+        if self.about_member_id().as_deref() != Some(member) {
+            self.open_crew_member(member);
+            self.open_crew_about(member);
+        }
+        self.select_about_tab(AboutTab::Abilities);
+    }
+
+    /// Where others ran more often, the run a routine's row needs is not among the ones `of` lists.
+    /// Once those are read, read the routine's own.
+    pub(super) fn read_reasons(&mut self, member: Option<&str>, of: &RunsOf) -> bool {
+        let ui = &self.crew_ui.routines;
+        let Some(runs) = ui.runs(of).filter(|runs| runs.current()) else { return false };
+        let missing: Vec<String> = ui
+            .list
+            .all()
+            .iter()
+            .filter(|r| member.is_none_or(|id| r.member_id == id) && needs_run(r))
+            .filter(|r| !runs.rows.iter().any(|run| explains(r, run)))
+            .map(|r| r.id.clone())
+            .collect();
+        missing.into_iter().fold(false, |changed, id| self.read_runs(RunsOf::Routine(id)) || changed)
+    }
+}
+
+/// How often something arrived for it today, while it is on and the host counts.
+fn counted(routine: &CrewRoutine) -> Option<u32> {
+    routine.events_today.filter(|_| routine.enabled && !routine.proposed)
+}
+
+fn last_failed(routine: &CrewRoutine) -> Option<&LastRun> {
+    routine.last_run.as_ref().filter(|run| run.status == RunStatus::Failed)
+}
+
+/// Whether its row needs one of its runs: to say why its app checks fail, or whether the last run
+/// failed over its app or over something else.
+pub(super) fn needs_run(routine: &CrewRoutine) -> bool {
+    routine.is_failing() || counted(routine).is_some() && last_failed(routine).is_some()
+}
+
+/// Whether `run` is the one that row needs.
+fn explains(routine: &CrewRoutine, run: &RoutineRun) -> bool {
+    run.routine_id == routine.id
+        && if routine.is_failing() {
+            run.app_problem().is_some()
+        } else {
+            last_failed(routine).is_some_and(|last| last.run_id == run.run_id)
+        }
+}
+
+fn times_today(n: u32) -> String {
+    match n {
+        0 => "Not yet today".to_owned(),
+        1 => "once today".to_owned(),
+        n => format!("{n} times today"),
+    }
+}
+
+/// The count its row and its panel show. A failed app check has its own line, so only a run that
+/// failed for another reason keeps the count away.
+pub(super) fn count_today(s: &State, routine: &CrewRoutine) -> Option<String> {
+    let times = counted(routine)?;
+    let told = last_failed(routine).is_none_or(|last| {
+        routine.is_failing()
+            || runs_of(s, routine).any(|run| run.run_id == last.run_id && run.app_problem().is_some())
+    });
+    told.then(|| times_today(times))
+}
+
+/// Every run of it that was read, for any page.
+fn runs_of<'a>(s: &'a State, routine: &'a CrewRoutine) -> impl Iterator<Item = &'a RoutineRun> {
+    [RunsOf::Routine(routine.id.clone()), RunsOf::Member(routine.member_id.clone()), RunsOf::Week]
+        .into_iter()
+        .filter_map(move |of| s.crew_ui.routines.runs(&of))
+        .flat_map(|runs| &runs.rows)
+        .filter(move |run| run.routine_id == routine.id)
+}
+
+/// Why its app checks fail, and the button for it. The host records only the first failed check in
+/// a row, so the newest one is the reason.
+pub(super) fn failing_line(
+    s: &State,
+    t: &'static Tokens,
+    m: &CrewMemberView,
+    routine: &CrewRoutine,
+    key: &str,
+    phone: bool,
+) -> Option<El> {
+    if !routine.is_failing() {
+        return None;
+    }
+    let c = &t.colors;
+    let run = runs_of(s, routine).filter(|run| run.app_problem().is_some()).max_by_key(|run| run.started_at);
+    let problem = run.and_then(RoutineRun::app_problem);
+    let words = problem.map_or_else(|| NO_REASON.to_owned(), |problem| problem.words(&m.name));
+    let out = row()
+        .key(key.to_owned())
+        .role("status")
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .child(icon(&i::ALERT_TRIANGLE, 14.0).color(c.warning).a11y_hidden())
+        .child(
+            text(words)
+                .key(format!("{key}-why"))
+                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, if phone { 18.0 } else { 16.0 }))
+                .color(c.muted_foreground)
+                .wrap()
+                .max_lines(2)
+                .shrink()
+                .min_w(0.0),
+        );
+    let Some(fix) = run.and_then(|run| Fix::of(s, run)) else { return Some(out) };
+    Some(
+        out.child(
+            Button::new(fix.label())
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .build(t)
+                .label(format!("{}: {}", fix.label(), routine.name))
+                .key(format!("{key}-fix"))
+                .min_h(if phone { 44.0 } else { 28.0 })
+                .on_press(move |s: &mut State| fix.run(s)),
+        ),
+    )
+}

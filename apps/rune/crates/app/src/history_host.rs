@@ -232,7 +232,9 @@ impl State {
     /// folded again over the installed history.
     pub(crate) fn follow_history(&mut self, session_id: &str, log_epoch: Option<String>) {
         self.session.chat.requested.insert(session_id.to_owned());
-        if !self.session.chat.loaded.insert(session_id.to_owned()) {
+        let shown = !self.session.chat.loaded.insert(session_id.to_owned());
+        // A chat shown from the offline copy, or one the host refused before, is not followed yet.
+        if shown && self.session.chat.follows.contains(session_id) {
             return;
         }
         let book = &self.session.chat.acp.book;
