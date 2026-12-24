@@ -70,6 +70,9 @@ fn reserved(part: &str) -> bool {
     ["CON", "nul.txt", "Com1", "lpt9 .png", "a:b", "aux "].contains(&part)
 }
 
+/// How many links the system follows in one path.
+const MOST_LINKS: usize = if cfg!(target_os = "macos") { 32 } else { 40 };
+
 /// Where `path` leads once every link in it is followed, if it exists.
 fn real(path: &Path) -> Option<PathBuf> {
     let parts = |path: &Path| -> Vec<PathBuf> {
@@ -90,7 +93,7 @@ fn real(path: &Path) -> Option<PathBuf> {
         let kind = fs::symlink_metadata(&next).ok()?.file_type();
         if kind.is_symlink() {
             links += 1;
-            if links > 40 {
+            if links > MOST_LINKS {
                 return None;
             }
             left.extend(parts(&fs::read_link(&next).expect("the link")));
@@ -323,14 +326,14 @@ proptest! {
                     prop_assert!(entry.starts_with(&root), "written to {}", entry.display());
                     prop_assert_eq!(after.remove(&entry), Some("file new".to_owned()));
                     before.remove(&entry);
+                    // Only the folders on the way to the file may be new.
+                    for folder in entry.ancestors().skip(1).filter(|f| !before.contains_key(*f)) {
+                        after.remove(folder);
+                    }
                 } else {
                     let error = written.unwrap_err();
                     prop_assert_eq!(error.code, CanvasErrorCode::EngineError, "{:?}", error);
                 }
-                // The folders on the way may be new, and only in the project.
-                after.retain(|path, what| {
-                    before.contains_key(path) || what != "folder" || !path.starts_with(&root)
-                });
                 prop_assert_eq!(after, before);
             }
         }
