@@ -1,7 +1,8 @@
 //! Chats already open keep their live events when the app replaces the link. The new client knows
 //! no chat and drops what it does not know, so each one has to be subscribed again.
 
-use client::ws::{AuthenticatedReply, Command, Output};
+use client::machine::{Effect, Event, Machine, SocketEvent};
+use client::ws::{AuthenticatedReply, Command, Output, WsClient};
 use model::acp::types::SessionStatus;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{
@@ -202,4 +203,74 @@ fn a_chat_the_host_refused_is_not_asked_for_again() {
     let error = WsError { code: "not_found".into(), message: "session not found".into(), details: None };
     hear(&mut s, Output::SessionLost { session_id: CHAT.into(), error });
     assert!(relink(&mut s, Host::quiet()).is_empty());
+}
+
+/// The real `/ws` client on a socket the test answers for.
+struct Wire {
+    client: WsClient,
+    socket: Option<client::Attempt>,
+    sent: Vec<Value>,
+}
+
+impl Wire {
+    /// Signed in, and asked for what the app sent last: to follow the chat.
+    fn following(s: &State) -> Wire {
+        let subscribe = s.session.sync.sent.iter().rfind(|command| matches!(command, Command::Subscribe { .. }));
+        let mut wire = Wire { client: WsClient::new(Host::quiet().config().clone()), socket: None, sent: Vec::new() };
+        wire.step(Event::Start);
+        wire.step(Event::Socket(SocketEvent::Opened(wire.socket.expect("a socket"))));
+        wire.answer("authenticate", json!({ "historyMode": "server", "protocolVersion": 7 }));
+        wire.step(Event::Command(subscribe.expect("the chat is followed").clone()));
+        wire
+    }
+
+    fn step(&mut self, event: Event<Command>) -> Vec<Output> {
+        let mut out = Vec::new();
+        for effect in self.client.step(event, 0.0) {
+            match effect {
+                Effect::Open { socket, .. } => self.socket = Some(socket),
+                Effect::Send { text, .. } => self.sent.push(serde_json::from_str(&text).expect("a frame")),
+                Effect::Output(output) => out.push(output),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn frame(&mut self, frame: Value) -> Vec<Output> {
+        self.step(Event::Socket(SocketEvent::Text(self.socket.expect("a socket"), frame.to_string())))
+    }
+
+    fn answer(&mut self, kind: &str, payload: Value) -> Vec<Output> {
+        let asked = self.sent.iter().rfind(|frame| frame["type"] == kind).expect("the request");
+        let id = asked["id"].clone();
+        self.frame(json!({ "id": id, "ok": true, "payload": payload }))
+    }
+}
+
+#[test]
+fn a_link_replaced_during_a_subscribe_misses_nothing_the_client_still_held() {
+    let mut s = idle_chat();
+    assert_eq!(relink(&mut s, Host::quiet()), at(3));
+    let mut wire = Wire::following(&s);
+    // The replay overtakes the reply. The client does not know the type of the event at 5.
+    let replay = json!({ "type": "events", "events": [
+        { "sid": CHAT, "seq": 4, "type": "message_chunk", "payload": {
+            "agentId": "agent-1", "sessionId": CHAT, "role": "agent", "content": { "type": "text", "text": "missed" } } },
+        { "sid": CHAT, "seq": 5, "type": "browser_agent_tab", "payload": {
+            "action": "open", "tabId": "t1", "sessionId": CHAT } },
+    ] });
+    for output in wire.frame(replay.clone()) {
+        hear(&mut s, output);
+    }
+    assert_eq!(relink(&mut s, Host::quiet()), at(3), "the words at 4 were not shown yet");
+
+    let mut wire = Wire::following(&s);
+    let mut heard = wire.frame(replay);
+    heard.extend(wire.answer("subscribe", json!({ "sessionId": CHAT, "replayed": 2, "logEpoch": "e1", "headSeq": 5 })));
+    for output in heard {
+        hear(&mut s, output);
+    }
+    assert_eq!(text_of(&s).matches("missed").count(), 1);
+    assert_eq!(relink(&mut s, Host::quiet()), at(5), "both count once they are shown");
 }

@@ -12,6 +12,8 @@ use super::wake_tests::{hold_turn, WakeHarness, CHAT};
 use super::*;
 use crate::acp::orchestrator::ledger::{LedgerEntry, LedgerState, RunLedgerStore, FILE_NAME};
 use crate::acp::orchestrator::run::RunEnd;
+use crate::acp::orchestrator::work_turn_tests::rooms;
+use crate::crew::rooms::{asks_first, chat_turn_of, test_install};
 use crate::web::WsRelaySink;
 
 const RUN: &str = "sub-0000000000aa";
@@ -326,6 +328,31 @@ async fn a_stop_the_user_asked_for_owes_no_wake() {
     assert!(!is_owed(&h, stopped.as_str()));
 }
 
+/// On one thread, where the rooms are installed.
+#[tokio::test]
+async fn an_owed_wake_for_a_groups_run_asks_after_a_restart() {
+    let h = WakeHarness::with_turns(vec![]);
+    let mut entry = old_entry(RUN, "Overnight run", "running");
+    entry["workTurn"] = "crew-1".into();
+    write_ledger(&h, vec![entry]);
+    let engine = restarted(&h, None);
+    engine.fail_interrupted(&run(), None, REASON).await;
+    assert!(is_owed(&h, RUN));
+
+    // The user writes to the member before the wake goes out.
+    let dir = tempfile::tempdir().unwrap();
+    let (installed, sink) = rooms(dir.path(), CHAT);
+    let _installed = test_install::install(installed);
+    sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+    assert_eq!(chat_turn_of(CHAT).as_deref(), Some("own-1"));
+    let engine = restarted(&h, Some(Arc::clone(&h.relay)));
+    until_told(&h, &engine).await;
+    let (wake, _) = h.wait_for_wakes(1).await.remove(0);
+    sink.note_prompt_accepted(CHAT, Some(&wake), TurnOrigin::Host);
+    assert_eq!(chat_turn_of(CHAT).as_deref(), Some("crew-1"));
+    assert!(asks_first("crew-1"));
+}
+
 #[test]
 fn notices_an_earlier_host_sent_go_out_together_under_their_turn_id() {
     let wake_run = |id: &str| WakeRun {
@@ -334,6 +361,7 @@ fn notices_an_earlier_host_sent_go_out_together_under_their_turn_id() {
         agent_name: "Codex".to_string(),
         agent_id: "agent-child".to_string(),
         config_id: None,
+        work: Default::default(),
     };
     let message = |text: &str| WakeNotice::Message {
         run: wake_run("sub-live"),

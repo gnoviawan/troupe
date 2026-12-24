@@ -19,8 +19,11 @@
 //! content.
 //!
 //! Every turn, whoever starts it, passes here, so this is where a crew
-//! member's chat gets its role and where a paused member refuses the
-//! host's turns (see [`crate::crew::turns`]).
+//! member's chat gets its role, where a paused member refuses the host's
+//! turns (see [`crate::crew::turns`]), and where its chat is put in the mode
+//! its setting stands for (see [`crate::crew::asking`]). That may take a
+//! while: until the agent has the prompt, [`super::starting_turns`] lets a
+//! Stop end it and tells a resend how it went.
 
 use std::sync::Arc;
 
@@ -30,6 +33,8 @@ use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{debug, warn};
 
+use super::starting_turns::StartingTurn;
+use crate::acp::events::{self, AcpErrorDetail};
 use crate::acp::manager::{PromptAcceptHook, StartedPrompt};
 use crate::acp::{AcpManager, AgentId, SessionId};
 use crate::web::permissions::TurnClaim;
@@ -78,7 +83,7 @@ pub enum TurnOrigin {
 }
 
 /// Why a prompt was not accepted.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum PromptTurnError {
     /// The session does not belong to the supplied live agent.
     NotOwned,
@@ -87,12 +92,21 @@ pub enum PromptTurnError {
     /// A host turn to a crew member's chat while the member or the crew is
     /// paused.
     Paused(crate::crew::PausedTurn),
+    /// The turn must ask first, and the agent of the crew member could not be
+    /// put in a mode that does.
+    CannotAsk(crate::crew::asking::CannotAsk),
+    /// Someone stopped the turn before the agent got the prompt.
+    Stopped,
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
     Failed(String),
 }
 
 impl PromptTurnError {
+    /// The error code of [`Self::Stopped`].
+    pub const STOPPED_CODE: &'static str = "TURN_STOPPED_BEFORE_SENT";
+    pub const STOPPED_MESSAGE: &'static str = "This was stopped before it was sent.";
+
     /// Stable variant tag safe to log: unlike [`Self::into_message`] it never
     /// embeds a session id or manager error text.
     #[must_use]
@@ -101,6 +115,8 @@ impl PromptTurnError {
             Self::NotOwned => "not_owned",
             Self::Busy { .. } => "busy",
             Self::Paused(_) => "paused",
+            Self::CannotAsk(_) => "cannot_ask",
+            Self::Stopped => "stopped",
             Self::Failed(_) => "failed",
         }
     }
@@ -113,9 +129,37 @@ impl PromptTurnError {
             Self::NotOwned => "session does not belong to the supplied live agent".to_string(),
             Self::Busy { session_id } => format!("ACP_TURN_IN_PROGRESS: session {session_id}"),
             Self::Paused(paused) => format!("{}: {paused}", crate::crew::PausedTurn::CODE),
+            Self::CannotAsk(refusal) => {
+                format!("{}: {refusal}", crate::crew::asking::CannotAsk::CODE)
+            }
+            Self::Stopped => format!("{}: {}", Self::STOPPED_CODE, Self::STOPPED_MESSAGE),
             Self::Failed(message) => message,
         }
     }
+}
+
+/// Say in the chat why a turn did not start, when nobody waits for the answer:
+/// the host started it, or the client that did is gone. Both clients show it
+/// above the composer and take the chat out of "working". Only for a refusal
+/// that says something to a person.
+pub(crate) fn tell_refused(
+    acp: &AcpManager,
+    agent: &AgentId,
+    chat: &SessionId,
+    error: &PromptTurnError,
+) {
+    let why = match error {
+        PromptTurnError::CannotAsk(refusal) => refusal.to_string(),
+        PromptTurnError::Stopped => PromptTurnError::STOPPED_MESSAGE.to_string(),
+        _ => return,
+    };
+    let event = AcpErrorDetail::from(why).into_agent_error(agent.clone(), Some(chat.clone()));
+    events::fan_out(
+        acp.sinks(),
+        Some(&chat.0),
+        events::EVENT_AGENT_ERROR,
+        &event,
+    );
 }
 
 /// One `send_prompt` request, already parsed by the carrier.
@@ -218,6 +262,11 @@ pub async fn accept_prompt_turn(
         }
     }
 
+    let turns = acp.starting_turns();
+    let named = turn_id.as_deref();
+    let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
+    let starting = turns.begin(&session_id.0, named);
+
     // After a host restart the completed turns exist only on disk: restore
     // them before claiming, or a resend of a completed turn would run again.
     if turn_id.is_some() {
@@ -235,6 +284,12 @@ pub async fn accept_prompt_turn(
         // A same-turn resend is only meaningful when the client named the
         // turn; a turnless duplicate is just another prompt while busy.
         TurnClaim::DuplicateInFlight if turn_id.is_some() => {
+            // The first try may still be refused; then this one is too.
+            if let Some(first) = first_try {
+                if let Some(error) = first.refusal().await {
+                    return Err(error);
+                }
+            }
             debug!(
                 "[prompt] resend of in-flight turn acknowledged (session {})",
                 crate::logging::redact_session_id(&session_id.0)
@@ -264,6 +319,13 @@ pub async fn accept_prompt_turn(
         turn_id: turn_id.clone(),
         armed: true,
     };
+    // With the claim held: a first try notes the Stop before it lets go. Only
+    // for a client's turn: the host may send updates that still wait again
+    // under the same id.
+    let is_resend = |turn| turns.was_stopped(&claim.session_id, turn);
+    if origin == TurnOrigin::User && named.is_some_and(is_resend) {
+        return Err(PromptTurnError::Stopped);
+    }
 
     // Everything from here on is non-cancellable. The driver may accept the
     // prompt at any point inside `start_prompt` (and sequence the durable
@@ -281,10 +343,12 @@ pub async fn accept_prompt_turn(
     let acp = Arc::clone(acp);
     let relay = Arc::clone(relay);
     tokio::spawn(async move {
+        let (agent, chat) = (agent_id.clone(), session_id.clone());
         let outcome = start_claimed_prompt(
             &acp,
             &relay,
             claim,
+            &starting,
             agent_id,
             session_id,
             content,
@@ -293,8 +357,21 @@ pub async fn accept_prompt_turn(
             origin,
         )
         .await;
-        if let Err(Ok(running)) = accepted_tx.send(outcome) {
-            let _ = complete_prompt_turn(&acp, running).await;
+        let refused = outcome.as_ref().err().cloned();
+        let heard = refused.as_ref().is_some_and(|error| starting.refuse(error));
+        let unheard = match accepted_tx.send(outcome) {
+            Ok(()) => false,
+            Err(Ok(running)) => {
+                let _ = complete_prompt_turn(&acp, running).await;
+                return;
+            }
+            Err(Err(_)) => !heard,
+        };
+        let by_host = origin == TurnOrigin::Host;
+        match refused {
+            Some(PromptTurnError::Stopped) if by_host => {}
+            Some(error) if by_host || unheard => tell_refused(&acp, &agent, &chat, &error),
+            _ => {}
         }
     });
     match accepted_rx.await {
@@ -315,6 +392,7 @@ async fn start_claimed_prompt(
     acp: &Arc<AcpManager>,
     relay: &Arc<WsRelaySink>,
     claim: PromptClaim,
+    starting: &StartingTurn,
     agent_id: AgentId,
     session_id: SessionId,
     content: Vec<ContentBlock>,
@@ -326,6 +404,19 @@ async fn start_claimed_prompt(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(PromptTurnError::Failed)?;
+
+    // Dropping the switch halfway is safe: the crew noted what it was doing.
+    tokio::select! {
+        biased;
+        () = starting.stopped() => return Err(starting.end_stopped()),
+        ready = crate::crew::asking::before_turn(acp, &agent_id, &session_id, false) => {
+            ready.map_err(PromptTurnError::CannotAsk)?;
+        }
+    }
+    if starting.is_stopped() {
+        return Err(starting.end_stopped());
+    }
+    starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the
     // moment the driver accepts (never before, never after a chunk of its
@@ -353,6 +444,19 @@ async fn start_claimed_prompt(
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
         .await
         .map_err(PromptTurnError::Failed)?;
+    // A Stop that reached the driver just before the prompt ended nothing. The
+    // claim is still held, so this is the turn it meant.
+    if starting.is_stopped()
+        && acp
+            .cancel_prompt(&agent_id, session_id.clone())
+            .await
+            .is_err()
+    {
+        warn!(
+            "[prompt] a stopped turn did not take the cancel (session {})",
+            crate::logging::redact_session_id(&session_id.0)
+        );
+    }
     if origin == TurnOrigin::User {
         crate::telemetry::user_turn();
     }

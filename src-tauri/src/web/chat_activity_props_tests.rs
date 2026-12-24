@@ -25,7 +25,8 @@ enum Kind {
     TurnOpened(Agent),
     TurnEnded,
     Working(Agent, bool),
-    Closed,
+    /// An agent's copy of the chat is closed.
+    Closed(Agent),
     /// A prompt is raised, or withdrawn.
     Prompt(Agent, bool),
     AgentEnded(Agent),
@@ -50,7 +51,7 @@ fn event() -> impl Strategy<Value = Kind> {
         3 => agent().prop_map(Kind::TurnOpened),
         3 => Just(Kind::TurnEnded),
         4 => (agent(), any::<bool>()).prop_map(|(a, on)| Kind::Working(a, on)),
-        1 => Just(Kind::Closed),
+        2 => agent().prop_map(Kind::Closed),
         2 => (agent(), any::<bool>()).prop_map(|(a, raised)| Kind::Prompt(a, raised)),
     ]
 }
@@ -101,26 +102,27 @@ impl Chat {
         (started + 1..self.happened.len()).all(|i| !stops(self.happened[i].1, self.agent(i)))
     }
 
-    /// A turn lasts until it ends, the chat is closed, or the agent at work dies.
+    /// A turn lasts until it ends, or the agent at work closes the chat or dies.
     fn turn_open(&self) -> bool {
         self.lasting(
             |k| matches!(k, Kind::TurnOpened(_)),
             |k, agent| match k {
-                Kind::TurnEnded | Kind::Closed => true,
-                Kind::AgentEnded(dead) => agent == Some(dead),
+                Kind::TurnEnded => true,
+                Kind::Closed(by) | Kind::AgentEnded(by) => agent == Some(by),
                 _ => false,
             },
         )
     }
 
-    /// Work outside a turn lasts until its own agent stops it or dies, the chat is closed, or
+    /// Work outside a turn lasts until its own agent stops it, closes the chat or dies, or
     /// another agent takes the chat over.
     fn working(&self) -> bool {
         self.lasting(
             |k| matches!(k, Kind::Working(_, true)),
             |k, agent| match k {
-                Kind::Closed => true,
-                Kind::Working(by, false) | Kind::AgentEnded(by) => agent == Some(by),
+                Kind::Working(by, false) | Kind::Closed(by) | Kind::AgentEnded(by) => {
+                    agent == Some(by)
+                }
                 Kind::TurnOpened(by) => agent != Some(by),
                 _ => false,
             },
@@ -167,7 +169,9 @@ fn activity_event(kind: Kind) -> ActivityEvent {
             agent_id: agent_id(a),
             working,
         },
-        Kind::Closed => ActivityEvent::Closed,
+        // As the relay reads it, so that the agent is known to come along.
+        Kind::Closed(a) => ActivityEvent::parse("session_closed", &json!({ "agentId": a }))
+            .expect("an event chat activity follows"),
         Kind::Prompt(a, _) => ActivityEvent::Prompt {
             agent_id: agent_id(a),
         },
@@ -277,6 +281,10 @@ proptest! {
                 let shows = (record.busy, record.needs_you, record.unread);
                 prop_assert_eq!(shows, chat.shows(), "{} after {:?} in {:?}", id, step, steps);
                 prop_assert_eq!(connected.get(id), (!record.is_idle()).then_some(&record));
+                for agent in AGENTS {
+                    let another = chat.shows().0 && chat.agent(chat.happened.len()) != Some(agent);
+                    prop_assert_eq!(host.activities.works_for_another(id, agent), another);
+                }
                 if record.unread {
                     let end = record.turn_end.map(|end| (end.log_epoch, end.seq));
                     prop_assert_eq!(end, chat.turn_end().map(|seq| (EPOCH.to_owned(), seq)));

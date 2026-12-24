@@ -58,6 +58,7 @@ jobs:
           # CodeQL rust stays in its analyze matrix. Skipping that upload
           # makes the CodeQL check fail with "1 configuration not found".
           # scripts/canvas and the pin are inputs of Rust Checks.
+          # A src-tauri test reads the composer's tool buttons from wire.rs.
           # check-server-no-gui-libs.sh is an input of Standalone Server Build.
           # build:web inputs are not listed. Those jobs embed the bundle only.
           is_rust_relevant() {
@@ -73,6 +74,7 @@ jobs:
               rustfmt.toml|*/rustfmt.toml|clippy.toml|*/clippy.toml) return 0 ;;
               .github/workflows/pr-validation.yml) return 0 ;;
               canvas/figcraft.pin) return 0 ;;
+              apps/rune/crates/model/src/composer/wire.rs) return 0 ;;
               scripts/canvas|scripts/canvas/*) return 0 ;;
               scripts/check-server-no-gui-libs.sh) return 0 ;;
               *) return 1 ;;

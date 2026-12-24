@@ -135,6 +135,7 @@ impl OrchestratorEngine {
                 plan.request,
                 tokio_util::sync::CancellationToken::new(),
                 Some(run.clone()),
+                plan.work,
             )
             .await;
         match started {

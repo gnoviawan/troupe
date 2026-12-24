@@ -31,7 +31,7 @@ pub(crate) fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), laye
                 }),
         );
     }
-    if crate::view::active_chat_session(s).is_some() {
+    if s.notes_chat().is_some() {
         rows.push(
             mobile::sheet_row(t, glyph("Note"), "Notes", false)
                 .key("more-notes")
