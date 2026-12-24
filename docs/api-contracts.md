@@ -617,14 +617,14 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_run_now` | command | Write access and `command_id`; `{routineId, revision?}` starts a run and returns `{run}`; a stale `revision` is `REVISION_CONFLICT`. |
 | `crew_routine_cancel_run` | idempotent | Write access; `{runId}` returns `{cancelled}`, false when the run is not in progress. |
 | `crew_routine_delete` | idempotent | Write access; `{routineId, revision?}` cancels its run and returns `{}`, also when it was already deleted; a stale `revision` is `REVISION_CONFLICT` and deletes nothing. |
-| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` as for `send_prompt`. |
+| `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
 | `crew_initiative` | read | `{memberId?}` → `{members, ideas}`: what members may do unasked, their looks and their ideas (see Crew initiative). |
 | `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
 | `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
-| `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. |
+| `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_idea_answer` | idempotent | Write access; `{ideaId, answer}` with `dismiss`, `mute` or `restore` returns `{idea}`. |
 | `crew_topic_unmute` | idempotent | Write access; `{memberId, topic}` returns `{member}`. |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
@@ -1287,7 +1287,7 @@ stays `skipped`.
 Errors: `VALIDATION_ERROR` (validator issues are in `err.details.issues`),
 `REVISION_CONFLICT` (`err.details.currentRevision`), `not_found` (also for every id
 of a project's automation), `CREW_ROUTINE_NOT_APPROVED` (run now on a proposal),
-`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`, `CREW_ROUTINES_FAILED` and
+`CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`, `TURN_STOPPED_BEFORE_SENT`, `CREW_ROUTINES_FAILED` and
 `CREW_ROUTINES_UNAVAILABLE` (the host has no automation service). A replayed
 refusal keeps the code and message but not `err.details`.
 
@@ -1555,13 +1555,14 @@ CrewIdea = {
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
   again, keeps the edited text and waits at least another day (`expiresAt`). When the
   member cannot ask first (see [Members that ask first](#members-that-ask-first)) the
-  answer is `CREW_CANNOT_ASK_FIRST` with a message for the person. Two starts send one turn: the second is
+  answer is `CREW_CANNOT_ASK_FIRST` with a message for the person, and after the
+  person's own Stop it is `TURN_STOPPED_BEFORE_SENT`. Two starts send one turn: the second is
   `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
   the member's chat: the idea is `started` with the text that was sent when it is there,
   and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
   that finds the turn sends nothing and shows the text that ran.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
-  either for 10 minutes, unless the idea is over 3 days old by then. The same answer again changes nothing. An idea nobody answers
+  either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
@@ -1573,6 +1574,7 @@ CrewIdea = {
 Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
 (`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
 `CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
+`TURN_STOPPED_BEFORE_SENT`,
 `CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
 service). A replayed refusal keeps the code and message but not `err.details`.
 
