@@ -13,7 +13,7 @@ use rune::{El, TextEdit, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h, pressed_toggle};
-use ui::overlay::{Menu, MenuItem};
+use ui::overlay::{FieldMenu, Menu, MenuItem};
 use ui::paint::shadows;
 use ui::settings::{Stepper, card, empty_state, stepper};
 use ui::type_::sans;

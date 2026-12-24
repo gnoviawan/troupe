@@ -135,7 +135,7 @@ pub(crate) struct InitiativeUi {
     /// The watch was asked for on this link.
     watched: bool,
     /// The host refused a change from this device.
-    view_only: bool,
+    pub view_only: bool,
     /// The ideas on screen, in the order they came to it.
     order: Vec<String>,
     /// Where their rows stand.
