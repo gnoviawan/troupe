@@ -6,7 +6,7 @@ use client::ws::{Command, Output};
 use model::acp::Effect;
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{WsError, WsRequestType};
+use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType};
 
 use crate::State;
 use crate::chat_restore_tests::{read_of, reads, row, set, stopped_chat};
@@ -158,6 +158,49 @@ fn a_follow_from_before_the_open_does_not_return_with_the_new_link() {
     let owner = owner_call(s).expect("the new link is asked who owns the chat");
     answer(s, owner, Ok(Some(owners())));
     assert_eq!(follows(s, from), [(Some("epoch-1".to_owned()), 4)], "once, from before the running turn's prompt");
+}
+
+/// Words of the running turn, as the log or an old follow sends them.
+fn words(s: &mut State, seq: u64, text: &str) {
+    let payload = json!({ "agentId": "host-agent", "sessionId": "chat-1", "role": "agent", "content": { "type": "text", "text": text } });
+    s.apply(Output::Event(WsEvent { sid: Some("chat-1".into()), seq, kind: WsEventType::MessageChunk, payload }));
+    s.flush_chat();
+}
+
+#[test]
+fn words_heard_while_the_open_asks_for_the_owner_show_once() {
+    for old_follow in [false, true] {
+        let mut rt = if old_follow {
+            let mut rt = stopped_chat();
+            set(&mut rt, |s| {
+                s.session.chat.loaded.remove("chat-1");
+                s.open_chat("chat-1");
+            });
+            rt
+        } else {
+            opening()
+        };
+        let s = &mut rt.state;
+        assert_eq!(s.session.chat.follows.contains("chat-1"), old_follow);
+        let from = s.session.sync.sent.len();
+        let call = tail_call(s);
+        answer(s, call, Ok(Some(live_history(None))));
+        // Already on the wire when the open let go of the old place, or sent to every device.
+        words(s, 10, "late words");
+        let owner = owner_call(s).expect("the open asks who owns the chat");
+        answer(s, owner, Ok(Some(owners())));
+        assert_eq!(follows(s, from), [(Some("epoch-1".to_owned()), 4)], "old follow: {old_follow}");
+        // The log is sent again from there, with those words in it.
+        words(s, 9, "hi");
+        words(s, 10, "late words");
+        words(s, 11, " and more");
+        let messages = &s.session.chat.acp.messages["chat-1"];
+        let blocks = messages.iter().flat_map(|m| m.blocks.iter());
+        let said: String = blocks.filter_map(|b| b.get("text").and_then(Value::as_str)).collect();
+        assert_eq!(said.matches("late words").count(), 1, "old follow: {old_follow}: {said}");
+        assert!(said.ends_with("late words and more"), "{said}");
+        assert_eq!(said.matches("hi").count(), 2, "what the transcript had does not come twice: {said}");
+    }
 }
 
 #[test]
