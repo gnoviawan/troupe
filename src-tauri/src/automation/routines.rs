@@ -477,7 +477,7 @@ impl AutomationService {
         let draft = checked(draft)?;
         let scope = Scope::member_key(member);
         let store = self.engine().store();
-        if store.list(Some(&scope))?.len() >= MAX_ROUTINES_PER_MEMBER {
+        if store.count(&scope)? >= MAX_ROUTINES_PER_MEMBER {
             return Err(ServiceError::InvalidInput(format!(
                 "a member can have at most {MAX_ROUTINES_PER_MEMBER} routines"
             )));
@@ -540,18 +540,23 @@ impl AutomationService {
     }
 
     /// A person approves a proposed routine, on or off. On needs a slot
-    /// ahead.
+    /// ahead. Approving raises the revision, so a write or a delete from
+    /// someone who still sees the proposal is a conflict. One already
+    /// approved is only turned on or off and keeps its revision.
     pub fn approve_routine(
         &self,
         id: &AutomationId,
         revision: u64,
         enabled: bool,
     ) -> ServiceResult<Automation> {
-        let next = self.routine(id)?;
+        let mut next = self.routine(id)?;
         if next.revision != revision {
             return Err(ServiceError::RevisionConflict {
                 current: next.revision,
             });
+        }
+        if next.approved_revision != Some(revision) {
+            next.revision = revision + 1;
         }
         let issues = super::graph::validate(&next);
         if !issues.is_empty() {
@@ -564,7 +569,8 @@ impl AutomationService {
             self.engine().now_ms(),
         )?;
         log::info!(
-            "[Automation] routine {id} approved at revision {revision} (enabled: {enabled})"
+            "[Automation] routine {id} approved at revision {} (enabled: {enabled})",
+            saved.revision
         );
         self.changed(&saved);
         Ok(saved)
@@ -634,8 +640,10 @@ impl AutomationService {
     }
 
     /// Deletes a routine and cancels its run. One already deleted answers
-    /// like the first time; a project's automation is `not_found`.
-    pub fn delete_routine(&self, id: &AutomationId) -> ServiceResult<()> {
+    /// like the first time; a project's automation is `not_found`. With a
+    /// `revision`, only while the routine is still at it: one a person changed
+    /// or approved since the caller read it stays.
+    pub fn delete_routine(&self, id: &AutomationId, revision: Option<u64>) -> ServiceResult<()> {
         let store = self.engine().store();
         store
             .project_of(id)?
@@ -644,7 +652,7 @@ impl AutomationService {
         let Some(routine) = store.get(id)? else {
             return Ok(());
         };
-        match self.delete_loaded(&routine) {
+        match self.delete_loaded(&routine, revision) {
             Err(ServiceError::NotFound(_)) => Ok(()),
             result => result,
         }
@@ -659,17 +667,23 @@ impl AutomationService {
         member: &MemberId,
         made_before: u64,
     ) -> ServiceResult<usize> {
-        let routines = self
-            .engine()
-            .store()
-            .list(Some(&Scope::member_key(member)))?;
+        let (store, scope) = (self.engine().store(), Scope::member_key(member));
+        let live = store.count(&scope)?;
+        let routines = store.list(Some(&scope))?;
+        let unreadable = live.saturating_sub(routines.len());
+        if unreadable > 0 {
+            log::warn!(
+                "[Automation] {unreadable} routine(s) of a let-go member cannot be read by this \
+                 build and stay stored; they do not run"
+            );
+        }
         let mut deleted = 0;
         let mut failed = None;
         let ended = |routine: &&Automation| {
             u64::try_from(routine.created_at).is_ok_and(|made| made < made_before)
         };
         for routine in routines.iter().filter(ended) {
-            match self.delete_loaded(routine) {
+            match self.delete_loaded(routine, None) {
                 Ok(()) => deleted += 1,
                 // Deleted since the list was read.
                 Err(ServiceError::NotFound(_)) => {}

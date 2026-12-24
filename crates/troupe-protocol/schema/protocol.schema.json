@@ -3197,8 +3197,7 @@
           "type": "string"
         },
         "details": {
-          "$ref": "#/$defs/ProjectBusyDetails",
-          "description": "Set on `project_busy`: the live entities bound to the project."
+          "description": "What else the client needs, shaped by `code`: `ProjectBusyDetails` on\n`project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`\non `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted."
         },
         "message": {
           "type": "string"
