@@ -26,6 +26,11 @@ pub enum HandOffError {
     NoTurn,
     /// The chat's turn goes on with an earlier one, and which one is lost.
     LostTurn,
+    /// It is, or may be, for a group that the new turn would not be in.
+    GroupWork,
+    /// A sub-agent that works for such a group runs in the chat's agent and
+    /// may be who asks.
+    GroupHelper,
     Room(RoomError),
 }
 
@@ -36,6 +41,7 @@ impl HandOffError {
         match self {
             Self::NotAMemberChat => "not_a_member_chat",
             Self::NoTurn | Self::LostTurn => "no_turn",
+            Self::GroupWork | Self::GroupHelper => "group_work",
             Self::Room(error) => error.code(),
         }
     }
@@ -53,6 +59,16 @@ impl std::fmt::Display for HandOffError {
             Self::LostTurn => f.write_str(
                 "Troupe no longer knows which work this turn goes on with, so nothing was handed \
                  off; do it yourself or tell the user",
+            ),
+            Self::GroupWork => f.write_str(
+                "this chat still does earlier work of a group, which hands nothing off from this \
+                 turn, so nothing was handed off; do it yourself, or tell the user to ask in the \
+                 group",
+            ),
+            Self::GroupHelper => f.write_str(
+                "a sub-agent in this chat still does work of a group, and Troupe cannot tell \
+                 whether it or you asked, so nothing was handed off; this works again once that \
+                 sub-agent has ended, so try again then, do it yourself, or tell the user",
             ),
             Self::Room(error) => write!(f, "{error}"),
         }
@@ -129,6 +145,7 @@ impl RoomsEngine {
         let (from, handed) = {
             // A stop of the asking turn from here on finds the hand-off.
             let _active = self.active.lock();
+            self.check_stays_in_group(chat, &root)?;
             if running.stopping || self.sink.running(chat).as_ref() != Some(&running) {
                 return Err(HandOffError::NoTurn);
             }

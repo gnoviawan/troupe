@@ -22,6 +22,8 @@ interface ExplorerColumnProps {
    * workspace is open: the remote file browser then fills the panel.
    */
   sidePanel: ReactNode
+  /** `sidePanel` is a quick chat's Notes, which needs no project folder. */
+  quickPanel?: boolean
 }
 
 /**
@@ -33,7 +35,8 @@ interface ExplorerColumnProps {
 export function ExplorerColumn({
   activeProject,
   ssh,
-  sidePanel
+  sidePanel,
+  quickPanel = false
 }: ExplorerColumnProps): React.JSX.Element {
   const reducedMotion = useReducedMotion() ?? false
   const isExplorerVisible = useFileExplorerVisible()
@@ -46,7 +49,8 @@ export function ExplorerColumn({
     isExplorerVisible,
     activeProject,
     ssh,
-    hasSidePanel: Boolean(sidePanel)
+    hasSidePanel: Boolean(sidePanel),
+    quickPanel
   })
 
   const content = sftpSession ? (

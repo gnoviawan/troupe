@@ -1,12 +1,14 @@
 //! Host-owned Crew approval rules and the fixed must-ask boundary.
+use std::collections::BTreeSet;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, word_parts};
+use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
-use crate::acp::approval_reach::{setup_asks_less, StartSetup};
+use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -47,7 +49,7 @@ pub fn always_asks() -> Value {
         {"id":"payments", "label":"Paying, refunding or making payment links"},
         {"id":"mass_messaging", "label":"Messaging more than 10 people at once"},
         {"id":"delete", "label":"Deleting email, chats or files"},
-        {"id":"public_posting", "label":"Posting publicly in a new place"},
+        {"id":"public_posting", "label":"Posting publicly"},
         {"id":"unassigned_app", "label":"Using an app the member wasn't given"},
         {"id":"unverified", "label":"Anything Troupe can't check or allow just once"}
     ])
@@ -58,8 +60,8 @@ pub fn mcp_server(name: &str) -> Option<String> {
     (!server.is_empty() && !tool.is_empty()).then(|| server.to_string())
 }
 
-/// Cache only guard results and a redacted preview, never raw arguments or
-/// message text.
+/// Cache only guard results, the short names of actions and a redacted
+/// preview, never raw arguments or message text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GuardContext {
     pub known: bool,
@@ -67,11 +69,18 @@ pub struct GuardContext {
     /// The unredacted title named a payment; the stored title may not.
     pub payment_title: bool,
     pub preview: String,
+    /// The call is for one of the host's own tools that never ask
+    /// ([`never_asks`](super::host_tools::never_asks)).
+    pub own_tool: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
     delete_verbs: Vec<&'static str>,
+    /// What the arguments ask the tool to do, as in `{action: "create"}` or
+    /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
+    /// judged with the tool's name.
+    actions: BTreeSet<String>,
 }
 
 impl GuardContext {
@@ -105,6 +114,7 @@ impl GuardContext {
 
     fn note_action(&mut self, action: &str, longest: usize) {
         if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
             Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
             Some(_) => {}
@@ -114,6 +124,12 @@ impl GuardContext {
 
     fn deletes(&self, tool_name: &str) -> bool {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+
+    fn posts(&self, tool_name: &str) -> bool {
+        // On a public network the action says what a generic tool does.
+        let by_name = self.actions.is_empty() || !on_public_network(tool_name);
+        (by_name && posts_publicly(tool_name)) || self.actions.iter().any(|action| posts_as(action, tool_name))
     }
 }
 
@@ -310,6 +326,7 @@ pub fn fired_guard(member: &CrewMember, request: &ApprovalRequest, context: &Gua
     if request.kind.as_deref() == Some("delete") || deletes(tool_name) || context.deletes(tool_name) { return Some("delete"); }
     if context.payment_title || mentions_payment(&format!("{tool_name} {}", request.title)) { return Some("payments"); }
     if context.many_recipients { return Some("mass_messaging"); }
+    if context.posts(tool_name) { return Some("public_posting"); }
     let app = app_of(member, tool_name, request.mcp_server.as_deref(), registry);
     if app == App::NotGiven { return Some("unassigned_app"); }
     let unverified = app == App::Unknown
@@ -323,18 +340,25 @@ fn start_setup(member: &CrewMember) -> StartSetup<'_> {
         agent: &member.brain.agent_id,
         mode: member.brain.mode.as_deref(),
         options: &member.brain.config_options,
+        asks_when_unset: member.approvals == SubagentApprovals::Ask,
     }
 }
 
 /// Whether `member` would ask less than `stored`, or than a new member that
-/// always asks: approvals set to allow everything, a mode that asks less, or
-/// one more app whose tools already run without asking.
+/// always asks: approvals set to allow everything, a mode that asks less, a
+/// mode left to an agent that may never ask, or one more app whose tools
+/// already run without asking. The host puts a member that asks in an asking
+/// mode, but only on an agent it knows one of.
 pub(super) fn asks_less(stored: Option<&CrewMember>, member: &CrewMember, rules: &[ApprovalRule]) -> bool {
     let allows_all = member.approvals == SubagentApprovals::AllowAll;
     if allows_all && stored.is_none_or(|stored| stored.approvals != SubagentApprovals::AllowAll) {
         return true;
     }
     if setup_asks_less(stored.map(start_setup), start_setup(member)) {
+        return true;
+    }
+    let start_mode_counts = allows_all || listed_asking_mode(&member.brain.agent_id).is_none();
+    if start_mode_counts && stored.is_some_and(|stored| unsets_a_known_mode(start_setup(stored), start_setup(member))) {
         return true;
     }
     let skips_asking = allows_all || rules.iter().any(|rule| rule.enabled && rule.member_id == member.id);
@@ -387,14 +411,21 @@ impl CrewStore {
     }
 
     /// None means ask the user. Persistence failure also fails closed.
-    pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry]) -> Result<Option<String>, CrewError> {
+    /// `asks_first` is the group's word on the turn (`rooms::asks_first`): it
+    /// takes the member's `AllowAll` away, not its rules. One of the host's own
+    /// tools is allowed without a ledger entry and leaves the request pending.
+    pub fn approve_request(&self, request: &mut ApprovalRequest, context: &GuardContext, registry: &[crate::automation::mcp::McpServerEntry], asks_first: bool) -> Result<Option<String>, CrewError> {
         let _writer = self.writer.lock();
         let Some(member) = request.member_id.as_deref().and_then(|id| self.state().member(id).cloned()) else { return Ok(None); };
+        if let Some(option) = request.option("allow_once").filter(|_| context.own_tool) {
+            log::debug!("[crew-approvals] one of the host's own tools allowed once");
+            return Ok(Some(option));
+        }
         // Before `prepare`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() { return Ok(None); }
         let mut next = self.prepare()?;
-        let allow_all = member.approvals == SubagentApprovals::AllowAll;
+        let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
         let other = request.kind.as_deref() == Some("other");
@@ -423,3 +454,6 @@ impl CrewStore {
 #[cfg(test)]
 #[path = "approvals_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "approvals_turn_tests.rs"]
+mod turn_tests;

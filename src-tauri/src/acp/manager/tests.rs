@@ -1529,7 +1529,12 @@ async fn close_of_ephemeral_session_skips_finalize_without_error() {
 
     // Ephemeral close: never registered — finalize must be skipped, so no
     // error despite the unknown session id.
-    finalize_closed_session_if_durable(Some(&persistence), "sess-warm", true)
+    finalize_closed_session_if_durable(
+        Some(&persistence),
+        &AgentId("agent-1".to_string()),
+        "sess-warm",
+        true,
+    )
         .await
         .unwrap();
 
@@ -1542,14 +1547,24 @@ async fn close_of_ephemeral_session_skips_finalize_without_error() {
         })
         .await
         .unwrap();
-    finalize_closed_session_if_durable(Some(&persistence), "sess-durable", false)
+    finalize_closed_session_if_durable(
+        Some(&persistence),
+        &AgentId("agent-1".to_string()),
+        "sess-durable",
+        false,
+    )
         .await
         .unwrap();
 
     // …and the gate is load-bearing: with `was_ephemeral` false on a
     // never-registered id, the finalize error WOULD surface.
     let error =
-        finalize_closed_session_if_durable(Some(&persistence), "sess-never-registered", false)
+        finalize_closed_session_if_durable(
+            Some(&persistence),
+            &AgentId("agent-1".to_string()),
+            "sess-never-registered",
+            false,
+        )
             .await
             .unwrap_err();
     assert!(
@@ -1622,7 +1637,12 @@ async fn teardown_finalize_writer_stopped_is_not_a_persistence_failure() {
     // A real (non-benign) finalize failure surfaces the error — this is
     // the class that must stay on the error channel.
     let error =
-        finalize_closed_session_if_durable(Some(&persistence), "sess-never-registered", false)
+        finalize_closed_session_if_durable(
+            Some(&persistence),
+            &AgentId("agent-1".to_string()),
+            "sess-never-registered",
+            false,
+        )
             .await
             .unwrap_err();
     assert!(

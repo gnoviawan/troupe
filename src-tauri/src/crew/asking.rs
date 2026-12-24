@@ -1,0 +1,543 @@
+//! What makes "Ask me first" true. An agent may start in a mode that acts
+//! without asking: Claude in the user's `permissions.defaultMode`, Codex and
+//! Cursor in one that reviews itself, Goose in one that approves everything.
+//! It then sends no request, so no approval rule, guard or question ever sees
+//! the action.
+//!
+//! So before every turn of a member's chat the host puts the chat in the mode
+//! its setting stands for ([`before_turn`]). For a member that asks it sets
+//! the mode each time, also when the record already names it: an agent that
+//! reopened a chat, or took it over on another account, picks its own mode
+//! again and the record does not say so.
+//!
+//! [`super::chat_modes`] picks the mode. A mode chosen for the member applies
+//! from its next turn, except one that never asks: "Ask me first" wins over
+//! it. Without a choice it is the best asking mode the chat offers.
+//! What someone picked in the chat stays while it asks as much. On "Just do
+//! it" the chat gets back the mode it had before the host made it stricter.
+//! A turn that must ask and whose mode cannot be set is refused
+//! ([`CannotAsk`]).
+//!
+//! An agent that offers no asking mode, but one that asks for some things,
+//! runs in that one, an agent that is known to ask about nothing does not run,
+//! and an agent whose modes the host cannot judge keeps its own. The Crew view
+//! says how much each member asks ([`AsksView`]), and says nothing where the
+//! host does not know.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::{SessionConfigOption, SessionModeState};
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::json;
+
+use super::chat_modes::{decide, mode_option_value, ChatModes, Modes, Needs};
+use super::model::{CrewMember, CrewState, MemberBrain};
+use super::store::CrewStore;
+use crate::acp::approval_reach::{
+    approval_options_reach, is_listed, is_mode_id, listed_agents, mode_reach_on, rating,
+    registry_id, unset_mode, ASKS, NEVER_ASKS,
+};
+use crate::acp::config::{AgentId, SessionId};
+use crate::acp::manager::ConfigOptionValue;
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::acp::AcpManager;
+use crate::logging::redact_session_id;
+
+/// How long an agent may take to switch its mode. The user waits for it.
+const SET_LIMIT: Duration = Duration::from_secs(10);
+
+/// Why a turn that must ask did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CannotAsk {
+    /// The member's name.
+    pub member: String,
+    pub why: CannotAskWhy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CannotAskWhy {
+    /// Every mode the agent offers that the host can judge acts without
+    /// asking.
+    NoAskingMode,
+    /// The chat is in a mode that never asks. It offers others, but the host
+    /// cannot tell whether they ask.
+    UnclearModes,
+    /// This option of the chat turns every question off.
+    OptionNeverAsks(String),
+    /// The agent did not switch to this mode.
+    NotSet(String),
+    /// The modes of the chat could not be read.
+    Unreadable,
+}
+
+impl CannotAsk {
+    /// The error code a refused turn carries.
+    pub const CODE: &'static str = "CREW_CANNOT_ASK_FIRST";
+}
+
+impl std::fmt::Display for CannotAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let member = &self.member;
+        write!(f, "{member} has to ask first, so this was not sent: ")?;
+        match &self.why {
+            CannotAskWhy::NoAskingMode => write!(
+                f,
+                "{member}'s agent has no mode that asks before it runs commands. To let it work \
+                 without asking, set {member} to \"Just do it\"."
+            ),
+            CannotAskWhy::UnclearModes => write!(
+                f,
+                "this chat is in a mode that never asks. Pick another mode in the chat, or set \
+                 {member} to \"Just do it\"."
+            ),
+            CannotAskWhy::OptionNeverAsks(option) => write!(
+                f,
+                "the option {option} lets {member}'s agent act without asking. Turn it off in the \
+                 chat, or set {member} to \"Just do it\"."
+            ),
+            CannotAskWhy::NotSet(mode) => write!(
+                f,
+                "{member}'s agent did not switch to its {mode} mode. Send it again. If that does \
+                 not help, set {member} to \"Just do it\"."
+            ),
+            CannotAskWhy::Unreadable => write!(
+                f,
+                "Troupe could not read which modes {member}'s chat has. Send it again."
+            ),
+        }
+    }
+}
+
+impl std::error::Error for CannotAsk {}
+
+/// How much an agent asks before it acts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AskLevel {
+    /// It asks before it changes anything, except for what the user allowed.
+    First,
+    /// It changes some things unasked: files, or what it judges safe. Also an
+    /// agent that says that it asks where nothing else shows that it does.
+    Some,
+    Never,
+}
+
+/// How much a chat asks, and the mode that makes it so.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Asks {
+    pub level: AskLevel,
+    pub mode: String,
+    /// The agent only answers or plans in this mode: it changes nothing, also
+    /// when the user agrees.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+}
+
+impl Asks {
+    /// What a chat of `agent` in `mode` does under the options of `brain`;
+    /// `None` when the host cannot judge the mode. What an agent says about
+    /// itself is not enough to say that it asks first, and the name of a mode
+    /// says nothing.
+    fn of(agent: &str, mode: &str, brain: &MemberBrain) -> Option<Self> {
+        let rating = rating(agent, mode)?;
+        let reach = approval_options_reach(&brain.config_options);
+        let level = match rating.reach.max(reach) {
+            NEVER_ASKS => AskLevel::Never,
+            ASKS if rating.shown => AskLevel::First,
+            ASKS if !is_listed(agent) => return None,
+            _ => AskLevel::Some,
+        };
+        Some(Self {
+            level,
+            mode: mode.to_string(),
+            read_only: rating.read_only && rating.shown,
+        })
+    }
+}
+
+/// What the Crew view says about asking.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AsksView {
+    /// Members set to "Ask me first", by id. One whose agent the host cannot
+    /// judge is left out.
+    pub members: BTreeMap<String, Asks>,
+    /// What a new member set to "Ask me first" with no mode chosen does, by
+    /// the registry id of its agent. An agent that is not here is not known.
+    /// Where it never asks, its turns are refused.
+    pub agents: BTreeMap<&'static str, Asks>,
+}
+
+/// What a member's chat did at its last own turn.
+struct Seen {
+    chat: String,
+    chosen: Option<String>,
+    asks: Option<Asks>,
+}
+
+/// What the host learned about its members' chats since it started.
+#[derive(Default)]
+pub(super) struct Asking {
+    seen: Mutex<HashMap<String, Seen>>,
+    /// The modes of a chat, for a host that keeps no history.
+    opened: Mutex<HashMap<String, Modes>>,
+    modes: ChatModes,
+}
+
+impl Asking {
+    pub(super) fn open(data_dir: &Path, state: &CrewState) -> Self {
+        let members = state.members.iter();
+        let chats: HashSet<&str> = members.filter_map(|m| m.chat_id.as_deref()).collect();
+        Self {
+            modes: ChatModes::open(data_dir, &chats),
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn view(&self, state: &CrewState) -> AsksView {
+        let seen = self.seen.lock();
+        let members = state.members.iter().filter_map(|member| {
+            let asks = asks_of(member, seen.get(&member.id))?;
+            Some((member.id.clone(), asks))
+        });
+        let unset = MemberBrain::default();
+        let agents = listed_agents().filter_map(|agent| {
+            let asks = Asks::of(agent, unset_mode(agent)?, &unset)?;
+            Some((agent, asks))
+        });
+        AsksView {
+            members: members.collect(),
+            agents: agents.collect(),
+        }
+    }
+
+    fn note(&self, member: &str, seen: Seen) {
+        self.seen.lock().insert(member.to_string(), seen);
+    }
+}
+
+/// How much `member` asks: as its last turn showed, or as its record says
+/// before there was one.
+fn asks_of(member: &CrewMember, seen: Option<&Seen>) -> Option<Asks> {
+    if member.approvals != SubagentApprovals::Ask {
+        return None;
+    }
+    let brain = &member.brain;
+    let chosen = chosen_mode(brain, None);
+    let current =
+        seen.filter(|seen| Some(&seen.chat) == member.chat_id.as_ref() && seen.chosen == chosen);
+    if let Some(seen) = current {
+        return seen.asks.clone();
+    }
+    let agent = registry_id(&brain.agent_id);
+    let counts = chosen.as_deref().filter(|mode| may_ask(agent, mode));
+    let mode = counts.or_else(|| unset_mode(agent))?;
+    Asks::of(agent, mode, brain)
+}
+
+/// Whether a mode chosen for a member counts while the member asks.
+fn may_ask(agent: &str, mode: &str) -> bool {
+    rating(agent, mode).is_none_or(|rating| rating.reach < NEVER_ASKS)
+}
+
+/// The mode the user chose for the member. An agent may take its mode as a
+/// config option; `option` is its id when it is not `mode`.
+fn chosen_mode(brain: &MemberBrain, option: Option<&str>) -> Option<String> {
+    let by_option = brain
+        .config_options
+        .iter()
+        .find(|(id, _)| is_mode_id(id) || option == Some(id.as_str()));
+    by_option
+        .map(|(_, value)| value.clone())
+        .or_else(|| brain.mode.clone())
+}
+
+/// Set `mode` on the chat, the way its agent takes it. Answers the mode the
+/// agent reports in return, when it does.
+async fn set(
+    acp: &AcpManager,
+    agent: &AgentId,
+    chat: &SessionId,
+    modes: &Modes,
+    mode: &str,
+) -> Result<Option<String>, String> {
+    let mode = mode.to_string();
+    let setting = async {
+        let Some(option) = &modes.option else {
+            acp.set_mode(agent, chat.clone(), mode).await?;
+            return Ok(None);
+        };
+        let value = ConfigOptionValue::Text(mode);
+        let options = acp
+            .set_config_option(agent, chat.clone(), option.clone(), value)
+            .await?;
+        Ok(options.and_then(|options| mode_option_value(&json!(options)).map(str::to_string)))
+    };
+    tokio::time::timeout(SET_LIMIT, setting)
+        .await
+        .unwrap_or_else(|_| Err("the agent did not answer".to_string()))
+}
+
+/// Whether a chat that should be in `mode` and whose agent reports `other`
+/// asks less than it should, as far as the host knows.
+fn is_looser(modes: &Modes, mode: &str, other: &str) -> bool {
+    let reported = modes.reach(other).unwrap_or(NEVER_ASKS);
+    other != mode && reported > modes.reach(mode).unwrap_or(ASKS)
+}
+
+impl CrewStore {
+    /// The modes of `chat` as its record has them now.
+    async fn chat_modes(
+        &self,
+        acp: &AcpManager,
+        agent: &str,
+        chat: &SessionId,
+    ) -> Result<Modes, CannotAskWhy> {
+        let Some(persistence) = acp.persistence() else {
+            let opened = self.asking.opened.lock();
+            return Ok(opened.get(&chat.0).cloned().unwrap_or_default());
+        };
+        // A chat that was just opened is recorded by a writer that may still
+        // be on its way.
+        let flushed = persistence.flush_session(&chat.0).await.is_ok();
+        let controls = persistence
+            .last_controls_async(&chat.0)
+            .await
+            .map_err(|_| CannotAskWhy::Unreadable)?;
+        let modes = controls
+            .as_ref()
+            .map(|controls| Modes::of_controls(agent, controls));
+        if !flushed && modes.is_none() {
+            return Err(CannotAskWhy::Unreadable);
+        }
+        Ok(modes.unwrap_or_default())
+    }
+
+    /// Put the chat in `mode` and check that the agent says so too.
+    async fn switch(
+        &self,
+        acp: &AcpManager,
+        agent: &AgentId,
+        chat: &SessionId,
+        modes: &Modes,
+        mode: &str,
+    ) -> Result<(), String> {
+        let recorded = || self.chat_modes(acp, &modes.agent, chat);
+        let is_recorded = acp.persistence().is_some();
+        let earlier = if is_recorded {
+            recorded().await.ok().and_then(|now| now.options_seq)
+        } else {
+            None
+        };
+        let answer = set(acp, agent, chat, modes, mode).await?;
+        let reported = match answer {
+            Some(reported) => vec![reported],
+            None if is_recorded => {
+                let now = recorded().await.unwrap_or_default();
+                // An agent may tell its mode as an option too and not keep that
+                // up to date: an old report says nothing about this switch.
+                let is_fresh = earlier.is_some() && now.options_seq > earlier;
+                let by_option = now.by_option.filter(|_| is_fresh);
+                now.by_mode.into_iter().chain(by_option).collect()
+            }
+            None => Vec::new(),
+        };
+        if let Some(other) = reported.iter().find(|other| is_looser(modes, mode, other)) {
+            return Err(format!("the agent is in {other} instead"));
+        }
+        if let Some(opened) = self.asking.opened.lock().get_mut(&chat.0) {
+            opened.current = vec![mode.to_string()];
+        }
+        Ok(())
+    }
+
+    /// Put `chat` of `member` in the mode this turn needs, and keep what that
+    /// means for the view.
+    #[allow(clippy::too_many_arguments)]
+    async fn prepare_chat(
+        &self,
+        acp: &AcpManager,
+        member: &CrewMember,
+        agent: &AgentId,
+        chat: &SessionId,
+        modes: Result<Modes, CannotAskWhy>,
+        needs: Needs,
+        opened: bool,
+    ) -> Result<(), CannotAsk> {
+        let must_ask = needs != Needs::Own { asks: false };
+        let refuse = |why: CannotAskWhy| {
+            log::warn!(
+                "[crew-asking] member {} cannot ask first in chat {}: {why:?}",
+                member.id,
+                redact_session_id(&chat.0)
+            );
+            CannotAsk {
+                member: member.name.clone(),
+                why,
+            }
+        };
+        let modes = match modes {
+            Ok(modes) => modes,
+            Err(why) if must_ask => return Err(refuse(why)),
+            Err(_) => return Ok(()),
+        };
+        let chosen = chosen_mode(&member.brain, modes.option.as_deref());
+        let memory = self.asking.modes.get(&chat.0);
+        let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened);
+        let Ok(decision) = decision else {
+            // Seen, so that a mode chosen for the member meanwhile counts as
+            // new once it may act without asking.
+            self.asking.modes.put(&chat.0, memory.unwrap_or_default());
+            return Err(refuse(if modes.offers_unknown() {
+                CannotAskWhy::UnclearModes
+            } else {
+                CannotAskWhy::NoAskingMode
+            }));
+        };
+        if let Some(during) = decision.during {
+            self.asking.modes.put(&chat.0, during);
+        }
+        if let Some(mode) = &decision.mode {
+            if let Err(error) = self.switch(acp, agent, chat, &modes, mode).await {
+                log::warn!(
+                    "[crew-asking] the agent of member {} refused a mode: {}",
+                    member.id,
+                    crate::acp::limit_runtime::scrub(&error, chat)
+                );
+                // On "Just do it" it is tried again at the next turn: nothing
+                // was remembered.
+                return if must_ask {
+                    Err(refuse(CannotAskWhy::NotSet(mode.clone())))
+                } else {
+                    Ok(())
+                };
+            }
+        }
+        self.asking.modes.put(&chat.0, decision.after);
+        if let Some(option) = modes.never_asks.filter(|_| must_ask) {
+            return Err(refuse(CannotAskWhy::OptionNeverAsks(option)));
+        }
+        if needs != (Needs::Own { asks: true }) {
+            return Ok(());
+        }
+        let asks = decision
+            .mode
+            .and_then(|mode| Asks::of(&modes.agent, &mode, &member.brain));
+        if asks.is_none() {
+            log::info!(
+                "[crew-asking] the host cannot tell how much member {} asks",
+                member.id
+            );
+        }
+        let seen = Seen {
+            chat: chat.0.clone(),
+            chosen: chosen_mode(&member.brain, None),
+            asks,
+        };
+        self.asking.note(&member.id, seen);
+        self.announce_asks();
+        Ok(())
+    }
+
+    /// Set the mode of a chat that was just opened for `member`, so the chat
+    /// shows it before the first turn. A failure is not final: the turn tries
+    /// again and is refused if it fails too.
+    pub(super) async fn opened_chat(
+        &self,
+        acp: &AcpManager,
+        member: &CrewMember,
+        agent: &AgentId,
+        chat: &SessionId,
+        modes: Option<SessionModeState>,
+        options: Option<Vec<SessionConfigOption>>,
+    ) {
+        let mut modes = Modes::read(
+            &agent_kind(acp, agent, member),
+            modes.map(|modes| json!(modes)).as_ref(),
+            options.map(|options| json!(options)).as_ref(),
+        );
+        // It was set a moment ago; the agent's answer still names its start
+        // mode.
+        modes.began = modes.current.first().cloned();
+        if let Some(chosen) = chosen_mode(&member.brain, modes.option.as_deref()) {
+            modes.current = vec![chosen];
+        }
+        if acp.persistence().is_none() {
+            let mut opened = self.asking.opened.lock();
+            opened.insert(chat.0.clone(), modes.clone());
+        }
+        let _ = self
+            .prepare_chat(acp, member, agent, chat, Ok(modes), own(member), true)
+            .await;
+    }
+
+    /// How far an agent may act unasked in `chat` because of what is set for
+    /// its member; `None` when `chat` is not the home chat of a member set to
+    /// "Ask me first".
+    #[must_use]
+    pub fn asking_chat_reach(&self, chat: &str) -> Option<u8> {
+        let member = self.chat_member(chat)?;
+        if own(&member) != (Needs::Own { asks: true }) {
+            return None;
+        }
+        let agent = &member.brain.agent_id;
+        let mode = chosen_mode(&member.brain, None).filter(|mode| may_ask(agent, mode));
+        Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
+    }
+
+    fn chat_member(&self, chat: &str) -> Option<CrewMember> {
+        let id = self.member_of_chat(chat)?;
+        self.state().member(id.as_str()).cloned()
+    }
+}
+
+fn own(member: &CrewMember) -> Needs {
+    Needs::Own {
+        asks: member.approvals == SubagentApprovals::Ask,
+    }
+}
+
+/// The registry id of the agent the chat runs on, which a member that got
+/// another agent keeps for its open chat.
+fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String {
+    let running = acp.agent_config_id(agent);
+    let kind = running.as_deref().unwrap_or(&member.brain.agent_id);
+    registry_id(kind).to_string()
+}
+
+/// Call right before the agent gets a turn, with the turn claimed, so no other
+/// turn runs in the chat. `group_asks` is for the turn of a group that asks:
+/// it needs an asking mode whatever the member is set to, and leaves the
+/// member's own mode to come back at the next turn that is not the group's.
+/// A chat that is no member's costs one index lookup.
+pub async fn before_turn(
+    acp: &AcpManager,
+    agent: &AgentId,
+    chat: &SessionId,
+    group_asks: bool,
+) -> Result<(), CannotAsk> {
+    let Some(store) = super::installed() else {
+        return Ok(());
+    };
+    let Some(member) = store.chat_member(&chat.0) else {
+        return Ok(());
+    };
+    let needs = if group_asks {
+        Needs::AskingGroup
+    } else {
+        own(&member)
+    };
+    let modes = store
+        .chat_modes(acp, &agent_kind(acp, agent, &member), chat)
+        .await;
+    store
+        .prepare_chat(acp, &member, agent, chat, modes, needs, false)
+        .await
+}
+
+#[cfg(test)]
+#[path = "asking_tests.rs"]
+mod tests;

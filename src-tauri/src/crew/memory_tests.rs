@@ -191,3 +191,139 @@ fn memory_links_are_refused_including_broken_links() {
     }
     assert_eq!(std::fs::read_to_string(outside).unwrap(), "private");
 }
+
+fn append_as_member(path: &std::path::Path, line: &str) {
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .unwrap()
+        .write_all(line.as_bytes())
+        .unwrap();
+}
+
+#[test]
+fn an_add_keeps_every_line_the_member_writes_meanwhile() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let path = memory_path(&store, "ana");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for n in 0..200 {
+                append_as_member(&path, &format!("- member {n}\n"));
+            }
+        });
+        for n in 0..30 {
+            store
+                .change_memory("ana", MemoryChange::Add(&format!("host {n}")))
+                .unwrap();
+        }
+    });
+    let text = std::fs::read_to_string(&path).unwrap();
+    for n in 0..200 {
+        assert!(text.contains(&format!("- member {n}\n")), "member {n}");
+    }
+    for n in 0..30 {
+        assert!(text.contains(&format!("- host {n} <!--")), "host {n}");
+    }
+    assert_eq!(text.lines().count(), 230);
+}
+
+#[test]
+fn a_note_added_after_an_unfinished_line_is_a_line_of_its_own() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let id = MemberId::parse("ana").unwrap();
+    let path = memory_path(&store, "ana");
+    std::fs::write(&path, "- first\n").unwrap();
+    let mut adds = 0;
+    let added = store.add_note(&id, "from the host", || {
+        adds += 1;
+        append_as_member(&path, "- unfinished");
+    });
+    let notes = view(&added.unwrap()).notes;
+    assert_eq!(adds, 1);
+    let texts: Vec<_> = notes.iter().map(|note| note.text.as_str()).collect();
+    assert_eq!(texts, ["- first", "- unfinished", "from the host"]);
+    store
+        .change_memory("ana", MemoryChange::Remove(&notes[2].id))
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "- first\n- unfinished\n"
+    );
+}
+
+#[test]
+fn a_note_that_fits_only_on_the_line_of_another_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let id = MemberId::parse("ana").unwrap();
+    let path = memory_path(&store, "ana");
+    let now = super::super::store::now_ms() / 1000;
+    let note = format!("- x <!-- crew-note:{} added:{now} -->\n", uuid::Uuid::nil());
+    let line = "- unfinished";
+    let kept = "a".repeat(MAX_MEMORY_BYTES - note.len() - line.len() - 1) + "\n";
+    std::fs::write(&path, &kept).unwrap();
+
+    let added = store.add_note(&id, "x", || append_as_member(&path, line));
+    assert_eq!(added.unwrap_err().code(), "VALIDATION_ERROR");
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        format!("{kept}{line}\n")
+    );
+}
+
+#[test]
+fn a_remove_starts_over_when_the_member_writes_a_line_and_gives_up_after_three() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let id = MemberId::parse("ana").unwrap();
+    let path = memory_path(&store, "ana");
+    std::fs::write(&path, "- old <!-- crew-note:old added:1 -->\n- kept\n").unwrap();
+
+    let mut tries = 0;
+    let never_still = store.remove_note(&id, "old", || {
+        tries += 1;
+        append_as_member(&path, &format!("- new {tries}\n"));
+    });
+    assert!(matches!(never_still, Err(CrewError::Io(_))));
+    assert_eq!(tries, 3);
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        "- old <!-- crew-note:old added:1 -->\n- kept\n- new 1\n- new 2\n- new 3\n"
+    );
+
+    let mut tries = 0;
+    let removed = store.remove_note(&id, "old", || {
+        tries += 1;
+        if tries == 1 {
+            append_as_member(&path, "- last\n");
+        }
+    });
+    let left = "- kept\n- new 1\n- new 2\n- new 3\n- last\n";
+    assert_eq!(removed.unwrap().text, left);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), left);
+    assert_eq!(tries, 2);
+    // No temp file of a try that was given up is left.
+    let home = store.homes().home_dir(&id);
+    assert_eq!(std::fs::read_dir(home).unwrap().count(), 2);
+}
+
+#[test]
+fn a_file_that_is_not_utf8_is_shown_and_never_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store_with_member(&dir, "ana");
+    let path = memory_path(&store, "ana");
+    let bytes = b"- caf\xe9 <!-- crew-note:one added:1 -->\n- plain\n";
+    std::fs::write(&path, bytes).unwrap();
+
+    let view = store.member_memory("ana").unwrap();
+    assert_eq!(view.notes[0].text, "caf\u{fffd}");
+    assert_eq!(view.notes[1].text, "- plain");
+    for change in [MemoryChange::Add("new"), MemoryChange::Remove("one")] {
+        let error = store.change_memory("ana", change).unwrap_err();
+        assert_eq!(error.code(), "VALIDATION_ERROR");
+        assert!(error.to_string().contains("UTF-8"), "{error}");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), bytes);
+}

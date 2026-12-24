@@ -205,7 +205,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
                     if let Some(store) = crate::crew::installed() {
                         let request_id = req.payload["requestId"].as_str().unwrap_or_default();
                         let option = req.payload["optionId"].as_str().map(str::to_string);
-                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
+                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), None).is_err() {
                             log::warn!("[crew-approvals] device attribution could not be saved");
                         }
                     }
@@ -520,6 +520,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_crew_group_upsert(id, &req.payload, refusal)
         }
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
+        "crew_turn_steps" => super::crew_steps::handle_crew_turn_steps(id, &req.payload).await,
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),

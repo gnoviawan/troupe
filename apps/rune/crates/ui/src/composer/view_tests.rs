@@ -147,6 +147,7 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
         attachment_hover: None,
         drop_active: false,
         menu: s.menu.clone(),
+        menu_in_page: false,
         add_open: s.add_open,
         tools_open: false,
         matched: None,
@@ -311,7 +312,11 @@ fn a_command_pill_reads_as_it_is_typed() {
 #[test]
 fn the_slash_menu_is_as_wide_as_the_card_and_clears_it() {
     let menu = super::view::MenuView { sections: Vec::new(), highlight: 0, title: None, crumb: String::new(), empty: "No commands match." };
-    let rt = draw(App::showing(menu));
+    let mut rt = Runtime::new(App::showing(menu), |s: &App, cx: &mut rune::Cx<App>| rune::col().pt(400.0).pl(20.0).child(view(s, cx)), (800.0, 600.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    rt.update(|_, tx| tx.focus("c-field", false));
+    rt.frame(0.016);
+    rt.settle_all();
     let (menu, card) = (rect(&rt, "c-menu"), rect(&rt, "c-card"));
     assert_eq!((menu[0], menu[2]), (card[0], card[2]));
     assert_eq!(menu[1] + menu[3] + 12.0, card[1]);
@@ -467,14 +472,14 @@ fn a_locked_composer_offers_nothing_to_add_or_pick() {
 }
 
 #[test]
-fn the_add_menu_clears_the_card_and_starts_at_its_edge() {
+fn the_add_menu_opens_at_its_button() {
     let app = App { add_open: true, ..App::default() };
     let mut rt = Runtime::new(app, |s: &App, cx: &mut rune::Cx<App>| rune::col().pt(400.0).pl(20.0).child(view(s, cx)), (800.0, 600.0), Env::new(true, 1.0));
     rt.frame(0.0);
     rt.settle_all();
-    let (menu, card) = (rect(&rt, "c-add-menu-menu"), rect(&rt, "c-card"));
-    assert!(menu[1] + menu[3] <= card[1] - 3.0, "over the card: {menu:?} {card:?}");
-    assert_eq!(menu[0], card[0], "flush with its edge");
+    let (menu, add) = (rect(&rt, "c-add-menu-menu"), rect(&rt, "c-add"));
+    assert!((add[1] - menu[1] - menu[3] - 4.0).abs() <= 0.5, "just over the button: {menu:?} {add:?}");
+    assert_eq!(menu[0], add[0], "flush with its edge");
     assert!(fill(&rt, "c-add").a > 0.0, "the button shows its menu is open");
 }
 
