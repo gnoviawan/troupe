@@ -52,12 +52,23 @@ fn own_id<'a>(id: &'a str, origin: Option<&'a SpliceOrigin>) -> &'a str {
     origin.map_or(id, |origin| &origin.original_id)
 }
 
+fn is_notice(id: &str) -> bool {
+    ["turn:claude-limit-", "turn:codex-limit-", "turn:antigravity-limit-"].iter().any(|start| id.starts_with(start))
+}
+
+/// Whether nobody typed the message with this id: the host's post, or its notice after a limit.
+/// Sent again, it would become the person's own words.
+#[must_use]
+pub fn not_typed(id: &str) -> bool {
+    let origin = splice_origin(id);
+    by_host(id) || is_notice(own_id(id, origin.as_ref()))
+}
+
 /// The host's own word that the chat went on after a limit, which can be in any chat.
 #[must_use]
 pub fn notice<'a>(id: &str, text: &'a str) -> Option<Post<'a>> {
     let origin = splice_origin(id);
-    let id = own_id(id, origin.as_ref());
-    if !["turn:claude-limit-", "turn:codex-limit-", "turn:antigravity-limit-"].iter().any(|start| id.starts_with(start)) {
+    if !is_notice(own_id(id, origin.as_ref())) {
         return None;
     }
     // "Troupe moved this chat from Claude account Work to Home because Work reached its limit."

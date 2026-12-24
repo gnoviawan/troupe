@@ -124,7 +124,7 @@ pub(crate) fn welcome(s: &State, t: &'static Tokens, phone: bool) -> El {
         faces = faces.opacity(0.5);
     }
     let crew_line = match &offer {
-        CrewCard::On => "Hire helpers for your business. Each has a job, its own apps and a memory. You approve what leaves the shop.".to_owned(),
+        CrewCard::On => "Hire helpers for your business. Each has a job, its own apps and a memory. You choose what each may do without asking.".to_owned(),
         CrewCard::Loading => "Loading…".to_owned(),
         CrewCard::Off(reason) => reason.clone(),
     };

@@ -311,7 +311,10 @@ fn fix_from_codes_crew_page_goes_to_the_crew_workspace() {
     let mut s = broken(6, true, "app_sign_in_needed: Mail");
     registry(&mut s, json!([{"id": "mail", "name": "Mail", "type": "http", "url": "https://mail.example.com"}]));
     s.crew.mode = WorkspaceMode::Code;
+    s.crew.last_crew_page = CrewPage::Member { id: "leo".into() };
+    let opened = calls(&s, "crew_member_open_chat").len();
     s.fix_routine_app("mia", Some("Mail"), None);
+    assert_eq!(calls(&s, "crew_member_open_chat").len(), opened, "the member who was last on screen stays closed");
     assert_eq!((s.crew.mode, &s.crew.crew_page), (WorkspaceMode::Crew, &CrewPage::Settings));
     assert_eq!(s.crew_apps.sheet.as_deref(), Some("mail"));
 }

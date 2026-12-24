@@ -680,21 +680,27 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
 fn what_the_host_says_about_a_limit_or_sub_agents_is_a_marker() {
     let mut s = scene(crew::simple_scene);
     let moved = "Troupe moved this chat from Claude account Work to Home because Work reached its weekly limit.";
-    let item = json!({"kind": "settled", "runId": "r1", "title": "Count the stock", "agentName": "Codex", "state": "completed"});
-    let sub_agents = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": [item]}});
+    let items = json!([
+        {"kind": "settled", "runId": "r1", "title": "Count the stock", "agentName": "Codex", "state": "failed", "error": "The sheet is locked."},
+        {"kind": "settled", "runId": "r2", "title": "Sort the mail", "agentName": "Codex", "state": "completed", "excerpt": "42 sorted."},
+        {"kind": "question", "runId": "r3", "title": "Order beans", "agentName": "Codex", "questionId": "q1", "question": "How many bags?", "options": []},
+    ]);
+    let sub_agents = json!({"troupe.dev/subagentUpdate": {"version": 1, "items": items}});
     let posts = json!([
         {"id": "turn:claude-limit-1", "role": "user", "streaming": false, "timestamp": 0.0, "blocks": [{"type": "text", "text": moved}]},
         {"id": "turn:subagent-wake-1", "role": "user", "streaming": false, "timestamp": 0.0,
-         "blocks": [{"type": "text", "text": "[Troupe] 1 reported back.", "_meta": sub_agents}]},
+         "blocks": [{"type": "text", "text": "[Troupe] 3 reported back.", "_meta": sub_agents}]},
     ]);
     let posts: Vec<model::acp::types::ChatMessage> = serde_json::from_value(posts).expect("messages");
     s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat").splice(0..0, posts);
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-notice-marker-turn:claude-limit-1") && says(&rt, "Troupe moved this chat from Claude account Work to Home · "));
-    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "1 sub-agent update · "));
+    assert!(present(&rt, "crew-sub-agent-marker-turn:subagent-wake-1") && says(&rt, "3 sub-agent updates · "));
     assert!(!says(&rt, "reached its weekly limit") && !says(&rt, "reported back") && !says(&rt, "Count the stock"));
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(says(&rt, "reached its weekly limit") && says(&rt, "- Count the stock"));
+    assert!(says(&rt, "reached its weekly limit"));
+    assert!(says(&rt, "Count the stock · Failed\nThe sheet is locked."), "a failed one says why");
+    assert!(says(&rt, "Sort the mail · Done\n42 sorted.") && says(&rt, "Order beans · Asks\nHow many bags?"));
 }
 
 #[test]

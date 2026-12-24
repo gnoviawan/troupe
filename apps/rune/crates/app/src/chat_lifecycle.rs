@@ -107,14 +107,25 @@ impl State {
         }
     }
 
-    /// The Retry of a stopped chat: a failed resume reopens; otherwise the chat starts again
-    /// on a new process and its last prompt goes again.
+    /// Whether a stopped chat can only be reopened: the host opened its last turn, so there is no
+    /// prompt of the person's to send again.
+    pub(crate) fn can_only_reopen(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.sessions.get(session_id).is_some_and(|session| {
+            matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && !session.turn_busy()
+        }) && !acp.is_retrying_crashed(session_id)
+            && !acp.is_failed_launch(session_id)
+            && self.last_turn(session_id).is_some_and(|m| model::crew_posts::not_typed(&m.id))
+    }
+
+    /// The Retry of a stopped chat: a failed resume reopens, and so does a turn the host opened;
+    /// otherwise the chat starts again on a new process and its last prompt goes again.
     pub(crate) fn retry_stopped(&mut self, session_id: &str) {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         let resume_failed = session.status == SessionStatus::Closed
             && model::acp::queries::is_resume_failure_error(session.last_error.as_ref().and_then(Option::as_deref));
         let error = session.last_error.clone().flatten();
-        if resume_failed {
+        if resume_failed || self.can_only_reopen(session_id) {
             self.session.chat.reader.dismissed_error.remove(session_id);
             return self.resume_stopped_chat(session_id);
         }

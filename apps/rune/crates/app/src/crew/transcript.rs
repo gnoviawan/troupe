@@ -66,7 +66,7 @@ pub fn view(
             && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
         {
             let name = ui::chat::subagent_update::label(update.items.len());
-            let body = update.items.iter().map(|item| format!("- {}", item.title)).collect::<Vec<_>>().join("\n");
+            let body = ui::chat::subagent_update::plain(&update.items);
             let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
             content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
             continue;
