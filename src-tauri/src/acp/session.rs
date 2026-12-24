@@ -32,6 +32,7 @@ use crate::acp::session_persistence::SessionRegistration;
 mod activity;
 mod background_commands;
 mod commands;
+mod drained;
 mod mode_switches;
 mod quota_hits;
 pub(crate) mod replay_import;
@@ -44,6 +45,7 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
+pub(crate) use drained::{cancel_permissions, DrainedPermissions};
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
@@ -69,14 +71,14 @@ pub(crate) struct ClosingSession {
     /// Whether the session was ephemeral (captured before the marks clear).
     pub was_ephemeral: bool,
     /// Permissions to resolve as cancelled.
-    pub pending: Vec<PendingPermission>,
+    pub pending: DrainedPermissions,
     /// The session's emptied command list, when it listed any.
     pub cleared_commands: Option<BackgroundCommandList>,
 }
 
 /// What `dispose_session` leaves the caller to resolve or announce.
 pub(crate) struct DisposedSession {
-    pub permissions: Vec<PendingPermission>,
+    pub permissions: DrainedPermissions,
     pub questions: Vec<PendingQuestion>,
     pub elicitations: Vec<PendingElicitation>,
     /// The session's emptied command list, when it listed any.
@@ -500,41 +502,30 @@ impl DriverState {
     /// Used on cancellation and on prompt completion to resolve every
     /// outstanding request for the session (cancelled). The tool calls they
     /// gated never run, so no turn end lists them as background commands.
-    pub(crate) fn drain_session(&mut self, session_id: &str) -> Vec<PendingPermission> {
+    pub(crate) fn drain_session(&mut self, session_id: &str) -> DrainedPermissions {
         let ids: Vec<String> = self
             .pending_permissions
             .iter()
             .filter(|(_, p)| self.parked_for(session_id, &p.session_id))
             .map(|(id, _)| id.clone())
             .collect();
-        Self::expire_crew_permissions(&ids);
-        let drained: Vec<PendingPermission> = ids
+        let drained: Vec<(String, PendingPermission)> = ids
             .into_iter()
-            .filter_map(|id| self.pending_permissions.remove(&id))
+            .filter_map(|id| self.pending_permissions.remove_entry(&id))
             .collect();
-        for permission in &drained {
+        for (_, permission) in &drained {
             self.background_commands
                 .permission_cancelled(&permission.session_id, &permission.tool_call_id);
         }
-        drained
+        DrainedPermissions::new(drained)
     }
 
     /// Remove and return every pending permission, regardless of session.
     ///
     /// Used on shutdown / disconnect so no responder (and no agent-side
     /// `session/request_permission`) is left dangling.
-    pub(crate) fn drain_all(&mut self) -> Vec<PendingPermission> {
-        let ids = self.pending_permissions.keys().cloned().collect::<Vec<_>>();
-        Self::expire_crew_permissions(&ids);
-        self.pending_permissions.drain().map(|(_, p)| p).collect()
-    }
-
-    fn expire_crew_permissions(ids: &[String]) {
-        if let Some(store) = crate::crew::installed() {
-            if store.requests.expire(ids).is_err() {
-                log::warn!("[crew-approvals] responder expiry could not be saved");
-            }
-        }
+    pub(crate) fn drain_all(&mut self) -> DrainedPermissions {
+        DrainedPermissions::new(self.pending_permissions.drain().collect())
     }
 
     /// Record the canonicalized workspace root for a session. Agent `fs`
@@ -627,7 +618,10 @@ impl DriverState {
     /// Capture before native-child traffic is re-addressed to its root chat.
     pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
         use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
-        let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
+        use serde::Deserialize as _;
+        // Most updates are text; only a tool call is worth reading.
+        if !matches!(raw["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) { return; }
+        let Ok(notification) = SessionNotification::deserialize(raw) else { return; };
         let session = notification.session_id.0.as_ref();
         match &notification.update {
             SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
@@ -689,7 +683,7 @@ impl DriverState {
     fn release_session(
         &mut self,
         session_id: &str,
-    ) -> (Vec<PendingPermission>, Option<BackgroundCommandList>) {
+    ) -> (DrainedPermissions, Option<BackgroundCommandList>) {
         let pending = self.finish_turn(session_id);
         let cleared_commands = self.background_commands.forget(session_id);
         self.remove_session_root(session_id);
@@ -1049,7 +1043,7 @@ impl DriverState {
 
     /// Mark a session's turn finished and return any still-pending permissions
     /// for that session (to be resolved cancelled). Idempotent.
-    pub(crate) fn finish_turn(&mut self, session_id: &str) -> Vec<PendingPermission> {
+    pub(crate) fn finish_turn(&mut self, session_id: &str) -> DrainedPermissions {
         if self.active_turns.remove(session_id).is_some() {
             self.last_active.touch();
         }

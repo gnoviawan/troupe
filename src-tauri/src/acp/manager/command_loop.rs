@@ -10,7 +10,7 @@ use crate::acp::legacy_models::{
 use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::PendingElicitation;
+use crate::acp::session::{cancel_permissions, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -808,11 +808,7 @@ pub(super) async fn run_command_loop(
                         state.drain_session_elicitations(&session_id.0),
                     )
                 };
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 for question in pending_questions {
                     let _ = question.responder.respond(serde_json::json!({
                         "questionId": question.question_id,
@@ -851,7 +847,8 @@ pub(super) async fn run_command_loop(
                                 &req_plan_server,
                                 &req_agent_id,
                                 &session_id.0,
-                            );
+                            )
+                            .await;
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -896,7 +893,8 @@ pub(super) async fn run_command_loop(
                                 &req_plan_server,
                                 &req_agent_id,
                                 &session_id.0,
-                            );
+                            )
+                            .await;
                     }
                     let mut result = result;
                     if result.is_ok() {
@@ -1174,12 +1172,10 @@ pub(super) async fn run_command_loop(
                     // Issue #784: an `ask_user` call still open when the turn ends
                     // resolves as cancelled, like the `_session/question` path below.
                     turn_plan_server.cancel_asks_for_session(&session_id.0);
+                    cancel_permissions(&turn_state, &session_id.0).await;
+                    // Only what was asked during that write is left.
                     let pending = turn_state.lock().finish_turn(&session_id.0);
-                    for permission in pending {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    pending.cancel_now();
                     // Listed before the turn's terminator so no client sees the
                     // chat finished with its command still running.
                     let background_commands = turn_state.lock().end_turn_background_commands(
@@ -1307,7 +1303,8 @@ pub(super) async fn run_command_loop(
                     // The connection is shutting down; clear the markers we just
                     // set and surface the real error to the caller (L5).
                     host_plan_server.end_turn(&agent_id.0, &turn_session.0);
-                    driver_state.lock().finish_turn(&turn_session.0);
+                    let pending = driver_state.lock().finish_turn(&turn_session.0);
+                    pending.cancel_now();
                     let error = format!("failed to start prompt turn: {e}");
                     // The accept hook already published a durable
                     // `user_prompt`: close that turn with an `error`
@@ -1536,11 +1533,7 @@ pub(super) async fn run_command_loop(
                             cleared,
                         );
                     }
-                    for permission in disposed.permissions {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    disposed.permissions.cancel_now();
                     for question in disposed.questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
@@ -1586,11 +1579,7 @@ pub(super) async fn run_command_loop(
                     continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 // Issue #411: cancel also resolves any outstanding questions for
                 // the session (the agent abandons them; first-class outcome).
                 let pending_questions = driver_state.lock().drain_session_questions(&session_id.0);
@@ -2118,6 +2107,7 @@ pub(super) async fn run_command_loop(
                         .block_task()
                         .await;
                     if result.is_ok() {
+                        cancel_permissions(&req_state, &session_id.0).await;
                         let (closing, stopped_working) = {
                             let mut state = req_state.lock();
                             // No `session_closed` follows a delete, so clients
@@ -2142,11 +2132,7 @@ pub(super) async fn run_command_loop(
                                 cleared,
                             );
                         }
-                        for permission in closing.pending {
-                            let _ = permission.responder.respond(RequestPermissionResponse::new(
-                                RequestPermissionOutcome::Cancelled,
-                            ));
-                        }
+                        closing.pending.cancel_now();
                         let pending_questions =
                             req_state.lock().finish_turn_questions(&session_id.0);
                         for question in pending_questions {
