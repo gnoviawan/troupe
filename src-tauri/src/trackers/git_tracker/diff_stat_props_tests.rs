@@ -150,12 +150,13 @@ proptest! {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = dir.path();
         for args in [
-            &["init", "--quiet"][..],
+            &["init", "--quiet", "--object-format=sha1"][..],
             &["config", "user.email", "t@t.test"],
             &["config", "user.name", "t"],
             &["config", "commit.gpgsign", "false"],
             &["config", "core.hooksPath", "/dev/null"],
             &["config", "core.autocrlf", "false"],
+            &["config", "core.attributesFile", "/dev/null"],
             &["config", "diff.renames", "false"],
         ] {
             git(root, args);

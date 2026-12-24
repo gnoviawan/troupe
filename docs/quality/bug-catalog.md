@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 87, tested 27, todo 746.
+Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo 745.
 
 ## Rows
 
