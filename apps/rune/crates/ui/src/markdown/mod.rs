@@ -60,7 +60,7 @@ use rune_kit::Markdown;
 use theme::Tokens;
 use theme::icons as i;
 
-pub use cards::{CardEdit, CardHooks, CardView};
+pub use cards::{CardAsk, CardEdit, CardHooks, CardView, layer as card_layer};
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};

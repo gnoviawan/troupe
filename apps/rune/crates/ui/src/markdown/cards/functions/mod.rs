@@ -55,6 +55,11 @@ pub(super) fn call(name: &str, args: &Map) -> Result<Value, String> {
     call_in(&HERE, name, args)
 }
 
+/// The reader's day, `2026-12-24`.
+pub(super) fn today() -> String {
+    call("Today", &Map::default()).map(|day| super::draw::words(&day)).unwrap_or_default()
+}
+
 fn call_in(world: &World, name: &str, args: &Map) -> Result<Value, String> {
     let args = &Args(args);
     for group in [lists::call, numbers::call, text::call, dates::call, data::call] {

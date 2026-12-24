@@ -69,12 +69,25 @@ fn a_choice_and_a_button_change_the_state() {
 }
 
 #[test]
-fn a_button_that_would_leave_the_card_does_nothing() {
-    let mut rt = drawn("root = Row([Button(\"Ask\", @ToAssistant(\"hi\")), Button(\"Open\", @OpenUrl(\"https://example.com\")), Button(\"Bare\"), Button(\"Both\", Action([@Set($n, 2), @ToAssistant(\"hi\")]))])\n$n = 1");
-    for label in ["Ask", "Open", "Bare", "Both"] {
+fn a_button_asks_the_app_for_what_reaches_past_its_card() {
+    let mut rt = drawn(
+        "root = Col([Text(\"n \" + $n), Button(\"Ask\", @ToAssistant(\"hi \" + $n)), Button(\"Bare\"), Button(\"Both\", Action([@Set($n, 2), @ToAssistant(\"two\")])), Button(\"Open\", @OpenUrl(\"https://example.com\")), Button(\"Script\", @OpenUrl(\"javascript:alert(1)\")), Button(\"Copy\", @CopyToClipboard(\"milk\"))])\n$n = 1",
+    );
+    for label in ["Ask", "Bare", "Both", "Open", "Script", "Copy"] {
         press(&mut rt, label);
     }
-    assert!(rt.state.views.is_empty());
+    let asked = [CardAsk::Send("hi 1".into()), CardAsk::Send("Bare".into()), CardAsk::Send("two".into()), CardAsk::OpenUrl("https://example.com".into()), CardAsk::Copy("milk".into())];
+    assert_eq!(rt.state.asks, asked, "a script address opens nothing");
+    assert!(shows(&rt, "n 2"));
+}
+
+#[test]
+fn a_button_sends_nothing_while_its_reply_still_arrives() {
+    let reply = "```openui\nroot = Col([Text(\"n \" + $n), Button(\"Ask\", @ToAssistant(\"hi\")), Button(\"Add\", @Set($n, $n + 1))])\n$n = 1\n```\n";
+    let mut rt = open(S { reply: reply.into(), streaming: true, ..S::default() }, 760.0);
+    press(&mut rt, "Ask");
+    press(&mut rt, "Add");
+    assert!(rt.state.asks.is_empty() && shows(&rt, "n 2"), "{:?} {:?}", rt.state.asks, texts(&rt));
 }
 
 #[test]
@@ -109,9 +122,57 @@ fn a_card_reads_as_the_list_its_names_come_from() {
 }
 
 #[test]
-fn an_icon_is_left_out_and_said_so() {
-    let rt = drawn("root = Row([Icon(\"clock\"), Text(\"Kept\")])");
+fn a_component_not_drawn_yet_is_left_out_and_said_so() {
+    let rt = drawn("root = Row([HtmlView(\"<b>x</b>\"), Text(\"Kept\")])");
     assert!(says(&rt, "Kept") && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+}
+
+#[test]
+fn what_a_card_only_shows_draws_without_the_note() {
+    let rt = drawn(
+        r##"root = Col([Box([Text("Boxed")], "row", 2, 3, "#0f766e", "lg", true), List(["First", ListItem("Second", "More on it", "9:00", [Badge("Tag", "purple", "clock")])], "number", true), Quote("Said so", "Someone"), Code("let a = 1", "rust"), Markdown("**Bold** words"), Label("A label"), Link("Docs", "https://example.com/docs"), Icon("map-pin", "lg", "info"), Image("https://example.com/a.png", "A hill"), Carousel([Card([Text("One")]), Card([Text("Two")])]), YouTube("dQw4w9WgXcQ", "A song"), Celebration(true), Text("Done", null, null, null, true, true)])"##,
+    );
+    for words in ["Boxed", "First", "Second", "More on it", "9:00", "Tag", "Said so", "Someone", "let a = 1", "A label", "Docs", "A hill", "One", "Two", "A song", "Done"] {
+        assert!(says(&rt, words), "{words:?} is not drawn: {:?}", texts(&rt));
+    }
+    assert!(!says(&rt, BROKEN_NOTE));
+}
+
+#[test]
+fn a_link_opens_through_the_app_and_only_a_web_address() {
+    let mut rt = drawn("root = Col([Link(\"Docs\", \"https://example.com/docs\"), Link(\"Local\", \"file:///etc/passwd\")])");
+    press(&mut rt, "Docs");
+    press(&mut rt, "Local");
+    assert_eq!(rt.state.links, [LinkTarget::Url("https://example.com/docs".into())]);
+}
+
+#[test]
+fn a_flashcard_turns_over_and_back() {
+    let mut rt = drawn("root = Flashcard(\"Capital of France?\", \"Paris\")");
+    assert!(shows(&rt, "Capital of France?") && !shows(&rt, "Paris"));
+    press(&mut rt, "Capital of France?");
+    assert!(shows(&rt, "Paris") && !shows(&rt, "Capital of France?"));
+    press(&mut rt, "Paris");
+    assert!(shows(&rt, "Capital of France?"));
+}
+
+#[test]
+fn a_popover_opens_over_the_page_and_closes() {
+    let mut rt = drawn("root = Col([Popover(\"APR\", \"What a loan costs in a year.\")])");
+    assert!(!says(&rt, "What a loan costs"));
+    press(&mut rt, "APR");
+    assert!(says(&rt, "What a loan costs"), "{:?}", texts(&rt));
+    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+    settle(&mut rt);
+    assert!(!says(&rt, "What a loan costs"));
+}
+
+#[test]
+fn a_pressable_box_is_one_button() {
+    let mut rt = drawn("root = Grid(@Each([\"S\", \"M\"], \"size\", Pressable([Text(\"Size \" + size)], @Set($size, size), $size == size)), 2)\n$size = \"S\"");
+    press(&mut rt, "Size M");
+    let state = rt.state.views.values().next().expect("the card's view").state.clone();
+    assert_eq!(state.get("$size"), Some(&openui_lang::Value::Str("M".into())), "{state:?}");
 }
 
 #[test]

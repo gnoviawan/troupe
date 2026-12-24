@@ -138,7 +138,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         }),
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
-        cards: crate::chat_cards::hooks(s),
+        cards: crate::chat_cards::hooks(s, session),
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(copied(s)),
         on_table_download_menu: Some(Rc::new({
@@ -659,6 +659,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.session.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
     crate::chat_diagrams::layer(s, t, layer);
+    crate::chat_cards::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, phone, layer);
     table_download_menu(s, t, layer);
     mermaid_download_menu(s, t, layer);

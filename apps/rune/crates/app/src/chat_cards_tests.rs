@@ -1,8 +1,10 @@
 //! The cards setting: off until the reader turns it on, and it decides whether a chat's `openui`
 //! fence draws as a card.
 
+use client::ws::Command;
 use rune::Runtime;
 use serde_json::json;
+use troupe_protocol::ws::WsRequestType;
 
 use super::SETTING;
 use crate::State;
@@ -86,4 +88,51 @@ fn the_experimental_page_turns_cards_on_and_off() {
     tap(&mut rt, "openui-cards-switch");
     settle(&mut rt);
     assert!(!rt.state.settings.bool(SETTING));
+}
+
+fn on(reply: &str) -> Runtime<State> {
+    let mut rt = chat(reply);
+    rt.update_if(|s, _| {
+        s.set_setting(SETTING, json!(true));
+        true
+    });
+    settle(&mut rt);
+    settle(&mut rt);
+    rt
+}
+
+fn prompts(s: &State) -> Vec<String> {
+    let calls = s.session.sync.sent.iter().filter_map(|c| match c {
+        Command::Call { kind: WsRequestType::SendPrompt, payload, .. } => Some(payload.to_string()),
+        _ => None,
+    });
+    calls.collect()
+}
+
+#[test]
+fn a_cards_button_sends_the_readers_message_and_asks_before_it_opens_a_link() {
+    let mut rt = on("```openui\nroot = Col([Button(\"Go\", @ToAssistant(\"Do the first one\")), Button(\"Site\", @OpenUrl(\"https://example.com/a\"))])\n```\n");
+    press(&mut rt, "Go");
+    settle(&mut rt);
+    let sent = prompts(&rt.state);
+    assert!(matches!(sent.as_slice(), [one] if one.contains("Do the first one")), "{sent:?}");
+    press(&mut rt, "Site");
+    settle(&mut rt);
+    assert_eq!(rt.state.session.chat.link_confirm.as_deref(), Some("https://example.com/a"));
+}
+
+#[test]
+fn a_cards_list_opens_over_the_window_and_a_pick_closes_it() {
+    let mut rt = on("```openui\nroot = Col([Text(\"size \" + $size), Select($size, [\"Small\", \"Large\"], \"Size\")])\n$size = \"Small\"\n```\n");
+    assert!(!says(&rt, "Large"));
+    let at = rt.elements().into_iter().find(|e| e.role == "combobox" && e.label.as_deref() == Some("Size")).expect("the list's button").rect;
+    rt.pointer_down(at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
+    rt.pointer_up(at[0] + at[2] / 2.0, at[1] + at[3] / 2.0);
+    settle(&mut rt);
+    assert!(says(&rt, "Large"), "the list is open");
+    press(&mut rt, "Large");
+    settle(&mut rt);
+    settle(&mut rt);
+    assert!(says(&rt, "size Large"));
+    assert!(rt.state.session.chat.card_views.values().all(|view| view.float().is_none()));
 }

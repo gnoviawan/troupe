@@ -2,31 +2,42 @@
 //! as tables, charts, tabs and text in Troupe's own components instead of as code.
 //!
 //! The program is data. It names components from one of two lists and nothing else: a report's
-//! ([`library.json`](library.json)), or a tool's ([`tool.json`](tool.json)), whose sliders and
-//! buttons change the program's own `$state` and draw it again. It runs no code and reaches no
-//! network (`Query` and `Mutation` never run). What draws is a function of the fence's text and
+//! ([`library.json`](library.json)), or a tool's ([`tool.json`](tool.json)), whose controls
+//! change the program's own `$state` and draw it again, and whose buttons may ask the app to send
+//! a message, open a link or copy text ([`CardAsk`]). It runs no code and reaches no network
+//! (`Query` and `Mutation` never run). What draws is a function of the fence's text and
 //! the reader's [`CardView`], so a stored reply draws the same card again. A fence that draws
 //! nothing, or a surface with no [`CardHooks`], stays a code block.
 
+mod blocks;
+mod buttons;
 mod chart;
 mod draw;
+mod fields;
 mod functions;
+mod glyph;
+mod paint;
 mod tool;
+mod view;
 
 use std::cmp::Reverse;
-use std::collections::BTreeMap;
-use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use openui_lang::runtime::Runtime;
-use openui_lang::{Library, Map, Node, Parsed, Plan, Problem, Value};
-use rune::{El, col, text};
+use openui_lang::{Library, Map, Node, Parsed, Problem};
+use rune::{El, Tx, col, text};
 use theme::Tokens;
 
 use super::{Hooks, Live, fences};
+pub use view::{CardAsk, CardEdit, CardRun, CardView, Float, Slot, Typed};
 use crate::base::shimmer_text::shimmer_text;
 use crate::type_::{TEXT_SM, TEXT_XS};
+
+/// Whether `url` is an address a card may open or show.
+fn is_web(url: &str) -> bool {
+    model::link_previews::is_http_url(url.trim())
+}
 
 /// The longest program drawn as a card, in bytes. A longer one stays code.
 const MAX_PROGRAM: usize = 64 * 1024;
@@ -37,61 +48,6 @@ static LIBRARY: LazyLock<Arc<Library>> =
 /// The published Intelligent UI library's names and params, as far as they are drawn here.
 static TOOL: LazyLock<Arc<Library>> =
     LazyLock::new(|| Arc::new(Library::from_text(include_str!("tool.json")).expect("the bundled tool library parses")));
-
-/// What the reader did in one card: the open item of each tab strip and accordion they touched,
-/// by widget, and the `$state` they changed. What they left alone is absent and draws its default.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct CardView {
-    picks: BTreeMap<String, Option<usize>>,
-    state: Arc<Map>,
-    /// Counts the changes to `state`, which stand in for it in the hash.
-    changes: u64,
-}
-
-impl Hash for CardView {
-    fn hash<H: Hasher>(&self, into: &mut H) {
-        self.picks.hash(into);
-        self.changes.hash(into);
-    }
-}
-
-impl CardView {
-    /// The open item of `widget`, or `default` until the reader picks one.
-    fn pick(&self, widget: &str, default: Option<usize>) -> Option<usize> {
-        self.picks.get(widget).copied().unwrap_or(default)
-    }
-
-    pub fn apply(&mut self, edit: CardEdit) {
-        match edit {
-            CardEdit::Open { widget, item } => {
-                self.picks.insert(widget, item);
-            }
-            CardEdit::Write { name, value } => {
-                if self.state.get(&name) != Some(&value) {
-                    Arc::make_mut(&mut self.state).insert(name, value);
-                    self.changes += 1;
-                }
-            }
-            CardEdit::Run { program, plan } => {
-                let mut page = Page::open(&program, &self.state);
-                let _ = page.runtime.act("", None, Some(&plan));
-                self.state = Arc::new(page.runtime.store().changed());
-                self.changes += 1;
-            }
-        }
-    }
-}
-
-/// One thing the reader did in a card.
-#[derive(Clone, Debug, PartialEq)]
-pub enum CardEdit {
-    /// Opened `item` of a tab strip or accordion, or closed the open one (`None`).
-    Open { widget: String, item: Option<usize> },
-    /// Moved a control bound to `$name`.
-    Write { name: String, value: Value },
-    /// Pressed a button of `program` whose steps set or reset `$state`.
-    Run { program: String, plan: Plan },
-}
 
 /// A program with the reader's state in it, ready to draw or to run a button's steps.
 struct Page {
@@ -140,12 +96,15 @@ fn known(parsed: &Parsed, list: &Library) -> usize {
 /// What a reply's cards read and ask of the app, by card key. Without it an `openui` fence is code.
 pub struct CardHooks<S> {
     pub view: Rc<dyn Fn(&str) -> CardView>,
-    pub edit: Rc<dyn Fn(&mut S, &str, CardEdit)>,
+    /// The same view, to change. An app that sees a [`CardView::float`] in it draws [`layer`]
+    /// over its window.
+    pub card: Rc<dyn for<'a> Fn(&'a mut S, &str) -> &'a mut CardView>,
+    pub ask: Rc<dyn Fn(&mut S, CardAsk, &mut Tx)>,
 }
 
 impl<S> Clone for CardHooks<S> {
     fn clone(&self) -> Self {
-        CardHooks { view: self.view.clone(), edit: self.edit.clone() }
+        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone() }
     }
 }
 
@@ -185,6 +144,21 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
         out = out.child(text("Part of this card could not be drawn.").font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
     Some(out)
+}
+
+/// Draws the panel the card `key` holds open into `layer`, over the page. Its trigger is in the
+/// card, wherever that is on screen; without it the panel does not show.
+pub fn layer<S: 'static>(t: &'static Tokens, key: &str, hooks: &Hooks<S>, layer: &mut Vec<El>) {
+    let Some(cards) = hooks.cards.as_ref() else { return };
+    let view = (cards.view)(key);
+    let Some(float) = view.float() else { return };
+    let page = Page::open(&float.program, &view.state);
+    let pen = draw::Pen::new(t, key, &float.program, &page, &view, false, hooks, cards);
+    // The panel is drawn by the widget that opened it, on the way through the whole card.
+    if let (Some(root), _) = page.runtime.tree() {
+        let _ = pen.element(&root, "0");
+    }
+    layer.append(&mut pen.floating());
 }
 
 #[cfg(test)]

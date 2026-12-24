@@ -82,6 +82,7 @@ pub struct ChatUi {
     pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
     /// What the reader did in replies' cards, by card key.
     pub(crate) card_views: std::collections::HashMap<String, ui::markdown::CardView>,
+    pub(crate) card_held: Option<crate::chat_cards::CardHeld>,
     /// The full-window diagram while it is open, and the chat it came from.
     pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
     pub(crate) diagram_session: Option<String>,
