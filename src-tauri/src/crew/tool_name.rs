@@ -217,12 +217,6 @@ pub(super) fn sends_message(tool_name: &str) -> bool {
         || (any_of(&parts, &MESSAGE_WORDS) && any_of(&parts, &CREATE_WORDS))
 }
 
-/// Whether the tool's name, or its app's, says that it works on files.
-pub(super) fn names_files(tool_name: &str) -> bool {
-    let words = ["file", "filesystem", "folder", "directory", "directories", "document", "path"];
-    word_parts(tool_name).iter().any(|part| holds(&words, part))
-}
-
 const MAX_PLAIN_NAME_CHARS: usize = 100;
 
 /// The tool's name as a person reads it, without its app:

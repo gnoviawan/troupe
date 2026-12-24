@@ -1493,7 +1493,7 @@ CrewIdea = {
   state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
   answeredAt?, edited?: true, chatId?, byMember?: true
 }
-RuleOffer = { id, memberId, label, toolName?, mcpServer?, allFiles?: true, yeses, lastAt }
+RuleOffer = { id, memberId, label, toolName?, mcpServer?, allFilesInFolder?: true, yeses, lastAt }
 DoneAlone = { memberId, ruleId?, label, count, lastAt }
 ```
 
@@ -1644,11 +1644,9 @@ What the member does in that work is judged more strictly than otherwise:
   sending, commands, clicks and typing, queries, web addresses, and any tool or argument the
   host does not know. A tool whose arguments decide what it does (`run_tool`) passes when each
   action it is asked for does.
-- A rule for an agent's own `Read`, `Edit` or `Write` covers only files inside the folder of
-  the chat: the check of a headless session. A link that leads to nothing counts as outside.
-  Agent or editor settings, hooks, version control and env files there still ask, as with a
-  rule from an offer. The member's `ROLE.md` can be read, but a change to it always asks: it
-  is the role in later turns.
+- So a rule for an agent's own `Read`, `Edit` or `Write`, also one made by hand, covers only
+  files inside the folder of the chat, not the protected ones there, and never a change to the
+  member's `ROLE.md`, which is the role in later turns.
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
@@ -1684,10 +1682,12 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
 - There is no offer while the member has a rule for it, on or off, or for what a guard would
   send to the person anyway.
 - Only calls the host recognises as harmless count, and only for those there is an offer:
-  - the agent's own `Read`, `Edit` and `Write`, when the call names its file. Never for a file
-    that can allow commands or holds secrets (`.claude`, `.git`, `.mcp.json`, `.env*` and the
-    rest of the lists in `src-tauri/src/acp/session/tool_policy.rs`), in any folder and also
-    through a link, and never to change a `ROLE.md`;
+  - the agent's own `Read`, `Edit` and `Write`, for a file inside the folder of the chat, by
+    its absolute path. It is the check of a headless session: a link that leads outside or to
+    nothing counts as outside, and files there that can allow commands or hold secrets
+    (`.claude`, `.git`, `.mcp.json`, `.env*` and the rest of the lists in
+    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md` can be read, but a change to
+    it asks. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
   - an app's tool, when the host knows every word of its name and every argument, at any depth.
     The name has to start with a plain verb and go on with a note, a draft, a label, a list, a
     task, a ticket, an event or a mail (`label_mail`, `update_ticket`, but not `email_list`).
@@ -1703,8 +1703,10 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
   what it does (`run_tool`, or any call with an `action`) gets no offer either: one yes says
   nothing about the next call.
 - `label` is the plain name of the tool (`Label mail`), because the rule covers every use of
-  it. `allFiles: true` means that the rule covers every file but the protected ones
-  above, not only those that were allowed; the client has to say so. `id` stays the same for one member, hire and match.
+  it. `allFilesInFolder: true` comes with the agent's own file tools. It means that the rule
+  covers all files in the folder of the chat but the protected ones above, not only those that
+  were allowed, and none outside; the client has to say so. `id` stays the same for one member,
+  hire and match.
 - `accept` makes a rule with `offered: true` from the newest of those requests, without
   answering anything. Such a rule is narrower than one a person makes by hand: a call that
   would not have counted for the offer still asks, judged for each call.

@@ -88,7 +88,7 @@ async fn an_accepted_offer_answers_the_rule_and_is_gone() {
         offers,
         json!([{
             "id": id, "memberId": "offer-yes", "label": "Edit", "toolName": "Edit",
-            "allFiles": true, "yeses": 5, "lastAt": host.hired_at() + 4,
+            "allFilesInFolder": true, "yeses": 5, "lastAt": host.hired_at() + 4,
         }])
     );
     let request = "crew_rule_offer_answer";
