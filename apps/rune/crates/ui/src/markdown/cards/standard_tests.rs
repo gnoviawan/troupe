@@ -42,6 +42,13 @@ fn only_a_primary_button_waits_for_the_form() {
 }
 
 #[test]
+fn tags_in_a_row_share_a_line() {
+    let rt = drawn(r#"root = Stack([Tag("New"), Tag("Old")], "row")"#);
+    let (new, old) = (rect(&rt, "New"), rect(&rt, "Old"));
+    assert!(new[1] == old[1] && old[0] > new[0], "{new:?} {old:?}");
+}
+
+#[test]
 fn a_password_stays_out_of_the_message() {
     let mut rt = drawn(r#"root = Form("in", Buttons([Button("Go")]), [FormControl("Secret", Input("pw", "", "password"))])"#);
     write(&mut rt, "Secret", "hunter2");
