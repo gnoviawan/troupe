@@ -19,13 +19,22 @@ use super::*;
 const CHATS: [&str; 3] = ["one", "two", "three"];
 const AGENTS: [&str; 3] = ["a", "b", "c"];
 
+/// How a request is answered. Every request has options of its own.
+#[derive(Clone, Copy, Debug)]
+enum Reply {
+    Own(&'static str),
+    Dismissed,
+    /// An option of some other request, often one that waits too.
+    OfAnother(Index),
+    Unknown,
+}
+
 #[derive(Clone, Debug)]
 enum Step {
     /// An agent asks in a chat, for one of its last turns or for none.
     Ask(usize, usize, Option<usize>),
-    /// The request that has waited this far from the longest, or any request ever made, gets an
-    /// answer: one of its options, no option, or one it doesn't have.
-    Answer(bool, Index, Option<&'static str>, bool),
+    /// One of the requests that wait, or any request ever made, gets an answer.
+    Answer(bool, Index, Reply, bool),
     /// It was answered elsewhere.
     Settled(bool, Index),
     /// The chat's current turn ends. The agent whose turn it was may not be known.
@@ -41,12 +50,17 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     let chat = || 0..CHATS.len();
     let agent = || 0..AGENTS.len();
-    let option = select(&[Some("allow"), Some("deny"), None, Some("other")][..]);
+    let reply = prop_oneof![
+        3 => select(&["allow", "deny"][..]).prop_map(Reply::Own),
+        1 => Just(Reply::Dismissed),
+        2 => any::<Index>().prop_map(Reply::OfAnother),
+        1 => Just(Reply::Unknown),
+    ];
     prop_oneof![
         10 => (chat(), agent(), prop::option::weighted(0.8, 0usize..7))
             .prop_map(|(c, a, back)| Step::Ask(c, a, back)),
-        6 => (prop::bool::weighted(0.7), any::<Index>(), option, any::<bool>())
-            .prop_map(|(open, i, option, named)| Step::Answer(open, i, option, named)),
+        6 => (prop::bool::weighted(0.7), any::<Index>(), reply, any::<bool>())
+            .prop_map(|(open, i, reply, named)| Step::Answer(open, i, reply, named)),
         1 => (prop::bool::weighted(0.8), any::<Index>())
             .prop_map(|(open, i)| Step::Settled(open, i)),
         4 => (chat(), prop::option::weighted(0.8, agent()))
@@ -129,7 +143,10 @@ proptest! {
                     let mut payload = json!({
                         "agentId": AGENTS[agent], "sessionId": CHATS[chat], "requestId": id,
                         "toolCall": { "toolCallId": n },
-                        "options": [{ "optionId": "allow" }, { "optionId": "deny" }],
+                        "options": [
+                            { "optionId": format!("allow {id}") },
+                            { "optionId": format!("deny {id}") },
+                        ],
                     });
                     if let Some(turn) = turn {
                         payload["turnId"] = json!(format!("turn-{turn}"));
@@ -139,21 +156,31 @@ proptest! {
                     let answered_by = None;
                     story.requests.push(Request { id, chat, agent, payload, over, answered_by });
                 }
-                Step::Answer(open, at, option, named) => {
+                Step::Answer(open, at, reply, named) => {
                     let Some(i) = story.pick(open, &at) else { continue };
                     let Request { id, chat, agent, over, .. } = &story.requests[i];
                     let first = story.waiting(*chat).first().is_some_and(|r| r.id == *id);
                     let by = named.then(|| format!("client {n}"));
+                    let option = match reply {
+                        Reply::Own(option) => Some(format!("{option} {id}")),
+                        Reply::Dismissed => None,
+                        Reply::OfAnother(at) => {
+                            let other = story.pick(true, &at).unwrap_or(i);
+                            Some(format!("allow {}", story.requests[other].id))
+                        }
+                        Reply::Unknown => Some("other".to_owned()),
+                    };
+                    let has = |option: &String| option.ends_with(&format!(" {id}"));
                     let expected = if *over {
                         Err(RespondError::AlreadyResolved)
                     } else if !first {
                         Err(RespondError::NotFound)
-                    } else if option == Some("other") {
+                    } else if !option.as_ref().is_none_or(has) {
                         Err(RespondError::InvalidOption)
                     } else {
                         Ok((agent_id(*agent), CHATS[*chat].to_owned()))
                     };
-                    let answer = host.try_respond_as(ClientId::new(), id, option, by.clone());
+                    let answer = host.try_respond_as(ClientId::new(), id, option.as_deref(), by.clone());
                     let answer = runtime.block_on(answer);
                     prop_assert_eq!(&answer, &expected, "step {} of {:?}", n, steps);
                     if answer.is_ok() {
