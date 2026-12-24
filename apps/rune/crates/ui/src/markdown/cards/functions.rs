@@ -40,7 +40,7 @@ pub(super) fn call(name: &str, args: &Map) -> Result<Value, String> {
         }
         "Join" => {
             let field = args.text("field").unwrap_or_default();
-            let shown = args.list("list").iter().filter_map(|item| read(item, field)).filter(|v| !v.is_null());
+            let shown = args.list("list")?.iter().filter_map(|item| read(item, field)).filter(|v| !v.is_null());
             Value::Str(shown.map(|v| if v.is_object() { v.to_json().to_string() } else { js::to_string(v) }).collect::<Vec<_>>().join(args.text("sep").unwrap_or(", ")))
         }
         "Default" => match args.0.get("value") {
@@ -52,23 +52,23 @@ pub(super) fn call(name: &str, args: &Map) -> Result<Value, String> {
         "Includes" => Value::Bool(match (args.0.get("list"), args.value("item")) {
             (Some(Value::Str(_)), Value::Null) => false,
             (Some(Value::Str(text)), item) => text.contains(&js::to_string(&item)),
-            (_, item) => args.list("list").iter().any(|x| same(x, &item)),
+            (_, item) => args.list("list")?.iter().any(|x| same(x, &item)),
         }),
         "Toggle" => {
-            let (list, item) = (args.list("list"), args.value("item"));
+            let (list, item) = (args.list("list")?, args.value("item"));
             if list.iter().any(|x| same(x, &item)) {
                 Value::List(list.iter().filter(|x| !same(x, &item)).cloned().collect())
             } else {
                 append(list, item)?
             }
         }
-        "Append" => append(args.list("list"), args.value("item"))?,
+        "Append" => append(args.list("list")?, args.value("item"))?,
         "Remove" => {
             let (field, value) = (args.text("field").unwrap_or_default(), args.value("value"));
-            Value::List(args.list("list").iter().filter(|item| !read(item, field).is_some_and(|v| same(v, &value))).cloned().collect())
+            Value::List(args.list("list")?.iter().filter(|item| !read(item, field).is_some_and(|v| same(v, &value))).cloned().collect())
         }
         "Take" => {
-            let (list, n) = (args.list("list"), args.number("n")?.trunc());
+            let (list, n) = (args.list("list")?, args.number("n")?.trunc());
             let count = (n.abs() as usize).min(list.len());
             Value::List(if n >= 0.0 { &list[..count] } else { &list[list.len() - count..] }.to_vec())
         }
@@ -94,10 +94,10 @@ impl<'a> Args<'a> {
         self.0.get(name).and_then(Value::as_str)
     }
 
-    fn list(&self, name: &str) -> &'a [Value] {
+    fn list(&self, name: &str) -> Result<&'a [Value], String> {
         match self.0.get(name) {
-            Some(Value::List(items)) => items,
-            _ => &[],
+            Some(Value::List(items)) => Ok(items),
+            _ => Err(format!("{name} is not a list")),
         }
     }
 
@@ -112,6 +112,9 @@ fn finite(n: f64) -> Result<Value, String> {
 
 /// `n` without the digits binary fractions add past the twelfth: 0.1 * 3 is 0.3.
 pub(super) fn clean(n: f64) -> f64 {
+    // Rust rounds an exact half to even; it goes away from zero here.
+    let half = format!("{n:.42e}").split_once('e').is_some_and(|(digits, _)| digits.ends_with(&format!("5{}", "0".repeat(30))));
+    let n = if half { f64::from_bits(n.to_bits() + 1) } else { n };
     format!("{n:.11e}").parse().unwrap_or(n)
 }
 

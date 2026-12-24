@@ -14,13 +14,14 @@ mod functions;
 mod number_text;
 mod tool;
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use openui_lang::runtime::Runtime;
-use openui_lang::{Library, Map, Parsed, Plan, Problem, Value};
+use openui_lang::{Library, Map, Node, Parsed, Plan, Problem, Value};
 use rune::{El, col, text};
 use theme::Tokens;
 
@@ -103,13 +104,14 @@ struct Page {
 
 impl Page {
     fn open(program: &str, state: &Map) -> Page {
-        let unknown = |parsed: &Parsed| parsed.errors.iter().filter(|p| matches!(p.code, "unknown-component" | "unknown-function")).count();
         let mut parsed = openui_lang::parse(program, &TOOL);
         let mut tool = true;
-        // Both lists have a `Card`, so the list that knows more of the program's names reads it.
-        if unknown(&parsed) > 0 {
+        // Some names are on both lists, so the list that knows more of the program's names reads
+        // it, or the one it breaks less.
+        if !parsed.errors.is_empty() {
             let report = openui_lang::parse(program, &LIBRARY);
-            if unknown(&report) < unknown(&parsed) {
+            let fit = |parsed: &Parsed, list: &Library| (known(parsed, list), Reverse(parsed.errors.len()));
+            if fit(&report, &LIBRARY) > fit(&parsed, &TOOL) {
                 (parsed, tool) = (report, false);
             }
         }
@@ -121,6 +123,19 @@ impl Page {
         runtime.restore(state, Default::default());
         Page { runtime, tool, problems }
     }
+}
+
+/// How many of the components a program calls are on `list`.
+fn known(parsed: &Parsed, list: &Library) -> usize {
+    let mut count = 0;
+    for statement in parsed.statements.values() {
+        statement.expr().walk(&mut |node| {
+            if let Node::Call(call) = node {
+                count += usize::from(list.component(&call.name).is_some());
+            }
+        });
+    }
+    count
 }
 
 /// What a reply's cards read and ask of the app, by card key. Without it an `openui` fence is code.

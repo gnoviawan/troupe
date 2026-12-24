@@ -102,7 +102,7 @@ fn a_tool_stays_inside_a_phone() {
 
 #[test]
 fn a_card_reads_as_the_list_its_names_come_from() {
-    for program in ["root = Card([CardHeader(\"Report\")], \"sunk\")", "root = Card([Title(\"Tool\")], \"soft\")", "root = Table([\"Name\", \"Count\"], [[\"a|b\", 3], [Badge(\"New\"), 4]])"] {
+    for program in ["root = Card([CardHeader(\"Report\")], \"sunk\")", "root = Card([Title(\"Tool\")], \"soft\")", "root = Table([Col(\"Name\", [\"a\"])])", "root = Table([\"Name\", \"Count\"], [[\"a|b\", 3], [Badge(\"New\"), 4]])"] {
         let rt = drawn(program);
         assert!(is_card(&rt) && !says(&rt, BROKEN_NOTE), "{program}: {:?}", texts(&rt));
     }
