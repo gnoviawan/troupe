@@ -443,7 +443,8 @@ impl CrewStore {
         let Ok(decision) = decision else {
             // Seen, so that a mode chosen for the member meanwhile counts as
             // new once it may act without asking.
-            self.asking.modes.put(&chat.0, memory.unwrap_or_default());
+            let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
+            self.asking.modes.put(&chat.0, seen.unwrap_or_default());
             return Err(refuse(if modes.offers_unknown() {
                 CannotAskWhy::UnclearModes
             } else {
@@ -478,7 +479,12 @@ impl CrewStore {
         }
         self.asking.modes.put(&chat.0, decision.after);
         if let Some(option) = modes.never_asks.filter(|_| must_ask) {
-            return Err(refuse(CannotAskWhy::OptionNeverAsks(option)));
+            let is_saved = saves_an_option_that_never_asks(member, &option);
+            return Err(refuse(if is_saved {
+                CannotAskWhy::SavedOptionNeverAsks(option)
+            } else {
+                CannotAskWhy::OptionNeverAsks(option)
+            }));
         }
         if !must_ask {
             self.show_not_set(member, chat, None);
@@ -584,6 +590,16 @@ impl CrewStore {
         let id = self.member_of_chat(chat)?;
         self.state().member(id.as_str()).cloned()
     }
+}
+
+/// Whether the record of `member` turns every question off with `option`, so
+/// that each new chat of it does.
+fn saves_an_option_that_never_asks(member: &CrewMember, option: &str) -> bool {
+    let saved = member.brain.config_options.get_key_value(option);
+    saved.is_some_and(|(id, value)| {
+        let only = BTreeMap::from([(id.clone(), value.clone())]);
+        approval_options_reach(&only) == NEVER_ASKS
+    })
 }
 
 fn own(member: &CrewMember) -> Needs {

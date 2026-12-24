@@ -739,3 +739,39 @@ async fn a_burst_of_changes_reaches_a_watcher_as_one_delta() {
     assert_eq!(routines[0]["memberId"], "rt-watch");
     assert!(host.out.try_recv().is_err(), "exactly one delta");
 }
+
+/// A proposal is signed with its member's name, so a new name is a change of
+/// the routines. Another change of the crew is not.
+#[tokio::test]
+async fn a_renamed_member_signs_its_routines_with_the_new_name() {
+    let mut host = host(&["rt-renamed"]);
+    let id = MemberId::parse("rt-renamed").unwrap();
+    host.service
+        .create_routine(&id, hourly("Digest", "hi"))
+        .unwrap();
+    let watch = json!({ "watch": "crew", "scope": "routines" });
+    ok(&host.env, "watch", None, watch).await;
+    assert!(matches!(host.out.try_recv(), Ok(Outbound::Watch(_))));
+    tokio::spawn(routine_watch::forward_changes(
+        host.service.subscribe(),
+        Arc::downgrade(&host.service),
+        host.env.relay.clone(),
+    ));
+    // The task reads the names it starts from before it first waits.
+    tokio::task::yield_now().await;
+
+    let mut member = crate::crew::test_member("rt-renamed");
+    member.title = "Editor".to_string();
+    host.crew.upsert_member(member.clone(), None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert!(host.out.try_recv().is_err(), "no routine changed");
+
+    member.name = "Nadia".to_string();
+    host.crew.upsert_member(member, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("a delta for the new name");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines[0]["proposedBy"], "Nadia");
+}

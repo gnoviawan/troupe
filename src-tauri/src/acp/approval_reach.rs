@@ -344,8 +344,10 @@ pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool 
         && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }
 
-/// Whether `new` asks less than both `stored` and a new chat of its agent.
-/// Call it only for a device that may not approve: it logs an unknown mode.
+/// Whether `new` asks less than both `stored` and a new chat of its agent. The
+/// start mode of another agent than that of `stored` is no excuse when it never
+/// asks: then the change of agent is what asks less. Call it only for a device
+/// that may not approve: it logs an unknown mode.
 #[must_use]
 pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> bool {
     if new.mode != stored.and_then(|stored| stored.mode) {
@@ -353,7 +355,12 @@ pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> b
             note_unknown_mode(new.agent, mode);
         }
     }
-    let start = if new.asks_when_unset { ASKS } else { start_baseline(new.agent) };
+    let moves = stored.is_some_and(|stored| registry_id(stored.agent) != registry_id(new.agent));
+    let start = match start_baseline(new.agent) {
+        _ if new.asks_when_unset => ASKS,
+        NEVER_ASKS if moves => ASKS,
+        start => start,
+    };
     let allowed = stored.map_or(ASKS, |stored| stored.reach()).max(start);
     new.reach() > allowed
 }

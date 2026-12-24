@@ -1,7 +1,7 @@
 //! What Crew clients read about routines, the `routines` scope of the `crew`
 //! watch that keeps it current, and what sends that and the `initiative` scope.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use tokio::sync::broadcast::{
 use tokio::sync::mpsc;
 
 use super::initiative::{self, INITIATIVE_SCOPE};
-use super::model::{CrewState, MemberId};
+use super::model::{CrewMember, CrewState, MemberId};
 use super::store::CrewStore;
 use crate::automation::model::{Automation, AutomationChanged};
 use crate::automation::routines::CrewRoutine;
@@ -103,21 +103,50 @@ pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
     json!({ "routines": routines })
 }
 
+/// Member names by id.
+fn names_in(crew: &CrewState) -> HashMap<String, String> {
+    let named = |m: &CrewMember| (m.id.clone(), m.name.clone());
+    crew.members.iter().map(named).collect()
+}
+
+/// Whether a member who has routines is called something else in `crew` than
+/// in `names`: a proposed routine is signed with that name. `names` becomes
+/// that of `crew`.
+fn renamed_an_owner(
+    service: &AutomationService,
+    crew: &CrewState,
+    names: &mut HashMap<String, String>,
+) -> bool {
+    let before = std::mem::replace(names, names_in(crew));
+    let renamed: HashSet<&String> = names
+        .iter()
+        .filter(|(id, name)| before.get(*id).is_some_and(|old| old != *name))
+        .map(|(id, _)| id)
+        .collect();
+    let owns = |routine: &Automation| {
+        Scope::member(&routine.project_id).is_some_and(|m| renamed.contains(&m.to_string()))
+    };
+    !renamed.is_empty() && service.routines().is_ok_and(|all| all.iter().any(owns))
+}
+
 /// Sends the routines and the initiative to their watchers after each change
-/// of one, a burst of changes as one delta. The initiative also follows the
-/// crew: who is on it and who is paused, and the looks of a member who was
-/// paused stop. Returns when the service is gone.
+/// of one, a burst of changes as one delta. Both also follow the crew: the
+/// routines a new name of their member, the initiative who is on the crew and
+/// who is paused, and the looks of a member who was paused stop. Returns when
+/// the service is gone.
 pub async fn forward_changes(
     mut changes: broadcast::Receiver<AutomationChanged>,
     service: std::sync::Weak<AutomationService>,
     relay: Arc<WsRelaySink>,
 ) {
     let (crew_changed, mut crew_changes) = mpsc::channel(1);
+    let mut names = HashMap::new();
     if let Some(crew) = super::installed() {
         // One that waits already says it.
         crew.on_change(move |_| {
             let _ = crew_changed.try_send(());
         });
+        names = names_in(&crew.state());
     }
     let of_member = |change: &AutomationChanged| Scope::member(&change.project_id).is_some();
     loop {
@@ -144,7 +173,9 @@ pub async fn forward_changes(
         let (Some(service), Some(crew)) = (service.upgrade(), super::installed()) else {
             return;
         };
-        initiative::stop_paused(&service, &crew.state());
+        let state = crew.state();
+        initiative::stop_paused(&service, &state);
+        automations |= renamed_an_owner(&service, &state, &mut names);
         let watches = relay.watches();
         if automations {
             watches.publish(WatchKind::Crew, ROUTINES_SCOPE, || {

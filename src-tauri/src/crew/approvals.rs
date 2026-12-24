@@ -421,22 +421,19 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        // Before `prepare`, so a read-only crew still names the guard.
+        // Before `writable`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() { return Ok(None); }
-        let mut next = self.prepare()?;
+        self.writable()?;
         let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
         let other = request.kind.as_deref() == Some("other");
-        let matched = next.rules.iter_mut()
-            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")));
-        if let Some(rule) = matched {
-            rule.uses = rule.uses.saturating_add(1);
-            rule.last_used_at = Some(now_ms());
-        } else if !allow_all { return Ok(None); }
+        let rule = self.state().rules.iter()
+            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
+            .map(|r| r.id.clone());
+        if rule.is_none() && !allow_all { return Ok(None); }
         let option = request.option("allow_once");
-        self.finish(next)?;
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());
         if let Err(error) = self.requests.insert(request.clone()) {
@@ -446,6 +443,7 @@ impl CrewStore {
             }
             return Err(error);
         }
+        if let Some(rule) = &rule { self.count_rule_use(rule); }
         log::info!("[crew-approvals] request allowed once by host policy");
         Ok(option)
     }

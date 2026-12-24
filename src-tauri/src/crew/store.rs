@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -55,7 +56,7 @@ pub struct CrewView {
 type Listener = Box<dyn Fn(&CrewView) + Send + Sync>;
 
 pub struct CrewStore {
-    path: PathBuf,
+    pub(super) path: PathBuf,
     pub requests: super::requests::RequestStore,
     homes: CrewHomes,
     /// Why the record must never be written (a newer schema, an unreadable
@@ -64,7 +65,9 @@ pub struct CrewStore {
     /// The record was there at boot and all of it loaded.
     whole: bool,
     pub(super) writer: Mutex<()>,
-    state: Mutex<CrewState>,
+    pub(super) state: Mutex<CrewState>,
+    /// `state` counts rule uses the file does not (see [`super::rule_uses`]).
+    pub(super) unsaved_uses: AtomicBool,
     /// Derived from `state` each time it is stored.
     chats: Mutex<ChatIndex>,
     /// The newest `createdAt` handed out, so a member re-hired in the same
@@ -148,6 +151,7 @@ impl CrewStore {
                     .unwrap_or(0),
             ),
             state: Mutex::new(state),
+            unsaved_uses: AtomicBool::new(false),
             listeners: Mutex::new(Vec::new()),
         }
     }
@@ -238,6 +242,8 @@ impl CrewStore {
             return Ok((false, None));
         }
         let durability = persist(&self.path, &next)?;
+        // `next` began as a copy of `state`, so its counts are the newest.
+        self.unsaved_uses.store(false, Ordering::Release);
         self.store_state(next);
         Ok(match durability {
             Durability::Durable => (true, None),
@@ -374,16 +380,16 @@ impl CrewStore {
         if next.member(id).is_none() {
             return Err(CrewError::UnknownMember(id.to_string()));
         }
-        if next.pending_moves.len() >= MAX_PENDING_MOVES {
+        let parked = self
+            .homes
+            .plan_let_go(&member_id, now_ms())
+            .map_err(|error| io_error("planning let-go", &error))?;
+        if parked.is_some() && next.pending_moves.len() >= MAX_PENDING_MOVES {
             return Err(CrewError::TooLarge {
                 what: "pending let-go moves".into(),
                 limit: MAX_PENDING_MOVES,
             });
         }
-        let parked = self
-            .homes
-            .plan_let_go(&member_id, now_ms())
-            .map_err(|error| io_error("planning let-go", &error))?;
         let chat = next.member(id).and_then(|member| member.chat_id.clone());
         if !next.remove_member(id) {
             return Err(CrewError::UnknownMember(id.to_string()));
@@ -704,12 +710,12 @@ impl CrewStore {
 
 /// A visible replacement must update memory, but only Durable authorizes
 /// moving a home after its recovery journal has been saved.
-enum Durability {
+pub(super) enum Durability {
     Durable,
     VisibleNotDurable(CrewError),
 }
 
-fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
+pub(super) fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
     let mut state = state.clone();
     state.version = CREW_SCHEMA_VERSION;
     let bytes = serde_json::to_vec_pretty(&state)

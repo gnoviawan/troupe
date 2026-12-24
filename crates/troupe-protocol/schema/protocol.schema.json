@@ -1518,6 +1518,25 @@
       },
       "type": "object"
     },
+    "PromptOrigin": {
+      "description": "What a turn the host sent to a crew member's chat is for.",
+      "properties": {
+        "id": {
+          "description": "The id of the routine, the idea or the group; of a hand-off, that of\nits turn.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PromptOriginKind"
+        }
+      },
+      "required": ["kind", "id"],
+      "type": "object"
+    },
+    "PromptOriginKind": {
+      "description": "Why the host sent a turn to a crew member's chat.",
+      "enum": ["routine", "idea", "group", "handoff"],
+      "type": "string"
+    },
     "PushConfigPayload": {
       "type": "object"
     },
@@ -2478,6 +2497,10 @@
         "content": {
           "items": true,
           "type": "array"
+        },
+        "origin": {
+          "$ref": "#/$defs/PromptOrigin",
+          "description": "Only on a turn the host sent for a routine, an idea or a group; never on\none a person sent from the chat. Records of older hosts have none."
         },
         "sessionId": {
           "type": "string"

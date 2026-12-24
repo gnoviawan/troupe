@@ -300,3 +300,73 @@ async fn a_hand_off_the_host_cannot_place_asks_in_a_groups_turn() {
         turn.abort();
     }
 }
+
+/// Hold the ledger file, as a slow disk does, until the returned sender is
+/// dropped.
+fn slow_disk() -> std::sync::mpsc::Sender<()> {
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let (busy, is_busy) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let crew = crate::crew::installed_for_test();
+        crew.requests.while_writing(|| {
+            let _ = busy.send(());
+            let _ = released.recv();
+        });
+    });
+    is_busy.recv().expect("the ledger is held");
+    release
+}
+
+/// Ending what a chat asked writes the ledger. That may hold up this chat, not
+/// the others of the same agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_disk_while_a_turn_is_stopped_does_not_hold_up_another_chat() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let member = Member::start("loop-slow-disk").await;
+    let turn_id = format!("crew-{}", uuid::Uuid::new_v4());
+    let asking = member.prompt("edit", &turn_id);
+    member.asked().await;
+
+    let home = member.dir.path().join("loop-slow-disk-other");
+    std::fs::create_dir(&home).expect("home");
+    let other = member
+        .acp
+        .new_session_with_context(
+            &member.agent,
+            home.to_string_lossy().into_owned(),
+            vec![],
+            SessionCreationContext::default(),
+        )
+        .await
+        .expect("another chat");
+    let started = member
+        .acp
+        .start_prompt(&member.agent, other.session_id, said("held"), None, None)
+        .await
+        .expect("the other turn starts");
+
+    let disk = slow_disk();
+    let (acp, agent, chat) = (
+        member.acp.clone(),
+        member.agent.clone(),
+        member.chat.clone(),
+    );
+    let stop = tokio::spawn(async move { acp.cancel_prompt(&agent, chat).await });
+    // Long enough for the stop to reach the ledger.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    std::fs::write(home.join("go"), "").expect("go");
+    let other_turn = tokio::time::timeout(Duration::from_secs(20), member.acp.wait_prompt(started));
+    let reason = other_turn.await.expect("the other chat goes on");
+    assert_eq!(reason, Ok(StopReason::EndTurn));
+    assert!(!stop.is_finished(), "the request is over only once saved");
+    assert_eq!(member.ledger(), [json!([turn_id, "pending"])]);
+
+    drop(disk);
+    stop.await.expect("stop task").expect("stopped");
+    assert_eq!(member.ledger(), [json!([turn_id, "expired"])]);
+    let _ = member.acp.kill(&member.agent).await;
+    asking.abort();
+}

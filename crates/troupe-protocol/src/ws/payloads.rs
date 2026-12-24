@@ -265,6 +265,26 @@ pub struct PersistedSessionSummary {
     pub kind: Option<ListedChatKind>,
 }
 
+wire_enum! {
+    /// Why the host sent a turn to a crew member's chat.
+    pub enum PromptOriginKind {
+        Routine = "routine",
+        Idea = "idea",
+        Group = "group",
+        Handoff = "handoff",
+    }
+}
+
+/// What a turn the host sent to a crew member's chat is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptOrigin {
+    pub kind: PromptOriginKind,
+    /// The id of the routine, the idea or the group; of a hand-off, that of
+    /// its turn.
+    pub id: String,
+}
+
 /// The payload of a `user_prompt` event: the user input the host recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -274,6 +294,10 @@ pub struct UserPromptEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub content: Vec<Value>,
+    /// Only on a turn the host sent for a routine, an idea or a group; never on
+    /// one a person sent from the chat. Records of older hosts have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PromptOrigin>,
 }
 
 /// The payload of a `user_steer` event: user input the agent took into its
