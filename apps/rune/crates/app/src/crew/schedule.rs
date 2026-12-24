@@ -161,9 +161,8 @@ fn whom(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: bool, layer: &
     let picked = ids.iter().position(|id| *id == m.id);
     choices(s, t, WHOM, key, "Who gets this", &names, picked, layer, move |s, n| s.ask_someone_else(&ids[n]));
     Some(
-        picker(t, key, "Who gets this", &m.name, s.overlays.is_open(WHOM), locked, phone)
-            .max_w(140.0)
-            .on_press(|s: &mut State| s.overlays.open(WHOM)),
+        picker(t, key, "Who gets this", &m.name, s.overlays.is_open(WHOM), locked, phone, |s| s.overlays.open(WHOM))
+            .max_w(140.0),
     )
 }
 

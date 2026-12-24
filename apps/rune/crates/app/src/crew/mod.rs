@@ -14,6 +14,8 @@ pub use apps_scenes::{
 };
 mod apps_view;
 pub(crate) use apps_view::layer as apps_layer;
+pub(crate) mod app_source;
+mod app_source_view;
 pub(crate) mod approvals;
 mod approval_card;
 mod approval_scenes;
@@ -38,6 +40,7 @@ pub use code_scenes::{
 };
 mod editor;
 mod face_picker;
+mod form_rows;
 pub(crate) mod first_run;
 mod first_run_apps;
 mod first_run_scenes;
@@ -93,6 +96,13 @@ pub(crate) mod routine_ask;
 mod routine_commands;
 mod routine_dialog;
 pub(crate) mod routine_draft;
+mod routine_event;
+mod routine_event_view;
+mod routine_event_scenes;
+pub use routine_event_scenes::{
+    details_scene as event_details_scene, edit_scene as event_edit_scene, found_scene as event_found_scene,
+    none_scene as event_none_scene, pick_scene as event_pick_scene, sign_in_scene as event_sign_in_scene,
+};
 mod routine_panel;
 mod routine_parts;
 mod routine_scenes;
@@ -135,6 +145,9 @@ use crate::sync::Pending;
 
 pub use rail::code_rail_header;
 pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
+
+/// Every surface that picks something to check in an app. An answer goes to the one that waits.
+const SOURCE_HOSTS: [app_source::Host; 1] = [routine_event::HOST];
 
 /// Overlay key of the Code / Crew menu on the Troupe mark.
 pub const SWITCH_MENU: &str = "workspace-switch";

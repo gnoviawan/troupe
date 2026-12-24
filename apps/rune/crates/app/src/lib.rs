@@ -1384,6 +1384,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_pause_tick(now, tx);
     changed |= state.crew_code_tick();
     changed |= state.crew_routines_tick();
+    changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
@@ -1546,6 +1547,12 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-routine-panel", crew::panel_scene),
             ("crew-routine-sign-in", crew::panel_sign_in_scene),
             ("crew-routine-once-failed", crew::once_failed_scene),
+            ("crew-routine-app", crew::event_pick_scene),
+            ("crew-routine-app-none", crew::event_none_scene),
+            ("crew-routine-app-sign-in", crew::event_sign_in_scene),
+            ("crew-routine-app-details", crew::event_details_scene),
+            ("crew-routine-app-found", crew::event_found_scene),
+            ("crew-routine-app-edit", crew::event_edit_scene),
             ("crew-about-routines", crew::about_phone_scene),
             ("crew-today-routines", crew::today_columns_scene),
             ("crew-today-routines-all", crew::today_all_scene),

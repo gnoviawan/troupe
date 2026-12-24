@@ -11,7 +11,15 @@
  */
 
 import { execFile, spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { connect, session } from '../../../scripts/rune/drive.mjs'
@@ -356,6 +364,22 @@ async function clickElement(el) {
     x: el.rect[0] + el.rect[2] / 2,
     y: el.rect[1] + el.rect[3] / 2
   })
+}
+
+/**
+ * Presses a value picker until its menu is there: it takes no press while its values load. A
+ * press beside an open menu closes it, so the wait covers the slow frames of a runner.
+ */
+async function openMenu(key, menu) {
+  const deadline = Date.now() + 40_000
+  for (let presses = 1; ; presses += 1) {
+    await clickKey(key).catch((error) => log(`openMenu ${key}: ${error.message}`))
+    if (await appears({ key: menu }, 3_000)) {
+      if (presses > 1) log(`openMenu ${key}: ${menu} took ${presses} presses`)
+      return
+    }
+    if (Date.now() >= deadline) throw new Error(`${key} opened no ${menu}`)
+  }
 }
 
 async function fillHireForm(name = 'Ana') {
@@ -882,11 +906,21 @@ async function run() {
     return shot
   })
 
+  // The file the fake app reads its orders from, and the routine the dialog made on it.
+  let orders = ''
+  let orderRoutine = ''
+  const looks = () =>
+    existsSync(`${orders}.calls`)
+      ? readFileSync(`${orders}.calls`, 'utf8').trim().split('\n').length
+      : 0
+
   await step('see an event routine count today and another say why its app fails', async () => {
     if (!routines) return skipped(NO_ROUTINES)
     const script = join(import.meta.dirname, 'event-routines.ts')
     const { stdout } = await execFileAsync('bun', [script, 'ana-2'], { timeout: 90_000 })
-    const { counting, failing } = JSON.parse(stdout.trim().split('\n').at(-1))
+    const made = JSON.parse(stdout.trim().split('\n').at(-1))
+    const { counting, failing } = made
+    orders = made.orders
     await clickKey('crew-member-about')
     await clickKey('crew-about-tab-routines')
     const count = { key: `crew-routine-line-${counting}`, contains: 'Not yet today' }
@@ -915,9 +949,71 @@ async function run() {
     await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
     await keyPress('Escape')
     await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    return `${rows}, ${panel}, ${edit}`
+  })
+
+  await step('make a routine that starts when the fake shop has a new order', async () => {
+    if (!orders) return skipped(NO_ROUTINES)
+    // The unfolded dialog is taller than the drive's window.
+    await resizeWindow(1280, 1190)
+    await clickKey('crew-routine-new')
+    await poll('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    await sleep(500)
+    await typeInto('crew-routine-message', 'Tell me about the new order')
+    await clickKey('crew-routine-when')
+    await clickKey('crew-routine-start/1')
+    await openMenu('crew-source-app-pick', 'crew-source-app-menu')
+    await clickKey('crew-source-app-item0')
+    await openMenu('crew-source-tool-pick', 'crew-source-tool-menu')
+    const tools = { keyPrefix: 'crew-source-tool-item', text: 'Search orders' }
+    const tool = await poll('the search in the menu', tools, 10_000)
+    await sleep(500)
+    await clickKey(tool.key)
+    await openMenu('crew-source-detail-status', 'crew-source-choice-menu')
+    await clickKey('crew-source-choice-item0')
+    const details = await snapSettled('routine-app-details')
+    await clickKey('crew-source-look')
+    const found = { key: 'crew-source-found', contains: '1 there now.' }
+    await poll('what the app has now', found, 60_000)
+    await poll('the order in it', { contains: 'Two bags of Gayo' }, 5_000)
+    const looked = await snapSettled('routine-app-found')
+    // The shortest wait, so the drive sees a check after the first one.
+    await openMenu('crew-routine-every-pick', 'crew-routine-check-every-menu')
+    await clickKey('crew-routine-check-every-item0')
+    const before = looks()
+    await clickKey('crew-routine-save')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 60_000)
+    const words = 'When Fake shop has something new (Search orders), within 5 minutes'
+    const line = { keyPrefix: 'crew-routine-line-', contains: words }
+    const row = await poll('the new routine in plain words', line, 15_000)
+    orderRoutine = row.key.slice('crew-routine-line-'.length)
+    const added = await snapSettled('routine-app-added')
+    // An edit has what is stored, and asks the app nothing.
+    await clickKey(`crew-routine-more-${orderRoutine}`)
+    await clickElement(await poll('Edit', { text: 'Edit', role: 'menuitem' }, 10_000))
+    await poll('the routine to edit', { key: 'crew-routine-dialog' }, 10_000)
+    await sleep(500)
+    await clickKey('crew-routine-when')
+    const status = { key: 'crew-source-detail-status', contains: 'open' }
+    await poll('the stored choice', status, 40_000)
+    const edit = await snapSettled('routine-app-edit')
+    await clickKey('crew-routine-cancel')
+    await pollGone('the routine dialog', { key: 'crew-routine-dialog' }, 10_000)
+    // The host notes what is there first; only an order after that is new.
+    const deadline = Date.now() + 90_000
+    while (looks() <= before) {
+      if (Date.now() >= deadline) throw new Error('the host never looked at the orders')
+      await sleep(1_000)
+    }
+    await sleep(2_000)
+    // The order it noted must not start a run, or the last step could pass on the wrong one.
+    const none = { key: `crew-routine-line-${orderRoutine}`, contains: 'Not yet today' }
+    await poll('no run for the order that was there', none, 10_000)
+    const next = { id: 'o2', title: 'One bag of Toraja', status: 'open' }
+    appendFileSync(orders, `${JSON.stringify({ ...next, created_at: new Date().toISOString() })}\n`)
     await clickKey('crew-about-back')
     await waitForComposerReady()
-    return `${rows}, ${panel}, ${edit}`
+    return `${details}, ${looked}, ${added}, ${edit}`
   })
 
   await step("start one of the crew's ideas on Today and put another away", async () => {
@@ -1119,6 +1215,35 @@ async function run() {
     const after = await codeTabs()
     if (String(after) !== String(before)) throw new Error(`tabs were ${before}, now ${after}`)
     return await snapSettled('code-restarted')
+  })
+
+  // Last, so the rest of the drive fills the five minutes between two checks.
+  await step('see the run the new order started', async () => {
+    if (!orderRoutine) return skipped(NO_ROUTINES)
+    await keyPress('2', ['ctrl', 'shift'])
+    await clickKey('crew-member-ana-2')
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-routines')
+    const once = { key: `crew-routine-line-${orderRoutine}`, contains: 'once today' }
+    await poll('the order in the count', once, 7 * 60_000)
+    await clickKey(`crew-routine-${orderRoutine}`)
+    await poll('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    const ran = { keyPrefix: 'crew-routine-panel-word-', text: 'Done' }
+    await poll('the finished run', ran, 90_000)
+    await poll('how many items it was about', { contains: '1 new item' }, 10_000)
+    const panel = await snapSettled('routine-app-ran')
+    await keyPress('Escape')
+    await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    // Detailed shows what the host gave her: the new order, and not the one it noted at first.
+    await clickKey('crew-about-back')
+    await clickKey('crew-mode/1')
+    const given = { keyPrefix: 'crew-routine-marker-body-' }
+    await poll('the new order in her chat', { ...given, contains: 'One bag of Toraja' }, 20_000)
+    if (await countElements({ ...given, contains: 'Two bags of Gayo' }))
+      throw new Error('the order that was there first started a run')
+    const chat = await snapSettled('routine-app-ran-chat')
+    await clickKey('crew-mode/0')
+    return `${panel}, ${chat}`
   })
 }
 

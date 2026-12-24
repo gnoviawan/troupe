@@ -5,6 +5,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::crew_routine_event as event;
 use crate::crew_routine_when::When;
 
 /// The Crew watch scope that carries every member's routines.
@@ -162,7 +163,12 @@ impl CrewRoutine {
     /// When it runs: plain words where the schedule has them, else the host's label.
     #[must_use]
     pub fn when_words(&self, zone: &str, at: impl Fn(i64) -> String) -> String {
-        When::parse(&self.when).words(zone, at).unwrap_or_else(|| self.when_label.clone())
+        let words = if self.is_event() {
+            event::row_words(&self.when, &self.when_label, zone)
+        } else {
+            When::parse(&self.when).words(zone, at)
+        };
+        words.unwrap_or_else(|| self.when_label.clone())
     }
 }
 

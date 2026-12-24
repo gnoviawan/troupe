@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
+use super::app_source::issues;
 use super::members::Call;
 use super::routine_draft::{CHANGED, Field};
 use super::routines::{Act, Then};
@@ -39,7 +40,9 @@ pub(super) fn words(error: &WsError) -> String {
 
 /// The host will not turn on a one-time routine whose moment is gone.
 fn past(error: &WsError) -> bool {
-    error.code == "VALIDATION_ERROR" && routines::time_has_passed(&error.message)
+    error.code == "VALIDATION_ERROR"
+        && (routines::time_has_passed(&error.message)
+            || issues(error).iter().any(|issue| issue.code == "schedule_in_past"))
 }
 
 /// An older host takes no `revision` in this request. It did nothing, and it is never asked again
@@ -98,7 +101,7 @@ impl State {
         };
         match draft.payload(then, &crate::chat_strips::user_timezone(), now_ms() as i64) {
             Ok(payload) => self.send_draft("crew_routine_save", payload, act, then),
-            Err(error) => draft.error = Some(error),
+            Err((field, why)) => draft.refuse(field, why),
         }
     }
 
@@ -426,7 +429,10 @@ impl State {
                     draft.when_open = true;
                     draft.error = Some((Field::When, words(&e)));
                 } else if e.code == "VALIDATION_ERROR" {
-                    draft.error = Some((Field::of_issue(&e.message), e.message.clone()));
+                    let event = draft.from_app.then_some(&draft.event);
+                    let reason = issues(&e).iter().find_map(|issue| Field::of_reason(issue, event));
+                    let (field, why) = reason.unwrap_or_else(|| (Field::of_issue(&e.message), e.message.clone()));
+                    draft.refuse(field, why);
                 } else {
                     draft.error = Some((Field::Form, words(&e)));
                 }

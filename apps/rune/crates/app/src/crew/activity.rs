@@ -141,8 +141,7 @@ fn filter_row(
     choices(s, t, WHOSE, key, "Whose activity", &names, Some(picked), layer, move |s, n| {
         s.crew_ui.feeds.member = n.checked_sub(1).map(|n| ids[n].clone());
     });
-    let select = picker(t, key, "Whose activity", value, s.overlays.is_open(WHOSE), false, phone)
-        .on_press(|s: &mut State| s.overlays.open(WHOSE));
+    let select = picker(t, key, "Whose activity", value, s.overlays.is_open(WHOSE), false, phone, |s| s.overlays.open(WHOSE));
     if phone { out.child(select) } else { out.child(el().grow(1.0).h(1.0).a11y_hidden()).child(select) }
 }
 

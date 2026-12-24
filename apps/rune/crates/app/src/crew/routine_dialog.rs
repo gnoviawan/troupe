@@ -4,18 +4,19 @@
 use model::crew::{CrewMemberView, CrewPage};
 use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
 use model::crew_routines::{MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed};
-use rune::{El, TextEdit, col, row, text};
+use rune::{El, ScrollSpec, TextEdit, col, el, row, text};
 use theme::Tokens;
 use ui::base::panel_styles::{panel_field_h, panel_field_state, pressed_toggle};
 use ui::overlay::{DateTimeField, Dialog, FieldMenu, Minute, MobileSheet};
 use ui::settings::card;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant, Textarea};
+use ui::{Button, ButtonSize, ButtonVariant, Segmented, Textarea};
 
-use super::local_time;
+use super::form_rows::{error, line, note, under, value};
 use super::routine_draft::{Draft, Field};
 use super::routine_parts::{FADE, MISSED_LABELS, choices, device_zone, missed_at, picker};
 use super::routines::Then;
+use super::{app_source_view, local_time, routine_event_view};
 use crate::State;
 
 /// Overlay key of the member menu.
@@ -27,10 +28,14 @@ const DATE: &str = "crew-routine-date";
 /// The message counter shows once the text is this near the cap.
 const NEAR_CAP: usize = MAX_MESSAGE_BYTES - 1024;
 
+/// What of the window's height is not the form's: the margins, the header, the buttons and the gaps.
+const AROUND: f32 = 32.0 + 50.0 + 24.0 + 36.0 + 32.0;
+
 /// Close the dialog and every menu it can open. A save on the wire still lands.
 pub(super) fn close(s: &mut State) {
     s.crew_ui.routines.dialog = None;
-    for menu in [WHO, REPEAT, UNIT, MISSED, DATE] {
+    let own = [WHO, REPEAT, UNIT, MISSED, DATE, routine_event_view::EVERY];
+    for menu in own.into_iter().chain(app_source_view::MENUS) {
         s.close(menu);
     }
 }
@@ -44,28 +49,50 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
     let body = body(s, t, draft, member, touch, menus);
     let [try_it, cancel, save] = buttons(s, t, draft, touch);
     match phone {
-        Some(window) => MobileSheet::new("crew-routine", title)
-            .open(true)
-            .child(
-                col()
-                    .w_full()
-                    .gap(16.0)
-                    .px(16.0)
-                    .pb(16.0)
-                    // The sheet's own title already says "New routine", and Who names the member.
-                    .children((!draft.fresh).then(|| header(s, t, draft, member, true)))
-                    .children(body)
-                    .child(row().w_full().gap(8.0).items_center().child(row().grow(1.0).child(try_it)).child(cancel).child(save)),
-            )
-            .on_close(close)
-            .build(t, window, layer),
+        Some(window) => {
+            let form = col()
+                .key("crew-routine-form")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .gap(16.0)
+                .px(28.0)
+                .pt(4.0)
+                .pb(16.0)
+                .scroll(ScrollSpec { stick_bottom: false })
+                // The sheet's own title already says "New routine", and Who names the member.
+                .children((!draft.fresh).then(|| header(s, t, draft, member, true)))
+                .children(body);
+            // Under the form, not in it: a long one scrolls and these stay in reach.
+            let foot = col()
+                .w_full()
+                .px(28.0)
+                .pt(12.0)
+                .gap(8.0)
+                .children(try_note(t, draft, true))
+                .child(row().w_full().gap(8.0).items_center().child(row().grow(1.0).child(try_it)).child(cancel).child(save));
+            let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
+            MobileSheet::new("crew-routine", title)
+                .open(true)
+                .fill()
+                .child(col().w_full().shrink().min_h(0.0).child(form).child(rule).child(foot))
+                .on_close(close)
+                .build(t, window, layer);
+        }
         None => {
             let mut dialog = Dialog::new("crew-routine", title).width(560.0).header(header(s, t, draft, member, false));
-            for part in body {
-                dialog = dialog.child(part);
+            if draft.from_app && draft.when_open {
+                // Taller than most windows: it scrolls between the title and the buttons.
+                let window = rune::memo::layout_size("overlay-root").map_or(900.0, |[_, h]| h);
+                let form = col().key("crew-routine-form").w_full().max_h((window - AROUND).max(240.0)).gap(16.0);
+                dialog = dialog.child(form.scroll(ScrollSpec { stick_bottom: false }).children(body));
+            } else {
+                for part in body {
+                    dialog = dialog.child(part);
+                }
             }
             dialog
-                .footer(row().grow(1.0).child(try_it))
+                .footer(row().grow(1.0).min_w(0.0).gap(8.0).items_center().child(try_it).children(try_note(t, draft, false)))
                 .footer(cancel)
                 .footer(save)
                 .open(true)
@@ -73,6 +100,11 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .build(t, layer);
         }
     }
+}
+
+/// A run nobody waited for has nothing from the app in it.
+fn try_note(t: &Tokens, draft: &Draft, touch: bool) -> Option<El> {
+    draft.from_app.then(|| note(t, "Runs once without an item.", touch).key("crew-routine-try-note").shrink().min_w(0.0))
 }
 
 fn header(s: &State, t: &Tokens, draft: &Draft, m: &CrewMemberView, touch: bool) -> El {
@@ -129,8 +161,8 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             s.overlays.is_open(MISSED),
             locked,
             touch,
-        )
-        .on_press(|s: &mut State| s.overlays.open(MISSED)),
+            |s| s.overlays.open(MISSED),
+        ),
     );
     choices(
         s,
@@ -147,7 +179,12 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
             }
         },
     );
-    out.push(card(t, "crew-routine-card", vec![who, name_row(t, draft, locked, touch), when_row(s, t, draft, locked, touch, menus), what_row(t, draft, locked, touch), then, missed]));
+    let mut rows = vec![who, name_row(t, draft, locked, touch), when_row(s, t, draft, m, locked, touch, menus)];
+    if draft.from_app && draft.when_open {
+        rows.extend(routine_event_view::rows(s, t, draft, m, locked, touch, menus));
+    }
+    rows.extend([what_row(t, draft, locked, touch), then, missed]);
+    out.push(card(t, "crew-routine-card", rows));
     if draft.off() {
         let words = if draft.turns_on {
             "This routine is off until you turn it on."
@@ -162,6 +199,14 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
                 .color(c.muted_foreground)
                 .wrap(),
         );
+    }
+    if draft.brings_back() {
+        out.push(note(t, "Your earlier changes are here.", touch).key("crew-routine-resumed").role("status"));
+    }
+    if draft.from_app && draft.saving.is_some() {
+        let app = draft.event.picker.app_name().unwrap_or("the app");
+        let words = format!("Checking with {app}. This can take a few seconds.");
+        out.push(note(t, &words, touch).key("crew-routine-saving").role("status"));
     }
     if let Some((Field::Form, why)) = &draft.error {
         out.push(error(t, why, touch).key("crew-routine-error"));
@@ -190,48 +235,15 @@ fn who_row(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, loc
     let picked = ids.iter().position(|id| *id == m.id);
     choices(s, t, WHO, "crew-routine-who-pick", "Who", &names, picked, menus, move |s, n| {
         if let Some(draft) = &mut s.crew_ui.routines.dialog {
-            draft.member = ids[n].clone();
-            draft.error = None;
-            draft.tried = false;
+            draft.set_member(&ids[n]);
         }
     });
     out.child(
-        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(WHO)),
+        picker(t, "crew-routine-who-pick", "Who", &m.name, s.overlays.is_open(WHO), locked, touch, |s| s.overlays.open(WHO)),
     )
 }
 
-/// One row of the card: its title on the left, with room for a control.
-fn line(t: &Tokens, title: &str, touch: bool) -> El {
-    row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(
-        text(title.to_owned())
-            .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0))
-            .color(t.colors.foreground)
-            .grow(1.0)
-            .min_w(0.0)
-            .wrap(),
-    )
-}
-
-fn value(t: &Tokens, words: &str, touch: bool) -> El {
-    text(words.to_owned())
-        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
-        .color(t.colors.muted_foreground)
-        .single_line()
-        .truncate_fade_width(FADE)
-        .shrink()
-        .min_w(0.0)
-}
-
-fn error(t: &Tokens, why: &str, touch: bool) -> El {
-    text(why.to_owned())
-        .role("alert")
-        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
-        .color(t.colors.destructive)
-        .wrap()
-}
-
-fn edit(s: &mut State, get: fn(&mut Draft) -> &mut TextEdit) -> &mut TextEdit {
+pub(super) fn edit(s: &mut State, get: fn(&mut Draft) -> &mut TextEdit) -> &mut TextEdit {
     let ui = &mut s.crew_ui.routines;
     match &mut ui.dialog {
         Some(draft) => get(draft),
@@ -258,8 +270,10 @@ fn edit_message(s: &mut State) -> &mut TextEdit {
 
 /// The schedule in words, or what the host calls it.
 fn when_words(draft: &Draft) -> String {
-    if draft.event {
-        return draft.when_label.clone();
+    if draft.from_app {
+        // A trigger this client can't read has only the host's words.
+        let unread = !draft.event.picker.picked() && !draft.when_label.is_empty();
+        return if unread { draft.when_label.clone() } else { draft.event.short_words() };
     }
     match draft.picked() {
         Ok(when) => when.words(&device_zone(), local_time::date_at).unwrap_or_else(|| {
@@ -272,10 +286,6 @@ fn when_words(draft: &Draft) -> String {
 
 /// When it runs next, so a schedule can be checked against the calendar.
 fn next_words(draft: &Draft) -> Option<String> {
-    // What an app brings has no next time to show.
-    if draft.event {
-        return None;
-    }
     let now = crate::ids::now_ms() as i64;
     let slots = draft.next(now)?;
     if slots.is_empty() {
@@ -330,24 +340,66 @@ fn name_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El 
     out
 }
 
-fn when_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: bool, menus: &mut Vec<El>) -> El {
+/// "At a time" or "From an app". Each side keeps what was typed until the dialog closes.
+fn start_switch(t: &'static Tokens, draft: &Draft, touch: bool) -> El {
+    let mut switch = Segmented::new("What starts it", &["At a time", "From an app"], usize::from(draft.from_app)).page(&[]);
+    if touch {
+        switch = switch.touch(sans(15.0, 500.0, 20.0));
+    }
+    switch.build(t, "crew-routine-start", false, |s: &mut State, n| {
+        if let Some(draft) = s.crew_ui.routines.dialog.as_mut().filter(|draft| draft.saving.is_none()) {
+            draft.set_from_app(n == 1);
+        }
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn when_row(
+    s: &State,
+    t: &'static Tokens,
+    draft: &Draft,
+    m: &CrewMemberView,
+    locked: bool,
+    touch: bool,
+    menus: &mut Vec<El>,
+) -> El {
     let head = line(t, "When", touch);
     let words = when_words(draft);
-    let fixed = draft.event || draft.when.repeat == Repeat::Custom;
+    let fixed = !draft.from_app && draft.when.repeat == Repeat::Custom;
     let mut out = col().key("crew-routine-when-row").w_full();
     if fixed {
         out = out.child(head.child(value(t, &words, touch).key("crew-routine-when-fixed")));
     } else {
         out = out.child(
-            head.child(picker(t, "crew-routine-when", "When", &words, draft.when_open, locked, touch).on_press(
+            // What an app is checked for can be looked at from a device that can't change it.
+            head.child(picker(
+                t,
+                "crew-routine-when",
+                "When",
+                &words,
+                draft.when_open,
+                locked && !draft.from_app,
+                touch,
                 |s: &mut State| {
                     if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                        draft.when_open = !draft.when_open;
+                        draft.toggle_when();
                     }
                 },
             )),
         );
-        if draft.when_open {
+    }
+    if let Some(sentence) = draft.event.sentence(&m.name, &device_zone()).filter(|_| draft.from_app) {
+        out = out.child(under(note(t, &sentence, touch).key("crew-routine-sentence-when")));
+        // Unfolded, they are fields further down.
+        if let Some(details) = draft.event.details(draft.proposed).filter(|_| !draft.when_open) {
+            out = out.child(under(note(t, &details, touch).key("crew-routine-details-when")));
+        }
+    }
+    if draft.when_open && !fixed {
+        if !s.routines_locked() {
+            out = out.child(row().w_full().px(14.0).pb(10.0).child(start_switch(t, draft, touch)));
+        }
+        if !draft.from_app {
             out = out.child(when_picker(s, t, draft, locked, touch, menus));
         }
     }
@@ -362,8 +414,10 @@ fn when_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: b
             ),
         );
     }
-    if let Some((Field::When, why)) = &draft.error {
-        out = out.child(row().w_full().px(14.0).pb(10.0).child(error(t, why, touch)));
+    // With its rows unfolded, the cadence or the hours it is about are further down.
+    let below = draft.from_app && draft.when_open;
+    if let Some((Field::When, why)) = draft.error.as_ref().filter(|_| !below) {
+        out = out.child(under(error(t, why, touch)));
     }
     out
 }
@@ -402,8 +456,16 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
         },
     );
     let mut fields = row().w_full().gap(8.0).items_center().flex_wrap().child(
-        picker(t, "crew-routine-repeat-pick", "How often", repeat.label(), s.overlays.is_open(REPEAT), locked, touch)
-            .on_press(|s: &mut State| s.overlays.open(REPEAT)),
+        picker(
+            t,
+            "crew-routine-repeat-pick",
+            "How often",
+            repeat.label(),
+            s.overlays.is_open(REPEAT),
+            locked,
+            touch,
+            |s| s.overlays.open(REPEAT),
+        ),
     );
     if repeat == Repeat::Month {
         fields = fields.child(word("on the")).child(
@@ -437,8 +499,16 @@ fn when_picker(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch
                 .child(word("every"))
                 .child(field(&draft.every, "How many", "30", 64.0).key("crew-routine-every").on_edit_menu(edit_every))
                 .child(
-                    picker(t, "crew-routine-unit-pick", "Minutes or hours", unit, s.overlays.is_open(UNIT), locked, touch)
-                        .on_press(|s: &mut State| s.overlays.open(UNIT)),
+                    picker(
+                        t,
+                        "crew-routine-unit-pick",
+                        "Minutes or hours",
+                        unit,
+                        s.overlays.is_open(UNIT),
+                        locked,
+                        touch,
+                        |s| s.overlays.open(UNIT),
+                    ),
                 );
         }
         Repeat::Once | Repeat::Custom => {}

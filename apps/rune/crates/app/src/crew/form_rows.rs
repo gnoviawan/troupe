@@ -1,0 +1,161 @@
+//! The rows of a form in a card: a title with its control, the outlined value picker and its menu,
+//! and the quiet or red line under one.
+
+use rune::{El, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::overlay::{Menu, MenuItem};
+use ui::type_::sans;
+
+use crate::State;
+
+/// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
+pub(super) const FADE: f32 = 2.0;
+
+/// `out` with its press handler, left off while it is `locked`: Rune still runs the handler of a
+/// disabled control.
+pub(super) fn pressed(out: El, locked: bool, press: impl Fn(&mut State) + 'static) -> El {
+    if locked { out } else { out.on_press(move |s: &mut State| press(s)) }
+}
+
+/// The design's `sel`: a value in a 28 px outlined box that opens a menu. `key` anchors it.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn picker(
+    t: &'static Tokens,
+    key: &str,
+    name: &str,
+    value: &str,
+    open: bool,
+    locked: bool,
+    phone: bool,
+    press: impl Fn(&mut State) + 'static,
+) -> El {
+    let c = &t.colors;
+    let size = if phone { 15.0 } else { 12.0 };
+    let out = row()
+        .key(key.to_owned())
+        .role("combobox")
+        .label(format!("{name}: {value}"))
+        .expanded(open)
+        .h(if phone { 44.0 } else { 28.0 })
+        .pl(11.0)
+        .pr(9.0)
+        .gap(6.0)
+        .items_center()
+        .shrink()
+        .min_w(0.0)
+        .radius(8.0)
+        .border(1.0, c.field_border)
+        .focusable(!locked)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .child(
+            text(value.to_owned())
+                .font(sans(size, 500.0, 16.0))
+                .color(c.foreground)
+                .single_line()
+                .truncate_fade_width(FADE)
+                .shrink()
+                .min_w(0.0),
+        )
+        .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(c.muted_foreground).a11y_hidden());
+    let out = if open { out.fill(c.foreground.alpha(0.06)) } else { out };
+    let out = if locked {
+        out.disabled(true).opacity(0.6)
+    } else {
+        out.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.04))
+    };
+    pressed(out, locked, press)
+}
+
+/// The menu a [`picker`] opens: one of `options`, the current one on the neutral fill.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn choices(
+    s: &State,
+    t: &'static Tokens,
+    overlay: &'static str,
+    anchor: &str,
+    name: &str,
+    options: &[&str],
+    picked: Option<usize>,
+    layer: &mut Vec<El>,
+    pick: impl Fn(&mut State, usize) + Clone + 'static,
+) {
+    if !s.overlays.is_open(overlay) {
+        return;
+    }
+    let mut menu = Menu::new(overlay).name(name).open(true).on_close(move |s: &mut State| s.close(overlay));
+    for (n, option) in options.iter().enumerate() {
+        let pick = pick.clone();
+        menu = menu.item(MenuItem::new(*option).picked(picked == Some(n)).on_select(move |s: &mut State| {
+            s.close(overlay);
+            pick(s, n);
+        }));
+    }
+    menu.overlay(t, layer, anchor);
+}
+
+/// One row of the card: its title on the left, with room for a control.
+pub(super) fn line(t: &Tokens, title: &str, touch: bool) -> El {
+    row().w_full().min_h(52.0).px(14.0).py(8.0).gap(12.0).items_center().child(
+        text(title.to_owned())
+            .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0))
+            .color(t.colors.foreground)
+            .grow(1.0)
+            .shrink()
+            .wrap(),
+    )
+}
+
+/// What a row says where there is nothing to pick.
+pub(super) fn value(t: &Tokens, words: &str, touch: bool) -> El {
+    text(words.to_owned())
+        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .single_line()
+        .truncate_fade_width(FADE)
+        .shrink()
+        .min_w(0.0)
+}
+
+/// What went wrong, under the control it is about.
+pub(super) fn error(t: &Tokens, why: &str, touch: bool) -> El {
+    text(why.to_owned())
+        .role("alert")
+        .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
+        .color(t.colors.destructive)
+        .wrap()
+}
+
+/// A muted line under a control.
+pub(super) fn note(t: &Tokens, words: &str, touch: bool) -> El {
+    text(words.to_owned())
+        .font(sans(if touch { 13.0 } else { 12.0 }, 400.0, if touch { 18.0 } else { 16.0 }))
+        .color(t.colors.muted_foreground)
+        .wrap()
+}
+
+/// The words under a row's control, in line with its title.
+pub(super) fn under(child: El) -> El {
+    row().w_full().px(14.0).pb(10.0).child(child)
+}
+
+/// The chevron row that unfolds the rest of a part.
+pub(super) fn disclosure(t: &Tokens, key: &str, label: &str, open: bool, touch: bool) -> El {
+    let c = &t.colors;
+    let glyph = if open { &i::CHEVRON_DOWN } else { &i::CHEVRON_RIGHT };
+    row()
+        .key(key.to_owned())
+        .role("button")
+        .label(label.to_owned())
+        .expanded(open)
+        .focusable(true)
+        .focus_ring(2.0, 0.0, c.focus_ring)
+        .min_h(if touch { 44.0 } else { 32.0 })
+        .grow(1.0)
+        .gap(6.0)
+        .items_center()
+        .radius(6.0)
+        .hover(c.row_hover)
+        .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
+        .child(text(label.to_owned()).font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0)).color(c.secondary_foreground))
+}

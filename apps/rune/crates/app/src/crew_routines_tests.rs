@@ -601,7 +601,7 @@ fn a_newer_version_fills_what_was_not_touched_here() {
     newer["message"] = json!("Their words.");
     frame(&mut s, &[newer]);
     let (_, why) = dialog(&s).error.clone().expect("a notice");
-    assert!(why.contains("the same message"), "{why}");
+    assert!(why.contains("changed here: message."), "{why}");
 }
 
 #[test]

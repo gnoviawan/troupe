@@ -1,13 +1,17 @@
 /**
  * Gives a crew member the fake app and two event routines on it: one whose checks work, and one
- * whose tool answers no list, so its first check fails. The app has no way to make an event
- * routine yet, so this asks the host directly.
+ * whose tool answers no list, so its first check fails. The drive makes a third one by hand, in
+ * the dialog, on the orders in the file this names.
  *
  *   E2E_PORT=8288 bun apps/rune/e2e/event-routines.ts <member-id>
  *
- * Prints the two routines' ids as JSON: `{"counting": "...", "failing": "..."}`.
+ * Prints the two routines' ids and that file as JSON:
+ * `{"counting": "...", "failing": "...", "orders": "..."}`.
  */
 
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Ws } from './server-ws'
 
@@ -19,10 +23,15 @@ type Member = { id: string; mcpServers?: string[] }
 const memberId = process.argv[2]
 if (!memberId) throw new Error('usage: event-routines.ts <member-id>')
 
+const orders = join(mkdtempSync(join(tmpdir(), 'crew-fake-shop-')), 'orders.jsonl')
+const first = { id: 'o1', title: 'Two bags of Gayo', status: 'open' }
+writeFileSync(orders, `${JSON.stringify({ ...first, created_at: new Date().toISOString() })}\n`)
+
 const ws = await Ws.open(Number(process.env.E2E_PORT ?? 8288))
 try {
   const current = await ws.request<{ revision?: number }>('store_read', { key: REGISTRY })
-  const command = { command: 'bun', args: [fileURLToPath(new URL('fake-app.ts', import.meta.url))] }
+  const app = fileURLToPath(new URL('fake-app.ts', import.meta.url))
+  const command = { command: 'bun', args: [app, orders] }
   await ws.request('store_write', {
     key: REGISTRY,
     value: { _version: 1, data: [{ ...APP, ...command, env: [], enabled: true }] },
@@ -53,7 +62,7 @@ try {
   }
   const counting = await save('When a customer writes', 'list_messages')
   const failing = await save('When an order comes in', 'list_nothing')
-  console.log(JSON.stringify({ counting, failing }))
+  console.log(JSON.stringify({ counting, failing, orders }))
 } finally {
   ws.close()
 }

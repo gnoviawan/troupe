@@ -117,6 +117,8 @@ pub(crate) struct RoutinesUi {
     /// The sentence each proposed routine answers, to quote over it.
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
+    /// Dialogs left for an app's page, each to open again where it was.
+    parked: Vec<Draft>,
     /// The routine whose panel is open.
     pub panel: Option<String>,
     /// The routine row whose menu is open.
@@ -148,6 +150,9 @@ impl RoutinesUi {
     pub fn relink(&mut self) {
         self.watched = false;
         self.view_only = false;
+        if let Some(draft) = &mut self.dialog {
+            draft.event.picker.relink();
+        }
         for runs in self.runs.values_mut() {
             runs.call = None;
             runs.stale = true;
@@ -358,7 +363,9 @@ impl State {
         let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone());
         let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.member_id.clone());
         let gone = |id: &String| !self.crew.members.iter().any(|m| m.id == *id);
+        let parked: Vec<String> = ui.parked.iter().map(|draft| draft.member.clone()).filter(gone).collect();
         let (dialog, panel) = (dialog.filter(gone), panel.filter(gone));
+        self.crew_ui.routines.parked.retain(|draft| !parked.contains(&draft.member));
         let Some(id) = dialog.as_ref().or(panel.as_ref()) else { return };
         let name = before.iter().find(|m| m.id == *id).map_or("This teammate", |m| m.name.as_str());
         let words = format!("{name} isn't on the crew any more");
@@ -444,14 +451,41 @@ impl State {
         ui.menu = None;
         let Some(routine) = ui.list.get(id) else { return };
         let sentence = ui.sentences.get(&routine.id).filter(|_| routine.proposed).cloned();
-        ui.dialog = Some(Draft::of(routine, sentence, now_ms() as i64));
+        let fresh = Draft::of(routine, sentence, now_ms() as i64);
+        if !self.unpark_routine(|draft| draft.routine.as_deref() == Some(id)) {
+            self.crew_ui.routines.dialog = Some(fresh);
+        }
         // The host sends a frame only when a routine changes, so the slots listed may have passed.
         self.raw_call_with("crew_routines", json!({}), |call| Pending::Crew(Call::Routine(Act::Refresh, call)));
     }
 
     /// "Set it up yourself": the dialog with nothing in it.
     pub(crate) fn new_routine(&mut self, member: &str) {
-        self.crew_ui.routines.dialog = Some(Draft::new(member, now_ms() as i64));
+        if !self.unpark_routine(|draft| draft.routine.is_none() && draft.member == member) {
+            self.crew_ui.routines.dialog = Some(Draft::new(member, now_ms() as i64));
+        }
+    }
+
+    /// The dialog was left for an app's page. What it holds waits for the same routine, or for the
+    /// next new one of its member.
+    pub(super) fn park_routine(&mut self, draft: Option<Draft>) {
+        let Some(draft) = draft else { return };
+        log::info!("[crew.routines] keeping the open routine while its app is set up");
+        let how = if draft.routine.is_none() { "Start a new routine" } else { "Open the routine again" };
+        let words = format!("{how} to go on where you were.");
+        self.crew_ui.routines.parked.push(draft);
+        self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(words.as_str()));
+    }
+
+    /// Open the dialog that waits, if the one asked for does.
+    fn unpark_routine(&mut self, asked: impl Fn(&Draft) -> bool) -> bool {
+        let ui = &mut self.crew_ui.routines;
+        let Some(at) = ui.parked.iter().position(asked) else { return false };
+        let mut draft = ui.parked.remove(at);
+        draft.resume();
+        ui.dialog = Some(draft);
+        ui.follow_dialog();
+        true
     }
 
     /// A one-time routine whose moment is gone starts again only at a new time: open it there.

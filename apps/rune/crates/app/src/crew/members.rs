@@ -61,6 +61,8 @@ pub struct Ui {
     pub pause_banner_shown: bool,
     pub let_go: Option<String>,
     pub(crate) routines: super::routines::RoutinesUi,
+    /// Takes a key press that lands after an app source picker closed.
+    pub(crate) source_scratch: rune::TextEdit,
     /// The crew's ideas and how it looks around for them.
     pub(crate) initiative: super::initiative::InitiativeUi,
     pub(crate) groups: super::groups::GroupsUi,
@@ -204,6 +206,8 @@ pub(crate) enum Call {
     Group(super::groups::GroupCall),
     /// A request about a group's conversation, with a command's fingerprint.
     Room(super::rooms::RoomCall, u64),
+    /// A read for picking something to check in an app, with its call id.
+    Source(super::app_source::Read, u64),
 }
 
 impl State {
@@ -632,6 +636,10 @@ impl State {
             }
             Call::Profiles => {
                 self.hire_profiles_reply(result);
+                return;
+            }
+            Call::Source(read, call) => {
+                self.crew_source_reply(*read, *call, result);
                 return;
             }
             _ => {}

@@ -237,9 +237,9 @@ fn asleep(s: &State, t: &'static Tokens, routine: &CrewRoutine, touch: bool, men
             s.overlays.is_open(MISSED),
             locked,
             touch,
+            |s| s.overlays.open(MISSED),
         )
-        .self_start()
-        .on_press(|s: &mut State| s.overlays.open(MISSED)),
+        .self_start(),
     )
 }
 
