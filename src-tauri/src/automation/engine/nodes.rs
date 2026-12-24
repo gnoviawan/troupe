@@ -158,6 +158,8 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: &NodeSpec) -> Result<NodeSu
             message,
             timeout_ms,
         } => chat::run(scope, message, *timeout_ms).await.map(out),
+        // `Engine::execute` runs a look itself; none is part of a walk.
+        NodeSpec::Look {} => Err(NodeError::failed("look_outside_crew")),
     }
 }
 

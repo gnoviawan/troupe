@@ -79,6 +79,7 @@ mod connect;
 mod crew;
 mod crew_app_checks;
 mod crew_approvals;
+mod crew_initiative;
 mod crew_rooms;
 mod crew_routines;
 mod crew_steps;

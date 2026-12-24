@@ -923,6 +923,20 @@ pub(super) async fn drive_connection(
                                 decision.kind,
                                 tool_call.tool_call_id.0
                             );
+                            // Before the agent hears it: whoever runs the
+                            // session may forbid even asking.
+                            let session_id = SessionId::new(session_string);
+                            events::fan_out(
+                                &perm_sinks,
+                                Some(session_id.0.as_str()),
+                                events::EVENT_PERMISSION_RESOLVED,
+                                &events::PermissionResolvedEvent {
+                                    agent_id: perm_agent_id.clone(),
+                                    session_id: session_id.clone(),
+                                    request_id: crew_request.request_id,
+                                    answered_by: Some("host".to_string()),
+                                },
+                            );
                             decision.outcome
                         }
                         None => RequestPermissionOutcome::Cancelled,

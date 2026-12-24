@@ -17,7 +17,8 @@
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
-//! and [`routine_watch`] sends their state to watchers.
+//! and [`routine_watch`] sends their state to watchers. What members suggest
+//! by themselves is in [`initiative`].
 //!
 //! A group has a conversation but no agent: [`rooms`] keeps its transcript
 //! and has its members answer in their own home chats.
@@ -35,6 +36,7 @@ pub mod host_tools;
 mod secrets;
 mod tool_name;
 pub mod home;
+pub mod initiative;
 mod load;
 pub mod model;
 pub mod memory;

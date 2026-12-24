@@ -1,0 +1,192 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! What can come between a start and the member's agent: the chat is put in
+//! an asking mode first, a person stops it, and an edited message waits.
+
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::{SessionMode, SessionModeId};
+
+use super::tests::{host_on, Host};
+use super::*;
+use crate::acp::events::{fan_out, ModeUpdateEvent, EVENT_MODE_UPDATE};
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
+use crate::automation::initiative::StartOutcome;
+use crate::crew::asking::{CannotAsk, CannotAskWhy};
+use crate::crew::follow_up::queue_edit;
+use crate::crew::initiative::find_turn;
+use crate::crew::requests::{ApprovalRequest, RequestState};
+
+fn agent_of(member: &str) -> AgentId {
+    AgentId(format!("{member}-agent"))
+}
+
+fn chat_of(member: &str) -> String {
+    format!("{member}-chat")
+}
+
+/// A member with an idea, whose saved home chat is in `mode` and offers
+/// `modes`.
+async fn asking(
+    dir: &std::path::Path,
+    member: &str,
+    mode: &str,
+    modes: &[&str],
+) -> (Host, String, Arc<SessionPersistence>) {
+    let history = SessionPersistence::open(dir.join("sessions"))
+        .await
+        .unwrap();
+    let chat = SessionRegistration {
+        session_id: chat_of(member),
+        runtime_agent_id: Some(agent_of(member).0),
+        cwd: dir.to_path_buf(),
+        ..Default::default()
+    };
+    history.register_session(chat).await.unwrap();
+    let relay = Arc::new(WsRelaySink::with_persistence(64, history.clone()));
+    let acp = Arc::new(AcpManager::with_persistence(
+        vec![relay.clone()],
+        history.clone(),
+    ));
+    let host = host_on(member, &acp, &relay);
+    let idea = host.idea(member).await;
+    host.home_chat(member, &chat_of(member));
+    let event = ModeUpdateEvent {
+        agent_id: agent_of(member),
+        session_id: SessionId(chat_of(member)),
+        current_mode_id: SessionModeId::new(mode),
+        available_modes: modes
+            .iter()
+            .map(|id| SessionMode::new(id.to_string(), id.to_string()))
+            .collect(),
+    };
+    fan_out(
+        acp.sinks(),
+        Some(&chat_of(member)),
+        EVENT_MODE_UPDATE,
+        &event,
+    );
+    (host, idea, history)
+}
+
+#[tokio::test]
+async fn an_idea_stopped_before_it_was_sent_starts_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let modes = ["default", "bypassPermissions"];
+    let (host, idea, history) = asking(dir.path(), "in-stop", "bypassPermissions", &modes).await;
+    let acp = &host.env.acp;
+    let (mut asked, prompts) =
+        acp.install_agent_that_never_switches(agent_of("in-stop"), &chat_of("in-stop"));
+
+    let start = json!({ "ideaId": idea, "text": "Answer Sam in Dutch" });
+    let (reply, ()) = tokio::join!(
+        host.send("crew_idea_start", Some("in-stop-1"), start),
+        async {
+            let mode = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await;
+            assert_eq!(
+                mode.expect("the host sets the mode").as_deref(),
+                Some("default")
+            );
+            assert!(acp.starting_turns().stop(&chat_of("in-stop"), None));
+        }
+    );
+    assert_eq!(reply.err.unwrap().code, "CREW_CHAT_FAILED");
+    assert_eq!(*prompts.lock(), 0);
+    let shown = &host.view("in-stop").await["ideas"][0];
+    assert_eq!(shown["state"], "new");
+    assert_eq!(shown["text"], "Answer Sam in Dutch");
+
+    // This time nothing holds the turn back.
+    let mut member = host.crew.state().member("in-stop").unwrap().clone();
+    member.approvals = SubagentApprovals::AllowAll;
+    host.crew.upsert_member(member, None).unwrap();
+    let prompts = acp.install_approval_test_agent(agent_of("in-stop"), &chat_of("in-stop"));
+    let again = json!({ "ideaId": idea });
+    let reply = host.send("crew_idea_start", Some("in-stop-2"), again).await;
+    assert!(reply.ok, "{reply:?}");
+    assert_eq!(host.state(&idea), IdeaState::Started);
+    let sent = prompts.lock().clone();
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].to_string().contains("Answer Sam in Dutch"));
+
+    let find = |turn: String| find_turn(Some(history.clone()), Some(chat_of("in-stop")), turn);
+    assert_eq!(find(format!("idea-{idea}")).await, StartOutcome::NotSent);
+    assert_eq!(
+        find(format!("idea-{idea}-1")).await,
+        StartOutcome::Found(chat_of("in-stop"))
+    );
+}
+
+#[tokio::test]
+async fn a_person_reads_why_a_member_cannot_ask_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let modes = ["bypassPermissions"];
+    let (host, idea, _history) = asking(dir.path(), "in-cannot", "bypassPermissions", &modes).await;
+    let acp = &host.env.acp;
+    let prompts = acp.install_approval_test_agent(agent_of("in-cannot"), &chat_of("in-cannot"));
+    let why = CannotAsk {
+        member: "Member in-cannot".to_string(),
+        asks_for: None,
+        why: CannotAskWhy::NoAskingMode,
+    };
+    let sentence = json!({ "memberId": "in-cannot", "text": "Every morning sum up my inbox" });
+    for (request, payload) in [
+        ("crew_idea_start", json!({ "ideaId": idea })),
+        ("crew_routine_ask", sentence),
+    ] {
+        let refused = host.send(request, Some(request), payload).await;
+        let error = refused.err.unwrap();
+        assert_eq!(error.code, "CREW_CANNOT_ASK_FIRST", "{request}");
+        assert_eq!(error.message, why.to_string(), "{request}");
+    }
+    assert!(prompts.lock().is_empty());
+    assert_eq!(host.state(&idea), IdeaState::New);
+}
+
+#[tokio::test]
+async fn an_idea_waits_for_the_edited_message_of_its_chat() {
+    let relay = Arc::new(WsRelaySink::new());
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    let host = host_on("in-edit", &acp, &relay);
+    let idea = host.idea("in-edit").await;
+    let chat = chat_of("in-edit");
+    host.home_chat("in-edit", &chat);
+    let requests = &host.crew.requests;
+    let asked = ApprovalRequest {
+        request_id: "in-edit-request".to_string(),
+        agent_id: "in-edit-gone".to_string(),
+        session_id: chat.clone(),
+        turn_id: None,
+        member_id: Some("in-edit".to_string()),
+        created_at: host.crew.state().member("in-edit").unwrap().created_at,
+        tool_call_id: "call".to_string(),
+        kind: Some("other".to_string()),
+        title: "Send mail".to_string(),
+        tool_name: None,
+        mcp_server: None,
+        options: vec![json!({ "kind": "reject_once", "optionId": "no" })],
+        preview: String::new(),
+        draft: None,
+        always_asks: None,
+        state: RequestState::Pending,
+        answer: None,
+        resolved_at: None,
+    };
+    requests.insert(asked).unwrap();
+    let edit = "Hello Mia, the invoice is attached.";
+    requests
+        .answer("in-edit-request", Some("no".to_string()), None, Some(edit))
+        .unwrap();
+    queue_edit(&acp, &relay, &host.crew, &chat);
+    // The first try finds no agent; the next one comes 250 ms later.
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let prompts = acp.install_approval_test_agent(agent_of("in-edit"), &chat);
+
+    let start = json!({ "ideaId": idea });
+    let started = host.send("crew_idea_start", Some("in-edit-1"), start).await;
+    assert!(started.ok, "{started:?}");
+    let sent = prompts.lock().clone();
+    assert_eq!(sent.len(), 2);
+    assert!(sent[0].to_string().contains(edit), "{sent:?}");
+    assert!(sent[1].to_string().contains("Idea · Answer Sam"));
+}

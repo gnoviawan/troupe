@@ -40,6 +40,7 @@ use super::store::{RoomStore, Scope};
 use super::watch;
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
+use crate::crew::asking::CannotAsk;
 use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
@@ -681,7 +682,10 @@ impl RoomsEngine {
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),
             // The agent went down with the host.
-            StartError::Unavailable(_) if self.is_shutting_down() => failed("host_stopped"),
+            StartError::Unavailable(_) | StartError::CannotAsk(_) if self.is_shutting_down() => {
+                failed("host_stopped")
+            }
+            StartError::CannotAsk(_) => failed(CannotAsk::REASON),
             StartError::Unavailable(reason) => failed(reason),
         })
     }

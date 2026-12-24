@@ -12,6 +12,9 @@ use crate::crew::rooms::{test_install, turn_asks_for, AsksFor};
 
 const OWN: Option<&str> = Some("bypassPermissions");
 const ASKING: Option<&str> = Some("default");
+/// A message, an idea a person started, a routine request and a routine: none
+/// goes on with what the chat did before.
+const OWN_TURNS: [&str; 4] = ["own-1", "idea-1", "routine-ask-1", "routine-1"];
 const MODES: [&str; 3] = ["default", "acceptEdits", "bypassPermissions"];
 
 /// A member on "Just do it", with `bypassPermissions` chosen for it.
@@ -229,7 +232,9 @@ fn without_the_groups_a_turn_that_goes_on_with_unknown_work_asks() {
     for turn in ["subagent-wake-1", "claude-limit-1", "crew-1"] {
         assert_eq!(asks_for(turn), Some(AsksFor::Unknown), "{turn}");
     }
-    assert_eq!(asks_for("own-1"), None);
+    for turn in OWN_TURNS {
+        assert_eq!(asks_for(turn), None, "{turn}");
+    }
 }
 
 #[tokio::test]
@@ -296,10 +301,15 @@ async fn a_turn_that_must_ask_and_cannot_is_refused_with_the_name_of_who_asks() 
     let named = "Launch".to_string();
     let asks_for = |turn: &str| turn_asks_for(&chat, Some(turn), TurnOrigin::Host);
     assert_eq!(asks_for(&group), Some(AsksFor::Group(named.clone())));
-    assert_eq!(asks_for("own-1"), None);
+    for turn in OWN_TURNS {
+        assert_eq!(asks_for(turn), None, "{turn}");
+    }
     let helper = Arc::new(WorkTurn::new(Some(group)));
     helper_works(&chat, &helper);
-    assert_eq!(asks_for("own-1"), Some(AsksFor::Helper(Some(named))));
+    for turn in OWN_TURNS {
+        let helps = Some(AsksFor::Helper(Some(named.clone())));
+        assert_eq!(asks_for(turn), helps, "{turn}");
+    }
     drop(helper);
 
     // The member itself may go on in its own mode.
