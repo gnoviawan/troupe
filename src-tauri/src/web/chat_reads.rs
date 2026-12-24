@@ -110,3 +110,7 @@ impl ChatReads {
 #[cfg(test)]
 #[path = "chat_reads_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chat_reads_props_tests.rs"]
+mod props_tests;
