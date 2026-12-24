@@ -79,8 +79,9 @@ pub struct ApprovalRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_id: Option<String>,
     /// No rule from an offer covers this call, and a yes to it counts toward
-    /// none: it may send a message or run a command, or its arguments decide
-    /// what the tool does. Clients do not get it.
+    /// none: it may do more than its name says, such as send a message, run a
+    /// command or click, or its arguments decide what the tool does. Clients
+    /// do not get it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub beyond_offer: bool,
     pub state: RequestState,

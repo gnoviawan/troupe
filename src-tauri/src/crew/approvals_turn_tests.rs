@@ -67,7 +67,7 @@ fn call(tool: &str) -> ApprovalRequest {
 }
 
 #[test]
-fn a_rule_from_an_offer_never_covers_a_call_that_sends_or_runs_a_command() {
+fn a_rule_from_an_offer_never_covers_a_call_that_may_do_more_than_it_says() {
     // (the tool, the arguments, whether a rule from an offer covers the call)
     let calls = [
         ("label_mail", json!({ "id": 1 }), true),
@@ -92,6 +92,20 @@ fn a_rule_from_an_offer_never_covers_a_call_that_sends_or_runs_a_command() {
         ("manage_messages", json!({ "action": "list" }), false),
         ("run_command", json!({ "command": "ls" }), false),
         ("reply", json!({}), false),
+        // A click may send or pay, and nothing in the call says so.
+        ("browser_click", json!({ "ref": "e1" }), false),
+        ("press_key", json!({}), false),
+        ("create_event", json!({ "title": "Lunch" }), true),
+        ("create_event", json!({ "attendees": [] }), true),
+        ("create_event", json!({ "attendees": ["mia@x"] }), false),
+        ("chat_write", json!({ "channel": "#team" }), false),
+        ("label_mail", json!({ "to": "mia@x" }), false),
+        ("query", json!({}), false),
+        ("read_rows", json!({ "sql": "DELETE FROM notes" }), false),
+        ("search_mail", json!({ "query": "lunch" }), true),
+        // Arguments the host cannot read.
+        ("label_mail", json!({ "input": "{\"id\": 1}" }), false),
+        ("label_mail", json!("{\"id\": 1}"), false),
     ];
     for (tool, arguments, covered) in calls {
         for offered in [true, false] {

@@ -275,7 +275,7 @@ fn what_may_send_is_told_strictly() {
 fn what_may_run_commands_is_told_strictly() {
     for name in [
         "Bash", "BashOutput", "shell", "exec_command", "run_terminal_cmd", "runcommand", "mcp__shell__start", "mcp__box__execute_code",
-        "mcp__box__run_python", "mcp__box__start_process", "browser_evaluate", "GMAIL_REMOTE_BASH_TOOL", "sh",
+        "mcp__box__run_python", "mcp__box__start_process", "browser_evaluate", "GMAIL_REMOTE_BASH_TOOL", "sh", "run_applescript", "docker_start",
     ] {
         assert!(may_run_commands(name), "may run commands: {name}");
     }
@@ -284,6 +284,29 @@ fn what_may_run_commands_is_told_strictly() {
         "mcp__crm__update_contact", "mcp__docs__recommend", "",
     ] {
         assert!(!may_run_commands(name), "runs no commands: {name}");
+    }
+}
+
+#[test]
+fn what_works_a_page_or_a_screen_is_told_by_the_tool_or_its_app() {
+    for name in [
+        "mcp__playwright__browser_click", "browser_type", "mcp__chrome-devtools__fill_form", "mcp__desktop__screenshot", "computer",
+        "mcp__pages__pressKey", "comu_set_value", "mouse_move", "launch_app", "navigate", "mcp__browserhub__open",
+    ] {
+        assert!(controls_a_screen(name), "works a screen: {name}");
+    }
+    for name in ["Edit", "mcp__filesystem__write_file", "mcp__mail__create_draft", "mcp__clickup__create_task", "create_event", ""] {
+        assert!(!controls_a_screen(name), "works no screen: {name}");
+    }
+}
+
+#[test]
+fn what_takes_a_query_that_can_write_is_told_from_a_search() {
+    for name in ["query", "mcp__db__read_query", "mcp__mysql__read", "run_sql", "query_database", "cypher"] {
+        assert!(takes_a_query(name), "takes a query: {name}");
+    }
+    for name in ["query_notes", "search_mail", "mcp__mail__list", "Edit", ""] {
+        assert!(!takes_a_query(name), "takes none: {name}");
     }
 }
 

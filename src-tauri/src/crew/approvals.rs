@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
-use super::tool_name::{bare_delete_verb, deletes, deletes_as, is_generic, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, word_parts};
+use super::tool_name::{bare_delete_verb, controls_a_screen, deletes, deletes_as, is_generic, may_run_commands, may_send, may_send_as, on_public_network, posts_as, posts_publicly, takes_a_query, word_parts};
 use super::{CrewError, CrewMember, CrewStore};
 use crate::acp::approval_reach::{listed_asking_mode, setup_asks_less, unsets_a_known_mode, StartSetup};
 use crate::acp::orchestrator::SubagentApprovals;
@@ -59,10 +59,12 @@ impl ApprovalRule {
     }
 }
 
-/// Whether a tool may send a message or run a command, which may do that
-/// unseen, by its kind and name.
-fn may_send_or_run(kind: Option<&str>, tool_name: &str) -> bool {
+/// Whether a tool can do more than its name says, by its kind and name: it may
+/// send a message, or it runs a command, a click or a query, and any of these
+/// may send, pay or delete.
+fn tool_acts_unseen(kind: Option<&str>, tool_name: &str) -> bool {
     kind == Some("execute") || may_run_commands(tool_name) || may_send(tool_name)
+        || controls_a_screen(tool_name) || takes_a_query(tool_name)
 }
 
 pub fn always_asks() -> Value {
@@ -93,8 +95,10 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
-    /// The arguments hold a command or code, as in `{command: "ls"}`.
-    holds_command: bool,
+    /// The arguments hold what the host does not judge: a command, code or a
+    /// query (`{sql: ".."}`), someone who gets something (`{attendees: [..]}`),
+    /// an action told in a sentence, or arguments packed into a text.
+    holds_unjudged: bool,
     /// The arguments choose what the tool does, whatever they say.
     names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
@@ -111,8 +115,22 @@ pub struct GuardContext {
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
         let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
-        if let Some(raw) = raw { context.note_actions(raw); }
+        if let Some(raw) = raw {
+            context.holds_unjudged = is_packed(raw);
+            context.note_actions(raw);
+        }
         context
+    }
+
+    /// Adds what arguments the agent sent `earlier` for the same call say, so
+    /// that emptier ones do not hide it.
+    pub fn keep(&mut self, earlier: &Self) {
+        self.many_recipients |= earlier.many_recipients;
+        self.holds_unjudged |= earlier.holds_unjudged;
+        self.names_action |= earlier.names_action;
+        self.names_delete |= earlier.names_delete;
+        self.delete_verbs.extend(&earlier.delete_verbs);
+        self.actions.extend(earlier.actions.iter().cloned());
     }
 
     /// Look for actions and tool names in the arguments of a generic tool.
@@ -121,12 +139,13 @@ impl GuardContext {
         match raw {
             Value::Object(map) => {
                 // `{name, arguments}` is a call of the tool `name`.
-                let call = ["arguments", "args", "input", "params", "parameters"].iter().any(|key| map.contains_key(*key));
+                let call = ARGUMENT_KEYS.iter().any(|key| map.contains_key(*key));
                 for (key, value) in map {
                     // An action may be spelled out ("Delete Event"), a sentence is not one.
                     let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
                     self.names_action |= longest > 0;
-                    self.holds_command |= command_key(key);
+                    self.holds_unjudged |= command_key(key) || (addressee_key(key) && says_something(value))
+                        || (ARGUMENT_KEYS.contains(&key.as_str()) && is_packed(value));
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -140,7 +159,10 @@ impl GuardContext {
     }
 
     fn note_action(&mut self, action: &str, longest: usize) {
-        if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        if action.len() > 128 || action.split_whitespace().count() > longest {
+            self.holds_unjudged = true;
+            return;
+        }
         self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
             Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
@@ -153,15 +175,17 @@ impl GuardContext {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
     }
 
-    fn may_send(&self, tool_name: &str) -> bool {
-        may_send(tool_name) || self.actions.iter().any(|action| may_send_as(action, tool_name))
+    /// Whether `request` can do more than its name says, also by what its
+    /// arguments hold: see [`tool_acts_unseen`].
+    fn acts_unseen(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.holds_unjudged || tool_acts_unseen(request.kind.as_deref(), tool_name)
+            || self.actions.iter().any(|action| tool_acts_unseen(None, action) || may_send_as(action, tool_name))
     }
 
     /// See [`ApprovalRequest::beyond_offer`].
     pub(super) fn beyond_offer(&self, request: &ApprovalRequest) -> bool {
-        let tool_name = request.tool_name.as_deref().unwrap_or_default();
-        self.names_action || self.holds_command || is_generic(tool_name)
-            || self.may_send(tool_name) || may_send_or_run(request.kind.as_deref(), tool_name)
+        self.names_action || is_generic(request.tool_name.as_deref().unwrap_or_default()) || self.acts_unseen(request)
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -179,10 +203,38 @@ fn action_key(key: &str) -> bool {
         | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
 }
 
-/// Whether an argument of this name holds a command or code.
+/// Arguments that hold the arguments of another call.
+const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
+
+/// Whether an argument of this name holds a command, code or a query that can
+/// write. Not `query`, which is mostly what to search for.
 fn command_key(key: &str) -> bool {
     matches!(word_parts(key).concat().as_str(),
-        "command" | "commands" | "commandline" | "cmd" | "shell" | "script" | "code" | "argv")
+        "command" | "commands" | "commandline" | "cmd" | "shell" | "script" | "code" | "argv"
+        | "sql" | "statement" | "statements" | "expression" | "javascript" | "js" | "python" | "mutation"
+        | "program" | "executable")
+}
+
+/// Whether an argument of this name says who gets something, also a single one.
+fn addressee_key(key: &str) -> bool {
+    recipient_key(key) || matches!(word_parts(key).concat().as_str(),
+        "channel" | "channelid" | "chatid" | "phone" | "phonenumber" | "tonumber" | "email" | "emailaddress"
+        | "toemail" | "attendee" | "participant" | "contact" | "guest" | "guests" | "invitee" | "invitees")
+}
+
+fn says_something(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(false) => false,
+        Value::String(text) => !text.trim().is_empty(),
+        Value::Array(values) => !values.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+        _ => true,
+    }
+}
+
+/// Whether `value` is an object or a list written as a text.
+fn is_packed(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| text.trim_start().starts_with(['{', '[']))
 }
 
 /// Conservative: a false positive only costs one extra ask.

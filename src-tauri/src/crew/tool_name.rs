@@ -241,9 +241,9 @@ pub(super) fn may_send_as(action: &str, tool_name: &str) -> bool {
 /// Parts of a word that name a shell, as in `BashOutput` or `runcommand`.
 const SHELL_PARTS: [&str; 4] = ["shell", "bash", "command", "terminal"];
 /// Whole words that name a shell or an interpreter.
-const SHELL_WORDS: [&str; 16] = [
+const SHELL_WORDS: [&str; 20] = [
     "sh", "zsh", "pwsh", "cmd", "ssh", "tmux", "pty", "iterm", "exec", "subprocess", "script", "scripts",
-    "eval", "evaluate", "python", "interpreter",
+    "eval", "evaluate", "python", "interpreter", "applescript", "osascript", "docker", "repl",
 ];
 
 /// Whether the tool may run a command or code, by its name or its app's.
@@ -259,6 +259,28 @@ pub(super) fn may_run_commands(tool_name: &str) -> bool {
     runs || process || shell
 }
 
+/// Words of a tool that works a page or a screen, next to [`CONTROL_SERVERS`].
+const CONTROL_WORDS: [&str; 14] = [
+    "click", "tap", "press", "type", "fill", "key", "hotkey", "keystroke", "drag", "mouse", "pointer", "navigate",
+    "launch", "comu",
+];
+
+/// Whether the tool works a page or a screen, by its name or its app's. A click
+/// can send, pay or delete, and the call does not say so.
+pub(super) fn controls_a_screen(tool_name: &str) -> bool {
+    word_parts(tool_name).iter().any(|part| {
+        part != "filesystem" && (holds(&CONTROL_SERVERS, part) || holds(&CONTROL_WORDS, part) || part.starts_with("browser"))
+    })
+}
+
+/// Whether the tool takes a query in a language that can also write, by its
+/// name or its app's: `query`, `mcp__mysql__read`. Not `query_notes`.
+pub(super) fn takes_a_query(tool_name: &str) -> bool {
+    let parts = word_parts(tool_name);
+    parts.last().is_some_and(|last| last == "query")
+        || parts.iter().any(|part| part.contains("sql") || holds(&["database", "db", "cypher", "mutation"], part))
+}
+
 /// More words of a tool whose arguments say what happens, next to [`GENERIC`].
 const OPEN_ENDED: [&str; 9] = [
     "invoke", "perform", "dispatch", "proxy", "graphql", "http", "webhook", "function", "operation",
@@ -272,7 +294,8 @@ pub(super) fn is_generic(tool_name: &str) -> bool {
 
 /// Whether the tool's name, or its app's, says that it works on files.
 pub(super) fn names_files(tool_name: &str) -> bool {
-    word_parts(tool_name).iter().any(|part| holds(&["file", "filesystem"], part))
+    let words = ["file", "filesystem", "folder", "directory", "directories", "document", "path"];
+    word_parts(tool_name).iter().any(|part| holds(&words, part))
 }
 
 const MAX_PLAIN_NAME_CHARS: usize = 100;

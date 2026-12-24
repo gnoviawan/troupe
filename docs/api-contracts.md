@@ -1618,16 +1618,18 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
   edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
   setting allowed is not counted.
 - There is no offer while the member has a rule for it, on or off, for what a guard would send
-  to the person anyway, for a tool that may send something to someone or run commands or code,
-  or for one whose arguments decide what it does (`run_tool`, `manage_messages`, or any call
-  with an `action`): one yes to these says nothing about the next call.
+  to the person anyway, for a tool that may send something to someone, run commands or code,
+  work a page or a screen (clicks, keys, typing) or take a query that can write, or for one
+  whose arguments decide what it does (`run_tool`, `manage_messages`, or any call with an
+  `action`): one yes to these says nothing about the next call. A yes to a call whose
+  arguments name who gets something (`to`, `attendees`, `channel`) does not count either.
 - `label` is the plain name of the tool (`Create draft`), because the rule covers every use of
   it. `allFiles: true` means that the rule covers every file, not only those that were
   allowed; the client has to say so. `id` stays the same for one member, hire and match.
 - `accept` makes a rule with `offered: true` from the newest of those requests, without
-  answering anything. Such a rule is narrower than one a person makes by hand: a call that may
-  send something, may run a command, or whose arguments say what the tool does still asks,
-  judged for each call. `crew_rule_from_request` for the same match makes it a rule by hand.
+  answering anything. Such a rule is narrower than one a person makes by hand: a call that
+  would not have counted for the offer still asks, judged for each call.
+  `crew_rule_from_request` for the same match makes it a rule by hand.
 - After `keep_asking`, and after a rule for it was deleted, also one made by hand, the same
   offer comes back only after 10 more yeses in a row. An offer that is no longer there is
   `not_found`: a late `accept` never turns on a rule that was turned off meanwhile.

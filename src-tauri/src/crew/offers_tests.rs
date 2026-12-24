@@ -197,6 +197,8 @@ fn what_no_rule_should_cover_is_not_offered() {
         "mcp__mail__manage_messages",
         "mcp__mail__run_command",
         "mcp__mail__start_process",
+        "mcp__mail__browser_click",
+        "mcp__mail__query",
     ] {
         crew.yeses(tool, 5);
         assert!(crew.offers().is_empty(), "{tool}");
@@ -216,6 +218,7 @@ fn an_offer_for_files_says_that_it_covers_all_of_them() {
     for (tool, all_files) in [
         ("Edit", true),
         ("mcp__mail__write_file", true),
+        ("mcp__mail__create_directory", true),
         ("mcp__mail__label_mail", false),
     ] {
         crew.yeses(tool, 5);
