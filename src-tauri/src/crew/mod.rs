@@ -151,5 +151,8 @@ pub(crate) fn installed_for_test() -> Arc<CrewStore> {
 }
 
 #[cfg(test)]
+#[path = "ask_rules_tests.rs"]
+mod ask_rules_tests;
+#[cfg(test)]
 #[path = "watch_tests.rs"]
 mod watch_tests;

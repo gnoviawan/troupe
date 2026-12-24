@@ -222,6 +222,7 @@ pub(super) async fn run_command_loop(
                 home_chat,
                 started_by,
                 quota_probe,
+                ask_rules,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -239,10 +240,7 @@ pub(super) async fn run_command_loop(
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
-                    let mut meta = profile.summarize_thinking.then(summarized_thinking_meta);
-                    if let Some(allowlist) = &tool_allowlist {
-                        meta = Some(with_headless_options(meta.unwrap_or_default(), allowlist));
-                    }
+                    let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -346,6 +344,7 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                state.set_ask_rules(&session_id.0, ask_rules);
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -453,6 +452,7 @@ pub(super) async fn run_command_loop(
                 mcp_servers,
                 import_history,
                 child_origin,
+                ask_rules,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -579,14 +579,15 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
                             send_with_legacy_models(&req_cx, request)
                         },
                     )
                     .await;
                     if let Ok(outcome) = &result {
+                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -658,6 +659,8 @@ pub(super) async fn run_command_loop(
                 cwd,
                 additional_directories,
                 mcp_servers,
+                ask_rules,
+                reopen_held,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -691,6 +694,13 @@ pub(super) async fn run_command_loop(
                     // The reservation acquired by the command loop is held for
                     // the whole reopen and released on every outcome.
                     let _reopen_reservation = reopen_reservation;
+                    if reopen_held && req_state.lock().works_in_background(&session_id.0) {
+                        send_reply(
+                            &task_slot,
+                            Err(format!("{ACP_SESSION_WORKING}: session {}", session_id.0)),
+                        );
+                        return;
+                    }
                     // Same durable-writer reopen as LoadSession above — it
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
@@ -708,12 +718,14 @@ pub(super) async fn run_command_loop(
                             ),
                         }
                     }
-                    if answer_reopen_of_held_session(
-                        &req_state,
-                        &session_id.0,
-                        "resume",
-                        &task_slot,
-                    ) {
+                    if !reopen_held
+                        && answer_reopen_of_held_session(
+                            &req_state,
+                            &session_id.0,
+                            "resume",
+                            &task_slot,
+                        )
+                    {
                         return;
                     }
                     // Same deferred replay window as LoadSession above: opened
@@ -756,13 +768,16 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
                             send_with_legacy_models(&req_cx, request)
                         },
                     )
                     .await;
+                    if result.is_ok() {
+                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                    }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                             if let Err(error) = persistence
@@ -1357,6 +1372,10 @@ pub(super) async fn run_command_loop(
                     .lock()
                     .session_root(&session_id.0)
                     .is_some()));
+            }
+
+            AcpCommand::AskRulesOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
             }
 
             AcpCommand::IsEphemeralSession { session_id, reply } => {

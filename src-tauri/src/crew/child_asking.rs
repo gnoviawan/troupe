@@ -11,6 +11,7 @@ use super::asking::switch;
 use super::chat_modes::{decide, Modes, Needs};
 use crate::acp::approval_reach::{is_mode_id, registry_id};
 use crate::acp::config::{AgentId, SessionId};
+use crate::acp::manager::AskRules;
 use crate::acp::orchestrator::SubagentProfile;
 use crate::acp::AcpManager;
 
@@ -50,6 +51,17 @@ impl ChildModes {
         };
         if let Some(option) = &self.0.never_asks {
             return refused(&format!("the option {option} turns every question off"));
+        }
+        // A session of an ordinary run is not reopened for this work: a new
+        // sub-agent starts with the rules that make it ask.
+        match acp.ask_rules_of(agent, session).await {
+            Ok(None | Some(AskRules::All)) => {}
+            Ok(Some(_)) => {
+                return refused(
+                    "this sub-agent was started for work that need not; start a new one",
+                )
+            }
+            Err(_) => return refused("its agent does not answer"),
         }
         let Ok(decision) = decide(&self.0, None, None, Needs::AskingGroup, true) else {
             return refused("this agent has no mode that asks before it acts; use another agent");

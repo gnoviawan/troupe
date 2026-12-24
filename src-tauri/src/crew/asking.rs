@@ -25,6 +25,11 @@
 //! does not take that mode back, the chat stays in the stricter one and the
 //! view says so ([`NotSet`]).
 //!
+//! Claude also runs what the user allowed in its own settings files without a
+//! request, in every mode. So the session of a chat that must ask is held to
+//! rules that make it ask ([`crate::acp::manager::AskRules`]), and reopened
+//! when it has others.
+//!
 //! An agent that offers no asking mode, but one that asks for some things,
 //! runs in that one, an agent that is known to ask about nothing does not run,
 //! and an agent whose modes the host cannot judge keeps its own. The Crew view
@@ -51,7 +56,7 @@ use crate::acp::approval_reach::{
     rating, registry_id, unset_mode, ASKS, NEVER_ASKS,
 };
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::manager::ConfigOptionValue;
+use crate::acp::manager::{AskRules, ConfigOptionValue, NoAskRules};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::AcpManager;
 use crate::logging::redact_session_id;
@@ -451,6 +456,11 @@ impl CrewStore {
                 CannotAskWhy::NoAskingMode
             }));
         };
+        if must_ask {
+            let rules = AskRules::for_mode(&modes.agent, decision.mode.as_deref());
+            let held = acp.hold_ask_rules(agent, chat, rules).await;
+            held.map_err(|no| refuse(no_ask_rules(no, chat)))?;
+        }
         if let Some(during) = decision.during {
             self.asking.modes.put(&chat.0, during);
         }
@@ -578,17 +588,66 @@ impl CrewStore {
         if is_starting || open_work_asks_for(chat).is_some() {
             return Some(ASKS);
         }
-        if own(&member) != (Needs::Own { asks: true }) {
-            return None;
+        own_reach(&member)
+    }
+
+    /// What a chat of `member` is opened to ask about. A turn that needs more
+    /// has the session reopened first.
+    pub(super) fn opening_ask_rules(&self, member: &CrewMember) -> AskRules {
+        if let Some(reach) = own_reach(member) {
+            return AskRules::for_reach(reach);
         }
-        let agent = &member.brain.agent_id;
-        let mode = chosen_mode(&member.brain, None).filter(|mode| may_ask(agent, mode));
-        Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
+        let state = self.state();
+        let mut asking = state.groups.iter();
+        let asks = asking.any(|group| {
+            group.approvals != SubagentApprovals::AllowAll && group.members.contains(&member.id)
+        });
+        if asks {
+            AskRules::All
+        } else {
+            AskRules::None
+        }
     }
 
     fn chat_member(&self, chat: &str) -> Option<CrewMember> {
         let id = self.member_of_chat(chat)?;
         self.state().member(id.as_str()).cloned()
+    }
+}
+
+/// How far a member that asks may act unasked in its own turns; `None` for one
+/// on "Just do it".
+fn own_reach(member: &CrewMember) -> Option<u8> {
+    if own(member) != (Needs::Own { asks: true }) {
+        return None;
+    }
+    let agent = &member.brain.agent_id;
+    let mode = chosen_mode(&member.brain, None).filter(|mode| may_ask(agent, mode));
+    Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
+}
+
+/// What `chat` is reopened to ask about: nothing more than its agent decides,
+/// unless it is a member's.
+pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
+    let member = super::installed().and_then(|store| Some((store.chat_member(chat)?, store)));
+    member.map_or(AskRules::None, |(member, store)| {
+        match store.asking_chat_reach(chat) {
+            Some(reach) => AskRules::for_reach(reach),
+            None => store.opening_ask_rules(&member),
+        }
+    })
+}
+
+fn no_ask_rules(no: NoAskRules, chat: &SessionId) -> CannotAskWhy {
+    match no {
+        NoAskRules::Working => CannotAskWhy::StillWorking,
+        NoAskRules::NotReopened(why) => {
+            log::warn!(
+                "[crew-asking] a chat did not reopen to ask first: {}",
+                crate::acp::limit_runtime::scrub(&why, chat)
+            );
+            CannotAskWhy::NotReopened
+        }
     }
 }
 

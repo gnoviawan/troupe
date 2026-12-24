@@ -1,0 +1,55 @@
+name: Claude asks first
+
+# A member's chat that has to ask opens Claude with rules that beat what the
+# user's own Claude settings allow. Only the real adapter can show that they do.
+# This job runs the version the app installs, against a scripted model on
+# localhost and an empty home folder. It needs no login and no secret.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main, develop, dev]
+    paths:
+      - '.github/workflows/claude-asks-first.yml'
+      - 'scripts/ci/claude-asks-first/**'
+      - 'src-tauri/src/acp/manager/ask_rules*'
+      - 'src-tauri/src/acp/manager/command_loop.rs'
+      - 'src-tauri/src/acp/manager/gates.rs'
+      - 'src/renderer/assets/agent-icons/acp/agents.json'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ask:
+    name: Claude asks first
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install what Claude's sandbox needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends bubblewrap socat ripgrep
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Download the pinned adapter
+        run: |
+          pinned="$(jq -r '.[] | select(.id == "claude-acp") | .distribution.binary["linux-x86_64"] | "\(.archive) \(.sha256)"' src/renderer/assets/agent-icons/acp/agents.json)"
+          read -r url sha256 <<< "$pinned"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/adapter.tar.gz" "$url"
+          echo "$sha256  $RUNNER_TEMP/adapter.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/adapter"
+          tar --extract --gzip --file "$RUNNER_TEMP/adapter.tar.gz" --directory "$RUNNER_TEMP/adapter"
+
+      - name: Ask the adapter
+        run: node scripts/ci/claude-asks-first/run.mjs "$RUNNER_TEMP/adapter/claude-agent-acp" "$RUNNER_TEMP/runs"

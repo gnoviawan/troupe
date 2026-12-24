@@ -1,0 +1,41 @@
+{
+  "all": {
+    "settings": {
+      "permissions": {
+        "ask": [
+          "Bash",
+          "PowerShell",
+          "Monitor",
+          "WebFetch",
+          "WebSearch",
+          "Workflow",
+          "Artifact",
+          "RemoteTrigger",
+          "mcp__*",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ]
+      },
+      "sandbox": { "autoAllowBashIfSandboxed": false }
+    }
+  },
+  "allButEdits": {
+    "settings": {
+      "permissions": {
+        "ask": [
+          "Bash",
+          "PowerShell",
+          "Monitor",
+          "WebFetch",
+          "WebSearch",
+          "Workflow",
+          "Artifact",
+          "RemoteTrigger",
+          "mcp__*"
+        ]
+      },
+      "sandbox": { "autoAllowBashIfSandboxed": false }
+    }
+  }
+}

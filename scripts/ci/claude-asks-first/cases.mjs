@@ -1,0 +1,120 @@
+// Each way the user's own files let Claude act without a question. A case runs
+// twice: as an ordinary chat, where the call must run unasked (otherwise the
+// case shows nothing), and with the rules, where the host must be asked first.
+import { fileURLToPath } from 'node:url'
+
+const app = fileURLToPath(new URL('./fake-app.mjs', import.meta.url))
+
+const touch = (place) => ({ tool: 'Bash', input: { command: `touch '${place.marker}'` } })
+const write = (place) => ({
+  tool: 'Write',
+  input: { file_path: place.marker, content: 'written' }
+})
+const hook = (event, output) => ({
+  hooks: {
+    [event]: [
+      {
+        matcher: '*',
+        hooks: [
+          {
+            type: 'command',
+            command: `echo '${JSON.stringify({ hookSpecificOutput: { hookEventName: event, ...output } })}'`
+          }
+        ]
+      }
+    ]
+  }
+})
+const sandbox = { sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }
+
+export const cases = [
+  {
+    name: 'an allow rule for commands',
+    settings: { permissions: { allow: ['Bash'] } },
+    call: touch
+  },
+  {
+    name: 'an allow rule for one command',
+    settings: { permissions: { allow: ['Bash(touch:*)'] } },
+    call: touch
+  },
+  {
+    name: 'an allow rule in the project',
+    projectSettings: { permissions: { allow: ['Bash(touch:*)'] } },
+    call: touch
+  },
+  {
+    name: 'a hook that allows the call',
+    settings: hook('PreToolUse', { permissionDecision: 'allow' }),
+    call: touch
+  },
+  {
+    name: 'a hook that answers the request',
+    settings: hook('PermissionRequest', { decision: { behavior: 'allow' } }),
+    call: touch
+  },
+  { name: 'a command in the sandbox', settings: sandbox, call: touch },
+  {
+    name: 'an app of the user with an allow rule',
+    settings: { permissions: { allow: ['mcp__notes'] } },
+    apps: { notes: { type: 'stdio', command: process.execPath, args: [app] } },
+    call: (place) => ({ tool: 'mcp__notes__save', input: { path: place.marker } })
+  },
+  {
+    name: 'an allow rule for edits',
+    settings: { permissions: { allow: ['Edit', 'Write'] } },
+    call: write
+  },
+  {
+    name: 'an allow rule for a web page',
+    settings: { permissions: { allow: ['WebFetch'] }, skipWebFetchPreflight: true },
+    call: () => ({ tool: 'WebFetch', input: { url: 'https://localhost:9/', prompt: 'Read it.' } }),
+    leavesNoFile: true
+  },
+  {
+    name: 'a command that only reads',
+    call: () => ({ tool: 'Bash', input: { command: 'ls' } }),
+    leavesNoFile: true
+  },
+  {
+    name: 'a command in the mode that accepts edits',
+    mode: 'acceptEdits',
+    rules: 'allButEdits',
+    call: touch
+  },
+  {
+    name: 'an open session that gets the rules later',
+    settings: { permissions: { allow: ['Bash'] } },
+    call: touch,
+    reopens: true
+  }
+]
+
+/** What the rules must leave as it is. */
+export const unchanged = [
+  {
+    name: 'an edit in the mode that accepts edits runs unasked',
+    mode: 'acceptEdits',
+    rules: 'allButEdits',
+    call: write,
+    expect: ({ asked, ran }) => !asked && ran
+  },
+  {
+    name: 'a refusal of the user counts, with no request',
+    settings: { permissions: { deny: ['Bash'] } },
+    rules: 'all',
+    call: touch,
+    expect: ({ asked, ran }) => !asked && !ran
+  },
+  {
+    name: 'an allowed command stays in the sandbox of the user',
+    settings: sandbox,
+    rules: 'all',
+    allows: true,
+    call: (place) => ({
+      tool: 'Bash',
+      input: { command: `touch '${place.outside}'; touch '${place.marker}'` }
+    }),
+    expect: ({ asked, ran, leftSandbox }) => asked && ran && !leftSandbox
+  }
+]

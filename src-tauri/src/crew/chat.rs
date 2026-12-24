@@ -128,6 +128,7 @@ pub async fn open_member_chat(
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
+            ask_rules: store.opening_ask_rules(&member),
             ..SessionCreationContext::default()
         },
         "crew",

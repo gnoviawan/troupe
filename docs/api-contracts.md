@@ -2035,6 +2035,7 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member. The message then says to turn it off in the member's settings too.
 - The modes cannot be read.
+- Claude's session has to be reopened with ask rules, and it still runs something or does not reopen (see [Claude's own settings](#claudes-own-settings)).
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
 
@@ -2042,7 +2043,7 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 - A turn in a group and a routine fail with the reason `cannot_ask_first`.
 - When the host started the turn (a routine, a group, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message.
 - The updates of a refused wake are kept. The host sends them after the chat's next turn, or when another sub-agent of the chat reports.
-- An edited draft is not given up when the reason may pass: the agent did not switch, or its modes could not be read. The chat hears it once and the host tries again, at least once a minute, for the 24 hours an edit has.
+- An edited draft is not given up when the reason may pass: the agent did not switch, its modes could not be read, or Claude's session was not reopened. The chat hears it once and the host tries again, at least once a minute, for the 24 hours an edit has.
 
 `asks` in the Crew view:
 
@@ -2064,13 +2065,27 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 }
 ```
 
-- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
+- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode, except on Claude (see [Claude's own settings](#claudes-own-settings)). Claude's mode `auto` is still such a mode: there Claude decides itself.
 - `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It is left out where only the agent's own word says so. It follows from the agent and the mode, not from the mode's name.
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
 - `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused. An agent that is not there is not known.
 - `groups` holds, by group id and member id, how much each member asks in the turns of a group whose `approvals` is `ask`, also a member that is on `allowAll` itself. A group on `allowAll` is not there. A member that is not there is not known: do not say that it asks. `never` means that the group's turns of that member are refused. `readOnly` is set here also where only the agent's own word says so: the member only answers in that group.
 - `ownModeNotSet` holds the members on `allowAll` whose chat did not get the member's own mode back. `mode` is the mode the chat stays in (left out when not known), `wanted` the one it should have. It is left out when there is none.
 - A host without `asks` does not set the mode, so on it "Ask me first" is not a promise. On a host without `asks.groups` the same holds for groups.
+
+#### Claude's own settings
+
+Claude asks the host only when it decides to ask. What the user allowed in Claude's own settings files (an allow rule, a hook that allows, a command in Claude's sandbox) runs without a request, so the host cannot ask the user, apply an approval rule or refuse.
+
+For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps and, unless the mode is `acceptEdits`, edits of files. In Claude an ask rule wins over an allow rule. The user's instructions, skills, apps and refusals still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter.
+
+- **Who gets them**: a chat of a member whose `approvals` is `ask`, or that is in a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. Every other chat is opened as before.
+- **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer.
+- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The same happens when Claude does not reopen the session.
+- **Back to "Just do it"**: the chat keeps its rules until it is opened again. The host answers the requests itself.
+- **A sub-agent** started before the group asked is not reopened. It gets no work of that group; the member has to start a new one.
+
+Not covered: the mode `auto`, which gets no rules, and other agents, whose own settings may also allow things unasked.
 
 #### Groups that ask first
 

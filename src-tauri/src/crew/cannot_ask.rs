@@ -29,6 +29,11 @@ pub enum CannotAskWhy {
     NotSet(String),
     /// The modes of the chat could not be read.
     Unreadable,
+    /// The chat was opened without the rules that make its agent ask, and
+    /// something it started still runs, which a reopen would stop.
+    StillWorking,
+    /// The agent did not take those rules.
+    NotReopened,
 }
 
 impl CannotAsk {
@@ -40,7 +45,11 @@ impl CannotAsk {
     /// Whether the same turn may get through later with nothing changed.
     #[must_use]
     pub fn may_pass(&self) -> bool {
-        matches!(self.why, CannotAskWhy::NotSet(_) | CannotAskWhy::Unreadable)
+        use CannotAskWhy::{NotReopened, NotSet, StillWorking, Unreadable};
+        matches!(
+            self.why,
+            NotSet(_) | Unreadable | StillWorking | NotReopened
+        )
     }
 
     /// What it says when Troupe itself sends the turn again.
@@ -98,6 +107,14 @@ impl CannotAsk {
             CannotAskWhy::Unreadable => {
                 format!("Troupe could not read which modes {member}'s chat has. {again}")
             }
+            CannotAskWhy::StillWorking => format!(
+                "{member} still runs something in the background, from before it had to ask. \
+                 Wait until that is done, or stop it in {member}'s chat. {again}"
+            ),
+            CannotAskWhy::NotReopened => format!(
+                "{member}'s agent did not take the rules that make it ask. {again} If that does \
+                 not help, {instead}."
+            ),
         };
         format!("{not_sent}: {why}")
     }

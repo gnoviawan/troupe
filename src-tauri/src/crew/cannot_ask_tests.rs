@@ -9,7 +9,7 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 6] {
+fn all_reasons() -> [CannotAskWhy; 8] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
@@ -17,6 +17,8 @@ fn all_reasons() -> [CannotAskWhy; 6] {
         CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::NotSet("default".to_string()),
         CannotAskWhy::Unreadable,
+        CannotAskWhy::StillWorking,
+        CannotAskWhy::NotReopened,
     ]
 }
 
@@ -75,7 +77,10 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
 #[test]
 fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
-    assert_eq!(may_pass, [false, false, false, false, true, true]);
+    assert_eq!(
+        may_pass,
+        [false, false, false, false, true, true, true, true]
+    );
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));
     assert!(late.tried_again().contains("Troupe tries again."));

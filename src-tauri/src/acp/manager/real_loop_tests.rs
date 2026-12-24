@@ -37,7 +37,8 @@ def chunk(text, sid="mock-1"):
 # a switch waits, after writing the file with ".seen" added; it is refused if
 # one with ".fail" added exists, and taken without effect if one with ".stay"
 # does. MOCK_AUTO_APPROVE is the value of an option of
-# that kind.
+# that kind. With MOCK_REQUEST_LOG each request that opens a session or sets an
+# option is added to that file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
@@ -68,6 +69,10 @@ for line in sys.stdin:
         continue
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
+    if "MOCK_REQUEST_LOG" in os.environ and method in (
+            "session/new", "session/load", "session/resume", "session/set_config_option"):
+        with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
+            requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
     if method is None and rid == 950:
         # Codex device-code sign-in: accept waits for the login, then
         # completes the elicitation and resolves authenticate.
@@ -144,7 +149,7 @@ for line in sys.stdin:
             # Ends the turn, then keeps working with no prompt open.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             time.sleep(0.3)
-            chunk("on my own")
+            chunk("on my own", msg["params"]["sessionId"])
         elif text == "background":
             # Claude Code's run_in_background: the call completes without
             # terminal_exit, which arrives after the turn ended.
@@ -330,6 +335,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,
