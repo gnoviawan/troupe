@@ -54,8 +54,12 @@ fn is_web(url: &str) -> bool {
 /// The longest program drawn as a card, in bytes. A longer one stays code.
 const MAX_PROGRAM: usize = 64 * 1024;
 
-static LIBRARY: LazyLock<Arc<Library>> =
-    LazyLock::new(|| Arc::new(Library::from_text(include_str!("library.json")).expect("the bundled card library parses")));
+static LIBRARY: LazyLock<Arc<Library>> = LazyLock::new(|| {
+    let mut library = Library::from_text(include_str!("library.json")).expect("the bundled card library parses");
+    // The published list has the built-ins alone. An agent that knows the others uses them here too.
+    library.calls.extend(TOOL.calls.clone());
+    Arc::new(library)
+});
 
 /// The published Intelligent UI library's names and params, as far as they are drawn here.
 static TOOL: LazyLock<Arc<Library>> =

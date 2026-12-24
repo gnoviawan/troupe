@@ -15,6 +15,7 @@ issues = Query("mcp__github__list_issues", {repo: "acme/app", state: $state}, {i
 - Only a tool its server marks as read-only runs by itself. For any other the card asks the user first, each time.
 - Read the result with dots: `issues.items.title` is the title of every item. The result is the tool's structured result, or its text read as JSON.
 - `@Run(issues)` in a button reads it again.
+- `issues` is the result itself and has no status. While it reads, and when it fails, the card says so by itself and offers to try again.
 
 ## Change something
 

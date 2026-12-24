@@ -40,24 +40,21 @@ fn names(json: &str, of: &str) -> Vec<String> {
 
 #[test]
 fn the_guide_lists_every_component_and_function_with_its_arguments() {
-    let check = |guide: &str, library: &Library, names: Vec<String>, at: &str| {
+    let check = |guide: &str, library: &Library, names: Vec<String>| {
         for name in names {
             let params = library.component(&name).unwrap_or_else(|| panic!("{name} is known"));
             let params: Vec<String> = params.params.iter().map(|param| param.name.clone()).collect();
-            assert_eq!(listed(guide, &format!("{at}{name}")), Some(params), "{at}{name}");
+            assert_eq!(listed(guide, &name), Some(params), "{name}");
         }
     };
-    check(guide!("tool"), &TOOL, names(include_str!("tool.json"), "/components"), "");
-    check(guide!("report"), &LIBRARY, names(include_str!("library.json"), "/components"), "");
-    let tool: serde_json::Value = serde_json::from_str(include_str!("tool.json")).expect("the bundled list parses");
+    check(guide!("tool"), &TOOL, names(include_str!("tool.json"), "/components"));
+    check(guide!("report"), &LIBRARY, names(include_str!("library.json"), "/components"));
     for name in names(include_str!("tool.json"), "/schema/functions") {
-        let params = tool["schema"]["functions"][&name]["params"]["properties"].as_object().expect("its arguments");
-        let mut found = listed(guide!("functions"), &format!("@{name}")).unwrap_or_else(|| panic!("@{name} is listed"));
-        let mut params: Vec<String> = params.keys().cloned().collect();
-        // The list may read back sorted, so this checks the names alone.
-        found.sort();
-        params.sort();
-        assert_eq!(found, params, "@{name}");
+        for library in [&TOOL, &LIBRARY] {
+            let function = library.function(&name).unwrap_or_else(|| panic!("@{name} works in both kinds of card"));
+            let params: Vec<String> = function.params.iter().map(|param| param.name.clone()).collect();
+            assert_eq!(listed(guide!("functions"), &format!("@{name}")), Some(params), "@{name}");
+        }
     }
 }
 
