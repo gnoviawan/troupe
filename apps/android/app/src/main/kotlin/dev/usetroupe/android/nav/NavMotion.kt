@@ -8,7 +8,6 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -42,11 +41,11 @@ import dev.usetroupe.android.core.design.blockTouches
 
 /** How one screen gives way to the next (`docs/design/motion.md`, "Phone screens"). */
 internal enum class NavMove {
-    /** A tab, or a screen that swaps in place: Previous and Next on a diff, New chat turning into its chat. */
+    /**
+     * A tab, search, boot and sign-in, and a screen that swaps in place: Previous and Next on a
+     * diff, New chat turning into its chat.
+     */
     Instant,
-
-    /** Search, boot and the sign-in gate. */
-    Fade,
 
     /** A detail over what opened it. */
     Push,
@@ -65,14 +64,12 @@ internal fun navMove(from: List<Route>, to: List<Route>): NavMove {
         leaving == null || arriving == null || from == to -> NavMove.Instant
         from.startsWith(to) -> when (leaving) {
             is Route.Launcher -> NavMove.TaskDown
-            Route.Search, Route.FileSearch -> NavMove.Fade
+            Route.Search, Route.FileSearch -> NavMove.Instant
             else -> NavMove.Pop
         }
         arriving is Route.Launcher && leaving !is Route.Launcher -> NavMove.TaskUp
-        to.startsWith(from) -> if (arriving == Route.Search || arriving == Route.FileSearch) NavMove.Fade else NavMove.Push
-        from.first() != to.first() ->
-            if (from.first() is Route.TabRoot && to.first() is Route.TabRoot) NavMove.Instant else NavMove.Fade
-        leaving is Route.Launcher || leaving::class == arriving::class -> NavMove.Instant
+        to.startsWith(from) -> if (arriving == Route.Search || arriving == Route.FileSearch) NavMove.Instant else NavMove.Push
+        from.first() != to.first() || leaving is Route.Launcher || leaving::class == arriving::class -> NavMove.Instant
         else -> NavMove.Push
     }
 }
@@ -144,7 +141,7 @@ internal class NavMotion(private val reduced: Boolean, private val rtl: Boolean,
         when {
             // Nothing slides, so the page stays until the swipe is let go.
             reduced -> EnterTransition.None togetherWith fadeOut(tween(TroupeDurations.PAGE_OUT, easing = Hold))
-            move == NavMove.Fade && !button -> transform(NavMove.Pop, pageSide(rtl, edge), swipe)
+            move == NavMove.Instant && !button -> transform(NavMove.Pop, pageSide(rtl, edge), swipe)
             else -> transform(move, pageSide(rtl, edge), swipe)
         }
     }
@@ -161,14 +158,6 @@ internal class NavMotion(private val reduced: Boolean, private val rtl: Boolean,
         fun beneath(width: Int) = -side * (width * BENEATH_SHIFT).toInt()
         return when (move) {
             NavMove.Instant -> EnterTransition.None togetherWith ExitTransition.None
-            // One screen fades over the other, which stays opaque, so the page never dips.
-            NavMove.Fade ->
-                if (targetState.stack().size < initialState.stack().size) {
-                    EnterTransition.None togetherWith fadeOut(tween(TroupeDurations.PAGE_FADE, easing = TroupeEasing.Out))
-                } else {
-                    fadeIn(tween(TroupeDurations.PAGE_FADE, easing = TroupeEasing.Out)) togetherWith
-                        fadeOut(tween(TroupeDurations.PAGE_FADE, easing = Hold))
-                }
             NavMove.Push -> slideInHorizontally(open()) { side * it } togetherWith
                 (slideOutHorizontally(open()) { beneath(it) } + veilOut(open(), dim))
             NavMove.Pop -> (slideInHorizontally(close()) { beneath(it) } + unveilIn(close(), dim)) togetherWith

@@ -158,6 +158,7 @@ class NavTransitionTest {
         settle()
         go(home, chat)
         assertEquals(Offset.Zero, position(chat))
+        play(3 * FRAME_MS)
         composeRule.onAllNodesWithTag(tag(launcher)).assertCountEquals(0)
     }
 
@@ -168,6 +169,7 @@ class NavTransitionTest {
         assertEquals(Offset.Zero, position(chat))
         go(Route.TabRoot(Tab.Files))
         assertEquals(Offset.Zero, position(Route.TabRoot(Tab.Files)))
+        play(3 * FRAME_MS)
         composeRule.onAllNodesWithTag(tag(chat)).assertCountEquals(0)
     }
 }

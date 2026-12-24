@@ -1,12 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,10 +30,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalScreenSliding
-import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.rememberMenuMotion
@@ -116,27 +108,25 @@ fun ChatTranscriptScreen(
                         val notesEnabled = state.notesEnabled
                         val filePathLinks = state.filePathLinks
                         val editEnabled = state.editEnabled
-                        TimelineStage(
-                            empty = state.rows.isEmpty() && !state.runningIndicator && state.thinking == null,
-                            hero = { ChatEmptyState(state.hero) },
-                            transcript = {
-                                TranscriptList(
-                                    state = state,
-                                    onEvent = onEvent,
-                                    row = { row ->
-                                        TranscriptRowContent(
-                                            row = row,
-                                            selecting = row.key == selectingKey,
-                                            notesEnabled = notesEnabled,
-                                            filePathLinks = filePathLinks,
-                                            editEnabled = editEnabled,
-                                            callbacks = callbacks,
-                                            agentWork = agentWork,
-                                        )
-                                    },
-                                )
-                            },
-                        )
+                        if (state.rows.isEmpty() && !state.runningIndicator && state.thinking == null) {
+                            ChatEmptyState(state.hero)
+                        } else {
+                            TranscriptList(
+                                state = state,
+                                onEvent = onEvent,
+                                row = { row ->
+                                    TranscriptRowContent(
+                                        row = row,
+                                        selecting = row.key == selectingKey,
+                                        notesEnabled = notesEnabled,
+                                        filePathLinks = filePathLinks,
+                                        editEnabled = editEnabled,
+                                        callbacks = callbacks,
+                                        agentWork = agentWork,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
                 if (phase.showsComposer) composer()
@@ -206,28 +196,6 @@ private fun readyOnceLanded(phase: ChatPhase): ChatPhase {
     return shown
 }
 
-/** The first message takes the hero's place: the hero clears first, then the transcript rises 8dp. */
-@Composable
-private fun TimelineStage(empty: Boolean, hero: @Composable () -> Unit, transcript: @Composable () -> Unit) {
-    val reduced = TroupeTheme.reducedMotion
-    val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
-    AnimatedContent(
-        targetState = empty,
-        transitionSpec = {
-            if (reduced) {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-            } else {
-                (fadeIn(tween(STAGE_IN_MS, easing = TroupeEasing.Out)) + slideInVertically(tween(STAGE_IN_MS, easing = TroupeEasing.Out)) { rise }) togetherWith
-                    fadeOut(tween(STAGE_OUT_MS, easing = TroupeEasing.Out))
-            }
-        },
-        label = "timeline-stage",
-        modifier = Modifier.fillMaxSize(),
-    ) { isEmpty ->
-        if (isEmpty) hero() else transcript()
-    }
-}
-
 @Composable
 private fun TranscriptRowContent(
     row: TranscriptRow,
@@ -281,9 +249,6 @@ private fun FullscreenTable(table: MdTable, onExit: () -> Unit) {
         }
     }
 }
-
-private const val STAGE_IN_MS = 200
-private const val STAGE_OUT_MS = 80
 
 /** The lightbox's items (`lightboxItems` of one media run) and the one it opened on. */
 private data class LightboxTarget(val items: List<ReplyMediaItem>, val index: Int)

@@ -80,11 +80,8 @@ object TroupeDurations {
     const val SHEET_SETTLE = 200
 
     /** A screen pushed over another, and the way back. */
-    const val PAGE_IN = 300
-    const val PAGE_OUT = 240
-
-    /** Search, boot and the sign-in gate. */
-    const val PAGE_FADE = 150
+    const val PAGE_IN = 250
+    const val PAGE_OUT = 200
 
     const val DIALOG_IN = 200
     const val DIALOG_OUT = 140

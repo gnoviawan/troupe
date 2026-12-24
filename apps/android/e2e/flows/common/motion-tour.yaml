@@ -48,7 +48,7 @@ appId: ${APP_ID}
     visible: "Agent prompt"
     timeout: 15000
 - waitForAnimationToEnd
-- pressKey: back
+- tapOn: "Close new chat"
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 15000

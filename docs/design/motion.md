@@ -37,9 +37,8 @@ Never `ease-in` on UI (it delays the response), never `transition: all`, and nev
 | Menu, popover | 250ms, fade + `scale(0.97 → 1)`, `--ease-smooth-out` | 150ms, fade only | `index.css` popper rules, `MENU_MOTION_CLASS`, `AnimatedMenuContent` |
 | Dialog, AlertDialog | 200ms, `--ease-out` | 140ms | `index.css` |
 | Sheet | 300ms, `--ease-drawer` | 200ms | `index.css`, `ui/sheet.tsx` |
-| Phone screen: a detail (chat, sub-agent, diff, file, settings) | slides in from the right, full width, while the one below moves 25% left under a 25% dim; 300ms, `--ease-drawer`. No fade, no scale | the exact reverse, 240ms | Android `nav/NavMotion.kt`; see "Phone screens" |
-| Phone screen: New chat (a task) | rises from the bottom over the page, which stays put and dims; 300ms, `--ease-drawer` | 240ms, down | same |
-| Phone screen: search, boot, the sign-in gate | 150ms, one screen fades over the other, `--ease-out` | same | same |
+| Phone screen: a detail (chat, sub-agent, diff, file, settings) | slides in from the right, full width, while the one below moves 25% left under a 25% dim; 250ms, `--ease-drawer`. No fade, no scale | the exact reverse, 200ms | Android `nav/NavMotion.kt`; see "Phone screens" |
+| Phone screen: New chat (a task) | rises from the bottom over the page, which stays put and dims; 250ms, `--ease-drawer` | 200ms, down | same |
 | Collapse (Rail chat list) | 200ms rows + fade + 4px lift, `--ease-out` | 150ms | `RailChatCollapse` (`RailProjectChats.tsx`) |
 | Collapse (framer) | 150ms `easeInOut`; chat 250ms smooth-out | same | `ui/collapse-expand-motion.tsx` |
 | Chevron that turns | `rotate` 150ms, `--ease-out` | same | `project-item.tsx` |
@@ -61,9 +60,9 @@ Tailwind v4's `scale-*` and `rotate-*` set the CSS `scale` and `rotate` properti
 
 ### Phone screens
 
-On a phone one screen covers the next, so the move says where it went. One function picks the move from the two back stacks (`navMove` in `apps/android/app/.../nav/NavMotion.kt`); screens do not choose their own.
+On a phone one screen covers the next, so the move says where it went. One function picks the move from the two back stacks (`navMove` in `apps/android/app/.../nav/NavMotion.kt`); screens do not choose their own. A screen never fades or scales.
 
-- A tab switch is instant. So is a screen that swaps its subject in place (Previous and Next on a diff) and New chat turning into its chat on Send: the composer must look like it stays put.
+- A tab switch is instant. So are search, boot and sign-in, and a screen that swaps its subject in place (Previous and Next on a diff) and New chat turning into its chat on Send: the composer must look like it stays put.
 - A back swipe plays the same slide under the finger, 1:1 from either edge, and finishes from where it is let go. New chat follows the swipe downward. Never a scale.
 - Back during a push turns round from where the page is. The screen that is leaving or covered takes no taps, so a double tap never navigates twice.
 - Right to left mirrors the side. A swipe goes the way the finger goes.

@@ -60,14 +60,14 @@ class NavMotionTest {
     }
 
     @Test
-    fun searchAndTheGateFade() {
-        assertMove(NavMove.Fade, listOf(home), listOf(home, Route.Search))
-        assertMove(NavMove.Fade, listOf(home, Route.Search), listOf(home))
-        assertMove(NavMove.Fade, listOf(Route.TabRoot(Tab.Files)), listOf(Route.TabRoot(Tab.Files), Route.FileSearch))
+    fun searchBootAndTheGateSwitchAtOnce() {
+        assertMove(NavMove.Instant, listOf(home), listOf(home, Route.Search))
+        assertMove(NavMove.Instant, listOf(home, Route.Search), listOf(home))
+        assertMove(NavMove.Instant, listOf(Route.TabRoot(Tab.Files)), listOf(Route.TabRoot(Tab.Files), Route.FileSearch))
         assertMove(NavMove.Push, listOf(home, Route.Search), listOf(home, Route.Search, chat))
-        assertMove(NavMove.Fade, listOf(Route.Loading), listOf(home))
-        assertMove(NavMove.Fade, listOf(Route.SignIn), listOf(home, Route.Paired))
-        assertMove(NavMove.Fade, listOf(home, Route.Settings), listOf(Route.SignIn))
+        assertMove(NavMove.Instant, listOf(Route.Loading), listOf(home))
+        assertMove(NavMove.Instant, listOf(Route.SignIn), listOf(home, Route.Paired))
+        assertMove(NavMove.Instant, listOf(home, Route.Settings), listOf(Route.SignIn))
     }
 
     @Test

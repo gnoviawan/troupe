@@ -27,15 +27,12 @@ class MenuMotion internal constructor(
     /** False once the menu has finished closing, when it can leave the composition. */
     val rendered: Boolean get() = state.currentState || state.targetState
 
-    /** 0 hidden, 1 open. */
-    val alpha: Float get() = fade.value
-
     /**
      * The menu's fade. Put it on a full-size layer round the card: a fading layer cuts off what is
-     * drawn outside it, and the card's shadow would pop in at the end. A closing menu takes no taps.
+     * drawn outside it, and the card's shadow would pop in at the end. A closing menu takes no presses.
      */
     fun Modifier.menuFade(): Modifier =
-        blockTouches(state) { !state.targetState }.graphicsLayer { alpha = fade.value }
+        inertWhile(closing = !state.targetState).graphicsLayer { alpha = fade.value }
 
     /** The card's growth from [origin], the corner its trigger is at. */
     fun Modifier.menuScale(origin: TransformOrigin): Modifier = graphicsLayer {

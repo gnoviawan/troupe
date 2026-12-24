@@ -31,7 +31,33 @@ appId: ${APP_ID}
 - takeScreenshot: sheet-over-buttons
 - pressKey: back
 - pressKey: back
+- runFlow:
+    when:
+      visible: "(?s)Skills and commands.*"
+    commands:
+      - pressKey: back
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+
+# New chat keeps the fake agent, so the Send below gets its reply.
+- tapOn: "Agent .*, change agent"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 10000
+- tapOn:
+    text: "Agent .*, change agent"
+    below: "Agent prompt"
+- scrollUntilVisible:
+    element: "Fake Longrun"
+    timeout: 15000
+- tapOn: "Fake Longrun"
 - pressKey: back
+- extendedWaitUntil:
+    notVisible: "Model"
+    timeout: 5000
+- tapOn: "Close new chat"
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
@@ -51,7 +77,24 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 15000
+- waitForAnimationToEnd
+# Send turns New chat into its chat in place.
+- tapOn: "Agent Fake Longrun, change agent"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 15000
+- waitForAnimationToEnd
+- inputText: "[REPLY:40] Q5 send"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Q5 send.*"
+    timeout: 60000
+- waitForAnimationToEnd
 - stopRecording
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
 
 # Gesture navigation: the page follows the finger from either edge.
 - runScript:
@@ -59,6 +102,10 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /device?animations=1&nav=gestures
 - runFlow: common/workspace.yaml
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: Q5 send
 - tapOn: "(?s).*Seeded chat from the fixture, .*"
 - extendedWaitUntil:
     visible: "Send message"

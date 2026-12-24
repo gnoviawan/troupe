@@ -235,9 +235,10 @@ private fun MenuLayer(
     Layout(
         modifier = Modifier
             .fillMaxSize()
+            .then(with(motion) { Modifier.menuFade() })
             .onGloballyPositioned { origin = it.positionInWindow() }
             .drawBehind {
-                val scrim = colors.overlay.copy(alpha = 0.8f * motion.alpha)
+                val scrim = colors.overlay.copy(alpha = 0.8f)
                 if (hole == null) {
                     drawRect(scrim)
                 } else {
@@ -258,9 +259,7 @@ private fun MenuLayer(
                     .width(MenuWidth)
                     .then(
                         with(motion) {
-                            Modifier
-                                .menuFade()
-                                .menuScale(TransformOrigin(if (target.row is TranscriptRow.User) 1f else 0f, if (above) 1f else 0f))
+                            Modifier.menuScale(TransformOrigin(if (target.row is TranscriptRow.User) 1f else 0f, if (above) 1f else 0f))
                         },
                     )
                     .troupeShadow(TroupeTheme.shadows.md, MenuShape, colors.popover)

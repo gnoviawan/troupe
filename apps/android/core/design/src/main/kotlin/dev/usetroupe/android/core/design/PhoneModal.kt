@@ -78,7 +78,7 @@ fun TroupePhoneModal(
     val enterMs = if (reduced) 0 else TroupeDurations.DIALOG_IN
     val exitMs = if (reduced) 0 else TroupeDurations.DIALOG_OUT
     if (!state.currentState && !state.targetState) return
-    Box(modifier.fillMaxSize().blockTouches(state) { !state.targetState }) {
+    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
         transition.AnimatedVisibility(
             visible = { it },
             enter = fadeIn(tween(enterMs, easing = TroupeEasing.Out)),

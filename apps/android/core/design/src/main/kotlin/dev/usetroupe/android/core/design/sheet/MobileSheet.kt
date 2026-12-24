@@ -87,7 +87,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.blockTouches
+import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -257,8 +257,7 @@ fun TroupeMobileSheet(
         }
     }
 
-    val latestShown by rememberUpdatedState(shown)
-    Box(modifier.fillMaxSize().blockTouches(Unit) { !latestShown }) {
+    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
         Box(
             Modifier
