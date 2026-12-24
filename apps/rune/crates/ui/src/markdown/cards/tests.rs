@@ -47,8 +47,9 @@ fn drawn(program: &str) -> Runtime<S> {
     open(S { reply: fence(program), ..S::default() }, 760.0)
 }
 
+/// The words on screen, without the isolates the toolkit sets around code-like words in Markdown.
 fn texts(rt: &Runtime<S>) -> Vec<String> {
-    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect()
+    rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).map(|t| t.replace(['\u{2066}', '\u{2069}'], "")).collect()
 }
 
 fn says(rt: &Runtime<S>, words: &str) -> bool {
