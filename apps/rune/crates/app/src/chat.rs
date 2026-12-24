@@ -634,14 +634,16 @@ impl State {
         }
         self.sweep_oneshot_sessions();
         let (restore_fired, next_restore) = self.restore_tick(now);
+        let (held_fired, next_held) = self.held_events_tick(now);
         let next_retry = self.session.chat.retries.iter().map(|r| r.0);
         let next_resend = self.session.chat.prompt_resends.iter().map(|r| r.0);
         let next = next_retry
             .chain(next_resend)
             .chain(self.session.chat.oneshot_timers.iter().map(|t| t.0))
             .chain(next_restore)
+            .chain(next_held)
             .reduce(f64::min);
-        (fired || restore_fired, next)
+        (fired || restore_fired || held_fired, next)
     }
 
     /// A temporary one-shot session about to get its prompt: follow its events, as the web

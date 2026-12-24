@@ -56,6 +56,7 @@ impl State {
             snapshot.watermark
         );
         if !snapshot.events.is_empty() {
+            self.snapshot_overtakes_reopen(&session_id);
             self.install_snapshot_events(&session_id, snapshot.events);
         }
         // The fold puts this chat's old prompts back. The host lists are the authority.
@@ -173,8 +174,6 @@ impl State {
             })
         });
 
-        // The snapshot goes in now, also for a chat whose live events wait for its reopen.
-        let held = self.session.chat.held_events.remove(session_id);
         let deferred = self.session.chat.deferred.len();
         for event in &mut events {
             if event.sid.is_none() {
@@ -185,9 +184,6 @@ impl State {
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);
-        if let Some(held) = held {
-            self.session.chat.held_events.insert(session_id.to_owned(), held);
-        }
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = prior_replaying;
         }

@@ -171,10 +171,12 @@ fn a_stopped_chat_reopened_while_the_link_is_replaced_is_followed_once() {
     s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").status = SessionStatus::Closed;
     s.open_stopped_chat(CHAT);
     s.flush_chat();
-    let call = *tail_reads(&s).last().expect("the reopen reads the tail");
+    let old = *tail_reads(&s).last().expect("the reopen reads the tail");
 
     assert_eq!(relink(&mut s, Host::quiet()), at(3), "the chat was shown before, so it is followed at once");
 
+    let call = *tail_reads(&s).last().expect("a tail read");
+    assert_ne!(call, old, "the new link is asked for the tail");
     let since = s.session.sync.sent.len();
     let row = |id: &str, role: &str, text: &str, seq: u64| {
         json!({ "id": id, "role": role, "blocks": [{ "type": "text", "text": text }], "streaming": false, "timestamp": 1, "seq": seq })

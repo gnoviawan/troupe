@@ -8,17 +8,61 @@ use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent};
 
 use crate::State;
 use crate::chat_follows_tests::{CHAT, at, done, follows_since, hear, idle_chat, prompt, tail_reads, text_of, words};
+use crate::chat_reopen_events::{HELD_LIMIT, HELD_S};
+use crate::host::Host;
 
 /// The idle chat stopped here, its agent runs on, and the open asked for the transcript.
 fn reopening() -> (State, u64) {
+    reopening_from(SessionStatus::Closed)
+}
+
+fn reopening_from(status: SessionStatus) -> (State, u64) {
     let mut s = idle_chat();
     let acp = &mut s.session.chat.acp;
     acp.agent_status.insert("agent-1".into(), json!("connected"));
-    acp.sessions.get_mut(CHAT).expect("the chat").status = SessionStatus::Closed;
+    acp.sessions.get_mut(CHAT).expect("the chat").status = status;
     s.open_stopped_chat(CHAT);
     s.flush_chat();
-    let call = *tail_reads(&s).last().expect("the open reads the tail");
+    let call = last_read(&s);
     (s, call)
+}
+
+fn last_read(s: &State) -> u64 {
+    *tail_reads(s).last().expect("the open reads the tail")
+}
+
+fn waiting(s: &State) -> usize {
+    s.session.chat.held_events.waiting(CHAT)
+}
+
+/// The whole log up to the words at 6.
+fn snapshot() -> Output {
+    let log = [prompt(1, "t-1", "first ask"), words(2, "first answer"), done(3, "t-1"), prompt(4, "t-2", "second ask"), words(5, "one "), words(6, "two")];
+    let events: Vec<WsEvent> = log
+        .into_iter()
+        .filter_map(|output| match output {
+            Output::Event(event) => Some(event),
+            _ => None,
+        })
+        .collect();
+    Output::Snapshot(SessionSnapshotEvent {
+        session_id: CHAT.into(),
+        watermark: 6,
+        head_seq: 6,
+        log_epoch: "e1".into(),
+        events,
+        pending_permissions: None,
+        pending_questions: None,
+        pending_elicitations: None,
+        pending_mcp_installs: None,
+        comu_state: None,
+    })
+}
+
+/// The app followed the chat from no known log since `from`, which the client answers with a
+/// snapshot (`WsClient::subscribe`).
+fn log_read_again(s: &State, from: usize) -> bool {
+    follows_since(s, from) == [(None, 1)]
 }
 
 fn row(id: &str, role: &str, text: &str, seq: u64) -> Value {
@@ -97,30 +141,106 @@ fn a_chat_followed_anew_takes_the_waiting_words_from_the_log() {
 }
 
 #[test]
-fn a_snapshot_during_the_reopen_does_not_wait_with_the_live_words() {
+fn words_only_a_snapshot_brought_during_the_reopen_come_back() {
     let (mut s, call) = reopening();
-    hear(&mut s, words(6, "two"));
-    let log = [prompt(1, "t-1", "first ask"), words(2, "first answer"), done(3, "t-1"), prompt(4, "t-2", "second ask"), words(5, "one "), words(6, "two")];
-    let events: Vec<WsEvent> = log
-        .into_iter()
-        .filter_map(|output| match output {
-            Output::Event(event) => Some(event),
-            _ => None,
-        })
-        .collect();
-    hear(&mut s, Output::Snapshot(SessionSnapshotEvent {
-        session_id: CHAT.into(),
-        watermark: 6,
-        head_seq: 6,
-        log_epoch: "e1".into(),
-        events,
-        pending_permissions: None,
-        pending_questions: None,
-        pending_elicitations: None,
-        pending_mcp_installs: None,
-        comu_state: None,
-    }));
-    assert!(text_of(&s).ends_with("one two"), "{}", text_of(&s));
+    let since = s.session.sync.sent.len();
+    // The words at 6 fell into a hole of the live stream.
+    hear(&mut s, snapshot());
+    assert!(text_of(&s).ends_with("one two"), "it does not wait: {}", text_of(&s));
+    assert!(!log_read_again(&s, since), "not before the open is through");
     hear(&mut s, mid_turn(call));
-    assert!(text_of(&s).ends_with("one two"), "the transcript was read before the words at 6: {}", text_of(&s));
+    assert!(log_read_again(&s, since), "the transcript was read before the words at 6");
+    hear(&mut s, snapshot());
+    assert!(text_of(&s).ends_with("second ask\none two"), "{}", text_of(&s));
+    assert!(working(&s));
+}
+
+#[test]
+fn a_link_replaced_during_the_reopen_asks_for_the_transcript_again() {
+    let (mut s, old) = reopening();
+    hear(&mut s, words(6, "two"));
+    s.connect(Host::quiet());
+    s.flush_chat();
+    let call = last_read(&s);
+    assert_ne!(call, old, "nobody answers the read of the old link");
+    assert_eq!(waiting(&s), 1);
+    hear(&mut s, mid_turn(call));
+    assert_eq!(waiting(&s), 0);
+    assert!(text_of(&s).ends_with("one two"), "{}", text_of(&s));
+}
+
+#[test]
+fn a_change_of_computer_ends_the_reopen() {
+    let (mut s, _) = reopening();
+    hear(&mut s, words(6, "two"));
+    s.reset_for_host_switch();
+    s.connect(Host::quiet_for("host-b", "https://b.example"));
+    s.flush_chat();
+    assert!(!s.session.chat.acp.history_opening(CHAT), "the chat can be opened again after the return");
+    assert_eq!(waiting(&s), 0);
+    assert!(tail_reads(&s).is_empty(), "host-b has no such chat");
+}
+
+#[test]
+fn a_read_the_host_never_answers_does_not_hold_the_words_back() {
+    let (mut s, call) = reopening_from(SessionStatus::Error);
+    let now = s.now;
+    hear(&mut s, words(6, "two"));
+    assert_eq!(s.held_events_tick(now + HELD_S - 1.0), (false, Some(now + HELD_S)));
+    assert!(!text_of(&s).contains("two"));
+    assert_eq!(s.held_events_tick(now + HELD_S), (true, None));
+    assert!(text_of(&s).contains("two"), "a crashed chat shows its live words again: {}", text_of(&s));
+    hear(&mut s, words(7, " three"));
+    assert!(text_of(&s).contains("two three"));
+
+    // The answer comes after all, and its transcript ends at 5.
+    let since = s.session.sync.sent.len();
+    hear(&mut s, mid_turn(call));
+    assert!(log_read_again(&s, since));
+}
+
+#[test]
+fn more_words_than_the_limit_are_read_again_and_not_held() {
+    let (mut s, call) = reopening();
+    let last = 5 + HELD_LIMIT as u64;
+    for seq in 6..last {
+        hear(&mut s, words(seq, "x"));
+    }
+    assert_eq!(waiting(&s), HELD_LIMIT - 1);
+    hear(&mut s, words(last, "x"));
+    assert_eq!(waiting(&s), 0);
+    hear(&mut s, words(last + 1, "x"));
+    assert_eq!(waiting(&s), 0, "no new wait in the same open");
+    let since = s.session.sync.sent.len();
+    hear(&mut s, mid_turn(call));
+    assert!(log_read_again(&s, since), "the words are not lost");
+    let since = s.session.sync.sent.len();
+    s.flush_chat();
+    assert!(follows_since(&s, since).is_empty(), "once");
+}
+
+#[test]
+fn words_of_a_sub_agent_the_transcript_already_holds_are_not_added_twice() {
+    let (mut s, call) = reopening();
+    let sub = |seq: u64, text: &str| {
+        let mut output = words(seq, text);
+        if let Output::Event(event) = &mut output {
+            event.payload["parentToolCallId"] = json!("task-1");
+        }
+        output
+    };
+    hear(&mut s, sub(7, "looked "));
+    hear(&mut s, sub(8, "around"));
+    let mut reply = mid_turn(call);
+    if let Output::Reply { result: Ok(Some(tail)), .. } = &mut reply {
+        tail["metadata"]["lastSeq"] = json!(7);
+        tail["toolCalls"] = json!([{
+            "toolCallId": "task-1", "title": "Explore", "status": "in_progress", "seq": 6,
+            "subagentMessages": [{ "seq": 7, "timestamp": 1, "text": "looked " }],
+        }]);
+    }
+    hear(&mut s, reply);
+    let call = s.session.chat.acp.tool_calls[CHAT].iter().find(|call| call["toolCallId"] == "task-1").expect("the sub-agent's call");
+    let said: String = call["subagentMessages"].as_array().into_iter().flatten().filter_map(|m| m["text"].as_str()).collect();
+    assert_eq!(said, "looked around");
 }
