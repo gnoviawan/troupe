@@ -1,0 +1,27 @@
+use super::*;
+
+fn series(name: &str, values: &[f32]) -> Series {
+    Series { name: name.into(), values: values.to_vec(), ink: Color::BLACK }
+}
+
+#[test]
+fn an_axis_ends_on_whole_steps() {
+    assert_eq!(Scale::over([3.0, 97.0].into_iter(), true).ticks, [0.0, 25.0, 50.0, 75.0, 100.0]);
+    assert_eq!(Scale::over([-4.0, 7.0].into_iter(), true).ticks, [-5.0, 0.0, 5.0, 10.0]);
+    assert_eq!(Scale::over([0.0].into_iter(), true).ticks, [0.0, 0.25, 0.5, 0.75, 1.0], "all zero still has an axis");
+    let near = Scale::over([1000.0, 1010.0].into_iter(), false);
+    assert_eq!((near.lo, near.hi), (1000.0, 1010.0), "points need no zero");
+}
+
+#[test]
+fn stacked_values_stand_on_each_other_and_losses_hang_from_zero() {
+    let all = [series("a", &[2.0, -1.0]), series("b", &[3.0, -4.0]), series("c", &[f32::NAN, 5.0])];
+    let found = layers(&all, 2, true);
+    assert_eq!(found, [[(0.0, 2.0), (0.0, -1.0)], [(2.0, 5.0), (-1.0, -5.0)], [(5.0, 5.0), (0.0, 5.0)]]);
+}
+
+#[test]
+fn a_whole_ring_closes_on_itself() {
+    let [x, y, right, bottom] = ring(50.0, 0.0, 50.0, 0.0, 1.0).bounds().expect("a ring");
+    assert!(x.abs() < 0.1 && y.abs() < 0.1 && (right - 100.0).abs() < 0.1 && (bottom - 100.0).abs() < 0.1);
+}

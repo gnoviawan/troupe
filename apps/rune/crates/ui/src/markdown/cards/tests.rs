@@ -238,7 +238,7 @@ fn the_program_is_the_fences_body() {
 fn the_library_lists_what_it_draws() {
     assert_eq!(LIBRARY.components.len(), 21);
     assert_eq!(LIBRARY.root.as_deref(), Some("Stack"));
-    assert_eq!(TOOL.components.len(), 40);
+    assert_eq!(TOOL.components.len(), 50);
 }
 
 #[path = "tool_tests.rs"]

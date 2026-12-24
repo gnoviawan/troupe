@@ -43,7 +43,7 @@
       "signature": "SegmentedControl(value: $binding<string>, options: (string | {value: string, label: string})[], block?: boolean)"
     },
     "Chart": {
-      "signature": "Chart(type: \"bar\" | \"line\" | \"area\", data: Record<string, string | number>[], x?: string, series?: string[], format?: \"number\" | \"percent\", stacked?: boolean, height?: number)"
+      "signature": "Chart(type: \"bar\" | \"line\" | \"area\" | \"pie\" | \"donut\" | \"scatter\", data: Record<string, string | number>[], x?: string, series?: string[], format?: \"number\" | \"percent\", stacked?: boolean, height?: number)"
     },
     "Table": {
       "signature": "Table(columns: string[], rows: any[][])"
@@ -122,6 +122,36 @@
     },
     "YouTube": {
       "signature": "YouTube(video: string, title?: string)"
+    },
+    "Svg": {
+      "signature": "Svg(children: (Circle | Ellipse | Rect | Line | Path | Polyline | Polygon | SvgText | G)[], viewBox: string, label?: string, width?: Length, height?: Length)"
+    },
+    "Circle": {
+      "signature": "Circle(cx: number, cy: number, r: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "Ellipse": {
+      "signature": "Ellipse(cx: number, cy: number, rx: number, ry: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "Rect": {
+      "signature": "Rect(x: number, y: number, width: number, height: number, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number, rx?: number)"
+    },
+    "Line": {
+      "signature": "Line(x1: number, y1: number, x2: number, y2: number, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "Path": {
+      "signature": "Path(d: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "Polyline": {
+      "signature": "Polyline(points: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "Polygon": {
+      "signature": "Polygon(points: string, fill?: Color, stroke?: Color, strokeWidth?: number, opacity?: number)"
+    },
+    "SvgText": {
+      "signature": "SvgText(text: string, x: number, y: number, size?: number, fill?: Color, anchor?: \"start\" | \"middle\" | \"end\", weight?: \"normal\" | \"medium\" | \"semibold\")"
+    },
+    "G": {
+      "signature": "G(children: (Circle | Ellipse | Rect | Line | Path | Polyline | Polygon | SvgText)[], transform?: string, opacity?: number)"
     }
   },
   "schema": {
@@ -245,6 +275,36 @@
       },
       "YouTube": {
         "$ref": "#/$defs/YouTube"
+      },
+      "Svg": {
+        "$ref": "#/$defs/Svg"
+      },
+      "Circle": {
+        "$ref": "#/$defs/Circle"
+      },
+      "Ellipse": {
+        "$ref": "#/$defs/Ellipse"
+      },
+      "Rect": {
+        "$ref": "#/$defs/Rect"
+      },
+      "Line": {
+        "$ref": "#/$defs/Line"
+      },
+      "Path": {
+        "$ref": "#/$defs/Path"
+      },
+      "Polyline": {
+        "$ref": "#/$defs/Polyline"
+      },
+      "Polygon": {
+        "$ref": "#/$defs/Polygon"
+      },
+      "SvgText": {
+        "$ref": "#/$defs/SvgText"
+      },
+      "G": {
+        "$ref": "#/$defs/G"
       }
     },
     "$defs": {
@@ -559,7 +619,7 @@
         "properties": {
           "type": {
             "type": "string",
-            "enum": ["bar", "line", "area"]
+            "enum": ["bar", "line", "area", "pie", "donut", "scatter"]
           },
           "data": {
             "type": "array",
@@ -595,7 +655,7 @@
         },
         "required": ["type", "data"],
         "additionalProperties": false,
-        "description": "Rows of data; x is the category key, series the value keys (default: every number key), four at most. height sets the plot height in px."
+        "description": "Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). format applies to pie and donut only: \"percent\" shows each slice as a share of the total, \"number\" its value. stacked stacks bar and area series. height sets the plot height in px; pie and donut ignore it and size themselves."
       },
       "Table": {
         "type": "object",
@@ -1435,6 +1495,330 @@
         "required": ["video"],
         "additionalProperties": false,
         "description": "Embedded YouTube video by id or URL. Only a video you know exists."
+      },
+      "Svg": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Circle"
+                },
+                {
+                  "$ref": "#/$defs/Ellipse"
+                },
+                {
+                  "$ref": "#/$defs/Rect"
+                },
+                {
+                  "$ref": "#/$defs/Line"
+                },
+                {
+                  "$ref": "#/$defs/Path"
+                },
+                {
+                  "$ref": "#/$defs/Polyline"
+                },
+                {
+                  "$ref": "#/$defs/Polygon"
+                },
+                {
+                  "$ref": "#/$defs/SvgText"
+                },
+                {
+                  "$ref": "#/$defs/G"
+                }
+              ]
+            }
+          },
+          "viewBox": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "width": {
+            "type": ["number", "string"]
+          },
+          "height": {
+            "type": ["number", "string"]
+          }
+        },
+        "required": ["children", "viewBox"],
+        "additionalProperties": false,
+        "description": "A drawing for steps, parts, mechanisms, diagrams and layouts. Scales to its width; its shapes take expressions, so state can move them. label says in a few words what it shows, for screen readers: always give one."
+      },
+      "Circle": {
+        "type": "object",
+        "properties": {
+          "cx": {
+            "type": "number"
+          },
+          "cy": {
+            "type": "number"
+          },
+          "r": {
+            "type": "number"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["cx", "cy", "r"],
+        "additionalProperties": false,
+        "description": "fill defaults to the text color; with only a stroke it stays unfilled."
+      },
+      "Ellipse": {
+        "type": "object",
+        "properties": {
+          "cx": {
+            "type": "number"
+          },
+          "cy": {
+            "type": "number"
+          },
+          "rx": {
+            "type": "number"
+          },
+          "ry": {
+            "type": "number"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["cx", "cy", "rx", "ry"],
+        "additionalProperties": false,
+        "description": "fill defaults to the text color; with only a stroke it stays unfilled."
+      },
+      "Rect": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          },
+          "rx": {
+            "type": "number"
+          }
+        },
+        "required": ["x", "y", "width", "height"],
+        "additionalProperties": false,
+        "description": "rx rounds the corners; fill defaults to the text color, and with only a stroke it stays unfilled."
+      },
+      "Line": {
+        "type": "object",
+        "properties": {
+          "x1": {
+            "type": "number"
+          },
+          "y1": {
+            "type": "number"
+          },
+          "x2": {
+            "type": "number"
+          },
+          "y2": {
+            "type": "number"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["x1", "y1", "x2", "y2"],
+        "additionalProperties": false,
+        "description": "Stroked in the text color, 2 wide, unless stroke and strokeWidth are set."
+      },
+      "Path": {
+        "type": "object",
+        "properties": {
+          "d": {
+            "type": "string"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["d"],
+        "additionalProperties": false,
+        "description": "d is SVG path data only (M, L, C, A, Z...), else nothing draws; unfilled unless fill is set."
+      },
+      "Polyline": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "string"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["points"],
+        "additionalProperties": false,
+        "description": "points like \"0,0 10,5 20,0\"."
+      },
+      "Polygon": {
+        "type": "object",
+        "properties": {
+          "points": {
+            "type": "string"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "stroke": {
+            "type": "string"
+          },
+          "strokeWidth": {
+            "type": "number"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["points"],
+        "additionalProperties": false,
+        "description": "Closed shape; points like \"0,0 10,5 20,0\". fill defaults to the text color; with only a stroke it stays unfilled."
+      },
+      "SvgText": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "x": {
+            "type": "number"
+          },
+          "y": {
+            "type": "number"
+          },
+          "size": {
+            "type": "number"
+          },
+          "fill": {
+            "type": "string"
+          },
+          "anchor": {
+            "type": "string",
+            "enum": ["start", "middle", "end"]
+          },
+          "weight": {
+            "type": "string",
+            "enum": ["normal", "medium", "semibold"]
+          }
+        },
+        "required": ["text", "x", "y"],
+        "additionalProperties": false,
+        "description": "A text label at x, y; anchor sets which end sits on x."
+      },
+      "G": {
+        "type": "object",
+        "properties": {
+          "children": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Circle"
+                },
+                {
+                  "$ref": "#/$defs/Ellipse"
+                },
+                {
+                  "$ref": "#/$defs/Rect"
+                },
+                {
+                  "$ref": "#/$defs/Line"
+                },
+                {
+                  "$ref": "#/$defs/Path"
+                },
+                {
+                  "$ref": "#/$defs/Polyline"
+                },
+                {
+                  "$ref": "#/$defs/Polygon"
+                },
+                {
+                  "$ref": "#/$defs/SvgText"
+                }
+              ]
+            }
+          },
+          "transform": {
+            "type": "string"
+          },
+          "opacity": {
+            "type": "number"
+          }
+        },
+        "required": ["children"],
+        "additionalProperties": false,
+        "description": "Group; transform like \"rotate(30 50 50)\" or \"translate(10 0)\"; one with the wrong number of arguments is dropped."
       }
     },
     "functions": {

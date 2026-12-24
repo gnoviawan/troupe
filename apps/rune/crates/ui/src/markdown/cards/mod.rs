@@ -17,6 +17,8 @@ mod fields;
 mod functions;
 mod glyph;
 mod paint;
+mod plot;
+mod shapes;
 mod tool;
 mod view;
 

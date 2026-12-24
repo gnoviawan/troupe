@@ -10,10 +10,11 @@ use theme::Tokens;
 use super::draw::{string, tone};
 use crate::settings::tone_look;
 
-/// The colours of a chart's series and slices, in order.
+/// The colours of a chart's series and slices, in the order that keeps neighbours furthest apart
+/// for colour-blind readers.
 pub(super) fn series(t: &Tokens) -> [Color; 6] {
     let c = &t.colors;
-    [c.project_blue, c.project_orange, c.project_purple, c.project_pink, c.project_green, c.project_cyan]
+    [c.project_blue, c.project_orange, c.project_purple, c.project_green, c.project_pink, c.project_cyan]
 }
 
 /// A CSS colour: hex, `rgb()`, `hsl()` or a name.
@@ -34,12 +35,8 @@ pub(super) fn ink(t: &Tokens, name: &str) -> Option<Color> {
         "success" | "warning" | "danger" => tone_look(t, tone(name)).1,
         "purple" => c.project_purple,
         "pink" => c.project_pink,
-        "chart1" => c.project_blue,
-        "chart2" => c.project_green,
-        "chart3" => c.project_purple,
-        "chart4" => c.project_orange,
-        "chart5" => c.project_pink,
-        "chart6" => c.project_cyan,
+        // The same as a chart's own, so a legend beside one can name them.
+        "chart1" | "chart2" | "chart3" | "chart4" | "chart5" | "chart6" => series(t)[usize::from(name.as_bytes()[5] - b'1')],
         name => return css(name),
     })
 }

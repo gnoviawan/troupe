@@ -184,3 +184,41 @@ fn a_chart_names_each_series_once() {
         }
     }
 }
+
+#[test]
+fn every_kind_of_chart_draws_what_its_rows_hold() {
+    for (kind, stacked) in [("bar", true), ("area", false), ("area", true), ("pie", false), ("donut", false), ("scatter", false)] {
+        let rt = drawn(&format!("root = Chart(\"{kind}\", [{{m: \"1\", Rent: 300, Food: \"$1,00\"}}, {{m: \"2\", Rent: 100, Food: 50}}], \"m\", [\"Rent\", \"Food\"], null, {stacked})"));
+        assert!(is_card(&rt) && !says(&rt, BROKEN_NOTE), "{kind}: {:?}", texts(&rt));
+        let said: Vec<String> = rt.elements().into_iter().filter_map(|e| e.label).collect();
+        let words = match kind {
+            "pie" | "donut" => "300 · 75%",
+            "scatter" => "Rent, m 1, value 300",
+            _ => "1: Rent 300, Food 100",
+        };
+        assert!(says(&rt, words) || said.iter().any(|s| s == words), "{kind}: {:?} {said:?}", texts(&rt));
+    }
+}
+
+#[test]
+fn a_pie_with_many_slices_counts_the_small_ones_together() {
+    let rt = drawn("root = Chart(\"pie\", @Each(@Range(1, 9), \"n\", {name: \"P\" + n, share: n}), \"name\", [\"share\"], \"number\")");
+    assert!(says(&rt, "P9") && says(&rt, "Other (4)") && !says(&rt, "P4"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_drawing_places_its_labels_in_its_own_units() {
+    let rt = drawn(
+        "root = Svg([Rect(0, 0, 200, 100, \"surface\"), G([Circle(20, 20, 10, \"#f00\")], \"translate(10 0)\"), Path(\"M0 0 L10 10\", null, \"info\"), SvgText(\"left\", 0, 50), SvgText(\"middle\", 100, 50, 12, null, \"middle\")], \"0 0 200 100\", \"Two labels\", 400)",
+    );
+    assert!(!says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+    let (left, middle) = (rect(&rt, "left"), rect(&rt, "middle"));
+    assert!((middle[0] + middle[2] / 2.0 - left[0] - 200.0).abs() < 1.0, "the middle of a drawing 400 wide: {left:?} {middle:?}");
+    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Two labels")));
+}
+
+#[test]
+fn a_huge_drawing_is_cut_off() {
+    let rt = drawn("root = Svg(@Each(@Range(1, 1500), \"n\", Circle(n, n, 1)), \"0 0 10 10\")");
+    assert!(is_card(&rt) && says(&rt, BROKEN_NOTE));
+}
