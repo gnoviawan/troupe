@@ -109,7 +109,7 @@ internal fun Composer(
                     return@ComposerCard
                 }
                 band()
-                AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onEvent = onAssist)
+                AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
                 ComposerInput(
                     draft = state.draft,
                     placeholder = state.placeholder,

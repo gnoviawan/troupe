@@ -174,7 +174,8 @@ class LauncherViewModel(
 
     /**
      * Opens the launcher on [projectId], or a quick chat when null. The draft follows a new target
-     * (Home can type before it picks where), and so do the agent, model and effort picks; [draft] replaces it, as a starter does.
+     * (Home can type before it picks where), and so do the agent, model and effort picks. A
+     * [draft] replaces it, as a starter does.
      */
     fun open(projectId: String?, draft: String? = null) {
         if (opened && local.value.projectId == projectId && draft == null) return
