@@ -202,7 +202,7 @@ fn save_to_notes_takes_the_shown_text_and_marks_a_lone_code_block_as_code() {
 }
 
 #[test]
-fn a_quick_chat_offers_no_save_to_notes() {
+fn a_quick_chat_offers_save_to_notes_in_its_sheet() {
     let mut rt = noted_chat();
     assert!(rt.state.keeps_notes(CHAT), "a project chat keeps notes");
     rt.update_if(|s, _| {
@@ -212,8 +212,8 @@ fn a_quick_chat_offers_no_save_to_notes() {
         true
     });
     settle(&mut rt);
-    assert!(!rt.state.keeps_notes(CHAT), "a quick chat has no project");
-    assert!(!present(&rt, "message-sheet-save-note"), "no Save to Notes in its sheet");
+    assert!(rt.state.keeps_notes(CHAT), "a quick chat keeps notes too");
+    assert!(present(&rt, "message-sheet-save-note"), "Save to Notes in its sheet");
     rt.update_if(|s, _| {
         s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.remove("projectId");
         s.session.chat.acp.session_index.clear();
@@ -251,22 +251,6 @@ fn the_floating_bar_chips_light_up_under_the_pointer() {
         let hovered = fill(&rt);
         assert!(hovered.is_some() && hovered != rest, "{key} washes under the pointer: {rest:?} -> {hovered:?}");
     }
-}
-
-#[test]
-fn the_floating_bar_has_no_save_to_notes_in_a_quick_chat() {
-    let mut rt = noted_chat();
-    assert!(present(&rt, "chat-selection-save-note"), "a project chat's bar offers it");
-    rt.update_if(|s, _| {
-        let session = s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat");
-        session.rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
-        true
-    });
-    settle(&mut rt);
-    assert!(present(&rt, "chat-selection-add"), "Add to context stays");
-    assert!(!present(&rt, "chat-selection-save-note"), "no Save to Notes chip");
-    assert!(!rt.update_if(|s, tx| s.save_selection_note(tx)), "the shortcut path saves nothing either");
-    assert_eq!(excerpts(&rt.state), ["newer", "older"]);
 }
 
 /// A mouse click on a floating bar chip, as a reader makes it: the pointer moves there, a
@@ -380,10 +364,9 @@ fn the_bar_acts_on_a_chat_in_a_pane_that_is_not_the_active_one() {
     assert_eq!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "its pane becomes the active one, the composer having the keyboard");
 }
 
-#[test]
-fn add_to_context_works_in_a_quick_chat() {
-    // A quick chat shows outside the pane workspace, so no pane's tab is it.
-    let mut rt = drag_selected_chat_with(|rt| {
+/// The chat as the quick chat view shows it: outside the pane workspace, so no pane's tab is it.
+fn quick_selected_chat() -> Runtime<State> {
+    drag_selected_chat_with(|rt| {
         rt.update_if(|s, _| {
             s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").rest.insert("projectId".into(), json!(model::chats::UNASSIGNED_PROJECT));
             s.new_chat.quick = Some(crate::new_chat::QuickView::Chat(CHAT.into()));
@@ -392,8 +375,38 @@ fn add_to_context_works_in_a_quick_chat() {
         });
         settle(rt);
         assert_ne!(crate::view::active_chat_session(&rt.state).as_deref(), Some(CHAT), "no pane holds the quick chat");
+    })
+}
+
+#[test]
+fn save_to_notes_in_a_quick_chat_opens_its_notes_beside_it() {
+    let mut rt = quick_selected_chat();
+    assert!(!present(&rt, "side-panel"));
+    click_chip(&mut rt, "chat-selection-save-note");
+    assert_eq!(excerpts(&rt.state), ["First paragraph of the reply.\n\nSecond p"]);
+    assert!(present(&rt, "side-panel") && present(&rt, &format!("notes-list-{CHAT}")), "the panel lists the quick chat's notes");
+    assert!(present(&rt, "quick-chat-main"), "and the quick chat stays");
+    tap(&mut rt, "tool-strip-notes");
+    assert!(!present(&rt, "side-panel"), "the strip's Notes hides it");
+}
+
+#[test]
+fn a_quick_chat_has_its_notes_panel_with_no_project() {
+    let mut rt = quick_selected_chat();
+    rt.update_if(|s, _| {
+        s.session.projects.store.active_project_id = String::new();
+        true
     });
-    assert!(!present(&rt, "chat-selection-save-note"), "a quick chat keeps no notes");
+    settle(&mut rt);
+    tap(&mut rt, "tool-strip-notes");
+    settle(&mut rt);
+    assert!(present(&rt, &format!("notes-list-{CHAT}")), "Notes opens");
+    assert_eq!(rt.state.side_panel_tab(), Some(model::shell_layout::Tab::Notes));
+}
+
+#[test]
+fn add_to_context_works_in_a_quick_chat() {
+    let mut rt = quick_selected_chat();
     click_chip(&mut rt, "chat-selection-add");
     assert!(draft_text(&mut rt).starts_with("First paragraph of the reply. Second p"), "Add to context put the pill in the composer");
 }

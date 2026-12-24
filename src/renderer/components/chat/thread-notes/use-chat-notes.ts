@@ -3,12 +3,13 @@
  * selection, tinting saved excerpts in their bubbles, and scrolling to (and
  * pulsing) an excerpt when the Notes panel or the rail asks.
  */
+import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import type { Virtualizer } from '@tanstack/react-virtual'
 import { useReducedMotion } from 'framer-motion'
 import { createContext, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { NOTE_HUE } from '@/components/chat/NoteChip'
-import { openNotesTab } from '@/components/shell/column-tab-focus'
+import { openNotesTab, openQuickNotesTab } from '@/components/shell/column-tab-focus'
 import { sessionAgentDisplayName } from '@/hooks/use-agent-display-name'
 import { isMobileWebShellViewport } from '@/hooks/use-mobile-web-shell'
 import { logFrontendError } from '@/lib/log-api'
@@ -20,6 +21,7 @@ import {
 import type { NoteColor, NoteSourceState, ThreadNote } from '@/lib/thread-notes/note-model'
 import { whenScrollSettled } from '@/lib/thread-notes/scroll-settle'
 import { sessionProjectId, useAcpStore } from '@/stores/acp-store'
+import { useQuickChatSessionId } from '@/stores/quick-chat-store'
 import { findThreadNote, useThreadNotesStore } from '@/stores/thread-notes-store'
 import type { TimelineItem, TurnTimelineItem } from '../chat-timeline'
 
@@ -334,13 +336,20 @@ const SAVED_TOAST_ID = 'thread-note-saved'
 /**
  * Save a chat selection as an excerpt note on this chat and show the Notes
  * panel (keeping focus where it is), or, on the phone shell where there is no
- * panel, confirm with a toast. Returns the handler, or undefined while
- * the chat has no project (a quick chat has no right panel).
+ * panel, confirm with a toast. A quick or older chat keeps notes too: the
+ * quick chat view opens its Notes panel, and elsewhere (its own window) the
+ * toast confirms. Returns the handler, or undefined for a chat nothing is
+ * known of yet.
  */
 export function useSaveExcerptNote(
   chatId: string
 ): ((payload: ExcerptPayload, index?: number) => void) | undefined {
   const projectId = useAcpStore((s) => sessionProjectId(s, chatId))
+  const unassigned = useAcpStore((s) => {
+    const session = s.sessions[chatId]
+    return session?.kind === 'quick' || session?.projectId === UNASSIGNED_PROJECT_ID
+  })
+  const inQuickView = useQuickChatSessionId() === chatId
   const authorOf = useExcerptAuthor(chatId)
   const save = useCallback(
     (payload: ExcerptPayload, index?: number) => {
@@ -361,15 +370,15 @@ export function useSaveExcerptNote(
         toast.error('Could not save that selection to Notes.')
         return
       }
-      if (!projectId) return
       // The phone shell has no Notes panel to open, so confirm with a toast.
-      if (isMobileWebShellViewport())
+      if (isMobileWebShellViewport() || (!inQuickView && !projectId))
         toast('Saved to Notes', { id: SAVED_TOAST_ID, duration: 2000 })
+      else if (!projectId || inQuickView) openQuickNotesTab()
       else openNotesTab(projectId, { focus: false })
     },
-    [chatId, projectId, authorOf]
+    [chatId, projectId, inQuickView, authorOf]
   )
-  return projectId ? save : undefined
+  return projectId || unassigned || inQuickView ? save : undefined
 }
 
 /**

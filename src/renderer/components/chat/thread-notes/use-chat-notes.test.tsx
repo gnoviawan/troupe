@@ -2,11 +2,12 @@ import type { Virtualizer } from '@tanstack/react-virtual'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { openNotesTab } from '@/components/shell/column-tab-focus'
+import { openNotesTab, openQuickNotesTab } from '@/components/shell/column-tab-focus'
 import { isMobileWebShellViewport } from '@/hooks/use-mobile-web-shell'
 import { mockAcpSession, mockSessionIndexEntry } from '@/lib/test-utils/acp'
 import { agentReuseKey } from '@/stores/acp-reuse-keys'
 import { type AcpState, useAcpStore } from '@/stores/acp-store'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
 import {
   _resetThreadNotesForTesting,
   hydrateThreadNotes,
@@ -24,7 +25,10 @@ const { mockRead, mockWrite, settleWaits } = vi.hoisted(() => ({
 vi.mock('@/lib/api', () => ({ persistenceApi: { read: mockRead, write: mockWrite } }))
 vi.mock('@/lib/log-api', () => ({ logFrontendError: vi.fn(() => Promise.resolve()) }))
 vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { error: vi.fn() }) }))
-vi.mock('@/components/shell/column-tab-focus', () => ({ openNotesTab: vi.fn() }))
+vi.mock('@/components/shell/column-tab-focus', () => ({
+  openNotesTab: vi.fn(),
+  openQuickNotesTab: vi.fn()
+}))
 vi.mock('@/hooks/use-mobile-web-shell', () => ({ isMobileWebShellViewport: vi.fn(() => false) }))
 vi.mock('@/lib/thread-notes/scroll-settle', () => ({
   whenScrollSettled: (_scroller: HTMLElement, settled: () => void) => {
@@ -61,6 +65,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup()
+  useQuickChatStore.setState({ view: { mode: 'closed' } })
   useAcpStore.setState({ sessions: {}, sessionIndex: [], configToLiveAgent: {}, agentConfigs: [] })
 })
 
@@ -119,8 +124,27 @@ describe('which chats keep notes', () => {
     expect(openNotesTab).toHaveBeenCalledWith('p1', { focus: false })
   })
 
-  it('offers no save in a chat without a project', () => {
+  it('saves in the quick chat view and opens its Notes panel', () => {
     seed('__unassigned__', '__unassigned__')
+    useQuickChatStore.setState({ view: { mode: 'chat', sessionId: CHAT } })
+    const { result } = renderHook(() => useSaveExcerptNote(CHAT))
+    act(() => result.current?.(payload()))
+    expect(notesOf()).toHaveLength(1)
+    expect(openQuickNotesTab).toHaveBeenCalledOnce()
+    expect(openNotesTab).not.toHaveBeenCalled()
+  })
+
+  it('confirms with a toast for a quick chat outside the quick chat view', () => {
+    seed('__unassigned__', '__unassigned__')
+    const { result } = renderHook(() => useSaveExcerptNote(CHAT))
+    act(() => result.current?.(payload()))
+    expect(notesOf()).toHaveLength(1)
+    expect(toast).toHaveBeenCalledWith('Saved to Notes', expect.anything())
+    expect(openQuickNotesTab).not.toHaveBeenCalled()
+  })
+
+  it('offers no save in a chat nothing is known of', () => {
+    seed('', '')
     const { result } = renderHook(() => useSaveExcerptNote(CHAT))
     expect(result.current).toBeUndefined()
   })

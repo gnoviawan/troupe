@@ -110,7 +110,7 @@ impl State {
     }
 
     pub(crate) fn notes_tick(&mut self) {
-        let active = crate::view::active_chat_session(self);
+        let active = self.notes_chat();
         if active != self.session.chat.notes.opened {
             self.session.chat.notes.opened = active.clone();
             // `useThreadNotes` re-runs `hydrateThreadNotes` when a chat opens: a failed read
@@ -328,20 +328,21 @@ impl State {
     }
 
     /// `useSaveExcerptNote`: show the chat's Notes panel, or confirm with a toast on the
-    /// phone shell, which has no panel. A quick chat has no project and no panel.
+    /// phone shell, which has no panel. The quick chat view opens its own Notes panel; a chat
+    /// of no project shown elsewhere (its own window) confirms with the toast too.
     fn confirm_note_saved(&mut self, session: &str) {
         let phone = self.session.chat.selection.phone.get();
-        let Some(project) = self.notes_project(session) else { return };
-        if phone {
+        let panel = if self.quick_notes_chat(session) { Some(self.notes_panel_key()) } else { self.notes_project(session) };
+        let Some(project) = panel.filter(|_| !phone) else {
             if let Some(old) = self.session.chat.notes.saved_toast.take() {
                 self.toasts.dismiss(old);
             }
             let toast = self.toasts.push(self.now, ToastKind::Message, "Saved to Notes", None);
             self.toasts.lasts(toast, 4.0, self.now);
             self.session.chat.notes.saved_toast = Some(toast);
-        } else {
-            self.open_notes_panel(project);
-        }
+            return;
+        };
+        self.open_notes_panel(project);
     }
 
     /// Flips the checklist item on `line` of a note's body (`toggleChecklistLine`).
@@ -515,6 +516,31 @@ impl State {
     }
 
     /// `openNotesTab`: Notes in the right panel of `project`, keeping focus where it is.
+    /// The chat the Notes panel follows (`useActiveNotesChat`): the quick chat view's while it
+    /// shows, else the active pane's.
+    pub(crate) fn notes_chat(&self) -> Option<String> {
+        match &self.new_chat.quick {
+            Some(crate::new_chat::QuickView::Chat(session_id)) => Some(session_id.clone()),
+            Some(_) => None,
+            None => crate::view::active_chat_session(self),
+        }
+    }
+
+    /// What the side panel's view is remembered under: the active project, or the unassigned
+    /// sentinel while a quick chat shows and there is no project.
+    pub(crate) fn notes_panel_key(&self) -> String {
+        self.active_project().map_or(model::chats::UNASSIGNED_PROJECT, |p| p.id.as_str()).to_owned()
+    }
+
+    /// The view the side panel can show: the active project's. With no project a quick chat
+    /// still has its Notes; None when there is neither.
+    pub(crate) fn side_panel_tab(&self) -> Option<model::shell_layout::Tab> {
+        match self.active_project() {
+            Some(project) => Some(self.layout.tab(&project.id)),
+            None => matches!(&self.new_chat.quick, Some(crate::new_chat::QuickView::Chat(_))).then_some(model::shell_layout::Tab::Notes),
+        }
+    }
+
     pub(crate) fn open_notes_panel(&mut self, project: String) {
         self.layout_step(model::shell_layout::Event::SetLastColumnTab(project, json!(model::shell_layout::Tab::Notes)));
         self.layout_step(model::shell_layout::Event::SetSidePanelVisible(json!(true)));

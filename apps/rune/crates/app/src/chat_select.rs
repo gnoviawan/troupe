@@ -54,10 +54,20 @@ fn glyph(name: &str) -> &'static rune::Icon {
 }
 
 impl State {
-    /// Whether the chat saves excerpts: only a chat in a project (`useSaveExcerptNote` has
-    /// no saver without a project id), so a quick chat offers no Save to Notes.
+    /// Whether the chat saves excerpts (`useKeepsNotes`): a chat in a project, or one the host
+    /// files under no project (a quick or older chat). A chat nothing is known of yet does not.
     pub(crate) fn keeps_notes(&self, session_id: &str) -> bool {
-        self.notes_project(session_id).is_some()
+        let rest = self.session.chat.acp.sessions.get(session_id).map(|s| &s.rest);
+        let text = |key: &str| rest.and_then(|r| r.get(key)).and_then(serde_json::Value::as_str);
+        self.quick_notes_chat(session_id)
+            || text("kind") == Some("quick")
+            || text("projectId") == Some(model::chats::UNASSIGNED_PROJECT)
+            || self.notes_project(session_id).is_some()
+    }
+
+    /// Whether the quick chat view shows this chat.
+    pub(crate) fn quick_notes_chat(&self, session_id: &str) -> bool {
+        matches!(&self.new_chat.quick, Some(crate::new_chat::QuickView::Chat(id)) if id == session_id)
     }
 
     /// The project whose Notes panel shows the chat's notes. A project id on the live record
@@ -249,7 +259,6 @@ pub(crate) fn selection_layer(s: &State, t: &'static Tokens, cx: &rune::Cx<State
     };
     let Some(at) = at else { return };
     let mac = s.shortcuts.platform.mac;
-    // A quick chat has no saver, so no Save to Notes chip (`onSaveNote` is undefined).
     let notes = s.keeps_notes(&held.session);
     let drag = (!phone && notes).then_some(|s: &mut State, d: &Drag, tx: &mut Tx| s.selection_note_drag(d, tx));
     crate::view::push_floating(layer, ui::chat::selection::button(
