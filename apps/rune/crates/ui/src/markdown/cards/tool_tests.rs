@@ -113,3 +113,13 @@ fn an_icon_is_left_out_and_said_so() {
     let rt = drawn("root = Row([Icon(\"clock\"), Text(\"Kept\")])");
     assert!(says(&rt, "Kept") && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
 }
+
+#[test]
+fn a_chart_names_each_series_once() {
+    for kind in ["area", "line", "bar"] {
+        let rt = drawn(&format!("root = Chart(\"{kind}\", [{{m: \"Jan\", Before: 3, After: 2}}, {{m: \"Feb\", Before: 4, After: 1}}], \"m\", [\"Before\", \"After\"])"));
+        for name in ["Before", "After"] {
+            assert_eq!(texts(&rt).iter().filter(|t| *t == name).count(), 1, "{kind}: {:?}", texts(&rt));
+        }
+    }
+}

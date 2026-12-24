@@ -119,7 +119,8 @@ fn draw(t: &'static Tokens, key: &str, plot: Plot) -> Option<(El, bool)> {
     if !y.is_empty() {
         out = out.child(caption(y));
     }
-    if series.len() > 1 {
+    // A line chart names its own series over the plot.
+    if series.len() > 1 && !lines {
         out = out.child(legend(t, &series));
     }
     out = out.child(plot);
