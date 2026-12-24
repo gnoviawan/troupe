@@ -149,11 +149,9 @@ fn change_token(
     if since.is_some_and(|since| since != *generation) {
         return Ok(false);
     }
-    let written = write();
-    // A write can replace the file and then fail, on the directory's sync, so
-    // a failed one counts too. At worst that drops the answer to a refresh.
+    write()?;
     *generation += 1;
-    written.map(|()| true)
+    Ok(true)
 }
 
 /// What `read` returns with the token's generation, as one snapshot: read
@@ -211,9 +209,15 @@ fn write_token_file(server_url: &str, token: &StoredToken) -> Result<(), McpOAut
     // Owner-only (0600) on Unix so no other local account can read the bearer
     // token; elsewhere the default ACL restricts it to the creating user under
     // a typical profile dir. Replaced whole, so a reader never sees half of it.
-    crate::acp::atomic_file::replace_private(&path, json.as_bytes())
-        .map_err(|e| McpOAuthError::Keychain(format!("write: {e}")))?;
-    Ok(())
+    match crate::acp::atomic_file::replace_private_tracked(&path, json.as_bytes()) {
+        // The token is stored and in use. Only a crash right now could undo it.
+        Err(e) if e.landed => {
+            log::warn!("[mcp-oauth] stored token not synced to disk: {}", e.source);
+            Ok(())
+        }
+        Err(e) => Err(McpOAuthError::Keychain(format!("write: {}", e.source))),
+        Ok(()) => Ok(()),
+    }
 }
 
 pub fn delete_stored_token(server_url: &str) -> Result<(), McpOAuthError> {

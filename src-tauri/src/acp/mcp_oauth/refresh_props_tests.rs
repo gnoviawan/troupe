@@ -330,17 +330,50 @@ fn a_token_file_is_replaced_whole() {
     assert_eq!(mode.mode() & 0o777, 0o600, "only its owner may read it");
 }
 
-/// A write that fails may have replaced the file first, so an older refresh must not count on it.
+/// A new token that is in place counts, though the folder could not be synced: the sign-in worked,
+/// and an older refresh must not touch it.
+#[cfg(unix)]
 #[test]
-fn a_write_that_fails_counts_as_a_change() {
-    let _tokens = TokenDirGuard::new("refresh-failed");
-    let url = "http://127.0.0.1:9/failed";
+fn a_token_in_place_counts_even_if_it_is_not_synced() {
+    let _tokens = TokenDirGuard::new("refresh-landed");
+    let url = "http://127.0.0.1:9/landed";
+    act(url, "old".to_owned(), Some((true, true)));
     let before = token_generation(url);
-    let failed = || Err(McpOAuthError::Keychain("the disk is full".to_owned()));
-    assert!(change_token(url, None, failed).is_err());
+    let path = token_file_path(url).expect("a path");
+    let folder = path.parent().expect("a folder");
+    crate::acp::atomic_file::sync_fault::during(folder, || {
+        act(url, "new".to_owned(), Some((false, true)))
+    });
     assert_eq!(token_generation(url), before + 1);
     let late = change_token(url, Some(before), || panic!("an older answer is dropped"));
     assert!(matches!(late, Ok(false)));
+    let stored = load_stored_token(url).expect("a whole file");
+    assert_eq!(stored.expect("a token").access_token, "new");
+}
+
+/// A write that changed nothing doesn't count. The clients take a new generation for a finished
+/// sign-in, and a refresh would throw its answer away.
+#[test]
+fn a_write_that_fails_does_not_count() {
+    let tokens = TokenDirGuard::new("refresh-failed");
+    let url = "http://127.0.0.1:9/failed";
+    let before = token_generation(url);
+    // A file where the token folder should be.
+    let folder = token_file_path(url).expect("a path");
+    let folder = folder.parent().expect("a folder");
+    std::fs::write(folder, "in the way").expect("a file");
+    let token = StoredToken {
+        access_token: "new".to_owned(),
+        refresh_token: None,
+        expires_at: None,
+        client_id: "client".to_owned(),
+        issuer: url.to_owned(),
+        server_url: url.to_owned(),
+    };
+    assert!(store_token(url, &token).is_err());
+    assert_eq!(token_generation(url), before);
+    std::fs::remove_file(folder).expect("the file");
+    drop(tokens);
 }
 
 /// Slow file access for one server holds up only that server.
