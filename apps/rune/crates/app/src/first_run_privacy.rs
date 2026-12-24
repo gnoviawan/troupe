@@ -1,12 +1,13 @@
 //! Onboarding's privacy step (`PrivacyStep.tsx`): the two consent switches, usage stats on and
-//! error reports off, saved by Continue. The state is `privacy`. The server setup wizard asks
-//! the same two questions.
+//! error reports off, and the optional question about where the user heard of Troupe, saved by
+//! Continue. The state is `privacy`. The server setup wizard asks only the first two.
 
-use model::privacy::{Answers, copy, never_sent};
+use model::privacy::{ACQUISITION_OPTIONS, Answers, copy, never_sent};
 use model::setup::{AGENTS_STEP, PRIVACY_STEP};
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
-use ui::settings::{card, notice, switch_row_with};
+use ui::overlay::Select;
+use ui::settings::{card, notice, setting_stacked, switch_row_with};
 use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS};
 use ui::{Button, ButtonSize};
 
@@ -55,6 +56,36 @@ fn answer_rows(t: &Tokens, prefix: &str, answers: Answers, locked: bool, set: fn
     )
 }
 
+/// The step's column (480) less the card's borders and the row's padding.
+const ACQUISITION_WIDTH: f32 = 446.0;
+
+fn acquisition_card(s: &State, t: &Tokens, finger: bool, layer: &mut Vec<El>) -> El {
+    let step = &s.session.privacy.step;
+    let select = Select::new("heard-from", &ACQUISITION_OPTIONS.map(|(_, label)| label))
+        .value(step.heard_from)
+        .placeholder(copy("acquisition.placeholder"))
+        .label(copy("acquisition.label"))
+        .width(ACQUISITION_WIDTH)
+        .height(32.0)
+        .text_size(12.0)
+        .touch(finger)
+        .wrap_options(finger)
+        .open(step.heard_from_open)
+        .on_open(|s: &mut State| s.session.privacy.step.heard_from_open = true)
+        .on_pick(|s: &mut State, picked: usize| {
+            let step = &mut s.session.privacy.step;
+            step.heard_from_open = false;
+            step.heard_from = Some(picked);
+        })
+        .on_close(|s: &mut State| s.session.privacy.step.heard_from_open = false)
+        .build(t, layer);
+    card(
+        t,
+        "onboarding-acquisition",
+        vec![setting_stacked(t, "onboarding-heard-from", copy("acquisition.label"), copy("acquisition.description"), select)],
+    )
+}
+
 /// The server setup wizard's two questions (`ServerSetupPrivacy.tsx`).
 pub(crate) fn setup_questions(s: &State, t: &Tokens) -> El {
     let c = &t.colors;
@@ -74,7 +105,7 @@ pub(crate) fn setup_questions(s: &State, t: &Tokens) -> El {
         .child(answer_rows(t, "setup-privacy", w.privacy, w.submitting, |s, answers| s.first_run.wizard.privacy = answers))
 }
 
-pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
+pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let finger = phone || ui::pointer::coarse();
     let p = &s.session.privacy;
     let off = p.view.as_ref().and_then(model::privacy::View::off_reason);
@@ -97,9 +128,11 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool) -> El {
         content = content.child(retry_notice(t, "privacy-save-error", copy("error.save"), p.step.saving, finger, State::privacy_step_save));
     }
     let ping = [Part::Words(copy("onboarding.ping")), Part::Words(copy("anonymous.description"))];
-    content = content
-        .child(answer_rows(t, "onboarding-privacy", p.step_answers(), locked, |s, answers| s.session.privacy.step.edited = Some(answers)))
-        .child(sentence_with_docs(t, &ping, finger));
+    content = content.child(answer_rows(t, "onboarding-privacy", p.step_answers(), locked, |s, answers| s.session.privacy.step.edited = Some(answers)));
+    if p.asks_acquisition() {
+        content = content.child(acquisition_card(s, t, finger, layer));
+    }
+    content = content.child(sentence_with_docs(t, &ping, finger));
 
     let without_saving = (p.view.is_none() && p.error.is_some()) || not_saved;
     let next = touch(

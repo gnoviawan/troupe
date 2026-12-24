@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::agent_usage::AgentUsage;
@@ -14,6 +15,7 @@ pub enum Tier {
     Anonymous,
     Usage,
     Errors,
+    Website,
 }
 
 impl Tier {
@@ -22,6 +24,7 @@ impl Tier {
             Self::Anonymous => "Anonymous ping",
             Self::Usage => "Usage stats",
             Self::Errors => "Error reports",
+            Self::Website => "Website visits",
         }
     }
 }
@@ -32,6 +35,7 @@ pub enum PropType {
     Integer,
     Boolean,
     Hex64,
+    Slug,
     OneOf(&'static [&'static str]),
     /// `agent:class:stage` of an [`AgentFailure`].
     Fingerprint,
@@ -49,6 +53,7 @@ impl PropType {
             Self::Integer => "integer".into(),
             Self::Boolean => "boolean".into(),
             Self::Hex64 => "hex64".into(),
+            Self::Slug => "slug".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
             Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
@@ -308,6 +313,15 @@ const ONBOARDING_STEP: EventSpec = EventSpec {
     ],
 };
 
+const ACQUISITION_ANSWERED: EventSpec = EventSpec {
+    name: "acquisition_answered",
+    tier: Tier::Usage,
+    sent_when: "Once, if you answer \"How did you hear about Troupe?\" in onboarding",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[("source", PropType::OneOf(AcquisitionSource::VALUES))],
+};
+
 pub const CATALOG: &[EventSpec] = &[
     DAILY_PING,
     TELEMETRY_OPTED_OUT,
@@ -327,11 +341,42 @@ pub const CATALOG: &[EventSpec] = &[
     CHAT_OPENS_DAILY,
     INSTALL_OWNER_OBSERVED,
     ONBOARDING_STEP,
+    ACQUISITION_ANSWERED,
     EXCEPTION,
     AGENT_FAILED,
     WRITER_UNHEALTHY,
     UPDATE_FAILED,
 ];
+
+const LANDING_VIEWED: EventSpec = EventSpec {
+    name: "landing_viewed",
+    tier: Tier::Website,
+    sent_when: "Each page you open on usetroupe.dev, except the docs",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("page", PropType::OneOf(LandingPage::VALUES)),
+        ("utm_source", PropType::Slug),
+        ("utm_campaign", PropType::Slug),
+    ],
+};
+
+const DOWNLOAD_CLICKED: EventSpec = EventSpec {
+    name: "download_clicked",
+    tier: Tier::Website,
+    sent_when: "Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("page", PropType::OneOf(LandingPage::VALUES)),
+        ("os", PropType::OneOf(Os::VALUES)),
+        ("channel", PropType::OneOf(Channel::VALUES)),
+        ("utm_source", PropType::Slug),
+        ("utm_campaign", PropType::Slug),
+    ],
+};
+
+pub const WEBSITE_EVENTS: &[EventSpec] = &[LANDING_VIEWED, DOWNLOAD_CLICKED];
 
 /// An event the Troupe Connect service sends for a signed-in account, keyed by
 /// its owner hash. Hosts never record these; they are listed here so the
@@ -391,6 +436,7 @@ pub enum TelemetryEvent {
         step: OnboardingStep,
         outcome: StepOutcome,
     },
+    AcquisitionAnswered(AcquisitionSource),
 }
 
 impl TelemetryEvent {
@@ -418,6 +464,7 @@ impl TelemetryEvent {
             Self::ChatOpensDaily(_) => &CHAT_OPENS_DAILY,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
             Self::OnboardingStep { .. } => &ONBOARDING_STEP,
+            Self::AcquisitionAnswered(_) => &ACQUISITION_ANSWERED,
         }
     }
 
@@ -440,6 +487,9 @@ impl TelemetryEvent {
                 props.insert("arch".into(), ping.arch.as_str().into());
                 props.insert("channel".into(), ping.channel.as_str().into());
                 props.insert("surface".into(), ping.surface.as_str().into());
+            }
+            Self::AcquisitionAnswered(source) => {
+                props.insert("source".into(), source.as_str().into());
             }
             Self::OnboardingStep { step, outcome } => {
                 props.insert("step".into(), step.as_str().into());
@@ -785,6 +835,32 @@ impl Channel {
     }
 }
 
+wire_enum!(
+    #[derive(Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    AcquisitionSource {
+        Github => "github",
+        X => "x",
+        Youtube => "youtube",
+        Friend => "friend",
+        Search => "search",
+        Newsletter => "newsletter",
+        Other => "other",
+    }
+);
+
+wire_enum!(LandingPage {
+    Home => "home",
+    Features => "features",
+    Pricing => "pricing",
+    Faq => "faq",
+    Compare => "compare",
+    Privacy => "privacy",
+    Terms => "terms",
+    Testimonials => "testimonials",
+    Other => "other",
+});
+
 wire_enum!(Surface {
     Desktop => "desktop",
     Server => "server",
@@ -810,9 +886,12 @@ wire_enum!(
     }
 );
 
+fn all_specs() -> impl Iterator<Item = &'static EventSpec> {
+    CATALOG.iter().chain(WEBSITE_EVENTS)
+}
+
 pub fn catalog_json() -> Value {
-    let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
-        .iter()
+    let events: BTreeMap<&str, BTreeMap<&str, Value>> = all_specs()
         .map(|spec| {
             let keys: BTreeMap<&str, Value> = spec
                 .properties
@@ -831,8 +910,7 @@ pub fn catalog_json() -> Value {
 }
 
 pub fn event_docs_json() -> Value {
-    let events: BTreeMap<&str, Value> = CATALOG
-        .iter()
+    let events: BTreeMap<&str, Value> = all_specs()
         .map(|spec| {
             let docs = serde_json::json!({
                 "tier": spec.tier.label(),

@@ -14,7 +14,7 @@ const STRUCTURED_TYPES: Record<string, string> = {
   exception_list: 'error message and stack trace',
   debug_images: 'build ID, memory address and size of the crashed program'
 }
-const MAX_LISTED_CHOICES = 8
+const MAX_LISTED_CHOICES = 9
 /** Ranges such as `opens_200_400ms` and `opens_1000_2000ms` list from low to high. */
 const byNumberThenName = new Intl.Collator('en', { numeric: true }).compare
 

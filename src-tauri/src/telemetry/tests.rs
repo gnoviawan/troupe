@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 
-use super::catalog::{AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
+use super::catalog::{AcquisitionSource, AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
 use super::heartbeat::{self, Tick};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
 use super::state::{self, Choice};
@@ -201,6 +201,117 @@ fn unknown_consent_fields_are_refused() {
             ..ConsentChange::default()
         }
     );
+}
+
+fn onboarding_answers(usage: Choice) -> ConsentChange {
+    ConsentChange {
+        noticed: Some(true),
+        usage: Some(usage),
+        heard_from: Some(AcquisitionSource::Youtube),
+        ..ConsentChange::default()
+    }
+}
+
+#[test]
+fn the_onboarding_answer_is_sent_with_usage_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+
+    let queue = telemetry.pending.lock().queue.clone();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        queue[0].event,
+        TelemetryEvent::AcquisitionAnswered(AcquisitionSource::Youtube)
+    );
+    assert_eq!(
+        serde_json::Value::Object(queue[0].event.properties()),
+        serde_json::json!({ "source": "youtube" })
+    );
+}
+
+#[tokio::test]
+async fn the_onboarding_answer_wakes_the_sender_instead_of_waiting_for_the_next_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(sender_woken(&telemetry).await);
+}
+
+#[test]
+fn the_onboarding_answer_is_dropped_with_usage_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Denied))
+        .unwrap();
+    assert!(queued_names(&telemetry).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_is_dropped_by_an_off_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::DoNotTrack),
+    };
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(queued_names(&telemetry).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_is_sent_once_even_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    for usage in [Choice::Denied, Choice::Granted, Choice::Granted] {
+        telemetry.update(&onboarding_answers(usage)).unwrap();
+    }
+    assert_eq!(queued_names(&telemetry), vec!["acquisition_answered"]);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&batch);
+
+    let restarted = open_without_off_switch(dir.path());
+    restarted
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(queued_names(&restarted).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_waits_when_its_grant_is_older_than_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    let refused = telemetry
+        .update(&onboarding_answers(Choice::Denied))
+        .unwrap();
+    let grant = |consent_count| ConsentChange {
+        consent_count: Some(consent_count),
+        ..onboarding_answers(Choice::Granted)
+    };
+
+    telemetry.update(&grant(acted_on)).unwrap();
+    assert!(!queued_names(&telemetry).contains(&"acquisition_answered"));
+
+    telemetry.update(&grant(refused.consent_count)).unwrap();
+    assert!(queued_names(&telemetry).contains(&"acquisition_answered"));
+}
+
+#[test]
+fn the_onboarding_answer_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    let on_disk = std::fs::read_to_string(state::state_path(dir.path())).unwrap();
+    assert!(!on_disk.contains("youtube"), "{on_disk}");
 }
 
 #[test]
