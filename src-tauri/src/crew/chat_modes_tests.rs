@@ -466,11 +466,11 @@ fn the_memory_outlives_a_restart_for_the_chats_of_members() {
 
 #[test]
 fn a_chat_is_owed_a_new_choice_or_the_mode_it_had() {
-    let memory = |set, before, chosen, start: Option<&str>| ChatMode {
+    let memory = |set, before, chosen, start| ChatMode {
         set: some(set),
         before,
         chosen,
-        start: start.map(str::to_string),
+        start,
     };
     let after_a_group = memory("default", some("auto"), some("auto"), None);
     assert_eq!(after_a_group.owed(Some("auto")), some("auto"));
