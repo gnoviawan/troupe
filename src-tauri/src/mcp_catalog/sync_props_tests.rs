@@ -9,7 +9,7 @@
 //! - After a sync that cursor is now, and a restart shows the same catalog.
 //! - A full crawl is left for a sample snapshot and for damaged files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -98,7 +98,8 @@ impl Snapshot {
     }
 }
 
-/// The service's state, driven as `sync_source`, `store` and `sync_once` drive it.
+/// The service's state. Its methods stand in for the service's own `sync_source`, `store` and
+/// `sync_once`, which need a server to crawl; `sync_tests.rs` runs those.
 struct Host {
     snapshot: Snapshot,
     loaded: Option<LoadedCatalog>,
@@ -121,14 +122,20 @@ impl Host {
         fold_cache(base, cache)
     }
 
+    /// Where the next crawl starts. The service keeps this from the first time it asks, even
+    /// when the crawl then fails.
+    fn source(&mut self, dir: &Path, snapshot: &McpCatalogSource) -> McpCatalogSource {
+        if let Some(loaded) = &self.loaded {
+            return loaded.source.clone();
+        }
+        let stored = || stored_source(dir, snapshot);
+        self.cursor.get_or_insert_with(stored).clone()
+    }
+
     /// Syncs, and says whether that took a full crawl, and how many crawls.
     fn sync(&mut self, dir: &Path, registry: &Registry, now: i64) -> (bool, usize) {
         let snapshot = self.snapshot.catalog(registry).source;
-        let source = match (&self.loaded, &self.cursor) {
-            (Some(loaded), _) => loaded.source.clone(),
-            (None, Some(cursor)) => cursor.clone(),
-            (None, None) => stored_source(dir, &snapshot),
-        };
+        let source = self.source(dir, &snapshot);
         let mut plan = SyncPlan::for_catalog(&source);
         for crawls in 1.. {
             let delta = registry.crawl(plan, now);
@@ -168,6 +175,8 @@ enum Damage {
 enum Step {
     Change(&'static str, bool),
     Sync,
+    /// A sync whose crawl fails or is stopped.
+    FailedSync,
     Load,
     Restart,
     /// To a release whose snapshot is from this share of the time since the current one.
@@ -194,6 +203,7 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         6 => change(),
         5 => Just(Step::Sync),
+        1 => Just(Step::FailedSync),
         1 => Just(Step::Load),
         2 => Just(Step::Restart),
         2 => share.prop_map(Step::Upgrade),
@@ -212,7 +222,7 @@ fn episode() -> impl Strategy<Value = Vec<Step>> {
             Step::Upgrade(0.5),
         ][..],
     );
-    let loaded = prop_oneof![Just(None), Just(Some(Step::Load))];
+    let loaded = select(&[None, Some(Step::Load), Some(Step::FailedSync)][..]);
     (change(), started, loaded, damage(), change()).prop_map(
         |(first, started, loaded, damage, last)| {
             let mut steps = vec![first, Step::Sync, started];
@@ -277,6 +287,7 @@ proptest! {
         let mut damaged = false;
         // The second of the last full crawl a sample release can still use.
         let mut filled: Option<i64> = None;
+        let mut syncs = BTreeSet::new();
         let mut last_stamp: Option<Vec<u8>> = None;
         for step in &steps {
             now += 1;
@@ -300,6 +311,7 @@ proptest! {
                         prop_assert_eq!(full, sample && !usable, "a full crawl, in {:?}", steps);
                     }
                     (damaged, filled) = (false, Some(now));
+                    syncs.insert(now);
                     let restarted = Host::started(host.snapshot).load(dir, &registry);
                     for (catalog, when) in [
                         (Some(&restarted), "after a restart"),
@@ -310,6 +322,10 @@ proptest! {
                         prop_assert!(!catalog.source.sample, "still a sample {}", when);
                         check(catalog, &registry, when)?;
                     }
+                }
+                Step::FailedSync => {
+                    let snapshot = host.snapshot.catalog(&registry).source;
+                    host.source(dir, &snapshot);
                 }
                 Step::Load => {
                     if host.loaded.is_none() {
@@ -323,16 +339,16 @@ proptest! {
                 Step::Upgrade(share) => {
                     let from = host.snapshot.second;
                     let mut second = from + ((now - from) as f64 * share) as i64;
-                    // A sample from the instant of the last sync could be extended by a delta
-                    // once both files are lost. Real cursors have milliseconds, so leave it out.
-                    if sample && filled == Some(second) {
+                    // A sample from the instant of a sync could be extended by a delta once the
+                    // files are lost. Real cursors have milliseconds, so leave that out.
+                    while sample && syncs.contains(&second) {
                         second += 1;
                     }
                     host = Host::started(Snapshot { second, sample });
                 }
                 Step::UpgradeToSync => {
-                    let tie = i64::from(sample);
-                    let second = filled.map_or(0, |at| at + tie).max(host.snapshot.second);
+                    let after = i64::from(sample);
+                    let second = filled.map_or(0, |at| at + after).max(host.snapshot.second);
                     host = Host::started(Snapshot { second, sample });
                 }
                 Step::Damage(cache, stamp) => {
