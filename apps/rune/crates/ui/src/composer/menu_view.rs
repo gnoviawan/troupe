@@ -4,6 +4,7 @@ use rune::{El, Icon, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::glyphs;
 use super::menu::{FILES, FOLDERS, Item, Row, Section};
 use super::view::{Hooks, MenuView};
@@ -170,6 +171,6 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
     let surface = col().key(format!("{key}-menu")).role("listbox").w_full().padding(PANEL_PAD);
     crate::overlay::popover_surface(t, surface, 12.0)
         .children(menu.title.as_deref().map(|title| back_row(t, key, title, &menu.crumb, hooks)))
-        .child(list)
+        .child(list.thin_bar(t))
         .children(more.map(|words| notice(t, words).key(format!("{key}-more"))))
 }

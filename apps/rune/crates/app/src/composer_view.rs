@@ -4,6 +4,7 @@
 
 use rune::{El, col, el};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::composer::view::{self, Place, Spec};
 
 use crate::State;
@@ -213,7 +214,8 @@ pub fn launcher(s: &State, t: &'static Tokens, project_id: &str, name: &str) -> 
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .children(s.launcher_worktree_card(t, project_id)),
+                .children(s.launcher_worktree_card(t, project_id))
+                .thin_bar(t),
         )
         .child(el().key("launcher-tab-bar").h(44.0));
     el().key(format!("launcher-{project_id}")).w_full().h_full().grow(1.0).child(glow(t, project_id)).child(block)

@@ -1,6 +1,7 @@
 //! The SSH host library (`SSHHostsView`, `SSHHostRow`): search, group sections, tags,
 //! the host menu, and "Open another session" when a host already has a session.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::ssh::library::{self, HostSection};
 use model::ssh::{Profile, Status};
@@ -86,7 +87,8 @@ pub fn hosts_view(s: &State, t: &'static Tokens) -> El {
                         .w_full()
                         .items_center()
                         .child(list.w_full().max_w(880.0).px(16.0).pt(16.0).pb(24.0)),
-                ),
+                )
+                .thin_bar(t),
         )
 }
 

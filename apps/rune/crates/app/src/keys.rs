@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::ThinBar as _;
 use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
@@ -539,7 +540,7 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         )
         .modal_surface(true, |s: &mut State| s.close(MENU));
     layer.push(

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use model::workspace::Tab;
 use rune::{El, col, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::chat::{Lenses, Reader};
 use ui::overlay::dialog::{Dialog, DialogKind};
 use ui::overlay::{Menu, MenuItem};
@@ -520,7 +521,8 @@ fn link_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .max_h(160.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(url).font(MONO_XS).color(c.muted_foreground).wrap_anywhere());
+        .child(text(url).font(MONO_XS).color(c.muted_foreground).wrap_anywhere())
+        .thin_bar(t);
     Dialog::new("link-confirm", "Open external link?")
         .kind(DialogKind::Alert)
         .child(address)
