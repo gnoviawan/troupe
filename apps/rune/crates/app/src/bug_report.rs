@@ -229,8 +229,9 @@ impl State {
 
     /// Offers the crash the desktop read at launch, redacted with the host's own rules so the
     /// crash file and the application log never carry a secret or the user's home path into the
-    /// report. The prompt opens now and sends nothing: its Report a bug button only opens the
-    /// report dialog.
+    /// report. The prompt opens now and files nothing: its Report a bug button only opens the
+    /// report dialog. The crash also goes to the host once the prompt closes, for its error
+    /// reports (`client_reports`).
     pub fn offer_crash(&mut self, summary: String, log: Option<String>) {
         let summary = bug_report::redact::redact_text(&summary);
         if summary.trim().is_empty() {
@@ -241,6 +242,7 @@ impl State {
             summary.chars().count(),
             if log.is_some() { "attached" } else { "none" }
         );
+        self.report_crash_file(&summary, false);
         let log = log.map(|log| bug_report::redact::redact_text(&log));
         self.bug.crash = Some(Crash { summary, log });
         self.overlays.open(CRASH_KEY);
@@ -803,8 +805,8 @@ fn caption(t: &Tokens, words: &str) -> El {
 /// Most characters of the crash file the prompt previews; the full text goes in the report.
 const CRASH_PREVIEW_CHARS: usize = 4000;
 
-/// The crash prompt: what closed unexpectedly, with the report action. A prompt never sends
-/// anything; only the report dialog's Submit does, after the user sees its preview.
+/// The crash prompt: what closed unexpectedly, with the report action. The prompt never files a
+/// bug report; only the report dialog's Submit does, after the user sees its preview.
 fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let (true, Some(crash)) = (s.overlays.is_open(CRASH_KEY), &s.bug.crash) else {
         return;
@@ -828,7 +830,7 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .on_press(|s: &mut State| s.report_crash());
     Dialog::new(CRASH_KEY, "Troupe closed unexpectedly")
         .title_icon(icon(glyph("Bug"), 16.0).key("crash-title-icon").color(c.muted_foreground).a11y_hidden())
-        .description("Troupe Rune closed unexpectedly on the last start. A report attaches the crash details and the application log; nothing is sent until you submit it.")
+        .description("Troupe Rune closed unexpectedly on the last start. A bug report attaches the crash details and the application log, and is filed only when you submit it.")
         .width(560.0)
         .child(
             col()

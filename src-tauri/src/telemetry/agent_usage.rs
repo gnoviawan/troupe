@@ -1,25 +1,16 @@
-//! Turns and tokens per agent and model, one event a day for each pair. The
-//! running totals live in `agent_usage.json`, so a day that ended while the
-//! host was off is sent at the next start.
-
-use std::path::{Path, PathBuf};
+//! Turns and tokens per agent and model, one event a day for each pair.
 
 use agent_client_protocol::schema::v1::PromptResponse;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sha2::{Digest, Sha256};
 
-use super::catalog::{AgentKind, TelemetryEvent, Tier};
+use super::catalog::{AgentKind, TelemetryEvent};
+use super::daily::DailyTotals;
 use super::model_kind::ModelKind;
-use super::sender::Queued;
-use super::state::InstallId;
-use super::{policy, start_of_utc_day, utc_day, write_owner_only, Telemetry};
+use super::Telemetry;
 
 pub const FILE: &str = "agent_usage.json";
-pub const FORCE_ENV: &str = "TROUPE_TELEMETRY_FLUSH_DAY";
-/// The ingest Worker rejects a batch that holds an event older than 30 days.
-const KEEP_DAYS: i64 = 28;
 /// The ingest Worker rejects a larger integer.
 const MAX_WIRE_INTEGER: u64 = (1 << 53) - 1;
 
@@ -171,6 +162,15 @@ pub struct AgentUsage {
 }
 
 impl AgentUsage {
+    fn none(agent: AgentKind, model: ModelKind) -> Self {
+        Self {
+            agent,
+            model,
+            turns: 0,
+            tokens: None,
+        }
+    }
+
     pub fn properties(&self) -> Map<String, Value> {
         let mut props = Map::new();
         props.insert("agent".into(), self.agent.as_str().into());
@@ -195,199 +195,28 @@ impl AgentUsage {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DayUsage {
-    pub day: i64,
-    pub usage: AgentUsage,
-}
+impl DailyTotals for AgentUsage {
+    const FILE: &'static str = FILE;
 
-impl DayUsage {
-    /// The same day, agent and model always make the same event id, so PostHog
-    /// keeps one of a send that was repeated after a crash.
-    fn queued(&self, install_id: InstallId) -> Queued {
-        let key = format!(
-            "agent_usage_daily:{}:{}:{}:{}",
-            install_id.to_wire(),
-            self.day,
-            self.usage.agent.as_str(),
-            self.usage.model.as_str()
-        );
-        let mut bytes = [0; 16];
-        bytes.copy_from_slice(&Sha256::digest(key.as_bytes())[..16]);
-        let noon = start_of_utc_day(self.day) + chrono::Duration::hours(12);
-        Queued {
-            uuid: uuid::Builder::from_random_bytes(bytes).into_uuid(),
-            ..Queued::new(
-                TelemetryEvent::AgentUsageDaily(self.usage),
-                install_id,
-                noon,
-            )
-        }
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct UsageLog {
-    /// The install ID the totals were counted under. Totals of an earlier ID
-    /// never leave under a new one.
-    pub install_id: Option<InstallId>,
-    pub days: Vec<DayUsage>,
-    #[serde(skip)]
-    unsaved: bool,
-}
-
-impl UsageLog {
-    fn add(&mut self, install_id: InstallId, day: i64, turn: FinishedTurn) {
-        self.prune(Some(install_id), day);
-        self.install_id = Some(install_id);
-        self.unsaved = true;
-        let counted = self.row(day, turn.agent, turn.model);
-        counted.turns = counted.turns.saturating_add(1);
-        for (model, tokens) in turn.tokens {
-            let used = self.row(day, turn.agent, model);
-            used.tokens = Some(used.tokens.unwrap_or_default().plus(tokens));
-        }
+    fn key(&self) -> String {
+        format!("{}:{}", self.agent.as_str(), self.model.as_str())
     }
 
-    fn row(&mut self, day: i64, agent: AgentKind, model: ModelKind) -> &mut AgentUsage {
-        let known = self
-            .days
-            .iter()
-            .position(|row| row.day == day && row.usage.agent == agent && row.usage.model == model);
-        let at = known.unwrap_or_else(|| {
-            self.days.push(DayUsage {
-                day,
-                usage: AgentUsage {
-                    agent,
-                    model,
-                    turns: 0,
-                    tokens: None,
-                },
-            });
-            self.days.len() - 1
-        });
-        &mut self.days[at].usage
+    fn event(&self) -> TelemetryEvent {
+        TelemetryEvent::AgentUsageDaily(*self)
     }
-
-    /// Keeps what may still be sent: nothing without an `owner` (usage stats
-    /// are off), nothing another install ID counted, no day too old to accept.
-    fn prune(&mut self, owner: Option<InstallId>, today: i64) {
-        let before = self.days.len();
-        if owner.is_none() || self.install_id != owner {
-            self.days.clear();
-        }
-        self.days.retain(|row| row.day >= today - KEEP_DAYS);
-        self.unsaved |= self.days.len() != before;
-    }
-
-    /// Drops the finished days in `batch`. A total that grew since it was
-    /// queued stays and is sent again under the same event id.
-    fn forget_sent(&mut self, batch: &[Queued], today: i64) {
-        let Some(install_id) = self.install_id else {
-            return;
-        };
-        let before = self.days.len();
-        self.days.retain(|row| {
-            let sent = row.queued(install_id);
-            row.day >= today
-                || !batch
-                    .iter()
-                    .any(|queued| queued.uuid == sent.uuid && queued.event == sent.event)
-        });
-        self.unsaved |= self.days.len() != before;
-    }
-}
-
-fn path(dir: &Path) -> PathBuf {
-    dir.join(FILE)
-}
-
-pub fn load(dir: &Path) -> UsageLog {
-    std::fs::read(path(dir))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
-fn save(dir: &Path, log: &UsageLog) -> std::io::Result<()> {
-    if log.days.is_empty() {
-        return match std::fs::remove_file(path(dir)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        };
-    }
-    write_owner_only(dir, FILE, log)
 }
 
 impl Telemetry {
     /// `true` when the turn was counted and the totals need a save.
     pub(super) fn count_agent_turn(&self, turn: FinishedTurn, now: DateTime<Utc>) -> bool {
-        let state = self.state.lock();
-        if !policy::allowed(Tier::Usage, &state, &self.env.lock()) {
-            return false;
-        }
-        self.agent_usage
-            .lock()
-            .add(state.install_id, utc_day(now), turn);
-        true
-    }
-
-    pub(super) fn prune_agent_usage(&self, now: DateTime<Utc>) {
-        let state = self.state.lock();
-        let owner =
-            policy::allowed(Tier::Usage, &state, &self.env.lock()).then_some(state.install_id);
-        self.agent_usage.lock().prune(owner, utc_day(now));
-        drop(state);
-        self.save_agent_usage();
-    }
-
-    /// Queues the totals of every finished day. They follow the ping's spread
-    /// over the first hour, so hosts do not all send at 00:00 UTC.
-    pub(super) fn queue_agent_usage(&self, now: DateTime<Utc>) {
-        self.prune_agent_usage(now);
-        let forced = self
-            .agent_usage_forced
-            .swap(false, std::sync::atomic::Ordering::Relaxed);
-        let today = utc_day(now);
-        let state = self.state.lock();
-        if !policy::allowed(Tier::Usage, &state, &self.env.lock()) {
-            return;
-        }
-        let log = self.agent_usage.lock();
-        if log.install_id != Some(state.install_id) {
-            return;
-        }
-        let mut pending = self.pending.lock();
-        let due = pending.ping_due.is_none_or(|(_, due)| now >= due);
-        for row in &log.days {
-            let queued = row.queued(state.install_id);
-            let wanted = forced || (due && row.day < today);
-            if wanted && !pending.queue.iter().any(|other| other.uuid == queued.uuid) {
-                pending.queue.push(queued);
+        self.count_today(&self.agent_usage, now, |log, today| {
+            let counted = log.row(today, AgentUsage::none(turn.agent, turn.model));
+            counted.turns = counted.turns.saturating_add(1);
+            for (model, tokens) in turn.tokens {
+                let used = log.row(today, AgentUsage::none(turn.agent, model));
+                used.tokens = Some(used.tokens.unwrap_or_default().plus(tokens));
             }
-        }
-    }
-
-    pub(super) fn forget_sent_agent_usage(&self, batch: &[Queued], now: DateTime<Utc>) {
-        self.agent_usage.lock().forget_sent(batch, utc_day(now));
-        self.save_agent_usage();
-    }
-
-    /// Writes the newest totals once, whoever calls. The file lock is held over
-    /// the copy and the write, so an older copy never lands on a newer one.
-    pub(super) fn save_agent_usage(&self) {
-        let _file = self.agent_usage_file.lock();
-        let log = {
-            let mut log = self.agent_usage.lock();
-            if !std::mem::take(&mut log.unsaved) {
-                return;
-            }
-            log.clone()
-        };
-        if let Err(error) = save(&self.dir, &log) {
-            self.agent_usage.lock().unsaved = true;
-            tracing::warn!(target: "telemetry", %error, "could not write agent_usage.json");
-        }
+        })
     }
 }

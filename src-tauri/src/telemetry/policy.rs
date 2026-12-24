@@ -103,5 +103,6 @@ pub fn allowed(tier: Tier, state: &TelemetryState, env: &EnvSwitches) -> bool {
         Tier::Anonymous => state.anonymous,
         Tier::Usage => state.noticed_at_ms.is_some() && state.usage != Choice::Denied,
         Tier::Errors => state.errors == Choice::Granted,
+        Tier::Website => false,
     }
 }

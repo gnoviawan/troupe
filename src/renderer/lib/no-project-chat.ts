@@ -1,6 +1,7 @@
 import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import { toast } from 'sonner'
 import { UNTITLED_HOST_TITLE } from '@/lib/acp-history-persistence'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { focusComposerWhenReady } from '@/lib/focus-composer'
 import { logFrontendError } from '@/lib/log-api'
 import { navigateToChatSession, navigateToWorkspaceRoot } from '@/lib/router-navigate'
@@ -103,6 +104,7 @@ export function openNoProjectHistoryChat(
   kind: NoProjectChat,
   source: string
 ): void {
+  chatOpenAsked(sessionId)
   showNoProjectChat(sessionId, kind, source)
   void useAcpStore
     .getState()

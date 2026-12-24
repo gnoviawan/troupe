@@ -3,9 +3,11 @@
 
 use client::http::{HttpError, Method};
 use model::privacy::copy;
-use rune::Runtime;
+use rune::{Cx, El, Env, Runtime, Span, col, text};
 use serde_json::{Value, json};
+use ui::type_::TEXT_XS_RELAXED;
 
+use super::{Part, sentence};
 use crate::State;
 use crate::privacy::PrivacyFetch;
 use crate::tests::{loaded, present, runtime_with, tap};
@@ -59,7 +61,9 @@ fn the_page_reads_consent_from_the_host_and_saves_each_change() {
     answer(&mut rt, Ok(view(Value::Null, Value::Null)));
     tap(&mut rt, "telemetry-errors-switch");
     assert_eq!(last_save(&rt), Some(json!({ "errors": "granted", "noticed": true })));
-    answer(&mut rt, Ok(view(Value::Null, Value::Null)));
+    let mut granted = view(Value::Null, Value::Null);
+    granted["errors"] = json!("granted");
+    answer(&mut rt, Ok(granted));
     tap(&mut rt, "telemetry-anonymous-switch");
     assert_eq!(last_save(&rt), Some(json!({ "anonymous": false })));
     answer(&mut rt, Ok(view(Value::Null, Value::Null)));
@@ -92,9 +96,39 @@ fn a_phone_gets_44_px_targets_and_a_mouse_keeps_the_small_ones() {
         let mut heights = vec![height(&rt, "privacy-error-retry")];
         tap(&mut rt, "privacy-error-retry");
         answer(&mut rt, Ok(view(Value::Null, Value::Null)));
-        heights.extend(["telemetry-reset-id", "privacy-docs"].map(|key| height(&rt, key)));
+        heights.push(height(&rt, "telemetry-reset-id"));
+        if touch {
+            heights.push(height(&rt, "privacy-docs"));
+        }
         assert!(heights.iter().all(|h| (*h >= 44.0) == touch), "{size:?}: {heights:?}");
     }
+}
+
+#[test]
+fn the_docs_link_ends_its_sentence_for_a_mouse() {
+    let mut rt = open_page((1280.0, 1600.0));
+    answer(&mut rt, Ok(view(Value::Null, Value::Null)));
+    assert!(!present(&rt, "privacy-docs"), "no line of its own");
+    assert!(says(&rt, &format!("{} {}", copy("footnote.after"), copy("docs.link"))));
+    assert!(rt.find_by_role("link", copy("docs.link")).is_ok());
+}
+
+#[test]
+fn a_code_chip_keeps_the_words_around_it_4_px_away() {
+    fn both(s: &State, _: &mut Cx<State>) -> El {
+        let t = s.tokens();
+        let ink = t.colors.foreground;
+        let bare = text("set X=1 first").font(TEXT_XS_RELAXED).spans(vec![Span::new(4, 7).mono()]);
+        col()
+            .items_start()
+            .child(sentence(t, ink, &[Part::Words("set"), Part::Code("X=1"), Part::Words("first")]).key("chip"))
+            .child(bare.key("bare"))
+    }
+    let mut rt = Runtime::new(State::default(), both, (800.0, 200.0), Env::new(true, 1.0));
+    rt.frame(0.0);
+    let width = |key: &str| rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).expect("the line").rect[2];
+    let room = width("chip") - width("bare");
+    assert!((7.0..9.0).contains(&room), "4 px on each side: {room}");
 }
 
 #[test]

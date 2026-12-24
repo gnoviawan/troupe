@@ -317,10 +317,7 @@ pub async fn check_and_apply_update(opts: &UpdateOptions) -> Result<UpdateOutcom
 }
 
 fn report_update_failure(stage: crate::telemetry::catalog::UpdateStage) {
-    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed {
-        stage,
-        surface: crate::telemetry::catalog::Surface::Server,
-    });
+    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed { stage });
 }
 
 /// Restart into the (just-swapped) new binary via self-reexec. `exec` replaces
