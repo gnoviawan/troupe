@@ -12,7 +12,7 @@ use theme::icons as i;
 
 use super::dock::{self, Dock, Tone};
 use super::glyphs::GAUGE;
-use crate::overlay::{Menu as Accounts, MenuItem, Placement};
+use crate::overlay::{Menu as Accounts, MenuItem, PANELS, Placement};
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 use crate::{ButtonPin, ButtonVariant, Spinner};
 
@@ -96,7 +96,8 @@ pub type OnLimit<S> = Rc<dyn Fn(&mut S, LimitAct)>;
 pub fn limit_dock<S: 'static>(t: &'static Tokens, spec: &LimitDock, on: &OnLimit<S>) -> El {
     let mut layer = Vec::new();
     let dock = if spec.at_limit { notice(t, spec, on, &mut layer) } else { warning(t, spec, on, &mut layer) };
-    dock.children(layer)
+    // The menu mounts in the window's own layer, as the composer's own menus do.
+    layer.into_iter().fold(dock, |dock, menu| dock.portal(PANELS, menu))
 }
 
 fn press<S: 'static>(on: &OnLimit<S>, act: LimitAct) -> impl Fn(&mut S) + 'static {
@@ -278,8 +279,9 @@ fn account_menu<S: 'static>(t: &'static Tokens, spec: &LimitDock, menu: &Menu, o
     let mut list = Accounts::new(format!("{}-accounts", spec.key))
         .name("Accounts")
         .width(if phone { 300.0 } else { 260.0 })
-        .anchor_to(spec.key.clone())
-        .placement(Placement::TopStart)
+        .clear_of(spec.key.clone())
+        // The warning's trigger ends its line; a notice's starts one.
+        .placement(if spec.at_limit { Placement::TopStart } else { Placement::TopEnd })
         .touch(phone)
         .open(menu.open);
     for r in &menu.rows {
