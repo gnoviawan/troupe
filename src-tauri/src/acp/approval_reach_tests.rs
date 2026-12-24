@@ -252,8 +252,10 @@ fn the_best_asking_mode_lets_the_agent_act_once_the_user_agrees() {
 #[test]
 fn opencode_has_no_mode_that_asks() {
     for agent in ["opencode", "acp-registry:opencode-v2"] {
-        for mode in ["build", "plan"] {
+        // The last two are made by a user: OpenCode lets those run commands too.
+        for mode in ["build", "plan", "review", "ask"] {
             assert_eq!(rating(agent, mode), Some(acts(NEVER_ASKS)), "{agent} {mode}");
+            assert_eq!(mode_reach_on(agent, mode), NEVER_ASKS, "{agent} {mode}");
             // An ordinary chat starts in one of them, so a device that may not
             // approve may switch between them.
             assert!(!mode_asks_less(None, agent, start_baseline(agent), mode), "{agent} {mode}");
@@ -273,6 +275,21 @@ fn opencode_has_no_mode_that_asks() {
     assert!(setup_asks_less(None, setup("opencode", Some("plan"), true)));
     assert!(!setup_asks_less(None, setup("opencode", Some("build"), false)));
     assert!(unsets_a_known_mode(setup(CLAUDE, Some("default"), false), setup("opencode", None, false)));
+}
+
+/// What only the agent itself says is enough to pick a mode, not to tell the
+/// user that it asks first.
+#[test]
+fn an_agents_own_word_is_told_apart_from_what_its_source_shows() {
+    for (agent, mode, shown) in [
+        (CODEX, "read-only", true), (GOOSE, "approve", true), ("cline", "act", true),
+        ("kilo", "ask", true), ("nca", "plan", true),
+        (CLAUDE, "default", false), (CLAUDE, "dontAsk", false), (ANTIGRAVITY, "default", false),
+        (CURSOR, "ask", false), (DEVIN, "ask", false), ("someone", "default", false),
+    ] {
+        let rating = rating(agent, mode).unwrap();
+        assert_eq!((rating.reach, rating.shown), (ASKS, shown), "{agent} {mode}");
+    }
 }
 
 /// A mode that only plans by its name may still run commands.
@@ -298,7 +315,6 @@ fn a_mode_is_judged_by_its_agent_and_a_name_alone_only_when_it_is_clear() {
     for (agent, mode) in [
         ("someone", "auto"), ("someone", "agent"), ("someone", "smart"), ("someone", "approve"),
         (GOOSE, "architect"), (GOOSE, "default"), ("kilo", "code"), ("kilo", "default"),
-        ("opencode", "manual"), ("opencode", "accept-edits"),
     ] {
         assert_eq!(rating(agent, mode), None, "{agent} {mode}");
         assert_eq!(asking_rank(agent, mode), None, "{agent} {mode}");

@@ -8,6 +8,10 @@
 //! what a person picked stays as long as it asks as much as the turn needs. A
 //! mode chosen for the member counts only as long as it is chosen: when the
 //! choice is gone, the chat's mode is the one it had before the choice.
+//!
+//! "Ask me first" wins over that choice: while the member asks, a chosen mode
+//! that never asks counts as no choice. It stays with the member and is used
+//! again on "Just do it".
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -114,6 +118,11 @@ impl Modes {
         }
     }
 
+    /// Whether the chat offers a mode the host cannot judge.
+    pub(super) fn offers_unknown(&self) -> bool {
+        self.offered.iter().any(|mode| self.reach(mode).is_none())
+    }
+
     fn offers(&self, mode: &str) -> bool {
         self.offered.is_empty() || self.offered.iter().any(|id| id == mode)
     }
@@ -190,8 +199,8 @@ pub(super) struct ChatMode {
     /// back to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) before: Option<String>,
-    /// The mode that was chosen for the member at its last own turn. Another
-    /// one now is a new choice, which the chat gets.
+    /// The mode that was chosen for the member, and counted, at its last own
+    /// turn. Another one now is a new choice, which the chat gets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) chosen: Option<String>,
     /// The mode the chat had before the one chosen for the member, to go back
@@ -233,6 +242,13 @@ pub(super) fn decide(
     opened: bool,
 ) -> Result<Decision, NoAskingMode> {
     let known = memory.cloned().unwrap_or_default();
+    // What the chat did before the host first looked at it is not known.
+    let is_unseen = memory.is_none() && !opened;
+    let stored = chosen;
+    let overruled = stored.filter(|mode| {
+        needs == (Needs::Own { asks: true }) && modes.reach(mode) == Some(NEVER_ASKS)
+    });
+    let chosen = stored.filter(|_| overruled.is_none());
     let is_new = opened || memory.is_some_and(|m| m.chosen.as_deref() != chosen);
     let new_choice = is_new && needs != Needs::AskingGroup;
     let now = modes.now(&known);
@@ -244,10 +260,12 @@ pub(super) fn decide(
         .as_ref()
         .filter(|mode| chosen != Some(mode.as_str()));
     let home = if opened {
-        modes.began.as_ref().or(now)
+        let set = now.filter(|mode| overruled != Some(mode.as_str()));
+        modes.began.as_ref().or(set)
     } else {
         let mode = known.before.as_ref().filter(|_| is_ours).or(now);
-        if gone.is_some() && mode == gone {
+        let is_overruled = mode.is_some() && mode.map(String::as_str) == overruled;
+        if gone.is_some() && mode == gone || is_unseen && is_overruled {
             known.start.as_ref()
         } else {
             mode
@@ -258,6 +276,8 @@ pub(super) fn decide(
 
     let start = match offered {
         None => None,
+        // In the chosen mode already: what was there before it is not known.
+        Some(mode) if is_unseen && home.is_some_and(|home| home == mode) => None,
         Some(_) if is_new || memory.is_none() => home.cloned(),
         Some(_) => known.start.clone(),
     };
@@ -281,9 +301,12 @@ pub(super) fn decide(
             .cloned(),
         chosen: match memory {
             Some(memory) => memory.chosen.clone(),
-            None => chosen.map(str::to_string),
+            None => stored.map(str::to_string),
         },
-        start: start.clone().or_else(|| known.start.clone()),
+        start: start
+            .clone()
+            .or_else(|| known.start.clone())
+            .or_else(|| home.filter(|_| overruled.is_some()).cloned()),
     };
 
     if needs == (Needs::Own { asks: false }) {

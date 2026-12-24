@@ -1696,35 +1696,36 @@ Not covered yet:
 
 An agent may start in a mode that acts without asking. It then sends no permission request, so no rule, guard or question sees the action. So before every turn of a member whose `approvals` is `ask`, whoever starts the turn, the host sets the mode of its home chat:
 
-1. The mode chosen for the member (`brain.mode`, or a `mode` entry in `brain.configOptions`), when the chat offers it. This is the user's choice, also when it is a mode that never asks.
+1. The mode chosen for the member (`brain.mode`, or a `mode` entry in `brain.configOptions`), when the chat offers it. A mode that is known to never ask does not count here: "Ask me first" wins over it, however it was chosen, also when a hire copied it from a sub-agent profile. The choice stays saved and counts again on `allowAll`.
 2. Otherwise the best mode the chat offers that asks. One in which the agent acts after a yes comes before one in which it changes nothing at all.
 3. Otherwise, the strictest one that asks for some things.
 4. Otherwise none: the turn is refused.
 
 The host judges a mode by its agent, because names differ: `auto` approves everything in Goose and reviews itself in Claude. It never moves a chat from a mode it does not know to one that is known to act unasked. When it knows no asking mode and does not know the current one, it leaves the chat alone and does not say how much the member asks.
 
-A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. The host goes by the agent's source, its own description or its recorded sessions, and only for the modes agents ship with: it does not see what a user changed about them in the agent's settings.
+A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
 
-| Agent | Mode with nothing chosen | What the member does |
-| --- | --- | --- |
-| Claude, Antigravity | `default` | acts after a yes |
-| Codex | `read-only` | acts after a yes |
-| Goose | `approve` | acts after a yes |
-| Cline | `act` | acts after a yes |
-| Cursor, Devin, Kilo | `ask` | only answers (`readOnly`) |
-| nca | `plan` | only plans (`readOnly`) |
-| OpenCode | none | does not run: its turns are refused |
-| GitHub Copilot | its own | not known, the view does not say that it asks |
+| Agent | Mode with nothing chosen | What the member does | `level` in the view |
+| --- | --- | --- | --- |
+| Codex | `read-only` | acts after a yes | `first` |
+| Goose | `approve` | acts after a yes | `first` |
+| Cline | `act` | acts after a yes | `first` |
+| Kilo | `ask` | only answers | `first`, `readOnly` |
+| nca | `plan` | only plans | `first`, `readOnly` |
+| Claude, Antigravity | `default` | acts after a yes, by the agent's own word | `some` |
+| Cursor, Devin | `ask` | only answers, by the agent's own word | `some` |
+| GitHub Copilot | its own | not known. A chat in `autopilot` is refused | not in the view |
+| OpenCode | none | does not run: its turns are refused | `never` |
 
-- **OpenCode** runs shell commands unasked in `build` and in `plan`, which refuses edits only.
-- **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed either: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
+- **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
+- **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 
-Choosing a mode for the member is the way to let an agent act that only answers, plans or does not run. The next turn runs in it, and the view says what that mode does (`never` for OpenCode), or nothing when the host cannot judge it.
+A chosen mode that asks about less than everything still counts, such as Claude `acceptEdits` or Codex `agent`. The view then says `some`, or nothing when the host cannot judge the mode.
 
 What reaches an open chat, always at its next turn:
 
-- **Another mode chosen for the member**: the chat gets it, for `ask` and for `allowAll`.
+- **Another mode chosen for the member**: the chat gets it, for `allowAll`, and for `ask` unless it is known to never ask.
 - **`ask`**: the chat goes to the mode above. The mode is set at each turn, because an agent that reopened a chat, or took it over on another account, picks its own mode again.
 - **`allowAll`**: the chat gets back the mode it had before the host made it stricter. A chat the host did not make stricter keeps the mode it is in.
 - **The mode chosen for the member is removed**: the chat goes back to the mode it had before that choice, for `allowAll`, or to the mode above, for `ask`. A removed choice never comes back.
@@ -1736,9 +1737,10 @@ The host keeps which mode it set and which one the chat had before in `crew-mode
 
 A turn that must ask is refused, and nothing is sent or recorded, in these cases:
 
-- The agent has no mode that asks at least for some things.
-- It does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
-- The chat reports an option that turns every question off, such as `auto_approve` of Cline, and the user did not choose such an option for the member.
+- The agent has no mode that asks at least for some things. This holds for OpenCode whatever mode is chosen.
+- The chat is in a mode that never asks, and the host cannot tell whether another one that it offers does.
+- The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
+- The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member.
 - The modes cannot be read.
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
@@ -1753,17 +1755,17 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 {
   "members": { "ana": { "level": "some", "mode": "acceptEdits" } },
   "agents": {
-    "claude-acp": { "level": "first", "mode": "default" },
-    "cursor": { "level": "first", "mode": "ask", "readOnly": true },
+    "claude-acp": { "level": "some", "mode": "default" },
+    "kilo": { "level": "first", "mode": "ask", "readOnly": true },
     "opencode": { "level": "never", "mode": "build" }
   }
 }
 ```
 
-- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
-- `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It follows from the agent and the mode, not from the mode's name.
+- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
+- `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It is left out where only the agent's own word says so. It follows from the agent and the mode, not from the mode's name.
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
-- `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused until a mode is chosen. An agent that is not there is not known.
+- `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused. An agent that is not there is not known.
 - A host without `asks` does not set the mode, so on it "Ask me first" is not a promise.
 
 Not covered: sub-agents a member starts run in the mode of their own profile. The host does not change an approval option other than the mode. It refuses the turn when one turns every question off, and does not notice one that only asks less.

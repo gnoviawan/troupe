@@ -147,7 +147,7 @@ async fn a_member_runs_in_an_asking_mode_from_its_first_turn_and_after_an_accoun
     };
     let chat = crew.hire("asking-first", CLAUDE_LIKE, |_| {}).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
-    assert_eq!(crew.asks("asking-first"), asks(AskLevel::First, "default"));
+    assert_eq!(crew.asks("asking-first"), asks(AskLevel::Some, "default"));
 
     crew.move_account(&chat).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
@@ -229,14 +229,36 @@ async fn a_mode_chosen_for_the_member_stays_and_a_stricter_one_picked_in_the_cha
         assert_eq!(crew.turn(&chat).await.unwrap(), runs, "after {picked}");
     }
 
-    // Another choice reaches the open chat, also one that never asks.
+    // Another choice reaches the open chat.
     crew.set(id, |member| member.brain.mode = Some("default".into()));
     assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    crew.stop_agents().await;
+}
+
+/// "Ask me first" wins over the mode chosen for the member, which stays saved
+/// and counts again on "Just do it".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chosen_mode_that_never_asks_counts_only_on_just_do_it() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-overrules";
+    let choose = |member: &mut CrewMember| member.brain.mode = Some("bypassPermissions".into());
+    let modes = "default;default,acceptEdits,dontAsk,bypassPermissions";
+    let chat = crew.hire(id, modes, choose).await;
+    assert_eq!(crew.asks(id), asks(AskLevel::Some, "default"));
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    crew.move_account(&chat).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    assert_eq!(crew.asks(id), asks(AskLevel::Some, "default"));
+
     crew.set(id, |member| {
-        member.brain.mode = Some("bypassPermissions".into())
+        assert_eq!(member.brain.mode.as_deref(), Some("bypassPermissions"));
+        member.approvals = SubagentApprovals::AllowAll;
     });
     assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
-    assert_eq!(crew.asks(id), asks(AskLevel::Never, "bypassPermissions"));
+    crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
     crew.stop_agents().await;
 }
 
@@ -278,7 +300,7 @@ async fn an_agent_that_asks_for_some_things_runs_and_one_without_modes_is_not_ju
     };
     // Before a chat exists, the view says what the agent is known to do.
     crew.set("asking-partly", |_| {});
-    assert_eq!(crew.asks("asking-partly"), asks(AskLevel::First, "default"));
+    assert_eq!(crew.asks("asking-partly"), asks(AskLevel::Some, "default"));
     let modes = "bypassPermissions;bypassPermissions,agent,acceptEdits";
     let chat = crew.hire("asking-partly", modes, |_| {}).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "acceptEdits");
@@ -319,12 +341,12 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
     assert_eq!(
         agents,
         json!({
-            "antigravity-acp": { "level": "first", "mode": "default" },
-            "claude-acp": { "level": "first", "mode": "default" },
+            "antigravity-acp": { "level": "some", "mode": "default" },
+            "claude-acp": { "level": "some", "mode": "default" },
             "cline": { "level": "first", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
-            "cursor": { "level": "first", "mode": "ask", "readOnly": true },
-            "devin": { "level": "first", "mode": "ask", "readOnly": true },
+            "cursor": { "level": "some", "mode": "ask" },
+            "devin": { "level": "some", "mode": "ask" },
             "goose": { "level": "first", "mode": "approve" },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
             "nca": { "level": "first", "mode": "plan", "readOnly": true },
@@ -341,29 +363,31 @@ fn the_view_says_what_a_chosen_mode_does_and_never_guesses_that_it_asks() {
         member.brain.mode = mode.map(str::to_string);
         asks_of(&member, None)
     };
-    assert!(asks_on("cursor", None).unwrap().read_only);
+    assert!(asks_on("kilo", None).unwrap().read_only);
+    // Only Cursor itself says that it changes nothing there.
+    assert_eq!(asks_on("cursor", None), asks(AskLevel::Some, "ask"));
     assert_eq!(
         asks_on("cursor", Some("agent")),
         asks(AskLevel::Some, "agent")
     );
     assert_eq!(
         asks_on("opencode", Some("plan")),
-        asks(AskLevel::Never, "plan")
+        asks(AskLevel::Never, "build")
+    );
+    assert_eq!(
+        asks_on("goose", Some("auto")),
+        asks(AskLevel::First, "approve")
     );
     assert_eq!(asks_on("claude-acp", Some("plan")), None);
     assert_eq!(asks_on("github-copilot-cli", None), None);
     // An agent the host knows nothing about but the names of its modes.
-    for mode in ["default", "plan", "ask"] {
+    for mode in ["default", "plan", "ask", "yolo"] {
         assert_eq!(asks_on("someone", Some(mode)), None, "{mode}");
     }
-    assert_eq!(
-        asks_on("someone", Some("yolo")),
-        asks(AskLevel::Never, "yolo")
-    );
 }
 
-/// Neither mode of OpenCode asks about commands, so the member does not run
-/// until the user picks one of them.
+/// No mode of OpenCode asks about commands, so the member does not run, also
+/// when one is chosen: a hire may have copied it from a sub-agent profile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_member_on_an_agent_that_never_asks_does_not_run() {
     let Some(crew) = Crew::start().await else {
@@ -371,19 +395,24 @@ async fn a_member_on_an_agent_that_never_asks_does_not_run() {
     };
     let id = "asking-opencode";
     let opencode = |member: &mut CrewMember| member.brain.agent_id = "opencode".into();
-    let chat = crew.hire(id, "build;build,plan", opencode).await;
-    match crew.turn(&chat).await {
-        Err(PromptTurnError::CannotAsk(refusal)) => {
-            assert_eq!(refusal.why, CannotAskWhy::NoAskingMode)
+    let chat = crew.hire(id, "build;build,plan,review", opencode).await;
+    for chosen in [None, Some("plan"), Some("build"), Some("review")] {
+        crew.set(id, |member| member.brain.mode = chosen.map(str::to_string));
+        match crew.turn(&chat).await {
+            Err(PromptTurnError::CannotAsk(refusal)) => {
+                assert_eq!(refusal.why, CannotAskWhy::NoAskingMode, "{chosen:?}")
+            }
+            other => panic!("{chosen:?}: the turn was not refused: {other:?}"),
         }
-        other => panic!("the turn was not refused: {other:?}"),
+        assert_eq!(crew.asks(id), asks(AskLevel::Never, "build"), "{chosen:?}");
     }
     assert_eq!(crew.sent(&chat).await, 0);
-    assert_eq!(crew.asks(id), asks(AskLevel::Never, "build"));
 
-    crew.set(id, |member| member.brain.mode = Some("plan".into()));
+    crew.set(id, |member| {
+        member.brain.mode = Some("plan".into());
+        member.approvals = SubagentApprovals::AllowAll;
+    });
     assert_eq!(crew.turn(&chat).await.unwrap(), "plan");
-    assert_eq!(crew.asks(id), asks(AskLevel::Never, "plan"));
     crew.stop_agents().await;
 }
 
@@ -442,13 +471,16 @@ async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
     let error = crew.turn(&chat).await.unwrap_err().into_message();
     assert!(error.contains("the option auto_approve"), "{error}");
     assert_eq!(crew.sent(&chat).await, 0);
-    // The user may choose it for the member, and the view says so.
+    // Choosing it for the member does not help either.
     crew.set(id, |member| {
         let on = ("auto_approve".to_string(), "true".to_string());
         member.brain.config_options.extend([on]);
     });
-    assert_eq!(crew.turn(&chat).await.unwrap(), "act");
+    let error = crew.turn(&chat).await.unwrap_err().into_message();
+    assert!(error.contains("the option auto_approve"), "{error}");
     assert_eq!(crew.asks(id), asks(AskLevel::Never, "act"));
+    crew.set(id, |member| member.approvals = SubagentApprovals::AllowAll);
+    assert_eq!(crew.turn(&chat).await.unwrap(), "act");
     crew.stop_agents().await;
 }
 
@@ -664,7 +696,7 @@ async fn a_refused_turn_of_the_host_says_why_in_the_chat() {
 fn an_option_that_lets_the_agent_skip_questions_is_said() {
     let mut member = test_member("asking-policy");
     member.brain.mode = Some("default".into());
-    assert_eq!(asks_of(&member, None), asks(AskLevel::First, "default"));
+    assert_eq!(asks_of(&member, None), asks(AskLevel::Some, "default"));
     let never = ("approval_policy".to_string(), "never".to_string());
     member.brain.config_options.extend([never]);
     assert_eq!(asks_of(&member, None), asks(AskLevel::Never, "default"));

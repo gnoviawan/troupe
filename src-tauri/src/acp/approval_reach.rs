@@ -38,13 +38,22 @@ pub(crate) struct Rating {
     /// The agent only answers or plans: it changes nothing, also when the user
     /// agrees.
     pub(crate) read_only: bool,
+    /// Known from the agent's source or its recorded sessions, for commands
+    /// too. If not, only its own words or the name of the mode say so: enough
+    /// to pick the mode, not to tell the user that it asks first.
+    pub(crate) shown: bool,
 }
 
 const fn acts(reach: u8) -> Rating {
-    Rating { reach, read_only: false }
+    Rating { reach, read_only: false, shown: true }
 }
 
-const ANSWERS: Rating = Rating { reach: ASKS, read_only: true };
+const ANSWERS: Rating = Rating { reach: ASKS, read_only: true, shown: true };
+
+/// A rating that nothing but words stands for.
+const fn said(rating: Rating) -> Rating {
+    Rating { shown: false, ..rating }
+}
 
 /// The modes of the agents whose meaning is known from their source, their own
 /// words or their sessions, by registry id. The first asking one that is not
@@ -56,10 +65,10 @@ const ANSWERS: Rating = Rating { reach: ASKS, read_only: true };
 /// nothing about commands, and of Claude, where the agent may judge them itself
 /// (`useAutoModeDuringPlan`).
 static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
-    ("antigravity-acp", &[("default", acts(ASKS)), ("accept-edits", acts(PARTLY))]),
+    ("antigravity-acp", &[("default", said(acts(ASKS))), ("accept-edits", acts(PARTLY))]),
     ("claude-acp", &[
-        ("default", acts(ASKS)), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
-        ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", ANSWERS),
+        ("default", said(acts(ASKS))), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
+        ("bypassPermissions", acts(NEVER_ASKS)), ("dontAsk", said(ANSWERS)),
     ]),
     // Both ask about every tool while the option `auto_approve` is off.
     ("cline", &[("act", acts(ASKS)), ("plan", acts(ASKS))]),
@@ -68,10 +77,10 @@ static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
         ("read-only", acts(ASKS)), ("workspace-write", acts(PARTLY)),
         ("agent", acts(SELF_REVIEW)), ("agent-full-access", acts(NEVER_ASKS)),
     ]),
-    ("cursor", &[("agent", acts(SELF_REVIEW)), ("ask", ANSWERS)]),
+    ("cursor", &[("agent", acts(SELF_REVIEW)), ("ask", said(ANSWERS))]),
     ("devin", &[
-        ("accept-edits", acts(PARTLY)), ("smart", acts(SELF_REVIEW)), ("ask", ANSWERS),
-        ("plan", ANSWERS), ("bypass", acts(NEVER_ASKS)),
+        ("accept-edits", acts(PARTLY)), ("smart", acts(SELF_REVIEW)), ("ask", said(ANSWERS)),
+        ("plan", said(ANSWERS)), ("bypass", acts(NEVER_ASKS)),
     ]),
     ("github-copilot-cli", &[("autopilot", acts(NEVER_ASKS))]),
     ("goose", &[
@@ -145,11 +154,14 @@ pub(crate) fn is_listed(agent: &str) -> bool {
     !listed_modes(agent).is_empty()
 }
 
-/// The mode's place in its agent's list, and its rating there.
+/// The mode's place in its agent's list, and its rating there. OpenCode lets
+/// every mode run commands unasked, also one the user made, unless the user's
+/// own settings say otherwise.
 fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
-    let mode = normalized(mode);
-    let modes = listed_modes(agent).iter().enumerate();
-    modes.filter(|(_, (id, _))| normalized(id) == mode).map(|(at, (_, rating))| (at, *rating)).next()
+    let (mode, modes) = (normalized(mode), listed_modes(agent));
+    let found = modes.iter().position(|(id, _)| normalized(id) == mode);
+    let others = (registry_id(agent) == "opencode").then_some((modes.len(), acts(NEVER_ASKS)));
+    found.map(|at| (at, modes[at].1)).or(others)
 }
 
 /// What `mode` lets `agent` do, or `None` when the host cannot vouch for it.
@@ -165,8 +177,8 @@ pub(crate) fn rating(agent: &str, mode: &str) -> Option<Rating> {
         (NEVER_ASKS, _) => Some(acts(NEVER_ASKS)),
         (SELF_REVIEW, _) => None,
         _ if is_listed(agent) => None,
-        (_, "plan" | "dontask") => Some(ANSWERS),
-        (reach, _) => Some(acts(reach)),
+        (_, "plan" | "dontask") => Some(said(ANSWERS)),
+        (reach, _) => Some(said(acts(reach))),
     }
 }
 

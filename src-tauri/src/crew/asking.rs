@@ -11,7 +11,8 @@
 //! again and the record does not say so.
 //!
 //! [`super::chat_modes`] picks the mode. A mode chosen for the member applies
-//! from its next turn. Without one it is the best asking mode the chat offers.
+//! from its next turn, except one that never asks: "Ask me first" wins over
+//! it. Without a choice it is the best asking mode the chat offers.
 //! What someone picked in the chat stays while it asks as much. On "Just do
 //! it" the chat gets back the mode it had before the host made it stricter.
 //! A turn that must ask and whose mode cannot be set is refused
@@ -61,6 +62,9 @@ pub enum CannotAskWhy {
     /// Every mode the agent offers that the host can judge acts without
     /// asking.
     NoAskingMode,
+    /// The chat is in a mode that never asks. It offers others, but the host
+    /// cannot tell whether they ask.
+    UnclearModes,
     /// This option of the chat turns every question off.
     OptionNeverAsks(String),
     /// The agent did not switch to this mode.
@@ -81,18 +85,23 @@ impl std::fmt::Display for CannotAsk {
         match &self.why {
             CannotAskWhy::NoAskingMode => write!(
                 f,
-                "{member}'s agent has no mode that asks. Pick another agent for {member}, or set \
+                "{member}'s agent has no mode that asks before it runs commands. To let it work \
+                 without asking, set {member} to \"Just do it\"."
+            ),
+            CannotAskWhy::UnclearModes => write!(
+                f,
+                "this chat is in a mode that never asks. Pick another mode in the chat, or set \
                  {member} to \"Just do it\"."
             ),
             CannotAskWhy::OptionNeverAsks(option) => write!(
                 f,
                 "the option {option} lets {member}'s agent act without asking. Turn it off in the \
-                 chat."
+                 chat, or set {member} to \"Just do it\"."
             ),
             CannotAskWhy::NotSet(mode) => write!(
                 f,
                 "{member}'s agent did not switch to its {mode} mode. Send it again. If that does \
-                 not help, choose another mode for {member}."
+                 not help, set {member} to \"Just do it\"."
             ),
             CannotAskWhy::Unreadable => write!(
                 f,
@@ -110,7 +119,8 @@ impl std::error::Error for CannotAsk {}
 pub enum AskLevel {
     /// It asks before it changes anything, except for what the user allowed.
     First,
-    /// It changes some things unasked: files, or what it judges safe.
+    /// It changes some things unasked: files, or what it judges safe. Also an
+    /// agent that says that it asks where nothing else shows that it does.
     Some,
     Never,
 }
@@ -129,20 +139,22 @@ pub struct Asks {
 
 impl Asks {
     /// What a chat of `agent` in `mode` does under the options of `brain`;
-    /// `None` when the host cannot judge the mode. The name of a mode is not
-    /// enough to say that it asks.
+    /// `None` when the host cannot judge the mode. What an agent says about
+    /// itself is not enough to say that it asks first, and the name of a mode
+    /// says nothing.
     fn of(agent: &str, mode: &str, brain: &MemberBrain) -> Option<Self> {
         let rating = rating(agent, mode)?;
         let reach = approval_options_reach(&brain.config_options);
         let level = match rating.reach.max(reach) {
-            ASKS => AskLevel::First,
             NEVER_ASKS => AskLevel::Never,
+            ASKS if rating.shown => AskLevel::First,
+            ASKS if !is_listed(agent) => return None,
             _ => AskLevel::Some,
         };
-        (is_listed(agent) || level != AskLevel::First).then(|| Self {
+        Some(Self {
             level,
             mode: mode.to_string(),
-            read_only: rating.read_only && is_listed(agent),
+            read_only: rating.read_only && rating.shown,
         })
     }
 }
@@ -155,8 +167,7 @@ pub struct AsksView {
     pub members: BTreeMap<String, Asks>,
     /// What a new member set to "Ask me first" with no mode chosen does, by
     /// the registry id of its agent. An agent that is not here is not known.
-    /// Where it is read-only, choosing a mode is the way to let it act. Where
-    /// it never asks, its turns are refused until a mode is chosen.
+    /// Where it never asks, its turns are refused.
     pub agents: BTreeMap<&'static str, Asks>,
 }
 
@@ -222,8 +233,14 @@ fn asks_of(member: &CrewMember, seen: Option<&Seen>) -> Option<Asks> {
         return seen.asks.clone();
     }
     let agent = registry_id(&brain.agent_id);
-    let mode = chosen.as_deref().or_else(|| unset_mode(agent))?;
+    let counts = chosen.as_deref().filter(|mode| may_ask(agent, mode));
+    let mode = counts.or_else(|| unset_mode(agent))?;
     Asks::of(agent, mode, brain)
+}
+
+/// Whether a mode chosen for a member counts while the member asks.
+fn may_ask(agent: &str, mode: &str) -> bool {
+    rating(agent, mode).is_none_or(|rating| rating.reach < NEVER_ASKS)
 }
 
 /// The mode the user chose for the member. An agent may take its mode as a
@@ -369,8 +386,17 @@ impl CrewStore {
         };
         let chosen = chosen_mode(&member.brain, modes.option.as_deref());
         let memory = self.asking.modes.get(&chat.0);
-        let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened)
-            .map_err(|_| refuse(CannotAskWhy::NoAskingMode))?;
+        let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened);
+        let Ok(decision) = decision else {
+            // Seen, so that a mode chosen for the member meanwhile counts as
+            // new once it may act without asking.
+            self.asking.modes.put(&chat.0, memory.unwrap_or_default());
+            return Err(refuse(if modes.offers_unknown() {
+                CannotAskWhy::UnclearModes
+            } else {
+                CannotAskWhy::NoAskingMode
+            }));
+        };
         if let Some(during) = decision.during {
             self.asking.modes.put(&chat.0, during);
         }
@@ -381,22 +407,17 @@ impl CrewStore {
                     member.id,
                     crate::acp::limit_runtime::scrub(&error, chat)
                 );
-                if !must_ask {
-                    // Tried again at the next turn: nothing was remembered.
-                    return Ok(());
-                }
-                // Nothing is looser than a mode that never asks.
-                if modes.reach(mode) != Some(NEVER_ASKS) {
-                    return Err(refuse(CannotAskWhy::NotSet(mode.clone())));
-                }
+                // On "Just do it" it is tried again at the next turn: nothing
+                // was remembered.
+                return if must_ask {
+                    Err(refuse(CannotAskWhy::NotSet(mode.clone())))
+                } else {
+                    Ok(())
+                };
             }
         }
         self.asking.modes.put(&chat.0, decision.after);
-        // An option the user set for the member is the user's choice, but not
-        // for a group that asks.
-        let own_options = approval_options_reach(&member.brain.config_options);
-        let is_chosen = needs != Needs::AskingGroup && own_options == NEVER_ASKS;
-        if let Some(option) = modes.never_asks.filter(|_| must_ask && !is_chosen) {
+        if let Some(option) = modes.never_asks.filter(|_| must_ask) {
             return Err(refuse(CannotAskWhy::OptionNeverAsks(option)));
         }
         if needs != (Needs::Own { asks: true }) {
@@ -462,8 +483,9 @@ impl CrewStore {
         if own(&member) != (Needs::Own { asks: true }) {
             return None;
         }
-        let mode = chosen_mode(&member.brain, None);
-        Some(mode.map_or(ASKS, |mode| mode_reach_on(&member.brain.agent_id, &mode)))
+        let agent = &member.brain.agent_id;
+        let mode = chosen_mode(&member.brain, None).filter(|mode| may_ask(agent, mode));
+        Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
     }
 
     fn chat_member(&self, chat: &str) -> Option<CrewMember> {
