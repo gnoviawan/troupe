@@ -306,12 +306,12 @@ impl<'a, S: 'static> Pen<'a, S> {
     fn tag(&self, label: &str, variant: &str) -> El {
         let c = &self.t.colors;
         // A long label wraps inside its card, so the ends are not full pills.
-        let mut out = row().min_w(0.0).max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted);
+        let mut out = row().shrink().max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted);
         if matches!(variant, "info" | "success" | "warning" | "danger") {
             let ink = if variant == "info" { c.primary } else { tone_look(self.t, tone(variant)).1 };
             out = out.child(el().size(6.0, 6.0).radius(PILL).fill(ink).a11y_hidden());
         }
-        out.child(text(label.to_owned()).font(TEXT_XS).color(c.foreground).wrap().min_w(0.0))
+        out.child(text(label.to_owned()).font(TEXT_XS).color(c.foreground).wrap().shrink())
     }
 
     /// What names a widget's pick: the statement it was written as, which holds while the reply

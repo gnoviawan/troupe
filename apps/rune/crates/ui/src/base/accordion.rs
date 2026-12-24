@@ -90,7 +90,7 @@ impl Accordion {
             // `hover:underline`: a 1 px rule under the title, shown while the trigger is hovered;
             // pinned, so the row's layout doesn't move.
             let title = el()
-                .min_w(0.0)
+                .shrink()
                 .child(text(item.title.clone()).font(sans(16.0, 500.0, 24.0)).color(c.foreground).wrap())
                 .child(
                     el().h(1.0)

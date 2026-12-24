@@ -159,15 +159,20 @@ fn a_row_of_cards_shares_a_wide_chat_and_stacks_on_a_phone() {
 }
 
 #[test]
-fn long_labels_stay_inside_a_phone_and_a_tab_strip_fits_its_tabs() {
+fn long_labels_stay_inside_a_phone() {
     let words = "a label that is much longer than a phone is wide, so it has to wrap";
-    let program = format!("root = Stack([Card([Tag(\"{words}\")]), Accordion([AccordionItem(\"a\", \"{words}, title\", [])]), Tabs([TabItem(\"x\", \"Only tab\", [])])])");
+    let program = format!("root = Stack([Card([Tag(\"{words}\")]), Accordion([AccordionItem(\"a\", \"{words}, title\", [])])])");
     let phone = open(S { reply: fence(&program), ..S::default() }, 340.0);
     for shown in [words.to_owned(), format!("{words}, title")] {
         let r = rect(&phone, &shown);
         assert!(r[0] + r[2] <= 340.0, "{shown} ends at {}", r[0] + r[2]);
         assert!(r[3] > 24.0, "{shown} wraps: {r:?}");
     }
+}
+
+#[test]
+fn a_tab_strip_is_as_wide_as_its_tabs() {
+    let phone = open(S { reply: fence("root = Tabs([TabItem(\"x\", \"Only tab\", [])])"), ..S::default() }, 340.0);
     let strip = phone.elements().into_iter().find(|e| e.label.as_deref() == Some("Tabs")).expect("the strip");
     assert!(strip.rect[2] < 160.0, "the strip is as wide as its tab: {:?}", strip.rect);
 }
