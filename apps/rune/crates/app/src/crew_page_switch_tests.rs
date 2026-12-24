@@ -169,6 +169,20 @@ fn a_member_never_read_swaps_the_waiting_line_for_the_conversation_in_one_frame(
 }
 
 #[test]
+fn a_chat_nobody_wrote_in_waits_for_the_host_which_can_replace_it() {
+    let mut s = State::default();
+    on_today(&mut s);
+    s.session.chat.acp.messages.remove("crew-mia");
+    s.session.chat.acp.tool_calls.remove("crew-mia");
+    let mut rt = runtime_with(s, DESKTOP);
+    lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-opening", "crew-today");
+    rt.update(|s, _| s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() });
+    rt.frame(0.016);
+    assert!(!present(&rt, "crew-member-opening"), "the host kept it");
+    assert!(rt.state.crew_member_for_chat("crew-mia").is_some());
+}
+
+#[test]
 fn a_chat_that_does_not_open_says_so_in_one_frame() {
     everywhere(
         |s| {

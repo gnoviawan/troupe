@@ -243,13 +243,19 @@ pub fn unavailable(t: &Tokens, reason: &str, phone: bool) -> El {
 }
 
 /// The home chat this member's page shows: the one the host opened, or while that call is on its
-/// way the one the crew names, once this app has read it. Coming back shows it at once.
+/// way the one the crew names, once this app has read it. Coming back shows it at once. A chat
+/// with nothing in it waits for the host, which can put a new one in its place: words typed into
+/// the old one would stay behind.
 pub(super) fn shown_chat<'a>(s: &'a State, id: &str) -> Option<&'a str> {
     match &s.crew.member_chat {
         MemberChat::Open { member_id, chat_id } if member_id == id => Some(chat_id),
         MemberChat::Opening { member_id, .. } if member_id == id => {
             let member = s.crew.members.iter().find(|m| m.id == id)?;
-            member.chat_id.as_deref().filter(|chat| s.session.chat.loaded.contains(*chat))
+            let acp = &s.session.chat.acp;
+            let used = |chat: &str| {
+                acp.messages.get(chat).is_some_and(|said| !said.is_empty()) || acp.tool_calls.get(chat).is_some_and(|calls| !calls.is_empty())
+            };
+            member.chat_id.as_deref().filter(|chat| s.session.chat.loaded.contains(*chat) && used(*chat))
         }
         _ => None,
     }
