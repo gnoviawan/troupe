@@ -40,7 +40,7 @@ fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
             draft: None,
             always_asks: None,
             rule_id: None,
-            sends: false,
+            beyond_offer: false,
             state: RequestState::Pending,
             answer: None,
             resolved_at: None,

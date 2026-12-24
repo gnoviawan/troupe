@@ -238,6 +238,43 @@ pub(super) fn may_send_as(action: &str, tool_name: &str) -> bool {
     may_send(action) || may_send(&format!("{action} {}", split(tool_name).1))
 }
 
+/// Parts of a word that name a shell, as in `BashOutput` or `runcommand`.
+const SHELL_PARTS: [&str; 4] = ["shell", "bash", "command", "terminal"];
+/// Whole words that name a shell or an interpreter.
+const SHELL_WORDS: [&str; 16] = [
+    "sh", "zsh", "pwsh", "cmd", "ssh", "tmux", "pty", "iterm", "exec", "subprocess", "script", "scripts",
+    "eval", "evaluate", "python", "interpreter",
+];
+
+/// Whether the tool may run a command or code, by its name or its app's.
+/// Unsure is yes: a command can do anything, so the host cannot tell what it
+/// does. `run_tool` runs a tool, and the arguments say which.
+pub(super) fn may_run_commands(tool_name: &str) -> bool {
+    let parts = word_parts(split(tool_name).1);
+    let runs = any_of(&parts, &["run", "execute"]) && !any_of(&parts, &["tool", "tools", "action", "actions"]);
+    // `start_process`, but not `process_refund`.
+    let process = parts.iter().skip(1).any(|part| part == "process");
+    let all = word_parts(tool_name);
+    let shell = any_of(&all, &SHELL_WORDS) || all.iter().any(|part| SHELL_PARTS.iter().any(|name| part.contains(name)));
+    runs || process || shell
+}
+
+/// More words of a tool whose arguments say what happens, next to [`GENERIC`].
+const OPEN_ENDED: [&str; 9] = [
+    "invoke", "perform", "dispatch", "proxy", "graphql", "http", "webhook", "function", "operation",
+];
+
+/// Whether the arguments decide what the tool does, by its name: `run_tool`,
+/// `manage_messages`. One yes then says nothing about the next call.
+pub(super) fn is_generic(tool_name: &str) -> bool {
+    word_parts(split(tool_name).1).iter().any(|part| holds(&GENERIC, part) || holds(&OPEN_ENDED, part))
+}
+
+/// Whether the tool's name, or its app's, says that it works on files.
+pub(super) fn names_files(tool_name: &str) -> bool {
+    word_parts(tool_name).iter().any(|part| holds(&["file", "filesystem"], part))
+}
+
 const MAX_PLAIN_NAME_CHARS: usize = 100;
 
 /// The tool's name as a person reads it, without its app:

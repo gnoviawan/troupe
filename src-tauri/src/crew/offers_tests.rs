@@ -38,6 +38,16 @@ impl Crew {
         self.at = self.store.state().member(id).unwrap().created_at;
     }
 
+    /// Makes `at` the time `ana` was hired: a stored member keeps it.
+    fn hired(&mut self, at: u64) {
+        let path = self.dir.path().join("crew.json");
+        let stored = std::fs::read(&path).unwrap();
+        let mut stored: serde_json::Value = serde_json::from_slice(&stored).unwrap();
+        stored["members"][0]["createdAt"] = json!(at);
+        std::fs::write(&path, stored.to_string()).unwrap();
+        self.store = CrewStore::open(self.dir.path());
+    }
+
     /// A request of `ana` for `tool`, answered with a plain yes.
     fn yes(&mut self, tool: &str) -> ApprovalRequest {
         self.at += 1;
@@ -144,7 +154,7 @@ fn anything_but_a_plain_yes_ends_the_row() {
             (r.state, r.answer) = (RequestState::Expired, None);
         }),
         ("a guard", |r| r.always_asks = Some("payments".into())),
-        ("a message in the arguments", |r| r.sends = true),
+        ("arguments that say what it does", |r| r.beyond_offer = true),
     ];
     for (name, change) in changes {
         let mut crew = crew();
@@ -180,6 +190,13 @@ fn what_no_rule_should_cover_is_not_offered() {
         "mcp__mail__delete_draft",
         "mcp__mail__create_invoice",
         "mcp__other__create_draft",
+        // Their arguments say what they do, or they run commands. Entries of
+        // older hosts have only the name to tell.
+        "mcp__mail__run_tool",
+        "mcp__mail__MULTI_EXECUTE_TOOL",
+        "mcp__mail__manage_messages",
+        "mcp__mail__run_command",
+        "mcp__mail__start_process",
     ] {
         crew.yeses(tool, 5);
         assert!(crew.offers().is_empty(), "{tool}");
@@ -191,8 +208,37 @@ fn what_no_rule_should_cover_is_not_offered() {
         crew.keep(command);
     }
     assert!(crew.offers().is_empty());
-    crew.yeses("Edit", 5);
-    assert_eq!(crew.offers()[0].label, "Edit");
+}
+
+#[test]
+fn an_offer_for_files_says_that_it_covers_all_of_them() {
+    let mut crew = crew();
+    for (tool, all_files) in [
+        ("Edit", true),
+        ("mcp__mail__write_file", true),
+        ("mcp__mail__label_mail", false),
+    ] {
+        crew.yeses(tool, 5);
+        let offers = crew.offers();
+        let offer = offers.iter().find(|o| o.tool_name.as_deref() == Some(tool));
+        let shown = json!(offer.unwrap());
+        assert_eq!(shown["allFiles"] == true, all_files, "{tool}");
+        assert_eq!(shown.get("allFiles").is_some(), all_files, "{tool}");
+    }
+}
+
+#[test]
+fn yeses_older_than_seven_days_count_for_nothing() {
+    let mut crew = crew();
+    let now = crew.at;
+    crew.hired(now - 30 * DAY);
+    crew.at = now - 8 * DAY;
+    crew.yeses(DRAFT, 4);
+    crew.at = now - 6 * DAY;
+    crew.yeses(DRAFT, 4);
+    assert!(crew.offers().is_empty());
+    crew.yeses(DRAFT, 1);
+    assert_eq!(crew.offers()[0].yeses, 5);
 }
 
 #[test]
@@ -202,26 +248,56 @@ fn an_offer_is_made_once_and_becomes_a_rule_with_a_plain_name() {
     let offer = crew.offers().remove(0);
     let rule = crew
         .store
-        .accept_offer(&offer, Some("phone".into()))
+        .accept_offer(&offer.id, &registry(), Some("phone".into()))
+        .unwrap()
         .unwrap();
     assert_eq!(
         (rule.label.as_str(), rule.member_id.as_str()),
         ("Create draft", "ana")
     );
     assert_eq!(rule.created_by_device.as_deref(), Some("phone"));
-    assert!(rule.enabled && rule.matcher.covers(&crew.yes(DRAFT)));
+    assert!(rule.enabled && rule.offered && rule.matcher.covers(&crew.yes(DRAFT)));
     assert!(crew.offers().is_empty());
 
     // One that is off was a choice too.
     crew.store.change_rule(&rule.id, Some(false)).unwrap();
     crew.yeses(DRAFT, 5);
     assert!(crew.offers().is_empty());
+    // A late accept from another device does not turn it on again.
+    let late = crew.store.accept_offer(&offer.id, &registry(), None);
+    assert_eq!(late.unwrap(), None);
+    let stored = CrewStore::open(crew.dir.path()).state().rules[0].clone();
+    assert!(!stored.enabled && stored.offered);
 
-    // Once it is gone, the yeses from before it do not bring it back.
+    // Once it is gone, the yeses from before that do not bring it back.
     crew.store.change_rule(&rule.id, None).unwrap();
+    crew.yeses(DRAFT, 9);
     assert!(crew.offers().is_empty());
-    crew.yeses(DRAFT, 5);
+    crew.yeses(DRAFT, 1);
     assert_eq!(crew.offers()[0].yeses, 10);
+}
+
+#[test]
+fn deleting_a_rule_made_by_hand_holds_its_offer_back_too() {
+    let mut crew = crew();
+    crew.yeses(DRAFT, 5);
+    crew.yeses("mcp__mail__label_mail", 5);
+    let offer = |crew: &Crew, tool: &str| {
+        let offers = crew.offers();
+        offers
+            .into_iter()
+            .find(|o| o.tool_name.as_deref() == Some(tool))
+    };
+    let request = crew.yes(DRAFT);
+    let rule = crew.store.rule_from_request(&request, None, None).unwrap();
+    assert!(!rule.offered);
+    assert_eq!(offer(&crew, DRAFT), None);
+    crew.store.change_rule(&rule.id, None).unwrap();
+    crew.yeses(DRAFT, 9);
+    assert_eq!(offer(&crew, DRAFT), None);
+    assert_eq!(offer(&crew, "mcp__mail__label_mail").unwrap().yeses, 5);
+    crew.yeses(DRAFT, 1);
+    assert_eq!(offer(&crew, DRAFT).unwrap().yeses, 10);
 }
 
 #[test]
@@ -267,7 +343,8 @@ fn what_was_done_alone_is_counted_by_rule_and_else_by_tool() {
     let mut crew = crew();
     crew.yeses(DRAFT, 5);
     let offer = crew.offers().remove(0);
-    let rule = crew.store.accept_offer(&offer, None).unwrap();
+    let made = crew.store.accept_offer(&offer.id, &registry(), None);
+    let rule = made.unwrap().unwrap();
     let start = crew.at;
     let mut alone = |tool: &str, rule: Option<&str>| {
         let mut entry = crew.yes(tool);
@@ -300,13 +377,8 @@ fn what_was_done_alone_is_counted_by_rule_and_else_by_tool() {
 #[test]
 fn done_alone_looks_back_seven_days_at_most() {
     let mut crew = crew();
-    // Hired long ago: a stored member keeps the day it was hired.
     let now = crew.at;
-    let mut stored: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(crew.dir.path().join("crew.json")).unwrap()).unwrap();
-    stored["members"][0]["createdAt"] = json!(now - 30 * DAY);
-    std::fs::write(crew.dir.path().join("crew.json"), stored.to_string()).unwrap();
-    crew.store = CrewStore::open(crew.dir.path());
+    crew.hired(now - 30 * DAY);
     for ago in [8 * DAY, 6 * DAY] {
         crew.at = now - ago;
         let mut entry = crew.yes("Edit");

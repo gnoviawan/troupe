@@ -56,8 +56,78 @@ fn a_group_that_asks_outranks_allow_all_but_not_a_rule_and_a_guard_outranks_all(
     }
 }
 
+/// A request of the member for one tool of its app, of the kind apps report.
+fn call(tool: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        kind: Some("other".into()),
+        title: "Work on mail".into(),
+        tool_name: Some(format!("mcp__mail__{tool}")),
+        ..request()
+    }
+}
+
 #[test]
-fn a_rule_that_allowed_something_is_on_the_entry_and_sending_is_only_in_the_file() {
+fn a_rule_from_an_offer_never_covers_a_call_that_sends_or_runs_a_command() {
+    // (the tool, the arguments, whether a rule from an offer covers the call)
+    let calls = [
+        ("label_mail", json!({ "id": 1 }), true),
+        ("label_mail", json!({ "action": "archive" }), false),
+        ("label_mail", json!({ "action": "send" }), false),
+        (
+            "label_mail",
+            json!({ "action": "please send this to all of them" }),
+            false,
+        ),
+        ("label_mail", json!({ "command": "ls" }), false),
+        (
+            "run_tool",
+            json!({ "tool_slug": "GMAIL_CREATE_DRAFT" }),
+            false,
+        ),
+        (
+            "run_tool",
+            json!({ "tool_slug": "GMAIL_SEND_EMAIL" }),
+            false,
+        ),
+        ("manage_messages", json!({ "action": "list" }), false),
+        ("run_command", json!({ "command": "ls" }), false),
+        ("reply", json!({}), false),
+    ];
+    for (tool, arguments, covered) in calls {
+        for offered in [true, false] {
+            let case = format!("{tool} {arguments}, offered {offered}");
+            let (_dir, store) = store(SubagentApprovals::Ask);
+            let made = if offered {
+                store.save_rule(&call(tool), "A rule", None, true)
+            } else {
+                store.rule_from_request(&call(tool), None, None)
+            };
+            assert_eq!(made.unwrap().offered, offered, "{case}");
+            let mut entry = call(tool);
+            let context = GuardContext::from_raw(Some(&arguments));
+            let option = store
+                .approve_request(&mut entry, &context, &registry(), false)
+                .unwrap();
+            assert_eq!(entry.always_asks, None, "{case}");
+            // A yes to such a call offers nothing either.
+            assert_eq!(entry.beyond_offer, !covered, "{case}");
+            // What a person allowed by hand stays as it is.
+            assert_eq!(option.is_some(), covered || !offered, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_rule_a_person_makes_again_by_hand_is_no_offer_any_more() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let first = store.save_rule(&request(), "Reply", None, true).unwrap();
+    let again = store.rule_from_request(&request(), None, None).unwrap();
+    assert_eq!((again.id, again.offered), (first.id, false));
+    assert_eq!(store.state().rules.len(), 1);
+}
+
+#[test]
+fn a_rule_that_allowed_something_is_on_the_entry_and_what_no_offer_covers_only_in_the_file() {
     let (dir, store) = store(SubagentApprovals::AllowAll);
     let decide = |request_id: &str| {
         let mut entry = request();
@@ -69,17 +139,22 @@ fn a_rule_that_allowed_something_is_on_the_entry_and_sending_is_only_in_the_file
     };
     assert_eq!(decide("by-the-setting"), None);
     let rule = store.rule_from_request(&request(), None, None).unwrap().id;
+    let record = || std::fs::read(dir.path().join("crew.json")).unwrap();
+    let before = record();
     assert_eq!(decide("by-the-rule"), Some(rule.clone()));
+    assert_eq!(store.state().rules[0].uses, 1);
+    assert_eq!(record(), before, "a use alone does not write the crew");
 
     let view = store.requests.view();
     let shown = view["requests"].as_array().unwrap();
     let entry = |id: &str| shown.iter().find(|entry| entry["requestId"] == id).unwrap();
     assert_eq!(entry("by-the-rule")["ruleId"], rule);
     assert_eq!(entry("by-the-setting").get("ruleId"), None);
-    assert!(shown.iter().all(|entry| entry.get("sends").is_none()));
+    assert!(shown.iter().all(|entry| entry.get("beyondOffer").is_none()));
     let file = std::fs::read_to_string(dir.path().join("crew-requests.json")).unwrap();
     let saved: Value = serde_json::from_str(&file).unwrap();
-    assert_eq!(saved["requests"][0]["sends"], true, "a reply sends");
+    assert_eq!(saved["requests"][0]["beyondOffer"], true, "a reply sends");
+    assert_eq!(saved["requests"][1]["ruleId"], rule);
 }
 
 #[test]

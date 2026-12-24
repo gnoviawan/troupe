@@ -4,7 +4,7 @@
 use super::crew_approvals::approval_device;
 use super::crew_routines::{on_crew, Refusal};
 use super::*;
-use crate::crew::offers::rule_offers;
+use crate::crew::offers::{accept_offer, rule_offers};
 use crate::crew::{CrewError, CrewStore};
 
 #[derive(Deserialize)]
@@ -89,24 +89,25 @@ fn offers(payload: &Value, crew: &CrewStore) -> Result<Value, Refusal> {
 
 fn answer(payload: &Value, crew: &CrewStore, env: &HandlerEnv) -> Result<Value, Refusal> {
     let asked: AnswerPayload = parse(payload)?;
-    let offers = rule_offers(crew, None);
-    let offer = offers
-        .iter()
-        .find(|offer| offer.id == asked.offer_id)
-        .ok_or_else(|| Refusal::new("not_found", "this offer is no longer open"))?;
+    let id = asked.offer_id.as_str();
+    let closed = || Refusal::new("not_found", "this offer is no longer open");
     let not_saved = |error: CrewError| Refusal::new(error.code(), error.to_string());
     match asked.answer {
         OfferAnswer::Accept => {
             let device = approval_device(env).map(|(id, _)| id);
-            let rule = crew.accept_offer(offer, device).map_err(not_saved)?;
+            let made = accept_offer(crew, id, device).map_err(not_saved)?;
+            let rule = made.ok_or_else(closed)?;
             info!(
                 "[crew-offers] {} may use a tool by rule {}",
-                offer.member_id, rule.id
+                rule.member_id, rule.id
             );
             Ok(json!({ "rule": rule }))
         }
         OfferAnswer::KeepAsking => {
-            crew.keep_asking(offer).map_err(not_saved)?;
+            let offers = rule_offers(crew, None);
+            let offer = offers.iter().find(|offer| offer.id == id);
+            crew.keep_asking(offer.ok_or_else(closed)?)
+                .map_err(not_saved)?;
             Ok(json!({}))
         }
     }

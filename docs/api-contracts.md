@@ -1491,7 +1491,7 @@ CrewIdea = {
   state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
   answeredAt?, edited?: true, chatId?
 }
-RuleOffer = { id, memberId, label, toolName?, mcpServer?, yeses, lastAt }
+RuleOffer = { id, memberId, label, toolName?, mcpServer?, allFiles?: true, yeses, lastAt }
 DoneAlone = { memberId, ruleId?, label, count, lastAt }
 ```
 
@@ -1610,22 +1610,27 @@ none, so use its `until`. An answered request changes the offers, so it sends on
 #### Rule offers
 
 When a person keeps allowing the same thing, `offers` asks whether the member should just do it
-from now on. Offers come from the approval ledger, which keeps 7 days and 500 answered
-requests: older answers count for nothing.
+from now on. Offers come from the answers of the last 7 days in the approval ledger, which
+keeps at most 500 of them. Older answers count for nothing, so an offer can also run out.
 
 - Requests are the same when a rule from one would match the other: member, tool, app and kind.
   There is an offer when the newest 5 that were answered are all allow-once. A refusal, an
   edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
   setting allowed is not counted.
 - There is no offer while the member has a rule for it, on or off, for what a guard would send
-  to the person anyway, for a tool that may send something to someone, or for one that runs
-  commands, since one rule would cover every command.
+  to the person anyway, for a tool that may send something to someone or run commands or code,
+  or for one whose arguments decide what it does (`run_tool`, `manage_messages`, or any call
+  with an `action`): one yes to these says nothing about the next call.
 - `label` is the plain name of the tool (`Create draft`), because the rule covers every use of
-  it. `id` stays the same for one member, hire and match.
-- `accept` makes a rule from the newest of those requests, as `crew_rule_from_request` does,
-  without answering anything. After `keep_asking`, and after an accepted rule was deleted, the
-  same offer comes back only after 10 more yeses in a row. An offer that is no longer there is
-  `not_found`.
+  it. `allFiles: true` means that the rule covers every file, not only those that were
+  allowed; the client has to say so. `id` stays the same for one member, hire and match.
+- `accept` makes a rule with `offered: true` from the newest of those requests, without
+  answering anything. Such a rule is narrower than one a person makes by hand: a call that may
+  send something, may run a command, or whose arguments say what the tool does still asks,
+  judged for each call. `crew_rule_from_request` for the same match makes it a rule by hand.
+- After `keep_asking`, and after a rule for it was deleted, also one made by hand, the same
+  offer comes back only after 10 more yeses in a row. An offer that is no longer there is
+  `not_found`: a late `accept` never turns on a rule that was turned off meanwhile.
 
 #### Done without asking
 
@@ -2269,8 +2274,9 @@ Hosts older than these fields omit `draft` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
-and `enabled`. At least one of toolName or mcpServer is required. All supplied
-match fields and the member must match. Labels contain 1–512 UTF-8 bytes.
+`enabled`, and `offered: true` when it came from a [rule offer](#rule-offers).
+At least one of toolName or mcpServer is required. All supplied match fields and
+the member must match. Labels contain 1–512 UTF-8 bytes.
 Rule creation from a pending request saves the rule first (or re-enables an
 existing matching one) and only then answers `allow_once`; it never sends
 `allow_always`. If the rule cannot be saved (`CREW_READ_ONLY`, the 1000-rule

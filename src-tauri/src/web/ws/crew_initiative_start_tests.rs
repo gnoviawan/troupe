@@ -204,7 +204,7 @@ async fn an_idea_waits_for_the_edited_message_of_its_chat() {
         draft: None,
         always_asks: None,
         rule_id: None,
-        sends: false,
+        beyond_offer: false,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
