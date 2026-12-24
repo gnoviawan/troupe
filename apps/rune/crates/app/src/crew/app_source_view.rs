@@ -2,17 +2,18 @@
 //! to know, what is there now, and how to read the answer when Troupe got that wrong.
 
 use model::automations::tool_arguments::{ArgumentField, ArgumentKind};
-use model::crew_app_source::{AppStatus, CheckableApp, Details, ITEM, RESULT, readable, short_path};
+use model::crew_app_source::{AppStatus, CheckableApp, Details, ITEM, RESULT, plain, readable, short_path};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use troupe_protocol::ws::DeviceAccess;
 use ui::base::panel_styles::{panel_field_disabled, panel_field_h, panel_icon_button_press};
 use ui::base::{Spinner, Switch, SwitchSize};
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
-use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, edit};
+use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, WATCHES, edit};
 use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, under};
 use super::local_time;
 use crate::State;
@@ -68,9 +69,9 @@ pub(super) fn rows(
 
 /// The first line of an app's description, cut at a word.
 fn brief(words: &str) -> String {
-    let line = words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or("");
+    let line = plain(words.lines().map(str::trim).find(|line| !line.is_empty()).unwrap_or(""));
     if line.chars().count() <= DESCRIBED {
-        return line.to_owned();
+        return line;
     }
     let cut: String = line.chars().take(DESCRIBED).collect();
     let end = cut.rfind(' ').unwrap_or(cut.len());
@@ -108,6 +109,11 @@ impl Draw<'_> {
         Some(under(error(self.t, why, self.touch).key("crew-source-error")))
     }
 
+    /// The host can be asked now.
+    fn live(&self) -> bool {
+        self.s.session.status == client::link::Status::Live
+    }
+
     /// The host is on its way to say what the apps offer.
     fn reading(&self) -> bool {
         matches!(self.picker.checks, Checks::Wanted | Checks::Asking(_)) && self.s.crew_apps_view_only().is_none()
@@ -119,7 +125,7 @@ impl Draw<'_> {
         let value = picker.app_name().unwrap_or("Pick an app");
         let still = self.locked || picker.apps.is_empty();
         let mut head = line(t, "App", self.touch);
-        if asking {
+        if asking && self.live() {
             head = head.child(Spinner::new().size(14.0).label("Looking at the apps").build(t.colors.muted_foreground, false));
         }
         let open = self.s.overlays.is_open(APP);
@@ -169,13 +175,17 @@ impl Draw<'_> {
             })
         };
         if let Some(why) = self.s.crew_apps_view_only() {
-            return Some(self.helped(why, None));
+            let watches = self.s.device_trust.list.current_device_access == Some(DeviceAccess::ViewOnly);
+            return Some(self.helped(if watches { WATCHES } else { why }, None));
         }
         match &picker.checks {
             Checks::Unsupported => return Some(self.helped(UNSUPPORTED, None)),
             Checks::Failed(why) => return Some(self.helped(why, Some(again()))),
             Checks::Ready => {}
-            Checks::Unread | Checks::Wanted | Checks::Asking(_) => return None,
+            Checks::Unread | Checks::Wanted | Checks::Asking(_) if self.live() => return None,
+            Checks::Unread | Checks::Wanted | Checks::Asking(_) => {
+                return Some(self.helped("Not connected. The apps show once the connection is back.", None));
+            }
         }
         let Some(id) = &picker.app else {
             let words = if picker.apps.is_empty() {
@@ -210,7 +220,7 @@ impl Draw<'_> {
         let (t, host, picker) = (self.t, self.host, self.picker);
         let app = picker.app_now();
         let tools = app.map(|app| app.tools.as_slice()).unwrap_or_default();
-        let picked = picker.tool_name();
+        let picked = picker.tool.as_deref().map(|tool| picker.label_of(tool));
         let still = self.locked || tools.is_empty();
         let open = self.s.overlays.is_open(TOOL);
         let head = line(t, "What to check", self.touch).child(
@@ -230,7 +240,7 @@ impl Draw<'_> {
                 Menu::new(TOOL).name("What to check").width(320.0).max_height(320.0).open(true).on_close(|s: &mut State| s.close(TOOL));
             for tool in tools {
                 let name = tool.name.clone();
-                let mut item = MenuItem::new(readable(&name)).picked(picker.tool.as_ref() == Some(&name)).on_select(
+                let mut item = MenuItem::new(picker.label_of(&name)).picked(picker.tool.as_ref() == Some(&name)).on_select(
                     move |s: &mut State| {
                         s.close(TOOL);
                         if let Some(picker) = (host.get)(s) {
@@ -354,10 +364,11 @@ impl Draw<'_> {
             }
         };
         let beside = |control: El| {
-            row().w_full().gap(12.0).items_center().child(row().grow(1.0).min_w(0.0).child(self.label(&label))).child(control)
+            row().w_full().gap(12.0).items_center().child(row().grow(1.0).shrink().child(self.label(&label))).child(control)
         };
         let control = match field.kind {
-            ArgumentKind::Boolean => {
+            // A switch that nobody has set reads as off, which only one the tool requires is.
+            ArgumentKind::Boolean if field.required && !value.text.is_empty() => {
                 let on = value.text.trim() == "true";
                 beside(
                     Switch::new(on)
@@ -369,19 +380,25 @@ impl Draw<'_> {
                         .on_press(move |s: &mut State| set(s, if on { "false" } else { "true" })),
                 )
             }
-            ArgumentKind::Enum => {
-                // An optional choice can be taken back.
-                let none = if field.required { None } else { Some("Not set") };
-                let options: Vec<String> = field.options.clone().unwrap_or_default();
-                let shown: Vec<&str> = none.into_iter().chain(options.iter().map(String::as_str)).collect();
-                let picked = match value.text.as_str() {
-                    "" => none.map(|_| 0),
-                    value => shown.iter().position(|option| *option == value),
+            ArgumentKind::Boolean | ArgumentKind::Enum => {
+                let mut options: Vec<(String, String)> = match field.kind {
+                    ArgumentKind::Boolean => vec![("true".to_owned(), "On".to_owned()), ("false".to_owned(), "Off".to_owned())],
+                    _ => field.options.iter().flatten().map(|option| (option.clone(), plain(option))).collect(),
                 };
-                let words = if value.text.is_empty() { none.unwrap_or("Pick one") } else { value.text.as_str() };
+                // An optional choice can be taken back.
+                if !field.required {
+                    options.insert(0, (String::new(), "Not set".to_owned()));
+                }
+                let picked = options.iter().position(|(option, _)| *option == value.text);
+                let words = match picked {
+                    Some(at) => options[at].1.as_str(),
+                    None if value.text.is_empty() => "Pick one",
+                    None => value.text.as_str(),
+                };
                 let open = self.s.overlays.is_open(CHOICE) && self.picker.choosing == at;
                 if open {
-                    let values: Vec<String> = none.map(|_| String::new()).into_iter().chain(options.iter().cloned()).collect();
+                    let shown: Vec<&str> = options.iter().map(|(_, words)| words.as_str()).collect();
+                    let values: Vec<String> = options.iter().map(|(option, _)| option.clone()).collect();
                     choices(self.s, t, CHOICE, &key, &label, &shown, picked, menus, move |s, n| set(s, &values[n]));
                 }
                 beside(value_picker(t, &key, &label, words, open, self.locked, touch).on_press(move |s: &mut State| {
@@ -423,14 +440,20 @@ impl Draw<'_> {
                 picker.changed();
             }
         });
-        row()
+        let name = self.input(Slot::Name(at), "Name", "Name").key(format!("crew-source-loose-name-{at}"));
+        let value = self.input(Slot::Value(at), "Value", "Value").key(format!("crew-source-loose-value-{at}"));
+        let remove = (!self.locked).then_some(remove);
+        let line = || row().w_full().gap(8.0).items_center();
+        if self.touch {
+            // Side by side they are too narrow to read on a phone.
+            let head = line().child(name.grow(1.0).min_w(0.0)).children(remove);
+            return col().key(format!("crew-source-loose-{at}")).w_full().gap(8.0).child(head).child(value.w_full());
+        }
+        line()
             .key(format!("crew-source-loose-{at}"))
-            .w_full()
-            .gap(8.0)
-            .items_center()
-            .child(self.input(Slot::Name(at), "Name", "Name").key(format!("crew-source-loose-name-{at}")).w(if self.touch { 110.0 } else { 160.0 }))
-            .child(self.input(Slot::Value(at), "Value", "Value").key(format!("crew-source-loose-value-{at}")).grow(1.0).min_w(0.0))
-            .children((!self.locked).then_some(remove))
+            .child(name.w(160.0))
+            .child(value.grow(1.0).min_w(0.0))
+            .children(remove)
     }
 
     /// "Look now", and what it found.
@@ -446,7 +469,7 @@ impl Draw<'_> {
         let press = Button::new(label)
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
-            .disabled(self.locked || asking)
+            .disabled(self.locked || asking || !self.live())
             .build(t)
             .key("crew-source-look")
             .min_h(if touch { 44.0 } else { 28.0 })
@@ -456,6 +479,10 @@ impl Draw<'_> {
             head = head.child(Spinner::new().size(14.0).decorative().build(c.muted_foreground, false));
         }
         let mut out = col().key("crew-source-look-row").w_full().child(head.child(press));
+        if !self.live() && self.s.crew_apps_view_only().is_none() {
+            let words = "Not connected. You can look once the connection is back.";
+            out = out.child(under(note(t, words, touch).key("crew-source-offline").role("status")));
+        }
         if let Some(words) = picker.found_words(self.name) {
             out = out.child(under(note(t, &words, touch).key("crew-source-found").role("status")));
         }
@@ -463,13 +490,14 @@ impl Draw<'_> {
         if let Some(list) = shown {
             let now = crate::ids::now_ms() as i64;
             let items = list.preview.iter().enumerate().map(|(n, item)| {
-                let title = if item.title.trim().is_empty() { "No title" } else { item.title.as_str() };
+                let title = plain(&item.title);
+                let title = if title.trim().is_empty() { "No title".to_owned() } else { title };
                 row()
                     .key(format!("crew-source-item-{n}"))
                     .w_full()
                     .gap(12.0)
                     .child(
-                        text(title.to_owned())
+                        text(title)
                             .font(sans(if touch { 15.0 } else { 12.0 }, 400.0, 18.0))
                             .color(c.foreground)
                             .single_line()
@@ -573,8 +601,8 @@ impl Draw<'_> {
             return out.child(head);
         }
         let field = self.input(Slot::Path(place), title, hint).key(format!("{overlay}-hand"));
-        if options.is_empty() {
-            return out.child(head.child(field.w(if touch { 150.0 } else { 200.0 })));
+        if options.is_empty() && !touch {
+            return out.child(head.child(field.w(200.0)));
         }
         out.child(head).child(under(field.w_full()))
     }

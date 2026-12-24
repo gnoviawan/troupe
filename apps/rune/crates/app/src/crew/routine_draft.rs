@@ -26,14 +26,32 @@ pub(crate) enum Field {
 
 impl Field {
     /// The field one of the host's reasons is about, and what to say there. The code decides; None
-    /// for one that only its words place.
-    pub(super) fn of_reason(issue: &Issue, event: &Event) -> Option<(Field, String)> {
+    /// for one that only its words place. `event` is the app's side, when that is what is saved.
+    pub(super) fn of_reason(issue: &Issue, event: Option<&Event>) -> Option<(Field, String)> {
         match issue.code.as_str() {
             "event_cadence_out_of_range" => {
                 Some((Field::When, "An app can be checked every 5 minutes to 24 hours.".to_owned()))
             }
             "invalid_active_hours" => Some((Field::When, "Pick two different times, like 08:00 and 20:00.".to_owned())),
-            _ => event.picker.fault(issue).map(|(part, why)| (Field::Source(part), why)),
+            _ => {
+                let source = event.and_then(|event| event.picker.fault(issue));
+                source.map(|(part, why)| (Field::Source(part), why)).or_else(|| {
+                    // The host reads the message as a template too, and names the field first.
+                    let braces = [
+                        "invalid_template",
+                        "unknown_node_reference",
+                        "non_ancestor_reference",
+                        "loop_item_outside_body",
+                        "secret_not_allowed",
+                    ];
+                    if !braces.contains(&issue.code.as_str()) {
+                        return None;
+                    }
+                    let why = issue.message.strip_prefix("message")?;
+                    let why = why.strip_prefix(':').or_else(|| why.strip_prefix(' '))?;
+                    Some((Field::What, format!("Troupe can't use what is between the braces: {}", why.trim())))
+                })
+            }
         }
     }
 
@@ -226,6 +244,7 @@ impl Draft {
         // Only a proposal can go to another member.
         if !routine.proposed && self.member != self.home {
             self.member.clone_from(&self.home);
+            self.event.picker.set_member(&self.home);
             self.error = Some((Field::Form, STAYS.to_owned()));
         }
         // A one-time routine the host turned off when its moment came stays off when saved:
@@ -254,6 +273,9 @@ impl Draft {
             Starts::Clock(when) => self.show(when.clone()),
             Starts::App(when) => self.event.load(when, &routine.when_label),
         }
+        if self.from_app && self.when_open {
+            self.event.picker.want();
+        }
     }
 
     /// Start at a time, or when an app has something new.
@@ -271,6 +293,13 @@ impl Draft {
         if self.when_open && self.from_app {
             self.event.picker.want();
         }
+    }
+
+    /// Open again where it was left, with the member's apps read anew.
+    pub fn resume(&mut self) {
+        self.when_open = true;
+        self.error = None;
+        self.event.picker.resume();
     }
 
     pub fn set_member(&mut self, member: &str) {
@@ -321,29 +350,37 @@ impl Draft {
         let new = Stored::of(routine, self.since);
         self.slots(routine, old.starts == new.starts);
         let mut kept = false;
-        let mut clashes = Vec::new();
+        let mut clashes: Vec<&'static str> = Vec::new();
+        let starts = self.starts().ok();
+        let started = starts.as_ref() != Some(&old.starts);
+        let restarted = new.starts != old.starts && starts.as_ref() != Some(&new.starts);
+        let mut start = vec![if self.from_app == matches!(new.starts, Starts::App(_)) { "time" } else { "start" }];
+        if started && let Starts::App(when) = &new.starts {
+            let both = self.event.rebase(when, &routine.when_label, &user_timezone());
+            if self.from_app {
+                start = both;
+            }
+        }
         // Whether a part typed here stays, noting it when the host's changed as well.
-        let mut keeps = |name: &'static str, typed: bool, changed: bool| {
+        let mut keeps = |names: &[&'static str], typed: bool, changed: bool| {
             kept |= typed;
             if typed && changed {
-                clashes.push(name);
+                clashes.extend(names);
             }
             typed
         };
-        if !keeps("name", self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
+        if !keeps(&["name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
             self.name = TextEdit::new(&new.name);
         }
-        let starts = self.starts().ok();
-        let typed = starts.as_ref() != Some(&old.starts);
-        if !keeps("time", typed, new.starts != old.starts && starts.as_ref() != Some(&new.starts)) {
+        if !keeps(start.as_slice(), started, restarted) {
             self.show_starts(&new.starts, routine);
         }
         let typed = self.message.text != old.message;
-        if !keeps("message", typed, new.message != old.message && new.message != self.message.text) {
+        if !keeps(&["message"], typed, new.message != old.message && new.message != self.message.text) {
             self.message = TextEdit::new(&new.message);
         }
         let typed = self.missed != old.missed;
-        if !keeps("asleep setting", typed, new.missed != old.missed && new.missed != self.missed) {
+        if !keeps(&["asleep setting"], typed, new.missed != old.missed && new.missed != self.missed) {
             self.missed = new.missed;
         }
         self.revision = routine.revision;

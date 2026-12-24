@@ -426,7 +426,8 @@ impl State {
                     draft.when_open = true;
                     draft.error = Some((Field::When, words(&e)));
                 } else if e.code == "VALIDATION_ERROR" {
-                    let reason = issues(&e).iter().find_map(|issue| Field::of_reason(issue, &draft.event));
+                    let event = draft.from_app.then_some(&draft.event);
+                    let reason = issues(&e).iter().find_map(|issue| Field::of_reason(issue, event));
                     let (field, why) = reason.unwrap_or_else(|| (Field::of_issue(&e.message), e.message.clone()));
                     draft.refuse(field, why);
                 } else {

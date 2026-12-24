@@ -1,5 +1,7 @@
 //! A routine an app starts, from the dialog to the host's `when` and back.
 
+use client::machine::{Config, Effect, Event as Wire, Machine, SocketEvent};
+use client::ws::{Command, Output, WsClient};
 use model::crew_routines::Missed;
 use rune::TextEdit;
 use serde_json::{Value, json};
@@ -16,6 +18,7 @@ use crate::{State, crew};
 
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
+const NARROW: (f32, f32) = (320.0, 640.0);
 
 /// More than this client knows, and a cadence it does not offer.
 fn when() -> Value {
@@ -54,6 +57,10 @@ fn draw(rt: &mut rune::Runtime<State>) {
     rt.settle_all();
     rt.frame(0.016);
     rt.frame(0.016);
+}
+
+fn says(rt: &rune::Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
 }
 
 fn asked(s: &State) -> usize {
@@ -224,7 +231,7 @@ fn a_late_answer_for_another_choice_is_dropped() {
     s.look_into_app(HOST);
     let late = calls(&s, "crew_app_sample")[0].0;
     draft(&mut s).event.picker.pick_tool("list_labels");
-    let reply = |s: &mut State, call| s.apply(client::ws::Output::Reply { call, result: Ok(Some(sample())) });
+    let reply = |s: &mut State, call| s.apply(Output::Reply { call, result: Ok(Some(sample())) });
     reply(&mut s, late);
     assert_eq!(draft(&mut s).event.picker.look, Look::Not);
     s.look_into_app(HOST);
@@ -240,7 +247,7 @@ fn closing_the_dialog_ends_its_reads() {
     s.crew_source_tick();
     let call = calls(&s, "crew_app_checks")[0].0;
     routine_dialog::close(&mut s);
-    s.apply(client::ws::Output::Reply { call, result: Ok(Some(apps())) });
+    s.apply(Output::Reply { call, result: Ok(Some(apps())) });
     s.new_routine("mia");
     s.crew_source_tick();
     assert_eq!(asked(&s), 1);
@@ -295,7 +302,10 @@ fn a_device_that_may_only_look_sees_the_check_and_asks_nothing() {
     rt.state.crew_source_tick();
     rt.state.look_into_app(HOST);
     assert!(present(&rt, "crew-source-app-pick") && present(&rt, "crew-source-tool-pick"));
-    assert!(!present(&rt, "crew-routine-start"), "it can't change what starts it");
+    for half in ["crew-routine-start/0", "crew-routine-start/1"] {
+        assert!(!present(&rt, half), "it can't change what starts it");
+    }
+    assert!(says(&rt, "This device can only watch, so it can't look into apps."));
     assert_eq!(asked(&rt.state), 0);
 }
 
@@ -304,10 +314,104 @@ fn the_hosts_reasons_about_when_land_there() {
     let event = Event::new("mia");
     for code in ["event_cadence_out_of_range", "invalid_active_hours"] {
         let issue = Issue { code: code.into(), message: String::new() };
-        assert_eq!(Field::of_reason(&issue, &event).map(|(field, _)| field), Some(Field::When), "{code}");
+        assert_eq!(Field::of_reason(&issue, Some(&event)).map(|(field, _)| field), Some(Field::When), "{code}");
     }
     let issue = Issue { code: "unknown_mcp_tool".into(), message: String::new() };
-    assert_eq!(Field::of_reason(&issue, &event).map(|(field, _)| field), Some(Field::Source(Part::Tool)));
+    assert_eq!(Field::of_reason(&issue, Some(&event)).map(|(field, _)| field), Some(Field::Source(Part::Tool)));
+    assert_eq!(Field::of_reason(&issue, None), None, "a routine at a time has no app");
+}
+
+#[test]
+fn a_reason_about_the_message_lands_on_what_to_do() {
+    let event = Event::new("mia");
+    for event in [Some(&event), None] {
+        for (code, message) in [
+            ("invalid_template", "message: invalid reference nope"),
+            ("unknown_node_reference", "message references unknown node nope"),
+        ] {
+            let issue = Issue { code: code.into(), message: message.into() };
+            let (field, why) = Field::of_reason(&issue, event).expect("a field");
+            assert_eq!(field, Field::What, "{code}");
+            assert!(why.ends_with("nope"), "{why}");
+        }
+    }
+}
+
+/// A refusal of the last `kind`, as the host writes it, read by the client and given to the app.
+fn refused_by_the_host(s: &mut State, kind: &str, code: &str, message: &str) {
+    let asked = |c: &&Command| matches!(c, Command::RawCall { kind: sent, .. } if sent == kind);
+    let command = s.session.sync.sent.iter().rev().find(asked).cloned().expect("a request");
+    let mut client = WsClient::new(Config {
+        base_url: "http://127.0.0.1:8190".into(),
+        token: Some("t0ken".into()),
+        device_id: "dev-1".into(),
+        client_instance_id: "tab-1".into(),
+        seed: 7,
+        expected_host_id: None,
+        host_local: None,
+        device: None,
+    });
+    let mut step = |event| client.step(event, 0.0).into_iter().collect::<Vec<Effect<Output>>>();
+    let request = |effects: &[Effect<Output>], kind: &str| -> Value {
+        let texts = effects.iter().filter_map(|effect| match effect {
+            Effect::Send { text, .. } => serde_json::from_str::<Value>(text).ok(),
+            _ => None,
+        });
+        texts.into_iter().find(|sent| sent["type"] == kind).expect("it is sent")["id"].clone()
+    };
+    let opened = step(Wire::Start);
+    let socket = opened.iter().find_map(|effect| match effect {
+        Effect::Open { socket, .. } => Some(*socket),
+        _ => None,
+    });
+    let socket = socket.expect("a socket");
+    let hello = request(&step(Wire::Socket(SocketEvent::Opened(socket))), "authenticate");
+    let ready = json!({"id": hello, "ok": true, "payload": {"historyMode": "server", "protocolVersion": 7}});
+    step(Wire::Socket(SocketEvent::Text(socket, ready.to_string())));
+    let id = request(&step(Wire::Command(command)), kind);
+    let issue = json!({"node_id": null, "code": code, "message": message});
+    let frame = json!({"id": id, "ok": false,
+        "err": {"code": "VALIDATION_ERROR", "message": message, "details": {"issues": [issue]}}});
+    for effect in step(Wire::Socket(SocketEvent::Text(socket, frame.to_string()))) {
+        if let Effect::Output(output) = effect {
+            s.apply(output);
+        }
+    }
+}
+
+#[test]
+#[ignore = "the client drops these details until #3432 is in feat/crew"]
+fn a_refusal_from_the_host_is_shown_where_it_belongs() {
+    let mut s = editing();
+    s.look_into_app(HOST);
+    let words = r#"Gmail does not mark "search_mail" as read-only, so a routine cannot check with it"#;
+    refused_by_the_host(&mut s, "crew_app_sample", "mcp_tool_not_read_only", words);
+    let why = "Troupe can't check this in Gmail safely. Pick something else.".to_owned();
+    assert_eq!(draft(&mut s).event.picker.error, Some((Part::Tool, why)));
+
+    // Words that say "when" are not about When.
+    let mut s = editing();
+    draft(&mut s).event.picker.fill("folder", "Orders");
+    s.submit_routine(Then::Close);
+    let words = "Gmail did not answer; try again when it works";
+    refused_by_the_host(&mut s, "crew_routine_save", "mcp_server_unavailable", words);
+    assert!(matches!(draft(&mut s).event.picker.error, Some((Part::App, _))));
+    assert!(matches!(dialog(&s).error, Some((Field::Form, _))));
+    s.crew_source_tick();
+    assert_eq!(calls(&s, "crew_app_checks").len(), 2, "the app may want a sign-in");
+
+    // The message is a template too, whatever starts the routine.
+    for stored in [event(routine("a")), routine("a")] {
+        let mut s = with(&[stored]);
+        s.edit_routine("a");
+        set_message(&mut s, "Say {{nope}}.");
+        s.submit_routine(Then::Close);
+        refused_by_the_host(&mut s, "crew_routine_save", "invalid_template", "message: invalid reference nope");
+        assert!(matches!(dialog(&s).error, Some((Field::What, _))), "{:?}", dialog(&s).error);
+        assert_eq!(draft(&mut s).event.picker.error, None);
+        s.crew_source_tick();
+        assert_eq!(asked(&s), 0);
+    }
 }
 
 #[test]
@@ -327,6 +431,99 @@ fn a_change_on_another_device_keeps_a_check_changed_here() {
     frame(&mut s, &[newer]);
     assert_eq!(draft(&mut s).event.picker.tool_name().as_deref(), Some("List labels"));
     assert!(draft(&mut s).untouched());
+}
+
+#[test]
+fn what_another_device_changed_is_taken_or_named() {
+    let mut s = editing();
+    draft(&mut s).event.picker.fill("folder", "Orders");
+    let mut newer = event(routine("a"));
+    newer["revision"] = json!(5);
+    newer["when"]["every_ms"] = json!(900_000);
+    newer["when"]["later"] = json!("theirs");
+    frame(&mut s, &[newer.clone()]);
+    assert!(!said(&s).contains("so did the same"), "{}", said(&s));
+    newer["revision"] = json!(6);
+    newer["when"]["arguments"] = json!([{"name": "folder", "value": "Theirs"}]);
+    frame(&mut s, &[newer.clone()]);
+    assert!(said(&s).contains("the same app check here"), "{}", said(&s));
+    s.submit_routine(Then::Close);
+    let mut expected = newer["when"].clone();
+    expected["arguments"] = json!([{"name": "folder", "value": "Orders"}, {"name": "limit", "value": "20"}]);
+    assert_eq!(saved(&s)["when"], expected);
+}
+
+fn said(s: &State) -> String {
+    dialog(s).error.as_ref().map(|(_, why)| why.clone()).unwrap_or_default()
+}
+
+#[test]
+fn a_routine_that_becomes_an_apps_under_an_open_when_reads_the_apps() {
+    let mut s = with(&[routine("a")]);
+    s.edit_routine("a");
+    draft(&mut s).toggle_when();
+    let mut newer = event(routine("a"));
+    newer["revision"] = json!(5);
+    frame(&mut s, &[newer]);
+    s.crew_source_tick();
+    assert_eq!(calls(&s, "crew_app_checks").len(), 1);
+}
+
+#[test]
+fn a_proposal_approved_elsewhere_goes_back_to_its_members_apps() {
+    let mut s = with(&[event(proposal("p"))]);
+    s.open_routine("p");
+    draft(&mut s).toggle_when();
+    draft(&mut s).set_member("leo");
+    frame(&mut s, &[event(routine("p"))]);
+    assert_eq!(dialog(&s).member, "mia");
+    s.crew_source_tick();
+    assert_eq!(calls(&s, "crew_app_checks").last().expect("a read").1, json!({"memberId": "mia"}));
+}
+
+#[test]
+fn a_folded_when_says_what_the_app_is_asked_with() {
+    let mut s = with(&[event(proposal("p"))]);
+    s.open_routine("p");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Folder: INBOX, Limit: 20."));
+}
+
+#[test]
+fn a_dropped_link_says_why_nothing_can_be_looked_at() {
+    let mut s = editing();
+    s.session.status = client::link::Status::Connecting;
+    let mut rt = runtime_with(s, DESKTOP);
+    draw(&mut rt);
+    assert!(present(&rt, "crew-source-offline"));
+    rt.state.look_into_app(HOST);
+    assert!(calls(&rt.state, "crew_app_sample").is_empty());
+}
+
+#[test]
+fn a_switch_nobody_has_to_set_can_stay_unset() {
+    let mut s = State::default();
+    crew::event_details_scene(&mut s);
+    let mut rt = runtime_with(s, (1440.0, 1600.0));
+    draw(&mut rt);
+    let unset = |e: &&rune::ElementInfo| e.key.as_deref() == Some("crew-source-detail-unread_only");
+    let label = rt.elements().iter().find(unset).expect("the switch").label.clone();
+    assert_eq!(label.as_deref(), Some("Unread only: Not set"));
+}
+
+#[test]
+fn the_narrowest_phone_keeps_every_row_on_screen() {
+    for scene in [crew::event_details_scene, crew::event_found_scene, crew::event_edit_scene] {
+        let mut s = State::default();
+        scene(&mut s);
+        let mut rt = runtime_with(s, NARROW);
+        draw(&mut rt);
+        for e in rt.elements().iter().filter(|e| !e.exiting) {
+            let Some(key) = e.key.as_deref().filter(|key| key.starts_with("crew-source-")) else { continue };
+            let [x, _, w, _] = e.rect;
+            assert!(x >= 0.0 && x + w <= NARROW.0 + 0.5, "{key} is at {x} and {w} wide");
+        }
+    }
 }
 
 #[test]
@@ -360,7 +557,20 @@ fn signing_in_leaves_the_dialog_for_the_app() {
     crew::event_sign_in_scene(&mut s);
     let mut rt = runtime_with(s, DESKTOP);
     draw(&mut rt);
+    let written = dialog(&rt.state).message.text.clone();
     tap_settled(&mut rt, "crew-source-sign-in");
     assert!(rt.state.crew_ui.routines.dialog.is_none());
     assert!(!present(&rt, "crew-routine-dialog"));
+    // What was written waits for this member's next new routine, and only for that.
+    let s = &mut rt.state;
+    s.new_routine("leo");
+    assert!(dialog(s).message.text.is_empty());
+    routine_dialog::close(s);
+    s.new_routine("mia");
+    assert_eq!(dialog(s).message.text, written);
+    assert!(dialog(s).from_app && dialog(s).when_open);
+    assert_eq!((dialog(s).event.picker.app_name(), &dialog(s).event.picker.checks), (Some("Shopee Seller"), &Checks::Wanted));
+    routine_dialog::close(s);
+    s.new_routine("mia");
+    assert!(dialog(s).message.text.is_empty(), "Cancel lets go of it");
 }

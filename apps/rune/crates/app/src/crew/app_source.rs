@@ -3,8 +3,8 @@
 //! what is there now; the rows on screen are in `app_source_view`.
 
 use model::crew_app_source::{
-    self as source, AppSource, CheckableApp, CheckableTool, Details, ITEM, MAX_LISTED, NamedTemplate, RESULT,
-    SampleList, detail_error, full_path, parse_apps, parse_lists, readable, short_path,
+    self as source, AppSource, AppStatus, CheckableApp, CheckableTool, Details, ITEM, MAX_LISTED, NamedTemplate, RESULT,
+    SampleList, detail_error, full_path, parse_apps, parse_lists, plain, readable, short_path,
 };
 use model::automations::tool_arguments::{ArgumentField, ArgumentKind};
 use rune::TextEdit;
@@ -20,6 +20,8 @@ use crate::sync::{CLOSED, Pending};
 /// Shown on a host that cannot list what its members' apps offer.
 pub(super) const UNSUPPORTED: &str = "From an app needs a newer Troupe server";
 const DROPPED: &str = "The connection dropped before the app answered. Try again.";
+/// Said on a device that may not start an app to look into it.
+pub(super) const WATCHES: &str = "This device can only watch, so it can't look into apps.";
 
 /// The surface a picker is on: where the state keeps it, and how to leave for another page.
 #[derive(Clone, Copy)]
@@ -221,6 +223,17 @@ impl Picker {
         self.start(Some(tool));
     }
 
+    /// The host has another source now. What is on screen was changed here, and stays.
+    pub fn keep(&mut self, stored: AppSource) {
+        self.saved = Some(stored);
+    }
+
+    /// Back on screen after its surface was left, maybe to sign in to the app it is about.
+    pub fn resume(&mut self) {
+        self.relink();
+        self.ask_again();
+    }
+
     /// The host's list is needed on screen.
     pub fn want(&mut self) {
         if self.checks == Checks::Unread {
@@ -281,6 +294,14 @@ impl Picker {
     /// The check in words: "Search mail".
     pub fn tool_name(&self) -> Option<String> {
         self.tool.as_deref().map(readable)
+    }
+
+    /// A tool of the app in words, with its raw name where another one reads the same.
+    pub(super) fn label_of(&self, tool: &str) -> String {
+        let words = readable(tool);
+        let tools = self.app_now().map(|app| app.tools.as_slice()).unwrap_or_default();
+        let twin = tools.iter().any(|other| other.name != tool && readable(&other.name) == words);
+        if twin { format!("{words} ({})", plain(tool)) } else { words }
     }
 
     fn app_words(&self) -> String {
@@ -430,18 +451,17 @@ impl Picker {
     }
 
     /// What was typed for the tool, in its order. An empty value is only sent when it is stored.
-    fn arguments(&self) -> Vec<NamedTemplate> {
+    pub(super) fn arguments(&self) -> Vec<NamedTemplate> {
         let fields = self.fields();
         let stored = self.stored_here();
         let mut out = Vec::new();
         for detail in &self.details {
             let name = detail.name.text.trim();
+            let kept = stored.and_then(|stored| stored.arguments.iter().find(|argument| argument.name == name));
+            let as_stored = kept.is_some_and(|kept| kept.value == detail.value.text);
             let text = fields.iter().find(|field| field.name == name).is_none_or(|f| f.kind == ArgumentKind::String);
-            let value = if text { detail.value.text.as_str() } else { detail.value.text.trim() };
-            let kept = || {
-                stored.is_some_and(|stored| stored.arguments.iter().any(|a| a.name == name && a.value.is_empty()))
-            };
-            if !name.is_empty() && (!value.is_empty() || kept()) {
+            let value = if text || as_stored { detail.value.text.as_str() } else { detail.value.text.trim() };
+            if !name.is_empty() && (!value.is_empty() || as_stored) {
                 out.push(NamedTemplate { name: name.to_owned(), value: value.to_owned() });
             }
         }
@@ -463,6 +483,16 @@ impl Picker {
     /// The host has a source, and what is on screen is another one.
     pub fn differs(&self) -> bool {
         self.saved.is_some() && self.current() != self.saved
+    }
+
+    /// A person changed the source here, or picked one where the host has none.
+    pub fn touched(&self) -> bool {
+        if self.saved.is_some() { self.differs() } else { self.picked() }
+    }
+
+    /// `source` is what is on screen.
+    pub fn shows(&self, source: &AppSource) -> bool {
+        self.current().as_ref() == Some(source)
     }
 
     fn detail_fault(&self) -> Option<String> {
@@ -543,11 +573,14 @@ impl Picker {
         })
     }
 
-    /// Show what is wrong, unfolding the part it is in.
+    /// Show what is wrong, unfolding the part it is in. An app that let the host down is read
+    /// again: the host has one code for no answer and for an ended sign-in, and only the list of
+    /// apps tells them apart.
     pub fn refuse(&mut self, (part, why): Fault) {
         match part {
             Part::Details => self.more = true,
             Part::Advanced => self.advanced = true,
+            Part::App if self.app.is_some() && self.checks == Checks::Ready => self.checks = Checks::Wanted,
             Part::App | Part::Tool | Part::Look => {}
         }
         self.error = Some((part, why));
@@ -564,7 +597,9 @@ impl Picker {
         };
         Some(match issue.code.as_str() {
             "unknown_mcp_server" => (Part::App, format!("{app} isn't one of this teammate's apps. Pick another one.")),
-            "mcp_server_unavailable" => (Part::App, format!("{app} didn't answer. Try again in a minute.")),
+            "mcp_server_unavailable" => {
+                (Part::App, format!("Troupe can't get into {app} right now. Try again in a minute."))
+            }
             "unknown_mcp_tool" => (Part::Tool, format!("{app} doesn't offer this any more. Pick something else.")),
             "mcp_tool_not_read_only" => {
                 (Part::Tool, format!("Troupe can't check this in {app} safely. Pick something else."))
@@ -574,8 +609,15 @@ impl Picker {
                 "arguments" => (Part::Details, format!("Troupe can't use this detail: {said}")),
                 "key" => (Part::Advanced, "Troupe can't tell items apart by this. Pick another field.".to_owned()),
                 "time" => (Part::Advanced, "Troupe can't read a time there. Pick another field.".to_owned()),
-                _ => (Part::Advanced, "Troupe can't find a list there. Pick another one.".to_owned()),
+                "items" => (Part::Advanced, "Troupe can't find a list there. Pick another one.".to_owned()),
+                // Whoever uses the source has templates of its own.
+                _ => return None,
             },
+            // The host has one code for this and for paths that do not fit; the way out differs.
+            "app_items_invalid" if issue.message.ends_with("ask it for fewer") => (
+                Part::Details,
+                format!("{app} answered with more than {MAX_LISTED} items, which is more than Troupe can keep track of. Narrow it down here."),
+            ),
             "app_items_invalid" if self.paths.own => {
                 (Part::Advanced, format!("What {app} answered doesn't fit this. Look for other lists."))
             }
@@ -597,8 +639,15 @@ impl Picker {
     pub(super) fn checks_read(&mut self, result: Result<Value, WsError>) {
         self.checks = match result {
             Ok(value) => {
+                // Its name, for when it is not listed any more.
+                self.known_as = self.app_name().map(str::to_owned);
                 self.apps = parse_apps(&value);
                 self.fill_details(false);
+                // The row says it better once the list has it: to sign in, or that the app is gone.
+                let ready = self.app_now().is_some_and(|app| app.status == AppStatus::Ready);
+                if !ready && self.app.is_some() && matches!(self.error, Some((Part::App, _))) {
+                    self.error = None;
+                }
                 Checks::Ready
             }
             Err(e) if e.code == CLOSED => Checks::Wanted,
@@ -628,7 +677,7 @@ impl Picker {
                 self.look = Look::Found(lists);
             }
             Err(e) if e.code == CLOSED => self.refuse((Part::Look, DROPPED.to_owned())),
-            Err(e) if too_old(&e) => self.refuse((Part::App, format!("{UNSUPPORTED}."))),
+            Err(e) if too_old(&e) => self.checks = Checks::Unsupported,
             Err(e) => {
                 let fault = issues(&e).iter().find_map(|issue| self.fault(issue));
                 self.refuse(fault.unwrap_or_else(|| (Part::Look, refusal(&e))));
@@ -644,7 +693,7 @@ fn too_old(error: &WsError) -> bool {
 
 fn refusal(error: &WsError) -> String {
     match error.code.as_str() {
-        "forbidden" => "This device can only watch, so it can't look into apps.".to_owned(),
+        "forbidden" => WATCHES.to_owned(),
         code if error.message.is_empty() => code.to_owned(),
         _ => error.message.clone(),
     }

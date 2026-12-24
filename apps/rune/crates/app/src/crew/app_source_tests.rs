@@ -181,6 +181,7 @@ fn every_reason_of_the_host_lands_on_its_part() {
         ("invalid_template", "key: unknown root", Part::Advanced),
         ("invalid_template", "time: unknown root", Part::Advanced),
         ("invalid_template", "arguments.folder: unknown root", Part::Details),
+        ("app_items_invalid", "Gmail answered more than 200 items; ask it for fewer", Part::Details),
         ("app_check_failed", "", Part::Details),
         ("app_items_invalid", "", Part::Details),
     ] {
@@ -188,11 +189,59 @@ fn every_reason_of_the_host_lands_on_its_part() {
         assert_eq!(part, at, "{code} {message}");
         assert!(!why.contains("search_mail") && !why.is_empty(), "{why}");
     }
-    assert_eq!(picker.fault(&issue("invalid_message", "")), None);
+    // A template of whoever uses the source, not of the source.
+    assert_eq!(picker.fault(&issue("invalid_template", "message: invalid reference")), None);
     picker.path_typed();
-    assert_eq!(picker.fault(&issue("app_items_invalid", "")).map(|(part, _)| part), Some(Part::Advanced));
+    let place = |picker: &Picker, message: &str| picker.fault(&issue("app_items_invalid", message)).map(|(part, _)| part);
+    assert_eq!(place(&picker, "Gmail answered, but not with items that these fields fit"), Some(Part::Advanced));
+    assert_eq!(place(&picker, "Gmail answered more than 200 items; ask it for fewer"), Some(Part::Details));
     picker.refuse((Part::Advanced, "why".into()));
     assert!(picker.advanced, "the part with the error is unfolded");
+}
+
+#[test]
+fn an_app_that_let_the_host_down_is_read_again() {
+    let mut picker = ready();
+    let away = Issue { code: "mcp_server_unavailable".into(), message: String::new() };
+    let listed = |status: &str| {
+        let mut all = apps();
+        all["apps"][0]["status"] = json!(status);
+        all
+    };
+    for (status, stays) in [("sign_in_needed", false), ("unavailable", false), ("ready", true)] {
+        let fault = picker.fault(&away).expect("about the app");
+        picker.refuse(fault);
+        assert_eq!((part(&picker), &picker.checks), (Some(Part::App), &Checks::Wanted));
+        picker.checks_read(Ok(listed(status)));
+        assert_eq!(part(&picker).is_some(), stays, "{status}");
+        assert_eq!(picker.checks, Checks::Ready, "it is read once for each refusal");
+    }
+    let fault = picker.fault(&away).expect("about the app");
+    picker.refuse(fault);
+    picker.checks_read(Ok(json!({"apps": []})));
+    assert_eq!((part(&picker), picker.app_name()), (None, Some("Gmail")), "the row says it is gone, by its name");
+}
+
+#[test]
+fn tools_that_read_the_same_show_their_raw_names() {
+    let mut picker = Picker::new("mia");
+    let tool = |name: &str| json!({"name": name});
+    picker.checks_read(Ok(json!({"apps": [{"serverId": "shop", "name": "Shop", "status": "ready",
+        "tools": [tool("search_mail"), tool("searchMail"), tool("orders")]}]})));
+    picker.pick_app("shop");
+    assert_eq!(picker.label_of("search_mail"), "Search mail (search_mail)");
+    assert_eq!(picker.label_of("searchMail"), "Search mail (searchMail)");
+    assert_eq!(picker.label_of("orders"), "Orders");
+}
+
+#[test]
+fn a_stored_value_keeps_its_spaces() {
+    let mut picker = Picker::new("mia");
+    let mut source = stored();
+    source.arguments.push(NamedTemplate { name: "limit".into(), value: " 20 ".into() });
+    picker.load(source.clone(), None);
+    picker.checks_read(Ok(apps()));
+    assert_eq!((picker.differs(), picker.source()), (false, Ok(source)));
 }
 
 #[test]
@@ -211,6 +260,8 @@ fn refusals_leave_a_way_on() {
     assert_eq!(picker.look, Look::Not, "it can be pressed again");
     picker.sample_read(Err(refused(CLOSED, "")));
     assert_eq!(picker.error, Some((Part::Look, DROPPED.to_owned())));
+    picker.sample_read(Err(refused("not_implemented", "`crew_app_sample` is not implemented by this server")));
+    assert_eq!(picker.checks, Checks::Unsupported);
     picker.checks_read(Err(refused(CLOSED, "")));
     assert_eq!(picker.checks, Checks::Wanted, "the next link asks again");
     picker.checks_read(Err(refused("not_implemented", "`crew_app_checks` is not implemented by this server")));

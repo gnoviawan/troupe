@@ -1,7 +1,7 @@
 //! The "From an app" side of the routine dialog: what is checked, how often and between which
 //! hours, and its round trip to the host's `when`.
 
-use model::crew_app_source::AppSource;
+use model::crew_app_source::{AppSource, plain, readable};
 use model::crew_routine_event::{ActiveHours, DEFAULT_CADENCE, active_hours, app_name, every_ms, within_words};
 use model::crew_routine_when::parse_time;
 use rune::TextEdit;
@@ -10,10 +10,17 @@ use serde_json::{Map, Value, json};
 use super::app_source::{Fault, Host, Picker};
 use super::routine_dialog;
 
+/// How much of one value the When row shows.
+const SHOWN: usize = 120;
+
 /// The dialog's picker, for the handlers and answers that look for it.
 pub(super) const HOST: Host = Host {
     get: |s| s.crew_ui.routines.dialog.as_mut().map(|draft| &mut draft.event.picker),
-    leave: routine_dialog::close,
+    leave: |s| {
+        let draft = s.crew_ui.routines.dialog.take();
+        routine_dialog::close(s);
+        s.park_routine(draft);
+    },
 };
 
 /// What to do first.
@@ -58,13 +65,46 @@ impl Event {
         if let Some(every) = every_ms(when) {
             self.every_ms = every;
         }
-        let hours = active_hours(when);
+        self.show_hours(active_hours(when));
+    }
+
+    fn show_hours(&mut self, hours: Option<ActiveHours>) {
         self.between = hours.is_some();
         if let Some(hours) = hours {
             self.from = TextEdit::new(&hours.from);
             self.to = TextEdit::new(&hours.to);
             self.zone = Some(hours.timezone);
         }
+    }
+
+    /// Take a newer trigger of the host's, except for the parts changed here. Returns those the
+    /// host has changed as well, whose newer version a save will replace.
+    pub fn rebase(&mut self, when: &Value, label: &str, zone: &str) -> Vec<&'static str> {
+        let old = std::mem::replace(&mut self.kept, when.clone());
+        let mut both = Vec::new();
+        if let Some(source) = AppSource::parse(when) {
+            if !self.picker.touched() {
+                self.picker.load(source, app_name(when, label));
+            } else {
+                if AppSource::parse(&old).as_ref() != Some(&source) && !self.picker.shows(&source) {
+                    both.push("app check");
+                }
+                self.picker.keep(source);
+            }
+        }
+        let (was, now) = (every_ms(&old).unwrap_or(DEFAULT_CADENCE), every_ms(when).unwrap_or(DEFAULT_CADENCE));
+        if self.every_ms == was {
+            self.every_ms = now;
+        } else if now != was && now != self.every_ms {
+            both.push("interval");
+        }
+        let (was, now, mine) = (active_hours(&old), active_hours(when), self.hours(zone));
+        if mine.as_ref() == Ok(&was) {
+            self.show_hours(now);
+        } else if now != was && mine != Ok(now) {
+            both.push("hours");
+        }
+        both
     }
 
     /// The hours on screen, or what is wrong with them. `zone` is this device's.
@@ -123,6 +163,22 @@ impl Event {
         let within = within_words(self.every_ms);
         let hours = self.hours(zone).ok().flatten().map_or_else(String::new, |h| format!(", {}", h.words(zone)));
         Some(format!("When {app} has something new ({tool}), {member} starts {within}{hours}."))
+    }
+
+    /// "Folder: INBOX, Limit: 20.", what the app is asked with.
+    pub fn details(&self) -> Option<String> {
+        let said = |value: &str| {
+            let value = plain(value);
+            let cut = value.char_indices().nth(SHOWN).map(|(end, _)| format!("{}…", &value[..end]));
+            cut.unwrap_or(value)
+        };
+        let details: Vec<String> = self
+            .picker
+            .arguments()
+            .iter()
+            .map(|detail| format!("{}: {}", readable(&detail.name), said(&detail.value)))
+            .collect();
+        (!details.is_empty()).then(|| format!("{}.", details.join(", ")))
     }
 }
 

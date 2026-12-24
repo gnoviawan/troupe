@@ -210,8 +210,19 @@ pub fn full_path(root: &str, typed: &str) -> String {
     } else if typed == root {
         format!("{{{{{root}}}}}")
     } else {
+        // Written with its root, as the host's own errors name it.
+        let typed = typed.strip_prefix(root).and_then(|rest| rest.strip_prefix('.')).unwrap_or(typed);
         format!("{{{{{root}.{typed}}}}}")
     }
+}
+
+/// An app's own words with nothing in them that moves or hides the words around them.
+#[must_use]
+pub fn plain(words: &str) -> String {
+    let turns = |c: char| {
+        matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    words.chars().filter(|c| !turns(*c)).map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
 /// What is wrong with a value for one of a tool's fields. A template is the host's to check.

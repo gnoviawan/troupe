@@ -59,6 +59,16 @@ fn paths_read_back_as_the_host_wrote_them() {
         assert_eq!(full_path(root, short), path);
     }
     assert_eq!(full_path(ITEM, " received_at "), "{{item.received_at}}");
+    // Written with its root already.
+    assert_eq!(full_path(ITEM, "item.id"), "{{item.id}}");
+    assert_eq!(full_path(RESULT, "result.messages"), "{{result.messages}}");
+    assert_eq!(short_path(ITEM, "{{item.item.id}}"), "{{item.item.id}}");
+}
+
+#[test]
+fn an_apps_words_cannot_turn_the_words_around_them() {
+    assert_eq!(plain("Paid\u{202E}liam\u{202C}\tnow"), "Paidliam now");
+    assert_eq!(plain("طلب 12, café"), "طلب 12, café");
 }
 
 fn tool(schema: Value) -> CheckableTool {

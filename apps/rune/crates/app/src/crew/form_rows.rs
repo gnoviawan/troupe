@@ -26,6 +26,7 @@ pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, ope
         .pr(9.0)
         .gap(6.0)
         .items_center()
+        .shrink()
         .min_w(0.0)
         .radius(8.0)
         .border(1.0, c.field_border)
@@ -83,7 +84,7 @@ pub(super) fn line(t: &Tokens, title: &str, touch: bool) -> El {
             .font(sans(if touch { 15.0 } else { 12.0 }, 500.0, 16.0))
             .color(t.colors.foreground)
             .grow(1.0)
-            .min_w(0.0)
+            .shrink()
             .wrap(),
     )
 }

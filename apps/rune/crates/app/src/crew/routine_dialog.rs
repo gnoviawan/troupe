@@ -381,6 +381,10 @@ fn when_row(
     }
     if let Some(sentence) = draft.event.sentence(&m.name, &device_zone()).filter(|_| draft.from_app) {
         out = out.child(under(note(t, &sentence, touch).key("crew-routine-sentence-when")));
+        // Unfolded, they are fields further down.
+        if let Some(details) = draft.event.details().filter(|_| !draft.when_open) {
+            out = out.child(under(note(t, &details, touch).key("crew-routine-details-when")));
+        }
     }
     if draft.when_open && !fixed {
         if !s.routines_locked() {

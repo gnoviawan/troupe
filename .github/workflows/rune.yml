@@ -467,6 +467,10 @@ jobs:
               VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size "$size" --snap "crew-scenes/$scene-$size.png"
             done
           done
+          # The narrowest phone: rows with two controls run out of room first.
+          for scene in crew-routine-app-details crew-routine-app-found crew-routine-app-edit; do
+            VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --scene "$scene" --size 320x640 --snap "crew-scenes/$scene-320x640.png"
+          done
 
       - name: Upload Crew scenes (Linux)
         if: runner.os == 'Linux'

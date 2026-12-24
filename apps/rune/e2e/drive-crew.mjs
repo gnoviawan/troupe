@@ -956,6 +956,9 @@ async function run() {
       await sleep(1_000)
     }
     await sleep(2_000)
+    // The order it noted must not start a run, or the last step could pass on the wrong one.
+    const none = { key: `crew-routine-line-${orderRoutine}`, contains: 'Not yet today' }
+    await poll('no run for the order that was there', none, 10_000)
     const next = { id: 'o2', title: 'One bag of Toraja', status: 'open' }
     appendFileSync(orders, `${JSON.stringify({ ...next, created_at: new Date().toISOString() })}\n`)
     await clickKey('crew-about-back')
@@ -1141,8 +1144,22 @@ async function run() {
     await poll('the order in the count', once, 7 * 60_000)
     await clickKey(`crew-routine-${orderRoutine}`)
     await poll('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
-    await poll('the finished run', { contains: '1 new item' }, 90_000)
-    return await snapSettled('routine-app-ran')
+    const ran = { keyPrefix: 'crew-routine-panel-word-', text: 'Done' }
+    await poll('the finished run', ran, 90_000)
+    await poll('how many items it was about', { contains: '1 new item' }, 10_000)
+    const panel = await snapSettled('routine-app-ran')
+    await keyPress('Escape')
+    await pollGone('the routine panel', { key: 'crew-routine-panel-dialog' }, 10_000)
+    // Detailed shows what the host gave her: the new order, and not the one it noted at first.
+    await clickKey('crew-about-back')
+    await clickKey('crew-mode/1')
+    const given = { keyPrefix: 'crew-routine-marker-body-' }
+    await poll('the new order in her chat', { ...given, contains: 'One bag of Toraja' }, 20_000)
+    if (await countElements({ ...given, contains: 'Two bags of Gayo' }))
+      throw new Error('the order that was there first started a run')
+    const chat = await snapSettled('routine-app-ran-chat')
+    await clickKey('crew-mode/0')
+    return `${panel}, ${chat}`
   })
 }
 

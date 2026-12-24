@@ -48,6 +48,7 @@ pub(crate) fn sample() -> Value {
 /// Mia's Routines tab with a new routine open on "From an app".
 fn open(s: &mut State, apps: Value) {
     about_scene(s);
+    s.session.status = client::link::Status::Live;
     s.select_about_tab(AboutTab::Routines);
     show(s, vec![]);
     s.new_routine("mia");
@@ -112,7 +113,7 @@ pub fn edit_scene(s: &mut State) {
     let mut stored = routine("mail", "mia", "When a customer emails", "0 8 * * *", 0);
     stored["when"] = json!({
         "kind": "app_items", "server_id": "gmail", "tool": "search_mail",
-        "arguments": [{"name": "folder", "value": "INBOX"}],
+        "arguments": [{"name": "folder", "value": "INBOX"}, {"name": "sort_order", "value": "newest"}],
         "items": "{{result.messages}}", "key": "{{item.id}}", "every_ms": 420_000,
         "active_hours": {"from": "08:00", "to": "20:00", "timezone": "Asia/Jayapura"},
     });
