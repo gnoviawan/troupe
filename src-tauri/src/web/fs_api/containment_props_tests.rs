@@ -2,7 +2,7 @@
 //! project holds.
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::sync::LazyLock;
 
 use proptest::prelude::*;
@@ -222,23 +222,27 @@ async fn copy_onto_link(
 
 #[tokio::test]
 async fn a_remote_copy_does_not_follow_a_link_out_of_the_project() {
-    let chain = [("link", "next"), ("next", "../outside/new")];
-    for links in [&[("link", "../outside/new")][..], &chain[..]] {
-        let root = tempfile::tempdir().expect("a folder");
-        let reply = copy_onto_link(root.path(), links, [10, 0, 0, 5]).await;
-        assert_eq!(
-            reply.code.as_deref(),
-            Some("OUTSIDE_PROJECT_ROOT"),
-            "{links:?}"
-        );
-        assert!(!root.path().join("outside/new").exists(), "{links:?}");
-    }
+    let root = tempfile::tempdir().expect("a folder");
+    let links = [("link", "../outside/new")];
+    let reply = copy_onto_link(root.path(), &links, [10, 0, 0, 5]).await;
+    assert_eq!(reply.code.as_deref(), Some("OUTSIDE_PROJECT_ROOT"));
+    assert!(!root.path().join("outside/new").exists());
+
+    // Through another link in the project: that one is replaced, as a write does.
+    let root = tempfile::tempdir().expect("a folder");
+    let links = [("link", "next"), ("next", "../outside/new")];
+    let reply = copy_onto_link(root.path(), &links, [10, 0, 0, 5]).await;
+    assert!(reply.success, "{reply:?}");
+    assert!(!root.path().join("outside/new").exists());
+    let next = root.path().join("project/next");
+    assert!(!next.is_symlink());
+    assert_eq!(fs::read_to_string(next).expect("the copy"), "a");
 }
 
 /// A client on the host itself may copy anywhere, but not onto a host credential.
 #[tokio::test]
 async fn a_local_copy_follows_a_link_but_not_to_a_host_credential() {
-    let links = [("link", "next"), ("next", "../outside/new")];
+    let links = [("link", "../outside/new")];
     let root = tempfile::tempdir().expect("a folder");
     let reply = copy_onto_link(root.path(), &links, [127, 0, 0, 1]).await;
     assert!(reply.success, "{reply:?}");
@@ -251,4 +255,41 @@ async fn a_local_copy_follows_a_link_but_not_to_a_host_credential() {
     let reply = copy_onto_link(root.path(), &links, [127, 0, 0, 1]).await;
     assert_eq!(reply.code.as_deref(), Some("FORBIDDEN"));
     assert!(!secret.exists());
+}
+
+/// A link that another request puts at the destination after the checks is replaced, not
+/// followed.
+#[test]
+fn a_copy_never_opens_its_destination() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let at = |name: &str| dir.path().join(name);
+    fs::write(at("a"), "a").expect("a file");
+    fs::set_permissions(at("a"), fs::Permissions::from_mode(0o750)).expect("a mode");
+    fs::write(at("elsewhere"), "kept").expect("a file");
+    symlink("elsewhere", at("link")).expect("a link");
+    precondition::copy_replacing(&at("a"), &at("link")).expect("copied");
+    assert!(!at("link").is_symlink());
+    assert_eq!(fs::read_to_string(at("link")).expect("the copy"), "a");
+    let mode = fs::metadata(at("link"))
+        .expect("the copy")
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o750);
+    assert_eq!(
+        fs::read_to_string(at("elsewhere")).expect("the target"),
+        "kept"
+    );
+
+    precondition::copy_replacing(&at("a"), &at("a")).expect("copied");
+    assert_eq!(
+        fs::read_to_string(at("a")).expect("the file"),
+        "a",
+        "emptied by its own copy"
+    );
+    assert!(precondition::copy_replacing(dir.path(), &at("new")).is_err());
+    assert_eq!(
+        fs::read_dir(dir.path()).expect("the folder").count(),
+        3,
+        "a file left behind"
+    );
 }

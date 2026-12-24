@@ -184,9 +184,43 @@ pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
     })
 }
 
-/// Temp file next to `path`, then rename over it. An existing file keeps its
-/// permissions.
+/// Copy the file `from` and its permissions to `to`, under the same lock and
+/// atomic replace as the writes. `to` is replaced, never opened: a link that
+/// appears there after the caller's checks is not followed, and a copy of a
+/// file onto itself does not empty it.
+pub(super) fn copy_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let metadata = source.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only a file can be copied",
+        ));
+    }
+    let lock = lock_for(to);
+    let _held = lock.lock();
+    replace_atomic(to, Some(metadata.permissions()), |file| {
+        io::copy(&mut source, file).map(|_| ())
+    })
+}
+
+/// Replace `path` with `content`. An existing file keeps its permissions.
 fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Result<()> {
+    let existing = if keep_permissions {
+        fs::metadata(path).ok().map(|metadata| metadata.permissions())
+    } else {
+        None
+    };
+    replace_atomic(path, existing, |file| file.write_all(content))
+}
+
+/// Temp file next to `path` that `fill` writes, then rename over it. It gets
+/// `permissions`, or those of a new file.
+fn replace_atomic(
+    path: &Path,
+    permissions: Option<fs::Permissions>,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
     let name = path
         .file_name()
@@ -201,11 +235,6 @@ fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Resu
         Some(dir) => dir.join(&temp_name),
         None => PathBuf::from(&temp_name),
     };
-    let existing = if keep_permissions {
-        fs::metadata(path).ok().map(|metadata| metadata.permissions())
-    } else {
-        None
-    };
     let result = (|| {
         let mut options = fs::OpenOptions::new();
         options.write(true).create_new(true);
@@ -215,14 +244,14 @@ fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Resu
         #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            options.mode(existing.as_ref().map_or(0o666, |p| p.mode() & 0o7777));
+            options.mode(permissions.as_ref().map_or(0o666, |p| p.mode() & 0o7777));
         }
         let mut file = options.open(&temp)?;
-        file.write_all(content)?;
+        fill(&mut file)?;
         file.sync_all()?;
         drop(file);
         // Exact bits (and non-unix attributes) after the umask-narrowed create.
-        if let Some(permissions) = existing {
+        if let Some(permissions) = permissions {
             fs::set_permissions(&temp, permissions)?;
         }
         fs::rename(&temp, path)

@@ -435,27 +435,6 @@ fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'stat
     Ok(destination)
 }
 
-/// Where a copy onto `resolved` lands. Unlike `write`, which replaces the file
-/// one link leads to, `fs::copy` opens the destination and so follows every
-/// link of a chain. Follow them all here, with the checks of
-/// [`resolve_write_destination`] at each step, so the result is no link and
-/// the containment check sees the file the copy creates.
-fn resolve_copy_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
-    /// The kernel's own limit on Linux.
-    const MAX_LINKS: usize = 40;
-    let mut destination = resolved.to_path_buf();
-    for _ in 0..MAX_LINKS {
-        if !destination.is_symlink() {
-            return Ok(destination);
-        }
-        destination = resolve_write_destination(&destination)?;
-    }
-    Err((
-        format!("too many links at '{}'", resolved.display()),
-        "READ_ERROR",
-    ))
-}
-
 /// Canonicalize the deepest existing ancestor of `path` and re-attach the
 /// missing tail. `..` and `.` may appear in the existing part (the kernel
 /// resolves them); the missing tail must be plain names, because the write
@@ -1176,8 +1155,8 @@ pub async fn rename(
 }
 
 /// `POST /fs/copy` — copy a single file. `{ "from": "...", "to": "..." }`.
-/// `std::fs::copy` copies one file (not a directory) — directories fail with
-/// `COPY_ERROR`, matching the desktop `copyFile`. Both endpoints are resolved
+/// Copies one file (not a directory) — directories fail with `COPY_ERROR`,
+/// matching the desktop `copyFile`. Both endpoints are resolved
 /// via `resolve_request_path` (explicit `..` components are rejected; paths
 /// outside `project_root` are allowed, matching `ls`/`mkdir`). Loopback-guarded
 /// (mutation).
@@ -1206,10 +1185,10 @@ pub async fn copy(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    // The copy follows a dangling link leaf, so both the containment and the
+    // A dangling link leaf is followed, so both the containment and the
     // credential check are for the file it leads to, as in `write`.
     let to = match resolve_request_path(Path::new(&req.to))
-        .and_then(|to| resolve_copy_destination(&to))
+        .and_then(|to| resolve_write_destination(&to))
     {
         Ok(safe) => safe,
         Err((msg, code)) => {
@@ -1226,7 +1205,7 @@ pub async fn copy(
         fingerprint_of("fs_copy", &[("from", &req.from), ("to", &req.to)]),
         no_entity(),
         async move {
-            let result = tokio::task::spawn_blocking(move || fs::copy(&from, &to).map(|_| ()))
+            let result = tokio::task::spawn_blocking(move || precondition::copy_replacing(&from, &to))
                 .await
                 .map_err(|e| format!("copy task failed: {e}"));
             match result {
