@@ -22,6 +22,8 @@ use crate::acp::orchestrator::run::{
     CallerRef, ChildRun, MessageParentError, RunId, RunState, StopOrigin,
 };
 use crate::acp::subagents::SubagentWorkspace;
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::{installed_work_for, is_for_a_group};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
@@ -29,9 +31,9 @@ use crate::web::prompt_turn::{
 use crate::web::sink::{AcpEvent, EventSink};
 
 mod mailbox;
-pub(crate) use mailbox::WakeRegistry;
 #[cfg(test)]
 use mailbox::MAX_RETRIES;
+pub(crate) use mailbox::{ForWhom, WakeRegistry};
 
 /// Prefix of every host-initiated sub-agent wake turn id.
 pub(crate) const WAKE_TURN_PREFIX: &str = "subagent-wake-";
@@ -62,6 +64,9 @@ pub(crate) struct WakeRun {
     pub(crate) agent_name: String,
     pub(crate) agent_id: String,
     pub(crate) config_id: Option<String>,
+    /// The chat turn the run worked for. Here also once the ledger dropped
+    /// the run.
+    pub(crate) work: WorkTurn,
 }
 
 /// One sub-agent update waiting to be reported to its root chat.
@@ -101,6 +106,14 @@ impl WakeNotice {
         }
     }
 
+    fn work(&self) -> &WorkTurn {
+        match self {
+            Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
+                &run.work
+            }
+        }
+    }
+
     fn is_settled(&self) -> bool {
         matches!(self, Self::Settled { .. })
     }
@@ -123,6 +136,20 @@ impl WakeNotice {
             Self::Settled { .. } | Self::Message { .. } => None,
         }
     }
+}
+
+/// The turn one of the reported runs worked for whose rule the wake keeps, for
+/// the chat may have done other work since, or none this host knows of. All of
+/// them are for the same group or for none, except in a wake that an earlier
+/// host put together: there one that has it ask first counts, or else one of a
+/// group.
+fn asks_as(notices: &[WakeNotice]) -> Option<String> {
+    let works = || notices.iter().map(WakeNotice::work);
+    let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
+    works()
+        .find_map(WorkTurn::asking)
+        .or_else(|| works().find_map(of_a_group))
+        .or_else(|| works().find_map(WorkTurn::get))
 }
 
 /// Host event sink that connects `AcpManager`'s root-chat lifecycle events
@@ -217,6 +244,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -255,6 +283,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -390,7 +419,15 @@ impl OrchestratorEngine {
                 }
                 return;
             };
-            let Some(taken) = self.wake.take_for_delivery(&root) else {
+            // Looked up before the mailboxes are locked: it reads the store.
+            let turns = self.wake.pending_turns(&root).into_iter();
+            let for_whom: ForWhom = turns
+                .map(|turn| {
+                    let whom = installed_work_for(&turn);
+                    (turn, whom)
+                })
+                .collect();
+            let Some(taken) = self.wake.take_for_delivery(&root, &for_whom) else {
                 return;
             };
             let turn_id = taken.turn_id.clone();
@@ -409,6 +446,9 @@ impl OrchestratorEngine {
                 );
                 self.schedule_retry(root);
                 return;
+            }
+            if let Some(turn) = asks_as(&taken.notices) {
+                crate::crew::rooms::wakes_for(&root, &turn_id, turn);
             }
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
@@ -469,6 +509,17 @@ impl OrchestratorEngine {
                         "[orchestrator] wake prompt for chat {chat} was not accepted ({})",
                         error.kind()
                     );
+                    // The chat says why; the updates go with its next turn. A
+                    // retry would only say it again. Others may be for work
+                    // that need not ask.
+                    if matches!(error, PromptTurnError::CannotAsk(_)) {
+                        let epoch = taken.streak_epoch;
+                        let left = self.wake.set_aside(&root, &turn_id, taken.notices, epoch);
+                        if left {
+                            continue;
+                        }
+                        return;
+                    }
                     let recheck = self.wake.restore_failed_delivery(
                         &root,
                         &turn_id,
@@ -478,7 +529,8 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    if !is_busy {
+                    // Someone stopped it: the updates go with the next turn.
+                    if !is_busy && !matches!(error, PromptTurnError::Stopped) {
                         self.schedule_retry(root);
                     }
                     return;
@@ -718,6 +770,10 @@ mod wake_tests;
 #[cfg(test)]
 #[path = "wake_reopen_tests.rs"]
 mod wake_reopen_tests;
+
+#[cfg(test)]
+#[path = "wake_groups_tests.rs"]
+mod wake_groups_tests;
 
 #[cfg(test)]
 #[path = "wake_owed_tests.rs"]

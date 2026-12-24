@@ -494,6 +494,27 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_routine_ask" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
+        "crew_initiative" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_initiative_set" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_save" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_delete" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_start" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_answer" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_topic_unmute" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
         "crew_app_checks" => {
             super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
         }
@@ -520,6 +541,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_crew_group_upsert(id, &req.payload, refusal)
         }
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
+        "crew_turn_steps" => super::crew_steps::handle_crew_turn_steps(id, &req.payload).await,
         "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),

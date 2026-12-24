@@ -147,6 +147,16 @@ pub async fn open_member_chat(
         created.config_options.as_deref(),
     )
     .await;
+    store
+        .opened_chat(
+            acp,
+            &member,
+            &agent_id,
+            &chat,
+            created.modes,
+            created.config_options,
+        )
+        .await;
     name_chat(acp, &agent_id, &chat, &member).await;
     if let Err(error) = store.set_member_chat(&id, hire, Some(&chat.0)) {
         log::warn!(

@@ -269,6 +269,7 @@ fn the_wake_line_names_progress_starting_and_blocked_tasks() {
             agent_name: "Mock Sub".to_string(),
             agent_id: "agent-child".to_string(),
             config_id: None,
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some("alpha".to_string()),

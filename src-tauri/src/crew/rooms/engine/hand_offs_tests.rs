@@ -7,6 +7,8 @@ use super::*;
 use crate::crew::rooms::model::{HandedOff, Refused, REQUEST_HAND_OFFS, TURN_HAND_OFFS};
 use crate::crew::rooms::store::Ask;
 
+#[path = "asking_tests.rs"]
+mod asking_tests;
 #[path = "moves_tests.rs"]
 mod moves_tests;
 
@@ -154,19 +156,24 @@ async fn an_asker_gets_all_answers_in_one_new_turn() {
 /// The members of [`host`] with chats that keep what is said in them.
 async fn host_with_history(members: &[&str], lead: &str) -> Host {
     let dir = tempfile::tempdir().unwrap();
-    let persistence = SessionPersistence::open(dir.path().join("sessions"))
+    let history = history(dir.path(), members).await;
+    let crew = crew(dir.path(), members, Some(lead));
+    start(dir, crew, Some(history))
+}
+
+async fn history(dir: &std::path::Path, members: &[&str]) -> Arc<SessionPersistence> {
+    let persistence = SessionPersistence::open(dir.join("sessions"))
         .await
         .unwrap();
     for member in members {
         let chat = SessionRegistration {
             session_id: chat_of(member),
-            cwd: dir.path().to_path_buf(),
+            cwd: dir.to_path_buf(),
             ..Default::default()
         };
         persistence.register_session(chat).await.unwrap();
     }
-    let crew = crew(dir.path(), members, Some(lead));
-    start(dir, crew, Some(persistence))
+    persistence
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

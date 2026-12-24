@@ -1703,13 +1703,19 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_state = driver_state.clone();
                 spawn_request(&cx, slot, async move {
                     let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
-                    match req_cx.send_request(request).block_task().await {
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
+                    let answer = req_cx.send_request(request).block_task().await;
+                    let reported = req_state.lock().mode_switches().end(switch);
+                    match answer {
                         Ok(_) => {
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
+                            // One it did send says which mode it is in.
+                            let mode_id = reported.by_mode.clone().map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1722,7 +1728,7 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_MODE_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(reported.all()));
                         }
                         Err(e) => send_reply(&task_slot, Err(e.to_string())),
                     }
@@ -1860,6 +1866,7 @@ pub(super) async fn run_command_loop(
                             SetSessionConfigOptionRequest::new(&session_id, config_id, *flag)
                         }
                     };
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let result = if profile.lenient_config_option_ack {
                         match UntypedMessage::new("session/set_config_option", &request) {
                             Ok(message) => req_cx
@@ -1878,6 +1885,7 @@ pub(super) async fn run_command_loop(
                             .map(|response| Some(response.config_options))
                             .map_err(|e| e.to_string())
                     };
+                    let reported = req_state.lock().mode_switches().end(switch).all();
                     match result {
                         Ok(Some(config_options)) => {
                             // Keep the cached Model-selector configId fresh in case
@@ -1911,7 +1919,8 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(Some(config_options)));
+                            let options = Some(config_options);
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Ok(None) => {
                             log::info!(
@@ -1923,7 +1932,8 @@ pub(super) async fn run_command_loop(
                                     .turn_models()
                                     .switch(&session_id.0, &model);
                             }
-                            send_reply(&task_slot, Ok(None));
+                            let options = None;
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),
                     }

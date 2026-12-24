@@ -42,6 +42,17 @@ state_file = os.environ.get("MOCK_STATE_FILE", "")
 can_load = os.environ.get("MOCK_LOAD_CAP", "1") == "1"
 fail_load = os.environ.get("MOCK_FAIL_LOAD", "0") == "1"
 gate_file = os.environ.get("MOCK_GATE_FILE", "")
+# "<start>;<id>,<id>": the mode each process starts in and those it offers.
+# With ";mode" or ";option" at the end the agent takes a switch, stays where it
+# is and says so in that way.
+mode, offered, stays = (os.environ.get("MOCK_MODES", "") + ";;").split(";")[:3]
+offered = [m for m in offered.split(",") if m]
+
+def with_modes(result):
+    if offered:
+        result["modes"] = {"currentModeId": mode,
+                           "availableModes": [{"id": m, "name": m} for m in offered]}
+    return result
 
 def read_turns():
     if not state_file or not os.path.exists(state_file):
@@ -72,7 +83,19 @@ for line in sys.stdin:
             "authMethods": []}})
     elif method == "session/new":
         write_turns(0)
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": sid}})
+        send({"jsonrpc": "2.0", "id": rid, "result": with_modes({"sessionId": sid})})
+    elif method == "session/set_mode":
+        says = {"mode": {"sessionUpdate": "current_mode_update", "currentModeId": mode},
+                "option": {"sessionUpdate": "config_option_update", "configOptions": [{
+                    "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+                    "currentValue": mode,
+                    "options": [{"value": m, "name": m} for m in offered]}]}}
+        if stays:
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "sessionId": msg["params"]["sessionId"], "update": says[stays]}})
+        else:
+            mode = msg["params"]["modeId"]
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/load":
         if fail_load:
             send({"jsonrpc": "2.0", "id": rid, "error": {
@@ -83,7 +106,7 @@ for line in sys.stdin:
             # Replay an earlier message chunk to verify the host replay window
             # drops it and does not duplicate history in the chat.
             say(msg["params"]["sessionId"], "REPLAYED_OLD_CHUNK")
-            send({"jsonrpc": "2.0", "id": rid, "result": {}})
+            send({"jsonrpc": "2.0", "id": rid, "result": with_modes({})})
     elif method == "session/prompt":
         task = msg["params"]["prompt"][0].get("text", "")
         turns = read_turns() + 1
@@ -98,6 +121,9 @@ for line in sys.stdin:
                 while not os.path.exists(gate_file) and time.time() < deadline:
                     time.sleep(0.02)
             say(sid, " turn1-complete")
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif task == "mode":
+            say(sid, "mode=" + mode)
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif task == "hang":
             hung = rid
@@ -135,10 +161,22 @@ pub(crate) struct SendHarness {
 
 pub(crate) fn harness(load_cap: bool, fail_load: bool) -> Option<SendHarness> {
     let python = find_python()?;
-    Some(harness_with_command(python, load_cap, fail_load))
+    Some(harness_with_command(python, load_cap, fail_load, ""))
 }
 
-fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendHarness {
+/// Its agent starts in the mode before the `;` and offers those after it. See
+/// `MOCK_MODES`.
+pub(crate) fn harness_with_modes(modes: &str) -> Option<SendHarness> {
+    let python = find_python()?;
+    Some(harness_with_command(python, true, false, modes))
+}
+
+fn harness_with_command(
+    command: &str,
+    load_cap: bool,
+    fail_load: bool,
+    modes: &str,
+) -> SendHarness {
     let data = tempfile::tempdir().expect("data dir");
     let cwd = tempfile::tempdir().expect("cwd dir");
     let script = cwd.path().join("child.py");
@@ -146,6 +184,7 @@ fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendH
     let gate_path = cwd.path().join("release.gate");
     std::fs::write(&script, MOCK_RESUMABLE_CHILD).expect("script");
     let mut env = std::collections::HashMap::new();
+    env.insert("MOCK_MODES".to_string(), modes.to_string());
     env.insert(
         "MOCK_STATE_FILE".to_string(),
         state_file.to_string_lossy().into_owned(),
@@ -198,6 +237,13 @@ fn harness_with_command(command: &str, load_cap: bool, fail_load: bool) -> SendH
         gate_path,
         _data: data,
         _cwd: cwd,
+    }
+}
+
+impl SendHarness {
+    /// Lets a `gated` turn end.
+    pub(crate) fn release(&self) {
+        std::fs::write(&self.gate_path, "go").expect("release gate");
     }
 }
 
@@ -259,7 +305,7 @@ async fn queue_while_working_delivers_followup_after_current_turn_ends() {
     assert!(sent.queued, "send to a live run queues the message");
 
     // Release turn 1 so supervise delivers the queued follow-up on the same session.
-    std::fs::write(&test.gate_path, "go").expect("release gate");
+    test.release();
     let settled = wait_settled(&engine, &caller, &run).await;
     assert_eq!(settled.state, RunState::Completed);
     assert_eq!(
@@ -374,6 +420,7 @@ async fn resume_after_complete_loads_kept_session_and_returns_to_running() {
             parent_session_id: entry.parent_session_id.clone(),
             parent_run: None,
             depth: 1,
+            work: entry.work.clone(),
             profile_id: entry.profile_id.clone(),
             execution_policy: Some((config.clone(), profile.clone(), model.clone())),
             child_cwd: entry.child_cwd.clone(),
@@ -574,7 +621,7 @@ async fn unloadable_session_refuses_and_preserves_completed_run() {
 
 #[tokio::test]
 async fn ownership_failed_run_and_input_limits_are_enforced() {
-    let test = harness_with_command("troupe-test-no-such-agent", true, false);
+    let test = harness_with_command("troupe-test-no-such-agent", true, false, "");
     let engine = test.engine.clone();
     let caller = test.caller.clone();
 
@@ -608,6 +655,7 @@ async fn ownership_failed_run_and_input_limits_are_enforced() {
             diff_stat: None,
         },
         base_commit: None,
+        work: Default::default(),
         body,
         stop_origin: None,
         result: None,

@@ -1834,11 +1834,19 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_initiative'
+  | 'crew_initiative_set'
+  | 'crew_look_save'
+  | 'crew_look_delete'
+  | 'crew_idea_start'
+  | 'crew_idea_answer'
+  | 'crew_topic_unmute'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
+  | 'crew_turn_steps'
   | 'crew_group_send'
   | 'crew_turn_stop'
   | 'crew_turn_retry'
@@ -2027,11 +2035,19 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_initiative',
+  'crew_initiative_set',
+  'crew_look_save',
+  'crew_look_delete',
+  'crew_idea_start',
+  'crew_idea_answer',
+  'crew_topic_unmute',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',
+  'crew_turn_steps',
   'crew_group_send',
   'crew_turn_stop',
   'crew_turn_retry',

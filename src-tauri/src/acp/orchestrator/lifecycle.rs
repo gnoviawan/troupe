@@ -19,6 +19,8 @@ use crate::acp::orchestrator::run::{
 use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ChildModes;
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
@@ -180,6 +182,7 @@ impl OrchestratorEngine {
                 root: String,
                 parent_agent: AgentId,
                 queued: QueuedPrompt,
+                work: WorkTurn,
             },
             Settle {
                 child_agent: AgentId,
@@ -220,6 +223,7 @@ impl OrchestratorEngine {
                                 root: entry.root.clone(),
                                 parent_agent: entry.parent_agent.clone(),
                                 queued,
+                                work: entry.work.clone(),
                             }
                         } else {
                             let (child_agent, session) = (child_agent.clone(), session.clone());
@@ -266,6 +270,7 @@ impl OrchestratorEngine {
                     root,
                     parent_agent,
                     queued,
+                    work,
                 } => {
                     let run_log = crate::logging::redact_session_id(run.as_str());
                     log::info!("[orchestrator] run {run_log} delivering queued follow-up");
@@ -279,11 +284,23 @@ impl OrchestratorEngine {
                     let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
                         agent_client_protocol::schema::v1::TextContent::new(queued.message),
                     )];
-                    match self
-                        .manager
-                        .start_prompt(&child_agent, session.clone(), content, None, None)
-                        .await
-                    {
+                    // It may have come from a group that asks, to a run that
+                    // had other work until now.
+                    let ready = if work.asking().is_some() {
+                        let modes = &lease.modes;
+                        modes.ask_first(&self.manager, &child_agent, &session).await
+                    } else {
+                        Ok(())
+                    };
+                    let next = match ready {
+                        Ok(()) => {
+                            self.manager
+                                .start_prompt(&child_agent, session.clone(), content, None, None)
+                                .await
+                        }
+                        Err(error) => Err(error),
+                    };
+                    match next {
                         Ok(next_started) => {
                             let stopped = self.ledger.lock().runs.get(&run).is_some_and(|entry| {
                                 matches!(entry.body, RunBody::Stopping { .. })
@@ -798,6 +815,7 @@ pub(super) fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String
 pub(super) struct ChildLease {
     pub(super) manager: Arc<AcpManager>,
     pub(super) child: AgentId,
+    pub(super) modes: ChildModes,
 }
 
 impl Drop for ChildLease {
