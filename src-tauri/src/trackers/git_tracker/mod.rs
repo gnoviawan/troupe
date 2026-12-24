@@ -553,6 +553,8 @@ mod checkout_props_tests;
 mod commit_detail_tests;
 #[cfg(test)]
 mod diff_stat_tests;
+#[cfg(all(test, unix))]
+mod diff_stat_props_tests;
 #[cfg(test)]
 mod git_exec_tests;
 // Windows file names can't hold most of the characters it uses.

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 87, tested 27, todo 746.
+Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo 745.
 
 ## Rows
 
@@ -416,7 +416,7 @@ Progress on rows that aren't skipped: no property 3, partial 87, tested 27, todo
 | `f9a8dec8e` | 2026-10-28 | #1546 | host-mcp | in scope | todo |  |  | fix(host-mcp): report no active turn as NO\_ACTIVE\_TURN instead of CANVAS\_CLOSED (#1546) |
 | `ab04d3033` | 2026-10-27 | #1542 | mcp | needs Rune check | todo |  |  | fix(mcp): open the web OAuth popup without noopener (#1542) |
 | `dd7ed0060` | 2026-10-27 | #1539 | mcp | in scope | partial | check_safe_url opens only https, and http to a loopback host for the host opener, and refuses everything else with the documented reason: any whitespace or control character anywhere, http to a non-loopback host, loopback for a remote opener, any other scheme, over schemes in any case, every loopback spelling and look-alike hosts, ports, paths and queries (tested in a harness of the production code and in CI). The OAuth sign-in callers and the MCP_UNSAFE_URL wire code: example tests only | `only_https_and_host_loopback_http_are_opened` in `src-tauri/src/acp/safe_url_props_tests.rs` | fix(mcp): refuse unsafe OAuth sign-in links with MCP\_UNSAFE\_URL (#1539) |
-| `9148d590f` | 2026-10-27 | #1525 | chat | in scope | todo |  |  | fix(chat): derive the Changed files panel from live git state (#1525) |
+| `9148d590f` | 2026-10-27 | #1525 | chat | in scope | partial | git_get_diff_stat on real repositories where every file has a random version, or none, in the commit, the index and on disk (text with or without a final newline, CRLF, empty, binary), with or without a commit, from the root or a subdirectory, matches git's own numstat of everything on disk; a new SHA-256 repository fails (#3434, pinned by an ignored test). The panel's refreshes: renderer tests only | `the_line_counts_are_gits_own` in `src-tauri/src/trackers/git_tracker/diff_stat_props_tests.rs` | fix(chat): derive the Changed files panel from live git state (#1525) |
 | `7a9f599e6` | 2026-10-27 | #1520 | landing | skipped | landing (out of scope) |  |  | fix(landing): correct JSON-LD version, add real 404 page, fix sitemap (#1520) |
 | `1981b6654` | 2026-10-27 | #1515 | terminal | in scope | todo |  |  | fix(terminal): finish PTY teardown in the background so closing a terminal returns at once (#1515) |
 | `611c988f7` | 2026-10-27 | #1510 | acp | in scope | todo |  |  | fix(acp): attach MCP servers when a chat is reopened outside Reload (#1510) |
