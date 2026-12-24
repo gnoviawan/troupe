@@ -139,14 +139,26 @@ fn a_cards_list_opens_over_the_window_and_a_pick_closes_it() {
     assert!(rt.state.session.chat.card_views.values().all(|view| view.over().is_none()));
 }
 
+/// Runs the parts of a tick that hand over answers and send what cards wait for.
+fn turn(rt: &mut Runtime<State>) {
+    for _ in 0..2 {
+        rt.update_if(|s, tx| {
+            let now = s.now;
+            s.pump(now);
+            s.card_calls_tick(now, tx);
+            true
+        });
+        settle(rt);
+    }
+}
+
 /// Answers the call of `statement` that is out.
 fn answer(rt: &mut Runtime<State>, statement: &str, result: Result<serde_json::Value, HttpError>) {
     let running = &rt.state.session.chat.card_calls.running;
     let call = running.iter().find(|call| call.statement == statement).expect("the call is out").clone();
     let fetch = Fetch::CardCall { session: Some("chat-1".into()), call: Box::new(call) };
     rt.state.session.host.as_ref().expect("a host").answer((fetch, result));
-    settle(rt);
-    settle(rt);
+    turn(rt);
 }
 
 fn sent(rt: &Runtime<State>) -> Vec<(String, bool)> {
@@ -165,7 +177,8 @@ fn a_card_reads_by_itself_and_changes_something_only_once_allowed() {
         true
     });
     settle(&mut rt);
-    settle(&mut rt);
+    turn(&mut rt);
+    turn(&mut rt);
     assert_eq!(sent(&rt), [("shop.list".to_owned(), false)], "one read, however often the card is drawn");
     answer(&mut rt, "items", Ok(json!({ "result": { "rows": [1, 2] } })));
     assert!(says(&rt, "Rows 2"));
