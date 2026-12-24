@@ -219,6 +219,8 @@ pub struct Spec<'a> {
     /// A file drag is over the composer (`dragActive`): the drop overlay shows.
     pub drop_active: bool,
     pub menu: Option<MenuView>,
+    /// A sample's menu: drawn over its composer in the page, whether or not the field has focus.
+    pub menu_in_page: bool,
     pub add_open: bool,
     pub tools_open: bool,
     /// The shared-element id the tray flies under: the launcher's composer and the chat it
@@ -521,16 +523,17 @@ pub fn composer<S: 'static>(t: &'static Tokens, mut spec: Spec, hooks: &Hooks<S>
         .on_layout_tx(move |s: &mut S, rect, tx| measured(s, rect[2], tx));
     host = host.children(spec.selector.as_ref().and_then(|s| super::selector::handoff_line(t, s)));
     // It answers the field's keys: with focus elsewhere it would lie over other panes and stay.
-    if let Some(menu) = spec.menu.as_ref().filter(|_| spec.edit.focused && !spec.disabled) {
+    if let Some(menu) = spec.menu.as_ref().filter(|_| spec.menu_in_page || (spec.edit.focused && !spec.disabled)) {
         let over = menu_surface(t, &spec.key, menu, hooks);
         let tray = format!("{}-tray", spec.key);
         // As wide as the card and over it, in the window's layer too, no taller than the room there.
-        match rune::memo::window_layout_with(&tray, |[_, y, w, _]| (y, w)) {
+        let laid_out = if spec.menu_in_page { None } else { rune::memo::window_layout_with(&tray, |[_, y, w, _]| (y, w)) };
+        match laid_out {
             Some((y, w)) => {
                 let room = (y - MENU_GAP - WINDOW_EDGE).max(0.0);
                 layer.push(over.w(w).max_h(room).anchored(tray, rune::Side::Top, rune::Align::Start, MENU_GAP).anchored_margin(0.0));
             }
-            // Not laid out yet.
+            // Not laid out yet, or a sample.
             None => {
                 let over = over.pin(Some(0.0), None, Some(0.0), Some(MENU_GAP));
                 host = host.child(row().key(format!("{}-menu-host", spec.key)).w_full().h(0.0).child(over));

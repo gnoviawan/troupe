@@ -133,6 +133,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         attachment_hover: None,
         drop_active: false,
         menu: (s.open == "slash").then(slash),
+        menu_in_page: false,
         add_open: matches!(s.open, "add" | "tools"),
         tools_open: s.open == "tools",
         matched: None,
