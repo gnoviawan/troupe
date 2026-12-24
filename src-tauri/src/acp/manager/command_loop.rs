@@ -796,8 +796,9 @@ pub(super) async fn run_command_loop(
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
-                // never races the turn task's own cleanup.
-                host_plan_server.cancel_asks_for_session(&session_id.0);
+                // never races the turn task's own cleanup. Another agent may
+                // hold the chat by now, so only this one's calls are cancelled.
+                host_plan_server.cancel_agent_asks(&agent_id.0, &session_id.0);
                 let (waiter, pending, pending_questions, pending_elicitations) = {
                     let mut state = driver_state.lock();
                     state.signal_cancel(&session_id.0);

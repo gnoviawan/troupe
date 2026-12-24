@@ -397,6 +397,30 @@ async fn chat_closed_stops_the_live_runs() {
     assert_eq!(settled.state, RunState::Cancelled);
 }
 
+/// A run belongs to the agent that started it, even when the chat has moved on (#3485).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_leaving_the_chat_stops_only_its_own_runs() {
+    let Some(test) = engine_test("hang") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let engine = test.engine.clone();
+    let caller = test.caller.clone();
+    let summary = engine
+        .start(caller.clone(), request("hang"))
+        .await
+        .expect("run starts");
+    let other = AgentId("agent-other".to_string());
+    engine.agent_left_chat(CHAT, &other).await;
+    engine.agent_left_chat("another-chat", &caller.agent).await;
+    assert!(engine.ledger.lock().runs[&summary.run].stop_origin.is_none());
+    engine.agent_left_chat(CHAT, &caller.agent).await;
+    let settled = wait_settled(&engine, &caller, &summary.run).await;
+    assert_eq!(settled.state, RunState::Cancelled);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gone_parent_agent_stops_its_runs() {
     let Some(test) = engine_test("hang") else {
@@ -717,6 +741,20 @@ async fn closing_the_chat_cancels_its_starts_in_flight() {
     assert!(!cancel.is_cancelled(), "another chat's close leaves it");
     engine.chat_closed(CHAT).await;
     assert!(cancel.is_cancelled());
+}
+
+#[tokio::test]
+async fn an_agent_leaving_the_chat_cancels_only_its_starts_there() {
+    let test = refusal_engine();
+    let engine = &test.engine;
+    let parent = AgentId("agent-parent".to_string());
+    let mine = seeded_start(engine, "agent-parent");
+    let other = seeded_start(engine, "agent-other");
+    engine.agent_left_chat("another-chat", &parent).await;
+    assert!(!mine.is_cancelled());
+    engine.agent_left_chat(CHAT, &parent).await;
+    assert!(mine.is_cancelled());
+    assert!(!other.is_cancelled());
 }
 
 #[tokio::test]

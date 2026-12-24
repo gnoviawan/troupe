@@ -71,15 +71,6 @@ impl AcpManager {
         );
     }
 
-    /// Whether the chat is open on a live agent other than `agent_id`, which
-    /// then holds only a copy it left behind.
-    pub(super) fn chat_moved_from(&self, session_id: &str, agent_id: &AgentId) -> bool {
-        let holder = self
-            .launch_recipe(&SessionId(session_id.to_string()))
-            .map(|recipe| recipe.agent_id);
-        holder.is_some_and(|holder| holder != *agent_id && self.agents.lock().contains_key(&holder))
-    }
-
     /// The chat was closed on `agent_id` (`None`: deleted), so the host must
     /// not reopen it. A close on an agent the chat already left (a client
     /// closing the old agent's copy after reopening it elsewhere) changes
