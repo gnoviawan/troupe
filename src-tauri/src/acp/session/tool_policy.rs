@@ -244,9 +244,15 @@ impl ToolPolicies {
 
     pub(super) fn details(&self, session: &str, call: &ToolCallUpdate) -> (Option<ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
         let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
-        let guard = if call.fields.raw_input.is_some() {
-            crate::crew::approvals::GuardContext::from_raw(call.fields.raw_input.as_ref())
-        } else { seen.map(|s| s.guard.clone()).unwrap_or_default() };
+        let earlier = seen.map(|s| &s.guard);
+        let guard = match &call.fields.raw_input {
+            Some(raw) => {
+                let mut guard = crate::crew::approvals::GuardContext::from_raw(Some(raw));
+                if let Some(earlier) = earlier { guard.keep(earlier); }
+                guard
+            }
+            None => earlier.cloned().unwrap_or_default(),
+        };
         (call.fields.kind.or_else(|| seen.and_then(|s| s.kind)),
          claude_tool_name(call.meta.as_ref()).filter(|name| !name.trim().is_empty()).map(str::to_string).or_else(|| seen.and_then(|s| s.name.clone())),
          call.fields.title.as_ref().filter(|title| !title.trim().is_empty()).cloned().or_else(|| seen.and_then(|s| s.title.clone())), guard)

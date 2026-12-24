@@ -374,6 +374,10 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     assert_eq!(root_kind, Some(ToolKind::Read));
     assert!(root_guard.known && !root_guard.many_recipients);
     assert_eq!(policies.details("other-chat", &call), (None, None, None, Default::default()));
+    // Emptier arguments in the request do not hide what was seen before.
+    let mut emptier = tool_call("draft", None, &[]);
+    emptier.fields.raw_input = Some(json!({}));
+    assert!(policies.details("child", &emptier).3.many_recipients);
     policies.forget("child");
     assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
 }
