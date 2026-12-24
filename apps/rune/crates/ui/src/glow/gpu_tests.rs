@@ -109,17 +109,16 @@ fn the_glow_draws_faint_glyphs_in_its_ink_and_moves() {
     let later = frame(&device, &queue, &pipes, 5.0);
 
     let faintest = (GLYPH_ALPHA * 255.0).ceil() as u8;
-    let mut lit = 0;
-    for px in first.chunks_exact(4) {
-        assert_eq!((px[1], px[2]), (0, 0), "only the ink's colour: {px:?}");
-        assert!(px[3] <= faintest, "no stronger than GLYPH_ALPHA: {px:?}");
-        assert!(px[0].abs_diff(px[3]) <= 1, "premultiplied ink: {px:?}");
-        lit += u32::from(px[3] > 0);
+    for (name, rgba) in [("first", &first), ("later", &later)] {
+        let mut lit = 0;
+        for px in rgba.chunks_exact(4) {
+            assert_eq!((px[1], px[2]), (0, 0), "{name}: only the ink's colour: {px:?}");
+            assert!(px[3] <= faintest, "{name}: no stronger than GLYPH_ALPHA: {px:?}");
+            assert!(px[0].abs_diff(px[3]) <= 1, "{name}: premultiplied ink: {px:?}");
+            lit += u32::from(px[3] > 0);
+        }
+        let share = lit as f32 / (W * H) as f32;
+        assert!(share > 0.01 && share < 0.9, "{name}: glyphs, not a blank or a flood: {share}");
     }
-    let share = lit as f32 / (W * H) as f32;
-    assert!(
-        share > 0.01 && share < 0.9,
-        "glyphs, not a blank or a flood: {share}"
-    );
     assert_ne!(first, later, "the field moves");
 }

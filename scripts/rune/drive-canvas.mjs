@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks FigCraft and the live driver on a real window (apps/rune/crates/canvas/examples/canvas-live.rs):
-// the sample document's colours reach the screen, a node created through the driver appears, and
+// the sample document's colours reach the window, a node created through the driver appears, and
 // an OS click from xdotool reaches the app. `node scripts/rune/drive-canvas.mjs <socket> <out dir>`
 
 import { execFileSync } from 'node:child_process'
@@ -79,11 +79,17 @@ async function waitText(text) {
   }
 }
 
+const windowId = () =>
+  execFileSync('xdotool', ['search', '--name', 'Canvas live']).toString().trim().split('\n').at(-1)
+
+// Reads the window from the X server: the driver's `snap` draws the frame again off screen, so it
+// passes even when the window shows nothing. It is saved beside the capture for comparison.
 async function waitColours(name, colours) {
   const path = join(out, `${name}.png`)
+  await send({ cmd: 'snap', path: join(out, `${name}-snap.png`) })
   const deadline = Date.now() + 20000
   for (;;) {
-    await send({ cmd: 'snap', path })
+    execFileSync('import', ['-window', windowId(), '-depth', '8', `png24:${path}`])
     const png = readPng(path)
     const found = count(png, colours)
     if (Object.values(found).every((n) => n >= MIN_PIXELS)) {
@@ -119,13 +125,17 @@ await check('a driver click creates a node that is drawn', async () => {
 })
 await check('an OS click reaches the app', async () => {
   const [x, y, w, h] = (await send({ cmd: 'find', key: 'tap' })).element.rect
-  const id = execFileSync('xdotool', ['search', '--name', 'Canvas live'])
-    .toString()
-    .trim()
-    .split('\n')
-    .at(-1)
   const at = [Math.round(x + w / 2), Math.round(y + h / 2)].map(String)
-  execFileSync('xdotool', ['mousemove', '--window', id, ...at, 'sleep', '0.3', 'click', '1'])
+  execFileSync('xdotool', [
+    'mousemove',
+    '--window',
+    windowId(),
+    ...at,
+    'sleep',
+    '0.3',
+    'click',
+    '1'
+  ])
   await waitText('Taps 1')
 })
 socket.end()

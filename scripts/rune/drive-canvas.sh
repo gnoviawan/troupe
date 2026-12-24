@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs scripts/rune/drive-canvas.mjs against a real `canvas-live` window. Needs a display
-# (xvfb-run on CI) and xdotool. Saves the frames and the app's log in <out dir>.
+# (xvfb-run on CI), xdotool and ImageMagick. Saves the frames and the app's log in <out dir>.
 #   scripts/rune/drive-canvas.sh <canvas-live binary> <out dir>
 set -euo pipefail
 

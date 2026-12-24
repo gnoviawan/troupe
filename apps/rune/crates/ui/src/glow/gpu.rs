@@ -254,7 +254,12 @@ impl Gpu {
             return false;
         };
         self.pipes = Some(Pipes::new(device, queue, format, srgb, atlas));
-        self.key = Some(key);
+        if self.key.replace(key) != Some(key) {
+            // A picture lives on the device that made it.
+            for slot in self.slots.values_mut() {
+                slot.picture = None;
+            }
+        }
         if !self.ready_logged {
             self.ready_logged = true;
             log::info!("[glow] ASCII glow surface ready");
