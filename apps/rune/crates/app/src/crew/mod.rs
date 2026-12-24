@@ -83,6 +83,7 @@ mod local_time;
 mod member_view;
 pub(crate) mod members;
 mod notices;
+pub(crate) mod page_swap;
 mod rail;
 mod room_scenes;
 pub use room_scenes::{
@@ -163,12 +164,15 @@ impl State {
         &self,
         session: &str,
     ) -> Option<&model::crew::CrewMemberView> {
-        if !self.in_crew() || self.crew.open_chat() != Some(session) {
+        if !self.in_crew() {
             return None;
         }
         let CrewPage::Member { id } = &self.crew.crew_page else {
             return None;
         };
+        if member_view::shown_chat(self, id) != Some(session) {
+            return None;
+        }
         self.crew.members.iter().find(|m| &m.id == id)
     }
 

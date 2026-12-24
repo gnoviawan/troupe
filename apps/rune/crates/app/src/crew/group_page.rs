@@ -15,10 +15,7 @@ const UNSUPPORTED: &str = "Group chats need a newer Troupe server";
 
 pub(super) fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Vec<El>) -> El {
     let about = s.crew_ui.groups.about;
-    let mut out = col().key("crew-group-page").grow(1.0).w_full().min_h(0.0);
-    if ui::workspace::swapped("crew-group-pane", format!("{id}:{about}")) {
-        out = out.instant_changes();
-    }
+    let out = col().key("crew-group-page").grow(1.0).w_full().min_h(0.0);
     let Some(group) = s.shown_group(id) else {
         if let Some(reason) = &s.crew.unavailable {
             return out.child(super::member_view::unavailable(t, reason, phone).px(16.0).py(16.0));

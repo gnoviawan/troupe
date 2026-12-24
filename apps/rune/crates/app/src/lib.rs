@@ -222,6 +222,8 @@ mod crew_routines_tests;
 #[cfg(test)]
 mod crew_schedule_tests;
 #[cfg(test)]
+mod crew_page_switch_tests;
+#[cfg(test)]
 mod crew_shell_tests;
 #[cfg(test)]
 mod crew_transcript_tests;

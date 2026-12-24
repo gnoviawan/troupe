@@ -283,10 +283,10 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     }
     let phone = place == ui::composer::view::Place::Phone;
     s.session.chat.motion.observe_phone(phone);
-    let simple = s.in_crew() && matches!(s.crew.crew_page, model::crew::CrewPage::Member { .. }) && s.crew.open_chat() == Some(session_id.as_str()) && !s.crew.detailed;
+    let member_chat = s.crew_member_for_chat(session_id).is_some();
+    let simple = member_chat && !s.crew.detailed;
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
-    let member_chat = s.crew_member_for_chat(session_id).is_some();
     let start = !member_chat && crate::chat_start::shown(s, t, session_id);
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)

@@ -1,0 +1,46 @@
+//! What is on screen of Crew, as one string: when it changes, the page changed. The app's root
+//! lands that commit whole (`ui::workspace::swapped`), so a page never fades or slides in.
+
+use model::crew::{CrewPage, MemberChat};
+
+use crate::State;
+
+/// Every switch of a page: Crew's pages and their tabs, Crew and Code, the page over Code's
+/// panes, and the steps of first run. A page's own list or conversation arriving counts too: the
+/// words that hold its place leave with no fade.
+pub(crate) fn place(s: &State) -> String {
+    let ui = &s.crew_ui;
+    let run = &s.first_run;
+    if s.onboarding_shown() {
+        return format!("first run {} {:?}", run.step, run.crew.path);
+    }
+    if !s.in_crew() {
+        return format!("code {:?}", s.code_page_on().map(|page| page.kind));
+    }
+    // On a phone the member list is a tab too, and it covers the page.
+    if s.overlays.is_open(crate::DRAWER) {
+        return "drawer".to_owned();
+    }
+    if super::shell::hiring(s) {
+        return "hire".to_owned();
+    }
+    let loaded = s.crew.loaded;
+    match &s.crew.crew_page {
+        CrewPage::Today => format!("today {loaded} {}", run.crew.in_crew),
+        CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
+        CrewPage::Activity => "activity".to_owned(),
+        CrewPage::Chat { session_id } => format!("chat {session_id}"),
+        CrewPage::Settings => format!("settings {:?} {:?}", s.crew_apps.page, s.crew_apps.tab),
+        CrewPage::Member { id } if ui.about => format!("about {id} {loaded} {:?}", ui.about_tab),
+        CrewPage::Member { id } => {
+            let chat = super::member_view::shown_chat(s, id);
+            let failed = matches!(&s.crew.member_chat, MemberChat::Error { member_id, .. } if member_id == id);
+            format!("member {id} {loaded} {} {chat:?} {failed}", s.crew.detailed)
+        }
+        CrewPage::Group { id } if ui.groups.about => format!("about group {id} {loaded}"),
+        CrewPage::Group { id } => {
+            let read = ui.rooms.group(id).is_some_and(|room| room.room.loaded);
+            format!("group {id} {loaded} {} {read}", s.crew.detailed)
+        }
+    }
+}
