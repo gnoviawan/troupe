@@ -2,6 +2,7 @@
 //! (mockup 14), and questions stay in the shared chat dock. Never expose raw transport errors as conversation text.
 use crate::State;
 use model::acp::types::Role;
+use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -61,29 +62,32 @@ pub fn view(
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
-        // The host posts text alone, so a message with a file in it is the user's.
-        if message.role == Role::User && message.blocks.iter().all(|b| b.get("text").is_some()) {
-            let time = clock(message.timestamp);
-            if let Some((name, body)) = model::crew_routines::chat_marker(&words) {
-                let kind = Post { slug: "routine", word: "Routine", glyph: &i::CALENDAR_CLOCK };
-                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
-                continue;
-            }
-            if let Some((name, body)) = model::crew_rooms::chat_marker(&words) {
-                let kind = Post { slug: "group", word: "Group", glyph: &i::USERS };
-                content = content.child(post_marker(s, t, &kind, &message.id, name, body, &time, phone));
-                continue;
-            }
-            if model::crew_intro::hired_marker(&words).is_some() {
-                // A Retry puts the marker on record again, but they were hired once.
-                if std::mem::replace(&mut hired, true) {
-                    continue;
-                }
+        if message.role == Role::User
+            && let Some(update) = model::acp::subagent_update::parse(&message.blocks)
+        {
+            let name = ui::chat::subagent_update::label(update.items.len());
+            let body = ui::chat::subagent_update::plain(&update.items);
+            let post = Post { kind: Kind::SubAgents, name: &name, body: &body };
+            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            continue;
+        }
+        if message.role == Role::User
+            && let Some(post) = crew_posts::read(&message.id, &words).or_else(|| crew_posts::notice(&message.id, &words))
+        {
+            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
+            continue;
+        }
+        if message.role == Role::User
+            && message.blocks.iter().all(|b| b.get("text").is_some())
+            && model::crew_intro::hired_marker(&words).is_some()
+        {
+            // A Retry puts the marker on record again, but they were hired once.
+            if !std::mem::replace(&mut hired, true) {
                 let words = hired_words(message.timestamp);
-                let marker = marker_row(t, &i::USER_PLUS, words, phone);
+                let marker = marker_row(t, &i::USER_PLUS, words, false, phone);
                 content = content.child(marker.key(format!("crew-hired-marker-{}", message.id)));
-                continue;
             }
+            continue;
         }
         let prose = ui::markdown::prose(
             t,
@@ -238,59 +242,52 @@ pub(crate) fn hired_words(at: f64) -> String {
     }
 }
 
-/// A work row that stands in for a message nobody typed.
-fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, phone: bool) -> El {
+/// A work row that stands in for a message nobody typed. `whole` breaks its words over lines.
+fn marker_row(t: &Tokens, glyph: &'static rune::Icon, words: String, whole: bool, phone: bool) -> El {
+    let words = text(words)
+        .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+        .color(t.colors.muted_foreground)
+        .shrink()
+        .min_w(0.0);
+    let words = if whole { words.wrap_anywhere() } else { words.single_line().truncate() };
     row()
         .w_full()
         .min_h(20.0)
         .gap(6.0)
         .items_center()
         .child(icon(glyph, 14.0).color(t.colors.muted_foreground).a11y_hidden())
-        .child(
-            text(words)
-                .font(sans(if phone { 13.0 } else { 12.0 }, 400.0, 16.0))
-                .color(t.colors.muted_foreground)
-                .single_line()
-                .truncate()
-                .shrink()
-                .min_w(0.0),
-        )
+        .child(words)
 }
 
-/// What the host posts in a member's chat for a turn that began elsewhere.
-struct Post {
-    slug: &'static str,
-    word: &'static str,
-    glyph: &'static rune::Icon,
-}
-
-/// The start of a routine's run or of a turn in a group: a work row in place of the message the
-/// host posted. Detailed shows what it asked under it.
-#[allow(clippy::too_many_arguments)]
-fn post_marker(
-    s: &State,
-    t: &'static Tokens,
-    kind: &Post,
-    id: &str,
-    name: &str,
-    body: &str,
-    time: &str,
-    phone: bool,
-) -> El {
+/// The start of a turn the host began, such as a routine's run or a hand-off: a work row in place
+/// of the message it posted. Detailed shows what it asked under it. An idea shows that in either
+/// reading, unless its title says it all: the person started it, perhaps in their own words.
+fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &str, phone: bool) -> El {
+    let slug = match post.kind {
+        Kind::Routine => "routine",
+        Kind::Group => "group",
+        Kind::HandOff => "hand-off",
+        Kind::Idea => "idea",
+        Kind::Notice => "notice",
+        Kind::SubAgents => "sub-agent",
+    };
+    let idea = post.kind == Kind::Idea;
     // The detailed view names the kind of turn too (mockup 13).
-    let lead = if s.crew.detailed { format!("{} · ", kind.word) } else { String::new() };
+    let lead = post.kind.word().filter(|_| s.crew.detailed || idea).map(|word| format!("{word} · ")).unwrap_or_default();
+    let words = format!("{lead}{} · {time}", post.name);
     let mut out = col()
-        .key(format!("crew-{}-marker-{id}", kind.slug))
+        .key(format!("crew-{slug}-marker-{id}"))
         .w_full()
         .gap(4.0)
-        .child(marker_row(t, kind.glyph, format!("{lead}{name} · {time}"), phone));
-    if s.crew.detailed && !body.trim().is_empty() {
+        .child(marker_row(t, ui::chat::crew_post::glyph(post.kind), words, idea, phone));
+    let body = if idea { post.body != post.name } else { s.crew.detailed };
+    if body && !post.body.is_empty() {
         out = out.child(
-            text(body.trim().to_owned())
-                .key(format!("crew-{}-marker-body-{id}", kind.slug))
+            text(post.body.to_owned())
+                .key(format!("crew-{slug}-marker-body-{id}"))
                 .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
                 .color(t.colors.foreground)
-                .wrap()
+                .wrap_anywhere()
                 .pl(20.0),
         );
     }

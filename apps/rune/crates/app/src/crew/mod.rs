@@ -24,7 +24,7 @@ pub(crate) mod about_state;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod code_chat;
-pub(crate) use code_chat::{member_card, member_face};
+pub(crate) use code_chat::{member_card, member_face, member_speaker};
 pub(crate) mod code_hire;
 mod code_hire_brain;
 mod code_hire_page;
@@ -65,6 +65,13 @@ mod group_transcript;
 mod group_turn;
 pub(crate) mod groups;
 mod hire;
+pub(crate) mod idea_places;
+mod idea_scenes;
+pub use idea_scenes::{
+    idea_marker_scene, ideas_edit_scene, ideas_hard_scene, ideas_menu_scene, ideas_notes_scene, ideas_scene,
+    ideas_starting_scene, looking_around_scene,
+};
+pub(crate) mod initiative;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
@@ -121,6 +128,7 @@ pub use scenes::{
 mod settings_rail;
 mod shell;
 mod today;
+mod today_ideas;
 mod today_routines;
 mod transcript;
 pub(crate) use transcript::{hired_words, view as member_transcript};
@@ -168,6 +176,7 @@ impl State {
             return;
         }
         self.crew_ui.code_open = None;
+        self.crew_ui.from_code = None;
         self.close_code_page();
         let code_tab = self.active_code_tab_id();
         log::info!("[crew] switch to {mode:?}");
@@ -213,6 +222,9 @@ impl State {
         let settings = page == CrewPage::Settings;
         if settings && self.crew.crew_page != CrewPage::Settings {
             self.crew_ui.approval_settings.back = Some(self.crew.crew_page.clone());
+        }
+        if self.crew_ui.from_code.as_ref().is_some_and(|from| from.page != page) {
+            self.crew_ui.from_code = None;
         }
         self.crew.open_page(page);
         if !settings {

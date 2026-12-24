@@ -97,8 +97,6 @@ impl State {
     /// Opens an app one of the members has: its own sheet, or the member's Abilities when the
     /// registry here has no such app. `server` is its id, and `app` its name, which goes first.
     pub(crate) fn open_member_app(&mut self, member: &str, app: Option<&str>, server: Option<&str>) {
-        // The caller may be over Code's Crew page, and apps are set up in the Crew workspace.
-        self.switch_workspace(WorkspaceMode::Crew);
         let fits = |o: &Object| (app == Some(name_of(o)), server == Some(id_of(o)));
         let found = self
             .mcp_servers()
@@ -107,6 +105,10 @@ impl State {
             .max_by_key(|o| fits(o))
             .map(|o| id_of(o).to_owned());
         log::info!("[crew.apps] opening a member's app, known here: {}", found.is_some());
+        // The caller may be over Code's Crew page, and apps are set up in the Crew workspace.
+        if self.crew.mode == WorkspaceMode::Code {
+            self.leave_code_for(if found.is_some() { CrewPage::Settings } else { CrewPage::Member { id: member.to_owned() } });
+        }
         if let Some(id) = found {
             self.open_crew_apps(None);
             self.crew_apps.sheet = Some(id);

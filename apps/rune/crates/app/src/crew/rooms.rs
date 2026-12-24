@@ -524,10 +524,11 @@ impl State {
         match result {
             // A newer page may have replaced what this one goes in front of.
             Ok(Some(page)) if group.room.oldest_seq() == Some(before) => {
-                let was = super::group_transcript::shown_keys(self, id);
+                // An older entry that changed can be here already: the page goes in below it.
+                let was = super::group_transcript::shown_keys(self, id, before);
                 self.crew_ui.rooms.group_mut(id).room.older(&page);
                 // A hand-off can go under who asked for it, now that they are here.
-                let now = super::group_transcript::shown_keys(self, id);
+                let now = super::group_transcript::shown_keys(self, id, before);
                 self.crew_ui.rooms.keep = was.into_iter().find(|key| now.contains(key));
             }
             Ok(_) => {}

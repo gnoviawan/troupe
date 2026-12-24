@@ -482,6 +482,8 @@ impl State {
             crate::crew::routines::RoutinesUi::default()
         };
         routines.relink();
+        let mut initiative = if kept { std::mem::take(&mut self.crew_ui.initiative) } else { Default::default() };
+        initiative.relink();
         let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
         groups.relink();
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
@@ -511,6 +513,7 @@ impl State {
             role,
             memory,
             routines,
+            initiative,
             groups,
             rooms,
             feeds,
@@ -520,6 +523,7 @@ impl State {
             more_open: hiring.is_some() && self.crew_ui.more_open,
             editor: hiring,
             code_page,
+            from_code: self.crew_ui.from_code.take().filter(|_| kept),
             profiles,
             ..Default::default()
         };
@@ -1045,6 +1049,7 @@ impl State {
             Output::WatchState { watch: WsWatchName::Crew, scope, state }
             | Output::WatchDelta { watch: WsWatchName::Crew, scope, delta: state } => match scope.as_str() {
                 model::crew_routines::SCOPE => self.crew_routines_watched(&state),
+                model::crew_initiative::SCOPE => self.crew_initiative_watched(&state),
                 crate::crew::approvals::SCOPE => self.crew_requests_watched(&state),
                 crew_rooms::GROUPS_SCOPE => self.crew_rooms_activity(&state),
                 _ => {
@@ -1145,6 +1150,7 @@ impl State {
                 if watch == WsWatchName::Crew {
                     match scope.as_str() {
                         model::crew_routines::SCOPE => self.crew_routines_refused(&error),
+                        model::crew_initiative::SCOPE => self.crew_initiative_refused(&error),
                         crate::crew::approvals::SCOPE => self.crew_requests_refused(&error),
                         // Only the crew's own watch says that there is no crew.
                         scope if scope == crew_rooms::GROUPS_SCOPE || crew_rooms::scope_group(scope).is_some() => {

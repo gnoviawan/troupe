@@ -346,7 +346,7 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
         let acts = before_acting(t, "crew-group-acts", group.just_do_it(), off, phone, move |s, on| {
             s.change_group(&id, Change::JustDoIt(on));
         });
-        rows.push(setting(t, "crew-group-acts-row", ACTS, "A member set to Ask first still asks", acts, true, phone));
+        rows.push(setting(t, "crew-group-acts-row", ACTS, "A member's own Ask me first setting still counts", acts, true, phone));
         notes = never_asks_words(s, group);
     }
     let mut body = vec![card(t, "crew-group-rules-card", rows)];
