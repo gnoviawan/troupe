@@ -372,3 +372,7 @@ impl ChatActivities {
 #[cfg(test)]
 #[path = "chat_activity_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chat_activity_props_tests.rs"]
+mod props_tests;

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo 745.
+Progress on rows that aren't skipped: no property 3, partial 91, tested 29, todo 740.
 
 ## Rows
 
@@ -325,7 +325,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `62df29b62` | 2026-11-12 | #1826 | acp | in scope | partial | The check the elicitation path calls with Opener::Remote refuses every http link, loopback or not, and every scheme but https, so a remote device is never sent an http loopback link (tested in a harness of the production code and in CI). Cancelling the elicitation without an event: example tests only | `only_https_and_host_loopback_http_are_opened` in `src-tauri/src/acp/safe_url_props_tests.rs` | fix(acp): cancel a session URL elicitation the host would not open remotely (#1826) |
 | `fa9dae69e` | 2026-11-12 | #1824 | canvas | in scope | todo |  |  | fix(canvas): ignore the document argument on Troupe's single-document canvas (#1824) |
 | `0c2aff6d2` | 2026-11-12 | #1767 | shell | needs Rune check | todo |  |  | fix(shell): keep the Rail tab track until the pointer leaves the Rail (#1767) |
-| `9c8480fe5` | 2026-11-12 | #1823 | chat | in scope | todo |  |  | fix(chat): drop a deleted chat's read marker with its activity record (#1330) (#1823) |
+| `9c8480fe5` | 2026-11-12 | #1823 | chat | in scope | partial | A deleted chat's activity record is dropped and stays gone when late events arrive. That the read marker goes with it: example tests only | `a_chat_shows_what_happened_to_it` in `src-tauri/src/web/chat_activity_props_tests.rs` | fix(chat): drop a deleted chat's read marker with its activity record (#1330) (#1823) |
 | `784a94e11` | 2026-11-12 | #1821 | mcp | in scope | todo |  |  | fix(mcp): keep the OAuth token on a transient refresh failure and refresh once at a time (#1821) |
 | `653318c02` | 2026-11-12 | #1794 | mcp | in scope | todo |  |  | fix(mcp): keep one MCP server list per host on every surface (#1794) |
 | `77873a3b5` | 2026-11-12 | #1738 | mcp | in scope | todo |  |  | fix(mcp): skip the stored OAuth token in probes when an Authorization header is set (#1738) |
@@ -348,7 +348,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `6f88f97a5` | 2026-11-08 | #1789 | updates | needs Rune check | todo |  |  | fix(updates): tell AUR users to update with yay -S troupe (#1789) |
 | `6faac81d5` | 2026-11-07 | #1757 | install | in scope | todo |  |  | fix(install): preload the host libwayland for the Linux AppImage on Wayland (#1757) |
 | `b69fdaa2e` | 2026-11-07 | #1756 | mcp-catalog | needs Rune check | todo |  |  | fix(mcp-catalog): reserve the catalog source card's space while status loads (#1756) |
-| `581495214` | 2026-11-07 | #1754 | mcp-catalog | in scope | todo |  |  | fix(mcp-catalog): start a fresh delta cache when the stamp predates the snapshot (#1754) |
+| `581495214` | 2026-11-07 | #1754 | mcp-catalog | in scope | tested | The planning, cache, stamp and merge code driven by a model of the service that syncs, fails, loads, restarts, upgrades and finds its cache or stamp damaged, against a registry with a known history: every catalog is the registry at its own cursor, a restart after a sync shows the same, and only a sample snapshot or damaged files lead to a full crawl. Downgrades fail (#3474, pinned by an ignored test) | `a_catalog_is_the_registry_at_its_cursor` in `src-tauri/src/mcp_catalog/sync_props_tests.rs`; the service's own fallback to a full crawl: `a_loaded_catalog_with_a_stamp_and_no_cache_recovers_with_a_full_crawl` in `src-tauri/src/mcp_catalog/sync_tests.rs` | fix(mcp-catalog): start a fresh delta cache when the stamp predates the snapshot (#1754) |
 | `9f2e08d40` | 2026-11-06 | #1740 | chat-list | in scope | todo |  |  | fix(chat-list): publish chat history when the first prompt sets the title (#1740) |
 | `990cfa815` | 2026-11-06 | #1722 | build | in scope | todo |  |  | fix(build): fail release builds that lack the figcraft canvas bundle (#1722) |
 | `8fc81454b` | 2026-11-06 | #1736 | chat | needs Rune check | todo |  |  | fix(chat): keep busy-retry prompts ahead of follow-ups (#1736) |
@@ -362,7 +362,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `9cff28d91` | 2026-11-05 | #1704 | shell | needs Rune check | todo |  |  | fix(shell): lock the root document scroller so the workspace cannot rubber-band (#1704) |
 | `5c04b9278` | 2026-11-05 | #1721 | nightly | skipped | CI only |  |  | fix(nightly): embed the live MCP registry snapshot in nightly builds (#1721) |
 | `f25703338` | 2026-11-05 | #1719 | nightly | needs review | todo |  |  | fix(nightly): embed the figcraft canvas bundle in nightly builds (#1719) |
-| `b2a99ea9e` | 2026-11-05 | #1707 | chat-list | in scope | todo |  |  | fix(chat-list): show every chat's Working, Needs you and New activity from the host (#1707) |
+| `b2a99ea9e` | 2026-11-05 | #1707 | chat-list | in scope | partial | The host's record of two chats through turns, work outside turns, prompts, reads, closing, dying agents, moves between agents, late events and deletion: busy, needs you and unread follow from the list of what happened, and a surface that follows the changes shows the same as one that just connected. The relay's wiring and the clients: example and renderer tests only | `a_chat_shows_what_happened_to_it` in `src-tauri/src/web/chat_activity_props_tests.rs` | fix(chat-list): show every chat's Working, Needs you and New activity from the host (#1707) |
 | `881051ebc` | 2026-11-04 | #1703 | chat | needs Rune check | todo |  |  | fix(chat): changed files pill lists only files this session edited (#1703) |
 | `ec161a42e` | 2026-11-04 | #1701 | chat | needs Rune check | todo |  |  | fix(chat): keep the agent icon on the composer while a launch creates its worktree (#1701) |
 | `9fb48ef9b` | 2026-11-04 | #1688 | chat | in scope | partial | the durable record keeps a sub-agent's own call as a trimmed, 512-char, masked title and one masked path (or masks the paths a file-change summary claimed), and its result as the non-blank text blocks in order, cut to 8,000 chars (tested). Restoring them into the chat on reload: P1.4 | `a_child_call_keeps_a_bounded_masked_title`, `a_child_call_keeps_one_masked_path`, `a_subagent_result_keeps_its_bounded_text` in `src-tauri/src/acp/session_persistence/normalize_subagent_props_tests.rs` | fix(chat): keep subagents in the chat history and restore their calls, text and result (#1688) |
@@ -431,7 +431,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `57e7ab649` | 2026-10-22 | #1491 | chat | needs Rune check | todo |  |  | fix(chat): move the Claude limit warning into the composer card so it is clickable (#1491) |
 | `10d342d83` | 2026-10-22 | #1489 | acp | needs Rune check | todo |  |  | fix(acp): disable agent-rejected option values in the selector (#1489) |
 | `b15af5454` | 2026-10-20 | #1454 | acp | needs Rune check | todo |  |  | fix(acp): clarify npx package executable not found errors (#1454) |
-| `212742ee1` | 2026-10-20 | #1460 | canvas | in scope | todo |  |  | fix(canvas): name the link when an export path leaves the project (#1460) |
+| `212742ee1` | 2026-10-20 | #1460 | canvas | in scope | tested | A canvas export to a random path in random trees of folders, files and links (inside, outside, nowhere, in circles, out and back in), against a resolver that follows links itself: refused exactly when malformed or leading outside, naming the cause and the first link to blame with its target; otherwise written inside the project; no other entry changes | `an_export_writes_in_the_project_or_says_what_leads_out` in `src-tauri/src/acp/host_mcp/canvas_policy/path_props_tests.rs` | fix(canvas): name the link when an export path leaves the project (#1460) |
 | `cd474ae85` | 2026-10-20 | #1462 | canvas | needs Rune check | todo |  |  | fix(canvas): name the canvas document after its file with host.file (#1462) |
 | `e056bf3cc` | 2026-10-20 | #1466 | canvas | in scope | todo |  |  | fix(canvas): size export waits by output pixels and deliver late exports (#1466) |
 | `2b4f0a4cf` | 2026-10-19 | #1418 | canvas | in scope | todo |  |  | fix(canvas): close the data-loss and agent issues found in the canvas stack reviews (#1418) |
@@ -468,7 +468,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 27, todo
 | `39a77296f` | 2026-10-17 | #1328 | worktree | in scope | todo |  |  | fix(worktree): drop merge preview fields the IPC reply never carried (#1328) |
 | `cec0f8e7d` | 2026-10-17 | #1325 | acp | needs Rune check | todo |  |  | fix(acp): close the slash-command seq guard gaps on cleanup, new log epoch and abandoned splices (#1304) (#1325) |
 | `139af37e1` | 2026-10-17 | #1315 | worktree | in scope | todo |  |  | fix(worktree): create junctions natively instead of through cmd mklink (#1315) |
-| `43dc2954e` | 2026-10-17 | #1317 | chat | in scope | todo |  |  | fix(chat): key cross-surface unread reads by host log epoch (#1317) |
+| `43dc2954e` | 2026-10-17 | #1317 | chat | in scope | partial | The host's read markers on two chats that grow, start over under a new log epoch, are read by current, outdated and older clients, and are deleted: the marker and each reply follow from the list of reads since the last delete. The clients' side of it: renderer tests only | `a_marker_is_the_furthest_read_of_the_newest_log` in `src-tauri/src/web/chat_reads_props_tests.rs` | fix(chat): key cross-surface unread reads by host log epoch (#1317) |
 | `91b7807ad` | 2026-10-17 | #1306 | prefs | needs Rune check | todo |  |  | fix(prefs): flush a pending prefs retry at quit and page hide (#1306) |
 | `c52b314dc` | 2026-10-17 | #1312 | git | in scope | tested | a checkout of anything but an existing branch is refused and uncommitted edits survive; a real branch still switches | `a_checkout_of_anything_but_a_branch_is_refused_and_keeps_edits`, `a_checkout_of_a_real_branch_still_switches` in `src-tauri/src/trackers/git_tracker/checkout_props_tests.rs` | fix(git): refuse checkout-branch names that are not branches (#1312) |
 | `da499a4ce` | 2026-10-17 | #1307 | acp | needs Rune check | todo |  |  | fix(acp): force Retry onto a fresh agent when closeSession is unsupported (#1307) |

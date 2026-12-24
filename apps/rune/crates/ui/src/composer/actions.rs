@@ -115,7 +115,6 @@ pub(super) fn add_button<S: 'static>(t: &'static Tokens, spec: &Spec, hooks: &Ho
         .name("Add to chat")
         .width(256.0)
         .panel()
-        .anchor_to(format!("{}-card", spec.key))
         .placement(Placement::TopStart)
         .item(
             MenuItem::new("Add files or photos")
