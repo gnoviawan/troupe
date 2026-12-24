@@ -42,11 +42,15 @@ impl Crew {
         self.store.upsert_member(member, None).unwrap();
     }
 
-    /// The home chat of member `id`, on a scripted agent that reads `env`.
+    /// The home chat of member `id`, on a scripted agent that reads `env` and
+    /// runs as the agent the member names: its modes are judged as that one's.
     async fn open(&self, id: &str, env: &[(&str, &str)]) -> SessionId {
         let mut vars = vec![("MOCK_SESSION_IDS", "unique")];
         vars.extend(env);
-        let config = self.host.mock_agent_config(&vars);
+        let mut config = self.host.mock_agent_config(&vars);
+        let state = self.store.state();
+        let agent = registry_id(&state.member(id).unwrap().brain.agent_id);
+        config.config_id = Some(format!("acp-registry:{agent}"));
         let resolve = move |_: &str| Some(config.clone());
         let chat = open_member_chat(&self.host.acp, &self.store, id, &resolve).await;
         let chat = SessionId(chat.expect("the member chat opens"));
@@ -490,17 +494,9 @@ async fn a_goose_member_is_put_in_the_mode_that_approves_each_call() {
         return;
     };
     let id = "asking-goose";
-    crew.set(id, |member| {
-        member.brain.agent_id = "acp-registry:goose".into()
-    });
+    let goose = |member: &mut CrewMember| member.brain.agent_id = "acp-registry:goose".into();
     let modes = "auto;auto,approve,smart_approve,chat";
-    let mut config = crew
-        .host
-        .mock_agent_config(&[("MOCK_SESSION_IDS", "unique"), ("MOCK_MODES", modes)]);
-    config.config_id = Some("acp-registry:goose".into());
-    let resolve = move |_: &str| Some(config.clone());
-    let chat = open_member_chat(&crew.host.acp, &crew.store, id, &resolve).await;
-    let chat = SessionId(chat.unwrap());
+    let chat = crew.hire(id, modes, goose).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
     assert_eq!(crew.turn(&chat).await.unwrap(), "approve");
     assert_eq!(crew.asks(id), asks(AskLevel::First, "approve"));
