@@ -15,6 +15,13 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some(words))
 }
 
+fn press(rt: &mut Runtime<State>, words: &str) {
+    let found = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words));
+    let [x, y, w, h] = found.unwrap_or_else(|| panic!("{words} drawn")).rect;
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+}
+
 fn chat(reply: &str) -> Runtime<State> {
     let mut rt = claude_chat();
     rt.update_if(|s, _| {
@@ -56,7 +63,7 @@ fn a_cards_button_changes_a_reply_already_drawn() {
     settle(&mut rt);
     assert!(says(&rt, "count 1"));
     for _ in 0..2 {
-        tap(&mut rt, "md-m1-seg0-0-0.1");
+        press(&mut rt, "More");
         settle(&mut rt);
     }
     settle(&mut rt);

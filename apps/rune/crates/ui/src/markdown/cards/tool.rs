@@ -132,7 +132,7 @@ impl<S: 'static> Pen<'_, S> {
             "Text" => self.paragraph(e, path),
             "Caption" => self.words(string(e, "text"), TEXT_XS, self.ink(e, c.muted_foreground)),
             "Badge" => self.tag(&string(e, "text"), &string(e, "color")),
-            "Button" => self.button(e, path),
+            "Button" => self.button(e),
             "Slider" => self.slider(e, path),
             "SegmentedControl" => self.choices(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
@@ -239,7 +239,7 @@ impl<S: 'static> Pen<'_, S> {
     }
 
     /// A button runs `@Set` and `@Reset`. One with nothing else it could do here is disabled.
-    fn button(&self, e: &Element, path: &str) -> El {
+    fn button(&self, e: &Element) -> El {
         let variant = match (string(e, "color").as_str(), string(e, "variant").as_str()) {
             (_, "outline") => ButtonVariant::Outline,
             (_, "soft") => ButtonVariant::Secondary,
@@ -257,7 +257,7 @@ impl<S: 'static> Pen<'_, S> {
             Some(Value::Plan(plan)) if runnable(plan) && !on(e, "disabled") => Some(plan.clone()),
             _ => None,
         };
-        let button = Button::new(string(e, "label")).variant(variant).size(size).disabled(plan.is_none()).build(self.t).key(self.keyed(path));
+        let button = Button::new(string(e, "label")).variant(variant).size(size).disabled(plan.is_none()).build(self.t);
         let Some(plan) = plan else { return button };
         let (edit, card, program) = (self.cards.edit.clone(), self.key.to_owned(), self.program.to_owned());
         button.on_press(move |s: &mut S| edit(s, &card, CardEdit::Run { program: program.clone(), plan: plan.clone() }))
