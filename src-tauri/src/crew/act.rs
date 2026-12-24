@@ -14,8 +14,9 @@ use crate::automation::initiative::{Hire, Idea, KeptIdea, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, TurnOrigin};
 
 /// The rules an idea of `whose` can name: those that are on and count in work
-/// it begins by itself. One for a shell or for sending does not: it would ask
-/// anyway.
+/// it begins by itself. One for a tool the host does not know as harmless does
+/// not: it would ask anyway. Nor does one for a hub such as `run_tool`, as its
+/// calls may ask.
 pub(super) fn rules(crew: &CrewState, whose: &Hire) -> Vec<LookRule> {
     let on = crew
         .member(whose.member.as_str())

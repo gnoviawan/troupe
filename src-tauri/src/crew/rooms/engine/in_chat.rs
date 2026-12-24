@@ -73,8 +73,8 @@ pub fn asks_first(turn_id: &str) -> bool {
 }
 
 /// Whether nobody asked for the work the chat turn `turn_id` began, as far as
-/// the host can tell. Then only a rule allows something, and never what the
-/// host cannot judge, such as a message, a command or a click.
+/// the host can tell. Then only a rule allows something, and only what the
+/// host recognises as harmless (`crew::harmless`).
 #[must_use]
 pub fn began_alone(turn_id: &str) -> bool {
     matches!(

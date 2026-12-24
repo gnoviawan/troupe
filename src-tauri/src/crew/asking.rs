@@ -440,10 +440,12 @@ impl CrewStore {
         let chosen = chosen_mode(&member.brain, modes.option.as_deref());
         let memory = self.asking.modes.get(&chat.0);
         let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened);
-        // Nobody asked for this work, so the mode that asks most is not enough.
+        // Nobody asked for this work, so the mode that asks most is not enough,
+        // and neither is a mode of an unknown agent that is only named `ask`.
         let has_to_be_known = asks_for == Some(AsksFor::Alone);
-        let is_known =
-            |mode: Option<&String>| mode.is_some_and(|mode| modes.reach(mode) == Some(ASKS));
+        let is_known = |mode: Option<&String>| {
+            is_listed(&modes.agent) && mode.is_some_and(|mode| modes.reach(mode) == Some(ASKS))
+        };
         let decision = match decision {
             Ok(decision) if has_to_be_known && !is_known(decision.mode.as_ref()) => {
                 Err(CannotAskWhy::NotKnownToAsk)

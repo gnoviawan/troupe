@@ -1618,8 +1618,8 @@ has to hold:
 - The look that had the idea named the rules the idea needs. The agent that thinks gets the
   member's rules that are on, by id and label, without those for a tool that always asks in
   such work (see below). Only an idea that names at least one rule can start, and only when
-  each it names is one the agent was given. An idea that names a rule for a shell or a browser
-  stays a suggestion. The named rules open the turn and do not limit it: in the turn all rules
+  each it names is one the agent was given. An idea that names a rule for a shell, a browser
+  or a tool like `run_tool` stays a suggestion. The named rules open the turn and do not limit it: in the turn all rules
   of the member count.
 - The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
   no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
@@ -1639,29 +1639,27 @@ What the member does in that work is judged more strictly than otherwise:
 - The always-asks guard comes first, as ever.
 - The member's own `allowAll` does not count. Only a saved rule allows something. What the
   idea says it needs allows nothing.
-- What may send something to someone always asks, also with a rule. The host goes by the
-  name of the tool, the action in its arguments, and arguments that name who gets something
-  (`to`, `attendees`, `channel`), and asks when it is not sure.
-- A click, a key press and any other use of a browser or a screen always asks, also with a
-  rule, and so does a query that can write: the call does not say what it does.
-- Loading a web address asks, because the address can carry text out.
-- A rule for an agent's own file tool covers only files inside the folder of the chat, and
-  not agent or editor settings, hooks, version control or env files there: the check of a
-  headless session. An app does not say which files it touches, so its calls that name a path
-  or an address ask.
-- A command always asks, also with a rule for the shell. The host cannot tell what a command
-  does, so it could send something unseen. This covers every request of the kind `execute` and
-  every tool that may run commands or code by the name of the tool, its app or its action, or
-  that gets an argument such as `command` or `script`.
+- A saved rule, also one made by hand, covers only calls the host recognises as harmless: the
+  same list as for [Rule offers](#rule-offers). Everything else asks, also with a rule:
+  sending, commands, clicks and typing, queries, web addresses, and any tool or argument the
+  host does not know. A tool whose arguments decide what it does (`run_tool`) passes when each
+  action it is asked for does.
+- A rule for an agent's own `Read`, `Edit` or `Write` covers only files inside the folder of
+  the chat, and not agent or editor settings, hooks, version control or env files there: the
+  check of a headless session. A link that leads to nothing counts as outside.
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
 - When the host cannot tell what began some work, that work is judged the same way.
-- The agent has to be in a mode that is known to ask about everything. Another agent, also
-  that of a teammate the work was handed to, does not get the turn (`cannot_ask_first`).
+- The agent has to be one whose modes the host knows, in a mode that is known to ask about
+  everything. Another agent, also that of a teammate the work was handed to, does not get the
+  turn (`cannot_ask_first`). The exception is a turn the host cannot place, as after a restart:
+  it still starts when the mode is not known to ask, and what it asks is judged as above.
 
-What the agent's own settings allow is not covered: it runs without a request, so none of the
-above sees it (see [Members that ask first](#members-that-ask-first)).
+Two things are not covered. What the agent's own settings allow runs without a request, so none
+of the above sees it (see [Members that ask first](#members-that-ask-first)). And a timer the
+agent sets for itself in such work can go off later: the host then judges it by the newest turn
+of the chat, which may be a person's.
 
 When a person stopped such a turn, or refused something it asked, twice in a row, the member
 falls back: its `level` is `suggest`, its `revision` goes up, and `droppedBack` says when. It
@@ -1679,13 +1677,22 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
   There is an offer when the newest 5 that were answered are all allow-once. A refusal, an
   edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
   setting allowed is not counted.
-- There is no offer while the member has a rule for it, on or off, for what a guard would send
-  to the person anyway, for a tool that may send something to someone, run commands or code,
-  work a page or a screen (clicks, keys, typing) or take a query that can write, or for one
-  whose arguments decide what it does (`run_tool`, `manage_messages`, or any call with an
-  `action`): one yes to these says nothing about the next call. A yes to a call whose
-  arguments name who gets something (`to`, `attendees`, `channel`) does not count either.
-- `label` is the plain name of the tool (`Create draft`), because the rule covers every use of
+- There is no offer while the member has a rule for it, on or off, or for what a guard would
+  send to the person anyway.
+- Only calls the host recognises as harmless count, and only for those there is an offer:
+  - the agent's own `Read`, `Edit` and `Write`, when the call names its file;
+  - an app's tool, when the host knows every word of its name and every argument, at any depth.
+    The name has to be a plain verb on a note, a draft, a label, a list, a task, a ticket, an
+    event or a mail (`label_mail`, `update_ticket`). Mails can only be read and marked, and
+    events only read and made. The arguments have to be content, times, ids and the like, and
+    no value may be an address, a link, a path or packed JSON.
+
+  Everything else asks, also what is only unknown: sending, commands, clicks and typing,
+  queries, web addresses, an argument such as `attendees` or `send`, and names in another
+  language. The lists are in `src-tauri/src/crew/harmless.rs`. A tool whose arguments decide
+  what it does (`run_tool`, or any call with an `action`) gets no offer either: one yes says
+  nothing about the next call.
+- `label` is the plain name of the tool (`Label mail`), because the rule covers every use of
   it. `allFiles: true` means that the rule covers every file, not only those that were
   allowed; the client has to say so. `id` stays the same for one member, hire and match.
 - `accept` makes a rule with `offered: true` from the newest of those requests, without

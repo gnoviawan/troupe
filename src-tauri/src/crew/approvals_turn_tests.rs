@@ -78,7 +78,7 @@ fn command(tool: &str, kind: &str) -> ApprovalRequest {
 }
 
 #[test]
-fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_commands_passes() {
+fn in_work_a_member_began_alone_only_a_rule_for_what_is_harmless_passes() {
     use SubagentApprovals::{AllowAll, Ask};
     // (the request, the arguments, whether a guard fires, whether it asks in
     // such work also with a rule)
@@ -137,7 +137,65 @@ fn in_work_a_member_began_alone_only_a_rule_for_what_neither_sends_nor_runs_comm
         ),
         (call("save_note"), json!({ "path": "a.md" }), false, true),
         // Not in the folder of the chat, as far as the host knows.
-        (command("Edit", "edit"), json!({}), false, true),
+        (
+            command("Edit", "edit"),
+            json!({ "file_path": "/a.md" }),
+            false,
+            true,
+        ),
+        (
+            command("NotebookEdit", "other"),
+            json!({ "notebook_path": "/a.ipynb" }),
+            false,
+            true,
+        ),
+        (
+            call("save_note"),
+            json!({ "output_file": "/root/.claude/settings.json" }),
+            false,
+            true,
+        ),
+        // Other names for who gets it, flags that send, packed arguments.
+        (
+            call("create_event"),
+            json!({ "attendee_emails": ["mia@x"] }),
+            false,
+            true,
+        ),
+        (
+            call("create_permission"),
+            json!({ "user_email": "mia@x" }),
+            false,
+            true,
+        ),
+        (
+            call("update_event"),
+            json!({ "sendUpdates": "all" }),
+            false,
+            true,
+        ),
+        (call("create_draft"), json!({ "send": true }), false, true),
+        (
+            call("create_event"),
+            json!({ "payload": "{\"attendees\": [\"mia\"]}" }),
+            false,
+            true,
+        ),
+        (call("get_share_link"), json!({}), false, true),
+        (call("shortcut"), json!({}), false, true),
+        // The arguments of a hub have to say something harmless.
+        (
+            call("run_tool"),
+            json!({ "slug": "GITHUB_CREATE_ISSUE_COMMENT", "payload": {} }),
+            false,
+            true,
+        ),
+        (
+            call("run_tool"),
+            json!({ "tool": "create_note", "arguments": { "title": "Hello" } }),
+            false,
+            false,
+        ),
     ];
     for approvals in [Ask, AllowAll] {
         for rule in [false, true] {
@@ -223,43 +281,29 @@ fn a_rule_that_is_off_or_another_members_does_not_count_in_work_begun_alone() {
 #[test]
 fn a_rule_from_an_offer_never_covers_a_call_that_may_do_more_than_it_says() {
     // (the tool, the arguments, whether a rule from an offer covers the call)
+    // What the host recognises as harmless is tested in `harmless_tests`.
     let calls = [
         ("label_mail", json!({ "id": 1 }), true),
-        ("label_mail", json!({ "action": "archive" }), false),
-        ("label_mail", json!({ "action": "send" }), false),
+        ("create_event", json!({ "title": "Lunch" }), true),
+        ("create_event", json!({ "attendees": ["mia@x"] }), false),
         (
-            "label_mail",
-            json!({ "action": "please send this to all of them" }),
+            "create_event",
+            json!({ "attendee_emails": ["mia@x"] }),
             false,
         ),
-        ("label_mail", json!({ "command": "ls" }), false),
+        ("read_rows", json!({ "sql_query": "DELETE FROM a" }), false),
+        ("label_mail", json!("{\"id\": 1}"), false),
+        ("kirim_pesan", json!({}), false),
+        ("reply", json!({}), false),
+        ("run_command", json!({ "command": "ls" }), false),
+        // One yes to such a tool says nothing about the next call.
+        ("label_mail", json!({ "action": "archive" }), false),
+        ("manage_messages", json!({ "action": "list" }), false),
         (
             "run_tool",
             json!({ "tool_slug": "GMAIL_CREATE_DRAFT" }),
             false,
         ),
-        (
-            "run_tool",
-            json!({ "tool_slug": "GMAIL_SEND_EMAIL" }),
-            false,
-        ),
-        ("manage_messages", json!({ "action": "list" }), false),
-        ("run_command", json!({ "command": "ls" }), false),
-        ("reply", json!({}), false),
-        // A click may send or pay, and nothing in the call says so.
-        ("browser_click", json!({ "ref": "e1" }), false),
-        ("press_key", json!({}), false),
-        ("create_event", json!({ "title": "Lunch" }), true),
-        ("create_event", json!({ "attendees": [] }), true),
-        ("create_event", json!({ "attendees": ["mia@x"] }), false),
-        ("chat_write", json!({ "channel": "#team" }), false),
-        ("label_mail", json!({ "to": "mia@x" }), false),
-        ("query", json!({}), false),
-        ("read_rows", json!({ "sql": "DELETE FROM notes" }), false),
-        ("search_mail", json!({ "query": "lunch" }), true),
-        // Arguments the host cannot read.
-        ("label_mail", json!({ "input": "{\"id\": 1}" }), false),
-        ("label_mail", json!("{\"id\": 1}"), false),
     ];
     for (tool, arguments, covered) in calls {
         for offered in [true, false] {

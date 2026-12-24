@@ -667,6 +667,7 @@ impl RoomsEngine {
             origin: turn.cause.origin(),
             sent_for: Some(turn.sent_for()),
             max_wait: Duration::ZERO,
+            still_wanted: None,
         };
         post::start(
             &self.acp,

@@ -199,17 +199,24 @@ fn what_no_rule_should_cover_is_not_offered() {
         "mcp__mail__start_process",
         "mcp__mail__browser_click",
         "mcp__mail__query",
+        // The host does not know these.
+        "mcp__mail__deploy",
+        "mcp__mail__kirim_pesan",
+        "mcp__mail__write_file",
+        "NotebookEdit",
     ] {
         crew.yeses(tool, 5);
         assert!(crew.offers().is_empty(), "{tool}");
     }
-    // A rule for a shell would cover every command.
-    for _ in 0..5 {
-        let mut command = crew.yes("Bash");
-        command.kind = Some("execute".into());
-        crew.keep(command);
+    // A rule for these would cover every command and every address.
+    for (tool, kind) in [("Bash", "execute"), ("WebFetch", "fetch")] {
+        for _ in 0..5 {
+            let mut request = crew.yes(tool);
+            request.kind = Some(kind.into());
+            crew.keep(request);
+        }
+        assert!(crew.offers().is_empty(), "{tool}");
     }
-    assert!(crew.offers().is_empty());
 }
 
 #[test]
@@ -217,8 +224,8 @@ fn an_offer_for_files_says_that_it_covers_all_of_them() {
     let mut crew = crew();
     for (tool, all_files) in [
         ("Edit", true),
-        ("mcp__mail__write_file", true),
-        ("mcp__mail__create_directory", true),
+        ("Write", true),
+        ("mcp__mail__create_document", true),
         ("mcp__mail__label_mail", false),
     ] {
         crew.yeses(tool, 5);

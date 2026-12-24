@@ -31,7 +31,7 @@ pub(crate) fn word_parts(name: &str) -> Vec<String> {
 }
 
 /// `mcp__server__tool` as (`server`, `tool`); any other name is all tool.
-fn split(name: &str) -> (&str, &str) {
+pub(super) fn split(name: &str) -> (&str, &str) {
     name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).unwrap_or(("", name))
 }
 
@@ -81,7 +81,7 @@ const CONJUNCTIONS: [&str; 3] = ["and", "or", "then"];
 const PREPOSITIONS: [&str; 11] = ["from", "by", "with", "in", "on", "to", "of", "for", "at", "using", "where"];
 
 /// Whether `words` holds `word` or its singular.
-fn holds(words: &[&str], word: &str) -> bool {
+pub(super) fn holds(words: &[&str], word: &str) -> bool {
     words.contains(&word) || word.strip_suffix('s').is_some_and(|one| words.contains(&one))
 }
 
@@ -198,7 +198,7 @@ const OTHER_WORDS: [&str; 57] = [
     "api", "json", "sql", "data", "template", "site", "undo", "cancel",
 ];
 /// Apps whose `send_text` types into a page or a terminal.
-const CONTROL_SERVERS: [&str; 18] = [
+pub(super) const CONTROL_SERVERS: [&str; 18] = [
     "shell", "terminal", "tmux", "bash", "zsh", "ssh", "pty", "iterm", "exec", "browser", "chrome",
     "playwright", "puppeteer", "selenium", "computer", "desktop", "keyboard", "filesystem",
 ];
@@ -215,82 +215,6 @@ pub(super) fn sends_message(tool_name: &str) -> bool {
     any_of(&parts, &SEND_WORDS)
         || parts.first().is_some_and(|first| MESSAGE_WORDS[..5].contains(&first.as_str()))
         || (any_of(&parts, &MESSAGE_WORDS) && any_of(&parts, &CREATE_WORDS))
-}
-
-/// Words that also bring something to someone. A draft is offered only for
-/// what clearly is a message, so [`sends_message`] leaves them out.
-const PASS_ON_WORDS: [&str; 6] = ["forward", "notify", "invite", "share", "publish", "submit"];
-
-/// Whether the tool may send something to someone, by its name. Unsure is yes:
-/// a member never does this unasked in work it began itself, and is not
-/// offered a rule for it.
-pub(super) fn may_send(tool_name: &str) -> bool {
-    let parts = word_parts(split(tool_name).1);
-    let more = any_of(&parts, &CONJUNCTIONS);
-    let reads = parts.first().is_some_and(|first| READ_WORDS.contains(&first.as_str()));
-    let makes_messages = any_of(&parts, &CREATE_WORDS) && parts.iter().any(|part| holds(&MESSAGE_WORDS, part));
-    sends_message(tool_name)
-        || ((!reads || more) && (makes_messages || any_of(&parts, &SEND_WORDS) || any_of(&parts, &PASS_ON_WORDS)))
-}
-
-/// Whether `tool_name` may send something when its arguments ask for `action`:
-/// `manage_messages` with `create` does.
-pub(super) fn may_send_as(action: &str, tool_name: &str) -> bool {
-    may_send(action) || may_send(&format!("{action} {}", split(tool_name).1))
-}
-
-/// Parts of a word that name a shell, as in `BashOutput` or `runcommand`.
-const SHELL_PARTS: [&str; 4] = ["shell", "bash", "command", "terminal"];
-/// Whole words that name a shell or an interpreter.
-const SHELL_WORDS: [&str; 20] = [
-    "sh", "zsh", "pwsh", "cmd", "ssh", "tmux", "pty", "iterm", "exec", "subprocess", "script", "scripts",
-    "eval", "evaluate", "python", "interpreter", "applescript", "osascript", "docker", "repl",
-];
-
-/// Whether the tool may run a command or code, by its name or its app's.
-/// Unsure is yes: a command can do anything, so the host cannot tell what it
-/// does. `run_tool` runs a tool, and the arguments say which.
-pub(super) fn may_run_commands(tool_name: &str) -> bool {
-    let parts = word_parts(split(tool_name).1);
-    let runs = any_of(&parts, &["run", "execute"]) && !any_of(&parts, &["tool", "tools", "action", "actions"]);
-    // `start_process`, but not `process_refund`.
-    let process = parts.iter().skip(1).any(|part| part == "process");
-    let all = word_parts(tool_name);
-    let shell = any_of(&all, &SHELL_WORDS) || all.iter().any(|part| SHELL_PARTS.iter().any(|name| part.contains(name)));
-    runs || process || shell
-}
-
-/// Words of a tool that works a page or a screen, next to [`CONTROL_SERVERS`].
-const CONTROL_WORDS: [&str; 14] = [
-    "click", "tap", "press", "type", "fill", "key", "hotkey", "keystroke", "drag", "mouse", "pointer", "navigate",
-    "launch", "comu",
-];
-
-/// Whether the tool works a page or a screen, by its name or its app's. A click
-/// can send, pay or delete, and the call does not say so.
-pub(super) fn controls_a_screen(tool_name: &str) -> bool {
-    word_parts(tool_name).iter().any(|part| {
-        part != "filesystem" && (holds(&CONTROL_SERVERS, part) || holds(&CONTROL_WORDS, part) || part.starts_with("browser"))
-    })
-}
-
-/// Whether the tool takes a query in a language that can also write, by its
-/// name or its app's: `query`, `mcp__mysql__read`. Not `query_notes`.
-pub(super) fn takes_a_query(tool_name: &str) -> bool {
-    let parts = word_parts(tool_name);
-    parts.last().is_some_and(|last| last == "query")
-        || parts.iter().any(|part| part.contains("sql") || holds(&["database", "db", "cypher", "mutation"], part))
-}
-
-/// More words of a tool whose arguments say what happens, next to [`GENERIC`].
-const OPEN_ENDED: [&str; 9] = [
-    "invoke", "perform", "dispatch", "proxy", "graphql", "http", "webhook", "function", "operation",
-];
-
-/// Whether the arguments decide what the tool does, by its name: `run_tool`,
-/// `manage_messages`. One yes then says nothing about the next call.
-pub(super) fn is_generic(tool_name: &str) -> bool {
-    word_parts(split(tool_name).1).iter().any(|part| holds(&GENERIC, part) || holds(&OPEN_ENDED, part))
 }
 
 /// Whether the tool's name, or its app's, says that it works on files.
@@ -345,7 +269,7 @@ const READ_WORDS: [&str; 13] = [
     "get", "list", "search", "find", "read", "count", "fetch", "browse", "query", "view", "show", "lookup", "retrieve",
 ];
 /// Words of a tool that leave it to an action to say what happens.
-const GENERIC: [&str; 9] = ["manage", "manager", "api", "request", "run", "call", "execute", "tool", "action"];
+pub(super) const GENERIC: [&str; 9] = ["manage", "manager", "api", "request", "run", "call", "execute", "tool", "action"];
 /// A direct message, and all that its name may say besides.
 const DIRECT: [&str; 5] = ["message", "dm", "conversation", "chat", "inbox"];
 const DIRECT_WITH: [&str; 10] = ["send", "create", "new", "direct", "private", "to", "user", "a", "and", "or"];

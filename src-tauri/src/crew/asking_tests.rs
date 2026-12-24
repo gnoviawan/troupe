@@ -393,10 +393,10 @@ async fn work_a_member_began_alone_needs_a_mode_that_is_known_to_ask() {
     let (acp, _relay, _notices) = host_that_notices();
     let agent = AgentId("asking-alone-agent".into());
     acp.install_approval_test_agent(agent.clone(), &chat.0);
-    let runs = async |modes: &[&str], asks_for: AsksFor| {
+    let runs = async |of: &str, modes: &[&str], asks_for: AsksFor| {
         let offered: Vec<_> = modes.iter().map(|mode| json!({ "id": mode })).collect();
         let modes = json!({ "currentModeId": modes.first(), "availableModes": offered });
-        let modes = Modes::read("claude-acp", Some(&modes), None);
+        let modes = Modes::read(of, Some(&modes), None);
         let turn = Turn {
             needs: Needs::AskingGroup,
             asks_for: Some(asks_for),
@@ -406,17 +406,20 @@ async fn work_a_member_began_alone_needs_a_mode_that_is_known_to_ask() {
         ready.await.map_err(|refusal| refusal.why)
     };
     let group = || AsksFor::Group("Launch".into());
-    let cases: [(&[&str], bool); 4] = [
-        (&["default", "acceptEdits"], true),
-        (&["acceptEdits"], false),
-        (&["house-rules"], false),
-        (&[], false),
+    let cases: [(&str, &[&str], bool); 6] = [
+        ("claude-acp", &["default", "acceptEdits"], true),
+        ("claude-acp", &["acceptEdits"], false),
+        ("claude-acp", &["house-rules"], false),
+        ("claude-acp", &[], false),
+        // The host does not know the agent, and a name proves nothing.
+        ("house-agent", &["ask"], false),
+        ("house-agent", &["default"], false),
     ];
-    for (modes, is_known) in cases {
-        assert_eq!(runs(modes, group()).await, Ok(()), "{modes:?}");
-        let alone = runs(modes, AsksFor::Alone).await;
+    for (of, modes, is_known) in cases {
+        assert_eq!(runs(of, modes, group()).await, Ok(()), "{of} {modes:?}");
+        let alone = runs(of, modes, AsksFor::Alone).await;
         let wanted = is_known.then_some(()).ok_or(CannotAskWhy::NotKnownToAsk);
-        assert_eq!(alone, wanted, "{modes:?}");
+        assert_eq!(alone, wanted, "{of} {modes:?}");
     }
 }
 

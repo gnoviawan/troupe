@@ -234,7 +234,10 @@ impl ToolPolicies {
         if kind.is_some() { seen.kind = kind; }
         if let Some(name) = name.filter(|name| !name.trim().is_empty()) { seen.name = Some(name.to_string()); }
         if let Some(title) = title.filter(|title| !title.trim().is_empty()) { seen.title = Some(title.to_string()); }
-        if raw.is_some() { seen.guard = crate::crew::approvals::GuardContext::from_raw(raw); }
+        if raw.is_some() {
+            let earlier = std::mem::replace(&mut seen.guard, crate::crew::approvals::GuardContext::from_raw(raw));
+            seen.guard.keep(&earlier);
+        }
     }
 
     /// The files an update of a call that [`Self::note_crew_call`] knows names.
@@ -420,13 +423,17 @@ fn resolve(root: &Path, path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// `path` with its deepest existing ancestor canonicalized.
+/// `path` with its deepest existing ancestor canonicalized. `None` when a link
+/// on the way leads to nothing: a write through it lands where it points.
 fn canonical_prefix(path: &Path) -> Option<PathBuf> {
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if let Ok(canonical) = existing.canonicalize() {
             return Some(rest.iter().rev().fold(canonical, |p, c| p.join(c)));
+        }
+        if existing.is_symlink() {
+            return None;
         }
         rest.push(existing.file_name()?.to_owned());
         existing = existing.parent()?;

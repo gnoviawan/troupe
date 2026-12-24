@@ -132,6 +132,10 @@ fn a_file_tool_is_allowed_only_inside_the_working_directory_and_off_protected_pa
         assert_eq!(answer("read", root.join("docs/link/../secret.txt")), "no");
         assert_eq!(answer("edit", root.join("docs/link/../new.md")), "no");
         assert_eq!(answer("read", root.join("docs/link/../../x")), "no");
+        // A write through a link to nothing makes the file outside.
+        let nothing = outside.path().join("new.md");
+        std::os::unix::fs::symlink(nothing, root.join("docs/later.md")).unwrap();
+        assert_eq!(answer("edit", root.join("docs/later.md")), "no");
     }
     assert_eq!(answer("read", root.join(".env.local")), "no");
     assert_eq!(answer("edit", root.join(".git/hooks/pre-commit")), "no");
@@ -378,6 +382,11 @@ fn crew_metadata_survives_earlier_updates_without_a_headless_policy() {
     let mut emptier = tool_call("draft", None, &[]);
     emptier.fields.raw_input = Some(json!({}));
     assert!(policies.details("child", &emptier).3.many_recipients);
+    // Nor do emptier ones in an update before it.
+    policies.note_crew_call("child", "draft", None, None, None, Some(&json!({})));
+    for request in [&call, &emptier] {
+        assert!(policies.details("child", request).3.many_recipients);
+    }
     policies.forget("child");
     assert_eq!(policies.details("child", &call), (None, None, None, Default::default()));
 }
