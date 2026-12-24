@@ -42,9 +42,18 @@ pub enum Permission {
     Unavailable,
 }
 
-/// Reads the system's [`Permission`], and asks the user for it when given `true`. The answer
-/// comes back through [`State::notification_permission`].
-pub type PermissionReader = fn(bool);
+/// One read of the system's [`Permission`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PermissionRead {
+    /// Counts up, so a slow answer cannot replace a newer one.
+    pub number: u64,
+    /// Asks the user, where the system has a prompt.
+    pub ask: bool,
+}
+
+/// Reads the system's [`Permission`]. The answer comes back with its read through
+/// [`State::notification_permission`].
+pub type PermissionReader = fn(PermissionRead);
 
 static PERMISSION: OnceLock<PermissionReader> = OnceLock::new();
 
@@ -73,6 +82,10 @@ pub struct NotifyUi {
     pub(crate) ledger_pinged: BTreeSet<String>,
     /// The shell's last answer about the system permission; none before it answers.
     pub(crate) permission: Option<Permission>,
+    /// The last permission read sent to the shell.
+    permission_read: u64,
+    /// Reads up to this one are answered or out of date.
+    permission_heard: u64,
     /// Permission reads the shell was sent, and whether each one asked.
     #[cfg(test)]
     pub(crate) permission_reads: Vec<bool>,
@@ -92,6 +105,8 @@ impl Default for NotifyUi {
             clicks: Rc::default(),
             ledger_pinged: BTreeSet::new(),
             permission: None,
+            permission_read: 0,
+            permission_heard: 0,
             #[cfg(test)]
             permission_reads: Vec::new(),
             #[cfg(test)]
@@ -128,14 +143,22 @@ impl State {
     pub(crate) fn read_notification_permission(&mut self, ask: bool) {
         #[cfg(test)]
         self.notify.permission_reads.push(ask);
+        self.notify.permission_read += 1;
+        let request = PermissionRead { number: self.notify.permission_read, ask };
         if let Some(read) = PERMISSION.get() {
             log::info!("[notify] {} the notification permission", if ask { "asking for" } else { "reading" });
-            read(ask);
+            read(request);
         }
     }
 
-    /// The shell's answer to a permission read.
-    pub fn notification_permission(&mut self, permission: Permission) {
+    /// The shell's answer to a permission read. The user's own answer to the prompt also outdates
+    /// the reads sent while it was open.
+    pub fn notification_permission(&mut self, read: PermissionRead, permission: Permission) {
+        if !read.ask && read.number <= self.notify.permission_heard {
+            log::info!("[notify] a newer answer replaced this permission read");
+            return;
+        }
+        self.notify.permission_heard = if read.ask { self.notify.permission_read } else { read.number };
         log::info!("[notify] the notification permission is {permission:?}");
         self.notify.permission = Some(permission);
     }

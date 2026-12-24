@@ -106,6 +106,14 @@ fn nobody_is_told_what_they_look_at_or_turned_off() {
 
     let mut s = waiting();
     s.apply(requests_frame(ledger(&s)));
+    s.switch_workspace(WorkspaceMode::Code);
+    s.open_crew_home();
+    s.crew.loaded = false;
+    s.apply(requests_frame(more.clone()));
+    assert_eq!(bodies(&s), ["Leo — needs approval"], "that page still says it is loading");
+
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
     s.settings.settings.insert("notifyOnAgentChatNeedsYou".into(), Value::Bool(false));
     s.apply(requests_frame(more));
     assert!(bodies(&s).is_empty(), "the switch is off");

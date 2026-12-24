@@ -115,7 +115,7 @@ fn settings_waits_under_a_hire_that_is_saving() {
         s.apply(Output::Reply { call, result: Err(refusal) });
         true
     });
-    rt.settle_all();
+    rt.frame(0.05);
     hire_page(&rt);
     let editor = rt.state.crew_ui.editor.as_ref().expect("the form stays");
     assert!(!editor.saving && editor.error.is_some(), "it can be sent again");
@@ -123,7 +123,6 @@ fn settings_waits_under_a_hire_that_is_saving() {
     assert!(!editor.role.text.is_empty());
 
     tap(&mut rt, "crew-hire-cancel");
-    rt.settle_all();
     assert!(present(&rt, "crew-settings-back"), "Settings was opened under it");
 }
 

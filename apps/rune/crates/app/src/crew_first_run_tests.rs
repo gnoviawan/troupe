@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType, WsWatchName};
 
 use crate::crew::first_run::{CrewCard, Hire, Path, Step};
-use crate::notify::Permission;
+use crate::notify::{Permission, PermissionRead};
 use crate::privacy::PrivacyFetch;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::tests::{connected, present, read_reply, runtime_with, tap};
@@ -580,7 +580,7 @@ fn the_desktop_app_asks_the_system_for_notifications_and_shows_its_answer() {
     assert!(shows(&rt, "Tell me when someone needs me") && shows(&rt, "Your computer asks once for permission"));
     tap(&mut rt, "crew-alerts-allow");
     assert_eq!(rt.state.notify.permission_reads, [true], "the system asks");
-    edit(&mut rt, |s| s.notification_permission(Permission::Allowed));
+    edit(&mut rt, |s| s.notification_permission(PermissionRead { number: 1, ask: true }, Permission::Allowed));
     assert!(present(&rt, "crew-alerts-notify") && !present(&rt, "crew-alerts-allow"));
 
     let rt = runtime_with(native(Permission::Denied), DESKTOP);
@@ -608,6 +608,27 @@ fn the_apps_step_reads_the_permission_without_asking() {
     s.crew_step(Step::Meet);
     s.window_focused(true);
     assert_eq!(s.notify.permission_reads.len(), 2, "no other step shows it");
+}
+
+#[test]
+fn a_slow_permission_read_does_not_replace_a_newer_answer() {
+    let mut s = suggested();
+    s.crew_step(Step::Apps);
+    s.window_focused(true);
+    let read = |number| PermissionRead { number, ask: false };
+    s.notification_permission(read(2), Permission::Denied);
+    s.notification_permission(read(1), Permission::Allowed);
+    assert_eq!(s.notify.permission, Some(Permission::Denied));
+
+    // The window comes back while the prompt is open; the prompt's own answer still counts.
+    s.read_notification_permission(true);
+    s.window_focused(true);
+    s.notification_permission(PermissionRead { number: 3, ask: true }, Permission::Allowed);
+    s.notification_permission(read(4), Permission::NotAsked);
+    assert_eq!(s.notify.permission, Some(Permission::Allowed));
+    s.window_focused(true);
+    s.notification_permission(read(5), Permission::Denied);
+    assert_eq!(s.notify.permission, Some(Permission::Denied), "a later read is news");
 }
 
 /// Crew's steps leave out onboarding's privacy step, so the one-time notice tells these people.

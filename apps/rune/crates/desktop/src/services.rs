@@ -8,7 +8,7 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use rune::{AppHandle, FileDialogOptions, Tray, TrayEvent, TrayIcon, TrayItem, TraySpec, Tx};
-use troupe_app::{NotificationPermission, State};
+use troupe_app::{NotificationPermission, PermissionRead, State};
 use ui::overlay::ToastKind;
 
 use crate::logs;
@@ -154,52 +154,52 @@ pub fn notify_notice(notice: &troupe_app::notifications::Notice) {
     post(&notice.title, &notice.body, target);
 }
 
-/// Reads whether the system lets Troupe show notifications, after asking the user when `ask`
-/// and the system has a prompt (macOS). The window hears the answer
+/// Reads whether the system lets Troupe show notifications, after asking the user when the read
+/// asks and the system has a prompt (macOS). The window hears the answer
 /// (`troupe_app::set_permission_reader`).
-pub fn read_notification_permission(ask: bool) {
+pub fn read_notification_permission(read: PermissionRead) {
     #[cfg(target_os = "macos")]
     {
-        if ask {
-            rune_notify::request_permission(|p| tell_permission(permission_of(p)));
+        if read.ask {
+            rune_notify::request_permission(move |p| tell_permission(read, permission_of(p)));
         } else {
-            rune_notify::permission(|p| tell_permission(permission_of(p)));
+            rune_notify::permission(move |p| tell_permission(read, permission_of(p)));
         }
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = ask;
         // Off the window's thread: the system's notification service can be slow to answer.
-        let spawned = std::thread::Builder::new().name("notify-permission".into()).spawn(system_permission);
+        let spawned = std::thread::Builder::new().name("notify-permission".into()).spawn(move || system_permission(read));
         if let Err(e) = spawned {
             log::warn!("[notify] no permission thread: {e}");
         }
     }
 }
 
-fn tell_permission(permission: NotificationPermission) {
+fn tell_permission(read: PermissionRead, permission: NotificationPermission) {
     let Some(handle) = CLICKS.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
-    handle.update(move |s, _| s.notification_permission(permission));
+    handle.update(move |s, _| s.notification_permission(read, permission));
 }
 
 /// Linux has no permission: a notification server shows them, or there is none.
 #[cfg(all(unix, not(target_os = "macos")))]
-fn system_permission() {
-    tell_permission(match notify_rust::get_server_information() {
+fn system_permission(read: PermissionRead) {
+    let permission = match notify_rust::get_server_information() {
         Ok(_) => NotificationPermission::Allowed,
         Err(e) => {
             log::info!("[notify] no notification server: {e}");
             NotificationPermission::Unavailable
         }
-    });
+    };
+    tell_permission(read, permission);
 }
 
 #[cfg(target_os = "windows")]
-fn system_permission() {
+fn system_permission(read: PermissionRead) {
     if registered() {
-        rune_notify::permission(|p| tell_permission(permission_of(p)));
+        rune_notify::permission(move |p| tell_permission(read, permission_of(p)));
     } else {
-        tell_permission(NotificationPermission::Unavailable);
+        tell_permission(read, NotificationPermission::Unavailable);
     }
 }
 

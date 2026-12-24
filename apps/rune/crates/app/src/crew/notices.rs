@@ -57,10 +57,20 @@ impl State {
         self.crew_lists_requests() || (self.window_watched() && self.crew_viewed_chat().as_deref() == Some(session))
     }
 
-    /// The user is looking at the list of waiting requests: Today, or Crew's page in Code.
+    /// The user is looking at the list of waiting requests: Today, or Crew's page in Code. That
+    /// page has no list before the crew loads, and Today has none under the people Nina suggests.
     fn crew_lists_requests(&self) -> bool {
-        let home = || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
-        let today = || self.in_crew() && !super::shell::hiring(self) && self.crew.crew_page == CrewPage::Today;
+        let home = || {
+            self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home)
+                && self.crew.code_rail_visible()
+                && !self.crew.members.is_empty()
+        };
+        let today = || {
+            self.in_crew()
+                && !super::shell::hiring(self)
+                && !self.first_run.crew.in_crew
+                && self.crew.crew_page == CrewPage::Today
+        };
         self.window_watched() && (home() || today())
     }
 
