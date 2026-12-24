@@ -36,6 +36,17 @@ fn drag(rt: &mut Runtime<S>, label: &str, to: f32) {
 }
 
 #[test]
+fn a_drawing_takes_the_room_its_view_box_asks_for() {
+    for width in ["", ", \"100%\""] {
+        let rt = drawn(&format!("root = Col([Svg([Circle(50, 25, 20), SvgText(\"Hub\", 50, 40, 5)], \"0 0 100 50\", \"A wheel\"{width}), Text(\"Under it\")])"));
+        let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A wheel")).expect("the drawing").rect;
+        assert!(picture[2] >= 280.0 && (picture[2] / picture[3] - 2.0).abs() < 0.02, "{picture:?}");
+        let words = rect(&rt, "Hub");
+        assert!(words[1] > picture[1] + picture[3] / 2.0 && rect(&rt, "Under it")[1] >= picture[1] + picture[3], "{words:?}");
+    }
+}
+
+#[test]
 fn a_picture_keeps_its_shape_before_it_loads() {
     let rt = drawn("root = Col([Image(\"https://example.com/a.png\", \"A cat\", 2), Text(\"Under it\")])");
     let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A cat")).expect("the picture").rect;
