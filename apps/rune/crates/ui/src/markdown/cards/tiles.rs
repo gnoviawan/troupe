@@ -46,7 +46,7 @@ impl<S: 'static> Pen<'_, S> {
     pub fn follow_up(&self, said: &str, path: &str) -> El {
         let c = &self.t.colors;
         let touch = pointer::coarse();
-        let run = CardRun { program: self.program.to_owned(), plan: None, label: said.to_owned(), entries: Vec::new(), checks: false };
+        let run = CardRun { card: self.key.to_owned(), program: self.program.to_owned(), plan: None, label: said.to_owned(), entries: Vec::new(), checks: false };
         let mark = glyph::glyph("corner-down-right", 14.0).map(|g| g.color(c.muted_foreground).mt(3.0).a11y_hidden());
         let line = row().w_full().min_w(0.0).gap(8.0).px(12.0).py(if touch { 11.0 } else { 7.0 }).radius(8.0).border(1.0, c.border).items_start();
         let line = line.children(mark).child(text(said.to_owned()).font(if touch { TEXT_TOUCH } else { TEXT_SM }).color(self.fore()).wrap().shrink());

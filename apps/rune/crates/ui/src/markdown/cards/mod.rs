@@ -5,12 +5,14 @@
 //! ([`library.json`](library.json)), or a tool's ([`tool.json`](tool.json)), whose controls
 //! change the program's own `$state` and draw it again, and whose buttons may ask the app to send
 //! a message, open a link or copy text ([`CardAsk`]). It runs no code but a page's own, in a
-//! sandbox of the app's ([`CardPage`]), and reaches no network (`Query` and `Mutation` never run). What draws is a function of the fence's text and
+//! sandbox of the app's ([`CardPage`]), and reaches the project's own tools through the app alone
+//! ([`CardCall`]): one that can change things runs only after the reader allowed it. What draws is a function of the fence's text and
 //! the reader's [`CardView`], so a stored reply draws the same card again. A fence that draws
 //! nothing, or a surface with no [`CardHooks`], stays a code block.
 
 mod blocks;
 mod buttons;
+mod calls;
 mod chart;
 mod draw;
 mod entry;
@@ -32,12 +34,13 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use openui_lang::runtime::Runtime;
-use openui_lang::{Element, Library, Map, Node, Parsed, Problem, Value};
+use openui_lang::{Element, Library, Node, Parsed, Problem, Value};
 use rune::{El, Tx, col, text};
 use theme::Tokens;
 
 use super::{Hooks, Live, fences};
 pub(super) use draw::fence;
+pub use calls::{CardCall, CardReply};
 pub use page::{CardPage, CardPageFace};
 pub use view::{CardAsk, CardEdit, CardRun, CardView, Float, Slot, Typed};
 use crate::base::shimmer_text::shimmer_text;
@@ -64,10 +67,13 @@ struct Page {
     /// Whether it is written in the tool's components rather than a report's.
     tool: bool,
     problems: Vec<Problem>,
+    /// What its queries still have to read.
+    needed: Vec<CardCall>,
 }
 
 impl Page {
-    fn open(program: &str, state: &Map) -> Page {
+    /// `program` of the card `card` as `view` left it. Its queries read only once it is `whole`.
+    fn open(program: &str, card: &str, view: &CardView, whole: bool) -> Page {
         let mut parsed = openui_lang::parse(program, &TOOL);
         let mut tool = true;
         // Some names are on both lists, so the list that knows more of the program's names reads
@@ -82,10 +88,10 @@ impl Page {
         let problems = parsed.errors.clone();
         let mut runtime = Runtime::new(if tool { TOOL.clone() } else { LIBRARY.clone() });
         runtime.functions = functions::call;
-        // Always as a stream that has not ended: queries wait for its end, so none ever runs.
         let _ = runtime.set_program(parsed, true);
-        runtime.restore(state, Default::default());
-        Page { runtime, tool, problems }
+        runtime.restore(&view.state, view.calls().saved());
+        let needed = if whole { view.calls().replay(&mut runtime, card, program) } else { Vec::new() };
+        Page { runtime, tool, problems, needed }
     }
 }
 
@@ -145,11 +151,14 @@ pub struct CardHooks<S> {
     pub ask: Rc<dyn Fn(&mut S, CardAsk, &mut Tx)>,
     /// Runs a page at the element of its key. Asked again on every build that shows the card.
     pub page: Rc<dyn Fn(&CardPage) -> CardPageFace>,
+    /// The reads a card that draws still needs, each time it is built. The app calls the tools that
+    /// change nothing and answers with [`CardView::answer`].
+    pub calls: Rc<dyn Fn(&[CardCall])>,
 }
 
 impl<S> Clone for CardHooks<S> {
     fn clone(&self) -> Self {
-        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone(), page: self.page.clone() }
+        CardHooks { view: self.view.clone(), card: self.card.clone(), ask: self.ask.clone(), page: self.page.clone(), calls: self.calls.clone() }
     }
 }
 
@@ -171,7 +180,10 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     let cards = hooks.cards.as_ref()?;
     let program = program(src).filter(|p| p.len() <= MAX_PROGRAM)?;
     let view = (cards.view)(key);
-    let page = Page::open(program, &view.state);
+    let page = Page::open(program, key, &view, !live.parse);
+    if !page.needed.is_empty() {
+        (cards.calls)(&page.needed);
+    }
     let (root, evaluated) = page.runtime.tree();
     let problems: Vec<&Problem> = page.problems.iter().chain(&evaluated).collect();
     let pen = draw::Pen::new(t, key, program, &page, &view, streaming, hooks, cards);
@@ -184,7 +196,7 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     if let Some(p) = problem {
         log::debug!("[chat] card {key}: {} ({}), {} problems", p.code, p.component.as_deref().unwrap_or("-"), problems.len());
     }
-    let mut out = card(drawn?);
+    let mut out = card(drawn?).children(pen.calls());
     if problem.is_some() || pen.cut() {
         out = out.child(text("Part of this card could not be drawn.").font(TEXT_XS).color(t.colors.muted_foreground).wrap());
     }
@@ -198,7 +210,7 @@ pub fn layer<S: 'static>(t: &'static Tokens, key: &str, hooks: &Hooks<S>, layer:
     let Some(cards) = hooks.cards.as_ref() else { return };
     let view = (cards.view)(key);
     let Some(program) = view.over() else { return };
-    let page = Page::open(program, &view.state);
+    let page = Page::open(program, key, &view, true);
     let pen = draw::Pen::new(t, key, program, &page, &view, false, hooks, cards);
     // The panel is drawn by the widget that opened it, on the way through the whole card.
     if let (Some(root), _) = page.runtime.tree() {

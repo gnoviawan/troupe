@@ -65,6 +65,7 @@ mod canvas_host;
 #[cfg(test)]
 mod canvas_host_tests;
 mod canvas_web;
+mod card_calls;
 mod card_pages;
 #[cfg(test)]
 mod cards_tests;
@@ -1260,6 +1261,11 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
+    // After `pump`, which hands over the answers whose next steps run here.
+    let next_card_call = state.card_calls_tick(now, tx);
+    if let Some(at) = next_card_call {
+        tx.wake_at(at);
+    }
     let (tables_changed, next_card) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();

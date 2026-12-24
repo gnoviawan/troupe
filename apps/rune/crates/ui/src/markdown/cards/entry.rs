@@ -286,7 +286,7 @@ impl<S: 'static> Pen<'_, S> {
             let name = string(e, "name");
             let message = if name.is_empty() { "Save changes".to_owned() } else { format!("Save changes to {name}") };
             let plan = Plan { steps: vec![Step::ToAssistant { message: message.clone(), context: None }] };
-            let run = CardRun { program: self.program.to_owned(), plan: Some(plan), label: message, entries, checks: false };
+            let run = CardRun { card: self.key.to_owned(), program: self.program.to_owned(), plan: Some(plan), label: message, entries, checks: false };
             let (edit, send) = (self.edit(), self.pressing(run));
             save = save.on_press(move |s: &mut S, tx: &mut Tx| {
                 edit(s, CardEdit::Write { slot: sent.clone(), value: Value::List(after.clone()) });

@@ -1105,6 +1105,14 @@ Every OAuth request carries a required `projectId` string. An empty string means
 - OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate a non-empty `projectId` but read and delete the one URL-keyed token.
 - Automation `mcp_tool` steps read the same host list on every host. The desktop OAuth/probe commands (`acp_mcp_oauth_*`, `acp_probe_mcp_server`) read no server list and write none: they take the server URL / config only (a successful OAuth start still stores the token and a disconnect deletes it, in the host token store). `POST /mcp-servers/probe` is unchanged.
 
+#### MCP tool calls for chat cards
+
+`POST /mcp-servers/call` runs one tool of a project's enabled MCP servers for a card an agent wrote in a reply (`Query` and `Mutation` in an `openui` block). It takes `{projectId, tool, arguments?, approved?}` and replies `{result}`: the tool's structured result, else its text, read as JSON when it is an object or a list. `tool` is `mcp__<server>__<tool>`, as agents see it, or `<server>.<tool>`.
+
+- A tool its server marks as read-only (`readOnlyHint`) runs at once. Any other answers `NEEDS_APPROVAL` and is not called. The client then shows the user the tool and its arguments, and sends the same request with `approved: true` only after they allowed it. A device that may not approve cannot send `approved`.
+- The write guard is the one of `POST /mcp-servers/probe`, since a call can start a host command. A call gets 60 s and a result of at most 512 KB. Logs name the server, tool, outcome and duration, never arguments or results.
+- Errors: `MCP_CALL_INVALID`, `MCP_UNAVAILABLE`, `MCP_SERVER_UNKNOWN`, `MCP_SERVER_UNAVAILABLE`, `MCP_AUTH_REQUIRED`, `MCP_TOOL_UNKNOWN`, `MCP_TOOL_ERROR` (the tool's own message), `MCP_TIMEOUT`, `MCP_INPUT_REQUIRED`, `MCP_TASK`, `MCP_RESULT_TOO_LARGE`.
+
 #### MCP server icons (gh-2533)
 
 `POST /mcp-servers/icons` and the desktop `mcp_server_icons_resolve` command take `{servers: [{id, type?, url?, catalogName?, serverInfo?}], theme?: 'light'|'dark'}` and reply `{icons: {<id>: {dataUri, source} | null}}`, one entry per id (at most 64 servers are resolved; the rest answer `null`). `null` means no icon was found and the client shows the letter tile. `source` is `declared`, `registry`, `website`, `origin` or `domain`.
