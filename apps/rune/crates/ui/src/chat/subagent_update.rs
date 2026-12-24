@@ -40,16 +40,36 @@ pub fn label(n: usize) -> String {
     if n == 1 { "1 sub-agent update".to_owned() } else { format!("{n} sub-agent updates") }
 }
 
-/// `statusFor`: the row's word, glyph and tone.
-fn status(t: &Tokens, kind: &UpdateKind) -> (&'static str, &'static rune::Icon, Color) {
+/// The row's word for what one update says.
+fn word(kind: &UpdateKind) -> &'static str {
+    match kind {
+        UpdateKind::Message { .. } => "Says",
+        UpdateKind::Question { .. } => "Asks",
+        UpdateKind::Settled { state: SettledState::Completed, .. } => "Done",
+        UpdateKind::Settled { state: SettledState::Failed, .. } => "Failed",
+        UpdateKind::Settled { state: SettledState::Cancelled, .. } => "Stopped",
+    }
+}
+
+/// `statusFor`: the row's glyph and tone.
+fn status(t: &Tokens, kind: &UpdateKind) -> (&'static rune::Icon, Color) {
     let c = &t.colors;
     match kind {
-        UpdateKind::Message { .. } => ("Says", &i::MESSAGE_SQUARE, c.muted_foreground),
-        UpdateKind::Question { .. } => ("Asks", &i::HELP_CIRCLE, c.warning),
-        UpdateKind::Settled { state: SettledState::Completed, .. } => ("Done", &i::CHECK, c.success),
-        UpdateKind::Settled { state: SettledState::Failed, .. } => ("Failed", &i::X, c.destructive),
-        UpdateKind::Settled { state: SettledState::Cancelled, .. } => ("Stopped", &i::SQUARE, c.muted_foreground),
+        UpdateKind::Message { .. } => (&i::MESSAGE_SQUARE, c.muted_foreground),
+        UpdateKind::Question { .. } => (&i::HELP_CIRCLE, c.warning),
+        UpdateKind::Settled { state: SettledState::Completed, .. } => (&i::CHECK, c.success),
+        UpdateKind::Settled { state: SettledState::Failed, .. } => (&i::X, c.destructive),
+        UpdateKind::Settled { state: SettledState::Cancelled, .. } => (&i::SQUARE, c.muted_foreground),
     }
+}
+
+/// The updates as plain text: each one's title, its state and what it says.
+pub fn plain(items: &[UpdateItem]) -> String {
+    let one = |item: &UpdateItem| {
+        let head = format!("{} · {}", item.title, word(&item.kind));
+        body(&item.kind).filter(|body| !body.trim().is_empty()).map_or(head.clone(), |body| format!("{head}\n{}", body.trim()))
+    };
+    items.iter().map(one).collect::<Vec<_>>().join("\n\n")
 }
 
 /// `itemBody`: the message, the question, or a settled run's error or excerpt.
@@ -112,7 +132,7 @@ fn badge(glyph: &'static rune::Icon, count: usize, word: &str, ink: Color) -> Op
 fn row_view<S: 'static>(ctx: &Ctx<S>, state: &S, key: &str, item: &UpdateItem, runs: &[String]) -> El {
     let (t, lenses) = (ctx.t, ctx.lenses);
     let c = &t.colors;
-    let (word, glyph, tone) = status(t, &item.kind);
+    let (word, (glyph, tone)) = (word(&item.kind), status(t, &item.kind));
     let agent = item.agent_id.as_deref().unwrap_or("");
     let avatar = el()
         .size(28.0, 28.0)

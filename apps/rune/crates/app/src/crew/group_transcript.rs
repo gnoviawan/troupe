@@ -159,9 +159,14 @@ fn key(item: &Item) -> String {
     }
 }
 
-/// The keys of what a group's transcript shows, from the top.
-pub(super) fn shown_keys(s: &State, group: &str) -> Vec<String> {
-    s.crew_ui.rooms.group(group).map(|room| reading(s, room).items.iter().map(key).collect()).unwrap_or_default()
+/// The keys of what a group's transcript shows, from the top, without what came before `from`.
+pub(super) fn shown_keys(s: &State, group: &str, from: i64) -> Vec<String> {
+    let seq = |item: &&Item| match item {
+        Item::Message(message) => message.seq,
+        Item::Turn(turn) | Item::Chain { cap: turn, .. } => turn.seq,
+    };
+    let Some(room) = s.crew_ui.rooms.group(group) else { return Vec::new() };
+    reading(s, room).items.iter().filter(|item| seq(item) >= from).map(key).collect()
 }
 
 pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &GroupRoom, phone: bool) -> El {

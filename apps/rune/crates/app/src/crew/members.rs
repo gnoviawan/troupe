@@ -74,6 +74,8 @@ pub struct Ui {
     /// The Code rail request that may open a tab after its matched reply.
     pub code_open: Option<(String, u64)>,
     pub collapse_pending: bool,
+    /// The Crew page that was opened from Code, while it is on screen.
+    pub(crate) from_code: Option<super::code_rail::FromCode>,
     /// The Crew page over Code's panes. In memory only: no record knows it.
     pub(crate) code_page: Option<super::code_home::CodePage>,
     /// The sub-agent profiles a hire can copy.
@@ -139,14 +141,17 @@ impl Editor {
         self.thinking = None;
     }
 
-    /// Why a device that may not approve cannot hire them so, naming the mode when that is it.
-    fn asks_less(&self) -> Option<String> {
-        const ELSE: &str = "or hire from a device that can approve.";
-        if self.allow {
-            return Some(format!("This device cannot let a teammate act without asking. Pick Ask me first, {ELSE}"));
+    /// Why a device that may not approve cannot hire them. A copied mode is never why: only one
+    /// known to ask first is copied.
+    fn hire_refused(&self) -> Option<&'static str> {
+        if self.id.is_some() {
+            return None;
         }
-        let mode = self.profile.as_ref().filter(|p| p.agent_id == self.agent)?.mode.as_ref()?;
-        Some(format!("This device cannot hire a teammate in the {mode} mode. Start from a job, {ELSE}"))
+        Some(if self.allow {
+            "This device cannot let a teammate act without asking. Pick Ask me first, or hire from a device that can approve."
+        } else {
+            "This device cannot approve, so it cannot hire a teammate who might act without asking you. Hire from a device that can approve."
+        })
     }
 
     /// The link closed under the form. A save on its way may have landed.
@@ -767,8 +772,8 @@ impl State {
                     editor.suggestion = (e.code == "VALIDATION_ERROR")
                         .then(|| suggested_id(&e.message))
                         .flatten();
-                    let less = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.asks_less()).flatten();
-                    editor.error = Some(less.unwrap_or_else(|| format!("{}: {}", e.code, e.message)));
+                    let refused = (e.code == APPROVE_NOT_ALLOWED).then(|| editor.hire_refused()).flatten();
+                    editor.error = Some(refused.map_or_else(|| format!("{}: {}", e.code, e.message), str::to_owned));
                 } else {
                     let title = match call {
                         Call::Pause(true) => PAUSE_REFUSED,

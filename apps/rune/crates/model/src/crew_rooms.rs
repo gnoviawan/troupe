@@ -351,6 +351,8 @@ impl<'a> Reading<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     entries: BTreeMap<String, Entry>,
+    /// Where the pages read so far begin. An older entry that changed is here without its page.
+    first: Option<i64>,
     /// The host has older entries.
     pub has_more: bool,
     /// A page arrived.
@@ -362,6 +364,10 @@ fn entries_of(value: &Value) -> Vec<Entry> {
     rows.into_iter().flatten().filter_map(Entry::parse).collect()
 }
 
+fn first_seq(page: &[Entry]) -> Option<i64> {
+    page.iter().map(Entry::seq).min()
+}
+
 fn more(value: &Value) -> bool {
     value.get("hasMore").and_then(Value::as_bool).unwrap_or(false)
 }
@@ -371,7 +377,8 @@ impl Room {
     /// nothing in them can have changed since.
     pub fn newest(&mut self, value: &Value) {
         let page = entries_of(value);
-        if let Some(first) = page.iter().map(Entry::seq).min() {
+        let first = first_seq(&page);
+        if let Some(first) = first {
             let joins = !more(value) || self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {
                 Entry::Turn(turn) => !turn.open(),
@@ -380,15 +387,25 @@ impl Room {
             let older = self.entries.values().filter(|entry| entry.seq() < first);
             let (kept, settled) = older.fold((0, true), |(n, all), entry| (n + 1, all && settled(entry)));
             if kept == 0 || !joins || !settled {
-                self.entries.clear();
-                self.has_more = more(value);
+                self.start_over(value);
             }
         } else {
-            self.entries.clear();
-            self.has_more = more(value);
+            self.start_over(value);
         }
         self.loaded = true;
+        self.join(first);
         self.merge(page);
+    }
+
+    fn start_over(&mut self, value: &Value) {
+        self.entries.clear();
+        self.first = None;
+        self.has_more = more(value);
+    }
+
+    /// A page that begins at `first` was read.
+    fn join(&mut self, first: Option<i64>) {
+        self.first = self.first.into_iter().chain(first).min();
     }
 
     /// Entries that are new or changed.
@@ -398,7 +415,9 @@ impl Room {
 
     /// The page before what is here.
     pub fn older(&mut self, value: &Value) {
-        self.merge(entries_of(value));
+        let page = entries_of(value);
+        self.join(first_seq(&page));
+        self.merge(page);
         self.has_more = more(value);
     }
 
@@ -420,7 +439,7 @@ impl Room {
     /// The `before` that reads the next older page.
     #[must_use]
     pub fn oldest_seq(&self) -> Option<i64> {
-        self.entries.values().map(Entry::seq).min()
+        self.first
     }
 
     #[must_use]

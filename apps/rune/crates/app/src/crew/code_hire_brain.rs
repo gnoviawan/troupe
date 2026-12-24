@@ -1,6 +1,7 @@
 //! How a hire in Code thinks and asks (mockup 54): the thinking level, what it may do unasked and
 //! which teammates it may ask. About edits the same three after the hire.
 
+use model::crew_asks::Asks;
 use rune::{El, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -62,10 +63,17 @@ pub(super) fn acting(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
     ))
 }
 
-/// What Just do it means, once it is picked.
+/// What Just do it means, or that the picked agent does not ask about everything.
 pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
-    s.crew_ui.editor.as_ref().filter(|e| e.allow)?;
-    let words = "Troupe answers every permission prompt with Allow, except mode switches.";
+    let e = s.crew_ui.editor.as_ref()?;
+    let words = match e.asks() {
+        _ if e.allow => "Troupe answers every permission prompt with Allow, except mode switches.".to_owned(),
+        Asks::Refuses | Asks::First | Asks::Unsaid => return None,
+        // Only a mode that asks is copied, so this is how the agent itself starts.
+        Asks::SomeThings | Asks::Never => {
+            format!("A new {} chat starts in a mode that does some things without asking you.", s.hire_agent_name(e))
+        }
+    };
     Some(note(t, words, phone).key("crew-hire-acting-note"))
 }
 

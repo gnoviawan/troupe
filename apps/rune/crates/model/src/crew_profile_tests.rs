@@ -50,7 +50,7 @@ fn another_agent_keeps_none_of_the_profiles_own_settings() {
 
 #[test]
 fn only_a_mode_known_to_ask_first_is_copied() {
-    for mode in ["default", "plan", "read-only", "https://agent.test/modes#ask"] {
+    for mode in ["default", "plan", "read-only", "dontAsk", "https://agent.test/modes#ask"] {
         let profile = with("mode", json!(mode));
         assert_eq!((profile.mode.as_deref(), profile.left_out.len()), (Some(mode), 0));
     }
