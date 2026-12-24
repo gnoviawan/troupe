@@ -305,25 +305,42 @@ fn a_token_is_read_with_its_own_generation() {
     }
 }
 
-/// A file that is written while it is read is seen whole, old or new.
+/// A new token takes the place of the whole file, so a reader that has the old one open still
+/// gets all of it.
+#[cfg(unix)]
 #[test]
-fn a_token_is_never_read_half_written() {
+fn a_token_file_is_replaced_whole() {
+    use std::io::Read;
+    use std::os::unix::fs::PermissionsExt;
+
     let _tokens = TokenDirGuard::new("refresh-whole");
     let url = "http://127.0.0.1:9/whole";
-    let dir = super::tests::TOKEN_DIR_OVERRIDE.with(|slot| slot.borrow().clone());
-    act(url, "signed".to_owned(), Some((false, true)));
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(move || {
-            super::tests::TOKEN_DIR_OVERRIDE.with(|slot| *slot.borrow_mut() = dir);
-            for _ in 0..300 {
-                act(url, "signed".to_owned(), Some((false, true)));
-            }
-        });
-        while !writer.is_finished() {
-            let stored = load_stored_token(url).expect("a whole file");
-            assert_eq!(stored.expect("a token").access_token, "signed");
-        }
-    });
+    let path = token_file_path(url).expect("a path");
+    act(url, "old".to_owned(), Some((false, true)));
+    let mut open = std::fs::File::open(&path).expect("the file");
+    act(url, "new".to_owned(), Some((false, true)));
+
+    let mut text = String::new();
+    open.read_to_string(&mut text).expect("the old file");
+    let read: StoredToken = serde_json::from_str(&text).expect("a whole token");
+    assert_eq!(read.access_token, "old");
+    let stored = load_stored_token(url).expect("a whole file");
+    assert_eq!(stored.expect("a token").access_token, "new");
+    let mode = std::fs::metadata(&path).expect("the file").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600, "only its owner may read it");
+}
+
+/// A write that fails may have replaced the file first, so an older refresh must not count on it.
+#[test]
+fn a_write_that_fails_counts_as_a_change() {
+    let _tokens = TokenDirGuard::new("refresh-failed");
+    let url = "http://127.0.0.1:9/failed";
+    let before = token_generation(url);
+    let failed = || Err(McpOAuthError::Keychain("the disk is full".to_owned()));
+    assert!(change_token(url, None, failed).is_err());
+    assert_eq!(token_generation(url), before + 1);
+    let late = change_token(url, Some(before), || panic!("an older answer is dropped"));
+    assert!(matches!(late, Ok(false)));
 }
 
 /// Slow file access for one server holds up only that server.

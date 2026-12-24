@@ -149,9 +149,11 @@ fn change_token(
     if since.is_some_and(|since| since != *generation) {
         return Ok(false);
     }
-    write()?;
+    let written = write();
+    // A write can replace the file and then fail, on the directory's sync, so
+    // a failed one counts too. At worst that drops the answer to a refresh.
     *generation += 1;
-    Ok(true)
+    written.map(|()| true)
 }
 
 /// What `read` returns with the token's generation, as one snapshot: read
