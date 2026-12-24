@@ -76,9 +76,14 @@ pub const PANELS: OverlayTarget = OverlayTarget::new("panels");
 
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
+    // Of two open modals, Rune takes keys and presses for the one painted last. While paint order
+    // and tree order agree it keeps no paint order and compares node slots instead, and a slot is
+    // reused, so a menu could lose to the dialog under it. This point draws nothing: last in the
+    // tree and first in paint, it makes Rune keep the order whenever the layer holds something.
     let point = el().key(CORNER_POINT).pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)).a11y_hidden();
+    let point = if layer.is_empty() { point } else { point.paint_order(-1) };
     let panels = el().key("overlay-panels").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).overlay_target(PANELS);
-    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).child(panels).children(layer)
+    el().key("overlay-root").w_full().h_full().child(base.w_full().h_full()).child(panels).children(layer).child(point)
 }
 
 /// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).

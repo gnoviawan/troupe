@@ -37,6 +37,13 @@ impl EnvRow {
         }
     }
 
+    /// Puts the loaded secret in the value field, which keeps the keyboard if it has it.
+    fn fill_secret(&mut self, value: &str) {
+        let focused = self.value.focused;
+        self.value = TextEdit::new(value).secure();
+        self.value.focused = focused;
+    }
+
     fn var(&self) -> EnvVar {
         EnvVar { key: self.key.text.clone(), value: self.value.text.clone(), is_secret: self.is_secret }
     }
@@ -206,7 +213,7 @@ impl State {
         let mut matched = false;
         for row in &mut self.session.project_ui.env {
             if row.key.text == key && row.is_secret == Some(true) && row.value.text == REDACTED {
-                row.value = TextEdit::new(value).secure();
+                row.fill_secret(value);
                 matched = true;
             }
         }
@@ -257,7 +264,7 @@ impl State {
         if renamed.len() != 1 {
             return;
         }
-        self.session.project_ui.env[renamed[0]].value = TextEdit::new(value).secure();
+        self.session.project_ui.env[renamed[0]].fill_secret(value);
     }
 
     /// `handleDiscard`.

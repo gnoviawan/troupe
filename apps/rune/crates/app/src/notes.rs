@@ -247,7 +247,7 @@ impl State {
         };
         log::info!("[notes] freeform note added");
         if self.mutate_notes(chat, |list| list.insert(0, note)) {
-            self.session.chat.notes.drafts.insert(chat.to_owned(), TextEdit::new(""));
+            self.session.chat.notes.drafts.entry(chat.to_owned()).or_default().clear();
         }
     }
 
@@ -267,6 +267,7 @@ impl State {
     /// [`Self::save_selection_note`] at `index` among the chat's notes: where a drag onto the
     /// Notes panel dropped it (`addExcerptNote(…, index)`).
     pub(crate) fn save_selection_note_at(&mut self, index: usize, tx: &mut rune::Tx) -> Saved {
+        self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return Saved::Nothing };
         if !self.keeps_notes(&held.session) {
             return Saved::Nothing;

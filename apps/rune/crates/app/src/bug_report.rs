@@ -460,8 +460,8 @@ impl State {
             );
             return;
         }
-        self.bug.title = TextEdit::new(title);
-        self.bug.description = TextEdit::new(body);
+        self.bug.title.replace_text(title);
+        self.bug.description.replace_text(body);
         self.bug.field_error = None;
         log::info!("[ReportBugDialog] bug report draft finished");
     }
