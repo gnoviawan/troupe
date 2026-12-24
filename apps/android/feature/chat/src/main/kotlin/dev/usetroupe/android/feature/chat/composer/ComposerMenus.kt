@@ -145,7 +145,8 @@ private fun SlashMenu(menu: InlineMenu.Slash, assist: ComposerAssist, onAssist: 
     }
     LazyColumn(Modifier.heightIn(max = MenuMaxHeight)) {
         lists.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
-        if (assist.skillsFailure != null) item(key = "skills-note") { SkillsNote(assist, onAssist) }
+        // A filter that only finds models or efforts was not looking for a skill.
+        if (assist.skillsFailure != null && (lists.isNotEmpty() || menu.trigger.filter.isBlank())) item(key = "skills-note") { SkillsNote(assist, onAssist) }
         controls.forEach { slashSection(it, menu.trigger.filter, first, onClick) }
     }
 }

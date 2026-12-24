@@ -35,8 +35,9 @@ appId: ${APP_ID}
 - takeScreenshot: one-home-slash
 - eraseText: 5
 - inputText: "/sonnet"
+# The pill keeps saying Opus, so the filter is proven by an effort row going.
 - extendedWaitUntil:
-    notVisible: "Opus 5\\.5(, current)?"
+    notVisible: "Low"
     timeout: 10000
 - tapOn: "Sonnet 5\\.5(, current)?"
 - extendedWaitUntil:
@@ -56,8 +57,9 @@ appId: ${APP_ID}
 - hideKeyboard
 - runFlow: common/open-new-chat.yaml
 - inputText: "/"
+# The pill says Sonnet now, so Opus is a row of the menu.
 - extendedWaitUntil:
-    visible: "Sonnet 5\\.5.*"
+    visible: "Opus 5\\.5.*"
     timeout: 10000
 - takeScreenshot: one-new-slash
 - eraseText: 5
