@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 88, tested 29, todo 743.
+Progress on rows that aren't skipped: no property 3, partial 90, tested 29, todo 741.
 
 ## Rows
 
@@ -325,7 +325,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 29, todo
 | `62df29b62` | 2026-11-12 | #1826 | acp | in scope | partial | The check the elicitation path calls with Opener::Remote refuses every http link, loopback or not, and every scheme but https, so a remote device is never sent an http loopback link (tested in a harness of the production code and in CI). Cancelling the elicitation without an event: example tests only | `only_https_and_host_loopback_http_are_opened` in `src-tauri/src/acp/safe_url_props_tests.rs` | fix(acp): cancel a session URL elicitation the host would not open remotely (#1826) |
 | `fa9dae69e` | 2026-11-12 | #1824 | canvas | in scope | todo |  |  | fix(canvas): ignore the document argument on Troupe's single-document canvas (#1824) |
 | `0c2aff6d2` | 2026-11-12 | #1767 | shell | needs Rune check | todo |  |  | fix(shell): keep the Rail tab track until the pointer leaves the Rail (#1767) |
-| `9c8480fe5` | 2026-11-12 | #1823 | chat | in scope | todo |  |  | fix(chat): drop a deleted chat's read marker with its activity record (#1330) (#1823) |
+| `9c8480fe5` | 2026-11-12 | #1823 | chat | in scope | partial | A deleted chat's activity record is dropped and stays gone when late events arrive. That the read marker goes with it: example tests only | `a_chat_shows_what_happened_to_it` in `src-tauri/src/web/chat_activity_props_tests.rs` | fix(chat): drop a deleted chat's read marker with its activity record (#1330) (#1823) |
 | `784a94e11` | 2026-11-12 | #1821 | mcp | in scope | todo |  |  | fix(mcp): keep the OAuth token on a transient refresh failure and refresh once at a time (#1821) |
 | `653318c02` | 2026-11-12 | #1794 | mcp | in scope | todo |  |  | fix(mcp): keep one MCP server list per host on every surface (#1794) |
 | `77873a3b5` | 2026-11-12 | #1738 | mcp | in scope | todo |  |  | fix(mcp): skip the stored OAuth token in probes when an Authorization header is set (#1738) |
@@ -362,7 +362,7 @@ Progress on rows that aren't skipped: no property 3, partial 88, tested 29, todo
 | `9cff28d91` | 2026-11-05 | #1704 | shell | needs Rune check | todo |  |  | fix(shell): lock the root document scroller so the workspace cannot rubber-band (#1704) |
 | `5c04b9278` | 2026-11-05 | #1721 | nightly | skipped | CI only |  |  | fix(nightly): embed the live MCP registry snapshot in nightly builds (#1721) |
 | `f25703338` | 2026-11-05 | #1719 | nightly | needs review | todo |  |  | fix(nightly): embed the figcraft canvas bundle in nightly builds (#1719) |
-| `b2a99ea9e` | 2026-11-05 | #1707 | chat-list | in scope | todo |  |  | fix(chat-list): show every chat's Working, Needs you and New activity from the host (#1707) |
+| `b2a99ea9e` | 2026-11-05 | #1707 | chat-list | in scope | partial | The host's record of two chats through turns, work outside turns, prompts, reads, closing, dying agents, moves between agents, late events and deletion: busy, needs you and unread follow from the list of what happened, and a surface that follows the changes shows the same as one that just connected. The relay's wiring and the clients: example and renderer tests only | `a_chat_shows_what_happened_to_it` in `src-tauri/src/web/chat_activity_props_tests.rs` | fix(chat-list): show every chat's Working, Needs you and New activity from the host (#1707) |
 | `881051ebc` | 2026-11-04 | #1703 | chat | needs Rune check | todo |  |  | fix(chat): changed files pill lists only files this session edited (#1703) |
 | `ec161a42e` | 2026-11-04 | #1701 | chat | needs Rune check | todo |  |  | fix(chat): keep the agent icon on the composer while a launch creates its worktree (#1701) |
 | `9fb48ef9b` | 2026-11-04 | #1688 | chat | in scope | partial | the durable record keeps a sub-agent's own call as a trimmed, 512-char, masked title and one masked path (or masks the paths a file-change summary claimed), and its result as the non-blank text blocks in order, cut to 8,000 chars (tested). Restoring them into the chat on reload: P1.4 | `a_child_call_keeps_a_bounded_masked_title`, `a_child_call_keeps_one_masked_path`, `a_subagent_result_keeps_its_bounded_text` in `src-tauri/src/acp/session_persistence/normalize_subagent_props_tests.rs` | fix(chat): keep subagents in the chat history and restore their calls, text and result (#1688) |
