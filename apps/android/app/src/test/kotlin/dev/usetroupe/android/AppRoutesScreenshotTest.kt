@@ -365,7 +365,7 @@ class AppRoutesScreenshotTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithContentDescription("/release-notes, ", substring = true).performClick()
         composeRule.waitForIdle()
-        val shown = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("composer-input")))
+        val shown = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("composer-input")), useUnmergedTree = true)
             .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
         assertEquals("$screen draws the pill, with a no-break space for its glyph", "Write it with \u00A0release-notes ", shown)
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/one_composer/picked-$screen.png")
