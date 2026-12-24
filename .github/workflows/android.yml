@@ -284,12 +284,23 @@ jobs:
           # updates only target_commitish, so the tag ref moves separately, the
           # same way nightly.yml moves `nightly`. Force-updating via the API is
           # atomic: on a missing ref the PATCH 422s and the POST creates it.
-          if ! gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
-              -f sha="$SHA" -F force=true >/dev/null 2>&1; then
-            gh api --method POST "repos/${REPO}/git/refs" \
-              -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null 2>&1 ||
+          move_tag() {
+            gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
+              -f sha="$SHA" -F force=true >/dev/null 2>&1 ||
+              gh api --method POST "repos/${REPO}/git/refs" \
+                -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null 2>&1 ||
               gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
                 -f sha="$SHA" -F force=true >/dev/null
+          }
+          # GitHub sometimes refuses this write with a 403 and accepts the same call later.
+          moved=false
+          for wait in 0 15 45 90; do
+            sleep "$wait"
+            if move_tag; then moved=true; break; fi
+          done
+          if [ "$moved" != true ]; then
+            echo "::error::Could not move the ${tag} tag to ${SHA}."
+            exit 1
           fi
 
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
