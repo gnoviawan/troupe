@@ -75,7 +75,7 @@ fn folders() -> impl Strategy<Value = Vec<Folder>> {
 /// Prints how it was started, one thing per line, then its input. Built-ins only: the search path
 /// has no other program.
 const REPORT: &str = r#"
-printf '%s\n' "$0" "$PATH" "${GH_HOST-none}"
+printf '%s\n' "$0" "$PATH" "${GH_HOST-none}" "${GH_REPO-none}"
 pwd -P
 while IFS= read -r line; do printf '%s\n' "$line"; done
 printf %s "$line"
@@ -125,7 +125,7 @@ fn check(
     let output = result.map_err(|error| TestCaseError::fail(format!("{error:?}")))?;
     prop_assert!(output.success, "{}", output.stderr);
     let expected = format!(
-        "{}/gh\n{}\n{}\n{}\n{}",
+        "{}/gh\n{}\n{}\nnone\n{}\n{}",
         first.path(root),
         paths(&order).join(":"),
         host.unwrap_or("none"),
@@ -152,4 +152,21 @@ proptest! {
     ) {
         check(&users, &fallback, host.as_deref(), checkout, input)?;
     }
+}
+
+/// The same holds when Troupe itself was started with a host and a repository for `gh`: neither
+/// reaches a call. A process of its own, because other tests share this one's environment.
+#[test]
+fn nothing_is_taken_from_troupes_own_environment() {
+    let (_crate, module) = module_path!().split_once("::").expect("a module");
+    let property = format!("{module}::the_users_first_working_gh_runs");
+    let run = std::process::Command::new(std::env::current_exe().expect("this program"))
+        .args(["--exact", &property])
+        .env("GH_HOST", "inherited.example")
+        .env("GH_REPO", "inherited/repo")
+        .output()
+        .expect("the property runs");
+    let report = String::from_utf8_lossy(&run.stdout);
+    assert!(run.status.success(), "{report}");
+    assert!(report.contains("1 passed"), "{report}");
 }
