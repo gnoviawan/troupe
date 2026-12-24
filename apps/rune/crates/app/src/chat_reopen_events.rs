@@ -10,13 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use client::cursor::Cursor;
 use client::ws::Command;
+use model::acp::Event;
 use model::acp::types::SessionStatus;
-use model::acp::window::PayloadRead;
-use model::acp::{Effect, Event};
 use troupe_protocol::ws::{WsEvent, WsEventType};
 
 use crate::State;
-use crate::sync::Pending;
 
 /// Events of one chat held at most.
 pub(crate) const HELD_LIMIT: usize = 2_048;
@@ -168,30 +166,11 @@ impl State {
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }
 
-    /// The window leaves for another computer and nobody answers the reads of its opens any more.
-    /// The opens end as failed, so the chats can be opened again after the return.
+    /// The window leaves for another computer, which answers nothing this one was asked. Every open
+    /// ends as failed, so the chats can be opened again after the return.
     pub(crate) fn end_opens_for_host_switch(&mut self) {
-        let mut opens = Vec::new();
-        for pending in self.session.sync.pending.values() {
-            if let Pending::Payload(effect) = pending
-                && let Effect::ReadSessionPayload {
-                    session_id,
-                    read: PayloadRead::HistoryTail(open) | PayloadRead::History(open) | PayloadRead::Walk(open),
-                } = &**effect
-            {
-                opens.push((session_id.clone(), *open));
-            }
-        }
-        if opens.is_empty() {
-            return;
-        }
-        log::info!("[chat] the computer changes; {} open(s) end without an answer", opens.len());
         // The tabs that asked go with the old window: no toast and no failed restore for them.
         self.session.chat.restore.forget_opens();
-        for (session_id, open) in opens {
-            // As a whole read that failed. A failed tail would ask the computer left for the rest.
-            let read = Effect::ReadSessionPayload { session_id, read: PayloadRead::History(open) };
-            self.acp_step(Event::SessionPayloadRead(read, Err("The computer was changed".into())));
-        }
+        self.acp_step(Event::EndHistoryOpens("The computer was changed".into()));
     }
 }

@@ -1,10 +1,11 @@
 //! A stopped chat that is shown and followed is reopened here while its turn runs on the host.
 //! What the host streams before the open is through must not get lost.
 
-use client::ws::Output;
+use client::ws::{Command, Output};
+use model::acp::Event;
 use model::acp::types::SessionStatus;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent};
+use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent, WsRequestType};
 
 use crate::State;
 use crate::chat_follows_tests::{CHAT, at, done, follows_since, hear, idle_chat, prompt, tail_reads, text_of, words};
@@ -179,6 +180,69 @@ fn a_change_of_computer_ends_the_reopen() {
     assert!(!s.session.chat.acp.history_opening(CHAT), "the chat can be opened again after the return");
     assert_eq!(waiting(&s), 0);
     assert!(tail_reads(&s).is_empty(), "host-b has no such chat");
+}
+
+/// The transcript after the first turn. `launch` says how the chat's agent is started.
+fn ended_turn(call: u64, launch: Option<&str>) -> Output {
+    let mut metadata = json!({ "id": CHAT, "agentId": "agent-1", "lastSeq": 3, "logEpoch": "e1", "turnActive": false });
+    if let Some(config) = launch {
+        metadata["agentConfigId"] = json!(config);
+        metadata["cwd"] = json!("/work");
+    }
+    let messages = [row("m1", "user", "first ask", 1), row("m2", "agent", "first answer", 2)];
+    Output::Reply { call, result: Ok(Some(json!({ "metadata": metadata, "messages": messages }))) }
+}
+
+fn asked(s: &State, wanted: WsRequestType) -> usize {
+    s.session.sync.sent.iter().filter(|command| matches!(command, Command::Call { kind, .. } if *kind == wanted)).count()
+}
+
+/// Leaves for another computer, comes back and opens the chat again.
+fn there_and_back(s: &mut State) -> u64 {
+    s.reset_for_host_switch();
+    s.connect(Host::quiet_for("host-b", "https://b.example"));
+    s.flush_chat();
+    assert!(!s.session.chat.acp.history_opening(CHAT), "the open ended with the change of computer");
+    assert!(s.session.chat.acp.sessions[CHAT].replaying().is_none());
+    s.reset_for_host_switch();
+    s.connect(Host::quiet());
+    s.open_stopped_chat(CHAT);
+    s.flush_chat();
+    last_read(s)
+}
+
+#[test]
+fn a_change_of_computer_ends_an_open_that_waits_for_its_agent() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    hear(&mut s, ended_turn(call, Some("claude")));
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1);
+    assert!(s.session.chat.acp.history_opening(CHAT));
+    let call = there_and_back(&mut s);
+    hear(&mut s, ended_turn(call, Some("claude")));
+    assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1, "a new start, not the one nobody answers");
+}
+
+#[test]
+fn a_change_of_computer_ends_an_open_that_waits_for_load() {
+    let (mut s, call) = reopening();
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": { "loadSession": true } }));
+    hear(&mut s, ended_turn(call, None));
+    assert_eq!(asked(&s, WsRequestType::LoadSession), 1);
+    assert!(s.session.chat.acp.history_opening(CHAT));
+    let call = there_and_back(&mut s);
+    hear(&mut s, ended_turn(call, None));
+    assert_eq!(asked(&s, WsRequestType::LoadSession), 1);
+}
+
+#[test]
+fn a_change_of_computer_ends_the_read_of_an_older_page() {
+    let mut s = idle_chat();
+    s.acp_step(Event::LoadOlderMessages(CHAT.into(), 50));
+    assert!(s.session.chat.acp.loading_older(CHAT));
+    s.reset_for_host_switch();
+    assert!(!s.session.chat.acp.loading_older(CHAT), "the reader can scroll up again after the return");
 }
 
 #[test]

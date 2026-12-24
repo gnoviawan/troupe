@@ -159,6 +159,10 @@ pub enum Event {
     AbandonOneShot(super::import::RequestId),
     #[serde(rename = "openHistorySession")]
     OpenHistorySession(super::history::OpenHistoryRequest),
+    /// The window left for another computer, and nothing the host was asked is answered any
+    /// more: every open from history ends as failed, with this message.
+    #[serde(skip_deserializing)]
+    EndHistoryOpens(String),
     /// The replay window an [`Effect::EndReplay`] asked to close.
     #[serde(skip_deserializing)]
     ReplayEnd(Effect),
