@@ -19,29 +19,8 @@ appId: ${APP_ID}
 - runFlow: common/motion-tour.yaml
 - stopRecording
 
-# Rows stop above the three buttons.
-- tapOn: "(?s).*Seeded chat from the fixture, .*"
-- extendedWaitUntil:
-    visible: "Send message"
-    timeout: 30000
-- tapOn: "Message"
-- tapOn: "Add to chat"
-- tapOn: "(?s)Skills and commands.*"
-- waitForAnimationToEnd
-- takeScreenshot: sheet-over-buttons
-- pressKey: back
-- pressKey: back
-- runFlow:
-    when:
-      visible: "(?s)Skills and commands.*"
-    commands:
-      - pressKey: back
-- tapOn: "Back"
-- extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
-    timeout: 10000
-
-# New chat keeps the fake agent, so the Send below gets its reply.
+# The agent sheet lists more than fits: its rows stop above the three buttons. New chat keeps the
+# fake agent, so the Send below gets its reply.
 - tapOn: "Agent .*, change agent"
 - extendedWaitUntil:
     visible: "Agent prompt"
@@ -49,6 +28,8 @@ appId: ${APP_ID}
 - tapOn:
     text: "Agent .*, change agent"
     below: "Agent prompt"
+- waitForAnimationToEnd
+- takeScreenshot: sheet-over-buttons
 - scrollUntilVisible:
     element: "Fake Longrun"
     timeout: 15000
@@ -85,7 +66,7 @@ appId: ${APP_ID}
     timeout: 15000
 - waitForAnimationToEnd
 - inputText: "[REPLY:40] Q5 send"
-- tapOn: "Send message"
+- tapOn: "Start agent chat"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*Q5 send.*"
     timeout: 60000
