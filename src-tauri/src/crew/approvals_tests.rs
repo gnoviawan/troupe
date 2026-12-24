@@ -8,7 +8,7 @@ pub(super) fn request() -> ApprovalRequest {
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
-        preview: String::new(), draft: None, always_asks: None, state: RequestState::Pending, answer: None, resolved_at: None,
+        preview: String::new(), draft: None, always_asks: None, rule_id: None, sends: false, state: RequestState::Pending, answer: None, resolved_at: None,
     }
 }
 

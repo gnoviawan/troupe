@@ -620,13 +620,16 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
-| `crew_initiative` | read | `{memberId?}` → `{members, ideas}`: what members may do unasked, their looks and their ideas (see Crew initiative). |
-| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. |
+| `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
+| `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. `level: "act"` and a higher `maxActsPerDay` also need a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
 | `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_idea_answer` | idempotent | Write access; `{ideaId, answer}` with `dismiss`, `mute` or `restore` returns `{idea}`. |
 | `crew_topic_unmute` | idempotent | Write access; `{memberId, topic}` returns `{member}`. |
+| `crew_rule_offers` | read | `{memberId?}` → `{offers}`: rules a person may want after allowing the same thing again and again (see Rule offers). |
+| `crew_rule_offer_answer` | command | Write access and `command_id`; `{offerId, answer}`: `accept` makes the rule and returns `{rule}`, `keep_asking` returns `{}`. `accept` also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
+| `crew_done_alone` | read | `{memberId?, since}` → `{total, groups}`: what members did without asking, at most 7 days back (see Done without asking). |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays, listed as a quick chat from then on. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; additional removals are refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. a move a crash or error interrupted is finished by the next write or boot. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -1435,7 +1438,8 @@ A member has one sample at a time. Another one waits up to 5 seconds and is then
 ### Crew initiative (C8)
 
 A member can look around in its apps and suggest work. It is off until a person
-turns it on, and nothing an idea says is done until a person starts it. A **look**
+turns it on, and nothing an idea says is done until a person starts it, unless a person
+let the member act (see [Act](#act)). A **look**
 watches one list of one app, as an event routine does. When something new is on it,
 the member's agent thinks about it once and leaves up to three **ideas**.
 
@@ -1448,12 +1452,15 @@ the member's agent thinks about it once and leaves up to three **ideas**.
 | `crew_idea_start` | command | `{ideaId, text?}` | `{chatId}` |
 | `crew_idea_answer` | idempotent | `{ideaId, answer: "dismiss" \| "mute" \| "restore"}` | `{idea: CrewIdea}` |
 | `crew_topic_unmute` | idempotent | `{memberId, topic}` | `{member: MemberInitiative}` |
+| `crew_rule_offers` | read | `{memberId?}` | `{offers: RuleOffer[]}` |
+| `crew_rule_offer_answer` | command | `{offerId, answer: "accept" \| "keep_asking"}` | `{rule?: ApprovalRule}` |
+| `crew_done_alone` | read | `{memberId?, since}` | `{total, groups: DoneAlone[]}` |
 
-The read needs View access, the others need Write. A field that is not listed is
+The reads need View access, the others need Write. A field that is not listed is
 refused. Times are epoch ms.
 
 ```ts
-InitiativeView = { members: MemberInitiative[], ideas: CrewIdea[] }
+InitiativeView = { members: MemberInitiative[], ideas: CrewIdea[], offers?: RuleOffer[] }  // older hosts: no offers
 
 MemberInitiative = {
   memberId, revision,        // 0 = never set
@@ -1462,25 +1469,28 @@ MemberInitiative = {
   stopAtPercent, maxLooksPerDay, maxActsPerDay, model?,
   looks: CrewLook[], looksToday, lastLooks: LookRun[],   // the newest 5 that ended
   mutedTopics: string[],
-  holding?: { reason, until? }, planUnknown?: true
+  holding?: { reason, until? }, planUnknown?: true,
+  droppedBack?: { at }
 }
 CrewLook = { id, memberId, revision, enabled, label, source, failing, lastCheckedAt? }
 LookRun = { runId, lookId, at, outcome: "ideas" | "no_ideas" | "skipped" | "failed", reason?, ideas }
 CrewIdea = {
   id, memberId, title, text, why, topic, source, createdAt, expiresAt,
   state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
-  answeredAt?, edited?: true, chatId?
+  answeredAt?, edited?: true, chatId?, byMember?: true
 }
+RuleOffer = { id, memberId, label, toolName?, mcpServer?, yeses, lastAt }
+DoneAlone = { memberId, ruleId?, label, count, lastAt }
 ```
 
 | Setting | Values | Default |
 |---|---|---|
-| `level` | `quiet` or `suggest`; `act` is `CREW_ACT_UNAVAILABLE` | `quiet` |
+| `level` | `quiet`, `suggest` or `act`; `act` needs the approving right | `quiet` |
 | `everyMs` | 900000 to 86400000 | 1800000 |
 | `hours` | at least one day; `to` before `from` runs past midnight | Monday to Saturday, 08:00 to 20:00, the host's zone |
 | `stopAtPercent` | 10 to 100 | 80 |
 | `maxLooksPerDay` | 1 to 48 | 12 |
-| `maxActsPerDay` | 1 to 50; nothing uses it yet | 10 |
+| `maxActsPerDay` | 1 to 50; a higher one needs the approving right | 10 |
 | `model` | an option id, or `null` for the agent's own default | the agent's default |
 
 - **Nobody is on by default.** A member without saved settings is `quiet`. The
@@ -1564,6 +1574,7 @@ CrewIdea = {
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
   either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.
+- **Rule offers and Act** are described below.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
 - **Rows that cannot be read**, as after a downgrade, are left out and stay stored. They
@@ -1573,7 +1584,7 @@ CrewIdea = {
 
 Errors: `VALIDATION_ERROR` (issues in `err.details.issues`), `REVISION_CONFLICT`
 (`err.details.currentRevision`), `not_found`, `CREW_IDEA_CLOSED` (`err.details.state`),
-`CREW_ACT_UNAVAILABLE`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
+`APPROVE_NOT_ALLOWED`, `CREW_MEMBER_BUSY`, `CREW_CHAT_FAILED`, `CREW_CANNOT_ASK_FIRST`,
 `TURN_STOPPED_BEFORE_SENT`,
 `CREW_INITIATIVE_FAILED` and `CREW_ROUTINES_UNAVAILABLE` (the host has no automation
 service). A replayed refusal keeps the code and message but not `err.details`.
@@ -1581,7 +1592,73 @@ service). A replayed refusal keeps the code and message but not `err.details`.
 `watch {watch:"crew", scope:"initiative"}` sends the `InitiativeView` of all members
 as its initial state and as each replacement delta. Deltas follow a change by about
 500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
-none, so use its `until`.
+none, so use its `until`. An answered request changes the offers, so it sends one too.
+
+#### Act
+
+A member at `level: "act"` can start one of its own ideas, without a person. All of this
+has to hold:
+
+- A person set the level from a device that may approve. No member acts by default.
+- The look that had the idea named the rules the idea needs. The agent that thinks gets the
+  member's rules that are on, by id and label. Only an idea that names at least one rule can
+  start, and only when each it names is a rule of this member that is on.
+- The member started fewer than `maxActsPerDay` ideas since midnight in the zone of `hours`,
+  no other idea of it is `starting`, neither it nor the crew is paused, and its chat is free.
+
+After each look the host tries the first idea that names such rules, once. When the chat is
+busy, or the member cannot ask first (see [Members that ask first](#members-that-ask-first)),
+the idea stays `new`: a suggestion like any other. Nothing tries it again.
+
+Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`. Its turn
+is a host turn with the id `idea-<ideaId>-self`, and each idea gets at most one: when the host
+stopped before it knew the end, it looks for that turn in the chat at the next start.
+
+What the member does in that work is judged more strictly than otherwise:
+
+- The always-asks guard comes first, as ever.
+- The member's own `allowAll` does not count. Only a saved rule allows something. What the
+  idea says it needs allows nothing.
+- What may send something to someone always asks, also with a rule. The host goes by the
+  name of the tool and the action in its arguments, and asks when it is not sure. It cannot
+  tell what a shell command does, so a rule for a shell also covers a command that sends.
+- It holds for the whole work: what the host goes on with after a sub-agent reported or after
+  an account move, the member's sub-agents, an edited draft, and what teammates do with work
+  that was handed off from it. Hand-offs count toward the limits of that one turn.
+- When the host cannot tell what began some work, that work is judged the same way.
+
+When a person stopped such a turn, or refused something it asked, twice in a row, the member
+falls back: its `level` is `suggest`, its `revision` goes up, and `droppedBack` says when. It
+stays until a person sets a `level`. An edited draft is no refusal, a turn that failed or was
+moved to another account counts as neither, and one that ended without a refusal starts the
+count over. A host that restarts during the turn does not count it.
+
+#### Rule offers
+
+When a person keeps allowing the same thing, `offers` asks whether the member should just do it
+from now on. Offers come from the approval ledger, which keeps 7 days and 500 answered
+requests: older answers count for nothing.
+
+- Requests are the same when a rule from one would match the other: member, tool, app and kind.
+  There is an offer when the newest 5 that were answered are all allow-once. A refusal, an
+  edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
+  setting allowed is not counted.
+- There is no offer while the member has a rule for it, on or off, for what a guard would send
+  to the person anyway, for a tool that may send something to someone, or for one that runs
+  commands, since one rule would cover every command.
+- `label` is the plain name of the tool (`Create draft`), because the rule covers every use of
+  it. `id` stays the same for one member, hire and match.
+- `accept` makes a rule from the newest of those requests, as `crew_rule_from_request` does,
+  without answering anything. After `keep_asking`, and after an accepted rule was deleted, the
+  same offer comes back only after 10 more yeses in a row. An offer that is no longer there is
+  `not_found`.
+
+#### Done without asking
+
+`crew_done_alone` counts the requests that were allowed without a person since `since`, at most
+7 days back and as far as the ledger goes. They are grouped by the rule that allowed them, with
+the rule's label, or by tool when no rule did or an older host stored the entry. `total` is the
+sum, and the group with the newest one is first. What an agent never asks about is not in it.
 
 ### Edits from two devices
 
@@ -1926,6 +2003,8 @@ A signed full-control device whose approving is off keeps write access, but the 
 | Where | Refused | Still allowed |
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
+| `crew_rule_offer_answer` | `accept` | `keep_asking` |
+| `crew_initiative_set` | `level` becomes `act`; a higher `maxActsPerDay` | every other setting, and a lower one |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; a member that already allows everything loses its mode, or moves to another agent without one, where the host does not know the agent's start mode; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
@@ -2115,7 +2194,8 @@ watch continues to publish the Crew view, now schema 2 with `rules` in
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), optional
 `turnId`, nullable `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
-nullable `alwaysAsks`, `state`, and nullable
+nullable `alwaysAsks`, optional `ruleId` (the rule that allowed an `auto_allowed` one; absent when
+the member's own setting did, and from older hosts), `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -2130,7 +2210,8 @@ name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
 newest first. The separate schema 1 `crew-requests.json` ledger is readable by
 its owner only (Unix mode `0600`), uses atomic
-replacement and prunes old resolved entries; boot expires pending responders.
+replacement and keeps resolved entries for 7 days, at most 500 of them (the newest 50 also
+longer); boot expires pending responders.
 The ledger never gates a permission card: when a write
 fails the entry is kept in memory, still published to watchers, and the card is
 delivered. A ledger file that cannot be parsed or has an unknown version is

@@ -181,6 +181,8 @@ async fn a_push_answer_records_the_device_on_the_crew_approval_ledger() {
         preview: String::new(),
         draft: None,
         always_asks: None,
+        rule_id: None,
+        sends: false,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,

@@ -39,7 +39,7 @@ use super::routines::fixed_message;
 use super::scope::{Missed, Scope, MEMBER_PREFIX, MISSED_AFTER_MS};
 use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
-pub use chat::{Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
+pub use chat::{LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use executor::WalkResult;
 use look::PlanRead;
 use crate::acp::AcpManager;

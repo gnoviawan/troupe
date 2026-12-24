@@ -4676,6 +4676,48 @@
     }
   },
   {
+    "file": "ws-request.json",
+    "name": "crew_rule_offers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_rule_offers",
+      "type": "crew_rule_offers",
+      "payload": {
+        "memberId": "ana"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_rule_offer_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_rule_offer_answer",
+      "type": "crew_rule_offer_answer",
+      "payload": {
+        "offerId": "5f0c1d",
+        "answer": "accept"
+      },
+      "command_id": "cmd-crew_rule_offer_answer"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_done_alone",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_done_alone",
+      "type": "crew_done_alone",
+      "payload": {
+        "memberId": "ana",
+        "since": 1765929600000
+      }
+    }
+  },
+  {
     "file": "ws-reply.json",
     "name": "crew_initiative",
     "_handwritten": true,
@@ -4967,6 +5009,84 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_rule_offers",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_rule_offers",
+      "ok": true,
+      "payload": {
+        "offers": [
+          {
+            "id": "5f0c1d",
+            "memberId": "ana",
+            "label": "Create draft",
+            "toolName": "mcp__mail__create_draft",
+            "mcpServer": "mail",
+            "yeses": 5,
+            "lastAt": 1766019600000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_rule_offer_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_rule_offer_answer",
+      "ok": true,
+      "payload": {
+        "rule": {
+          "id": "rule-one",
+          "memberId": "ana",
+          "label": "Create draft",
+          "match": {
+            "toolName": "mcp__mail__create_draft",
+            "mcpServer": "mail",
+            "kind": "other"
+          },
+          "createdAt": 1766019700000,
+          "createdByDevice": null,
+          "uses": 0,
+          "lastUsedAt": null,
+          "enabled": true
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_done_alone",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_offers.rs",
+    "frame": {
+      "id": "req-crew_done_alone",
+      "ok": true,
+      "payload": {
+        "total": 4,
+        "groups": [
+          {
+            "memberId": "ana",
+            "ruleId": "rule-one",
+            "label": "Create draft",
+            "count": 3,
+            "lastAt": 1766019900000
+          },
+          {
+            "memberId": "ana",
+            "label": "Read file",
+            "count": 1,
+            "lastAt": 1766019800000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_idea_start.closed",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_initiative.rs",
@@ -5018,7 +5138,8 @@
             "mutedTopics": []
           }
         ],
-        "ideas": []
+        "ideas": [],
+        "offers": []
       }
     }
   },
@@ -5096,6 +5217,9 @@
             "mutedTopics": ["newsletters"],
             "holding": {
               "reason": "agent_not_supported"
+            },
+            "droppedBack": {
+              "at": 1766021300000
             }
           },
           {
@@ -5133,6 +5257,32 @@
             "answeredAt": 1766020000000,
             "edited": true,
             "chatId": "sess-crew-ana"
+          },
+          {
+            "id": "idea-2",
+            "memberId": "ana",
+            "title": "Draft the weekly digest",
+            "text": "Draft the weekly digest from this week's messages.",
+            "why": "",
+            "topic": "digests",
+            "source": "Mail · search_mail",
+            "createdAt": 1766019660000,
+            "expiresAt": 1766278860000,
+            "state": "started",
+            "answeredAt": 1766019670000,
+            "chatId": "sess-crew-ana",
+            "byMember": true
+          }
+        ],
+        "offers": [
+          {
+            "id": "5f0c1d",
+            "memberId": "ana",
+            "label": "Create draft",
+            "toolName": "mcp__mail__create_draft",
+            "mcpServer": "mail",
+            "yeses": 5,
+            "lastAt": 1766019600000
           }
         ]
       }

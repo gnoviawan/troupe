@@ -39,6 +39,13 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
         "crew_rule_set_enabled" if request.payload["enabled"].as_bool() == Some(true) => {
             approve_capability_refusal(&request.id, env)
         }
+        // An offer that is refused makes no rule.
+        "crew_rule_offer_answer" if !super::crew_offers::keeps_asking(&request.payload) => {
+            approve_capability_refusal(&request.id, env)
+        }
+        "crew_initiative_set" if super::crew_initiative::lets_act(&request.payload) => {
+            approve_capability_refusal(&request.id, env)
+        }
         _ => None,
     }
 }
@@ -464,6 +471,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_routines" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }

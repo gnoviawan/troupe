@@ -74,6 +74,14 @@ pub struct ApprovalRequest {
     /// The `crew_always_asks` id of the guard that sent this to the user.
     #[serde(default)]
     pub always_asks: Option<String>,
+    /// The rule that allowed it. `None` for one the member's own setting
+    /// allowed, and in entries of older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<String>,
+    /// The call may send a message to someone. Kept for rule offers; clients
+    /// do not get it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sends: bool,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +103,7 @@ impl ApprovalRequest {
         let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
         let draft = self.draft.as_ref().filter(|_| self.state == RequestState::Pending);
         view["draft"] = json!(draft.map(DraftText::as_str));
+        if let Some(fields) = view.as_object_mut() { fields.remove("sends"); }
         view
     }
 
@@ -104,7 +113,7 @@ impl ApprovalRequest {
         (answer.follow_up == Some(FollowUp::Queued)).then(|| answer.at.saturating_add(MAX_EDIT_AGE_MS))
     }
 
-    fn resolved_at(&self) -> u64 {
+    pub(super) fn resolved_at(&self) -> u64 {
         self.resolved_at.unwrap_or_else(|| self.answer.as_ref().map_or(self.created_at, |answer| answer.at))
     }
 
@@ -123,7 +132,14 @@ struct Ledger {
     /// send it, unless it may hold a secret: then it stays in memory only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", serialize_with = "without_secrets")]
     edits: BTreeMap<String, String>,
+    /// Each rule offer a person answered, by its id, with the time of the
+    /// newest yes it was made from. Older yeses make no offer again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    offers: BTreeMap<String, u64>,
 }
+
+/// Most answered offers that are kept, the newest ones.
+const MAX_ANSWERED_OFFERS: usize = 500;
 
 fn without_secrets<S: Serializer>(edits: &BTreeMap<String, String>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_map(edits.iter().filter(|(_, text)| !contains_secret(text)))
@@ -163,7 +179,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
 }
 
 fn empty() -> Ledger {
-    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new() }
+    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new(), offers: BTreeMap::new() }
 }
 
 /// Load the ledger. It is history only, so it never blocks delivery: a file
@@ -252,6 +268,10 @@ fn prune(ledger: &mut Ledger) {
         resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
     });
     ledger.requests.reverse();
+    while ledger.offers.len() > MAX_ANSWERED_OFFERS {
+        let Some(oldest) = ledger.offers.iter().min_by_key(|(_, at)| **at).map(|(id, _)| id.clone()) else { break };
+        ledger.offers.remove(&oldest);
+    }
     let Ledger { requests, edits, .. } = ledger;
     edits.retain(|id, _| requests.iter().any(|r| r.request_id == *id && r.edit_deadline().is_some()));
 }
@@ -343,6 +363,28 @@ impl RequestStore {
     pub fn turn_of(&self, id: &str) -> Option<Option<String>> {
         let ledger = self.ledger.lock();
         ledger.requests.iter().find(|r| r.request_id == id).map(|r| r.turn_id.clone())
+    }
+
+    /// Reads the entries, oldest first, and the answered offers.
+    pub(super) fn read<T>(&self, read: impl FnOnce(&[ApprovalRequest], &BTreeMap<String, u64>) -> T) -> T {
+        let ledger = self.ledger.lock();
+        read(&ledger.requests, &ledger.offers)
+    }
+
+    /// Whether a person refused something that was asked in the turn `turn`.
+    /// An edit is not a refusal.
+    pub(super) fn refused_in(&self, turn: &str) -> bool {
+        let refused = |r: &ApprovalRequest| r.answer.as_ref().is_some_and(|answer| {
+            let chosen = answer.option_id.as_ref().and_then(|id| r.options.iter().find(|o| o["optionId"] == id.as_str()));
+            let allows = chosen.and_then(|o| o["kind"].as_str()).is_some_and(|kind| kind.starts_with("allow"));
+            !answer.edited && !allows
+        });
+        self.ledger.lock().requests.iter().any(|r| r.turn_id.as_deref() == Some(turn) && refused(r))
+    }
+
+    /// Notes that a person answered the offer `id`, whose newest yes was at `at`.
+    pub(super) fn answer_offer(&self, id: &str, at: u64) -> Result<(), CrewError> {
+        self.change(|ledger| { ledger.offers.insert(id.to_string(), at); Ok(()) })
     }
 
     pub fn is_expired(&self, id: &str) -> bool {

@@ -26,8 +26,9 @@ mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{
-    asks_first, chat_turn_of, helper_works, installed_work_for, is_for_a_group, member_turn_of,
-    open_work_asks_for, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
+    asks_first, began_alone, chat_turn_of, helper_works, installed_work_for, is_for_a_group,
+    member_turn_of, open_work_asks_for, turn_asks_for, wakes_for, was_stopped, work_turn, AsksFor,
+    WorkFor,
 };
 mod moves;
 

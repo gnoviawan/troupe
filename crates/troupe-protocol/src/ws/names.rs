@@ -258,14 +258,16 @@ wire_enum! {
         CrewAppChecks = "crew_app_checks",
         CrewAppSample = "crew_app_sample",
         // What members suggest by themselves: `crew_initiative` `{ memberId? }`
-        // → `{ members, ideas }`, `set` `{ memberId, baseRevision, level?,
+        // → `{ members, ideas, offers? }`, `set` `{ memberId, baseRevision, level?,
         // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
         // model? }` and `topic_unmute` `{ memberId, topic }` → `{ member }`,
         // `look_save` `{ memberId, lookId?, baseRevision?, enabled?, source }`
         // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
         // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
         // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
-        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        // `CREW_IDEA_CLOSED` (`err.details.state`). `set` that lets the member do
+        // more by itself (`act`, a higher `maxActsPerDay`) needs the approving
+        // right: `APPROVE_NOT_ALLOWED`.
         CrewInitiative = "crew_initiative",
         CrewInitiativeSet = "crew_initiative_set",
         CrewLookSave = "crew_look_save",
@@ -273,6 +275,15 @@ wire_enum! {
         CrewIdeaStart = "crew_idea_start",
         CrewIdeaAnswer = "crew_idea_answer",
         CrewTopicUnmute = "crew_topic_unmute",
+        // From the approval ledger, which keeps 7 days and 500 answered
+        // requests: `rule_offers` `{ memberId? }` → `{ offers }`,
+        // `rule_offer_answer` `{ offerId, answer: "accept" | "keep_asking" }` →
+        // `{ rule? }` (accept needs the approving right), `done_alone`
+        // `{ memberId?, since }` → `{ total, groups }`. An offer that is no
+        // longer open is `not_found`.
+        CrewRuleOffers = "crew_rule_offers",
+        CrewRuleOfferAnswer = "crew_rule_offer_answer",
+        CrewDoneAlone = "crew_done_alone",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",

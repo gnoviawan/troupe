@@ -6,6 +6,7 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::acts::end_act;
 use super::readable::{from_i64, from_wire, read_automation, Unreadable};
 use super::runs::{get_run, settle_in, Cadence, CANCELLED_REASON};
 use super::{
@@ -14,9 +15,9 @@ use super::{
 };
 use crate::automation::events::{day_start, EventTrigger};
 use crate::automation::initiative::{
-    Answer, Draft, Hire, Idea, IdeaBody, IdeaState, Level, Settings, SettingsChange, StartOutcome,
-    IDEA_LIFETIME_MS, IDEA_RETRY_MS, MAX_IDEAS_PER_LOOK, MAX_LOOKS_PER_MEMBER, MAX_OPEN_IDEAS,
-    REPEAT_WINDOW_MS, RESTORE_WINDOW_MS,
+    Answer, Draft, Hire, Idea, IdeaBody, IdeaState, KeptIdea, Level, Settings, SettingsChange,
+    StartOutcome, IDEA_LIFETIME_MS, IDEA_RETRY_MS, MAX_IDEAS_PER_LOOK, MAX_LOOKS_PER_MEMBER,
+    MAX_OPEN_IDEAS, REPEAT_WINDOW_MS, RESTORE_WINDOW_MS,
 };
 use crate::automation::model::{
     wire_name, Automation, AutomationId, RunId, RunStatus, SettledStatus, Trigger,
@@ -38,6 +39,11 @@ pub struct StoredInitiative {
     /// Looks that failed in a row.
     pub failures: u32,
     pub failed_on: Option<i64>,
+    /// What the member started by itself and a person stopped or refused, in
+    /// a row.
+    pub act_refusals: u32,
+    /// When that made the member only suggest again.
+    pub dropped_back_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -93,7 +99,8 @@ impl AutomationStore {
     /// Changes the settings of `hire` if they are still at `base_revision`. A
     /// new cadence moves the looks with it. Looks start over when the member
     /// stops being quiet: what is there by then is not new. A person's save
-    /// also ends the wait after failed looks. A look that cannot be read stays
+    /// also ends the wait after failed looks, and one of the level what made the
+    /// member fall back. A look that cannot be read stays
     /// as it is: it must not keep a person from turning the member off.
     pub fn set_initiative(
         &self,
@@ -115,19 +122,29 @@ impl AutomationStore {
             settings: before.settings.clone(),
             failures: 0,
             failed_on: None,
+            act_refusals: before.act_refusals,
+            dropped_back_at: before.dropped_back_at,
         };
+        if change.level.is_some() {
+            (next.act_refusals, next.dropped_back_at) = (0, None);
+        }
         change.apply(&mut next.settings);
         tx.execute(
             "INSERT INTO crew_initiative
-                (member_id, hire, revision, settings_json, failures, failed_on)
-             VALUES (?1, ?2, ?3, ?4, 0, NULL)
+                (member_id, hire, revision, settings_json, failures, failed_on,
+                 act_refusals, dropped_back_at)
+             VALUES (?1, ?2, ?3, ?4, 0, NULL, ?5, ?6)
              ON CONFLICT(member_id, hire) DO UPDATE SET revision = excluded.revision,
-                settings_json = excluded.settings_json, failures = 0, failed_on = NULL",
+                settings_json = excluded.settings_json, failures = 0, failed_on = NULL,
+                act_refusals = excluded.act_refusals,
+                dropped_back_at = excluded.dropped_back_at",
             params![
                 hire.member.as_str(),
                 hire.at,
                 to_i64(next.revision),
                 serde_json::to_string(&next.settings)?,
+                next.act_refusals,
+                next.dropped_back_at,
             ],
         )?;
         let wakes = before.settings.level == Level::Quiet && next.settings.level != Level::Quiet;
@@ -272,7 +289,7 @@ impl AutomationStore {
     }
 
     /// Ends the look `run` with what it thought of: keeps the ideas that pass
-    /// the rules and settles the run, in one write. Answers how many it kept.
+    /// the rules and settles the run, in one write. Answers what it kept.
     /// Nothing is kept once the look is off, deleted or was changed since the
     /// run began, or its member is quiet.
     pub fn finish_look(
@@ -282,7 +299,7 @@ impl AutomationStore {
         run: &RunId,
         drafts: Vec<Draft>,
         now_ms: i64,
-    ) -> StoreResult<usize> {
+    ) -> StoreResult<Vec<KeptIdea>> {
         let db = self.conn()?;
         let tx = db.unchecked_transaction()?;
         let quiet = read_initiative(&tx, hire)?.settings.level == Level::Quiet;
@@ -294,7 +311,7 @@ impl AutomationStore {
             None => (SettledStatus::Cancelled, Some(CANCELLED_REASON)),
         };
         let settled = settle_in(&tx, run, status, reason, None, now_ms, Cadence::Follow)?;
-        let mut kept = 0;
+        let mut kept = Vec::new();
         if let (Some(live), SettleOutcome::Settled(_)) = (live, settled) {
             kept = keep_ideas(&tx, hire, &live, run, drafts, now_ms)?;
             tx.execute(
@@ -395,6 +412,8 @@ impl AutomationStore {
             if idea.state != IdeaState::New {
                 return Err(IdeaRefusal::Closed(idea.state));
             }
+            // With `maybe_sent` the member may have started it by itself, so
+            // that turn is looked for first.
             idea.state = IdeaState::Starting;
             idea.answered_at = Some(now_ms);
             if let Some(text) = text.filter(|text| *text != idea.body.text) {
@@ -414,13 +433,14 @@ impl AutomationStore {
         outcome: StartOutcome,
         now_ms: i64,
     ) -> Result<Idea, IdeaRefusal> {
-        self.change_idea(id, now_ms, |_, idea| {
+        self.change_idea(id, now_ms, |tx, idea| {
             // A host that restarted meanwhile set it back to waiting.
             if !matches!(idea.state, IdeaState::Starting | IdeaState::New) {
                 return Err(IdeaRefusal::Closed(idea.state));
             }
             (idea.state, idea.answered_at) = (IdeaState::New, None);
             idea.expires_at = idea.expires_at.max(now_ms + IDEA_RETRY_MS);
+            end_act(tx, idea, &outcome)?;
             let body = &mut idea.body;
             match outcome {
                 StartOutcome::Sent(chat) => body.chat_id = Some(chat),
@@ -488,7 +508,7 @@ impl AutomationStore {
     }
 
     /// Reads `id`, lets `change` edit it, and stores it, in one write.
-    fn change_idea(
+    pub(super) fn change_idea(
         &self,
         id: &str,
         now_ms: i64,
@@ -583,13 +603,13 @@ fn keep_ideas(
     run: &RunId,
     drafts: Vec<Draft>,
     now_ms: i64,
-) -> StoreResult<usize> {
+) -> StoreResult<Vec<KeptIdea>> {
     let room = MAX_OPEN_IDEAS
         .saturating_sub(open_ideas(tx, hire, now_ms)?)
         .min(MAX_IDEAS_PER_LOOK);
-    let mut kept = 0;
+    let mut kept = Vec::new();
     for draft in drafts.into_iter().filter_map(Draft::checked) {
-        if kept == room {
+        if kept.len() == room {
             break;
         }
         let title_hash = draft.title_hash();
@@ -620,13 +640,15 @@ fn keep_ideas(
             muted_topic: false,
             maybe_sent: None,
             stopped_starts: 0,
+            by_member: false,
         };
+        let id = uuid::Uuid::new_v4().to_string();
         tx.execute(
             "INSERT INTO crew_idea (id, member_id, hire, look_id, run_id, topic, title_hash,
                 state, created_at, expires_at, answered_at, idea_json)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'new', ?8, ?9, NULL, ?10)",
             params![
-                uuid::Uuid::new_v4().to_string(),
+                id,
                 hire.member.as_str(),
                 hire.at,
                 look.id.as_str(),
@@ -638,7 +660,10 @@ fn keep_ideas(
                 serde_json::to_string(&body)?,
             ],
         )?;
-        kept += 1;
+        kept.push(KeptIdea {
+            id,
+            rules: draft.rules,
+        });
     }
     Ok(kept)
 }
@@ -690,11 +715,11 @@ fn set_cadence(look: &mut Automation, every_ms: u64) {
     }
 }
 
-fn read_initiative(db: &Connection, hire: &Hire) -> StoreResult<StoredInitiative> {
+pub(super) fn read_initiative(db: &Connection, hire: &Hire) -> StoreResult<StoredInitiative> {
     let row = db
         .query_row(
-            "SELECT revision, settings_json, failures, failed_on FROM crew_initiative
-             WHERE member_id = ?1 AND hire = ?2",
+            "SELECT revision, settings_json, failures, failed_on, act_refusals, dropped_back_at
+             FROM crew_initiative WHERE member_id = ?1 AND hire = ?2",
             params![hire.member.as_str(), hire.at],
             |r| {
                 Ok((
@@ -702,11 +727,13 @@ fn read_initiative(db: &Connection, hire: &Hire) -> StoreResult<StoredInitiative
                     r.get::<_, String>(1)?,
                     r.get(2)?,
                     r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
                 ))
             },
         )
         .optional()?;
-    let Some((revision, settings, failures, failed_on)) = row else {
+    let Some((revision, settings, failures, failed_on, act_refusals, dropped_back_at)) = row else {
         return Ok(StoredInitiative::default());
     };
     Ok(StoredInitiative {
@@ -721,6 +748,8 @@ fn read_initiative(db: &Connection, hire: &Hire) -> StoreResult<StoredInitiative
         }),
         failures,
         failed_on,
+        act_refusals,
+        dropped_back_at,
     })
 }
 
