@@ -155,7 +155,7 @@ impl<S: 'static> Pen<'_, S> {
             } else {
                 on_line(el().size(5.0, 5.0).radius(999.0).fill(self.quiet()))
             };
-            let mut side = col().items_center().gap(4.0).w(if wide { 64.0 } else { 20.0 }).child(if wide { mark.self_start() } else { mark });
+            let mut side = col().items_center().gap(4.0).w(if wide { 64.0 } else { 20.0 }).child(if wide && !timeline { mark.self_start() } else { mark });
             if timeline && n < last {
                 side = side.child(el().w(1.0).grow(1.0).fill(c.border).a11y_hidden());
             }
@@ -191,7 +191,7 @@ impl<S: 'static> Pen<'_, S> {
         let mut out = col().w_full().min_w(0.0).gap(4.0).child(self.markdown(quoted, path));
         let cite = string(e, "cite");
         if !cite.is_empty() {
-            out = out.child(text(cite).font(floored(TEXT_XS)).color(self.quiet()).wrap().pl(14.0).selectable(true));
+            out = out.child(text(cite).font(floored(TEXT_XS)).color(self.quiet()).wrap().pl(20.0).selectable(true));
         }
         out
     }

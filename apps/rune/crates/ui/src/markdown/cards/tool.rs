@@ -5,8 +5,9 @@
 use openui_lang::{Element, Value};
 use rune::{Color, El, TextStyle, col, el, row, text};
 
-use super::draw::{Grid, Pen, cell, fence, list, string};
+use super::draw::{Grid, Pen, cell, fence, list, string, words};
 use super::fields::choices;
+use super::report::is_drawn;
 use super::{chart, paint};
 use crate::base::diff_stat_counts::tabular;
 use crate::base::separator::{Orientation, separator};
@@ -82,21 +83,6 @@ pub(super) fn aligned(e: El, align: &str) -> El {
     }
 }
 
-/// A `Table`, written row by row. A column of numbers aligns right.
-fn by_row(e: &Element) -> Grid {
-    let rows: Vec<&[Value]> = list(e, "rows")
-        .iter()
-        .map(|row| match row {
-            Value::List(cells) => cells.as_slice(),
-            _ => &[],
-        })
-        .collect();
-    let numbers = |n: usize| !rows.is_empty() && rows.iter().all(|row| matches!(row.get(n), Some(Value::Num(_))));
-    Grid {
-        columns: list(e, "columns").iter().enumerate().map(|(n, label)| (cell(label), numbers(n))).collect(),
-        rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect(),
-    }
-}
 
 impl<S: 'static> Pen<'_, S> {
     /// One of a tool's components.
@@ -166,7 +152,7 @@ impl<S: 'static> Pen<'_, S> {
             "Svg" => self.drawing(e, path),
             shape if super::shapes::is_shape(shape) => self.drawing(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
-            "Table" => self.table(&by_row(e), path)?,
+            "Table" => self.rows_table(e, path)?,
             _ => return None,
         })
     }
@@ -248,11 +234,21 @@ impl<S: 'static> Pen<'_, S> {
     }
 
     /// `Text`. Markdown in it draws as in the reply around it, at this text's size.
-    fn paragraph(&self, e: &Element, path: &str) -> El {
-        if let Some(Value::List(parts)) = e.props.get("text") {
-            let parts = parts.iter().enumerate().filter_map(|(n, v)| Some(self.value(v, &format!("{path}.{n}"))?.key(format!("{n}")).shrink()));
-            return row().min_w(0.0).flex_wrap().items_center().gap(4.0).children(parts);
+    /// `Table`, written row by row: as the reply's own tables, unless a cell holds a component to
+    /// draw. A column of numbers aligns right.
+    fn rows_table(&self, e: &Element, path: &str) -> Option<El> {
+        let rows: Vec<&[Value]> = list(e, "rows").iter().map(|row| if let Value::List(cells) = row { cells.as_slice() } else { &[] }).collect();
+        let numbers = |n: usize| !rows.is_empty() && rows.iter().all(|row| matches!(row.get(n), Some(Value::Num(_))));
+        let heads = list(e, "columns").iter().enumerate();
+        if !rows.iter().any(|row| row.iter().any(is_drawn)) {
+            let columns = heads.map(|(n, label)| (cell(label), numbers(n))).collect();
+            return self.table(&Grid { columns, rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect() }, path);
         }
+        let heads: Vec<_> = heads.map(|(n, label)| (words(label), numbers(n))).collect();
+        (!heads.is_empty()).then(|| self.drawn_table(path, heads, rows.len(), |r, n| rows[r].get(n)))
+    }
+
+    fn paragraph(&self, e: &Element, path: &str) -> El {
         let size = match string(e, "size").as_str() {
             "xs" => TEXT_XS,
             "lg" => TEXT_BASE,
@@ -266,6 +262,17 @@ impl<S: 'static> Pen<'_, S> {
         };
         if on(e, "tabularNums") {
             font = tabular(font);
+        }
+        if let Some(Value::List(parts)) = e.props.get("text") {
+            let ink = self.ink(e, self.fore());
+            let parts = parts.iter().enumerate().filter_map(|(n, v)| {
+                let part = match v {
+                    Value::Element(_) => self.value(v, &format!("{path}.{n}"))?,
+                    v => self.words(words(v), font, ink),
+                };
+                Some(part.key(format!("{n}")).shrink())
+            });
+            return row().min_w(0.0).flex_wrap().items_center().gap(4.0).children(parts);
         }
         let words = string(e, "text");
         let struck = on(e, "lineThrough");

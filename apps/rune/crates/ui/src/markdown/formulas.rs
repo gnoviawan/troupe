@@ -31,9 +31,15 @@ pub(super) fn formula(t: &'static Tokens, tex: &str, inline: bool, font: TextSty
     if tex.is_empty() {
         return None;
     }
-    let src = if inline { format!("\\({}\\)", unmarked(tex)) } else { super::cards::fence("math", tex) };
+    let src = match (inline, tex.contains('$')) {
+        (false, _) => super::cards::fence("math", tex),
+        // The kit misses a `\(` that starts a paragraph, so that one is for a formula that holds a `$`.
+        (true, true) => format!("\\({}\\)", unmarked(tex)),
+        (true, false) => format!("${}$", unmarked(tex).trim_end()),
+    };
     let style = markdown_style(t).body_font(font).text(ink);
-    Some(drawn(Markdown::new(src), t.colors.muted_foreground).selectable(true).render(&style))
+    let out = drawn(Markdown::new(src), t.colors.muted_foreground).selectable(true).render(&style);
+    Some(if inline { out.w_fit() } else { out })
 }
 
 /// `tex` on one line, with spaces TeX ignores where Markdown would read emphasis, a link or HTML.

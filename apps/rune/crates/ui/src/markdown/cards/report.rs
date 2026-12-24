@@ -74,7 +74,7 @@ fn by_column(e: &Element) -> Grid {
 }
 
 /// Whether a cell holds something to draw, rather than words or a tag's.
-fn is_drawn(value: &Value) -> bool {
+pub(super) fn is_drawn(value: &Value) -> bool {
     match value {
         Value::Element(e) => !matches!(e.name.as_str(), "TextContent"),
         Value::List(items) => items.iter().any(is_drawn),
@@ -377,20 +377,23 @@ impl<S: 'static> Pen<'_, S> {
         if !columns.iter().any(|c| list(c, "data").iter().any(is_drawn)) {
             return self.table(&by_column(e), path);
         }
-        let heads = columns.iter().map(|c| (string(c, "label"), CELL_W, string(c, "type") == "number")).collect();
+        let heads = columns.iter().map(|c| (string(c, "label"), string(c, "type") == "number")).collect();
         let rows = columns.iter().map(|c| list(c, "data").len()).max().unwrap_or(0);
+        Some(self.drawn_table(path, heads, rows, |r, n| list(columns[n], "data").get(r)))
+    }
+
+    /// A table whose cells hold components: `at` gives the cell of a row and a column.
+    pub fn drawn_table<'v>(&self, path: &str, heads: Vec<(String, bool)>, rows: usize, at: impl Fn(usize, usize) -> Option<&'v Value>) -> El {
         if rows > MAX_ROWS {
             self.leave_out();
         }
-        let cells = (0..rows.min(MAX_ROWS)).map(|r| {
-            let cell = |(n, c): (usize, &&Element)| match list(c, "data").get(r) {
-                Some(Value::List(parts)) => row().min_w(0.0).flex_wrap().gap(6.0).items_center().children(self.children(parts, &format!("{path}.{r}.{n}"))),
-                Some(v) => self.value(v, &format!("{path}.{r}.{n}")).unwrap_or_else(el),
-                None => el(),
-            };
-            columns.iter().enumerate().map(cell).collect()
-        });
-        Some(self.sheet(path, heads, cells.collect()))
+        let cell = |r: usize, n: usize| match at(r, n) {
+            Some(Value::List(parts)) => row().min_w(0.0).flex_wrap().gap(6.0).items_center().children(self.children(parts, &format!("{path}.{r}.{n}"))),
+            Some(v) => self.value(v, &format!("{path}.{r}.{n}")).unwrap_or_else(el),
+            None => el(),
+        };
+        let cells = (0..rows.min(MAX_ROWS)).map(|r| (0..heads.len()).map(|n| cell(r, n)).collect()).collect();
+        self.sheet(path, heads.into_iter().map(|(name, number)| (name, CELL_W, number)).collect(), cells)
     }
 
     /// A table of drawn cells that scrolls sideways when it is wider than the card. Each column

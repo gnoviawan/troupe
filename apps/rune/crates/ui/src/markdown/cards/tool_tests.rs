@@ -36,6 +36,14 @@ fn drag(rt: &mut Runtime<S>, label: &str, to: f32) {
 }
 
 #[test]
+fn a_tables_cell_holds_a_button_that_works() {
+    let mut rt = drawn("root = Card([Table([\"Plan\", \"Seats\", \"\"], [[\"Team\", 12, Button(\"Add a seat\", @Set($n, $n + 1))]]), Text(\"added \" + $n)])\n$n = 0");
+    assert!(!says(&rt, BROKEN_NOTE) && shows(&rt, "Team"), "{:?}", texts(&rt));
+    press(&mut rt, "Add a seat");
+    assert!(shows(&rt, "added 1"), "{:?}", texts(&rt));
+}
+
+#[test]
 fn a_drawing_takes_the_room_its_view_box_asks_for() {
     for width in ["", ", \"100%\""] {
         let rt = drawn(&format!("root = Col([Svg([Circle(50, 25, 20), SvgText(\"Hub\", 50, 40, 5)], \"0 0 100 50\", \"A wheel\"{width}), Text(\"Under it\")])"));
