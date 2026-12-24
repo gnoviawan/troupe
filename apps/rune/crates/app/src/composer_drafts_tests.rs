@@ -740,11 +740,17 @@ fn a_saved_draft_that_arrives_in_a_focused_composer_keeps_the_keyboard() {
     use crate::composer_accounts_tests::{claude_chat, settle};
     let mut rt = claude_chat();
     let host = Host::Chat("chat-1".into());
-    rt.update_if(|_, tx| {
-        tx.focus(format!("{}-field", Host::Chat("chat-1".into()).key()), true);
+    // Without a host the field is disabled, and a disabled field takes no focus.
+    rt.update_if(|s, _| {
+        s.session.host = Some(crate::host::Host::quiet());
         true
     });
     settle(&mut rt);
+    let field = format!("{}-field", host.key());
+    crate::tests::tap(&mut rt, &field);
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some(field.as_str()), "the composer has the keyboard before the draft arrives");
     rt.update_if(|s, _| s.restore_saved_text(&host, "saved"));
     settle(&mut rt);
     for ch in ["!", "?"] {
