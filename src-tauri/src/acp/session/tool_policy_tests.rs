@@ -444,6 +444,9 @@ fn a_member_asks_for_files_elsewhere_and_for_those_that_allow_commands_or_steer_
         (root.join(".env.local"), true, true),
         (root.join("ROLE.md"), false, true),
         (root.join("new/../Role.MD"), false, true),
+        (root.join("CLAUDE.md"), false, true),
+        (root.join("new/Claude.local.md"), false, true),
+        (root.join("AGENTS.md"), false, true),
         (elsewhere.join("ROLE.md"), true, true),
     ];
     if let Some(links) = linked(&root, &elsewhere) {
@@ -473,6 +476,32 @@ fn a_member_asks_for_files_elsewhere_and_for_those_that_allow_commands_or_steer_
             policies.note_crew_paths("chat", "one", Some(Vec::new()));
             request.fields.raw_input = Some(json!({ "file_path": file }));
             assert_eq!(policies.crew_paths_permitted("chat", Some(&root), &request), !asks, "{case}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_members_folder_may_be_in_a_protected_one_and_be_called_another_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let folder = ".termul/worktrees/one";
+    let root = base.join("home").join(folder);
+    std::fs::create_dir_all(&root).unwrap();
+    std::os::unix::fs::symlink(base.join("home"), base.join("alias")).unwrap();
+    for named in [root.clone(), base.join("alias").join(folder)] {
+        for (file, permitted) in [
+            ("notes.md", true),
+            ("new/notes.md", true),
+            (".claude/settings.json", false),
+            ("../notes.md", false),
+            ("../two/notes.md", false),
+        ] {
+            let file = named.join(file);
+            let call = tool_call("one", Some("edit"), &[&file]);
+            let policies = ToolPolicies::default();
+            let answer = policies.crew_paths_permitted("chat", Some(&root), &call);
+            assert_eq!(answer, permitted, "{}", file.display());
         }
     }
 }

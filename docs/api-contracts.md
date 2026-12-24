@@ -1645,8 +1645,8 @@ What the member does in that work is judged more strictly than otherwise:
   host does not know. A tool whose arguments decide what it does (`run_tool`) passes when each
   action it is asked for does.
 - So a rule for an agent's own `Read`, `Edit` or `Write`, also one made by hand, covers only
-  files inside the folder of the chat, not the protected ones there, and never a change to the
-  member's `ROLE.md`, which is the role in later turns.
+  files inside the folder of the chat, not the protected ones there, and never a change to
+  `ROLE.md`, `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md`, which steer later turns.
 - It holds for the whole work: what the host goes on with after a sub-agent reported or after
   an account move, the member's sub-agents, an edited draft, and what teammates do with work
   that was handed off from it. Hand-offs count toward the limits of that one turn.
@@ -1686,8 +1686,9 @@ keeps at most 500 of them. Older answers count for nothing, so an offer can also
     its absolute path. It is the check of a headless session: a link that leads outside or to
     nothing counts as outside, and files there that can allow commands or hold secrets
     (`.claude`, `.git`, `.mcp.json`, `.env*` and the rest of the lists in
-    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md` can be read, but a change to
-    it asks. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
+    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md`, `CLAUDE.md`,
+    `CLAUDE.local.md` or `AGENTS.md` can be read, but a change to it asks: it steers later
+    turns. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
   - an app's tool, when the host knows every word of its name and every argument, at any depth.
     The name has to start with a plain verb and go on with a note, a draft, a label, a list, a
     task, a ticket, an event or a mail (`label_mail`, `update_ticket`, but not `email_list`).
