@@ -1169,8 +1169,9 @@ export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
   /**
-   * Only on a turn the host sent for a routine, an idea or a group; never on
-   * one a person sent from the chat. Records of older hosts have none.
+   * Only on a turn the host sent for a routine, an idea, a group or a
+   * hand-off; never on one a person sent from the chat. Records of older
+   * hosts have none.
    */
   origin?: PromptOrigin
   sessionId: string

@@ -16,8 +16,14 @@ use super::{DriverState, PendingPermission};
 use crate::crew::CrewStore;
 
 /// Drained requests by id. [`Self::cancel`] and [`Self::cancel_now`] save that
-/// they expired before the agent or any client can see them go. Dropping them
-/// is no way to end them: it only keeps the agent from waiting forever.
+/// they expired before the agent hears it. Clients see them go after that too,
+/// with one exception: a Stop or a close also starts the grace of the turn, 5
+/// seconds. When the write takes longer, the turn ends first, and the ledger
+/// says "pending" until the write is done. Nothing can be allowed meanwhile:
+/// the requests left the driver state, and no prompt starts before the write
+/// is done. The turn does not wait for it, so a disk that hangs cannot keep a
+/// stopped turn open. Dropping them is no way to end them: it only keeps the
+/// agent from waiting forever.
 pub(crate) struct DrainedPermissions(Vec<(String, PendingPermission)>);
 
 impl DrainedPermissions {

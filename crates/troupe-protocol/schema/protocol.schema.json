@@ -2500,7 +2500,7 @@
         },
         "origin": {
           "$ref": "#/$defs/PromptOrigin",
-          "description": "Only on a turn the host sent for a routine, an idea or a group; never on\none a person sent from the chat. Records of older hosts have none."
+          "description": "Only on a turn the host sent for a routine, an idea, a group or a\nhand-off; never on one a person sent from the chat. Records of older\nhosts have none."
         },
         "sessionId": {
           "type": "string"

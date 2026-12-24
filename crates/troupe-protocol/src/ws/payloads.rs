@@ -294,8 +294,9 @@ pub struct UserPromptEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub content: Vec<Value>,
-    /// Only on a turn the host sent for a routine, an idea or a group; never on
-    /// one a person sent from the chat. Records of older hosts have none.
+    /// Only on a turn the host sent for a routine, an idea, a group or a
+    /// hand-off; never on one a person sent from the chat. Records of older
+    /// hosts have none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
 }

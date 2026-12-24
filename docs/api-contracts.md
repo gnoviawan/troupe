@@ -2131,7 +2131,8 @@ Using a rule changes its `uses` and `lastUsedAt` in memory and publishes nothing
 published change. The host saves them with the next change of the crew, else at most
 every 30 seconds, and when it stops; a crash loses the uses since the last save. The
 entry of each automatic decision in `crew-requests.json` is still written before the
-agent gets its answer, and without it the user is asked.
+agent gets its answer, and without it the user is asked. A request that offers no
+`allow_once` option is never decided for the user: it is asked, and no use is counted.
 
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), optional
 `turnId`, nullable `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
@@ -2159,7 +2160,9 @@ moved to `crew-requests.json.corrupt-<ms>-<n>.bak`, and one that cannot be read
 is moved to `crew-requests.json.unreadable-<ms>`; a fresh, writable ledger then
 starts. A request whose turn ended before its entry was written is expired
 right after the write. Turn cancellation, completion and driver shutdown
-also expire exactly the drained request ids.
+also expire exactly the drained request ids. When that write takes longer than
+the 5 seconds a stopped turn gets to end, the turn ends first and the entry says
+`pending` until the write is done; no answer can allow it any more.
 Preview contains only argument shapes and sizes (never free text values), drops
 obvious secret fields, and is bounded to 2048 UTF-8 bytes. It is always valid
 JSON, or empty when the call reported no input. An object lists at most 12

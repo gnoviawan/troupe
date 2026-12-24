@@ -817,6 +817,27 @@ fn a_use_the_ledger_cannot_hold_asks_and_does_not_count() {
     assert_eq!(store.state().rules[0].uses, 0);
 }
 
+/// The user is asked then, so the record must not say that it was allowed.
+#[test]
+fn a_request_without_allow_once_is_neither_recorded_nor_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    let mut allow_all = member();
+    allow_all.id = "ben".into();
+    allow_all.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(allow_all, None).unwrap();
+    for id in ["ana", "ben"] {
+        let mut entry = request();
+        entry.member_id = Some(id.into());
+        entry.options.remove(0);
+        let context = GuardContext::from_raw(Some(&json!({})));
+        assert_eq!(store.approve_request(&mut entry, &context, &registry(), false).unwrap(), None);
+        assert_eq!(entry.state, RequestState::Pending);
+    }
+    assert_eq!(store.requests.view()["requests"], json!([]));
+    assert_eq!(store.state().rules[0].uses, 0);
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_uses_are_saved_within_the_interval() {
     use crate::crew::rule_uses::{save_regularly, SAVE_EVERY};

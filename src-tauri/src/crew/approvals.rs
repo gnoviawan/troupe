@@ -433,7 +433,8 @@ impl CrewStore {
             .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
             .map(|r| r.id.clone());
         if rule.is_none() && !allow_all { return Ok(None); }
-        let option = request.option("allow_once");
+        // Some agents offer no "once": then nothing is decided here.
+        let Some(option) = request.option("allow_once") else { return Ok(None); };
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());
         if let Err(error) = self.requests.insert(request.clone()) {
@@ -445,7 +446,7 @@ impl CrewStore {
         }
         if let Some(rule) = &rule { self.count_rule_use(rule); }
         log::info!("[crew-approvals] request allowed once by host policy");
-        Ok(option)
+        Ok(Some(option))
     }
 }
 
