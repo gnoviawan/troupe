@@ -376,6 +376,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
   crew_group_messages: ['read', null],
+  crew_turn_steps: ['read', null],
   crew_group_send: ['command', 'payload'],
   crew_turn_stop: ['idempotent', null],
   crew_turn_retry: ['command', 'payload'],

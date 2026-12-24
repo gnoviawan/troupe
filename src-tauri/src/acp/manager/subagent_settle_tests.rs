@@ -118,6 +118,7 @@ fn an_orchestrated_child_turn_end_closes_its_open_calls() {
         dispatch_id: DISPATCH.to_string(),
         depth: 1,
         auto_approve: false,
+        work: Default::default(),
     };
     state.lock().seed_child_route(&origin, CHILD);
     child_call(&state, "tool_call", "gh-checks", Some("in_progress"));

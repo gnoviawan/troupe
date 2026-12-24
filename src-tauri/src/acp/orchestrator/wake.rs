@@ -22,6 +22,8 @@ use crate::acp::orchestrator::run::{
     CallerRef, ChildRun, MessageParentError, RunId, RunState, StopOrigin,
 };
 use crate::acp::subagents::SubagentWorkspace;
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::is_for_a_group;
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
@@ -62,6 +64,9 @@ pub(crate) struct WakeRun {
     pub(crate) agent_name: String,
     pub(crate) agent_id: String,
     pub(crate) config_id: Option<String>,
+    /// The chat turn the run worked for. Here also once the ledger dropped
+    /// the run.
+    pub(crate) work: WorkTurn,
 }
 
 /// One sub-agent update waiting to be reported to its root chat.
@@ -101,6 +106,14 @@ impl WakeNotice {
         }
     }
 
+    fn work(&self) -> &WorkTurn {
+        match self {
+            Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
+                &run.work
+            }
+        }
+    }
+
     fn is_settled(&self) -> bool {
         matches!(self, Self::Settled { .. })
     }
@@ -123,6 +136,17 @@ impl WakeNotice {
             Self::Settled { .. } | Self::Message { .. } => None,
         }
     }
+}
+
+/// The turn one of the reported runs worked for whose rule the wake keeps, for
+/// the chat may have done other work since: one that has it ask first, or else
+/// one of a group.
+fn asks_as(notices: &[WakeNotice]) -> Option<String> {
+    let works = || notices.iter().map(WakeNotice::work);
+    let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
+    works()
+        .find_map(WorkTurn::asking)
+        .or_else(|| works().find_map(of_a_group))
 }
 
 /// Host event sink that connects `AcpManager`'s root-chat lifecycle events
@@ -217,6 +241,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -255,6 +280,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -410,6 +436,9 @@ impl OrchestratorEngine {
                 self.schedule_retry(root);
                 return;
             }
+            if let Some(turn) = asks_as(&taken.notices) {
+                crate::crew::rooms::wakes_for(&root, &turn_id, turn);
+            }
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
             let record_content = vec![ContentBlock::Text(
@@ -478,7 +507,13 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    if !is_busy {
+                    // The chat says why; the updates go with its next turn. A
+                    // retry would only say it again.
+                    let is_final = matches!(
+                        error,
+                        PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped
+                    );
+                    if !is_busy && !is_final {
                         self.schedule_retry(root);
                     }
                     return;

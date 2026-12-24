@@ -116,6 +116,50 @@ async fn a_routine_turn_goes_to_the_members_home_chat() {
     assert!(home.is_dir());
 }
 
+/// A routine runs unwatched, so its turns ask too, or do not run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_routine_turn_of_a_member_that_asks_runs_in_an_asking_mode() {
+    use crate::acp::claude_limit::real_loop_tests::{texts, Host};
+    let Some(real) = Host::start(&[("default", 10.0)], "default").await else {
+        return;
+    };
+    let store = super::super::installed_for_test();
+    let turn = |id: &'static str, modes: &'static str| {
+        store
+            .upsert_member(super::super::test_member(id), None)
+            .unwrap();
+        let env = [("MOCK_SESSION_IDS", "unique"), ("MOCK_MODES", modes)];
+        let config = real.mock_agent_config(&env);
+        let chats = HostMemberChats {
+            acp: real.acp.clone(),
+            relay: real.relay.clone(),
+            resolve: Box::new(move |_| Some(config.clone())),
+        };
+        let (on_start, _) = start_log();
+        async move {
+            let member = MemberId::parse(id).unwrap();
+            let cancel = CancellationToken::new();
+            chats.post(&member, post("mode"), on_start, cancel).await
+        }
+    };
+    let modes = "bypassPermissions;default,bypassPermissions";
+    let asked = turn("routine-asks", modes).await.unwrap();
+    let chat = crate::acp::config::SessionId(asked.chat_id);
+    real.log_until(&chat, |records| {
+        texts(records, "message_chunk").contains(&"mode=default")
+    })
+    .await;
+
+    let refused = turn("routine-never-asks", "yolo;yolo").await;
+    assert_eq!(
+        refused.unwrap_err(),
+        RoutinePostError::Unavailable("cannot_ask_first")
+    );
+    for agent in real.acp.list_agents() {
+        let _ = real.acp.kill(&agent).await;
+    }
+}
+
 #[tokio::test]
 async fn a_paused_member_gets_no_routine_turn_but_still_takes_a_request() {
     let host = host("routine-paused");

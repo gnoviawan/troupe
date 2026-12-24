@@ -101,6 +101,7 @@ fn origin(root: &str, parent: &str) -> ChildOrigin {
         dispatch_id: "termul-subagent:sub-9f2c1a".to_string(),
         depth: 1,
         auto_approve: false,
+        work: Default::default(),
     }
 }
 
@@ -239,6 +240,7 @@ async fn an_auto_approved_childs_permission_request_is_allowed_once_by_the_host(
                 ephemeral: true,
                 child_origin: Some(ChildOrigin {
                     auto_approve: true,
+                    work: Default::default(),
                     ..origin("chat-root", "chat-root")
                 }),
                 ..SessionCreationContext::default()

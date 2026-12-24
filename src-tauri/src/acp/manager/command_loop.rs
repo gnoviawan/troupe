@@ -1703,13 +1703,19 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_state = driver_state.clone();
                 spawn_request(&cx, slot, async move {
                     let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
-                    match req_cx.send_request(request).block_task().await {
+                    req_state.lock().mode_switches().begin(&session_id.0);
+                    let answer = req_cx.send_request(request).block_task().await;
+                    let reported = req_state.lock().mode_switches().end(&session_id.0);
+                    match answer {
                         Ok(_) => {
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
+                            // One it did send says which mode it is in.
+                            let mode_id = reported.map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
