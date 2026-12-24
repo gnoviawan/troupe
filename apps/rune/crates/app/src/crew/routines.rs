@@ -117,8 +117,8 @@ pub(crate) struct RoutinesUi {
     /// The sentence each proposed routine answers, to quote over it.
     sentences: BTreeMap<String, String>,
     pub dialog: Option<Draft>,
-    /// A dialog left for an app's page, to open again where it was.
-    parked: Option<Draft>,
+    /// Dialogs left for an app's page, each to open again where it was.
+    parked: Vec<Draft>,
     /// The routine whose panel is open.
     pub panel: Option<String>,
     /// The routine row whose menu is open.
@@ -363,11 +363,9 @@ impl State {
         let dialog = ui.dialog.as_ref().map(|draft| draft.member.clone());
         let panel = ui.panel.as_ref().and_then(|id| ui.list.get(id)).map(|r| r.member_id.clone());
         let gone = |id: &String| !self.crew.members.iter().any(|m| m.id == *id);
-        let parked = ui.parked.as_ref().is_some_and(|draft| gone(&draft.member));
+        let parked: Vec<String> = ui.parked.iter().map(|draft| draft.member.clone()).filter(gone).collect();
         let (dialog, panel) = (dialog.filter(gone), panel.filter(gone));
-        if parked {
-            self.crew_ui.routines.parked = None;
-        }
+        self.crew_ui.routines.parked.retain(|draft| !parked.contains(&draft.member));
         let Some(id) = dialog.as_ref().or(panel.as_ref()) else { return };
         let name = before.iter().find(|m| m.id == *id).map_or("This teammate", |m| m.name.as_str());
         let words = format!("{name} isn't on the crew any more");
@@ -475,14 +473,15 @@ impl State {
         log::info!("[crew.routines] keeping the open routine while its app is set up");
         let how = if draft.routine.is_none() { "Start a new routine" } else { "Open the routine again" };
         let words = format!("{how} to go on where you were.");
-        self.crew_ui.routines.parked = Some(draft);
+        self.crew_ui.routines.parked.push(draft);
         self.toasts.push(self.now, ToastKind::Info, "Your changes are kept", Some(words.as_str()));
     }
 
-    /// Open the dialog that waits, if it is the one asked for.
+    /// Open the dialog that waits, if the one asked for does.
     fn unpark_routine(&mut self, asked: impl Fn(&Draft) -> bool) -> bool {
         let ui = &mut self.crew_ui.routines;
-        let Some(mut draft) = ui.parked.take_if(|draft| asked(draft)) else { return false };
+        let Some(at) = ui.parked.iter().position(asked) else { return false };
+        let mut draft = ui.parked.remove(at);
         draft.resume();
         ui.dialog = Some(draft);
         ui.follow_dialog();

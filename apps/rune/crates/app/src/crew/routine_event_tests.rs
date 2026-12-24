@@ -441,11 +441,11 @@ fn what_another_device_changed_is_taken_or_named() {
     newer["when"]["every_ms"] = json!(900_000);
     newer["when"]["later"] = json!("theirs");
     frame(&mut s, &[newer.clone()]);
-    assert!(!said(&s).contains("so did the same"), "{}", said(&s));
+    assert!(!said(&s).contains("also in what you changed"), "{}", said(&s));
     newer["revision"] = json!(6);
     newer["when"]["arguments"] = json!([{"name": "folder", "value": "Theirs"}]);
     frame(&mut s, &[newer.clone()]);
-    assert!(said(&s).contains("the same app check here"), "{}", said(&s));
+    assert!(said(&s).contains("also in what you changed here: app check."), "{}", said(&s));
     s.submit_routine(Then::Close);
     let mut expected = newer["when"].clone();
     expected["arguments"] = json!([{"name": "folder", "value": "Orders"}, {"name": "limit", "value": "20"}]);
@@ -485,7 +485,31 @@ fn a_folded_when_says_what_the_app_is_asked_with() {
     let mut s = with(&[event(proposal("p"))]);
     s.open_routine("p");
     let rt = runtime_with(s, DESKTOP);
-    assert!(says(&rt, "Folder: INBOX, Limit: 20."));
+    assert!(says(&rt, "The app calls this search_mail. Folder: INBOX, Limit: 20."));
+    let mut s = with(&[event(routine("a"))]);
+    s.edit_routine("a");
+    assert!(says(&runtime_with(s, DESKTOP), "Folder: INBOX, Limit: 20."));
+}
+
+#[test]
+fn dialogs_left_for_an_app_wait_for_their_own_routine() {
+    let mut s = with(&[event(routine("a")), event(routine("b"))]);
+    for (id, words) in [("a", "Words for a."), ("b", "Words for b.")] {
+        s.edit_routine(id);
+        set_message(&mut s, words);
+        (HOST.leave)(&mut s);
+        assert!(s.crew_ui.routines.dialog.is_none());
+    }
+    s.edit_routine("a");
+    assert_eq!(dialog(&s).message.text, "Words for a.");
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-routine-resumed"), "a save would send these along");
+    let mut s = rt.state;
+    routine_dialog::close(&mut s);
+    s.edit_routine("a");
+    assert!(draft(&mut s).untouched(), "Cancel let go of them");
+    s.edit_routine("b");
+    assert_eq!(dialog(&s).message.text, "Words for b.");
 }
 
 #[test]

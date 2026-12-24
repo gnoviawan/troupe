@@ -200,6 +200,9 @@ fn body(s: &State, t: &'static Tokens, draft: &Draft, m: &CrewMemberView, touch:
                 .wrap(),
         );
     }
+    if draft.brings_back() {
+        out.push(note(t, "Your earlier changes are here.", touch).key("crew-routine-resumed").role("status"));
+    }
     if draft.from_app && draft.saving.is_some() {
         let app = draft.event.picker.app_name().unwrap_or("the app");
         let words = format!("Checking with {app}. This can take a few seconds.");
@@ -382,7 +385,7 @@ fn when_row(
     if let Some(sentence) = draft.event.sentence(&m.name, &device_zone()).filter(|_| draft.from_app) {
         out = out.child(under(note(t, &sentence, touch).key("crew-routine-sentence-when")));
         // Unfolded, they are fields further down.
-        if let Some(details) = draft.event.details().filter(|_| !draft.when_open) {
+        if let Some(details) = draft.event.details(draft.proposed).filter(|_| !draft.when_open) {
             out = out.child(under(note(t, &details, touch).key("crew-routine-details-when")));
         }
     }

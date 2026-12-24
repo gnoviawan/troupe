@@ -165,8 +165,9 @@ impl Event {
         Some(format!("When {app} has something new ({tool}), {member} starts {within}{hours}."))
     }
 
-    /// "Folder: INBOX, Limit: 20.", what the app is asked with.
-    pub fn details(&self) -> Option<String> {
+    /// "Folder: INBOX, Limit: 20.", what the app is asked with. Before a person approves it, also
+    /// the tool's raw name: another tool may read the same, and the app's list is not read yet.
+    pub fn details(&self, proposed: bool) -> Option<String> {
         let said = |value: &str| {
             let value = plain(value);
             let cut = value.char_indices().nth(SHOWN).map(|(end, _)| format!("{}…", &value[..end]));
@@ -178,7 +179,10 @@ impl Event {
             .iter()
             .map(|detail| format!("{}: {}", readable(&detail.name), said(&detail.value)))
             .collect();
-        (!details.is_empty()).then(|| format!("{}.", details.join(", ")))
+        let details = (!details.is_empty()).then(|| format!("{}.", details.join(", ")));
+        let Some(tool) = self.picker.tool.as_deref().filter(|_| proposed) else { return details };
+        let tool = format!("The app calls this {}.", plain(tool));
+        Some(details.map_or_else(|| tool.clone(), |details| format!("{tool} {details}")))
     }
 }
 

@@ -156,6 +156,8 @@ pub(crate) struct Draft {
     pub when_open: bool,
     /// It ran once from here.
     pub tried: bool,
+    /// It was left for an app's page and opened again.
+    resumed: bool,
     /// Something was stored from here, so closing takes nothing back.
     pub stored: bool,
     /// What the request on the wire is for, and its fingerprint: only its own answer settles
@@ -198,6 +200,7 @@ impl Draft {
             missed: Missed::default(),
             when_open: false,
             tried: false,
+            resumed: false,
             stored: false,
             saving: None,
             sent: 0,
@@ -298,8 +301,14 @@ impl Draft {
     /// Open again where it was left, with the member's apps read anew.
     pub fn resume(&mut self) {
         self.when_open = true;
+        self.resumed = true;
         self.error = None;
         self.event.picker.resume();
+    }
+
+    /// It holds changes from before it was left, which a save now would send along.
+    pub fn brings_back(&self) -> bool {
+        self.resumed && !self.untouched()
     }
 
     pub fn set_member(&mut self, member: &str) {
@@ -354,7 +363,7 @@ impl Draft {
         let starts = self.starts().ok();
         let started = starts.as_ref() != Some(&old.starts);
         let restarted = new.starts != old.starts && starts.as_ref() != Some(&new.starts);
-        let mut start = vec![if self.from_app == matches!(new.starts, Starts::App(_)) { "time" } else { "start" }];
+        let mut start = vec![if self.from_app == matches!(new.starts, Starts::App(_)) { "time" } else { "what starts it" }];
         if started && let Starts::App(when) = &new.starts {
             let both = self.event.rebase(when, &routine.when_label, &user_timezone());
             if self.from_app {
@@ -388,7 +397,7 @@ impl Draft {
         self.tried = false;
         let words = if !clashes.is_empty() {
             format!(
-                "This routine just changed, and so did the same {} here. Yours is still here. Check it, then try again.",
+                "This routine just changed, also in what you changed here: {}. Yours is still here. Check it, then try again.",
                 clashes.join(", ")
             )
         } else if kept {
@@ -412,6 +421,7 @@ impl Draft {
         self.member = routine.member_id.clone();
         self.saving = None;
         self.error = None;
+        self.resumed = false;
         self.stored = true;
         self.listed = false;
         self.load(routine);
