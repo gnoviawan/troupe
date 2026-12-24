@@ -56,6 +56,7 @@ impl State {
             snapshot.watermark
         );
         if !snapshot.events.is_empty() {
+            self.snapshot_overtakes_reopen(&session_id);
             self.install_snapshot_events(&session_id, snapshot.events);
         }
         // The fold puts this chat's old prompts back. The host lists are the authority.
