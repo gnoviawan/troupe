@@ -285,7 +285,7 @@ impl<S: 'static> Pen<'_, S> {
                 .child(el().h_frac(share(label.at[1], view.y, view.h)))
                 .child(row().w_full().h(0.0).child(el().w_frac(share(label.at[0], view.x, view.w))).child(point))
         });
-        el().w_full().aspect_fit((view.w / view.h).clamp(0.05, 50.0) as f32).child(shapes.absolute(0.0, 0.0).w_full().h_full()).children(labels)
+        el().w_full().aspect_ratio((view.w / view.h).clamp(0.05, 50.0) as f32).child(shapes.absolute(0.0, 0.0).w_full().h_full()).children(labels)
     }
 }
 

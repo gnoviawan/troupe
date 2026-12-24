@@ -19,8 +19,8 @@ struct Held {
     dark: bool,
     /// The chat whose transcript cuts it off.
     session: Option<String>,
-    /// The last view that drew its card.
-    drawn: u64,
+    /// The last view that built its card or had it on screen.
+    seen: u64,
     /// None once it left for another address.
     frame: Option<frame::Frame>,
 }
@@ -42,10 +42,10 @@ impl CardPages {
         if !same {
             log::info!("[chat] a card's page starts, {} bytes", page.html.len());
             let frame = wake.and_then(|wake| frame::Frame::open(page, dark, wake.clone()));
-            held.insert(page.key.clone(), Held { page: page.clone(), dark, session: None, drawn: 0, frame });
+            held.insert(page.key.clone(), Held { page: page.clone(), dark, session: None, seen: 0, frame });
         }
         let Some(h) = held.get_mut(&page.key) else { return CardPageFace::Left };
-        h.drawn = self.view.get();
+        h.seen = self.view.get();
         h.session = session.map(str::to_owned);
         if h.frame.as_ref().is_some_and(frame::Frame::left) {
             log::warn!("[chat] a card's page tried to open another one and was closed");
@@ -65,20 +65,25 @@ impl CardPages {
     }
 
     /// After a view is built: each page goes to its card, or beside the window when a menu or
-    /// dialog is open over the page or its card was not drawn.
+    /// dialog is open over the page or its card has no place in the transcript. The place and not
+    /// `face` tells, because a transcript row that did not change is drawn without asking again.
     fn place(&self, cx: &Cx<State>, covered: bool) {
         let mut held = self.held.borrow_mut();
         let view = self.view.replace(self.view.get() + 1);
-        for (key, h) in held.iter() {
+        for (key, h) in held.iter_mut() {
             let Some(frame) = &h.frame else { continue };
-            let shown = (h.drawn == view && !covered).then(|| {
+            let place = cx.window_layout(key);
+            if place.is_some() {
+                h.seen = view;
+            }
+            let shown = place.filter(|_| !covered).and_then(|place| {
                 let room = cx.window_layout(&format!("chat-transcript-{}", h.session.as_deref()?));
-                within(cx.window_layout(key)?, room?)
+                within(place, room?)
             });
-            frame.place(shown.flatten());
+            frame.place(shown);
         }
-        while held.values().filter(|h| h.drawn != view).count() > WAITING {
-            let oldest = held.iter().min_by_key(|(_, h)| h.drawn).map(|(key, _)| key.clone());
+        while held.values().filter(|h| h.seen != view).count() > WAITING {
+            let oldest = held.iter().min_by_key(|(_, h)| h.seen).map(|(key, _)| key.clone());
             held.remove(&oldest.unwrap_or_default());
         }
     }
