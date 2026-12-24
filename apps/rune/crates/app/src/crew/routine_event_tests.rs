@@ -120,7 +120,15 @@ fn a_new_routine_is_made_from_what_the_app_has_now() {
     rt.state.crew_source_tick();
     assert_eq!(calls(&rt.state, "crew_app_checks").len(), 1);
     assert_eq!(calls(&rt.state, "crew_app_checks")[0].1, json!({"memberId": "mia"}));
+    // A press before the list is in must not open the menu once it is.
+    draw(&mut rt);
+    tap(&mut rt, "crew-source-app-pick");
     answer(&mut rt.state, "crew_app_checks", Ok(apps()));
+    draw(&mut rt);
+    assert!(!present(&rt, "crew-source-app-menu"));
+    tap(&mut rt, "crew-source-app-pick");
+    assert!(present(&rt, "crew-source-app-menu"));
+    rt.state.close("crew-source-app");
     let picker = &mut draft(&mut rt.state).event.picker;
     picker.pick_app("gmail");
     picker.pick_tool("search_mail");
@@ -305,6 +313,9 @@ fn a_device_that_may_only_look_sees_the_check_and_asks_nothing() {
     for half in ["crew-routine-start/0", "crew-routine-start/1"] {
         assert!(!present(&rt, half), "it can't change what starts it");
     }
+    assert!(draft(&mut rt.state).event.between);
+    tap(&mut rt, "crew-routine-between");
+    assert!(draft(&mut rt.state).event.between, "nor its hours");
     assert!(says(&rt, "This device can only watch, so it can't look into apps."));
     assert_eq!(asked(&rt.state), 0);
 }

@@ -11,7 +11,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 
 use super::app_source_view;
-use super::form_rows::{choices, error, line, note, picker, under};
+use super::form_rows::{choices, error, line, note, picker, under, unless};
 use super::routine_dialog::edit;
 use super::routine_draft::{Draft, Field};
 use super::routine_event::HOST;
@@ -67,20 +67,19 @@ fn every_row(s: &State, t: &'static Tokens, draft: &Draft, locked: bool, touch: 
 fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El {
     let event = &draft.event;
     let on = event.between;
-    let head = line(t, "Only between", touch).child(
-        Switch::new(on)
-            .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
-            .label("Only between two times")
-            .disabled(locked)
-            .build(t)
-            .key("crew-routine-between")
-            .on_press(move |s: &mut State| {
-                if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                    draft.event.between = !on;
-                    draft.error = None;
-                }
-            }),
-    );
+    let switch = Switch::new(on)
+        .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
+        .label("Only between two times")
+        .disabled(locked)
+        .build(t)
+        .key("crew-routine-between")
+        .on_press(move |s: &mut State| {
+            if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                draft.event.between = !on;
+                draft.error = None;
+            }
+        });
+    let head = line(t, "Only between", touch).child(unless(locked, switch));
     let mut out = col().key("crew-routine-between-row").w_full().child(head);
     if on {
         let field = |value: &TextEdit, label: &str, key: &str, get: fn(&mut Draft) -> &mut TextEdit| {
@@ -113,20 +112,19 @@ fn hours_row(t: &'static Tokens, draft: &Draft, locked: bool, touch: bool) -> El
                 .children(away.map(|zone| note(t, &format!("in {zone}"), touch).key("crew-routine-hours-zone"))),
         );
         if away.is_some() && !device.is_empty() {
-            out = out.child(under(
-                Button::new("Use this device's time zone")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .disabled(locked)
-                    .build(t)
-                    .key("crew-routine-hours-here")
-                    .min_h(if touch { 44.0 } else { 28.0 })
-                    .on_press(move |s: &mut State| {
-                        if let Some(draft) = &mut s.crew_ui.routines.dialog {
-                            draft.event.zone = Some(device.clone());
-                        }
-                    }),
-            ));
+            let here = Button::new("Use this device's time zone")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Xs)
+                .disabled(locked)
+                .build(t)
+                .key("crew-routine-hours-here")
+                .min_h(if touch { 44.0 } else { 28.0 })
+                .on_press(move |s: &mut State| {
+                    if let Some(draft) = &mut s.crew_ui.routines.dialog {
+                        draft.event.zone = Some(device.clone());
+                    }
+                });
+            out = out.child(under(unless(locked, here)));
         }
     }
     if let Some((Field::When, why)) = &draft.error {

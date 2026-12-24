@@ -328,12 +328,15 @@ async function clickElement(el) {
   })
 }
 
-/** Presses a value picker until its menu is there: it takes no press while its values load. */
+/**
+ * Presses a value picker until its menu is there: it takes no press while its values load. A
+ * press beside an open menu closes it, so the wait covers the slow frames of a runner.
+ */
 async function openMenu(key, menu) {
   const deadline = Date.now() + 40_000
   for (;;) {
     await clickKey(key).catch((error) => log(`openMenu ${key}: ${error.message}`))
-    if (await appears({ key: menu }, 700)) return
+    if (await appears({ key: menu }, 3_000)) return
     if (Date.now() >= deadline) throw new Error(`${key} opened no ${menu}`)
   }
 }

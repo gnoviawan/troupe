@@ -12,6 +12,11 @@ use crate::State;
 /// The design's `fade`: a long name fades over its last 24 px instead of ending in "…".
 pub(super) const FADE: f32 = 2.0;
 
+/// `out`, which takes no press while `off`: Rune still runs a disabled control's press handler.
+pub(super) fn unless(off: bool, out: El) -> El {
+    if off { out.inert() } else { out }
+}
+
 /// The design's `sel`: a value in a 28 px outlined box that opens a menu. `key` anchors it.
 pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, open: bool, locked: bool, phone: bool) -> El {
     let c = &t.colors;
@@ -44,7 +49,7 @@ pub(super) fn picker(t: &'static Tokens, key: &str, name: &str, value: &str, ope
         .child(icon(&i::CHEVRONS_UP_DOWN, 14.0).color(c.muted_foreground).a11y_hidden());
     let out = if open { out.fill(c.foreground.alpha(0.06)) } else { out };
     if locked {
-        out.disabled(true).opacity(0.6)
+        out.disabled(true).opacity(0.6).inert()
     } else {
         out.hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.04))
     }

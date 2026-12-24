@@ -50,9 +50,9 @@ export async function measure(dir) {
   )
 }
 
-// 10% over the 43,086,028 B raw and 10,357,438 B Brotli measured in #2880 at Rune 413bddc,
-// opt-level s. Raise it in the PR that grows the bundle.
-export const BUDGET = { name: 'app_bg.wasm', raw: 47_400_000, br: 11_400_000 }
+// #3455 measured 46,883,341 B raw and 11,374,776 B Brotli on feat/crew, at opt-level s. This
+// leaves room for the open Crew PRs. Raise it in the PR that grows the bundle.
+export const BUDGET = { name: 'app_bg.wasm', raw: 48_600_000, br: 11_700_000 }
 
 export function overBudget(rows, budget = BUDGET) {
   const row = rows.find((r) => r.name === budget.name)

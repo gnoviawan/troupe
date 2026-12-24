@@ -14,7 +14,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::app_source::{Checks, Host, Look, Part, Picker, Place, Slot, UNSUPPORTED, WATCHES, edit};
-use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, under};
+use super::form_rows::{FADE, choices, disclosure, error, line, note, picker as value_picker, under, unless};
 use super::local_time;
 use crate::State;
 
@@ -88,14 +88,15 @@ fn trouble(app: &CheckableApp) -> Option<&'static str> {
 
 impl Draw<'_> {
     fn button(&self, key: &str, label: &str, press: impl Fn(&mut State) + Clone + 'static) -> El {
-        Button::new(label)
+        let button = Button::new(label)
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Xs)
             .disabled(self.locked)
             .build(self.t)
             .key(key.to_owned())
             .min_h(if self.touch { 44.0 } else { 28.0 })
-            .on_press(move |s: &mut State| press(s))
+            .on_press(move |s: &mut State| press(s));
+        unless(self.locked, button)
     }
 
     /// What is off about a choice, with the button that helps.
@@ -370,15 +371,14 @@ impl Draw<'_> {
             // A switch that nobody has set reads as off, which only one the tool requires is.
             ArgumentKind::Boolean if field.required && !value.text.is_empty() => {
                 let on = value.text.trim() == "true";
-                beside(
-                    Switch::new(on)
-                        .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
-                        .label(label.clone())
-                        .disabled(self.locked)
-                        .build(t)
-                        .key(key)
-                        .on_press(move |s: &mut State| set(s, if on { "false" } else { "true" })),
-                )
+                let switch = Switch::new(on)
+                    .size(if touch { SwitchSize::Default } else { SwitchSize::Sm })
+                    .label(label.clone())
+                    .disabled(self.locked)
+                    .build(t)
+                    .key(key)
+                    .on_press(move |s: &mut State| set(s, if on { "false" } else { "true" }));
+                beside(unless(self.locked, switch))
             }
             ArgumentKind::Boolean | ArgumentKind::Enum => {
                 let mut options: Vec<(String, String)> = match field.kind {
