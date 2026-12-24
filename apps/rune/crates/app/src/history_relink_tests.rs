@@ -142,6 +142,25 @@ fn a_live_chat_shows_at_once_and_is_followed_after_the_link_is_replaced_during_t
 }
 
 #[test]
+fn a_follow_from_before_the_open_does_not_return_with_the_new_link() {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        s.session.chat.loaded.remove("chat-1");
+        s.open_chat("chat-1");
+    });
+    let s = &mut rt.state;
+    assert!(s.session.chat.follows.contains("chat-1"), "followed before it was ever shown");
+    let from = s.session.sync.sent.len();
+    let call = tail_call(s);
+    answer(s, call, Ok(Some(live_history(None))));
+    relink(s);
+    assert!(follows(s, from).is_empty(), "the old place would skip the start of the running turn");
+    let owner = owner_call(s).expect("the new link is asked who owns the chat");
+    answer(s, owner, Ok(Some(owners())));
+    assert_eq!(follows(s, from), [(Some("epoch-1".to_owned()), 4)], "once, from before the running turn's prompt");
+}
+
+#[test]
 fn a_switched_chat_opens_when_the_link_is_replaced_during_its_source_walk() {
     let mut rt = opening();
     let s = &mut rt.state;

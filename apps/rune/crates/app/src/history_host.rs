@@ -167,11 +167,17 @@ impl State {
                 let chat = &mut self.session.chat;
                 chat.requested.insert(session_id.clone());
                 // The transcript shows now; only the subscribe needs the cursor.
-                chat.loaded.insert(session_id.clone());
+                let first_shown = chat.loaded.insert(session_id.clone());
+                let old_follow = first_shown && chat.follows.contains(&session_id);
                 chat.deferred_history_follows.insert(
                     open,
-                    DeferredHistoryFollow { session_id, log_epoch: epoch, generation, indexed },
+                    DeferredHistoryFollow { session_id: session_id.clone(), log_epoch: epoch, generation, indexed },
                 );
+                if old_follow {
+                    // It stands at another place than this transcript, and would skip the start
+                    // of the running turn. The open follows the chat anew.
+                    self.send(Command::Unsubscribe { session_id });
+                }
                 self.settle_deferred_history_follows();
             } else {
                 self.follow_history(&session_id, epoch);
