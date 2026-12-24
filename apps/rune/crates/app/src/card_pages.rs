@@ -199,8 +199,9 @@ mod frame {
         turn.set_delta_y(number(message, "dy")?);
         turn.set_bubbles(true);
         turn.set_cancelable(true);
-        let _ = canvas.dispatch_event(&PointerEvent::new_with_event_init_dict("pointermove", &here).ok()?);
-        let _ = canvas.dispatch_event(&WheelEvent::new_with_event_init_dict("wheel", &turn).ok()?);
+        let (here, turn) = (PointerEvent::new_with_event_init_dict("pointermove", &here).ok()?, WheelEvent::new_with_event_init_dict("wheel", &turn).ok()?);
+        let _ = canvas.dispatch_event(&here);
+        let _ = canvas.dispatch_event(&turn);
         Some(())
     }
 
@@ -276,7 +277,7 @@ mod frame {
         /// keeps its size beside the window.
         pub(super) fn place(&self, shown: Option<([f32; 4], [f32; 4])>) {
             let style = self.iframe.style();
-            let mut set = |name: &str, value: String| {
+            let set = |name: &str, value: String| {
                 if style.get_property_value(name).ok().as_deref() != Some(&value) {
                     let _ = style.set_property(name, &value);
                 }
