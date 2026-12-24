@@ -16,6 +16,7 @@ use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
 use crate::crew::routine_watch::{routine_view, routines};
 use crate::crew::{CrewStore, MemberId};
+use crate::web::prompt_turn::PromptTurnError;
 
 const DEFAULT_RUNS: usize = 20;
 const MAX_ASK_BYTES: usize = 2 * 1024;
@@ -118,6 +119,14 @@ impl Refusal {
     /// The message says what helps, and the person reads it.
     pub(super) fn cannot_ask(refusal: &CannotAsk) -> Self {
         Self::new(CannotAsk::CODE, refusal.to_string())
+    }
+
+    /// The person's own Stop came first.
+    pub(super) fn stopped() -> Self {
+        Self::new(
+            PromptTurnError::STOPPED_CODE,
+            PromptTurnError::STOPPED_MESSAGE,
+        )
     }
 
     pub(super) fn reply(self, id: String) -> WsReply {
@@ -435,7 +444,7 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         StartError::Paused => Refusal::new("CREW_PAUSED", "the member is paused"),
         StartError::CannotAsk(refusal) => Refusal::cannot_ask(&refusal),
         StartError::Unavailable(reason) => Refusal::new("CREW_CHAT_FAILED", reason),
-        StartError::Cancelled => Refusal::new("CREW_CHAT_FAILED", "the request was cancelled"),
+        StartError::Cancelled => Refusal::stopped(),
     })?;
     Ok(json!({ "chatId": chat }))
 }
