@@ -274,6 +274,13 @@ impl ConfigOptionValue {
             _ => Err("config option value must be a string or a boolean".to_string()),
         }
     }
+
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::Text(text) => Value::from(text.as_str()),
+            Self::Bool(flag) => Value::from(*flag),
+        }
+    }
 }
 
 /// A key typed into Troupe for an API-key sign-in. Its `Debug` never prints

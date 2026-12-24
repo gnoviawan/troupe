@@ -112,11 +112,13 @@ fn texts(notices: &[WakeNotice]) -> Vec<&str> {
 }
 
 /// The end of a run that worked for a turn is owed when the host stops, and
-/// goes out from the next one.
+/// goes out from the next one. The turn is empty when no host saved it.
 async fn wake_after_a_restart(h: &WakeHarness, works: &[(&str, &str)]) -> Vec<String> {
     let entry = |(run, work): &(&str, &str)| {
         let mut entry = old_entry(run, "Overnight run", "running");
-        entry["workTurn"] = (*work).into();
+        if !work.is_empty() {
+            entry["workTurn"] = (*work).into();
+        }
         entry
     };
     write_ledger(h, works.iter().map(entry).collect());
@@ -175,6 +177,22 @@ async fn a_wake_for_the_members_own_sub_agent_does_not_make_it_ask() {
     let wake = wake_after_a_restart(&h, &own).await;
     let works_for = groups.takes(&wake[0], TurnOrigin::Host);
     assert_eq!(works_for, ("own-1".to_string(), None));
+}
+
+/// An older host did not save what a run worked for. That may have been a
+/// group, whatever the chat did since.
+#[tokio::test]
+async fn a_wake_for_a_sub_agent_of_unknown_work_asks() {
+    let groups = Groups::open();
+    assert_eq!(groups.takes("own-1", TurnOrigin::User).1, None);
+    let h = WakeHarness::with_turns(vec![]);
+    let wake = wake_after_a_restart(&h, &[(RUN, "")]).await;
+    let unknown = (wake[0].clone(), Some(AsksFor::Unknown));
+    assert_eq!(groups.takes(&wake[0], TurnOrigin::Host), unknown);
+    // What goes on with it has the same rule.
+    let moved = groups.takes("claude-limit-1", TurnOrigin::Host);
+    assert_eq!(moved, unknown);
+    assert_eq!(groups.takes("own-2", TurnOrigin::User).1, None);
 }
 
 #[tokio::test]
