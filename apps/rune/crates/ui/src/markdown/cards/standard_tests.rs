@@ -8,7 +8,7 @@ fn asks(rt: &Runtime<S>) -> Vec<String> {
     rt.state.asks.iter().map(|ask| if let CardAsk::Send(words) = ask { words.clone() } else { format!("{ask:?}") }).collect()
 }
 
-const VISIT: &str = r#"root = Card([form])
+pub(super) const VISIT: &str = r#"root = Card([form])
 form = Form("visit", Buttons([Button("Book", null, "primary"), Button("Skip", Action([@ToAssistant("Skip it")]), "secondary")]), [who, size, days, extras, news, colour, plan])
 who = FormControl("Your name", Input("who", "Name", "text", {required: true}), "As on the ticket")
 size = FormControl("Party", Slider("size", "discrete", 1, 9, 1, [2]))

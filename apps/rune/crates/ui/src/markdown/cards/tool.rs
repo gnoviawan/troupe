@@ -12,7 +12,7 @@ use crate::base::diff_stat_counts::tabular;
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::Hooks;
 use crate::markdown::formulas::formula;
-use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_LG, sans};
+use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_2XL, TITLE_3XL, TITLE_LG, TITLE_XL, floored, sans};
 
 /// The widest a grid's `minChildWidth` holds a cell, so one still fits a phone.
 const MAX_CELL: f32 = 280.0;
@@ -121,9 +121,9 @@ impl<S: 'static> Pen<'_, S> {
                     "sm" => TEXT_SM_SEMIBOLD,
                     "lg" => TITLE_LG,
                     // Large titles are often numbers that change under a slider.
-                    "xl" => tabular(sans(20.0, 600.0, 28.0)),
-                    "2xl" => tabular(sans(28.0, 600.0, 36.0)),
-                    "3xl" => tabular(sans(36.0, 600.0, 44.0)),
+                    "xl" => tabular(TITLE_XL),
+                    "2xl" => tabular(TITLE_2XL),
+                    "3xl" => tabular(TITLE_3XL),
                     _ => TITLE,
                 };
                 self.words(string(e, "text"), font, self.ink(e, self.fore())).role("heading")
@@ -162,7 +162,7 @@ impl<S: 'static> Pen<'_, S> {
             "SegmentedControl" => self.segments(e, path),
             "Timer" => self.timer(e, path),
             "HtmlView" => self.page(e, path)?,
-            "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), TEXT_SM, self.fore())?,
+            "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), floored(TEXT_SM), self.fore())?,
             "Svg" => self.drawing(e, path),
             shape if super::shapes::is_shape(shape) => self.drawing(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
@@ -172,12 +172,12 @@ impl<S: 'static> Pen<'_, S> {
     }
 
     fn words(&self, words: String, font: TextStyle, ink: Color) -> El {
-        text(words).font(font).color(ink).wrap().selectable(true)
+        text(words).font(floored(font)).color(ink).wrap().selectable(true)
     }
 
     /// The colour a component names, or `default`.
     fn ink(&self, e: &Element, default: Color) -> Color {
-        paint::ink(self.t, &string(e, "color")).unwrap_or(default)
+        self.text_ink(&string(e, "color")).unwrap_or(default)
     }
 
     fn badge(&self, e: &Element) -> El {
@@ -258,6 +258,7 @@ impl<S: 'static> Pen<'_, S> {
             "lg" => TEXT_BASE,
             _ => TEXT_SM,
         };
+        let size = floored(size);
         let mut font = match string(e, "weight").as_str() {
             "medium" => sans(size.size, 500.0, size.line_height),
             "semibold" => sans(size.size, 600.0, size.line_height),

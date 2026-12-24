@@ -8,7 +8,7 @@ use rune::{El, col, el, text};
 
 use super::draw::{Pen, string};
 use super::tool::number;
-use crate::type_::{TEXT_SM, TEXT_XS};
+use crate::type_::{TEXT_SM, TEXT_XS, floored};
 
 /// The heights a page may have. One that states none starts at the last and then fits.
 const HEIGHTS: [f32; 3] = [80.0, 2400.0, 360.0];
@@ -79,8 +79,8 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let frame = |height: f32| el().key(page.key.clone()).role("group").label(page.title.clone()).w_full().h(height).radius(8.0).border(1.0, c.border);
         let says = |words: &str| {
-            let words = text(words.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap();
-            col().w_full().gap(4.0).padding(12.0).radius(8.0).border(1.0, c.border).child(text(page.title.clone()).font(TEXT_SM).color(c.foreground).wrap()).child(words)
+            let words = text(words.to_owned()).font(floored(TEXT_XS)).color(c.muted_foreground).wrap();
+            col().w_full().gap(4.0).padding(12.0).radius(8.0).border(1.0, c.border).child(text(page.title.clone()).font(floored(TEXT_SM)).color(c.foreground).wrap()).child(words)
         };
         // A page still being written would start over with every word.
         if self.streaming {

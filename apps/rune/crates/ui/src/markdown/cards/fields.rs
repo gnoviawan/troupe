@@ -9,7 +9,7 @@ use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{ControlSize, Slider};
 
 use super::buttons::{Sending, press};
-use super::draw::{Pen, list, string, words};
+use super::draw::{Pen, list, on_line, string, washed, words};
 use super::functions;
 use super::tool::{number, on};
 use super::{CardEdit, Slot, Typed};
@@ -23,7 +23,7 @@ use crate::overlay::FieldMenu as _;
 use crate::overlay::datetime::{DateTimeField, Minute};
 use crate::overlay::select::Select;
 use crate::pointer;
-use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
+use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH_MEDIUM, TEXT_XS, TITLE_2XL, floored};
 
 /// One control as the card draws it.
 pub(super) struct Field {
@@ -98,10 +98,18 @@ fn said(value: &Value) -> String {
     }
 }
 
-/// How a control that can be picked looks, picked or not.
+/// How a card that can be picked looks. Its own mark says it is picked; the fill and the edge
+/// only help.
 pub(super) fn chosen(t: &theme::Tokens, e: El, picked: bool) -> El {
     let c = &t.colors;
-    if picked { e.border(1.0, c.primary).fill(c.primary.alpha(0.06)) } else { e.border(1.0, c.border).hover(c.foreground.alpha(0.04)) }
+    if picked { e.border(1.0, c.foreground.alpha(0.12)).fill(c.foreground.alpha(0.03)) } else { washed(t, e.border(1.0, c.border)) }
+}
+
+/// The same for a pill, which has no mark.
+pub(super) fn toggled(t: &theme::Tokens, e: El, picked: bool) -> El {
+    let c = &t.colors;
+    let e = e.border(1.0, c.border);
+    if picked { e.fill(c.foreground.alpha(0.1)) } else { washed(t, e) }
 }
 
 /// The ends of a slider and its step.
@@ -168,7 +176,7 @@ impl<S: 'static> Pen<'_, S> {
         }
         out = out.child(control);
         if let Some(why) = &field.problem {
-            out = out.child(text(why.clone()).font(TEXT_XS).color(self.t.colors.destructive).wrap().role("alert"));
+            out = out.child(text(why.clone()).font(floored(TEXT_XS)).color(self.t.colors.destructive).wrap().role("alert"));
         }
         out
     }
@@ -299,14 +307,14 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let (label, description) = choice;
         let touch = pointer::coarse();
-        let font = if touch { TEXT_TOUCH } else { TEXT_SM };
+        let font = floored(TEXT_SM);
         let mut words = text(label.to_owned()).font(font).color(if struck { self.quiet() } else { self.fore() }).wrap();
         if struck {
             words = words.strike(0, label.len(), None);
         }
         let mut body = col().grow(1.0).min_w(0.0).child(words);
         if !description.is_empty() {
-            body = body.child(text(description.to_owned()).font(TEXT_XS).color(self.quiet()).wrap());
+            body = body.child(text(description.to_owned()).font(floored(TEXT_XS)).color(self.quiet()).wrap());
         }
         row()
             .key(key)
@@ -320,7 +328,7 @@ impl<S: 'static> Pen<'_, S> {
             .py(if touch { 10.0 } else { 3.0 })
             .focusable(true)
             .focus_ring(2.0, 1.0, c.focus_ring)
-            .child(row().h(font.line_height).items_center().child(mark))
+            .child(on_line(mark))
             .child(body)
             .on_press(press)
     }
@@ -351,10 +359,9 @@ impl<S: 'static> Pen<'_, S> {
             let pick = move |s: &mut S| enter(s, Value::Str(value.clone()));
             let key = format!("{key}-{n}");
             if look == "pills" {
-                let words = text(o.label.clone()).font(if pointer::coarse() { TEXT_TOUCH } else { TEXT_SM }).color(c.foreground).wrap();
+                let words = text(o.label.clone()).font(floored(TEXT_SM)).color(c.foreground).wrap();
                 let pill = row().key(key).role("radio").label(o.label.clone()).checked(picked).px(12.0).py(if pointer::coarse() { 10.0 } else { 5.0 }).radius(999.0).focusable(true).focus_ring(2.0, 1.0, c.focus_ring);
-                let pill = if picked { pill.fill(c.foreground.alpha(0.1)).border(1.0, c.foreground.alpha(0.3)) } else { pill.border(1.0, c.border).hover(c.foreground.alpha(0.06)) };
-                return pill.child(words).on_press(pick);
+                return toggled(self.t, pill, picked).child(words).on_press(pick);
             }
             let row = self.option_row("radio", key, self.dot(picked), (&o.label, &o.description), picked, false, pick);
             if look != "cards" {
@@ -423,8 +430,8 @@ impl<S: 'static> Pen<'_, S> {
             .min_w(0.0)
             .gap(12.0)
             .justify_between()
-            .child(text(label.to_owned()).font(TEXT_SM).color(self.fore()).wrap().shrink())
-            .child(text(written(value)).font(tabular(TEXT_SM_MEDIUM)).color(self.fore()).single_line().a11y_hidden());
+            .child(text(label.to_owned()).font(floored(TEXT_SM)).color(self.fore()).wrap().shrink())
+            .child(text(written(value)).font(tabular(floored(TEXT_SM_MEDIUM))).color(self.fore()).single_line().a11y_hidden());
         col().min_w(0.0).gap(4.0).child(head).child(track.build(theme::kit(&self.t.family, self.t.dark)))
     }
 
@@ -437,7 +444,7 @@ impl<S: 'static> Pen<'_, S> {
             let from = if n == 0 { 0.0 } else { (at(marks[n - 1].0) + at(*value)) / 2.0 };
             let to = marks.get(n + 1).map_or(1.0, |next| (at(*value) + at(next.0)) / 2.0);
             let place = at(*value);
-            let words = text(label.clone()).font(TEXT_XS).color(self.quiet()).wrap();
+            let words = text(label.clone()).font(floored(TEXT_XS)).color(self.quiet()).wrap();
             let cell = row().w_frac((to - from).max(0.0)).min_w(0.0).child(words);
             line = line.child(if place <= from + 0.01 { cell } else if place >= to - 0.01 { cell.justify_end() } else { cell.justify_center() });
         }
@@ -482,7 +489,7 @@ impl<S: 'static> Pen<'_, S> {
             let side = if pointer::coarse() { 44.0 } else { 32.0 };
             let out = row().key(format!("{}-{key}", self.keyed(path))).role("button").label(name.to_owned()).size(side, side).center().radius(999.0).disabled(!able);
             let out = out.children(super::glyph::glyph(glyph, 16.0).map(|g| g.color(c.foreground).a11y_hidden())).border(1.0, c.border);
-            if able { out.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1)).focusable(true).focus_ring(2.0, 2.0, c.focus_ring) } else { out.opacity(0.5) }
+            if able { washed(self.t, out).focusable(true).focus_ring(2.0, 2.0, c.focus_ring) } else { out.opacity(0.5) }
         };
         let mut start = small(if runs { "Pause" } else { "Start" }, "run", if runs { "pause" } else { "play" }, left > 0.0);
         if left > 0.0 {
@@ -497,10 +504,10 @@ impl<S: 'static> Pen<'_, S> {
                 enter(s, Value::Num(full));
             });
         }
-        let face = text(clock(left)).font(tabular(crate::type_::sans(28.0, 600.0, 36.0))).color(self.fore()).single_line().role("timer").grow(1.0);
+        let face = text(clock(left)).font(tabular(TITLE_2XL)).color(self.fore()).single_line().role("timer").grow(1.0);
         let mut out = col().w_full().min_w(0.0).gap(2.0);
         if !field.label.is_empty() {
-            out = out.child(text(field.label.clone()).font(TEXT_XS).color(self.quiet()).wrap());
+            out = out.child(text(field.label.clone()).font(floored(TEXT_XS)).color(self.quiet()).wrap());
         }
         out.child(row().w_full().gap(8.0).items_center().child(face).child(start).child(reset))
     }

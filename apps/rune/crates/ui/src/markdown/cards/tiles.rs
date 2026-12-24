@@ -5,13 +5,13 @@ use openui_lang::{Element, Map, Value};
 use rune::{El, TextStyle, col, el, row, text};
 
 use super::buttons::with_item;
-use super::draw::{Pen, elements, list, string, words};
+use super::draw::{Pen, elements, list, on_line, string, washed, words};
 use super::report::{inner, maps, recast, word, word_of};
 use super::tool::{number, on, opened};
-use super::{CardRun, glyph};
+use super::{CardRun, glyph, paint};
 use crate::base::diff_stat_counts::tabular;
 use crate::pointer;
-use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, sans};
+use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, TITLE_XL, floored, sans};
 
 /// The least one card of a grid is wide, so two never crowd a phone.
 const TILE_W: f32 = 200.0;
@@ -29,9 +29,8 @@ fn titled(item: &Element) -> [String; 3] {
 impl<S: 'static> Pen<'_, S> {
     /// A press on a whole line or card, or None where it can do nothing.
     fn pressed(&self, e: El, label: &str, run: Option<CardRun>) -> El {
-        let c = &self.t.colors;
         let Some(run) = run else { return e };
-        e.role("button").label(label.to_owned()).hover(c.foreground.alpha(0.04)).press(c.foreground.alpha(0.08)).focusable(true).focus_ring(2.0, 2.0, c.focus_ring).on_press(self.pressing(run))
+        washed(self.t, e).role("button").label(label.to_owned()).focusable(true).focus_ring(2.0, 2.0, self.t.colors.focus_ring).on_press(self.pressing(run))
     }
 
     /// `FollowUpBlock`: what the reader may ask next.
@@ -47,9 +46,9 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let touch = pointer::coarse();
         let run = CardRun { card: self.key.to_owned(), program: self.program.to_owned(), plan: None, label: said.to_owned(), entries: Vec::new(), checks: false };
-        let mark = glyph::glyph("corner-down-right", 14.0).map(|g| g.color(c.muted_foreground).mt(3.0).a11y_hidden());
+        let mark = glyph::glyph("corner-down-right", 14.0).map(|g| on_line(g.color(c.muted_foreground)).a11y_hidden());
         let line = row().w_full().min_w(0.0).gap(8.0).px(12.0).py(if touch { 11.0 } else { 7.0 }).radius(8.0).border(1.0, c.border).items_start();
-        let line = line.children(mark).child(text(said.to_owned()).font(if touch { TEXT_TOUCH } else { TEXT_SM }).color(self.fore()).wrap().shrink());
+        let line = line.children(mark).child(text(said.to_owned()).font(floored(TEXT_SM)).color(self.fore()).wrap().shrink());
         self.pressed(line.key(self.keyed(path)), said, (!self.streaming).then_some(run))
     }
 
@@ -66,19 +65,20 @@ impl<S: 'static> Pen<'_, S> {
             };
             let mark = match image {
                 Some(m) => el().w(if small { 32.0 } else { 40.0 }).child(self.image(&word_of(m, "src"), word_of(m, "alt"), Some(1.0), 6.0, false, &format!("{path}.{n}"))),
-                None => row().size(20.0, 20.0).center().radius(999.0).fill(c.muted).child(text((n + 1).to_string()).font(TEXT_XS_MEDIUM).color(c.foreground)),
+                None => row().size(20.0, 20.0).center().radius(999.0).fill(c.muted).child(text((n + 1).to_string()).font(floored(TEXT_XS_MEDIUM)).color(c.foreground)),
             };
-            let mut body = col().grow(1.0).min_w(0.0).child(text(title.clone()).font(if small { TEXT_SM } else { TEXT_SM_MEDIUM }).color(self.fore()).wrap());
+            let mut body = col().grow(1.0).min_w(0.0).child(text(title.clone()).font(floored(if small { TEXT_SM } else { TEXT_SM_MEDIUM })).color(self.fore()).wrap());
             let under = string(item, "subtitle");
             if !under.is_empty() {
-                body = body.child(text(under).font(TEXT_XS).color(self.quiet()).wrap());
+                body = body.child(text(under).font(floored(TEXT_XS)).color(self.quiet()).wrap());
             }
             let run = self.run_of(item, title.clone(), false);
             let hint = run.as_ref().map(|_| {
-                let label = Some(string(item, "actionLabel")).filter(|l| !l.is_empty()).map(|l| text(l).font(TEXT_XS).color(c.muted_foreground).wrap().shrink());
+                let label = Some(string(item, "actionLabel")).filter(|l| !l.is_empty()).map(|l| text(l).font(floored(TEXT_XS)).color(c.muted_foreground).wrap().shrink());
                 row().gap(4.0).items_center().shrink().children(label).children(glyph::glyph("chevron-right", 14.0).map(|g| g.color(c.muted_foreground).a11y_hidden()))
             });
             let line = row().key(format!("{n}")).w_full().min_w(0.0).gap(10.0).px(8.0).py(if small { 4.0 } else { 8.0 }).radius(8.0).items_center().child(mark).child(body).children(hint);
+            let line = if run.is_some() && pointer::coarse() { line.min_h(pointer::TOUCH_TARGET) } else { line };
             match run {
                 None => line.role("listitem"),
                 run => self.pressed(line, &title, run),
@@ -96,11 +96,11 @@ impl<S: 'static> Pen<'_, S> {
             _ => None,
         };
         let line = |m: &Map, strong: bool| {
-            let font = match (small, strong) {
+            let font = floored(match (small, strong) {
                 (true, _) => TEXT_XS,
                 (_, true) => TEXT_SM_MEDIUM,
                 _ => TEXT_SM,
-            };
+            });
             let right = if word_of(m, "rightVariant") == "number" { tabular(font) } else { font };
             let left = text(word_of(m, "left")).font(font).color(if strong { self.fore() } else { self.quiet() }).wrap().shrink();
             let right = text(word_of(m, "right")).font(right).color(self.fore()).wrap().shrink().selectable(true);
@@ -129,12 +129,10 @@ impl<S: 'static> Pen<'_, S> {
                     "xl" => 24.0,
                     _ => 16.0,
                 };
-                let (ink, fill) = match string(e, "iconVariant").as_str() {
-                    "info" => (c.primary, c.primary.alpha(0.12)),
-                    "success" => (c.success, c.success.alpha(0.12)),
-                    "warning" => (c.warning, c.warning.alpha(0.12)),
-                    "danger" => (c.destructive, c.destructive.alpha(0.12)),
+                let look = string(e, "iconVariant");
+                let (ink, fill) = match look.as_str() {
                     "inverted" | "filled" => (c.background, c.foreground),
+                    "info" | "success" | "warning" | "danger" => paint::ink(self.t, &look).zip(paint::ground(self.t, &look).map(|g| g.0))?,
                     _ => (c.foreground, c.muted),
                 };
                 let icon = inner(e, "icon").map_or_else(el, |i| self.standard_icon(i, size).color(ink));
@@ -161,10 +159,10 @@ impl<S: 'static> Pen<'_, S> {
         let size = match string(e, "size").as_str() {
             "xs" => TEXT_XS,
             "md" => TEXT_BASE,
-            "lg" => sans(20.0, 400.0, 28.0),
+            "lg" => sans(TITLE_XL.size, 400.0, TITLE_XL.line_height),
             _ => TEXT_SM,
         };
-        let font: TextStyle = if bold { sans(size.size, 600.0, size.line_height) } else { size };
+        let font: TextStyle = floored(if bold { sans(size.size, 600.0, size.line_height) } else { size });
         let font = if string(e, "variant") == "number" { tabular(font) } else { font };
         let under = string(e, "subtext");
         let kind = string(e, "subtextVariant");
@@ -173,7 +171,7 @@ impl<S: 'static> Pen<'_, S> {
             ("metric", Some('-' | '−')) => c.destructive,
             _ => self.quiet(),
         };
-        let small = if kind == "text" { TEXT_XS } else { tabular(TEXT_XS) };
+        let small = if kind == "text" { TEXT_XS } else { tabular(floored(TEXT_XS)) };
         let mut out = col().min_w(0.0).child(text(string(e, "value")).font(font).color(self.fore()).wrap().selectable(true));
         if !under.is_empty() {
             out = out.child(text(under).font(small).color(ink).wrap().selectable(true));
@@ -183,11 +181,11 @@ impl<S: 'static> Pen<'_, S> {
 
     /// The `title` and `subtitle` of `e`.
     fn titles(&self, e: &Element) -> El {
-        let font = if on(e, "bold") { sans(14.0, 600.0, 20.0) } else { TEXT_SM_MEDIUM };
+        let font = floored(if on(e, "bold") { TEXT_SM_SEMIBOLD } else { TEXT_SM_MEDIUM });
         let mut out = col().min_w(0.0).shrink().child(text(string(e, "title")).font(font).color(self.fore()).wrap());
         let under = string(e, "subtitle");
         if !under.is_empty() {
-            out = out.child(text(under).font(TEXT_XS).color(self.quiet()).wrap());
+            out = out.child(text(under).font(floored(TEXT_XS)).color(self.quiet()).wrap());
         }
         out
     }
@@ -201,22 +199,22 @@ impl<S: 'static> Pen<'_, S> {
     /// A value with how it moved. The arrow and the sign say which way; the colour only helps.
     fn metric(&self, e: &Element) -> El {
         let c = &self.t.colors;
-        let value = text(string(e, "value")).font(tabular(sans(20.0, 600.0, 28.0))).color(self.fore()).wrap().shrink().selectable(true);
+        let value = text(string(e, "value")).font(tabular(TITLE_XL)).color(self.fore()).wrap().shrink().selectable(true);
         let before = Some(string(e, "previousValue")).filter(|v| !v.is_empty()).map(|v| {
             let end = v.len();
-            text(v.clone()).label(format!("Before: {v}")).font(tabular(TEXT_SM)).color(self.quiet()).single_line().strike(0, end, None)
+            text(v.clone()).label(format!("Before: {v}")).font(tabular(floored(TEXT_SM))).color(self.quiet()).single_line().strike(0, end, None)
         });
         let trend = match e.props.get("trend") {
             Some(Value::Map(m)) => {
                 let up = word_of(m, "direction") != "down";
                 let (sign, ink) = if up { ("trending-up", c.success) } else { ("trending-down", c.destructive) };
                 let by = word_of(m, "value").trim_start_matches(['-', '+']).to_owned();
-                let said = text(format!("{}{by}%", if up { "+" } else { "−" })).font(tabular(TEXT_XS_MEDIUM)).color(ink).single_line();
+                let said = text(format!("{}{by}%", if up { "+" } else { "−" })).font(tabular(floored(TEXT_XS_MEDIUM))).color(ink).single_line();
                 Some(row().gap(3.0).items_center().children(glyph::glyph(sign, 13.0).map(|g| g.color(ink).a11y_hidden())).child(said))
             }
             _ => None,
         };
-        let under = Some(string(e, "subtext")).filter(|s| !s.is_empty()).map(|s| text(s).font(TEXT_XS).color(self.quiet()).wrap().shrink());
+        let under = Some(string(e, "subtext")).filter(|s| !s.is_empty()).map(|s| text(s).font(floored(TEXT_XS)).color(self.quiet()).wrap().shrink());
         let line = row().min_w(0.0).flex_wrap().gap(8.0).items_center().child(value).children(before).children(trend);
         if e.name == "MetricIndicatorInline" { line.children(under) } else { col().min_w(0.0).gap(2.0).child(line).children(under) }
     }
@@ -260,7 +258,7 @@ impl<S: 'static> Pen<'_, S> {
             "SnippetCardItem" => row().w_full().min_w(0.0).gap(12.0).justify_between().items_center().children(part("lhs", None).map(|e| e.shrink())).children(part("rhs", Some("xs"))),
             "OverviewCardItem" => col().w_full().min_w(0.0).gap(12.0).justify_between().children(part("top", None)).children(part("bottom", None)),
             "ContextCardItem" => {
-                let title = part("title", None).or_else(|| Some(string(item, "title")).filter(|t| !t.is_empty()).map(|t| text(t).font(TEXT_XS_MEDIUM).color(self.quiet()).wrap()));
+                let title = part("title", None).or_else(|| Some(string(item, "title")).filter(|t| !t.is_empty()).map(|t| text(t).font(floored(TEXT_XS_MEDIUM)).color(self.quiet()).wrap()));
                 let body = Some(string(item, "body")).filter(|b| !b.is_empty()).map(|b| self.rich(&b, &format!("{path}.b"), TEXT_SM_MEDIUM, self.fore()));
                 col().w_full().min_w(0.0).gap(8.0).children(picture("bgImageAlt")).children(title).children(body)
             }

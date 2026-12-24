@@ -2,10 +2,11 @@
 //! same controls. A value is what that library keeps: a slider's is a list, boxes are by name.
 
 use openui_lang::{Element, Map, Plan, Step, Value};
-use rune::{El, Tx, col, el, row, text};
+use rune::{El, Tx, col, el, icon, row, text};
+use theme::icons as i;
 
-use super::draw::{MAX_ROWS, Pen, elements, list, string, words};
-use super::fields::{Range, choices, chosen, date};
+use super::draw::{MAX_ROWS, Pen, elements, list, on_line, string, words};
+use super::fields::{Range, choices, chosen, date, toggled};
 use super::report::{inner, maps, recast, word, word_of};
 use super::tool::{number, on, opened};
 use super::{CardEdit, CardRun, Slot};
@@ -13,7 +14,7 @@ use crate::base::button::{Button, ButtonSize, ButtonVariant};
 use crate::base::switch::Switch;
 use crate::chat::question_card::check;
 use crate::pointer;
-use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS};
+use crate::type_::{TEXT_SM, TEXT_XS, floored};
 
 /// The rows of an `EditableTable` that draw; each cell is a control.
 const MAX_EDITED: usize = 60;
@@ -40,7 +41,7 @@ impl<S: 'static> Pen<'_, S> {
     pub fn control(&self, e: &Element, path: &str) -> Option<El> {
         let input = inner(e, "input")?;
         let named = if string(input, "label").is_empty() { recast(input, &input.name, [("label", word(string(e, "label")))]) } else { input.clone() };
-        let hint = Some(string(e, "hint")).filter(|h| !h.is_empty()).map(|h| text(h).font(TEXT_XS).color(self.quiet()).wrap());
+        let hint = Some(string(e, "hint")).filter(|h| !h.is_empty()).map(|h| text(h).font(floored(TEXT_XS)).color(self.quiet()).wrap());
         Some(col().w_full().min_w(0.0).gap(4.0).child(self.element(&named, &format!("{path}.i"))?).children(hint))
     }
 
@@ -74,7 +75,7 @@ impl<S: 'static> Pen<'_, S> {
                 value.insert(key.to_owned(), Value::Str(day));
                 enter(s, Value::Map(value));
             });
-            col().grow(1.0).flex_basis(140.0).min_w(0.0).gap(4.0).child(text(label).font(TEXT_XS).color(self.quiet())).child(control)
+            col().grow(1.0).flex_basis(140.0).min_w(0.0).gap(4.0).child(text(label).font(floored(TEXT_XS)).color(self.quiet())).child(control)
         });
         self.labelled(&field, "", row().w_full().min_w(0.0).flex_wrap().gap(8.0).children(ends))
     }
@@ -162,19 +163,23 @@ impl<S: 'static> Pen<'_, S> {
             let able = !on(item, "disabled");
             let label = Some(string(item, if cards { "title" } else { "label" })).filter(|l| !l.is_empty()).unwrap_or_else(|| value.clone());
             let touch = pointer::coarse();
-            let words = text(label.clone()).font(if touch { TEXT_TOUCH } else { TEXT_SM }).color(self.fore()).wrap().shrink();
+            let words = text(label.clone()).font(floored(TEXT_SM)).color(self.fore()).wrap().shrink();
             let body = if cards {
                 let top = inner(item, "topContent").map(|top| match top.name.as_str() {
                     "Icon" => self.standard_icon(top, 20.0).color(c.muted_foreground),
                     _ => self.image(&string(top, "src"), string(top, "alt"), Some(16.0 / 9.0), 8.0, false, &format!("{path}.{n}")),
                 });
-                let under = Some(string(item, "subtitle")).filter(|s| !s.is_empty()).map(|s| text(s).font(TEXT_XS).color(self.quiet()).wrap());
-                col().grow(1.0).flex_basis(140.0).min_w(0.0).padding(12.0).gap(6.0).radius(10.0).children(top).child(words).children(under)
+                let under = Some(string(item, "subtitle")).filter(|s| !s.is_empty()).map(|s| text(s).font(floored(TEXT_XS)).color(self.quiet()).wrap());
+                // The tick's place is kept, so a pick moves no words.
+                let tick = el().size(14.0, 14.0).children(on_now.then(|| icon(&i::CHECK, 14.0).color(self.fore()))).a11y_hidden();
+                let head = row().w_full().min_w(0.0).gap(8.0).justify_between().items_start().child(words).child(on_line(tick));
+                col().grow(1.0).flex_basis(140.0).min_w(0.0).padding(12.0).gap(6.0).radius(10.0).children(top).child(head).children(under)
             } else {
                 let icon = inner(item, "icon").map(|i| self.standard_icon(i, 14.0).color(self.quiet()));
                 row().max_w_full().px(12.0).py(if touch { 10.0 } else { 5.0 }).gap(6.0).items_center().radius(if touch { 22.0 } else { 15.0 }).children(icon).child(words)
             };
-            let out = chosen(self.t, body, on_now).key(format!("{}-{n}", self.keyed(path))).role(if many { "checkbox" } else { "radio" }).label(label).checked(on_now).disabled(!able);
+            let look = if cards { chosen } else { toggled };
+            let out = look(self.t, body, on_now).key(format!("{}-{n}", self.keyed(path))).role(if many { "checkbox" } else { "radio" }).label(label).checked(on_now).disabled(!able);
             if !able {
                 return out.opacity(0.5);
             }
@@ -294,7 +299,7 @@ impl<S: 'static> Pen<'_, S> {
             });
         }
         let said = if count == 1 { "1 cell changed".to_owned() } else { format!("{count} cells changed") };
-        let bar = row().w_full().min_w(0.0).flex_wrap().gap(8.0).items_center().child(text(said).font(TEXT_XS).color(c.muted_foreground)).child(el().grow(1.0)).child(reset).child(save);
+        let bar = row().w_full().min_w(0.0).flex_wrap().gap(8.0).items_center().child(text(said).font(floored(TEXT_XS)).color(c.muted_foreground)).child(el().grow(1.0)).child(reset).child(save);
         Some(col().w_full().min_w(0.0).gap(8.0).child(sheet).child(bar))
     }
 }

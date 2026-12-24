@@ -7,7 +7,7 @@ use theme::Tokens;
 
 use super::chart::{Series, shown};
 use super::plot::{Slice, Written, keyed_parts, ring};
-use crate::type_::TEXT_XS;
+use crate::type_::{TEXT_XS, floored};
 
 /// How many labels a radar has room for.
 pub(super) const MAX_SPOKES: usize = 12;
@@ -91,8 +91,8 @@ pub(super) fn radar(t: &'static Tokens, key: &str, labels: &[String], series: &[
         // A label beside the web starts or ends at it; one over or under it is centred.
         let aside = (x - ROOM[0] / 2.0) / (REACH + 14.0);
         let left = (x - LABEL_W / 2.0 * (1.0 - aside)).clamp(0.0, ROOM[0] - LABEL_W);
-        let words = text(label.clone()).font(TEXT_XS).color(c.muted_foreground).truncate().max_w_full();
-        let place = row().absolute(left, y - TEXT_XS.line_height / 2.0).w(LABEL_W).role("listitem").label(said.clone()).help(said).child(words);
+        let words = text(label.clone()).font(floored(TEXT_XS)).color(c.muted_foreground).truncate().max_w_full();
+        let place = row().absolute(left, y - floored(TEXT_XS).line_height / 2.0).w(LABEL_W).role("listitem").label(said.clone()).help(said).child(words);
         if aside > 0.3 { place } else if aside < -0.3 { place.justify_end() } else { place.justify_center() }
     });
     let web = el().size(ROOM[0], ROOM[1]).child(web.absolute(0.0, 0.0).size(ROOM[0], ROOM[1]).a11y_hidden()).children(names);

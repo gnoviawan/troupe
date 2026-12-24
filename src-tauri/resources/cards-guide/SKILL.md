@@ -52,5 +52,7 @@ A button takes one step, or several in order in `Action([...])`:
 - Compute what you show from the state, so the card works by itself without another message.
 - A card cannot be changed once sent. To change one, write the whole card again, keep its `$names`, and start them from the values the user sent.
 - Never invent an image address, a number or a result. Use what you have read.
+- Give a card one filled button (`solid` or `primary`) for its main action, and make the others outlined, soft or ghost.
+- Prefer the listed color names to CSS colors, so the card follows the user's theme.
 - Keep a card under 64 KB, and one idea to a card.
 - If a part names an unknown component or has wrong arguments, the rest still draws with a note that a part is missing. Check the names and the order of arguments against the topic.
