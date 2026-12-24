@@ -143,7 +143,7 @@ impl<S: 'static> Pen<'_, S> {
             "SectionBlock" => self.sections(e, path),
             "Steps" => self.steps(e, path),
             "Carousel" => self.slides(e, path),
-            "Modal" => return self.modal(e, path),
+            "Modal" => return self.dialog(e, path),
             "Separator" if string(e, "orientation") == "vertical" => separator(t, Orientation::Vertical).h(20.0),
             "Separator" => separator(t, Orientation::Horizontal),
             "TagBlock" => row().w_full().min_w(0.0).gap(6.0).flex_wrap().children(opened(list(e, "tags")).into_iter().filter_map(|tag| match tag {
@@ -509,7 +509,7 @@ impl<S: 'static> Pen<'_, S> {
 
     /// `Modal`: its children over the page while its `$name` is true. Drawn into the window's
     /// layer, under the panels its own controls open.
-    fn modal(&self, e: &Element, path: &str) -> Option<El> {
+    fn dialog(&self, e: &Element, path: &str) -> Option<El> {
         let Some(Value::Bind(name)) = e.props.get("open") else { return None };
         if !self.truth(e, "open") {
             return None;
