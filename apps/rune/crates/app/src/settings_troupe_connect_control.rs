@@ -128,6 +128,9 @@ impl State {
                 self.add_computer_fleet_answered(seq, read);
                 if read {
                     self.forget_hosts_off_account();
+                    // A computer that just joined gets its Projects section now, not at the next launch.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.connect_saved_hosts();
                 }
             }
             ConnectControlAsk::GithubRepos {
