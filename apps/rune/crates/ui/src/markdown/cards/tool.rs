@@ -11,6 +11,7 @@ use super::{chart, paint};
 use crate::base::diff_stat_counts::tabular;
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::Hooks;
+use crate::markdown::formulas::formula;
 use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_LG, sans};
 
 /// The widest a grid's `minChildWidth` holds a cell, so one still fits a phone.
@@ -64,6 +65,7 @@ fn wide(value: &Value, depth: usize) -> bool {
         Value::Element(e) => match e.name.as_str() {
             "Card" | "Grid" | "Chart" | "Table" | "Slider" | "SegmentedControl" | "Input" | "TextArea" | "Select" | "DatePicker" | "RadioGroup" | "Timer" | "Image" | "YouTube"
             | "Flashcard" | "Carousel" | "Code" | "Form" | "Svg" => true,
+            "Math" => !on(e, "inline"),
             "Col" | "Row" | "Box" if depth < 3 => list(e, "children").iter().any(|v| wide(v, depth + 1)),
             _ => false,
         },
@@ -159,6 +161,7 @@ impl<S: 'static> Pen<'_, S> {
             "Slider" => self.slider(e, path, "value"),
             "SegmentedControl" => self.segments(e, path),
             "Timer" => self.timer(e, path),
+            "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), TEXT_SM, self.fore())?,
             "Svg" => self.drawing(e, path),
             shape if super::shapes::is_shape(shape) => self.drawing(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),

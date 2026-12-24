@@ -120,7 +120,7 @@ impl Grid {
 }
 
 /// `code` as a fence no line of it can close.
-pub(super) fn fence(language: &str, code: &str) -> String {
+pub(in crate::markdown) fn fence(language: &str, code: &str) -> String {
     let language: String = language.chars().filter(|c| c.is_ascii_alphanumeric() || "_+#.-".contains(*c)).collect();
     let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let ticks = "`".repeat(longest.max(2) + 1);
@@ -245,7 +245,8 @@ impl<'a, S: 'static> Pen<'a, S> {
     }
 
     pub fn markdown_with(&self, src: String, path: &str, hooks: &Hooks<S>) -> El {
-        render_markdown(self.t, &self.keyed(path), src, self.live(), self.streaming, hooks)
+        let hooks = Hooks { formulas: true, ..hooks.clone() };
+        render_markdown(self.t, &self.keyed(path), src, self.live(), self.streaming, &hooks)
     }
 
     /// A child: an element, or bare text.

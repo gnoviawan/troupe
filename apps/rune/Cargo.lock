@@ -1892,7 +1892,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "thiserror 2.0.21",
- "wasmi",
+ "wasmi 2.0.3",
 ]
 
 [[package]]
@@ -4842,13 +4842,20 @@ version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune.git?rev=a87b9ea0019e962026148e7c13fd2cd8b6b77c7a#a87b9ea0019e962026148e7c13fd2cd8b6b77c7a"
 dependencies = [
  "icu_normalizer",
+ "js-sys",
  "procwatch",
  "pulldown-cmark",
  "rune",
+ "rune-core",
  "rune-headless",
  "rune-highlights",
  "rune-mermaid",
  "rune-motion",
+ "skrifa 0.44.0",
+ "tiny-skia",
+ "wasm-bindgen",
+ "wasmi 1.1.0",
+ "web-sys",
 ]
 
 [[package]]
@@ -6768,16 +6775,35 @@ dependencies = [
 
 [[package]]
 name = "wasmi"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2300d0f78cba12f14e29e8dd157ea64050c0a688179aefdb2050105805594a0c"
+dependencies = [
+ "spin",
+ "wasmi_collections 1.1.0",
+ "wasmi_core 1.1.0",
+ "wasmi_ir 1.1.0",
+ "wasmparser 0.239.0",
+]
+
+[[package]]
+name = "wasmi"
 version = "2.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "36dcb6cbd722c1575daf8c3063dd7ba1883fcd35b51fcbd377ae4f3371ac4dba"
 dependencies = [
  "spin",
- "wasmi_collections",
- "wasmi_core",
- "wasmi_ir",
+ "wasmi_collections 2.0.3",
+ "wasmi_core 2.0.3",
+ "wasmi_ir 2.0.3",
  "wasmparser 0.228.0",
 ]
+
+[[package]]
+name = "wasmi_collections"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8a8c42a2a76148d43097b1d7cc2a5bf33d5c23bd4dd69015fc887e311767884"
 
 [[package]]
 name = "wasmi_collections"
@@ -6786,6 +6812,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b62dc4c1a17f3294aa2b23ac39979e3b38f3ee6afe5673eea76b76902d11103b"
 dependencies = [
  "string-interner",
+]
+
+[[package]]
+name = "wasmi_core"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9013136083d988725953390bf668b64b7a218fabf26f8b913bbc59546b97ee27"
+dependencies = [
+ "libm",
 ]
 
 [[package]]
@@ -6799,11 +6834,20 @@ dependencies = [
 
 [[package]]
 name = "wasmi_ir"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ba1fa003f79156f406d62ef0e1464dc03e11ace37170e9fa7524299a75ad8f68"
+dependencies = [
+ "wasmi_core 1.1.0",
+]
+
+[[package]]
+name = "wasmi_ir"
 version = "2.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "14f9c115dfd2397700880a64d14161db3a4da0a11059fac39c6a7935eb8f6b36"
 dependencies = [
- "wasmi_core",
+ "wasmi_core 2.0.3",
 ]
 
 [[package]]
