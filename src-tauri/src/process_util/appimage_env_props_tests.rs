@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStringExt;
 use std::process::Command;
 
 use proptest::prelude::*;
@@ -75,9 +75,10 @@ fn joined<T: AsRef<[u8]>>(entries: &[T]) -> OsString {
     OsString::from_vec(entries.join(&b':'))
 }
 
-/// A list of only empty entries means nothing to any of these tools, like no list.
+/// An empty list is like no list. One of empty entries is not: `:` makes the loader search the
+/// current folder.
 fn meaning(value: Option<&OsStr>) -> Option<&OsStr> {
-    value.filter(|value| value.as_bytes().iter().any(|byte| *byte != b':'))
+    value.filter(|value| !value.is_empty())
 }
 
 /// The environment a child of `env` gets once its command is cleaned.
@@ -160,16 +161,15 @@ proptest! {
         for name in inside.keys().chain(user.keys()) {
             let got = meaning(tool.get(*name).map(OsString::as_os_str));
             let own = meaning(user.get(name).map(OsString::as_os_str));
-            if name.ends_with("_ORIG") {
-                continue;
-            }
-            if *name == "PATH" && own.is_none() {
-                // An empty PATH would find nothing, so a bundled one stays, or an empty entry.
-                continue;
-            }
-            prop_assert_eq!(got, own, "{} from {:?}", name, inside.get(name));
+            let expected = if name.ends_with("_ORIG") || (*name == "PATH" && own.is_none()) {
+                // The runtime's copies of the user's values are left alone. So is its PATH when
+                // the user has none: no tool may get an empty one.
+                inside.get(name).map(OsString::as_os_str)
+            } else {
+                own
+            };
+            prop_assert_eq!(got, meaning(expected), "{} from {:?}", name, inside.get(name));
         }
-        prop_assert!(!inside.contains_key("PATH") || tool.contains_key("PATH"), "no PATH");
 
         // Without both of the runtime's own variables this is no AppImage: nothing changes.
         for name in ["APPDIR", "APPIMAGE"] {
