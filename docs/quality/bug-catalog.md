@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 92, tested 29, todo 739.
+Progress on rows that aren't skipped: no property 3, partial 92, tested 30, todo 738.
 
 ## Rows
 
@@ -299,7 +299,7 @@ Progress on rows that aren't skipped: no property 3, partial 92, tested 29, todo
 | `fc585be6b` | 2026-11-20 | #1947 | chat | needs review | todo |  |  | fix(chat): keep the reading position and row heights when the window is minimized (#1947) |
 | `ab83ce493` | 2026-11-20 | #1944 | chat | needs Rune check | todo |  |  | fix(chat): keep the chat panel mounted when a launch placeholder becomes its session (#1944) |
 | `425d9a37e` | 2026-11-20 | #1943 | chat | needs Rune check | todo |  |  | fix(chat): open the composer on new chat and start the agent on send (#1943) |
-| `175b35827` | 2026-11-20 | #1940 | chat-title | in scope | todo |  |  | fix(chat-title): title chats that open with the Orchestrate pill (#1940) |
+| `175b35827` | 2026-11-20 | #1940 | chat-title | in scope | tested | The title of a prompt mixing every tool button of the composer's own list with words, line breaks, unknown tools and look-alikes names each button by its label (Computer Use was missing, #3492) | `a_title_names_every_button_as_the_composer_does` in `src-tauri/src/acp/session_persistence/normalize_tool_title_props_tests.rs` | fix(chat-title): title chats that open with the Orchestrate pill (#1940) |
 | `d911ccdbc` | 2026-11-20 | #1942 | chat | needs Rune check | todo |  |  | fix(chat): stack the subagent panel header on narrow widths (#1942) |
 | `2d2b7aadf` | 2026-11-20 | #1928 | acp | in scope | todo |  |  | fix(acp): list each sub-agent once and add a default model per agent (#1928) |
 | `7c02601ee` | 2026-11-19 | #1918 | acp | in scope | todo |  |  | fix(acp): show one opencode agent and keep opencode-v2 as a legacy alias (#1918) |
