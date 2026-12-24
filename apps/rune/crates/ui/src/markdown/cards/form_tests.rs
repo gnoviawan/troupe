@@ -13,12 +13,12 @@ $sea = false
 $pay = "Card"
 $note = """#;
 
-fn field(rt: &Runtime<S>, label: &str) -> [f32; 4] {
+pub(super) fn field(rt: &Runtime<S>, label: &str) -> [f32; 4] {
     let fields = ["textbox", "spinbutton", "combobox"];
     rt.elements().into_iter().find(|e| fields.contains(&e.role) && e.label.as_deref() == Some(label)).unwrap_or_else(|| panic!("the {label} field")).rect
 }
 
-fn press_at(rt: &mut Runtime<S>, [x, y, w, h]: [f32; 4]) {
+pub(super) fn press_at(rt: &mut Runtime<S>, [x, y, w, h]: [f32; 4]) {
     let (x, y) = (x + w / 2.0, y + h / 2.0);
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
@@ -31,7 +31,7 @@ fn key(rt: &mut Runtime<S>, key: Key) {
     settle(rt);
 }
 
-fn write(rt: &mut Runtime<S>, label: &str, words: &str) {
+pub(super) fn write(rt: &mut Runtime<S>, label: &str, words: &str) {
     let at = field(rt, label);
     press_at(rt, at);
     rt.key(KeyEvent { key: Key::End, mods: Mods::default() });

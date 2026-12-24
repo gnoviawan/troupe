@@ -134,5 +134,5 @@ fn a_cards_list_opens_over_the_window_and_a_pick_closes_it() {
     settle(&mut rt);
     settle(&mut rt);
     assert!(says(&rt, "size Large"));
-    assert!(rt.state.session.chat.card_views.values().all(|view| view.float().is_none()));
+    assert!(rt.state.session.chat.card_views.values().all(|view| view.over().is_none()));
 }

@@ -2,11 +2,12 @@
 
 use std::cell::RefCell;
 
-use openui_lang::{Element, Plan, Step, Value};
+use openui_lang::{Element, Map, Plan, Step, Value};
 use rune::{El, Tx, el, icon, row};
 use theme::icons as i;
 
 use super::draw::{Pen, string};
+use super::report::{inner, recast, word};
 use super::tool::{on, space};
 use super::{CardEdit, CardHooks, CardRun, paint, view};
 use crate::base::button::{Button, ButtonSize, ButtonVariant};
@@ -39,11 +40,49 @@ fn runnable(plan: &Plan) -> bool {
     !plan.steps.is_empty() && plan.steps.iter().all(known)
 }
 
+/// An action written as an object, as older programs do: `{type: "open_url", url}`, or a message
+/// with its `context`. The rest is a host's own, which no card can do.
+fn plan_of(action: &Map, label: &str) -> Option<Plan> {
+    let nested = match action.get("params") {
+        Some(Value::Map(params)) => Some(params),
+        _ => None,
+    };
+    let param = |key: &str| action.get(key).or_else(|| nested?.get(key)).filter(|v| !v.is_null());
+    let step = match action.get("type").map(super::draw::words).unwrap_or_default().as_str() {
+        "open_url" => Step::OpenUrl { url: param("url").map(super::draw::words)? },
+        "" | "continue_conversation" => Step::ToAssistant { message: label.to_owned(), context: param("context").cloned() },
+        _ => return None,
+    };
+    Some(Plan { steps: vec![step] })
+}
+
+/// `action` with the item it was pressed on beside what it sends. Without one, the item is sent.
+pub(super) fn with_item(action: Option<&Value>, label: &str, item: &Map) -> Value {
+    let plan = match action {
+        Some(Value::Plan(plan)) => plan.clone(),
+        Some(Value::Map(action)) => match plan_of(action, label) {
+            Some(plan) => plan,
+            None => return Value::Map(action.clone()),
+        },
+        _ => return Value::Null,
+    };
+    let chosen = format!("Selected item: {}", Value::Map(item.clone()).to_json());
+    let steps = plan.steps.into_iter().map(|step| match step {
+        Step::ToAssistant { message, context } => {
+            let before = context.filter(|c| !c.is_null()).map(|c| if let Value::Str(s) = &c { s.clone() } else { c.to_json().to_string() });
+            let context = before.map_or(chosen.clone(), |before| format!("{before}\n{chosen}"));
+            Step::ToAssistant { message, context: Some(Value::Str(context)) }
+        }
+        step => step,
+    });
+    Value::Plan(Plan { steps: steps.collect() })
+}
+
 /// Presses a button: a send first checks its form's fields.
 pub(super) fn press<S: 'static>(s: &mut S, tx: &mut Tx, cards: &CardHooks<S>, key: &str, mut run: CardRun, form: Option<&RefCell<Sending>>) {
     if let Some(form) = form.filter(|_| sends(run.plan.as_ref())) {
         let form = form.borrow();
-        if form.wrong {
+        if form.wrong && run.checks {
             return (cards.card)(s, key).apply(CardEdit::Tried(form.form.clone()));
         }
         run.entries = form.entries.clone();
@@ -56,14 +95,16 @@ pub(super) fn press<S: 'static>(s: &mut S, tx: &mut Tx, cards: &CardHooks<S>, ke
 impl<S: 'static> Pen<'_, S> {
     /// What pressing `e` runs, or None when it can do nothing here now: a step no card can do, or
     /// a message while the reply it would answer is still arriving.
-    fn run_of(&self, e: &Element, label: String, plain_sends: bool) -> Option<CardRun> {
+    pub fn run_of(&self, e: &Element, label: String, plain_sends: bool) -> Option<CardRun> {
         let plan = match e.props.get("action") {
             Some(Value::Plan(plan)) => Some(plan.clone()),
+            Some(Value::Map(action)) => Some(plan_of(action, &label)?),
             None | Some(Value::Null) if plain_sends && !label.is_empty() => None,
             _ => return None,
         };
         let able = !on(e, "disabled") && plan.as_ref().is_none_or(runnable) && !(self.streaming && sends(plan.as_ref()));
-        able.then(|| CardRun { program: self.program.to_owned(), plan, label, entries: Vec::new() })
+        let checks = !matches!(e.props.get("checks"), Some(Value::Bool(false)));
+        able.then(|| CardRun { program: self.program.to_owned(), plan, label, entries: Vec::new(), checks })
     }
 
     /// The handler of a control that runs `run`.
@@ -110,13 +151,42 @@ impl<S: 'static> Pen<'_, S> {
         button.on_press(self.pressing(run))
     }
 
+    /// The standard library's `Button`. Only a primary one checks its form.
+    pub fn standard_button(&self, e: &Element) -> El {
+        let variant = string(e, "variant");
+        let look = match variant.as_str() {
+            "secondary" => "soft",
+            "tertiary" => "ghost",
+            _ => "solid",
+        };
+        let size = match string(e, "size").as_str() {
+            "large" => "lg",
+            "small" | "extra-small" => "sm",
+            _ => "md",
+        };
+        let color = if string(e, "type") == "destructive" { "danger" } else { "" };
+        self.button(&recast(e, "Button", [("variant", word(look)), ("size", word(size)), ("color", word(color)), ("checks", Value::Bool(look == "solid"))]))
+    }
+
+    pub fn standard_icon_button(&self, e: &Element) -> Option<El> {
+        let look = match string(e, "variant").as_str() {
+            "primary" => "solid",
+            "tertiary" => "ghost",
+            _ => "outline",
+        };
+        let label = string(e, "name").replace(['-', '_'], " ");
+        let icon = inner(e, "icon").map(|i| string(i, "name")).unwrap_or_default();
+        self.icon_button(&recast(e, "IconButton", [("icon", word(icon)), ("label", word(label)), ("variant", word(look)), ("checks", Value::Bool(look == "solid"))]))
+    }
+
     pub fn icon_button(&self, e: &Element) -> Option<El> {
         let name = string(e, "icon");
         let side = if pointer::coarse() { 44.0 } else { 32.0 };
         let c = &self.t.colors;
         let label = Some(string(e, "label")).filter(|l| !l.is_empty()).unwrap_or_else(|| name.replace(['-', '_'], " "));
-        let run = self.run_of(e, label.clone(), false);
-        let mut out = row().role("button").label(label.clone()).help(label).size(side, side).center().radius(999.0).disabled(run.is_none());
+        let run = self.run_of(e, label.clone(), !self.page.tool);
+        let radius = if string(e, "shape") == "square" { 8.0 } else { 999.0 };
+        let mut out = row().role("button").label(label.clone()).help(label).size(side, side).center().radius(radius).disabled(run.is_none());
         let ink = match string(e, "variant").as_str() {
             "solid" => {
                 out = out.fill(c.primary_fill).hover(c.primary_fill_hover);

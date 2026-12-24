@@ -43,15 +43,17 @@ pub(super) struct Choice {
 
 /// The choices in a list prop: bare words, or a value with its label.
 pub(super) fn choices(e: &Element, prop: &str) -> Vec<Choice> {
+    fn read(m: &Map) -> Choice {
+        let word = |key: &str| m.get(key).map(words).unwrap_or_default();
+        let (value, label) = (word("value"), word("label"));
+        let either = |a: &str, b: &str| if a.is_empty() { b.to_owned() } else { a.to_owned() };
+        Choice { value: either(&value, &label), label: either(&label, &value), description: word("description") }
+    }
     fn add(value: &Value, out: &mut Vec<Choice>) {
-        let word = |m: &Map, key: &str| m.get(key).map(words).unwrap_or_default();
         match value {
             Value::List(inner) => inner.iter().for_each(|v| add(v, out)),
-            Value::Map(m) => {
-                let (value, label) = (word(m, "value"), word(m, "label"));
-                let either = |a: &str, b: &str| if a.is_empty() { b.to_owned() } else { a.to_owned() };
-                out.push(Choice { value: either(&value, &label), label: either(&label, &value), description: word(m, "description") });
-            }
+            Value::Map(m) => out.push(read(m)),
+            Value::Element(item) => out.push(read(&item.props)),
             Value::Null => {}
             v => out.push(Choice { value: words(v), label: words(v), description: String::new() }),
         }
@@ -80,6 +82,36 @@ pub(super) fn clock(seconds: f64) -> String {
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
 
+/// What `value` says in the message a form sends.
+fn said(value: &Value) -> String {
+    match value {
+        Value::Bool(true) => "yes".to_owned(),
+        Value::Bool(false) => "no".to_owned(),
+        Value::List(items) => items.iter().map(said).collect::<Vec<_>>().join(", "),
+        Value::Map(m) if m.contains_key("from") || m.contains_key("to") => {
+            let end = |key: &str| m.get(key).map(words).filter(|w| !w.is_empty()).unwrap_or_else(|| "open".to_owned());
+            format!("{} to {}", end("from"), end("to"))
+        }
+        // Boxes by name: the ticked ones.
+        Value::Map(m) => m.iter().filter(|(_, v)| **v == Value::Bool(true)).map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", "),
+        v => words(v),
+    }
+}
+
+/// How a control that can be picked looks, picked or not.
+pub(super) fn chosen(t: &theme::Tokens, e: El, picked: bool) -> El {
+    let c = &t.colors;
+    if picked { e.border(1.0, c.primary).fill(c.primary.alpha(0.06)) } else { e.border(1.0, c.border).hover(c.foreground.alpha(0.04)) }
+}
+
+/// The ends of a slider and its step.
+#[derive(Clone, Copy)]
+pub(super) struct Range {
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+}
+
 impl<S: 'static> Pen<'_, S> {
     /// The control `e` drew at `path`: where its value is, and what that is now. Inside a form
     /// it also leaves that value for the form's buttons.
@@ -92,6 +124,8 @@ impl<S: 'static> Pen<'_, S> {
             Slot::State(name) => self.page.runtime.store().get(name).cloned().unwrap_or(Value::Null),
             Slot::Own(_) => self.view.entered(&slot).cloned().unwrap_or(start),
         };
+        let default = || e.props.get("defaultValue").cloned().filter(|_| self.view.entered(&slot).is_none());
+        let value = if value.is_null() { default().unwrap_or(Value::Null) } else { value };
         let label = string(e, "label");
         let mut field = Field { slot, value, label, problem: None };
         if let Some(sending) = self.sending.borrow().as_ref() {
@@ -101,15 +135,14 @@ impl<S: 'static> Pen<'_, S> {
             let held = if field.value == Value::Bool(false) { &Value::Null } else { &field.value };
             let problem = rules::check(held, &asked);
             form.wrong |= problem.is_some();
-            let shown = match &field.value {
-                Value::Bool(true) => "yes".to_owned(),
-                Value::Bool(false) => "no".to_owned(),
-                Value::List(items) => items.iter().map(words).collect::<Vec<_>>().join(", "),
-                v => words(v),
-            };
+            // A secret goes to nobody: a message stays in the chat for good.
+            let secret = string(e, "type") == "password";
+            let shown = Some(said(&field.value)).map(|s| if secret && !s.is_empty() { "(entered, not sent)".to_owned() } else { s }).unwrap_or_default();
             if !shown.is_empty() {
+                let given = string(e, "name");
                 let name = match &field.slot {
                     _ if !field.label.is_empty() => field.label.clone(),
+                    _ if !given.is_empty() => given,
                     Slot::State(name) | Slot::Own(name) => name.trim_start_matches('$').to_owned(),
                 };
                 form.entries.push((name, shown));
@@ -165,6 +198,7 @@ impl<S: 'static> Pen<'_, S> {
         let name = if field.label.is_empty() { string(e, "placeholder") } else { field.label.clone() };
         let input = Input::new(edit).placeholder(string(e, "placeholder")).label(name).invalid(field.problem.is_some()).build(self.t).key(key.clone());
         let input = if typed == Typed::Number { input.role("spinbutton") } else { input };
+        let input = if string(e, "type") == "password" { input.secure() } else { input };
         // Return sends the form when it has the one filled button to do it.
         let (cards, card, form) = (self.cards.clone(), self.key.to_owned(), self.sending.borrow().clone());
         let input = self.typed(input, &field, typed).on_input_key(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| {
@@ -238,22 +272,26 @@ impl<S: 'static> Pen<'_, S> {
 
     pub fn date(&self, e: &Element, path: &str, prop: &str) -> El {
         let field = self.field(e, prop, path);
-        let key = self.keyed(path);
-        let held = date(&words(&field.value));
         let bound = |prop: &str| date(&string(e, prop));
-        let today = || date(&functions::today()).unwrap_or(Minute { year: 2026, month: 1, day: 1, hour: 0, minute: 0 });
         let enter = self.enter(&field.slot);
-        let picker = DateTimeField::new(key.clone())
-            .value(held.or_else(|| bound("min")).unwrap_or_else(today))
-            .label(if field.label.is_empty() { "Date".to_owned() } else { field.label.clone() })
+        let label = if field.label.is_empty() { "Date" } else { &field.label };
+        let control = self.day(path, label, date(&words(&field.value)), (bound("min"), bound("max")), move |s: &mut S, day: String| enter(s, Value::Str(day)));
+        self.labelled(&field, &self.keyed(path), control)
+    }
+
+    /// One day, picked from a calendar.
+    pub fn day(&self, path: &str, label: &str, held: Option<Minute>, (min, max): (Option<Minute>, Option<Minute>), enter: impl Fn(&mut S, String) + Clone + 'static) -> El {
+        let today = || date(&functions::today()).unwrap_or(Minute { year: 2026, month: 1, day: 1, hour: 0, minute: 0 });
+        let picker = DateTimeField::new(self.keyed(path))
+            .value(held.or(min).unwrap_or_else(today))
+            .label(label.to_owned())
             .touch(pointer::coarse())
-            .date_only(held.is_some(), bound("min"), bound("max"))
+            .date_only(held.is_some(), min, max)
             .open(self.floats(path))
             .on_open(self.float(path, !self.floats(path)))
-            .on_change(move |s: &mut S, at: Minute| enter(s, Value::Str(day_of(at))))
+            .on_change(move |s: &mut S, at: Minute| enter(s, day_of(at)))
             .on_close(self.float(path, false));
-        let control = self.with_layer(|layer| picker.build(self.t, layer));
-        self.labelled(&field, &key, control)
+        self.with_layer(|layer| picker.build(self.t, layer))
     }
 
     /// A tick box or a radio with its words, all one press.
@@ -296,7 +334,7 @@ impl<S: 'static> Pen<'_, S> {
         self.labelled(&field, "", row)
     }
 
-    fn dot(&self, picked: bool) -> El {
+    pub fn dot(&self, picked: bool) -> El {
         let c = &self.t.colors;
         let ring = row().size(16.0, 16.0).center().radius(999.0).a11y_hidden();
         if picked { ring.fill(c.primary_fill).child(el().size(6.0, 6.0).radius(999.0).fill(c.primary_foreground)) } else { ring.border(1.5, c.field_border) }
@@ -322,8 +360,7 @@ impl<S: 'static> Pen<'_, S> {
             if look != "cards" {
                 return row;
             }
-            let row = row.px(12.0).py(10.0).radius(10.0).grow(1.0).flex_basis(200.0);
-            if picked { row.border(1.0, c.primary).fill(c.primary.alpha(0.06)) } else { row.border(1.0, c.border).hover(c.foreground.alpha(0.04)) }
+            chosen(self.t, row.px(12.0).py(10.0).radius(10.0).grow(1.0).flex_basis(200.0), picked)
         });
         let group = match look {
             "pills" => row().flex_wrap().gap(6.0),
@@ -345,33 +382,8 @@ impl<S: 'static> Pen<'_, S> {
             Value::Num(n) if n.is_finite() => n,
             _ => min,
         };
-        let unit = string(e, "unit");
-        let written = |n: f64| {
-            let shown = functions::format(n, "number", None, None).unwrap_or_default();
-            if unit.starts_with(['$', '€', '£', '¥', '₹']) { format!("{unit}{shown}") } else { format!("{shown}{unit}") }
-        };
-        let label = field.label.clone();
         let enter = self.enter(&field.slot);
-        let track = Slider::new(self.keyed(path), value.clamp(min, max) as f32)
-            .range(min as f32..=max as f32)
-            .step(step as f32)
-            .label(if label.is_empty() { "Value".to_owned() } else { label.clone() })
-            .hide_label()
-            .value_text(written(value))
-            .fill()
-            .control_size(if pointer::coarse() { ControlSize::ExtraLarge } else { ControlSize::Small })
-            .on_change(move |s: &mut S, at: f32, _| {
-                // The track counts in f32: the step it is on gives the number as written.
-                let steps = ((f64::from(at) - min) / step).round();
-                enter(s, Value::Num(functions::clean(min + steps * step).clamp(min, max)));
-            });
-        let head = row()
-            .min_w(0.0)
-            .gap(12.0)
-            .justify_between()
-            .child(text(label).font(TEXT_SM).color(self.fore()).wrap().shrink())
-            .child(text(written(value)).font(tabular(TEXT_SM_MEDIUM)).color(self.fore()).single_line().a11y_hidden());
-        let mut out = col().min_w(0.0).gap(4.0).child(head).child(track.build(theme::kit(&self.t.family, self.t.dark)));
+        let mut out = self.track(path, &field.label, value, Range { min, max, step }, &string(e, "unit"), move |s: &mut S, n: f64| enter(s, Value::Num(n)));
         let marks: Vec<(f64, String)> = list(e, "marks")
             .iter()
             .filter_map(|mark| match mark {
@@ -386,6 +398,34 @@ impl<S: 'static> Pen<'_, S> {
             out = out.child(self.marks(&marks, min, max));
         }
         out
+    }
+
+    /// A label with the value beside it, over the track that changes it.
+    pub fn track(&self, path: &str, label: &str, value: f64, Range { min, max, step }: Range, unit: &str, enter: impl Fn(&mut S, f64) + 'static) -> El {
+        let written = |n: f64| {
+            let shown = functions::format(n, "number", None, None).unwrap_or_default();
+            if unit.starts_with(['$', '€', '£', '¥', '₹']) { format!("{unit}{shown}") } else { format!("{shown}{unit}") }
+        };
+        let track = Slider::new(self.keyed(path), value.clamp(min, max) as f32)
+            .range(min as f32..=max as f32)
+            .step(step as f32)
+            .label(if label.is_empty() { "Value" } else { label }.to_owned())
+            .hide_label()
+            .value_text(written(value))
+            .fill()
+            .control_size(if pointer::coarse() { ControlSize::ExtraLarge } else { ControlSize::Small })
+            .on_change(move |s: &mut S, at: f32, _| {
+                // The track counts in f32: the step it is on gives the number as written.
+                let steps = ((f64::from(at) - min) / step).round();
+                enter(s, functions::clean(min + steps * step).clamp(min, max));
+            });
+        let head = row()
+            .min_w(0.0)
+            .gap(12.0)
+            .justify_between()
+            .child(text(label.to_owned()).font(TEXT_SM).color(self.fore()).wrap().shrink())
+            .child(text(written(value)).font(tabular(TEXT_SM_MEDIUM)).color(self.fore()).single_line().a11y_hidden());
+        col().min_w(0.0).gap(4.0).child(head).child(track.build(theme::kit(&self.t.family, self.t.dark)))
     }
 
     /// The words under a slider's track, each centred on its value and the ends kept inside.

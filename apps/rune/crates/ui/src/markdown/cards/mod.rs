@@ -13,12 +13,16 @@ mod blocks;
 mod buttons;
 mod chart;
 mod draw;
+mod entry;
 mod fields;
 mod functions;
 mod glyph;
 mod paint;
 mod plot;
+mod report;
+mod round;
 mod shapes;
+mod tiles;
 mod tool;
 mod view;
 
@@ -27,7 +31,7 @@ use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 
 use openui_lang::runtime::Runtime;
-use openui_lang::{Library, Map, Node, Parsed, Problem};
+use openui_lang::{Element, Library, Map, Node, Parsed, Problem, Value};
 use rune::{El, Tx, col, text};
 use theme::Tokens;
 
@@ -82,6 +86,40 @@ impl Page {
     }
 }
 
+impl Page {
+    /// Whether a flag prop is set, read through its `$name` when it is bound to one.
+    fn truth(&self, e: &Element, prop: &str) -> bool {
+        let set = |v: &Value| *v == Value::Bool(true) || *v == Value::Str("true".to_owned());
+        match e.props.get(prop) {
+            Some(Value::Bind(name)) => self.runtime.store().get(name).is_some_and(set),
+            Some(v) => set(v),
+            None => false,
+        }
+    }
+
+    /// Whether a `Modal` is open, and the `$name`s that show a `Callout`, which hides itself.
+    fn showing(&self) -> (bool, Vec<String>) {
+        fn walk(page: &Page, value: &Value, out: &mut (bool, Vec<String>)) {
+            match value {
+                Value::Element(e) => {
+                    out.0 |= e.name == "Modal" && page.truth(e, "open");
+                    if let (Some(Value::Bind(name)), true) = (e.props.get("visible"), e.name == "Callout" && page.truth(e, "visible")) {
+                        out.1.push(name.clone());
+                    }
+                    e.props.values().for_each(|v| walk(page, v, out));
+                }
+                Value::List(items) => items.iter().for_each(|v| walk(page, v, out)),
+                _ => {}
+            }
+        }
+        let mut out = (false, Vec::new());
+        if let (Some(root), _) = self.runtime.tree() {
+            walk(self, &Value::Element(Box::new(root)), &mut out);
+        }
+        out
+    }
+}
+
 /// How many of the components a program calls are on `list`.
 fn known(parsed: &Parsed, list: &Library) -> usize {
     let mut count = 0;
@@ -98,7 +136,7 @@ fn known(parsed: &Parsed, list: &Library) -> usize {
 /// What a reply's cards read and ask of the app, by card key. Without it an `openui` fence is code.
 pub struct CardHooks<S> {
     pub view: Rc<dyn Fn(&str) -> CardView>,
-    /// The same view, to change. An app that sees a [`CardView::float`] in it draws [`layer`]
+    /// The same view, to change. An app that sees something [`CardView::over`] the page draws [`layer`]
     /// over its window.
     pub card: Rc<dyn for<'a> Fn(&'a mut S, &str) -> &'a mut CardView>,
     pub ask: Rc<dyn Fn(&mut S, CardAsk, &mut Tx)>,
@@ -148,14 +186,15 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     Some(out)
 }
 
-/// Draws the panel the card `key` holds open into `layer`, over the page. Its trigger is in the
-/// card, wherever that is on screen; without it the panel does not show.
+/// Draws what the card `key` holds open into `layer`, over the page: a dialog, and a panel of a
+/// control in the card or in the dialog. A panel hangs from its trigger, wherever that is on
+/// screen; without it the panel does not show.
 pub fn layer<S: 'static>(t: &'static Tokens, key: &str, hooks: &Hooks<S>, layer: &mut Vec<El>) {
     let Some(cards) = hooks.cards.as_ref() else { return };
     let view = (cards.view)(key);
-    let Some(float) = view.float() else { return };
-    let page = Page::open(&float.program, &view.state);
-    let pen = draw::Pen::new(t, key, &float.program, &page, &view, false, hooks, cards);
+    let Some(program) = view.over() else { return };
+    let page = Page::open(program, &view.state);
+    let pen = draw::Pen::new(t, key, program, &page, &view, false, hooks, cards);
     // The panel is drawn by the widget that opened it, on the way through the whole card.
     if let (Some(root), _) = page.runtime.tree() {
         let _ = pen.element(&root, "0");

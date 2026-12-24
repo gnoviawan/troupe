@@ -204,13 +204,15 @@ impl<S: 'static> Pen<'_, S> {
         Some(glyph::glyph(&string(e, "name"), size)?.color(ink).a11y_hidden())
     }
 
-    /// `Image`: the picture at `src` once it has loaded, cropped to its frame, and a press shows
-    /// it whole. Until then, and for one that cannot load, its frame and what it is of.
-    pub fn image(&self, src: &str, alt: String, ratio: f64, radius: f32, whole: bool, path: &str) -> El {
+    /// `Image`: the picture at `src` once it has loaded, cropped to its frame (its own shape
+    /// without a `ratio`), and a press shows it whole. Until then, and for one that cannot load, its frame and what it is of.
+    pub fn image(&self, src: &str, alt: String, ratio: Option<f64>, radius: f32, whole: bool, path: &str) -> El {
         let c = &self.t.colors;
         let media = self.hooks.chat_media.as_ref();
         let source = model::chat_media::markdown_image(src, None).filter(|s| !matches!(s, model::chat_media::ImageSource::File(_)));
         let ready = source.as_ref().and_then(|s| (self.hooks.images)(s.key())).filter(|p| p.is_ready() && p.error().is_none() && p.size().is_some());
+        let own = || ready.as_ref().and_then(|p| p.size()).filter(|[w, h]| *w > 0 && *h > 0).map(|[w, h]| f64::from(w) / f64::from(h));
+        let ratio = ratio.or_else(own).unwrap_or(16.0 / 9.0);
         let frame = el().key(self.keyed(path)).w_full().aspect_fit(ratio.clamp(0.2, 5.0) as f32).radius(radius).clip_rounded(radius).fill(c.muted.alpha(0.5));
         let name = if alt.is_empty() { "Image".to_owned() } else { alt };
         let (Some(picture), Some(source)) = (ready, source) else {
@@ -330,7 +332,7 @@ impl<S: 'static> Pen<'_, S> {
     pub fn video(&self, e: &Element, path: &str) -> Option<El> {
         let id = video_id(&string(e, "video"))?;
         let title = Some(string(e, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "YouTube video".to_owned());
-        let picture = self.image(&format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"), title.clone(), 16.0 / 9.0, 12.0, false, path);
+        let picture = self.image(&format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"), title.clone(), Some(16.0 / 9.0), 12.0, false, path);
         let c = &self.t.colors;
         let play = row().size(52.0, 52.0).center().radius(999.0).fill(c.overlay.alpha(0.7)).children(glyph::glyph("play", 22.0).map(|g| g.color(rune::Color::WHITE).a11y_hidden()));
         let open = self.hooks.on_link.clone();
