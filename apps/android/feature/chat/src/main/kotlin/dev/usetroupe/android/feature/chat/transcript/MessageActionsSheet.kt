@@ -108,7 +108,7 @@ internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled
     add(SheetAction.SelectText)
     add(SheetAction.Share)
     val text = when (row) {
-        is TranscriptRow.User -> row.text
+        is TranscriptRow.User -> row.copyText
         is TranscriptRow.Assistant -> row.markdown
         else -> ""
     }

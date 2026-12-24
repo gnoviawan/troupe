@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatActivityRecord
@@ -74,7 +75,7 @@ data class ChatSummary(
     val chainIds: List<SessionId> = emptyList(),
 ) {
     /** What the UI shows when the agent never named the chat. */
-    val displayTitle: String get() = title.ifBlank { DEFAULT_TITLE }
+    val displayTitle: String get() = promptTitleText(title).ifBlank { DEFAULT_TITLE }
 
     /**
      * The drawer's status chip: needs input beats running, then unread, and a closed-with-error

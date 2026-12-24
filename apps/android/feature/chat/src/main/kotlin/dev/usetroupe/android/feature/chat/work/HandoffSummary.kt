@@ -1,5 +1,9 @@
 package dev.usetroupe.android.feature.chat.work
 
+import dev.usetroupe.android.core.data.composer.collapseJsWhitespace
+import dev.usetroupe.android.core.data.composer.jsTrim
+import dev.usetroupe.android.core.data.composer.sanitizeDisplayText
+import dev.usetroupe.android.core.data.composer.serializeSelectionContexts
 import dev.usetroupe.android.core.model.ContentBlock
 
 /** One old-session message as the handoff summary reads it (`ChatMessage`, `stores/acp-store/types.ts`). */

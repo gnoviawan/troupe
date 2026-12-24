@@ -1,5 +1,7 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.composer.promptCopyText
+import dev.usetroupe.android.core.data.composer.promptTitleText
 import dev.usetroupe.android.core.data.domain.AgentStatus
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.ElicitationAsk
@@ -166,8 +168,8 @@ object ChatMapping {
      * the user to send or edit.
      */
     fun newChatDraft(title: String?, lastPrompt: String?): String? {
-        val name = title?.trim()?.ifEmpty { null }
-        val prompt = lastPrompt?.trim()?.ifEmpty { null }
+        val name = title?.let(::promptTitleText)?.trim()?.ifEmpty { null }
+        val prompt = lastPrompt?.let(::promptCopyText)?.trim()?.ifEmpty { null }
         if (name == null && prompt == null) return null
         return buildString {
             append("Pick up from the chat")
@@ -318,7 +320,7 @@ object ChatMapping {
     }
 
     fun queue(prompt: PromptState): List<UiQueuedPrompt> =
-        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly) }
+        prompt.queued.map { UiQueuedPrompt(id = it.id, summary = it.preview, textOnly = it.textOnly, editText = it.displayText) }
 
     /**
      * `selector-model.ts` `agentGroup`: an agent the host has not installed is Install; an

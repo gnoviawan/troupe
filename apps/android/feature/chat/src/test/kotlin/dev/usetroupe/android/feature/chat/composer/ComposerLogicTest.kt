@@ -36,8 +36,8 @@ class ComposerLogicTest {
         assertEquals("fix @ bug", next.text)
         assertEquals(5, next.selectionStart)
         assertEquals(5, next.selectionEnd)
-        assertEquals("a\nb", ComposerDraft("a  ").appendBlock("b").text)
-        assertEquals("b", ComposerDraft(" ").appendBlock("b").text)
+        assertEquals("a\nb", ComposerDraft("a  ").appendBlock(ComposerDraft("b")).text)
+        assertEquals("b", ComposerDraft(" ").appendBlock(ComposerDraft("b")).text)
     }
 
     @Test

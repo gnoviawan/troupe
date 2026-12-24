@@ -72,6 +72,10 @@ jobs:
         # HandoffSummaryParityTest pins the Kotlin port to these; a PWA change must regenerate them.
         run: bun apps/android/tools/handoff-vectors/gen.ts --check
 
+      - name: Android composer vectors match the PWA composer
+        # ComposerVectorsTest pins what the phone sends to these; a PWA change must regenerate them.
+        run: bun apps/android/tools/composer-vectors/gen.ts --check
+
       - name: Build the web client
         run: bun run build:web
 

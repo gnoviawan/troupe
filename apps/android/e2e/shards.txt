@@ -64,3 +64,6 @@ start-menus 8 120
 # shard 9 (S2)
 switch-agent 9 120
 switch-busy 9 120
+
+# shard 5 (Q2)
+composer-tokens 5 120

@@ -1,0 +1,5232 @@
+{
+  "skills": [
+    {
+      "name": "bmad-build",
+      "path": "/home/me/.agents/skills/bmad-build/SKILL.md"
+    },
+    {
+      "name": "ui-review",
+      "path": "/w/app/.claude/skills/ui review/SKILL.md"
+    }
+  ],
+  "sends": [
+    {
+      "name": "plain text",
+      "steps": [
+        {
+          "do": "type",
+          "text": "  fix the test  "
+        }
+      ],
+      "attachments": [],
+      "display": "  fix the test  ",
+      "preview": "fix the test",
+      "copy": "  fix the test  ",
+      "send": {
+        "kind": "text",
+        "text": "fix the test"
+      }
+    },
+    {
+      "name": "plain text + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "  fix the test  "
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "  fix the test  ",
+      "preview": "fix the test",
+      "copy": "  fix the test  ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "fix the test"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "plain text + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "  fix the test  "
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "  fix the test  ",
+      "preview": "fix the test",
+      "copy": "  fix the test  ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "fix the test"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed command stays text",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/review the diff"
+        }
+      ],
+      "attachments": [],
+      "display": "/review the diff",
+      "preview": "/review the diff",
+      "copy": "/review the diff",
+      "send": {
+        "kind": "text",
+        "text": "/review the diff"
+      }
+    },
+    {
+      "name": "typed command stays text + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/review the diff"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "/review the diff",
+      "preview": "/review the diff",
+      "copy": "/review the diff",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review the diff"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed command stays text + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/review the diff"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "/review the diff",
+      "preview": "/review the diff",
+      "copy": "/review the diff",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review the diff"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed mention stays text",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @src/login.ts"
+        }
+      ],
+      "attachments": [],
+      "display": "look at @src/login.ts",
+      "preview": "look at @src/login.ts",
+      "copy": "look at @src/login.ts",
+      "send": {
+        "kind": "text",
+        "text": "look at @src/login.ts"
+      }
+    },
+    {
+      "name": "typed mention stays text + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "look at @src/login.ts",
+      "preview": "look at @src/login.ts",
+      "copy": "look at @src/login.ts",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "look at @src/login.ts"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed mention stays text + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "look at @src/login.ts",
+      "preview": "look at @src/login.ts",
+      "copy": "look at @src/login.ts",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "look at @src/login.ts"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command alone",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 ",
+      "preview": "/review",
+      "copy": "/review ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command alone + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 ",
+      "preview": "/review",
+      "copy": "/review ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command alone + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 ",
+      "preview": "/review",
+      "copy": "/review ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and args",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        },
+        {
+          "do": "type",
+          "text": "keep the plan"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004compact\ue005 keep the plan",
+      "preview": "/compact keep the plan",
+      "copy": "/compact keep the plan",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/compact keep the plan"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004compact\ue005 keep the plan"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and args + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        },
+        {
+          "do": "type",
+          "text": "keep the plan"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004compact\ue005 keep the plan",
+      "preview": "/compact keep the plan",
+      "copy": "/compact keep the plan",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/compact keep the plan"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004compact\ue005 keep the plan"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and args + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        },
+        {
+          "do": "type",
+          "text": "keep the plan"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004compact\ue005 keep the plan",
+      "preview": "/compact keep the plan",
+      "copy": "/compact keep the plan",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/compact keep the plan"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004compact\ue005 keep the plan"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command mid-sentence",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Please /re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "the last change"
+        }
+      ],
+      "attachments": [],
+      "display": "Please \ue004review\ue005 the last change",
+      "preview": "Please /review the last change",
+      "copy": "Please /review the last change",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Please /review the last change"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Please \ue004review\ue005 the last change"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command mid-sentence + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Please /re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "the last change"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Please \ue004review\ue005 the last change",
+      "preview": "Please /review the last change",
+      "copy": "Please /review the last change",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Please /review the last change"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Please \ue004review\ue005 the last change"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command mid-sentence + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Please /re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "the last change"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "Please \ue004review\ue005 the last change",
+      "preview": "Please /review the last change",
+      "copy": "Please /review the last change",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Please /review the last change"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Please \ue004review\ue005 the last change"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command before existing text",
+      "steps": [
+        {
+          "do": "type",
+          "text": "see now"
+        },
+        {
+          "do": "before",
+          "text": "now"
+        },
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [],
+      "display": "see \ue004review\ue005 now",
+      "preview": "see /review now",
+      "copy": "see /review now",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "see /review now"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "see \ue004review\ue005 now"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command before existing text + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "see now"
+        },
+        {
+          "do": "before",
+          "text": "now"
+        },
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "see \ue004review\ue005 now",
+      "preview": "see /review now",
+      "copy": "see /review now",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "see /review now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "see \ue004review\ue005 now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command before existing text + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "see now"
+        },
+        {
+          "do": "before",
+          "text": "now"
+        },
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "see \ue004review\ue005 now",
+      "preview": "see /review now",
+      "copy": "see /review now",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "see /review now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "see \ue004review\ue005 now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command with newlines",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Two lines\n/"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "\nafter"
+        }
+      ],
+      "attachments": [],
+      "display": "Two lines\n\ue004review\ue005 \nafter",
+      "preview": "Two lines\n/review \nafter",
+      "copy": "Two lines\n/review \nafter",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Two lines\n/review \nafter"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Two lines\n\ue004review\ue005 \nafter"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command with newlines + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Two lines\n/"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "\nafter"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Two lines\n\ue004review\ue005 \nafter",
+      "preview": "Two lines\n/review \nafter",
+      "copy": "Two lines\n/review \nafter",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Two lines\n/review \nafter"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Two lines\n\ue004review\ue005 \nafter"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command with newlines + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "Two lines\n/"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "\nafter"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "Two lines\n\ue004review\ue005 \nafter",
+      "preview": "Two lines\n/review \nafter",
+      "copy": "Two lines\n/review \nafter",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Two lines\n/review \nafter"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Two lines\n\ue004review\ue005 \nafter"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "second command is refused",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "and /co"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 and /co",
+      "preview": "/review and /co",
+      "copy": "/review and /co",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review and /co"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 and /co"
+          }
+        ]
+      }
+    },
+    {
+      "name": "second command is refused + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "and /co"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 and /co",
+      "preview": "/review and /co",
+      "copy": "/review and /co",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review and /co"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 and /co"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "second command is refused + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "and /co"
+        },
+        {
+          "do": "command",
+          "name": "compact"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 and /co",
+      "preview": "/review and /co",
+      "copy": "/review and /co",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review and /co"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 and /co"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill alone",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build)",
+      "copy": "(bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build)"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill alone + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build)",
+      "copy": "(bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill alone + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build)",
+      "copy": "(bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill and args",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "the login story"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story",
+      "preview": "(bmad-build) the login story",
+      "copy": "(bmad-build) the login story",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) the login story"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story"
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill and args + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "the login story"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story",
+      "preview": "(bmad-build) the login story",
+      "copy": "(bmad-build) the login story",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) the login story"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill and args + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "the login story"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story",
+      "preview": "(bmad-build) the login story",
+      "copy": "(bmad-build) the login story",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) the login story"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill mid-sentence",
+      "steps": [
+        {
+          "do": "type",
+          "text": "use /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "for this"
+        }
+      ],
+      "attachments": [],
+      "display": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this",
+      "preview": "use (bmad-build) for this",
+      "copy": "use (bmad-build) for this",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\nuse (bmad-build) for this"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this"
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill mid-sentence + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "use /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "for this"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this",
+      "preview": "use (bmad-build) for this",
+      "copy": "use (bmad-build) for this",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\nuse (bmad-build) for this"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "skill mid-sentence + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "use /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "for this"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this",
+      "preview": "use (bmad-build) for this",
+      "copy": "use (bmad-build) for this",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\nuse (bmad-build) for this"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "same skill twice",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (bmad-build)",
+      "copy": "(bmad-build) then (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) then (bmad-build)"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "same skill twice + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (bmad-build)",
+      "copy": "(bmad-build) then (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) then (bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "same skill twice + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (bmad-build)",
+      "copy": "(bmad-build) then (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) then (bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "two skills",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /ui"
+        },
+        {
+          "do": "skill",
+          "name": "ui-review"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (ui-review)",
+      "copy": "(bmad-build) then (ui-review) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\nui-review: /w/app/.claude/skills/ui review/SKILL.md\n\n---\n\n(bmad-build) then (ui-review)"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "two skills + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /ui"
+        },
+        {
+          "do": "skill",
+          "name": "ui-review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (ui-review)",
+      "copy": "(bmad-build) then (ui-review) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\nui-review: /w/app/.claude/skills/ui review/SKILL.md\n\n---\n\n(bmad-build) then (ui-review)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "two skills + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "then /ui"
+        },
+        {
+          "do": "skill",
+          "name": "ui-review"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 ",
+      "preview": "(bmad-build) then (ui-review)",
+      "copy": "(bmad-build) then (ui-review) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\nui-review: /w/app/.claude/skills/ui review/SKILL.md\n\n---\n\n(bmad-build) then (ui-review)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "file alone",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts)"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "file alone + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "file alone + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "file mid-sentence",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "again"
+        }
+      ],
+      "attachments": [],
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "look at (login.ts) again"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
+          }
+        ]
+      }
+    },
+    {
+      "name": "file mid-sentence + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "again"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "look at (login.ts) again"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "file mid-sentence + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "look at @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "again"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "look at (login.ts) again"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "same file twice",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts) and (login.ts)"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "same file twice + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts) and (login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "same file twice + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(login.ts) and (login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "file name with odd characters",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "docs/h\u00e4l lo#1.md",
+          "absPath": "/w/app/docs/h\u00e4l lo#1.md"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(h\u00e4l lo#1.md)"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
+            "name": "h\u00e4l lo#1.md",
+            "mimeType": "text/markdown"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "file name with odd characters + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "docs/h\u00e4l lo#1.md",
+          "absPath": "/w/app/docs/h\u00e4l lo#1.md"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(h\u00e4l lo#1.md)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
+            "name": "h\u00e4l lo#1.md",
+            "mimeType": "text/markdown"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "file name with odd characters + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@l"
+        },
+        {
+          "do": "file",
+          "path": "docs/h\u00e4l lo#1.md",
+          "absPath": "/w/app/docs/h\u00e4l lo#1.md"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "(h\u00e4l lo#1.md)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
+            "name": "h\u00e4l lo#1.md",
+            "mimeType": "text/markdown"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder alone",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "src/routes/",
+      "copy": "src/routes/ ",
+      "send": {
+        "kind": "text",
+        "text": "src/routes/"
+      }
+    },
+    {
+      "name": "folder alone + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "src/routes/",
+      "copy": "src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder alone + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "src/routes/",
+      "copy": "src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder mid-sentence",
+      "steps": [
+        {
+          "do": "type",
+          "text": "tidy @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "please"
+        }
+      ],
+      "attachments": [],
+      "display": "tidy \ue006src/routes/\u001f/w/app/src/routes/\ue007 please",
+      "preview": "tidy src/routes/ please",
+      "copy": "tidy src/routes/ please",
+      "send": {
+        "kind": "text",
+        "text": "tidy src/routes/ please"
+      }
+    },
+    {
+      "name": "folder mid-sentence + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "tidy @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "please"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "tidy \ue006src/routes/\u001f/w/app/src/routes/\ue007 please",
+      "preview": "tidy src/routes/ please",
+      "copy": "tidy src/routes/ please",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "tidy src/routes/ please"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder mid-sentence + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "tidy @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "please"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "tidy \ue006src/routes/\u001f/w/app/src/routes/\ue007 please",
+      "preview": "tidy src/routes/ please",
+      "copy": "tidy src/routes/ please",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "tidy src/routes/ please"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder and file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "move @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "to @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [],
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "move (login.ts) to src/routes/"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder and file + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "move @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "to @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "move (login.ts) to src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "folder and file + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "move @l"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "to @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "move (login.ts) to src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and folder",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "/review src/routes/",
+      "copy": "/review src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review src/routes/"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and folder + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "/review src/routes/",
+      "copy": "/review src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and folder + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "/review src/routes/",
+      "copy": "/review src/routes/ ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review src/routes/"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review (login.ts)"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and file + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review (login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and file + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "@log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review (login.ts)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and skill",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "/review with (bmad-build)",
+      "copy": "/review with (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build)"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and skill + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "/review with (bmad-build)",
+      "copy": "/review with (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command and skill + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 ",
+      "preview": "/review with (bmad-build)",
+      "copy": "/review with (bmad-build) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "command, skill, file and folder",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "in @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "\nthanks"
+        }
+      ],
+      "attachments": [],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command, skill, file and folder + image",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "in @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "\nthanks"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "command, skill, file and folder + image and text file",
+      "steps": [
+        {
+          "do": "type",
+          "text": "/re"
+        },
+        {
+          "do": "command",
+          "name": "review"
+        },
+        {
+          "do": "type",
+          "text": "with /bm"
+        },
+        {
+          "do": "skill",
+          "name": "bmad-build"
+        },
+        {
+          "do": "type",
+          "text": "in @log"
+        },
+        {
+          "do": "file",
+          "path": "src/login.ts",
+          "absPath": "/w/app/src/login.ts"
+        },
+        {
+          "do": "type",
+          "text": "and @ro"
+        },
+        {
+          "do": "file",
+          "path": "src/routes/",
+          "absPath": "/w/app/src/routes/"
+        },
+        {
+          "do": "type",
+          "text": "\nthanks"
+        }
+      ],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/login.ts",
+            "name": "login.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "attachments alone",
+      "steps": [],
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        },
+        {
+          "kind": "text",
+          "name": "release notes.md",
+          "mimeType": "text/markdown",
+          "text": "# Notes\nship it"
+        }
+      ],
+      "display": "",
+      "preview": "",
+      "copy": "",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource",
+            "resource": {
+              "uri": "attachment:///release%20notes.md",
+              "mimeType": "text/markdown",
+              "text": "# Notes\nship it"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "nothing",
+      "steps": [
+        {
+          "do": "type",
+          "text": "   "
+        }
+      ],
+      "attachments": [],
+      "display": "   ",
+      "preview": "",
+      "copy": "   ",
+      "send": null
+    }
+  ],
+  "displays": [
+    {
+      "name": "context",
+      "attachments": [],
+      "display": "Explain \ue008two%20lines%0A%0Aof%20text\ue009 now",
+      "preview": "Explain [Context 1] now",
+      "copy": "Context 1 (selected from the conversation):\n> two lines\n>\n> of text\n\nExplain [Context 1] now",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Context 1 (selected from the conversation):\n> two lines\n>\n> of text\n\nExplain [Context 1] now"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Explain \ue008two%20lines%0A%0Aof%20text\ue009 now"
+          }
+        ]
+      }
+    },
+    {
+      "name": "context + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Explain \ue008two%20lines%0A%0Aof%20text\ue009 now",
+      "preview": "Explain [Context 1] now",
+      "copy": "Context 1 (selected from the conversation):\n> two lines\n>\n> of text\n\nExplain [Context 1] now",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Context 1 (selected from the conversation):\n> two lines\n>\n> of text\n\nExplain [Context 1] now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Explain \ue008two%20lines%0A%0Aof%20text\ue009 now"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "code context after a command",
+      "attachments": [],
+      "display": "\ue004review\ue005 \ue008ts\u001fconst%20x%20%3D%201\ue009 ok",
+      "preview": "/review [Context 1] ok",
+      "copy": "/review\n\nContext 1 (selected from the conversation):\n> ```ts\n> const x = 1\n> ```\n\n[Context 1] ok",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review\n\nContext 1 (selected from the conversation):\n> ```ts\n> const x = 1\n> ```\n\n[Context 1] ok"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue008ts\u001fconst%20x%20%3D%201\ue009 ok"
+          }
+        ]
+      }
+    },
+    {
+      "name": "code context after a command + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 \ue008ts\u001fconst%20x%20%3D%201\ue009 ok",
+      "preview": "/review [Context 1] ok",
+      "copy": "/review\n\nContext 1 (selected from the conversation):\n> ```ts\n> const x = 1\n> ```\n\n[Context 1] ok",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "/review\n\nContext 1 (selected from the conversation):\n> ```ts\n> const x = 1\n> ```\n\n[Context 1] ok"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue008ts\u001fconst%20x%20%3D%201\ue009 ok"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "two contexts",
+      "attachments": [],
+      "display": "\ue008a\ue009 and \ue008b\ue009 vs [Context 1]",
+      "preview": "[Context 1] and [Context 2] vs [Context 1]",
+      "copy": "Context 1 (selected from the conversation):\n> a\n\nContext 2 (selected from the conversation):\n> b\n\n[Context 1] and [Context 2] vs \\[Context 1]",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Context 1 (selected from the conversation):\n> a\n\nContext 2 (selected from the conversation):\n> b\n\n[Context 1] and [Context 2] vs \\[Context 1]"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue008a\ue009 and \ue008b\ue009 vs [Context 1]"
+          }
+        ]
+      }
+    },
+    {
+      "name": "two contexts + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue008a\ue009 and \ue008b\ue009 vs [Context 1]",
+      "preview": "[Context 1] and [Context 2] vs [Context 1]",
+      "copy": "Context 1 (selected from the conversation):\n> a\n\nContext 2 (selected from the conversation):\n> b\n\n[Context 1] and [Context 2] vs \\[Context 1]",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Context 1 (selected from the conversation):\n> a\n\nContext 2 (selected from the conversation):\n> b\n\n[Context 1] and [Context 2] vs \\[Context 1]"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue008a\ue009 and \ue008b\ue009 vs [Context 1]"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "typed context label",
+      "attachments": [],
+      "display": "Context 1 (selected from the conversation): [Context 1]",
+      "preview": "Context 1 (selected from the conversation): [Context 1]",
+      "copy": "Context 1 (selected from the conversation): \\[Context 1]",
+      "send": {
+        "kind": "text",
+        "text": "Context 1 (selected from the conversation): \\[Context 1]"
+      }
+    },
+    {
+      "name": "typed context label + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Context 1 (selected from the conversation): [Context 1]",
+      "preview": "Context 1 (selected from the conversation): [Context 1]",
+      "copy": "Context 1 (selected from the conversation): \\[Context 1]",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Context 1 (selected from the conversation): \\[Context 1]"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool",
+      "attachments": [],
+      "display": "Try \ue00cbrowser\ue00d here ",
+      "preview": "Try (Use the browser tool from the troupe MCP server) here",
+      "copy": "Try (Use the browser tool from the troupe MCP server) here ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Try (Use the browser tool from the troupe MCP server) here"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Try \ue00cbrowser\ue00d here"
+          }
+        ]
+      }
+    },
+    {
+      "name": "tool + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Try \ue00cbrowser\ue00d here ",
+      "preview": "Try (Use the browser tool from the troupe MCP server) here",
+      "copy": "Try (Use the browser tool from the troupe MCP server) here ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Try (Use the browser tool from the troupe MCP server) here"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Try \ue00cbrowser\ue00d here "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown tool",
+      "attachments": [],
+      "display": "Try \ue00cwarp\ue00d here",
+      "preview": "Try warp here",
+      "copy": "Try warp here",
+      "send": {
+        "kind": "text",
+        "text": "Try warp here"
+      }
+    },
+    {
+      "name": "unknown tool + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Try \ue00cwarp\ue00d here",
+      "preview": "Try warp here",
+      "copy": "Try warp here",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Try warp here"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "conversation",
+      "attachments": [],
+      "display": "As in \ue00aLogin work\u001fc-12\ue00b ",
+      "preview": "As in (conversation: Login work)",
+      "copy": "As in (conversation: Login work) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "As in (conversation: Login work, transcript unavailable [termul-chat:c-12])"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "As in \ue00aLogin work\u001fc-12\ue00b "
+          }
+        ]
+      }
+    },
+    {
+      "name": "conversation + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "As in \ue00aLogin work\u001fc-12\ue00b ",
+      "preview": "As in (conversation: Login work)",
+      "copy": "As in (conversation: Login work) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "As in (conversation: Login work, transcript unavailable [termul-chat:c-12])"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "As in \ue00aLogin work\u001fc-12\ue00b "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "canvas",
+      "attachments": [],
+      "display": "Match \ue00eHero (canvas: old)\u001f12,34\ue00f ",
+      "preview": "Match Hero (canvas: old)",
+      "copy": "Match Hero (canvas: old) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Match (canvas: Hero (canvas\\: old), details unavailable: the canvas is not open [troupe-canvas:12,34])"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Match \ue00eHero (canvas: old)\u001f12,34\ue00f "
+          }
+        ]
+      }
+    },
+    {
+      "name": "canvas + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "Match \ue00eHero (canvas: old)\u001f12,34\ue00f ",
+      "preview": "Match Hero (canvas: old)",
+      "copy": "Match Hero (canvas: old) ",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "Match (canvas: Hero (canvas\\: old), details unavailable: the canvas is not open [troupe-canvas:12,34])"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "Match \ue00eHero (canvas: old)\u001f12,34\ue00f "
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    },
+    {
+      "name": "every sendable pill",
+      "attachments": [],
+      "display": "\ue004review\ue005 \ue000bmad-build\ue001\ue002\u2007\ue003 \ue006src/a.ts\u001f/w/app/src/a.ts\ue007 \ue008q\ue009 \ue00ccomu\ue00d",
+      "preview": "/review (bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)",
+      "copy": "/review\n\nContext 1 (selected from the conversation):\n> q\n\n(bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review\n\nContext 1 (selected from the conversation):\n> q\n\n(bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)"
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/a.ts",
+            "name": "src/a.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue000bmad-build\ue001\ue002\u2007\ue003 \ue006src/a.ts\u001f/w/app/src/a.ts\ue007 \ue008q\ue009 \ue00ccomu\ue00d"
+          }
+        ]
+      }
+    },
+    {
+      "name": "every sendable pill + image",
+      "attachments": [
+        {
+          "kind": "image",
+          "name": "shot.png",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "display": "\ue004review\ue005 \ue000bmad-build\ue001\ue002\u2007\ue003 \ue006src/a.ts\u001f/w/app/src/a.ts\ue007 \ue008q\ue009 \ue00ccomu\ue00d",
+      "preview": "/review (bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)",
+      "copy": "/review\n\nContext 1 (selected from the conversation):\n> q\n\n(bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)",
+      "send": {
+        "kind": "blocks",
+        "wire": [
+          {
+            "type": "text",
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review\n\nContext 1 (selected from the conversation):\n> q\n\n(bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          },
+          {
+            "type": "resource_link",
+            "uri": "file:///w/app/src/a.ts",
+            "name": "src/a.ts",
+            "mimeType": "text/typescript"
+          }
+        ],
+        "display": [
+          {
+            "type": "text",
+            "text": "\ue004review\ue005 \ue000bmad-build\ue001\ue002\u2007\ue003 \ue006src/a.ts\u001f/w/app/src/a.ts\ue007 \ue008q\ue009 \ue00ccomu\ue00d"
+          },
+          {
+            "type": "image",
+            "mimeType": "image/png",
+            "data": "aGk="
+          }
+        ]
+      }
+    }
+  ],
+  "wireTexts": [
+    {
+      "name": "note",
+      "display": "Per \ue010Ship (note: Friday)\u001fn_1\ue011 please",
+      "wire": "Per (note: Ship (note\\: Friday) [troupe-note:n_1]) please"
+    },
+    {
+      "name": "context",
+      "display": "Explain \ue008two%20lines%0A%0Aof%20text\ue009 now",
+      "wire": "Context 1 (selected from the conversation):\n> two lines\n>\n> of text\n\nExplain [Context 1] now"
+    },
+    {
+      "name": "code context after a command",
+      "display": "\ue004review\ue005 \ue008ts\u001fconst%20x%20%3D%201\ue009 ok",
+      "wire": "/review\n\nContext 1 (selected from the conversation):\n> ```ts\n> const x = 1\n> ```\n\n[Context 1] ok"
+    },
+    {
+      "name": "two contexts",
+      "display": "\ue008a\ue009 and \ue008b\ue009 vs [Context 1]",
+      "wire": "Context 1 (selected from the conversation):\n> a\n\nContext 2 (selected from the conversation):\n> b\n\n[Context 1] and [Context 2] vs \\[Context 1]"
+    },
+    {
+      "name": "typed context label",
+      "display": "Context 1 (selected from the conversation): [Context 1]",
+      "wire": "Context 1 (selected from the conversation): \\[Context 1]"
+    },
+    {
+      "name": "tool",
+      "display": "Try \ue00cbrowser\ue00d here ",
+      "wire": "Try (Use the browser tool from the troupe MCP server) here"
+    },
+    {
+      "name": "unknown tool",
+      "display": "Try \ue00cwarp\ue00d here",
+      "wire": "Try warp here"
+    },
+    {
+      "name": "conversation",
+      "display": "As in \ue00aLogin work\u001fc-12\ue00b ",
+      "wire": "As in (conversation: Login work, transcript unavailable [termul-chat:c-12])"
+    },
+    {
+      "name": "canvas",
+      "display": "Match \ue00eHero (canvas: old)\u001f12,34\ue00f ",
+      "wire": "Match (canvas: Hero (canvas\\: old), details unavailable: the canvas is not open [troupe-canvas:12,34])"
+    },
+    {
+      "name": "every sendable pill",
+      "display": "\ue004review\ue005 \ue000bmad-build\ue001\ue002\u2007\ue003 \ue006src/a.ts\u001f/w/app/src/a.ts\ue007 \ue008q\ue009 \ue00ccomu\ue00d",
+      "wire": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review\n\nContext 1 (selected from the conversation):\n> q\n\n(bmad-build) (src/a.ts) [Context 1] (Use the computer use tools from the troupe MCP server)"
+    }
+  ],
+  "retries": [
+    {
+      "name": "plain text",
+      "display": [
+        {
+          "type": "text",
+          "text": "  fix the test  "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "fix the test"
+        }
+      ]
+    },
+    {
+      "name": "typed command stays text",
+      "display": [
+        {
+          "type": "text",
+          "text": "/review the diff"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review the diff"
+        }
+      ]
+    },
+    {
+      "name": "typed mention stays text",
+      "display": [
+        {
+          "type": "text",
+          "text": "look at @src/login.ts"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "look at @src/login.ts"
+        }
+      ]
+    },
+    {
+      "name": "command alone",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review"
+        }
+      ]
+    },
+    {
+      "name": "command and args",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004compact\ue005 keep the plan"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/compact keep the plan"
+        }
+      ]
+    },
+    {
+      "name": "command mid-sentence",
+      "display": [
+        {
+          "type": "text",
+          "text": "Please \ue004review\ue005 the last change"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "Please /review the last change"
+        }
+      ]
+    },
+    {
+      "name": "command before existing text",
+      "display": [
+        {
+          "type": "text",
+          "text": "see \ue004review\ue005 now"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "see /review now"
+        }
+      ]
+    },
+    {
+      "name": "command with newlines",
+      "display": [
+        {
+          "type": "text",
+          "text": "Two lines\n\ue004review\ue005 \nafter"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "Two lines\n/review \nafter"
+        }
+      ]
+    },
+    {
+      "name": "second command is refused",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 and /co"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review and /co"
+        }
+      ]
+    },
+    {
+      "name": "skill alone",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build)"
+        }
+      ]
+    },
+    {
+      "name": "skill and args",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 the login story"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) the login story"
+        }
+      ]
+    },
+    {
+      "name": "skill mid-sentence",
+      "display": [
+        {
+          "type": "text",
+          "text": "use \ue000bmad-build\ue001\ue002\u2007\ue003 for this"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\nuse (bmad-build) for this"
+        }
+      ]
+    },
+    {
+      "name": "same skill twice",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000bmad-build\ue001\ue002\u2007\ue003 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n(bmad-build) then (bmad-build)"
+        }
+      ]
+    },
+    {
+      "name": "two skills",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue000bmad-build\ue001\ue002\u2007\ue003 then \ue000ui-review\ue001\ue002\u2007\ue003 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\nui-review: /w/app/.claude/skills/ui review/SKILL.md\n\n---\n\n(bmad-build) then (ui-review)"
+        }
+      ]
+    },
+    {
+      "name": "file alone",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "(login.ts)"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "file mid-sentence",
+      "display": [
+        {
+          "type": "text",
+          "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "look at (login.ts) again"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "same file twice",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "(login.ts) and (login.ts)"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "file name with odd characters",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "(h\u00e4l lo#1.md)"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
+          "name": "h\u00e4l lo#1.md",
+          "mimeType": "text/markdown"
+        }
+      ]
+    },
+    {
+      "name": "folder alone",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "src/routes/"
+        }
+      ]
+    },
+    {
+      "name": "folder mid-sentence",
+      "display": [
+        {
+          "type": "text",
+          "text": "tidy \ue006src/routes/\u001f/w/app/src/routes/\ue007 please"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "tidy src/routes/ please"
+        }
+      ]
+    },
+    {
+      "name": "folder and file",
+      "display": [
+        {
+          "type": "text",
+          "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "move (login.ts) to src/routes/"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "command and folder",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review src/routes/"
+        }
+      ]
+    },
+    {
+      "name": "command and file",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review (login.ts)"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "command and skill",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 "
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build)"
+        }
+      ]
+    },
+    {
+      "name": "command, skill, file and folder",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts",
+          "mimeType": "text/typescript"
+        }
+      ]
+    },
+    {
+      "name": "command with an image",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue004review\ue005 "
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "/review"
+        },
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ]
+    },
+    {
+      "name": "file already linked",
+      "display": [
+        {
+          "type": "text",
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts"
+        }
+      ],
+      "wire": [
+        {
+          "type": "text",
+          "text": "(login.ts)"
+        },
+        {
+          "type": "resource_link",
+          "uri": "file:///w/app/src/login.ts",
+          "name": "login.ts"
+        }
+      ]
+    },
+    {
+      "name": "image alone",
+      "display": [
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ],
+      "wire": [
+        {
+          "type": "image",
+          "mimeType": "image/png",
+          "data": "aGk="
+        }
+      ]
+    }
+  ]
+}
