@@ -111,11 +111,11 @@ class ComposerAssistTest {
     @Test
     fun `picking a file writes the mention and the send links it`() {
         val state = typed("see @log").reduce(ComposerEvent.Assist(AssistEvent.PickFile(login)))
-        assertEquals("see src/auth/login.ts ", state.draft.text)
-        assertEquals(listOf(DraftToken(4, 21, login.token)), state.draft.tokens)
+        assertEquals("see login.ts ", state.draft.text)
+        assertEquals(listOf(DraftToken(4, 12, login.token)), state.draft.tokens)
         assertNull(state.menu)
         val blocks = sent(state.draft).blocks!!
-        assertEquals(ContentBlock.Text("see (src/auth/login.ts)"), blocks.wire.first())
+        assertEquals(ContentBlock.Text("see (login.ts)"), blocks.wire.first())
         assertTrue(blocks.wire.last() is ContentBlock.ResourceLink)
     }
 

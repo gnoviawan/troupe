@@ -81,15 +81,15 @@ private fun matches(filter: String, vararg fields: String): Boolean {
  * `src-tauri/src/web/router/mod.rs:283`, `search_api.rs` `file_names`): at most
  * [MAX_FILE_RESULTS] files, then at most [MAX_FOLDER_RESULTS] folders, ignored paths last in each
  * (`use-composer-mentions.ts` `capMatches`). Each hit's root-relative path becomes the mention's
- * display and, joined to [root], its absolute path; a folder keeps a trailing `/` on both
+ * path and, joined to [root], its absolute path; a folder keeps a trailing `/` on both
  * (`toMentionMatch`), which is how a send tells it from a file.
  */
 fun fileMentions(root: String, hits: List<FileNameHit>): List<FileMention> {
     val base = root.trimEnd('/')
     val files = hits.filter { !it.isDirectory }.sortedBy { it.ignored }.take(MAX_FILE_RESULTS)
-        .map { FileMention(display = it.path, absPath = "$base/${it.path}") }
+        .map { FileMention(path = it.path, absPath = "$base/${it.path}") }
     val folders = hits.filter { it.isDirectory }.sortedBy { it.ignored }.take(MAX_FOLDER_RESULTS)
-        .map { hit -> hit.path.trimEnd('/').let { FileMention(display = "$it/", absPath = "$base/$it/") } }
+        .map { hit -> hit.path.trimEnd('/').let { FileMention(path = "$it/", absPath = "$base/$it/") } }
     return files + folders
 }
 

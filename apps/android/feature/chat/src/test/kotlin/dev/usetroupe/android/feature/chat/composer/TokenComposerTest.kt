@@ -106,7 +106,7 @@ class TokenComposerTest {
         show(rows = listOf(row))
         composeRule.runOnIdle { state = state.copy(draft = ComposerDraft.fromDisplay(row.editText)) }
         composeRule.waitForIdle()
-        assertEquals("/review with bmad-build in src/auth/login.ts and src/routes/ please", fieldText())
+        assertEquals("/review with bmad-build in login.ts and src/routes/ please", fieldText())
         assertEquals(DISPLAY, state.draft.displayText())
     }
 
@@ -121,7 +121,7 @@ class TokenComposerTest {
             listOf(
                 TranscriptRow.User("u1", "u1", PromptToken.Command("review").raw + " the last change"),
                 TranscriptRow.User("u2", "u2", "Plan it with " + PromptToken.Skill("bmad-build").raw + " first"),
-                TranscriptRow.User("u3", "u3", "Look at " + PromptToken.File("src/auth/login.ts", "/w/src/auth/login.ts").raw + " and " + PromptToken.File("src/routes/", "/w/src/routes/").raw),
+                TranscriptRow.User("u3", "u3", "Look at " + PromptToken.File("login.ts", "/w/src/auth/login.ts").raw + " and " + PromptToken.File("src/routes/", "/w/src/routes/").raw),
                 TranscriptRow.User("u4", "u4", DISPLAY),
                 TranscriptRow.User(
                     "u5",
@@ -140,6 +140,6 @@ class TokenComposerTest {
 
     private companion object {
         val DISPLAY = PromptToken.Command("review").raw + " with " + PromptToken.Skill("bmad-build").raw + " in " +
-            PromptToken.File("src/auth/login.ts", "/w/src/auth/login.ts").raw + " and " + PromptToken.File("src/routes/", "/w/src/routes/").raw + " please"
+            PromptToken.File("login.ts", "/w/src/auth/login.ts").raw + " and " + PromptToken.File("src/routes/", "/w/src/routes/").raw + " please"
     }
 }

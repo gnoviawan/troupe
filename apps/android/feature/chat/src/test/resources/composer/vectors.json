@@ -2144,32 +2144,32 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
       "attachments": [],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts)",
-      "copy": "(src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts)"
+            "text": "(login.ts)"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           }
         ]
       }
@@ -2183,7 +2183,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -2195,15 +2195,15 @@
           "data": "aGk="
         }
       ],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts)",
-      "copy": "(src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts)"
+            "text": "(login.ts)"
           },
           {
             "type": "image",
@@ -2213,14 +2213,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -2239,7 +2239,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -2257,15 +2257,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts)",
-      "copy": "(src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts)",
+      "copy": "(login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts)"
+            "text": "(login.ts)"
           },
           {
             "type": "image",
@@ -2283,14 +2283,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -2317,7 +2317,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2326,27 +2326,27 @@
         }
       ],
       "attachments": [],
-      "display": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again",
-      "preview": "look at (src/login.ts) again",
-      "copy": "look at (src/login.ts) again",
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "look at (src/login.ts) again"
+            "text": "look at (login.ts) again"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again"
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
           }
         ]
       }
@@ -2360,7 +2360,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2376,15 +2376,15 @@
           "data": "aGk="
         }
       ],
-      "display": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again",
-      "preview": "look at (src/login.ts) again",
-      "copy": "look at (src/login.ts) again",
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "look at (src/login.ts) again"
+            "text": "look at (login.ts) again"
           },
           {
             "type": "image",
@@ -2394,14 +2394,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again"
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
           },
           {
             "type": "image",
@@ -2420,7 +2420,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2442,15 +2442,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again",
-      "preview": "look at (src/login.ts) again",
-      "copy": "look at (src/login.ts) again",
+      "display": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again",
+      "preview": "look at (login.ts) again",
+      "copy": "look at (login.ts) again",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "look at (src/login.ts) again"
+            "text": "look at (login.ts) again"
           },
           {
             "type": "image",
@@ -2468,14 +2468,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again"
+            "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
           },
           {
             "type": "image",
@@ -2502,7 +2502,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2511,32 +2511,32 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
       "attachments": [],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts) and (src/login.ts)",
-      "copy": "(src/login.ts) and (src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts) and (src/login.ts)"
+            "text": "(login.ts) and (login.ts)"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           }
         ]
       }
@@ -2550,7 +2550,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2559,7 +2559,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -2571,15 +2571,15 @@
           "data": "aGk="
         }
       ],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts) and (src/login.ts)",
-      "copy": "(src/login.ts) and (src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts) and (src/login.ts)"
+            "text": "(login.ts) and (login.ts)"
           },
           {
             "type": "image",
@@ -2589,14 +2589,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -2615,7 +2615,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -2624,7 +2624,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -2642,15 +2642,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "(src/login.ts) and (src/login.ts)",
-      "copy": "(src/login.ts) and (src/login.ts) ",
+      "display": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "(login.ts) and (login.ts)",
+      "copy": "(login.ts) and (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(src/login.ts) and (src/login.ts)"
+            "text": "(login.ts) and (login.ts)"
           },
           {
             "type": "image",
@@ -2668,14 +2668,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -2702,32 +2702,32 @@
         },
         {
           "do": "file",
-          "display": "docs/h\u00e4l lo#1.md",
+          "path": "docs/h\u00e4l lo#1.md",
           "absPath": "/w/app/docs/h\u00e4l lo#1.md"
         }
       ],
       "attachments": [],
-      "display": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
-      "preview": "(docs/h\u00e4l lo#1.md)",
-      "copy": "(docs/h\u00e4l lo#1.md) ",
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(docs/h\u00e4l lo#1.md)"
+            "text": "(h\u00e4l lo#1.md)"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
-            "name": "docs/h\u00e4l lo#1.md",
+            "name": "h\u00e4l lo#1.md",
             "mimeType": "text/markdown"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
           }
         ]
       }
@@ -2741,7 +2741,7 @@
         },
         {
           "do": "file",
-          "display": "docs/h\u00e4l lo#1.md",
+          "path": "docs/h\u00e4l lo#1.md",
           "absPath": "/w/app/docs/h\u00e4l lo#1.md"
         }
       ],
@@ -2753,15 +2753,15 @@
           "data": "aGk="
         }
       ],
-      "display": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
-      "preview": "(docs/h\u00e4l lo#1.md)",
-      "copy": "(docs/h\u00e4l lo#1.md) ",
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(docs/h\u00e4l lo#1.md)"
+            "text": "(h\u00e4l lo#1.md)"
           },
           {
             "type": "image",
@@ -2771,14 +2771,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
-            "name": "docs/h\u00e4l lo#1.md",
+            "name": "h\u00e4l lo#1.md",
             "mimeType": "text/markdown"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
           },
           {
             "type": "image",
@@ -2797,7 +2797,7 @@
         },
         {
           "do": "file",
-          "display": "docs/h\u00e4l lo#1.md",
+          "path": "docs/h\u00e4l lo#1.md",
           "absPath": "/w/app/docs/h\u00e4l lo#1.md"
         }
       ],
@@ -2815,15 +2815,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
-      "preview": "(docs/h\u00e4l lo#1.md)",
-      "copy": "(docs/h\u00e4l lo#1.md) ",
+      "display": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 ",
+      "preview": "(h\u00e4l lo#1.md)",
+      "copy": "(h\u00e4l lo#1.md) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "(docs/h\u00e4l lo#1.md)"
+            "text": "(h\u00e4l lo#1.md)"
           },
           {
             "type": "image",
@@ -2841,14 +2841,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
-            "name": "docs/h\u00e4l lo#1.md",
+            "name": "h\u00e4l lo#1.md",
             "mimeType": "text/markdown"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+            "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
           },
           {
             "type": "image",
@@ -2875,7 +2875,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -2897,7 +2897,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -2936,7 +2936,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -2989,7 +2989,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -3015,7 +3015,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -3058,7 +3058,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -3115,7 +3115,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -3124,32 +3124,32 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
       "attachments": [],
-      "display": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
-      "preview": "move (src/login.ts) to src/routes/",
-      "copy": "move (src/login.ts) to src/routes/ ",
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "move (src/login.ts) to src/routes/"
+            "text": "move (login.ts) to src/routes/"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
           }
         ]
       }
@@ -3163,7 +3163,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -3172,7 +3172,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -3184,15 +3184,15 @@
           "data": "aGk="
         }
       ],
-      "display": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
-      "preview": "move (src/login.ts) to src/routes/",
-      "copy": "move (src/login.ts) to src/routes/ ",
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "move (src/login.ts) to src/routes/"
+            "text": "move (login.ts) to src/routes/"
           },
           {
             "type": "image",
@@ -3202,14 +3202,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
           },
           {
             "type": "image",
@@ -3228,7 +3228,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -3237,7 +3237,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -3255,15 +3255,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
-      "preview": "move (src/login.ts) to src/routes/",
-      "copy": "move (src/login.ts) to src/routes/ ",
+      "display": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 ",
+      "preview": "move (login.ts) to src/routes/",
+      "copy": "move (login.ts) to src/routes/ ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "move (src/login.ts) to src/routes/"
+            "text": "move (login.ts) to src/routes/"
           },
           {
             "type": "image",
@@ -3281,14 +3281,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+            "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
           },
           {
             "type": "image",
@@ -3323,7 +3323,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -3364,7 +3364,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -3422,7 +3422,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         }
       ],
@@ -3502,32 +3502,32 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
       "attachments": [],
-      "display": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "/review (src/login.ts)",
-      "copy": "/review (src/login.ts) ",
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "/review (src/login.ts)"
+            "text": "/review (login.ts)"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           }
         ]
       }
@@ -3549,7 +3549,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -3561,15 +3561,15 @@
           "data": "aGk="
         }
       ],
-      "display": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "/review (src/login.ts)",
-      "copy": "/review (src/login.ts) ",
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "/review (src/login.ts)"
+            "text": "/review (login.ts)"
           },
           {
             "type": "image",
@@ -3579,14 +3579,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -3613,7 +3613,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         }
       ],
@@ -3631,15 +3631,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 ",
-      "preview": "/review (src/login.ts)",
-      "copy": "/review (src/login.ts) ",
+      "display": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 ",
+      "preview": "/review (login.ts)",
+      "copy": "/review (login.ts) ",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "/review (src/login.ts)"
+            "text": "/review (login.ts)"
           },
           {
             "type": "image",
@@ -3657,14 +3657,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+            "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
           },
           {
             "type": "image",
@@ -3883,7 +3883,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -3892,7 +3892,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -3901,27 +3901,27 @@
         }
       ],
       "attachments": [],
-      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
-      "preview": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
-      "copy": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks"
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
           },
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
           }
         ]
       }
@@ -3951,7 +3951,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -3960,7 +3960,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -3976,15 +3976,15 @@
           "data": "aGk="
         }
       ],
-      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
-      "preview": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
-      "copy": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks"
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
           },
           {
             "type": "image",
@@ -3994,14 +3994,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
           },
           {
             "type": "image",
@@ -4036,7 +4036,7 @@
         },
         {
           "do": "file",
-          "display": "src/login.ts",
+          "path": "src/login.ts",
           "absPath": "/w/app/src/login.ts"
         },
         {
@@ -4045,7 +4045,7 @@
         },
         {
           "do": "file",
-          "display": "src/routes/",
+          "path": "src/routes/",
           "absPath": "/w/app/src/routes/"
         },
         {
@@ -4067,15 +4067,15 @@
           "text": "# Notes\nship it"
         }
       ],
-      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
-      "preview": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
-      "copy": "/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks",
+      "display": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks",
+      "preview": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
+      "copy": "/review with (bmad-build) in (login.ts) and src/routes/ \nthanks",
       "send": {
         "kind": "blocks",
         "wire": [
           {
             "type": "text",
-            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks"
+            "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
           },
           {
             "type": "image",
@@ -4093,14 +4093,14 @@
           {
             "type": "resource_link",
             "uri": "file:///w/app/src/login.ts",
-            "name": "src/login.ts",
+            "name": "login.ts",
             "mimeType": "text/typescript"
           }
         ],
         "display": [
           {
             "type": "text",
-            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+            "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
           },
           {
             "type": "image",
@@ -4959,18 +4959,18 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "(src/login.ts)"
+          "text": "(login.ts)"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -4980,18 +4980,18 @@
       "display": [
         {
           "type": "text",
-          "text": "look at \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 again"
+          "text": "look at \ue006login.ts\u001f/w/app/src/login.ts\ue007 again"
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "look at (src/login.ts) again"
+          "text": "look at (login.ts) again"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -5001,18 +5001,18 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "(src/login.ts) and (src/login.ts)"
+          "text": "(login.ts) and (login.ts)"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -5022,18 +5022,18 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue006docs/h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
+          "text": "\ue006h\u00e4l lo#1.md\u001f/w/app/docs/h\u00e4l lo#1.md\ue007 "
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "(docs/h\u00e4l lo#1.md)"
+          "text": "(h\u00e4l lo#1.md)"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/docs/h%C3%A4l%20lo#1.md",
-          "name": "docs/h\u00e4l lo#1.md",
+          "name": "h\u00e4l lo#1.md",
           "mimeType": "text/markdown"
         }
       ]
@@ -5073,18 +5073,18 @@
       "display": [
         {
           "type": "text",
-          "text": "move \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
+          "text": "move \ue006login.ts\u001f/w/app/src/login.ts\ue007 to \ue006src/routes/\u001f/w/app/src/routes/\ue007 "
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "move (src/login.ts) to src/routes/"
+          "text": "move (login.ts) to src/routes/"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -5109,18 +5109,18 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue004review\ue005 \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+          "text": "\ue004review\ue005 \ue006login.ts\u001f/w/app/src/login.ts\ue007 "
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "/review (src/login.ts)"
+          "text": "/review (login.ts)"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -5145,18 +5145,18 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006src/login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
+          "text": "\ue004review\ue005 with \ue000bmad-build\ue001\ue002\u2007\ue003 in \ue006login.ts\u001f/w/app/src/login.ts\ue007 and \ue006src/routes/\u001f/w/app/src/routes/\ue007 \nthanks"
         }
       ],
       "wire": [
         {
           "type": "text",
-          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (src/login.ts) and src/routes/ \nthanks"
+          "text": "# Agent Skills\n\nbmad-build: /home/me/.agents/skills/bmad-build/SKILL.md\n\n---\n\n/review with (bmad-build) in (login.ts) and src/routes/ \nthanks"
         },
         {
           "type": "resource_link",
           "uri": "file:///w/app/src/login.ts",
-          "name": "src/login.ts",
+          "name": "login.ts",
           "mimeType": "text/typescript"
         }
       ]
@@ -5191,7 +5191,7 @@
       "display": [
         {
           "type": "text",
-          "text": "\ue006src/login.ts\u001f/w/app/src/login.ts\ue007 "
+          "text": "\ue006login.ts\u001f/w/app/src/login.ts\ue007 "
         },
         {
           "type": "resource_link",
@@ -5202,7 +5202,7 @@
       "wire": [
         {
           "type": "text",
-          "text": "(src/login.ts)"
+          "text": "(login.ts)"
         },
         {
           "type": "resource_link",

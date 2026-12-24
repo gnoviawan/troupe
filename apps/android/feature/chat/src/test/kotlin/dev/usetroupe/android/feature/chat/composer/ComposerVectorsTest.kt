@@ -103,7 +103,7 @@ class ComposerVectorsTest {
                     draft.withText(draft.text.substring(0, at) + typed + draft.text.substring(at), at + typed.length)
                 }
                 "before" -> draft.withText(draft.text, draft.text.indexOf(step.string("text")))
-                "file" -> assist.reduce(draft, AssistEvent.PickFile(FileMention(step.string("display"), step.string("absPath")))).draft
+                "file" -> assist.reduce(draft, AssistEvent.PickFile(FileMention(step.string("path"), step.string("absPath")))).draft
                 else -> {
                     val name = step.string("name")
                     val item = if (action == "skill") SlashItem.Skill(name, "", skillPaths.getValue(name)) else SlashItem.Command(name, "")

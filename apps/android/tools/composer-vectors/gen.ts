@@ -22,14 +22,18 @@ import {
   type UseChatComposerArgs,
   useChatComposer
 } from '../../../../src/renderer/components/chat/use-chat-composer'
+import {
+  type ComposerMentions,
+  useComposerMentions
+} from '../../../../src/renderer/components/chat/use-composer-mentions'
 import type { ContentBlock } from '../../../../src/renderer/lib/acp-api'
 import { SKILL_PAD_DEFAULT } from '../../../../src/renderer/lib/composer/doc-to-prompt'
 import { retryWireBlocks } from '../../../../src/renderer/lib/composer/retry-wire'
 import { serializeSelectionContexts } from '../../../../src/renderer/lib/composer/selection-context'
 import { composerWireText } from '../../../../src/renderer/lib/composer/wire-text'
+import { basename } from '../../../../src/renderer/lib/path-basename'
 import {
   insertCommandToken,
-  insertFileToken,
   insertSkillToken,
   sanitizeDisplayText
 } from '../../../../src/renderer/lib/skill-tokens'
@@ -42,7 +46,7 @@ type Step =
   | { do: 'before'; text: string }
   | { do: 'command'; name: string }
   | { do: 'skill'; name: string }
-  | { do: 'file'; display: string; absPath: string }
+  | { do: 'file'; path: string; absPath: string }
 
 type VAttachment =
   | { kind: 'image'; name: string; mimeType: string; data: string }
@@ -57,7 +61,7 @@ const type = (text: string): Step => ({ do: 'type', text })
 const before = (text: string): Step => ({ do: 'before', text })
 const command = (name: string): Step => ({ do: 'command', name })
 const skill = (name: string): Step => ({ do: 'skill', name })
-const file = (path: string): Step => ({ do: 'file', display: path, absPath: `/w/app/${path}` })
+const file = (path: string): Step => ({ do: 'file', path, absPath: `/w/app/${path}` })
 
 const IMAGE: VAttachment = { kind: 'image', name: 'shot.png', mimeType: 'image/png', data: 'aGk=' }
 const NOTES: VAttachment = {
@@ -190,6 +194,37 @@ function pending(a: VAttachment, index: number): PendingAttachment {
       }
 }
 
+/** The `@` menu's own pick handler, given the row the menu builds for this path. */
+function pickFile(
+  value: string,
+  caret: number,
+  { path, absPath }: Extract<Step, { do: 'file' }>
+): { value: string; caret: number } {
+  let mentions: ComposerMentions | null = null
+  function Probe(): null {
+    mentions = useComposerMentions({
+      rootPath: '/w/app',
+      disabled: true,
+      recents: [],
+      onStageFileRef: () => {},
+      projectId: null
+    })
+    return null
+  }
+  renderToStaticMarkup(createElement(Probe))
+  const relPath = path.replace(/\/$/, '')
+  const match = { relPath, absPath, name: basename(relPath), ignored: false }
+  const next = (mentions as ComposerMentions | null)?.select(
+    value,
+    caret,
+    path.endsWith('/')
+      ? { kind: 'use-folder', match: { ...match, kind: 'dir' } }
+      : { kind: 'file', match }
+  )
+  if (!next) throw new Error(`no @ word at ${caret} in ${JSON.stringify(value)}`)
+  return next
+}
+
 /** The composer value after `steps`, through the token functions its pick handlers call. */
 function compose(steps: Step[]): string {
   let value = ''
@@ -205,8 +240,7 @@ function compose(steps: Step[]): string {
       continue
     }
     if (step.do === 'file') {
-      const at = value.lastIndexOf('@', caret - 1)
-      const next = insertFileToken(value, caret, step.display, step.absPath, caret - at)
+      const next = pickFile(value, caret, step)
       value = next.value
       caret = next.caret
       continue

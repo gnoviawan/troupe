@@ -35,12 +35,13 @@ sealed interface PendingAttachment {
     ) : PendingAttachment
 }
 
-/** A project file or folder, as the `@` menu lists it. */
-data class FileMention(val display: String, val absPath: String) {
+/** A project file or folder, as the `@` menu lists it: [path] is relative to the project root. */
+data class FileMention(val path: String, val absPath: String) {
     /** A folder (`isFolderTokenPath`): the send writes its bare path and links nothing. */
     val isFolder: Boolean get() = absPath.endsWith("/")
 
-    val token: PromptToken.File get() = PromptToken.File(display, absPath)
+    /** The pill a pick writes: a file by its name, a folder by its path (`use-composer-mentions.ts` `select`). */
+    val token: PromptToken.File get() = PromptToken.File(if (isFolder) path else path.substringAfterLast('/'), absPath)
 }
 
 /** A skill a send cites: the agent reads its body from [path] (`lib/skills-prompt.ts` `FramedSkill`). */

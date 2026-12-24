@@ -101,7 +101,7 @@ class ComposerMenusViewModelTest {
         runCurrent()
         assertEquals("read ${guide.token.raw}", ws.submitted.single().third)
         val wire = ws.submittedBlocks.single()!!.wire
-        assertEquals(ContentBlock.Text("read (docs/guide.md)"), wire.first())
+        assertEquals(ContentBlock.Text("read (guide.md)"), wire.first())
         assertEquals("file:///src/troupe-web/docs/guide.md", (wire.last() as ContentBlock.ResourceLink).uri)
         assertTrue(vm.composer.value.draft.isBlank)
     }
