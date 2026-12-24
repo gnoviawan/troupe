@@ -43,12 +43,22 @@ can_load = os.environ.get("MOCK_LOAD_CAP", "1") == "1"
 fail_load = os.environ.get("MOCK_FAIL_LOAD", "0") == "1"
 gate_file = os.environ.get("MOCK_GATE_FILE", "")
 # "<start>;<id>,<id>": the mode each process starts in and those it offers.
-# With ";mode" or ";option" at the end the agent takes a switch, stays where it
-# is and says so in that way.
-mode, offered, stays = (os.environ.get("MOCK_MODES", "") + ";;").split(";")[:3]
+# With "mode" or "option" in the third part the agent takes a switch, stays where
+# it is and says so in that way. The fourth is the value of its auto_approve
+# option, with "!" at the end when it refuses to change that. Without modes it
+# refuses to switch them.
+mode, offered, stays, approve = (os.environ.get("MOCK_MODES", "") + ";;;").split(";")[:4]
 offered = [m for m in offered.split(",") if m]
+approve, fixed = approve.rstrip("!"), approve.endswith("!")
+
+def approve_option():
+    return [{"id": "auto_approve", "name": "Auto-approve", "type": "select",
+             "currentValue": approve,
+             "options": [{"value": v, "name": v} for v in ("true", "false")]}]
 
 def with_modes(result):
+    if approve:
+        result["configOptions"] = approve_option()
     if offered:
         result["modes"] = {"currentModeId": mode,
                            "availableModes": [{"id": m, "name": m} for m in offered]}
@@ -90,12 +100,23 @@ for line in sys.stdin:
                     "id": "mode", "name": "Mode", "category": "mode", "type": "select",
                     "currentValue": mode,
                     "options": [{"value": m, "name": m} for m in offered]}]}}
+        if not offered:
+            send({"jsonrpc": "2.0", "id": rid, "error": {
+                "code": -32601, "message": "no modes"}})
+            continue
         if stays:
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
                 "sessionId": msg["params"]["sessionId"], "update": says[stays]}})
         else:
             mode = msg["params"]["modeId"]
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
+    elif method == "session/set_config_option":
+        if fixed or not approve or msg["params"]["configId"] != "auto_approve":
+            send({"jsonrpc": "2.0", "id": rid, "error": {
+                "code": -32602, "message": "option refused"}})
+        else:
+            approve = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": {"configOptions": approve_option()}})
     elif method == "session/load":
         if fail_load:
             send({"jsonrpc": "2.0", "id": rid, "error": {
@@ -114,12 +135,18 @@ for line in sys.stdin:
         if task == "finish":
             say(sid, "turn1-done")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        elif task == "gated":
+        elif task.startswith("gated"):
             say(sid, "working-turn1")
             if gate_file:
                 deadline = time.time() + 15.0
                 while not os.path.exists(gate_file) and time.time() < deadline:
                     time.sleep(0.02)
+            if task != "gated":
+                # Its auto_approve option changes to the second word.
+                approve = task.split()[1]
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": sid, "update": {"sessionUpdate": "config_option_update",
+                                                 "configOptions": approve_option()}}})
             say(sid, " turn1-complete")
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif task == "mode":

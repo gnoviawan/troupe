@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::profiles::SubagentProfile;
-use super::run::{RunId, SendRequest};
+use super::run::{RunId, RunState, SendRequest};
 use super::send::send_tests::{
     harness, harness_with_modes, start_req, wait_settled, SendHarness, CHAT,
 };
@@ -54,9 +54,15 @@ impl SendHarness {
 
     /// The runs of this agent start in `mode`.
     fn set_profile_mode(&self, mode: &str) {
-        let profile = serde_json::json!({
-            "id": "mock-sub", "agentId": "mock-sub", "enabled": true, "mode": mode
+        self.set_profile("mode", mode.into());
+    }
+
+    /// The runs of this agent start with `value` for `key` of its profile.
+    fn set_profile(&self, key: &str, value: serde_json::Value) {
+        let mut profile = serde_json::json!({
+            "id": "mock-sub", "agentId": "mock-sub", "enabled": true
         });
+        profile[key] = value;
         let profile: SubagentProfile = serde_json::from_value(profile).unwrap();
         self.engine
             .update_settings(|settings| settings.profiles = vec![profile])
@@ -226,4 +232,114 @@ async fn a_run_that_stays_in_a_mode_that_never_asks_does_not_get_the_groups_work
         let refused = sent.unwrap_err().to_string();
         assert!(refused.contains("did not switch"), "{says}: {refused}");
     }
+}
+
+/// An option can turn every question off in any mode. What counts is the value
+/// the agent has, not the one the profile asked for.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_for_an_asking_group_goes_by_the_options_its_agent_has() {
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    // The agent's own value, with "!" when it refuses another, the profile's,
+    // and whether the agent still asks.
+    for (own, profile, asks) in [
+        ("false", None, true),
+        ("true", None, false),
+        ("true", Some("false"), true),
+        ("true!", Some("false"), false),
+        ("false", Some("true"), false),
+        ("false!", Some("true"), true),
+    ] {
+        let modes = format!("default;default,bypassPermissions;;{own}");
+        let Some(test) = harness_with_modes(&modes) else {
+            return;
+        };
+        if let Some(value) = profile {
+            let options = serde_json::json!({ "auto_approve": value });
+            test.set_profile("configOptions", options);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, sink) = rooms(dir.path(), CHAT);
+        let _installed = test_install::install(engine);
+        // The user's own work, which it does either way.
+        sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+        let run = test.starts("mode").await;
+        let mode = Some("mode=default".to_string());
+        assert_eq!(test.mode_of(&run).await, mode, "{own} {profile:?}");
+
+        sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+        let request = SendRequest {
+            subagent_id: run.0.clone(),
+            message: "mode".to_string(),
+            interrupt: false,
+        };
+        let sent = test.engine.send(test.caller.clone(), request).await;
+        let started = test.engine.start(test.caller.clone(), start_req("mode"));
+        let started = started.await;
+        if asks {
+            sent.expect("message sent");
+            assert_eq!(test.mode_of(&run).await, mode, "{own} {profile:?}");
+            let started = started.expect("run starts").run;
+            assert_eq!(test.mode_of(&started).await, mode, "{own} {profile:?}");
+            continue;
+        }
+        for refused in [
+            sent.unwrap_err().to_string(),
+            started.unwrap_err().to_string(),
+        ] {
+            let why = "the option auto_approve turns every question off";
+            assert!(refused.contains(why), "{own} {profile:?}: {refused}");
+        }
+    }
+}
+
+/// The option changes while the run works, before it gets the group's work.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_queued_follow_up_goes_by_the_options_the_agent_has_by_then() {
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    for (before, by_then) in [("false", "true"), ("true", "false")] {
+        let modes = format!("default;default,bypassPermissions;;{before}");
+        let Some(test) = harness_with_modes(&modes) else {
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let (engine, sink) = rooms(dir.path(), CHAT);
+        let _installed = test_install::install(engine);
+        sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+        let run = test.starts(&format!("gated {by_then}")).await;
+        sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+        test.says(&run, "mode").await;
+        test.release();
+        let settled = wait_settled(&test.engine, &test.caller, &run).await;
+        if by_then == "false" {
+            assert_eq!(settled.result.as_deref(), Some("mode=default"));
+            continue;
+        }
+        assert_eq!(settled.state, RunState::Failed);
+        let error = settled.error.expect("an error");
+        assert!(error.contains("the option auto_approve"), "{error}");
+    }
+}
+
+/// Its profile names a mode, which such an agent refuses.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_whose_session_names_no_modes_works_for_an_asking_group() {
+    let Some(test) = harness_with_modes("") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    test.set_profile_mode("default");
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, sink) = rooms(dir.path(), CHAT);
+    let _installed = test_install::install(engine);
+    sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+    let run = test.starts("finish").await;
+    assert_eq!(test.mode_of(&run).await, Some("turn1-done".to_string()));
+    test.says(&run, "finish").await;
+    assert_eq!(test.mode_of(&run).await, Some("turn1-done".to_string()));
 }

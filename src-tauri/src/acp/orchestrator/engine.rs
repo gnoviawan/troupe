@@ -26,7 +26,7 @@ use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
-use crate::crew::child_asking::ChildModes;
+use crate::crew::child_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
@@ -576,8 +576,8 @@ impl OrchestratorEngine {
                 },
             )
             .await;
-        let (session, offered, advertised) = match created {
-            Ok(created) => (created.session_id, created.modes, created.config_options),
+        let (session, advertised) = match created {
+            Ok(created) => (created.session_id, created.config_options),
             Err(error) => {
                 log::warn!("[orchestrator] run {run_log} session/new failed: {error}");
                 return Err(StartError::SpawnFailed(error));
@@ -604,9 +604,8 @@ impl OrchestratorEngine {
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
         }
-        let modes = ChildModes::read(&profile, offered.as_ref(), advertised.as_deref());
         if work.asking().is_some() {
-            let asks = modes.ask_first(&self.manager, &child_agent, &session);
+            let asks = ask_first(&self.manager, &child_agent, &session);
             asks.await.map_err(StartError::SpawnFailed)?;
         }
 
@@ -649,7 +648,6 @@ impl OrchestratorEngine {
         let lease = ChildLease {
             manager: self.manager.clone(),
             child: child_agent,
-            modes,
         };
         self.handle.spawn(async move {
             engine.supervise(supervise_run, lease, started).await;
