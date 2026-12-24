@@ -1862,6 +1862,7 @@ pub fn run() {
             let (antigravity_limit, antigravity_limit_inbox) =
                 acp::antigravity_limit::AntigravityLimitHandle::channel();
             let orchestrator_wake = acp::orchestrator::wake_sink();
+            let crew_rooms = crew::rooms::RoomsSink::new();
             let (ws_relay, acp_manager) = match &session_persistence {
                 Some(persistence) => {
                     let relay = Arc::new(WsRelaySink::with_persistence(
@@ -1876,6 +1877,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(persistence),
                             Arc::clone(&claude_agent_service),
@@ -1895,6 +1897,7 @@ pub fn run() {
                                 codex_limit.sink(),
                                 antigravity_limit.sink(),
                                 orchestrator_wake.clone(),
+                                crew_rooms.clone(),
                             ],
                             Arc::clone(&claude_agent_service),
                             Arc::clone(&codex_agent_service),
@@ -2004,12 +2007,24 @@ pub fn run() {
             );
             // The Crew record lives beside the orchestrator settings; the
             // shared-live web server reuses this store.
-            crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            let crew_store = crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            crew::rooms::install(
+                &app_data_dir,
+                Arc::clone(&acp_manager),
+                Arc::clone(&ws_relay),
+                crew_rooms,
+            );
+            crew::follow_up::resume_queued(
+                &acp_manager,
+                &ws_relay,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
+            );
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));
             let mcp_servers = automation::mcp::store_servers(mcp_store);
-            match automation::service::AutomationService::open(
+            let automations = match automation::service::AutomationService::open(
                 &app_data_dir,
                 Arc::clone(&acp_manager),
                 project_roots,
@@ -2041,10 +2056,14 @@ pub fn run() {
                         Arc::downgrade(&service),
                         Arc::clone(&ws_relay),
                     ));
-                    automation::service::install(service);
+                    Some(service)
                 }
-                Err(error) => log::error!("[Automation] unavailable: {error}"),
-            }
+                Err(error) => {
+                    log::error!("[Automation] unavailable: {error}");
+                    None
+                }
+            };
+            crew::rooms::start_queue(automations, tauri::async_runtime::handle().inner());
 
             // Host-owned browser policy (allow-list, pre-approvals, global
             // profile switch). The relay sink carries `browser_policy_changed`

@@ -71,7 +71,7 @@ struct RoutinePayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RunNowPayload {
+struct RoutineAtPayload {
     routine_id: String,
     revision: Option<u64>,
 }
@@ -167,7 +167,7 @@ pub(super) fn unavailable(id: String) -> WsReply {
     )
 }
 
-fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
+pub(super) fn parse<T: serde::de::DeserializeOwned>(payload: &Value) -> Result<T, Refusal> {
     // The error may quote what was sent, so it goes back and is not logged.
     serde_json::from_value(payload.clone())
         .map_err(|error| Refusal::invalid(format!("malformed routine request: {error}")))
@@ -339,7 +339,7 @@ fn answer(
             routine(service.routine_seen(&AutomationId::from(asked.routine_id)))
         }
         "crew_routine_run_now" => {
-            let asked: RunNowPayload = parse(payload)?;
+            let asked: RoutineAtPayload = parse(payload)?;
             let run =
                 service.run_routine_now(&AutomationId::from(asked.routine_id), asked.revision)?;
             Ok(json!({ "run": run }))
@@ -350,8 +350,8 @@ fn answer(
             Ok(json!({ "cancelled": cancelled }))
         }
         "crew_routine_delete" => {
-            let asked: RoutinePayload = parse(payload)?;
-            service.delete_routine(&AutomationId::from(asked.routine_id))?;
+            let asked: RoutineAtPayload = parse(payload)?;
+            service.delete_routine(&AutomationId::from(asked.routine_id), asked.revision)?;
             Ok(json!({}))
         }
         other => Err(Refusal::invalid(format!("unknown routine request {other}"))),
@@ -396,7 +396,7 @@ fn save(
     };
     // Let go while this saved: that cleanup may have missed the routine.
     if crew.state().member(member.as_str()).is_none() {
-        service.delete_routine(&saved.id)?;
+        service.delete_routine(&saved.id, None)?;
         return Err(Refusal::unknown_member(member.as_str()));
     }
     Ok(Ok(saved))

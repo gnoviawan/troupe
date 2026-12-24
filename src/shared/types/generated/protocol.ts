@@ -1479,8 +1479,12 @@ export type WsError = {
    * store and install handlers.
    */
   code: string
-  /** Set on `project_busy`: the live entities bound to the project. */
-  details?: ProjectBusyDetails
+  /**
+   * What else the client needs, shaped by `code`: `ProjectBusyDetails` on
+   * `project_busy`, `{currentRevision}` on `REVISION_CONFLICT`, `{issues}`
+   * on `VALIDATION_ERROR`. Hosts add shapes, so any JSON is accepted.
+   */
+  details?: unknown
   message: string
 }
 
@@ -1820,6 +1824,8 @@ export type WsRequestType =
   | 'crew_routine_cancel_run'
   | 'crew_routine_delete'
   | 'crew_routine_ask'
+  | 'crew_app_checks'
+  | 'crew_app_sample'
   | 'crew_initiative'
   | 'crew_initiative_set'
   | 'crew_look_save'
@@ -1831,6 +1837,12 @@ export type WsRequestType =
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
+  | 'crew_group_messages'
+  | 'crew_group_send'
+  | 'crew_turn_stop'
+  | 'crew_turn_retry'
+  | 'crew_turn_continue'
+  | 'crew_handoffs'
   | 'crew_set_paused'
   | 'crew_member_open_chat'
   | 'crew_member_memory'
@@ -2012,6 +2024,8 @@ export const WsRequestTypeValues = [
   'crew_routine_cancel_run',
   'crew_routine_delete',
   'crew_routine_ask',
+  'crew_app_checks',
+  'crew_app_sample',
   'crew_initiative',
   'crew_initiative_set',
   'crew_look_save',
@@ -2023,6 +2037,12 @@ export const WsRequestTypeValues = [
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
+  'crew_group_messages',
+  'crew_group_send',
+  'crew_turn_stop',
+  'crew_turn_retry',
+  'crew_turn_continue',
+  'crew_handoffs',
   'crew_set_paused',
   'crew_member_open_chat',
   'crew_member_memory',

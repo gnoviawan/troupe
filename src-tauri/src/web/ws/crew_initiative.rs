@@ -9,7 +9,8 @@ use super::crew_routines::{on_crew, unavailable, Refusal};
 use super::*;
 use crate::automation::events::{AppItems, EventTrigger};
 use crate::automation::initiative::{
-    Answer, Hire, Hours, Idea, IdeaState, Level, SettingsChange, MAX_EDITED_TEXT_BYTES,
+    hides_something, Answer, Hire, Hours, Idea, IdeaState, Level, SettingsChange,
+    MAX_EDITED_TEXT_BYTES,
 };
 use crate::automation::looks::CrewIdea;
 use crate::automation::model::AutomationId;
@@ -322,6 +323,24 @@ fn delete_look(payload: &Value, service: &AutomationService) -> Result<Value, Re
     Ok(json!({}))
 }
 
+/// The text a person wrote over an idea's own. What does not show is refused
+/// and not taken out: what runs is what the person saw.
+fn edited_text(text: &str) -> Result<String, Refusal> {
+    let text = text.replace("\r\n", "\n").trim().to_string();
+    if text.is_empty() || text.len() > MAX_EDITED_TEXT_BYTES {
+        return Err(Refusal::invalid(format!(
+            "text must contain 1 to {MAX_EDITED_TEXT_BYTES} bytes"
+        )));
+    }
+    let breaks_text = |c: char| {
+        c.is_control() && !matches!(c, '\n' | '\t') || matches!(c, '\u{2028}' | '\u{2029}')
+    };
+    if hides_something(&text) || text.contains(breaks_text) {
+        return Err(Refusal::invalid("the text has characters that do not show"));
+    }
+    Ok(text)
+}
+
 async fn start(
     payload: &Value,
     env: &HandlerEnv,
@@ -329,15 +348,7 @@ async fn start(
     crew: &Arc<CrewStore>,
 ) -> Result<Value, Refusal> {
     let asked: StartPayload = parse(payload)?;
-    let text = asked.text.map(|text| text.trim().to_string());
-    if text
-        .as_ref()
-        .is_some_and(|text| text.is_empty() || text.len() > MAX_EDITED_TEXT_BYTES)
-    {
-        return Err(Refusal::invalid(format!(
-            "text must contain 1 to {MAX_EDITED_TEXT_BYTES} bytes"
-        )));
-    }
+    let text = asked.text.as_deref().map(edited_text).transpose()?;
     let idea = known_idea(service, crew, &asked.idea_id)?;
     let host = IdeaHost {
         acp: Arc::clone(&env.acp),

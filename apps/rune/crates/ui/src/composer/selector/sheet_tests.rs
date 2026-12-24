@@ -1,232 +1,259 @@
-//! The phone sheet's layout and what its account rows send, over the panel's sample data.
+//! The phone sheet's layout and what its rows send, over the panel's sample data.
 
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use rune::{El, ElementInfo, Env, Runtime, col, icon};
+use model::compact::CompactPhase;
+use rune::{El, ElementInfo, Env, Runtime, col};
 
-use super::sheet::{SheetAct, SheetHooks, SheetRoute, SheetSpec, sheet_body};
 use super::samples::{self, Fields, Sample};
-use super::{SelectorAct, SelectorHooks};
+use super::sheet::{CompactView, ContextUse, HEIGHT, KEY, sheet_body};
+use super::{MODE_OPTION, SelectorAct, SelectorHooks};
 use crate::composer::account_chip::{AccountAct, AccountChipView, ChipDot};
 
 struct S {
     sample: Sample,
     fields: Fields,
-    routes: Vec<SheetRoute>,
     account: AccountChipView,
     armed: bool,
+    more: bool,
+    flyout: Option<String>,
     context: Option<u32>,
-    acts: Vec<SheetAct>,
+    width: f32,
+    acts: Vec<SelectorAct>,
+    compacts: usize,
 }
 
 fn empty(s: &mut S) -> &mut rune::TextEdit {
     &mut s.fields.empty
 }
 
-fn hooks() -> SheetHooks<S> {
-    SheetHooks {
-        selector: SelectorHooks {
-            act: Rc::new(|s: &mut S, act, _| s.acts.push(SheetAct::Selector(act))),
-            search_edit: Rc::new(|s: &mut S| &mut s.fields.search),
-            api_key_edit: Rc::new(empty),
-            gateway_url_edit: Rc::new(empty),
-            gateway_key_edit: Rc::new(empty),
-            factory_key_edit: Rc::new(empty),
-        },
+fn hooks() -> SelectorHooks<S> {
+    SelectorHooks {
         act: Rc::new(|s: &mut S, act, _| s.acts.push(act)),
-        provider_edit: Rc::new(empty),
+        search_edit: Rc::new(|s: &mut S| &mut s.fields.search),
+        api_key_edit: Rc::new(empty),
+        gateway_url_edit: Rc::new(empty),
+        gateway_key_edit: Rc::new(empty),
+        factory_key_edit: Rc::new(empty),
     }
 }
 
-/// The body in the 12 points of padding the sheet gives it.
+/// The body in a sheet of its own height, with the chat's mode among the options.
 fn view(s: &S, _: &mut rune::Cx<S>) -> El {
     let t = theme::tokens(theme::DEFAULT_FAMILY, true);
-    let mut selector = samples::spec(s.sample, "chat", &s.fields);
-    selector.account = Some(s.account.clone());
-    selector.armed = s.armed;
-    let spec = SheetSpec {
-        selector,
-        routes: &s.routes,
-        provider_edit: &s.fields.empty,
-        mode: None,
-        model_counts: BTreeMap::new(),
-        context: s.context.map(|percent| super::sheet::ContextUse { percent, compact: Some(super::sheet::CompactView { phase: model::compact::CompactPhase::Idle, blocked: false }) }),
-        glyph: &|_, size| icon(&theme::icons::BOT, size),
-    };
-    col().w_full().px(12.0).gap(8.0).children(sheet_body(t, &spec, &hooks()).children)
+    let mut spec = samples::spec(s.sample, KEY, &s.fields);
+    spec.phone_sheet = true;
+    spec.touch = true;
+    spec.account = spec.account.map(|a| AccountChipView { open: a.open, ..s.account.clone() });
+    spec.armed |= s.armed;
+    spec.options_open |= s.more;
+    spec.open_flyout.clone_from(&s.flyout);
+    let mode = samples::radio("mode", "Mode", "bypassPermissions", &["default", "bypassPermissions"]);
+    spec.edit_sections.extend(match mode {
+        model::selector::ChoiceSection::Radio { id, label, value, choices, .. } => {
+            Some(model::selector::ChoiceSection::Radio { id, option_id: MODE_OPTION.to_owned(), label, value, choices })
+        }
+        model::selector::ChoiceSection::Toggle { .. } => None,
+    });
+    let context = s.context.map(|percent| ContextUse { percent, compact: Some(CompactView { phase: CompactPhase::Idle, blocked: false }) });
+    let mut above = Vec::new();
+    let body = sheet_body(t, &spec, context, s.width, &hooks(), Rc::new(|s: &mut S, _| s.compacts += 1), &mut above);
+    crate::overlay::root(col().w(s.width).h(HEIGHT - 48.0).child(body), above)
 }
 
-fn sheet(sample: Sample, routes: Vec<SheetRoute>, account: AccountChipView, width: f32) -> Runtime<S> {
-    let state = S { sample, fields: Fields::of(sample), routes, account, armed: false, context: None, acts: Vec::new() };
-    let mut rt = Runtime::new(state, view, (width, 1600.0), Env::new(true, 1.0));
-    rt.frame(0.0);
-    rt.frame(0.016);
+fn sheet(sample: Sample, width: f32) -> Runtime<S> {
+    let state = S {
+        sample,
+        fields: Fields::of(sample),
+        account: samples::account(false),
+        armed: false,
+        more: false,
+        flyout: None,
+        context: None,
+        width,
+        acts: Vec::new(),
+        compacts: 0,
+    };
+    let mut rt = Runtime::new(state, view, (width, 844.0), Env::new(true, 1.0));
+    settle(&mut rt);
     rt
 }
 
-fn at(rt: &Runtime<S>, key: &str) -> ElementInfo {
-    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no element keyed {key}"))
+/// The sheet of the sample chat after `change`.
+fn with(change: impl Fn(&mut S)) -> Runtime<S> {
+    let mut rt = sheet(Sample::Main, 390.0);
+    rt.update(|s, _| change(s));
+    settle(&mut rt);
+    rt
 }
 
-fn press(rt: &mut Runtime<S>, key: &str) {
-    let r = at(rt, key).rect;
+fn settle(rt: &mut Runtime<S>) {
+    for _ in 0..30 {
+        rt.frame(0.016);
+    }
+}
+
+fn find(rt: &Runtime<S>, part: &str) -> Option<ElementInfo> {
+    let key = format!("{KEY}-{part}");
+    rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&key) && !e.exiting)
+}
+
+fn at(rt: &Runtime<S>, part: &str) -> ElementInfo {
+    find(rt, part).unwrap_or_else(|| panic!("no element keyed {KEY}-{part}"))
+}
+
+fn press(rt: &mut Runtime<S>, part: &str) {
+    let r = at(rt, part).rect;
     let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     rt.pointer_down(x, y);
     rt.pointer_up(x, y);
-    rt.frame(0.032);
+    settle(rt);
 }
 
-fn shows(rt: &Runtime<S>, words: &str) -> bool {
-    rt.elements().iter().any(|e| e.text.as_deref() == Some(words))
+fn shown(rt: &Runtime<S>, words: &str) -> Option<ElementInfo> {
+    rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words) && !e.exiting)
 }
 
 #[test]
-fn the_actions_of_a_failed_list_wrap_inside_the_card() {
-    for width in [320.0, 390.0] {
-        let rt = sheet(Sample::SignIn, Vec::new(), samples::account(false), width);
-        let bars = ["fallback", "sign-in", "retry"].map(|a| at(&rt, &format!("model-sheet-failed-{a}")).rect);
-        for r in bars {
-            assert!(r[0] >= 12.0 && r[0] + r[2] <= width - 12.0, "inside the card at {width}: {r:?}");
-            assert_eq!(r[3], 44.0);
+fn the_sheet_and_its_providers_keep_their_place_whatever_the_list_shows() {
+    let main = sheet(Sample::Main, 390.0);
+    let parts = ["tab-favorites", "selector-search-band", "selector-strip"];
+    let providers = [samples::CLAUDE, samples::CODEX, samples::GEMINI, samples::DROID].map(|id| format!("tab-{id}"));
+    for sample in Sample::ALL {
+        let rt = sheet(sample, 390.0);
+        for part in parts.into_iter().chain(providers.iter().map(String::as_str)) {
+            assert_eq!(at(&rt, part).rect, at(&main, part).rect, "{sample:?}: {part}");
         }
-        assert!(bars[2][1] >= bars[0][1] + 44.0, "Try again takes a line of its own at {width}: {bars:?}");
     }
 }
 
 #[test]
-fn the_usage_row_shows_the_reading_nearest_its_limit_and_opens_the_accounts() {
-    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
-    assert!(shows(&rt, "42%") && shows(&rt, "5-hour limit · Work"));
-    press(&mut rt, "model-sheet-account");
-    assert_eq!(rt.state.acts, [SheetAct::Push(SheetRoute::Accounts)]);
-
-    let mut weekly = samples::account(true);
-    weekly.readings[0].tone = model::settings::accounts::UsageTone::Normal;
-    let rt = sheet(Sample::Main, Vec::new(), weekly, 390.0);
-    assert!(shows(&rt, "81%"), "the weekly window is the one near its limit");
-    assert!(shows(&rt, "Weekly limit · 5-hour 86% · Personal"), "the other one keeps its place under it");
-}
-
-#[test]
-fn the_account_of_the_chats_agent_leaves_while_a_switch_waits() {
-    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
-    let has = |rt: &Runtime<S>| rt.elements().iter().any(|e| e.key.as_deref() == Some("model-sheet-account") && !e.exiting);
-    assert!(has(&rt));
-    rt.update(|s, _| s.armed = true);
-    rt.frame(0.032);
-    assert!(!has(&rt), "the next message goes to another agent");
-}
-
-#[test]
-fn an_account_that_cannot_run_says_why_and_one_that_changes_is_off() {
-    let mut out = samples::account(false);
-    out.readings.clear();
-    out.dot = ChipDot::SignedOut;
-    out.not_ready = Some("Signed out");
-    let rt = sheet(Sample::Main, Vec::new(), out, 390.0);
-    assert!(shows(&rt, "Signed out · Work"));
-    assert!(at(&rt, "model-sheet-account").label.is_some_and(|l| l.starts_with("Account, Signed out.")));
-
-    let mut changing = samples::account(false);
-    changing.switching = true;
-    let mut rt = sheet(Sample::Main, Vec::new(), changing, 390.0);
-    assert!(at(&rt, "model-sheet-account").disabled);
-    press(&mut rt, "model-sheet-account");
-    assert!(rt.state.acts.is_empty());
-}
-
-#[test]
-fn the_accounts_send_what_the_panels_list_sends() {
-    let mut rt = sheet(Sample::Main, vec![SheetRoute::Accounts], samples::account(false), 390.0);
-    assert!(at(&rt, "model-sheet-account-client").disabled, "a signed-out account cannot be picked");
-    for key in ["model-sheet-account-follow", "model-sheet-account-work", "model-sheet-manage-accounts"] {
-        assert!(at(&rt, key).rect[3] >= 44.0, "{key} is a touch target");
-    }
-    for key in ["model-sheet-account-client", "model-sheet-account-personal", "model-sheet-account-follow", "model-sheet-manage-accounts"] {
-        press(&mut rt, key);
-    }
-    let sent = [AccountAct::Choose(Some("personal".into())), AccountAct::Choose(None), AccountAct::Manage]
-        .map(|act| SheetAct::Selector(SelectorAct::Account { provider: "claude", act }));
-    assert_eq!(rt.state.acts, sent);
-}
-
-#[test]
-fn a_row_is_as_tall_as_its_own_words() {
-    let rt = sheet(Sample::Main, vec![SheetRoute::Accounts], samples::account(false), 320.0);
-    let [short, wrapped] = ["follow", "client"].map(|id| at(&rt, &format!("model-sheet-account-{id}")).rect[3]);
-    assert!(wrapped >= short + 20.0, "the detail that wraps makes its own row taller: {short} {wrapped}");
-}
-
-#[test]
-fn every_model_row_starts_with_its_agents_icon() {
-    let rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
-    let row = at(&rt, "model-sheet-model-Opus 4.5");
-    let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Opus 4.5") && e.rect[1] >= row.rect[1]).expect("the title");
-    assert_eq!(title.rect[0] - row.rect[0], 14.0 + 16.0 + 12.0);
-}
-
-#[test]
-fn every_state_keeps_the_phones_text_and_button_size_inside_320_points() {
-    let setup = || vec![SheetRoute::Setup("codex".to_owned())];
-    for (sample, routes) in [
-        (Sample::Main, vec![]),
-        (Sample::Stale, vec![]),
-        (Sample::Error, vec![]),
-        (Sample::Busy, vec![]),
-        (Sample::BusyWait, vec![]),
-        (Sample::Install, vec![]),
-        (Sample::Installing, vec![]),
-        (Sample::Setup, setup()),
-        (Sample::SetupSignIn, setup()),
-    ] {
-        let rt = sheet(sample, routes, samples::account(false), 320.0);
+fn every_state_keeps_the_phones_text_and_a_fingers_targets_inside_320_points() {
+    for sample in Sample::ALL {
+        let rt = sheet(sample, 320.0);
         let buttons: Vec<String> = rt.elements().into_iter().filter(|e| e.role == "button").map(|e| e.path).collect();
+        let glyphs = at(&rt, "selector-rail").path;
         for e in rt.elements() {
-            if e.text.as_deref().is_some_and(|w| !w.is_empty()) {
+            // A provider's letter stands in for its logo.
+            if e.text.as_deref().is_some_and(|w| w.chars().count() > 1) && !e.path.starts_with(&glyphs) {
                 let (size, weight) = e.text_style.as_ref().map(|s| (s.size, s.weight)).expect("a text style");
                 // A `Button` sets its own words at 14/500.
                 let on_a_button = (size, weight) == (14.0, 500.0) && buttons.iter().any(|b| e.path.starts_with(b));
                 assert!(size >= 15.0 || on_a_button, "{sample:?}: {:?} is {size} points", e.text);
-                assert!(e.rect[0] + e.rect[2] <= 308.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.text, e.rect);
+                assert!(e.rect[0] + e.rect[2] <= 320.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.text, e.rect);
             }
-            if e.role == "button" || (e.role == "textbox" && e.key.as_deref() != Some("model-sheet-search")) {
+            if e.role == "button" || e.role == "tab" {
                 assert!(e.target[3] >= 44.0, "{sample:?}: {:?} {:?} is {} high", e.key, e.label, e.target[3]);
-                assert!(e.rect[0] >= 11.5 && e.rect[0] + e.rect[2] <= 308.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.key, e.rect);
+                assert!(e.rect[0] >= -0.5 && e.rect[0] + e.rect[2] <= 320.5, "{sample:?}: {:?} leaves the sheet: {:?}", e.key, e.rect);
             }
         }
     }
 }
 
 #[test]
-fn the_context_reading_warns_as_it_nears_the_limit() {
-    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
-    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 390.0);
-    for (percent, ink) in [(41, c.muted_foreground), (80, c.warning), (100, c.destructive)] {
-        rt.update(|s, _| s.context = Some(percent));
-        rt.frame(0.032);
-        rt.settle_all();
-        rt.frame(0.048);
-        let words = format!("{percent}%");
-        let value = rt.elements().into_iter().find(|e| e.text.as_deref() == Some(&words)).expect("the reading");
-        assert_eq!(value.text_color, Some(ink), "{percent}%");
+fn a_star_shows_without_a_pointer_and_no_row_is_highlighted() {
+    let rt = sheet(Sample::Search, 390.0);
+    assert_eq!(at(&rt, "search-own-Sonnet 4.5-star").opacity, 1.0);
+    assert_eq!(at(&rt, "search-own-Sonnet 4.5").fill.a, 0.0, "arrows are a keyboard's");
+}
+
+#[test]
+fn the_account_shows_its_nearest_limit_and_opens_the_accounts() {
+    let mut rt = sheet(Sample::Main, 390.0);
+    assert!(shown(&rt, "5h 42%").is_some() && shown(&rt, "Work").is_some());
+    press(&mut rt, "account");
+    let act = |act| SelectorAct::Account { provider: "claude", act };
+    assert_eq!(rt.state.acts, [act(AccountAct::Open(true))]);
+
+    let rt = with(|s| {
+        s.account = samples::account(true);
+        s.account.readings[0].tone = model::settings::accounts::UsageTone::Normal;
+    });
+    assert!(shown(&rt, "Wk 81%").is_some(), "the weekly window is the one near its limit");
+
+    let mut rt = sheet(Sample::Accounts, 390.0);
+    assert!(at(&rt, "account-row-client").disabled, "a signed-out account cannot be picked");
+    for part in ["account-row-client", "account-row-personal", "account-row-follow", "account-manage"] {
+        press(&mut rt, part);
     }
+    assert_eq!(rt.state.acts, [AccountAct::Choose(Some("personal".into())), AccountAct::Choose(None), AccountAct::Manage].map(act));
+}
+
+#[test]
+fn an_account_that_cannot_run_says_why_and_one_that_changes_waits() {
+    let rt = with(|s| {
+        s.account.readings.clear();
+        s.account.dot = ChipDot::SignedOut;
+        s.account.not_ready = Some("Signed out");
+    });
+    assert!(shown(&rt, "Signed out").is_some());
+    let mut rt = with(|s| s.account.switching = true);
+    press(&mut rt, "account");
+    assert!(rt.state.acts.is_empty());
+    let rt = with(|s| s.armed = true);
+    assert!(find(&rt, "account").is_none(), "while a switch waits, the next message goes to another agent");
+}
+
+#[test]
+fn more_options_hold_the_mode_and_a_mode_that_asks_for_nothing_warns() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    let mut rt = sheet(Sample::Main, 390.0);
+    assert!(find(&rt, "opt-fast").is_some() && find(&rt, "opt-mode").is_none(), "Fast mode alone shares the model's line");
+    press(&mut rt, "options-more");
+    assert_eq!(rt.state.acts, [SelectorAct::ShowOptions(true)]);
+    let mut rt = with(|s| s.more = true);
+    assert_eq!(shown(&rt, "bypassPermissions").and_then(|e| e.text_color), Some(c.warning));
+    press(&mut rt, "opt-mode");
+    assert_eq!(rt.state.acts, [SelectorAct::ToggleFlyout(Some("mode".into()))]);
+    let mut rt = with(|s| (s.more, s.flyout) = (true, Some("mode".into())));
+    let risky = at(&rt, "opt-flyout-mode-mode-bypassPermissions").path;
+    assert!(rt.elements().iter().any(|e| e.path.starts_with(&risky) && e.text_color == Some(c.warning)), "before it is picked, too");
+    press(&mut rt, "opt-flyout-mode-mode-default");
+    assert_eq!(rt.state.acts, [SelectorAct::SetOption { option_id: MODE_OPTION.into(), value: "default".into() }]);
+}
+
+#[test]
+fn the_context_ends_the_options_and_warns_as_it_nears_the_limit() {
+    let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
+    for (percent, ink) in [(41, c.muted_foreground), (80, c.warning), (100, c.destructive)] {
+        let mut rt = with(|s| (s.more, s.context) = (true, Some(percent)));
+        let value = shown(&rt, &format!("{percent}%")).expect("the reading");
+        assert_eq!(value.text_color, Some(ink), "{percent}%");
+        let compact = at(&rt, "compact").rect;
+        assert!(compact[0] - (value.rect[0] + value.rect[2]) >= 8.0, "{:?} {compact:?}", value.rect);
+        press(&mut rt, "compact");
+        assert_eq!(rt.state.compacts, 1);
+    }
+}
+
+#[test]
+fn a_favorite_names_its_agent_on_its_second_line() {
+    let rt = sheet(Sample::Favorites, 390.0);
+    assert!(rt.elements().iter().filter_map(|e| e.text.as_deref()).any(|t| t == "Codex" || t.starts_with("Codex · ")));
+}
+
+#[test]
+fn an_effort_track_keeps_a_fingers_targets() {
+    let levels = |n: usize| -> Vec<model::selector::OptionChoice> {
+        (1..=n).map(|i| model::selector::OptionChoice { value: i.to_string(), name: i.to_string(), description: None, unavailable: false }).collect()
+    };
+    let (phone, pointer) = (super::rows::Scale { touch: true, phone: true }, super::rows::Scale { touch: false, phone: false });
+    let fits = |n: usize, scale| super::options::fits_track(&levels(n), 296.0, scale);
+    assert!(fits(6, phone) && !fits(8, phone), "8 levels are 34 points each, so they open a menu");
+    assert!(fits(8, pointer));
 }
 
 #[test]
 fn the_search_field_shows_its_edge() {
     let c = &theme::tokens(theme::DEFAULT_FAMILY, true).colors;
-    let rt = sheet(Sample::ManyModels, Vec::new(), samples::account(false), 390.0);
-    assert!(rt.elements().iter().any(|e| e.border_color == Some(c.field_border) && e.rect[3] == 44.0));
+    let field = at(&sheet(Sample::ManyModels, 390.0), "selector-search-band");
+    assert_eq!((field.border_color, field.rect[3]), (Some(c.field_border), 44.0));
 }
 
 #[test]
-fn compact_keeps_off_the_context_reading() {
-    let mut rt = sheet(Sample::Main, Vec::new(), samples::account(false), 320.0);
-    rt.update(|s, _| s.context = Some(41));
-    rt.frame(0.032);
-    rt.frame(0.048);
-    let reading = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("41%")).expect("the reading").rect;
-    let compact = at(&rt, "model-sheet-compact").rect;
-    assert!(compact[0] - (reading[0] + reading[2]) >= 8.0, "{reading:?} {compact:?}");
+fn a_finger_reads_a_models_description_under_its_name() {
+    let rt = sheet(Sample::Main, 390.0);
+    let row = at(&rt, "model-Opus 4.5").rect;
+    let words = shown(&rt, "Most capable for hard work").expect("the description").rect;
+    assert!(words[1] > row[1] && words[1] + words[3] <= row[1] + row[3], "{words:?} in {row:?}");
 }

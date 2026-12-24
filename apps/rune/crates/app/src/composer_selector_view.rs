@@ -5,11 +5,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use model::selector::{
-    self as sel, AgentGroup, AgentRail, AgentTab, CatalogSource, ChoiceSection, ModelCatalog, ModelStatus, PanelInputs, PrepareError,
+    self as sel, AgentGroup, AgentTab, CatalogSource, ChoiceSection, ModelCatalog, ModelStatus, PanelInputs, PrepareError,
     PanelProjection, PanelView, StoredConfig, SupportedEntry,
 };
 use serde_json::{Value, json};
-use ui::composer::controls::UsageView;
 use ui::composer::selector::SelectorSpec;
 use ui::composer::view::Place;
 
@@ -337,11 +336,11 @@ impl State {
     }
 
     /// The open panel's projection for `host` (`useSelectorPanelState`).
-    pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx, phone: bool) -> PanelProjection {
+    pub(crate) fn selector_projection(&self, host: &Host, ctx: &SelectorCtx) -> PanelProjection {
         let empty = sel::PanelUiState::default();
         let ui = self.draft(host).map_or(&empty, |d| &d.selector);
         let model_status = self.launcher_model_status(host, ctx);
-        self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref(), phone)
+        self.project_selector(ctx, ui, self.selector_blocked(host), model_status.as_ref())
     }
 
     /// `useSelectorPanelState` over any selector: a composer's or a sub-agent profile's, each
@@ -352,22 +351,19 @@ impl State {
         ui: &sel::PanelUiState,
         blocked: bool,
         model_status: Option<&ModelStatus>,
-        phone: bool,
     ) -> PanelProjection {
         let controls = ctx.controls();
         let catalog = ctx.catalog();
         let model_option = controls.model_option.clone().or_else(|| catalog.as_ref().map(option_of));
         let model_value = catalog.as_ref().and_then(|c| c.current_value.clone());
         let live_values = ctx.live_values();
-        let view = ui.view.clone().filter(|v| v != sel::MORE_AGENTS_VIEW);
+        let view = ui.viewed_agent();
         let other = view
-            .as_deref()
             .filter(|v| !sel::same_config(Some(v), ctx.effective()) && !sel::same_config(Some(v), ctx.current.as_deref()));
         let known = |id: &str| sel::known_catalog(&self.session.chat.acp, &self.session.composer.selector.catalogs, &ctx.cwd, id);
         let cached = |id: &str| self.cached_options(id).0;
         let favorites = self.session.composer.selector.favorites.list().to_vec();
         let updates = BTreeSet::new();
-        let tab_width = |tab: &AgentTab| ui::composer::selector::tab_width(&tab.name, sel::agent_tab_selected(tab, ctx.current.as_deref()));
         let other_catalog = other.and_then(known);
         let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
         project(
@@ -389,9 +385,6 @@ impl State {
                 other_catalog,
                 other_error: other_error.as_ref(),
                 favorites: &favorites,
-                tab_room: (!phone).then(|| ui::composer::selector::tab_room(&tab_width)),
-                stable_tab_capacity: phone.then(|| sel::agent_track_capacity(AgentRail::Top, true, None)),
-                reserve_more_tab: false,
                 update_agent_ids: &updates,
                 known_catalog: &known,
                 cached_options_of: &cached,
@@ -419,7 +412,7 @@ impl State {
         let draft = self.draft(host).unwrap_or(&self.session.composer.empty);
         let phone = place == Place::Phone;
         let ctx = self.selector_ctx(host);
-        let projection = self.selector_projection(host, &ctx, phone);
+        let projection = self.selector_projection(host, &ctx);
         let pill = self.selector_pill(&ctx, &projection, None);
         let (_, turn_busy) = self.selector_gate(host);
         let capabilities = match host {
@@ -441,10 +434,10 @@ impl State {
         let models_refreshing = refresh_target
             .as_ref()
             .is_some_and(|target| self.session.chat.acp.prepare_status(target, &ctx.cwd).preparing);
-        // Another agent asks for a sign-in: the panel opens its setup (the phone sheet has its own
-        // way there).
+        let search_loading = self.selector_search_waits(&ctx, &draft.selector, &projection).into_iter().collect();
+        // Another agent asks for a sign-in: the panel opens its setup.
         let other_sign_in = match &projection.view {
-            PanelView::Error { sign_in_tab: Some(tab), .. } if !phone => {
+            PanelView::Error { sign_in_tab: Some(tab), .. } => {
                 self.sign_in_view(host, &tab.config_id, &tab.name, &ctx.cwd, draft)
             }
             _ => None,
@@ -463,24 +456,23 @@ impl State {
             armed_name: pill.armed_name,
             current_config_id: ctx.current.clone(),
             opens_below: place == Place::Start,
+            pinned: draft.selector.pinned,
             account: self.account_view(host),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
-            // `shouldShowSessionUsage`: the ring's own rule.
-            context_summary: self.usage_view(host).filter(UsageView::shown).map(|u| u.summary()),
             capabilities,
             pinned_name: pill.model_name.unwrap_or_default(),
             starred_ids: pill.starred_ids,
             open_flyout: draft.selector.open_flyout.clone(),
+            options_open: draft.selector.options_open,
             setup: self.selector_setup_view(host, draft),
-            confirm_model: draft.selector.confirm.as_ref().map(|(_, pick)| pick.model_id.clone()),
             other_sign_in,
             badges: pill.badges,
             not_set_up: pill.not_set_up,
             update_agent_ids: BTreeSet::new(),
             can_refresh_models: refresh_target.is_some(),
             models_refreshing,
-            highlight: draft.selector.highlight,
+            search_loading,
             empty_chat,
             turn_busy,
             current_agent_name: pill.agent_name.unwrap_or_else(|| "The agent".to_owned()),

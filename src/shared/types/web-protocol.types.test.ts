@@ -8,6 +8,7 @@ import {
   isOsFulfilledCap,
   MAX_CLIENT_ID_LEN,
   MAX_COMMAND_ID_LEN,
+  type ProjectBusyDetails,
   type ReliabilityTier,
   type RemoveProjectPayload,
   type UpdateProjectPayload,
@@ -95,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 190 request types, including Crew approvals, routines and per-device approve', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(190)
+  it('exports exactly 198 request types, including Crew approvals, routines, group chats, hand-offs, initiative and per-device approve', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(198)
     const expected = [
       'connect.status',
       'connect.link',
@@ -229,6 +230,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_routine_cancel_run',
       'crew_routine_delete',
       'crew_routine_ask',
+      'crew_app_checks',
+      'crew_app_sample',
       'crew_initiative',
       'crew_initiative_set',
       'crew_look_save',
@@ -240,6 +243,12 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       'crew_member_let_go',
       'crew_group_upsert',
       'crew_group_delete',
+      'crew_group_messages',
+      'crew_group_send',
+      'crew_turn_stop',
+      'crew_turn_retry',
+      'crew_turn_continue',
+      'crew_handoffs',
       'crew_set_paused',
       'crew_member_open_chat',
       'crew_member_memory',
@@ -553,13 +562,14 @@ describe('web-protocol.types — envelope shapes (AC2 + AC3)', () => {
   })
 
   it('a project_busy WsError carries the bound entity ids in details', () => {
+    const details: ProjectBusyDetails = { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
     const e: WsError = {
       code: 'project_busy',
       message: "project 'p-1' has live sessions or terminals",
-      details: { sessions: ['s-1'], terminals: ['t-1', 't-2'] }
+      details
     }
     const reply: WsReply = { id: 'r1', ok: false, err: e }
-    expect(reply.ok === false && reply.err.details?.terminals).toEqual(['t-1', 't-2'])
+    expect(reply.ok === false && reply.err.details).toEqual(details)
   })
 
   it('remove_project / update_project payloads take an optional cascade', () => {

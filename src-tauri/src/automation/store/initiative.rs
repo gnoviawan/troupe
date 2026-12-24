@@ -6,10 +6,11 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
+use super::readable::{from_i64, from_wire, read_automation, Unreadable};
 use super::runs::{get_run, settle_in, Cadence, CANCELLED_REASON};
 use super::{
-    create_in, events, from_i64, from_wire, get_live, read_automation, save_approved_in, to_i64,
-    AutomationStore, SettleOutcome, StoreError, StoreResult,
+    create_in, events, get_live, save_approved_in, to_i64, AutomationStore, SettleOutcome,
+    StoreError, StoreResult,
 };
 use crate::automation::events::{day_start, EventTrigger};
 use crate::automation::initiative::{
@@ -130,7 +131,7 @@ impl AutomationStore {
             ],
         )?;
         let wakes = before.settings.level == Level::Quiet && next.settings.level != Level::Quiet;
-        for look in looks_in(&tx, hire)? {
+        for look in looks_in(&tx, &self.unreadable, hire)? {
             let mut moved = look.clone();
             set_cadence(&mut moved, next.settings.every_ms);
             // Without the look it was, it starts over.
@@ -151,7 +152,7 @@ impl AutomationStore {
 
     /// The looks of `hire` that are not deleted, oldest first.
     pub fn looks(&self, hire: &Hire) -> StoreResult<Vec<Automation>> {
-        looks_in(&*self.conn()?, hire)
+        looks_in(&*self.conn()?, &self.unreadable, hire)
     }
 
     /// The ids of [`Self::looks`] and of looks that cannot be read.
@@ -165,16 +166,6 @@ impl AutomationStore {
         })?;
         let ids = rows.collect::<Result<Vec<_>, _>>()?;
         Ok(ids.into_iter().map(AutomationId::from).collect())
-    }
-
-    /// Deletes the look `id` while it is at `revision`; whether it did.
-    pub fn delete_look(&self, id: &AutomationId, revision: u64, now_ms: i64) -> StoreResult<bool> {
-        let changed = self.conn()?.execute(
-            "UPDATE automation SET deleted_at = ?1, enabled = 0, next_run_at = NULL, updated_at = ?1
-             WHERE id = ?2 AND revision = ?3 AND deleted_at IS NULL",
-            params![now_ms, id.as_str(), to_i64(revision)],
-        )?;
-        Ok(changed == 1)
     }
 
     /// Notes that the look `run` begins to think: from now on it counts
@@ -205,7 +196,7 @@ impl AutomationStore {
         let saved = if let Some(base) = base_revision {
             save_approved_in(&tx, &look, base, enabled, now_ms)?
         } else {
-            if looks_in(&tx, hire)?.len() >= MAX_LOOKS_PER_MEMBER {
+            if looks_in(&tx, &self.unreadable, hire)?.len() >= MAX_LOOKS_PER_MEMBER {
                 return Ok(None);
             }
             look.enabled = enabled.unwrap_or(true);
@@ -256,15 +247,15 @@ impl AutomationStore {
                AND r.automation_id IN (SELECT id FROM automation WHERE {LOOKS})
              ORDER BY r.started_at DESC, r.rowid DESC LIMIT ?3"
         ))?;
-        let rows = stmt.query_map(
+        self.unreadable.collect(
+            &mut stmt,
             params![
                 Scope::member_key(&hire.member),
                 hire.at,
                 i64::try_from(limit).unwrap_or(i64::MAX)
             ],
             read_ended_look,
-        )?;
-        readable(rows, "ended look")
+        )
     }
 
     /// When the last check of `look` that worked was.
@@ -363,7 +354,8 @@ impl AutomationStore {
                AND (state IN ('new', 'starting') OR MAX(created_at, COALESCE(answered_at, 0)) >= ?3)
              ORDER BY state IN ('new', 'starting') DESC, created_at DESC, rowid DESC LIMIT ?4",
         )?;
-        let rows = stmt.query_map(
+        let mut ideas = self.unreadable.collect(
+            &mut stmt,
             params![
                 hire.member.as_str(),
                 hire.at,
@@ -372,7 +364,6 @@ impl AutomationStore {
             ],
             read_idea,
         )?;
-        let mut ideas = readable(rows, "idea")?;
         // The open ones had to be inside the limit; this is their place.
         ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
         Ok(ideas)
@@ -518,8 +509,7 @@ impl AutomationStore {
     pub fn starting_ideas(&self) -> StoreResult<Vec<Idea>> {
         let db = self.conn()?;
         let mut stmt = db.prepare("SELECT * FROM crew_idea WHERE state = 'starting'")?;
-        let rows = stmt.query_map([], read_idea)?;
-        readable(rows, "idea")
+        self.unreadable.collect(&mut stmt, [], read_idea)
     }
 
     /// Closes waiting ideas that are too old; answers whose they were.
@@ -655,32 +645,16 @@ fn unmute(db: &Connection, hire: &Hire, topic: &str) -> StoreResult<usize> {
     )?)
 }
 
-fn looks_in(db: &Connection, hire: &Hire) -> StoreResult<Vec<Automation>> {
+/// The looks of `hire` that this build can read.
+fn looks_in(db: &Connection, unreadable: &Unreadable, hire: &Hire) -> StoreResult<Vec<Automation>> {
     let mut stmt = db.prepare(&format!(
         "SELECT * FROM automation WHERE deleted_at IS NULL AND {LOOKS} ORDER BY created_at, id"
     ))?;
-    let rows = stmt.query_map(
+    unreadable.collect(
+        &mut stmt,
         params![Scope::member_key(&hire.member), hire.at],
         read_automation,
-    )?;
-    readable(rows, "look")
-}
-
-/// The rows that can be read. One that a newer build wrote stays where it is
-/// and hides no other.
-fn readable<T>(
-    rows: impl Iterator<Item = rusqlite::Result<StoreResult<T>>>,
-    what: &str,
-) -> StoreResult<Vec<T>> {
-    let mut read = Vec::new();
-    for row in rows {
-        match row? {
-            Ok(row) => read.push(row),
-            // The error may quote the row.
-            Err(_) => log::warn!("[Automation] left out: the row of one {what} cannot be read"),
-        }
-    }
-    Ok(read)
+    )
 }
 
 fn set_cadence(look: &mut Automation, every_ms: u64) {

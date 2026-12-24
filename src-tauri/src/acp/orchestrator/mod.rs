@@ -58,6 +58,7 @@ pub use task_engine::TaskCreateError;
 #[allow(unused_imports)]
 pub use tasks::{TaskGraphError, TaskId, TaskSnapshot, TaskSpec, TaskState};
 pub use wake::WakeSink;
+pub(crate) use wake::WAKE_TURN_PREFIX;
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -110,6 +111,7 @@ pub fn install(
     let interrupted = engine.restore_runs();
     worktree::sweep(&engine.handle, project_roots, engine.resumable_worktrees());
     engine.resume_after_boot(interrupted);
+    engine.resend_owed_wakes();
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");
     }

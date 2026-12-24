@@ -37,12 +37,7 @@
  * ESM-first. Strict-typed (no `any`).
  */
 
-import type {
-  ProjectBusyDetails,
-  ReliabilityTier,
-  WsErrorCode,
-  WsRequestType
-} from './generated/protocol'
+import type { ReliabilityTier, WsErrorCode, WsRequestType } from './generated/protocol'
 import { WsRequestTypeValues, WsWatchNameValues } from './generated/protocol'
 
 export type {
@@ -366,6 +361,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_routine_cancel_run: ['idempotent', null],
   crew_routine_delete: ['idempotent', null],
   crew_routine_ask: ['command', 'payload'],
+  crew_app_checks: ['read', null],
+  crew_app_sample: ['read', null],
   crew_initiative: ['read', null],
   crew_initiative_set: ['command', 'payload'],
   crew_look_save: ['command', 'payload'],
@@ -378,6 +375,12 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_member_let_go: ['command', 'payload'],
   crew_group_upsert: ['idempotent', null],
   crew_group_delete: ['idempotent', null],
+  crew_group_messages: ['read', null],
+  crew_group_send: ['command', 'payload'],
+  crew_turn_stop: ['idempotent', null],
+  crew_turn_retry: ['command', 'payload'],
+  crew_turn_continue: ['command', 'payload'],
+  crew_handoffs: ['read', null],
   crew_set_paused: ['idempotent', null],
   crew_member_open_chat: ['idempotent', null],
   crew_member_memory: ['read', null],
@@ -729,7 +732,7 @@ export type WsReply<T = unknown> =
       id: string
       ok: false
       payload?: never
-      err: { code: WsErrorCode; message: string; details?: ProjectBusyDetails }
+      err: { code: WsErrorCode; message: string; details?: unknown }
       visible_at?: unknown
     }
 
@@ -739,6 +742,6 @@ export type WsReply<T = unknown> =
 export interface WsError {
   code: WsErrorCode
   message: string
-  /** Structured context for the code (additive): set on `project_busy`. */
-  details?: ProjectBusyDetails
+  /** Structured context, shaped by `code`: a `ProjectBusyDetails` on `project_busy`. */
+  details?: unknown
 }

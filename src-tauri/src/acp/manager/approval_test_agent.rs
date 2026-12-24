@@ -2,6 +2,21 @@
 use super::*;
 
 impl AcpManager {
+    /// An agent that owns `session` and ends its prompts as `turns` says.
+    /// Answers the content of every prompt it got, in order.
+    pub(crate) fn install_scripted_agent(
+        &self,
+        agent: AgentId,
+        session: &str,
+        turns: Vec<FakeTurn>,
+    ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
+        let capture = Arc::new(Mutex::new(Vec::new()));
+        let driver = FakeDriver::new(self.sinks.clone(), agent.clone(), turns, false);
+        let sessions = std::collections::HashSet::from([session.to_string()]);
+        self.install_fake_driver_agent(agent, sessions, driver, Some(Arc::clone(&capture)));
+        capture
+    }
+
     pub(crate) fn install_approval_test_agent(&self, agent: AgentId, session: &str) -> Arc<Mutex<Vec<serde_json::Value>>> {
         let captured = Arc::new(Mutex::new(Vec::new()));
         let captured_driver = Arc::clone(&captured);

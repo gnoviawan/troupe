@@ -111,14 +111,14 @@ fn subagent_row<S: 'static>(t: &'static Tokens, state: &S, spec: &Spec<'_>, r: &
 fn command_row<S: 'static>(t: &'static Tokens, spec: &Spec<'_>, command: &Command, actions: &Actions<S>) -> El {
     let c = &t.colors;
     let id = command.tool_call_id.clone();
-    let name = if !command.title.is_empty() { command.title.clone() } else { command.command.clone().unwrap_or_else(|| "Command".to_owned()) };
+    let name = command.name();
     let ink = if command.running { c.muted_foreground } else { c.disabled_foreground };
     let mark = command.running.then(|| status_mark(t, &format!("agents-sheet-{id}-mark"), Mark::Running, Ground::Muted, spec.still));
     let well = avatar(t, true, rune::icon(&theme::icons::TERMINAL_SQUARE, 18.0).color(ink), mark);
     let title_ink = if command.running { c.foreground } else { c.muted_foreground };
     let end = command.ended_ms.unwrap_or(spec.now_ms);
     let elapsed = Some(background::elapsed(end - command.started_ms));
-    let line: Vec<String> = command.command.iter().map(|line| format!("{line} ·")).chain(elapsed).collect();
+    let line: Vec<String> = command.line().map(|line| format!("{line} ·")).into_iter().chain(elapsed).collect();
     let words = super::agents_tray_parts::words()
         .child(text(name.clone()).font(TEXT_TOUCH_MEDIUM).color(title_ink).single_line().truncate().min_w(0.0))
         .child(text(line.join(" ")).font(MONO_TOUCH).color(c.muted_foreground).single_line().truncate().min_w(0.0));

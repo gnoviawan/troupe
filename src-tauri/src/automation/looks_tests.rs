@@ -595,7 +595,7 @@ async fn routines_show_no_look_and_reach_none() {
     not_found(service.approve_routine(id, 1, true).map(|_| ()));
     not_found(service.run_routine_now(id, None).map(|_| ()));
     not_found(service.cancel_routine_run(&run).map(|_| ()));
-    not_found(service.delete_routine(id));
+    not_found(service.delete_routine(id, None));
     not_found(service.delete_look(&routines[0].id, 1));
     not_found(service.get(id).map(|_| ()));
     assert_eq!(host.store().looks(&ana()).unwrap().len(), 1);

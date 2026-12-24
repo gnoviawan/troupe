@@ -1,0 +1,409 @@
+//! What each chat works on, from the events of every agent. A member whose
+//! chat gets free is what a queued turn waits for.
+//!
+//! The host starts turns of its own to go on with earlier work: when a
+//! sub-agent reports, or after it moved the chat to another account. Such a
+//! turn belongs to the work of the turn before it ([`Work`]), so it uses the
+//! limits of that turn and ends what that turn began.
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock, Weak};
+
+use parking_lot::Mutex;
+use serde_json::Value;
+use tokio::sync::oneshot;
+
+use super::engine::RoomsEngine;
+use crate::acp::events;
+use crate::acp::limit_runtime::is_notice_turn;
+use crate::acp::orchestrator::WAKE_TURN_PREFIX;
+use crate::web::prompt_turn::TurnOrigin;
+use crate::web::sink::{AcpEvent, EventSink};
+
+/// How a turn ended in its chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum How {
+    Done,
+    /// Someone stopped it.
+    Cancelled,
+    Failed,
+    /// The host cut it off to go on with another account, and did not go on.
+    MoveFailed,
+}
+
+/// Work of a member's chat that is over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Over {
+    /// Its last turn.
+    pub(super) turn: String,
+    pub(super) how: How,
+}
+
+/// The end of work the engine follows.
+pub(super) struct EndedWork {
+    pub(super) chat: String,
+    /// The turn that began it.
+    pub(super) root: String,
+    pub(super) how: How,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    Runs,
+    /// Its turn was cut off by a move of the chat, which goes on with it.
+    Moves,
+    Over(How),
+}
+
+/// One turn of a member's chat and those the host started to continue it.
+struct Work {
+    /// The turn that began it.
+    root: String,
+    /// The newest turn of it.
+    turn: String,
+    stage: Stage,
+    /// The engine has to hear of the end.
+    followed: bool,
+    /// Its next turn is cancelled at once.
+    stopping: bool,
+    waiter: Option<oneshot::Sender<Over>>,
+}
+
+impl Work {
+    fn begin(root: &str) -> Self {
+        Self {
+            root: root.to_string(),
+            turn: root.to_string(),
+            stage: Stage::Runs,
+            followed: false,
+            stopping: false,
+            waiter: None,
+        }
+    }
+
+    fn is_open(&self) -> bool {
+        !matches!(self.stage, Stage::Over(_))
+    }
+
+    /// Answers what the engine has to hear of.
+    fn end(&mut self, chat: &str, how: How) -> Option<EndedWork> {
+        if !self.is_open() {
+            return None;
+        }
+        self.stage = Stage::Over(how);
+        if let Some(waiter) = self.waiter.take() {
+            let _ = waiter.send(Over {
+                turn: self.turn.clone(),
+                how,
+            });
+        }
+        std::mem::take(&mut self.followed).then(|| EndedWork {
+            chat: chat.to_string(),
+            root: self.root.clone(),
+            how,
+        })
+    }
+}
+
+/// The turn a member's chat runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Running {
+    pub(super) turn: String,
+    /// The turn it goes on with, or itself. `None` when the host does not
+    /// know it: it restarted since.
+    pub(super) root: Option<String>,
+    /// It is being cancelled.
+    pub(super) stopping: bool,
+}
+
+#[derive(Default)]
+struct Chats {
+    /// The running turn's id by chat; `None` for a turn without one.
+    running: HashMap<String, Option<String>>,
+    /// The members' chats.
+    works: HashMap<String, Work>,
+    ended: Vec<EndedWork>,
+}
+
+impl Chats {
+    fn end(&mut self, chat: &str, how: How) {
+        let ended = self
+            .works
+            .get_mut(chat)
+            .and_then(|work| work.end(chat, how));
+        self.ended.extend(ended);
+    }
+
+    /// Ends the work of `chat` that other work takes the place of, when
+    /// nothing said that it was over.
+    fn end_replaced(&mut self, chat: &str) {
+        let moves = self
+            .works
+            .get(chat)
+            .is_some_and(|work| work.stage == Stage::Moves);
+        self.end(chat, if moves { How::MoveFailed } else { How::Failed });
+    }
+}
+
+/// Built before the agent manager, which takes it as a sink, and attached
+/// once the engine is there.
+#[derive(Default)]
+pub struct RoomsSink {
+    chats: Mutex<Chats>,
+    /// How many times a member's chat got free.
+    freed: AtomicU64,
+    engine: OnceLock<Weak<RoomsEngine>>,
+}
+
+impl RoomsSink {
+    #[must_use]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub(super) fn attach(&self, engine: &Arc<RoomsEngine>) {
+        if self.engine.set(Arc::downgrade(engine)).is_err() {
+            log::warn!("[crew-rooms] the event sink was already attached");
+        }
+    }
+
+    fn engine(&self) -> Option<Arc<RoomsEngine>> {
+        self.engine.get().and_then(Weak::upgrade)
+    }
+
+    /// Whether `chat` runs a turn, or is being moved to go on with one.
+    pub(super) fn is_busy(&self, chat: &str) -> bool {
+        let chats = self.chats.lock();
+        chats.running.contains_key(chat)
+            || chats
+                .works
+                .get(chat)
+                .is_some_and(|work| work.stage == Stage::Moves)
+    }
+
+    /// The id of the turn `chat` runs, when it runs one that has an id.
+    pub(super) fn running_turn(&self, chat: &str) -> Option<String> {
+        self.chats.lock().running.get(chat).cloned().flatten()
+    }
+
+    /// [`Self::running_turn`] and what it goes on with.
+    pub(super) fn running(&self, chat: &str) -> Option<Running> {
+        let chats = self.chats.lock();
+        let turn = chats.running.get(chat).cloned().flatten()?;
+        let work = chats
+            .works
+            .get(chat)
+            .filter(|work| work.is_open() && work.turn == turn);
+        Some(Running {
+            root: work.map(|work| work.root.clone()),
+            stopping: work.is_some_and(|work| work.stopping),
+            turn,
+        })
+    }
+
+    /// The chat and the first turn of all work that is not over.
+    pub(super) fn open_works(&self) -> Vec<(String, String)> {
+        let chats = self.chats.lock();
+        let open = chats.works.iter().filter(|(_, work)| work.is_open());
+        open.map(|(chat, work)| (chat.clone(), work.root.clone()))
+            .collect()
+    }
+
+    /// Keeps the end of the work `root` for [`Self::take_ended`]. `false`
+    /// when `chat` is done with it.
+    pub(super) fn follow(&self, chat: &str, root: &str) -> bool {
+        self.with_open(chat, root, |work| work.followed = true)
+            .is_some()
+    }
+
+    pub(super) fn take_ended(&self) -> Vec<EndedWork> {
+        std::mem::take(&mut self.chats.lock().ended)
+    }
+
+    /// Puts back an end that could not be used yet.
+    pub(super) fn keep_ended(&self, ended: EndedWork) {
+        self.chats.lock().ended.push(ended);
+    }
+
+    /// Answers the end of the work `root`, however many turns it takes.
+    /// Nothing comes when `chat` is on other work.
+    pub(super) fn end_of(&self, chat: &str, root: &str) -> oneshot::Receiver<Over> {
+        let (tx, rx) = oneshot::channel();
+        let mut chats = self.chats.lock();
+        if let Some(work) = chats.works.get_mut(chat).filter(|work| work.root == root) {
+            match work.stage {
+                Stage::Over(how) => {
+                    let _ = tx.send(Over {
+                        turn: work.turn.clone(),
+                        how,
+                    });
+                }
+                Stage::Runs | Stage::Moves => work.waiter = Some(tx),
+            }
+        }
+        rx
+    }
+
+    /// Whether the host goes on with the work `root` after its first turn.
+    pub(super) fn goes_on(&self, chat: &str, root: &str) -> bool {
+        self.with_open(chat, root, |work| {
+            work.stage == Stage::Moves || work.turn != work.root
+        })
+        .unwrap_or(false)
+    }
+
+    /// The work `root` is to stop. Answers the turn of it that runs now; one
+    /// that starts later is cancelled then.
+    pub(super) fn stop(&self, chat: &str, root: &str) -> Option<String> {
+        self.with_open(chat, root, |work| {
+            work.stopping = true;
+            (work.stage == Stage::Runs).then(|| work.turn.clone())
+        })
+        .flatten()
+    }
+
+    /// The move that cut off `turn` is over. When no turn followed, its work
+    /// has ended.
+    pub(super) fn move_over(&self, chat: &str, turn: &str) {
+        {
+            let mut chats = self.chats.lock();
+            let cut_off = |work: &&mut Work| work.is_open() && work.turn == turn;
+            if chats.works.get_mut(chat).filter(cut_off).is_none() {
+                return;
+            }
+            chats.end(chat, How::MoveFailed);
+        }
+        self.member_chat_freed(chat);
+    }
+
+    fn with_open<T>(&self, chat: &str, root: &str, f: impl FnOnce(&mut Work) -> T) -> Option<T> {
+        let mut chats = self.chats.lock();
+        let work = chats.works.get_mut(chat)?;
+        (work.root == root && work.is_open()).then(|| f(work))
+    }
+
+    pub(super) fn times_freed(&self) -> u64 {
+        self.freed.load(Ordering::Acquire)
+    }
+
+    /// `turn` ended in `chat`. A late end of an earlier turn leaves the
+    /// running one alone.
+    fn ended(&self, chat: &str, turn: Option<&str>, how: How) {
+        let engine = self.engine();
+        // Before the lock: only the host cuts a turn off to move its chat.
+        let moves = how != How::Done && engine.as_ref().is_some_and(|e| e.is_moving(chat));
+        let mut cut_off = None;
+        {
+            let mut chats = self.chats.lock();
+            let other = match (chats.running.get(chat), turn) {
+                (Some(Some(running)), Some(ended)) => running != ended,
+                _ => false,
+            };
+            if other {
+                return;
+            }
+            chats.running.remove(chat);
+            let runs = |work: &&mut Work| work.stage == Stage::Runs;
+            if !moves {
+                chats.end(chat, how);
+            } else if let Some(work) = chats.works.get_mut(chat).filter(runs) {
+                work.stage = Stage::Moves;
+                cut_off = Some(work.turn.clone());
+            }
+        }
+        if let (Some(engine), Some(turn)) = (engine, cut_off) {
+            engine.watch_move(chat, &turn);
+        }
+        self.member_chat_freed(chat);
+    }
+
+    fn member_chat_freed(&self, chat: &str) {
+        if let Some(engine) = self.engine() {
+            if engine.is_member_chat(chat) {
+                self.freed.fetch_add(1, Ordering::AcqRel);
+                engine.wake();
+            }
+        }
+    }
+
+    /// A member's chat took the turn `turn`: work of its own, or the next
+    /// turn of the work before it. Answers the work to stop at once.
+    fn began(&self, chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Option<String> {
+        let mut chats = self.chats.lock();
+        chats
+            .running
+            .insert(chat.to_string(), turn.map(str::to_string));
+        let continues = turn.is_some_and(|id| origin == TurnOrigin::Host && goes_on(id));
+        if continues {
+            let work = chats.works.get_mut(chat)?;
+            // A stop is for the work it found open, not for what comes later.
+            work.stopping &= work.is_open();
+            work.turn = turn.unwrap_or_default().to_string();
+            work.stage = Stage::Runs;
+            return work.stopping.then(|| work.root.clone());
+        }
+        chats.end_replaced(chat);
+        match turn {
+            Some(turn) => chats.works.insert(chat.to_string(), Work::begin(turn)),
+            None => chats.works.remove(chat),
+        };
+        None
+    }
+}
+
+/// Whether a turn the host starts goes on with what the chat did before.
+/// Every other one brings work of its own.
+fn goes_on(turn: &str) -> bool {
+    turn.starts_with(WAKE_TURN_PREFIX) || is_notice_turn(turn)
+}
+
+fn how(stop_reason: Option<&str>) -> How {
+    match stop_reason {
+        Some("cancelled") => How::Cancelled,
+        // The host's own terminators.
+        Some("error" | "timeout" | "crashed") => How::Failed,
+        _ => How::Done,
+    }
+}
+
+impl EventSink for RoomsSink {
+    fn emit(&self, event: &AcpEvent) {
+        let Some(chat) = event.sid.as_deref() else {
+            return;
+        };
+        match event.type_ {
+            events::EVENT_PROMPT_COMPLETE => {
+                let text = |key: &str| event.payload.get(key).and_then(Value::as_str);
+                let turn = text("turnId").filter(|id| !id.is_empty());
+                self.ended(chat, turn, how(text("stopReason")));
+            }
+            events::EVENT_SESSION_CLOSED => self.ended(chat, None, How::Failed),
+            _ => {}
+        }
+    }
+
+    fn note_prompt_accepted(&self, session_id: &str, turn_id: Option<&str>, origin: TurnOrigin) {
+        let engine = self.engine();
+        if !engine
+            .as_ref()
+            .is_some_and(|engine| engine.is_member_chat(session_id))
+        {
+            let mut chats = self.chats.lock();
+            chats
+                .running
+                .insert(session_id.to_string(), turn_id.map(str::to_string));
+            chats.end_replaced(session_id);
+            chats.works.remove(session_id);
+            return;
+        }
+        let to_stop = self.began(session_id, turn_id, origin);
+        if let (Some(engine), Some(root)) = (engine, to_stop) {
+            engine.cancel_work(session_id, &root);
+        }
+    }
+
+    fn note_turn_claim_released(&self, session_id: &str) {
+        self.member_chat_freed(session_id);
+    }
+}

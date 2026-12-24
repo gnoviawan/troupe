@@ -246,8 +246,11 @@ impl State {
                 servers
             }
         };
-        let additional_directories =
-            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref());
+        let additional_directories = if self.lists_models_only(&by) {
+            Vec::new()
+        } else {
+            self.additional_workspace_roots(&agent_id, &cwd, project_id.as_deref())
+        };
         let book = &mut self.book.creates;
         book.seq += 1;
         let create = book.seq;
@@ -497,8 +500,11 @@ impl State {
             return;
         };
         let agent_id = call.agent_id.clone();
+        // A start for a model list may share its process with a chat, whose turn a kill would end.
+        // The host's idle reaper stops the process when nobody uses it.
+        let keeps_process = self.lists_models_only(&call.by);
         match setup_category(&error, None) {
-            SetupCategory::Transport => {
+            SetupCategory::Transport if !keeps_process => {
                 // `evictAgentForTransport`: forget the sign-in, then kill.
                 let book = &mut self.book;
                 book.authenticated_agents.remove(&agent_id);

@@ -4,7 +4,7 @@ use super::model::{
     Automation, IssueCode, LastRun, Layout, NodePosition, Parked, Run, RunId, RunStatus,
     RunTrigger, SettledStatus, Step, StepStatus,
 };
-use super::store::{AutomationStore, ClaimOutcome, ParkEnd, SettleOutcome, StoreError};
+use super::store::{AutomationStore, ClaimOutcome, ParkEnd, RunFilter, SettleOutcome, StoreError};
 use super::test_support::{apply, node_id, sample_automation};
 
 const NOW: i64 = 1_000_030;
@@ -803,4 +803,160 @@ fn save_keeps_the_stored_layout_and_prunes_the_nodes_it_removed() {
         "the caller's copy is not the layout's source"
     );
     assert_eq!(store.get(&a.id).unwrap().unwrap().layout, expected);
+}
+
+fn ids(listed: &[Automation]) -> Vec<&str> {
+    listed.iter().map(|a| a.id.as_str()).collect()
+}
+
+/// A routine of the member `ana` that is due every minute.
+fn member_routine(id: &str) -> Automation {
+    let mut a = every_minute();
+    a.id = id.to_string().into();
+    a.project_id = "crew:ana".into();
+    a.graph = serde_json::from_value(json!({
+        "nodes": [{ "id": "only", "label": "Only", "spec": { "kind": "transform", "fields": [] } }],
+        "edges": [{ "from": "trigger", "port": "out", "to": "only" }]
+    }))
+    .unwrap();
+    a
+}
+
+/// Two due routines of one member, of which `newer` holds a trigger only a
+/// newer build knows.
+fn with_a_newer_routine(store: &AutomationStore) {
+    for id in ["good", "newer"] {
+        approved(store, &member_routine(id));
+    }
+    store.raw_sql(
+        r#"UPDATE automation SET trigger_json = '{"kind":"phase_of_moon"}' WHERE id = 'newer';"#,
+    );
+}
+
+#[test]
+fn a_row_this_build_cannot_read_is_left_out_and_left_as_it_is() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    with_a_newer_routine(&store);
+    let due = 1_020_000;
+    for _ in 0..2 {
+        assert_eq!(ids(&store.list_due(due).unwrap()), ["good"]);
+    }
+    assert_eq!(ids(&store.list(None).unwrap()), ["good"]);
+    assert_eq!(ids(&store.list(Some("crew:ana")).unwrap()), ["good"]);
+    assert_eq!(store.count("crew:ana", None).unwrap(), 2);
+    assert_eq!(ids(&store.list_member_scopes().unwrap()), ["good"]);
+    assert!(matches!(
+        store.claim_due(&"newer".to_string().into(), due, due),
+        Err(StoreError::Json(_))
+    ));
+
+    // A build that knows the trigger finds the row still due.
+    store.raw_sql(
+        "UPDATE automation SET trigger_json = (SELECT trigger_json FROM automation WHERE id = 'good')
+         WHERE id = 'newer';",
+    );
+    let listed = store.list_due(due).unwrap();
+    assert_eq!(ids(&listed), ["good", "newer"]);
+    assert_eq!(listed[1].next_run_at, Some(1_020_000));
+}
+
+#[test]
+fn a_column_of_another_type_leaves_out_its_row_and_a_database_error_still_fails() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    with_a_newer_routine(&store);
+    store.raw_sql("UPDATE automation SET created_at = 'yesterday' WHERE id = 'good';");
+    assert!(store.list(None).unwrap().is_empty());
+    store.raw_sql("ALTER TABLE automation RENAME TO gone;");
+    assert!(matches!(store.list(None), Err(StoreError::Sqlite(_))));
+    assert!(matches!(store.list_due(1), Err(StoreError::Sqlite(_))));
+}
+
+#[test]
+fn a_run_this_build_cannot_read_stops_no_other_run() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    let a = approved(&store, &member_routine("good"));
+    for id in ["bad", "stranded", "parked", "bad-parked"] {
+        store.insert_run(&run(&a, id, RunTrigger::Manual)).unwrap();
+        let step = if id.ends_with("parked") {
+            waiting(id, "fetch", None, None)
+        } else {
+            step(id, "fetch", StepStatus::Running, None)
+        };
+        store.upsert_step(&step).unwrap();
+    }
+    store.raw_sql(
+        "UPDATE automation_run SET trigger = 'phase_of_moon' WHERE id IN ('bad', 'bad-parked');",
+    );
+
+    assert_eq!(store.reconcile_stranded(2_000_000).unwrap(), 1);
+    let parked = store.list_parked().unwrap();
+    assert_eq!(parked.len(), 1);
+    assert_eq!(parked[0].0.id.as_str(), "parked");
+    let of_automation: Vec<Run> = store.list_runs(&a.id, 50).unwrap();
+    assert_eq!(of_automation.len(), 2);
+    let of_members = store.list_member_runs(&RunFilter::default(), 50).unwrap();
+    assert_eq!(of_members.len(), 2);
+    // Those left out take no place on a page, wherever they stand.
+    for limit in 0..4 {
+        let page = store.list_runs(&a.id, limit).unwrap();
+        assert_eq!(page, of_automation[..limit.min(2)]);
+        let page = store
+            .list_member_runs(&RunFilter::default(), limit)
+            .unwrap();
+        assert_eq!(page, of_members[..limit.min(2)]);
+    }
+
+    // Neither the unreadable run nor its step was changed.
+    store.raw_sql("UPDATE automation_run SET trigger = 'manual';");
+    let bad = store.get_run(&run_id("bad")).unwrap().unwrap();
+    assert_eq!((bad.status, bad.finished_at), (RunStatus::Running, None));
+    let steps = store.get_steps(&run_id("bad")).unwrap();
+    assert_eq!(steps[0].status, StepStatus::Running);
+}
+
+#[test]
+fn cleanup_leaves_what_this_build_cannot_read() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    let a = approved(&store, &every_minute());
+    let mut other = every_minute();
+    other.id = "other".to_string().into();
+    let other = approved(&store, &other);
+    store
+        .insert_run(&run(&a, "of-unreadable", RunTrigger::Manual))
+        .unwrap();
+    for id in ["old", "old-bad"] {
+        store
+            .insert_run(&run(&other, id, RunTrigger::Manual))
+            .unwrap();
+        store
+            .upsert_step(&step(id, "fetch", StepStatus::Running, None))
+            .unwrap();
+    }
+    store.raw_sql(&format!(
+        r#"UPDATE automation SET trigger_json = '{{"kind":"phase_of_moon"}}' WHERE id = '{}';"#,
+        a.id
+    ));
+    assert_eq!(store.reconcile_stranded(5_000).unwrap(), 2);
+    let kept = store.get_run(&run_id("of-unreadable")).unwrap().unwrap();
+    assert_eq!(kept.status, RunStatus::Running);
+
+    store.raw_sql("UPDATE automation_run SET trigger = 'phase_of_moon' WHERE id = 'old-bad';");
+    assert_eq!(store.prune_runs(6_000).unwrap(), 1);
+    assert!(store.get_run(&run_id("old")).unwrap().is_none());
+    store.raw_sql("UPDATE automation_run SET trigger = 'manual';");
+    assert!(store.get_run(&run_id("old-bad")).unwrap().is_some());
+    assert_eq!(store.get_steps(&run_id("old-bad")).unwrap().len(), 1);
+}
+
+#[test]
+fn a_delete_at_a_stale_revision_deletes_nothing() {
+    let store = AutomationStore::open_in_memory().unwrap();
+    let a = approved(&store, &every_minute());
+    assert!(matches!(
+        store.soft_delete_at(&a.id, a.revision - 1, NOW),
+        Err(StoreError::RevisionConflict { current: 2 })
+    ));
+    assert_eq!(store.get(&a.id).unwrap(), Some(a.clone()));
+    assert!(store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
+    assert!(!store.soft_delete_at(&a.id, a.revision, NOW).unwrap());
 }

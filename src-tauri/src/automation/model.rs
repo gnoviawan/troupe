@@ -740,6 +740,10 @@ pub enum IssueCode {
     UnknownMcpTool,
     /// A routine may only check an app with a tool that says it only reads.
     McpToolNotReadOnly,
+    /// The last two are added when a person samples a tool: it gave no
+    /// answer that can be read, or its answer has no such items.
+    AppCheckFailed,
+    AppItemsInvalid,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

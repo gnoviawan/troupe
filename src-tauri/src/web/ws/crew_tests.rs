@@ -19,7 +19,7 @@ async fn a_malformed_payload_is_a_validation_error() {
         handle_crew_member_upsert("c1".into(), &json!({ "member": { "id": "ana" } }), &acp, None).await,
         handle_crew_member_upsert("c2".into(), &json!({ "member": null, "extra": 1 }), &acp, None).await,
         handle_crew_member_let_go("c3".into(), &json!({ "id": "ana" })),
-        handle_crew_group_upsert("c4".into(), &json!({})),
+        handle_crew_group_upsert("c4".into(), &json!({}), None),
         handle_crew_group_delete("c5".into(), &json!({ "groupId": 7 })),
         handle_crew_set_paused("c6".into(), &json!({ "pausedUntil": "soon" })),
     ];
@@ -41,7 +41,7 @@ fn the_payloads_parse_with_only_their_required_fields() {
         "group": { "id": "desk", "name": "Desk" }
     }))
     .unwrap();
-    assert_eq!(group.group.hop_cap, crate::crew::model::DEFAULT_HOP_CAP);
+    assert_eq!(group.group.group.hop_cap, crate::crew::model::DEFAULT_HOP_CAP);
     let resume: SetPausedPayload = serde_json::from_value(json!({ "pausedUntil": null })).unwrap();
     assert_eq!(resume.paused_until, None);
 }
@@ -102,4 +102,33 @@ async fn upsert_succeeds_when_the_member_chat_has_no_history() {
     let reply = handle_crew_member_upsert("no-history".into(), &json!({"member": member}), &acp, None).await;
     assert!(reply.ok, "a committed upsert still returns its view");
     assert_eq!(store.state().member(&member.id).unwrap().mcp_servers, member.mcp_servers);
+}
+
+#[test]
+fn a_stale_group_edit_answers_the_revision_the_group_is_at() {
+    crate::crew::installed_for_test();
+    let upsert = |name: &str, base: Value| {
+        // A client that sends back all it read sends the revision too.
+        let group = json!({ "id": "ws-revision", "name": name, "revision": 7 });
+        let payload = json!({ "group": group, "baseRevision": base });
+        handle_crew_group_upsert("g".into(), &payload, None)
+    };
+    let revision = |reply: WsReply| {
+        let view = reply.payload.unwrap();
+        let groups = view["groups"].as_array().unwrap();
+        let group = groups.iter().find(|group| group["id"] == "ws-revision");
+        group.unwrap()["revision"].clone()
+    };
+    let read = revision(upsert("New", Value::Null));
+    assert_ne!(read, 7, "the host sets it");
+    let current = revision(upsert("Edited", read.clone()));
+
+    let stale = upsert("Late", read);
+    assert_eq!(code(&stale), "REVISION_CONFLICT");
+    let details = stale.err.unwrap().details.unwrap();
+    assert_eq!(details, json!({ "currentRevision": current }));
+
+    let gone = json!({ "group": { "id": "ws-gone", "name": "Gone" }, "baseRevision": 1 });
+    let gone = handle_crew_group_upsert("g".into(), &gone, None);
+    assert_eq!(code(&gone), "not_found");
 }

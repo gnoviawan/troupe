@@ -80,3 +80,16 @@ fn an_agent_this_build_does_not_list_reads_back_as_registry_other() {
         [AgentKind::RegistryOther].into_iter().collect::<AgentSet>()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn the_saved_tally_is_readable_only_by_its_owner() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    heartbeat::save(dir.path(), &week_of(&[])).unwrap();
+    let mode = std::fs::metadata(dir.path().join(heartbeat::FILE))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}

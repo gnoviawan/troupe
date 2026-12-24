@@ -1,9 +1,10 @@
 //! Run and step ledger: insert, settle exactly once, reconcile, prune.
 
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::{named_params, params, Connection, OptionalExtension, Row};
 
 use super::events::release;
-use super::{from_i64, from_wire, to_i64, AutomationStore, StoreError, StoreResult};
+use super::readable::{from_i64, from_wire, read_automation};
+use super::{to_i64, AutomationStore, StoreError, StoreResult};
 use crate::automation::model::{
     wire_name, AutomationId, NodeId, NodeKind, Parked, Run, RunId, RunStatus, RunTrigger,
     SettledStatus, Step, StepStatus,
@@ -133,17 +134,15 @@ impl AutomationStore {
     pub fn list_runs(&self, automation_id: &AutomationId, limit: usize) -> StoreResult<Vec<Run>> {
         let db = self.conn()?;
         let mut stmt = db.prepare(&format!(
-            "{SELECT_RUN} WHERE r.automation_id = ?1
-             ORDER BY r.status = 'running' DESC, r.started_at DESC, r.rowid DESC LIMIT ?2"
+            "{SELECT_RUN} WHERE r.automation_id = :automation
+             ORDER BY r.status = 'running' DESC, r.started_at DESC, r.rowid DESC LIMIT :limit"
         ))?;
-        let rows = stmt.query_map(
-            params![
-                automation_id.as_str(),
-                i64::try_from(limit).unwrap_or(i64::MAX)
-            ],
+        self.unreadable.page(
+            limit,
+            &mut stmt,
+            named_params! { ":automation": automation_id.as_str() },
             read_run,
-        )?;
-        rows.map(|r| r?).collect()
+        )
     }
 
     /// Runs of members' routines, newest first.
@@ -156,23 +155,24 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
              FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
-             WHERE substr(a.project_id, 1, ?1) = ?2 AND a.purpose = 'routine'
-               AND (?3 IS NULL OR a.project_id = ?3)
-               AND (?4 IS NULL OR a.id = ?4)
-               AND (?5 IS NULL OR q.started_at < ?5
-                    OR (q.started_at = ?5 AND q.id < ?6))
-             ORDER BY q.started_at DESC, q.id DESC LIMIT ?7"
+             WHERE substr(a.project_id, 1, :prefix_length) = :prefix AND a.purpose = 'routine'
+               AND (:scope IS NULL OR a.project_id = :scope)
+               AND (:automation IS NULL OR a.id = :automation)
+               AND (:before IS NULL OR q.started_at < :before
+                    OR (q.started_at = :before AND q.id < :before_run))
+             ORDER BY q.started_at DESC, q.id DESC LIMIT :limit"
         ))?;
-        let rows = stmt.query_map(
-            params![
-                MEMBER_PREFIX.len() as i64,
-                MEMBER_PREFIX,
-                filter.project_id,
-                filter.automation_id.map(AutomationId::as_str),
-                filter.before,
-                filter.before_run.map(RunId::as_str),
-                i64::try_from(limit).unwrap_or(i64::MAX),
-            ],
+        self.unreadable.page(
+            limit,
+            &mut stmt,
+            named_params! {
+                ":prefix_length": MEMBER_PREFIX.len() as i64,
+                ":prefix": MEMBER_PREFIX,
+                ":scope": filter.project_id,
+                ":automation": filter.automation_id.map(AutomationId::as_str),
+                ":before": filter.before,
+                ":before_run": filter.before_run.map(RunId::as_str),
+            },
             |row| {
                 let project_id: String = row.get("scope_key")?;
                 let name: String = row.get("automation_name")?;
@@ -182,8 +182,7 @@ impl AutomationStore {
                     run,
                 }))
             },
-        )?;
-        rows.map(|r| r?).collect()
+        )
     }
 
     /// Records the chat a run's turn went to.
@@ -268,8 +267,7 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "{SELECT_RUN} WHERE s.node_id IS NOT NULL ORDER BY s.wait_until, r.id"
         ))?;
-        let rows = stmt.query_map([], read_run)?;
-        let runs = rows.map(|r| r?).collect::<StoreResult<Vec<Run>>>()?;
+        let runs = self.unreadable.collect(&mut stmt, [], read_run)?;
         Ok(runs
             .into_iter()
             .filter_map(|run| {
@@ -347,6 +345,8 @@ impl AutomationStore {
         })
     }
 
+    /// Fails on a step this build cannot read: a resumed run without it would
+    /// do that step again.
     pub fn get_steps(&self, run_id: &RunId) -> StoreResult<Vec<Step>> {
         let db = self.conn()?;
         let mut stmt =
@@ -359,7 +359,8 @@ impl AutomationStore {
     /// `failed` (never re-fired) and their running steps fail with them. A
     /// parked run (one with a `waiting` step) is not stranded: it resumes.
     /// The host died, not the automation, so the cadence is left alone and
-    /// the boot catch-up still fires.
+    /// the boot catch-up still fires. A run this build cannot read, or one of
+    /// an automation it cannot read, stays as it is.
     pub fn reconcile_stranded(&self, now_ms: i64) -> StoreResult<usize> {
         let db = self.conn()?;
         let ids: Vec<RunId> = {
@@ -370,42 +371,57 @@ impl AutomationStore {
             let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
             rows.map(|r| r.map(RunId::from)).collect::<Result<_, _>>()?
         };
+        let mut settled = 0;
         for id in &ids {
-            db.execute(
+            let tx = db.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE automation_step SET status = 'failed', error = ?1, finished_at = ?2
                  WHERE run_id = ?3 AND status = 'running'",
                 params![STRANDED_REASON, now_ms, id.as_str()],
             )?;
+            let outcome = automation_reads(&tx, id).and_then(|()| {
+                settle_in(
+                    &tx,
+                    id,
+                    SettledStatus::Failed,
+                    Some(STRANDED_REASON),
+                    None,
+                    now_ms,
+                    Cadence::Keep,
+                )
+            });
+            match outcome {
+                Ok(_) => {
+                    tx.commit()?;
+                    settled += 1;
+                }
+                // Dropping the transaction takes its writes back.
+                Err(error) if self.unreadable.leaves_out(id.as_str(), &error) => {}
+                Err(error) => return Err(error),
+            }
         }
-        for id in &ids {
-            settle_locked(
-                &db,
-                id,
-                SettledStatus::Failed,
-                Some(STRANDED_REASON),
-                None,
-                now_ms,
-                Cadence::Keep,
-            )?;
-        }
-        log::info!("[Automation] reconciled {} stranded run(s)", ids.len());
-        Ok(ids.len())
+        log::info!("[Automation] reconciled {settled} stranded run(s)");
+        Ok(settled)
     }
 
     /// Deletes finished runs (and their steps) that ended before `cutoff_ms`.
+    /// A run this build cannot read stays for one that can.
     pub fn prune_runs(&self, cutoff_ms: i64) -> StoreResult<usize> {
         let db = self.conn()?;
+        let mut stmt = db.prepare(&format!(
+            "{SELECT_RUN} WHERE r.status != 'running' AND r.finished_at < ?1"
+        ))?;
+        let ended = self
+            .unreadable
+            .collect(&mut stmt, params![cutoff_ms], read_run)?;
         let tx = db.unchecked_transaction()?;
-        tx.execute(
-            "DELETE FROM automation_step WHERE run_id IN (
-                SELECT id FROM automation_run WHERE status != 'running' AND finished_at < ?1)",
-            params![cutoff_ms],
-        )?;
-        let removed = tx.execute(
-            "DELETE FROM automation_run WHERE status != 'running' AND finished_at < ?1",
-            params![cutoff_ms],
-        )?;
+        for run in &ended {
+            let id = run.id.as_str();
+            tx.execute("DELETE FROM automation_step WHERE run_id = ?1", params![id])?;
+            tx.execute("DELETE FROM automation_run WHERE id = ?1", params![id])?;
+        }
         tx.commit()?;
+        let removed = ended.len();
         if removed > 0 {
             log::info!("[Automation] pruned {removed} run(s)");
         }
@@ -439,6 +455,17 @@ pub(super) fn insert_run_in(db: &Connection, run: &Run) -> StoreResult<()> {
         ],
     )?;
     Ok(())
+}
+
+/// Fails when this build cannot read the automation of run `id`.
+fn automation_reads(db: &Connection, id: &RunId) -> StoreResult<()> {
+    db.query_row(
+        "SELECT a.* FROM automation a JOIN automation_run r ON r.automation_id = a.id
+         WHERE r.id = ?1",
+        params![id.as_str()],
+        read_automation,
+    )?
+    .map(|_| ())
 }
 
 pub(super) fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {

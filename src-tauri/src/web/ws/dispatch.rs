@@ -205,7 +205,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
                     if let Some(store) = crate::crew::installed() {
                         let request_id = req.payload["requestId"].as_str().unwrap_or_default();
                         let option = req.payload["optionId"].as_str().map(str::to_string);
-                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), false).is_err() {
+                        if store.requests.answer(request_id, option, super::crew_approvals::approval_device(env), None).is_err() {
                             log::warn!("[crew-approvals] device attribution could not be saved");
                         }
                     }
@@ -515,6 +515,12 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_topic_unmute" => {
             super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
         }
+        "crew_app_checks" => {
+            super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
+        }
+        "crew_app_sample" => {
+            super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await
+        }
         "crew_list" => handle_crew_list(id),
         "crew_member_upsert" => {
             let refusal = approve_capability_refusal(&id, env);
@@ -530,8 +536,17 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
             handle_crew_member_memory(id, &req.type_, &req.payload)
         }
         "crew_member_let_go" => handle_crew_member_let_go(id, &req.payload),
-        "crew_group_upsert" => handle_crew_group_upsert(id, &req.payload),
+        "crew_group_upsert" => {
+            let refusal = approve_capability_refusal(&id, env);
+            handle_crew_group_upsert(id, &req.payload, refusal)
+        }
         "crew_group_delete" => handle_crew_group_delete(id, &req.payload),
+        "crew_group_messages" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_group_send" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_turn_stop" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_turn_retry" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_turn_continue" => super::crew_rooms::handle_crew_rooms(id, &req),
+        "crew_handoffs" => super::crew_rooms::handle_crew_rooms(id, &req),
         "crew_set_paused" => handle_crew_set_paused(id, &req.payload),
         "crew_member_open_chat" => handle_crew_member_open_chat(id, &req.payload, acp).await,
         "set_mode" => match super::approval_gate::set_mode_refusal(&id, &req.payload, env).await {

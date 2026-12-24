@@ -319,6 +319,28 @@ fn report_owner_link(
     }
 }
 
+/// Counts a link that a process without telemetry made. As for a link made
+/// here, consent is asked once: with usage stats off it is never counted.
+fn count_cli_link(state_dir: &Path, telemetry: Option<&Telemetry>) {
+    let Some(telemetry) = telemetry else { return };
+    let taken = with_connect_state_lock(state_dir, || {
+        let mut cfg = load_for_update(state_dir)?;
+        if !std::mem::take(&mut cfg.link_uncounted) {
+            return Ok(false);
+        }
+        cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
+        Ok(true)
+    });
+    match taken {
+        Ok(true) => {
+            telemetry.record(TelemetryEvent::ConnectLinked);
+            telemetry.send_soon();
+        }
+        Ok(false) => {}
+        Err((code, _)) => log::warn!("Troupe Connect link not counted: {code}"),
+    }
+}
+
 async fn fetch_app_public_url(client: &reqwest::Client, connect_url: &str) -> Option<String> {
     let resp = client
         .get(format!("{}/v1/meta", connect_url.trim_end_matches('/')))
@@ -525,6 +547,7 @@ pub async fn link_host(
         cfg.max_hosts = Some(linked.entitlement.max_hosts);
         cfg.active_hosts = Some(linked.entitlement.active_hosts.unwrap_or(me.active_hosts.max(1)));
         cfg.owner_link_reported = false;
+        cfg.link_uncounted = crate::telemetry::installed().is_none();
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         PendingHeadlessRequest::clear(state_dir);
         mark_link_healthy(state_dir, &rt);
@@ -535,7 +558,7 @@ pub async fn link_host(
     rename_host_identity(state_dir, &display_name);
     notify_config_changed(state_dir);
     log::info!("Computer linked to Troupe Connect");
-    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::ConnectLinked);
+    crate::telemetry::record(TelemetryEvent::ConnectLinked);
     Ok(current_status(state_dir))
 }
 
@@ -625,6 +648,7 @@ pub async fn unlink_host(state_dir: &Path) -> Result<ConnectLinkStatus, (String,
         cfg.github_login = None;
         cfg.active_hosts = None;
         cfg.owner_link_reported = false;
+        cfg.link_uncounted = false;
         cfg.save(state_dir).map_err(|e| save_err("configuration", e))?;
         mark_link_healthy(state_dir, &rt);
         *rt.last_error.lock() = None;
@@ -890,6 +914,9 @@ async fn send_heartbeat_inner(
         .into());
     }
     record_heartbeat_ok(state_dir, &sent_token);
+    if cfg.link_uncounted {
+        count_cli_link(state_dir, telemetry);
+    }
     if let Ok(reply) = resp.json::<HeartbeatReplyWire>().await {
         with_connect_state_lock(state_dir, || {
             let latest = ConnectConfigFile::load(state_dir).map_err(|e| save_err("configuration", e))?;
@@ -1121,6 +1148,7 @@ pub async fn poll_headless_link_once(
                 cfg.github_user_id = Some(uid);
                 cfg.github_login = Some(login);
                 cfg.owner_link_reported = false;
+                cfg.link_uncounted = crate::telemetry::installed().is_none();
                 if cfg.e2ee_only {
                     cfg.managed_hostname = None;
                     cfg.managed_tunnel_token = None;
@@ -1148,6 +1176,7 @@ pub async fn poll_headless_link_once(
                 Ok(())
             })?;
             notify_config_changed(state_dir);
+            crate::telemetry::record(TelemetryEvent::ConnectLinked);
             Ok(Some(current_status(state_dir)))
         }
         other => {

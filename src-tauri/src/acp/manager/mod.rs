@@ -249,6 +249,9 @@ pub struct SessionCreationContext {
     pub home_chat: Option<std::path::PathBuf>,
     /// The chat whose agent started this one (`start_chat`).
     pub started_by: Option<String>,
+    /// Set for a session the host opens only to read an account's limits. Its
+    /// turns are not counted in usage stats.
+    pub quota_probe: bool,
 }
 
 /// Where an orchestrated child session renders: every id the child's route
@@ -293,6 +296,7 @@ enum AcpCommand {
         quick_chat_id: Option<String>,
         home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
+        quota_probe: bool,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
     LoadSession {
@@ -355,7 +359,10 @@ enum AcpCommand {
     },
     CancelPrompt {
         session_id: SessionId,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Cancel only this turn: with another turn active, or none, nothing
+        /// happens and the reply is `false`.
+        turn_id: Option<String>,
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     /// Send user input into the session's running turn
     /// (`_session/steering`, see `steer.rs`).
@@ -1839,6 +1846,7 @@ impl AcpManager {
                 quick_chat_id: context.quick_chat_id,
                 home_chat: context.home_chat,
                 started_by: context.started_by,
+                quota_probe: context.quota_probe,
                 reply,
             })
             .await
@@ -2479,12 +2487,36 @@ impl AcpManager {
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         let cancelled_session = session_id.0.clone();
-        let result =
-            send_command(&tx, |reply| AcpCommand::CancelPrompt { session_id, reply }).await;
+        let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
+            session_id,
+            turn_id: None,
+            reply,
+        })
+        .await;
         // The driver resolved every parked approval and question of the session
         // as cancelled before it replied, whatever the reply says.
         self.release_session_tickets(&cancelled_session, Some(agent_id));
-        result
+        result.map(|_| ())
+    }
+
+    /// [`Self::cancel_prompt`] for turn `turn_id` only. The driver compares it
+    /// with the active turn as it cancels, so a turn that began meanwhile goes
+    /// on. The relay tickets of the turn go when it ends: once the driver has
+    /// replied, the next turn may have raised some. Answers whether the turn
+    /// was still active.
+    pub(crate) async fn cancel_turn(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        turn_id: String,
+    ) -> Result<bool, String> {
+        let tx = self.command_tx(agent_id)?;
+        send_command(&tx, |reply| AcpCommand::CancelPrompt {
+            session_id,
+            turn_id: Some(turn_id),
+            reply,
+        })
+        .await
     }
 
     /// Stop subagent `subagent_id` of chat `root_session_id`. Converges: a
@@ -2874,6 +2906,10 @@ impl AcpManager {
             }
         }
         persistence.delete_session(session_id).await?;
+        // At once: a queued edit must not go out while the rest is cleaned up.
+        if let Some(crew) = crate::crew::installed() {
+            crew.requests.chat_deleted(session_id);
+        }
         // A deleted chat's interrupted subagent runs are never resumed.
         if let Some(engine) = crate::acp::orchestrator::installed() {
             engine.chat_deleted(session_id).await;
@@ -3168,9 +3204,13 @@ impl AcpManager {
                         }
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
                     }
-                    AcpCommand::CancelPrompt { session_id, reply } => {
-                        driver.cancel(&session_id.0);
-                        let _ = reply.send(Ok(()));
+                    AcpCommand::CancelPrompt {
+                        session_id,
+                        turn_id,
+                        reply,
+                    } => {
+                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let _ = reply.send(Ok(cancelled));
                     }
                     AcpCommand::Authenticate { reply, .. } => driver.authenticate(reply),
                     AcpCommand::RespondElicitation { reply, .. } => {
@@ -3560,9 +3600,13 @@ impl AcpManager {
                         reply,
                         ..
                     } => driver.send_prompt(session_id, turn_id, on_accept, accepted, reply),
-                    AcpCommand::CancelPrompt { session_id, reply } => {
-                        driver.cancel(&session_id.0);
-                        let _ = reply.send(Ok(()));
+                    AcpCommand::CancelPrompt {
+                        session_id,
+                        turn_id,
+                        reply,
+                    } => {
+                        let cancelled = driver.cancel(&session_id.0, turn_id.as_deref());
+                        let _ = reply.send(Ok(cancelled));
                     }
                     _ => {}
                 }
@@ -3630,6 +3674,8 @@ fn stop_error_from_engine(
 mod tests;
 #[cfg(test)]
 mod time_limits_tests;
+#[cfg(test)]
+mod turn_usage_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
 

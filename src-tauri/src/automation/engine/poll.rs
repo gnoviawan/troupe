@@ -24,9 +24,12 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 /// A burst of items, however large, starts at most this many runs an hour.
 pub(super) const MAX_RUNS_PER_HOUR: u32 = 6;
 
-const APP_NOT_CONNECTED: &str = "app_not_connected";
-const APP_UNAVAILABLE: &str = "app_unavailable";
-const APP_CHECK_FAILED: &str = "app_check_failed";
+pub(in crate::automation) const APP_NOT_CONNECTED: &str = "app_not_connected";
+pub(in crate::automation) const APP_SIGN_IN_NEEDED: &str = "app_sign_in_needed";
+pub(in crate::automation) const APP_TOOL_MISSING: &str = "app_tool_missing";
+pub(in crate::automation) const APP_TOOL_NOT_READ_ONLY: &str = "app_tool_not_read_only";
+pub(in crate::automation) const APP_UNAVAILABLE: &str = "app_unavailable";
+pub(in crate::automation) const APP_CHECK_FAILED: &str = "app_check_failed";
 
 impl Engine {
     /// Checks `automation`'s app in the background; `scheduled_for` is the
@@ -151,6 +154,37 @@ impl Engine {
         source: &AppItems,
         scheduled_for: i64,
     ) -> Result<Vec<Found>, &'static str> {
+        let output = self
+            .read_app(project_id, server, root, source, scheduled_for)
+            .await?;
+        events::read_found(source, &output)
+    }
+
+    /// What `source`'s tool answers now, for a person who is choosing what
+    /// to watch. It is held to the limits of a check and records nothing.
+    pub(in crate::automation) async fn sample_app(
+        &self,
+        project_id: &str,
+        source: &AppItems,
+    ) -> Result<Value, &'static str> {
+        let server = self
+            .mcp
+            .server(project_id, &source.server_id)
+            .ok_or(APP_NOT_CONNECTED)?;
+        let root = self.root_of(project_id).map_err(|_| APP_UNAVAILABLE)?;
+        self.read_app(project_id, &server, &root, source, self.now_ms())
+            .await
+    }
+
+    /// Calls `source`'s tool, which must say that it only reads.
+    async fn read_app(
+        &self,
+        project_id: &str,
+        server: &McpServerEntry,
+        root: &Path,
+        source: &AppItems,
+        scheduled_for: i64,
+    ) -> Result<Value, &'static str> {
         let arguments = self
             .app_arguments(project_id, server, source, scheduled_for)
             .await
@@ -161,14 +195,14 @@ impl Engine {
                 .call_read_tool(&server.config, Some(root), &source.tool, arguments);
         let outcome = match tokio::time::timeout(CHECK_TIMEOUT, call).await {
             Ok(Ok(outcome)) => outcome,
-            Ok(Err(McpFailure::AuthRequired)) => return Err("app_sign_in_needed"),
-            Ok(Err(McpFailure::UnknownTool)) => return Err("app_tool_missing"),
-            Ok(Err(McpFailure::NotReadOnly)) => return Err("app_tool_not_read_only"),
+            Ok(Err(McpFailure::AuthRequired)) => return Err(APP_SIGN_IN_NEEDED),
+            Ok(Err(McpFailure::UnknownTool)) => return Err(APP_TOOL_MISSING),
+            Ok(Err(McpFailure::NotReadOnly)) => return Err(APP_TOOL_NOT_READ_ONLY),
             Ok(Err(McpFailure::Unavailable(_))) | Err(_) => return Err(APP_UNAVAILABLE),
         };
         self.mcp.record(project_id, server, outcome.tools.clone());
         let output = mcp::output(outcome, self.http.body_cap()).map_err(|_| APP_CHECK_FAILED)?;
-        events::read_found(source, &events::unwrap_text(output))
+        Ok(events::unwrap_text(output))
     }
 
     /// `None` when an argument does not fit what the tool declares.

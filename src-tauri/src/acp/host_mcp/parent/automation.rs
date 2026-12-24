@@ -414,7 +414,7 @@ fn save_proposal(
     drop(one_at_a_time);
     // Let go since the check above: that cleanup may have missed this one.
     if crew.state().member(member.as_str()).is_none() {
-        service.delete_routine(&proposed.id)?;
+        service.delete_routine(&proposed.id, None)?;
         return Err(not_a_member_chat());
     }
     if is_new {

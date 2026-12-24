@@ -3184,12 +3184,12 @@
   },
   {
     "file": "ws-request.json",
-    "name": "crew_initiative",
+    "name": "crew_app_checks",
     "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
     "frame": {
-      "id": "req-crew_initiative",
-      "type": "crew_initiative",
+      "id": "req-crew_app_checks",
+      "type": "crew_app_checks",
       "payload": {
         "memberId": "ana"
       }
@@ -3197,117 +3197,18 @@
   },
   {
     "file": "ws-request.json",
-    "name": "crew_initiative_set",
+    "name": "crew_app_sample",
     "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
     "frame": {
-      "id": "req-crew_initiative_set",
-      "type": "crew_initiative_set",
+      "id": "req-crew_app_sample",
+      "type": "crew_app_sample",
       "payload": {
         "memberId": "ana",
-        "baseRevision": 0,
-        "level": "suggest",
-        "everyMs": 1800000,
-        "hours": {
-          "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
-          "from": "08:00",
-          "to": "20:00",
-          "timezone": "Asia/Jakarta"
-        },
-        "stopAtPercent": 80,
-        "maxLooksPerDay": 12,
-        "maxActsPerDay": 10,
-        "model": null
-      },
-      "command_id": "cmd-crew_initiative_set"
-    }
-  },
-  {
-    "file": "ws-request.json",
-    "name": "crew_look_save",
-    "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
-    "frame": {
-      "id": "req-crew_look_save",
-      "type": "crew_look_save",
-      "payload": {
-        "memberId": "ana",
-        "enabled": true,
-        "source": {
-          "kind": "app_items",
-          "server_id": "srv-mail",
-          "tool": "search_mail",
-          "arguments": [
-            {
-              "name": "query",
-              "value": "to:support"
-            }
-          ],
-          "items": "{{result.messages}}",
-          "key": "{{item.id}}"
-        }
-      },
-      "command_id": "cmd-crew_look_save"
-    }
-  },
-  {
-    "file": "ws-request.json",
-    "name": "crew_look_delete",
-    "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
-    "frame": {
-      "id": "req-crew_look_delete",
-      "type": "crew_look_delete",
-      "payload": {
-        "lookId": "look-1",
-        "revision": 1
-      },
-      "command_id": "cmd-crew_look_delete"
-    }
-  },
-  {
-    "file": "ws-request.json",
-    "name": "crew_idea_start",
-    "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
-    "frame": {
-      "id": "req-crew_idea_start",
-      "type": "crew_idea_start",
-      "payload": {
-        "ideaId": "idea-1",
-        "text": "Draft a kind answer to the refund request."
-      },
-      "command_id": "cmd-crew_idea_start"
-    }
-  },
-  {
-    "file": "ws-request.json",
-    "name": "crew_idea_answer",
-    "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
-    "frame": {
-      "id": "req-crew_idea_answer",
-      "type": "crew_idea_answer",
-      "payload": {
-        "ideaId": "idea-1",
-        "answer": "dismiss"
-      },
-      "command_id": "cmd-crew_idea_answer"
-    }
-  },
-  {
-    "file": "ws-request.json",
-    "name": "crew_topic_unmute",
-    "_handwritten": true,
-    "source": "src-tauri/src/web/ws/crew_initiative.rs",
-    "frame": {
-      "id": "req-crew_topic_unmute",
-      "type": "crew_topic_unmute",
-      "payload": {
-        "memberId": "ana",
-        "topic": "newsletters"
-      },
-      "command_id": "cmd-crew_topic_unmute"
+        "serverId": "srv-mail",
+        "tool": "search_mail",
+        "arguments": [{ "name": "query", "value": "to:support" }]
+      }
     }
   },
   {
@@ -3781,6 +3682,959 @@
   },
   {
     "file": "ws-reply.json",
+    "name": "crew_app_checks",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_checks",
+      "ok": true,
+      "payload": {
+        "apps": [
+          {
+            "serverId": "srv-mail",
+            "name": "Mail",
+            "status": "ready",
+            "tools": [
+              {
+                "name": "search_mail",
+                "description": "Search the mailbox.",
+                "inputSchema": {
+                  "type": "object",
+                  "properties": { "query": { "type": "string" } }
+                }
+              }
+            ],
+            "notCheckable": 3
+          },
+          {
+            "serverId": "srv-board",
+            "name": "Board",
+            "status": "sign_in_needed",
+            "tools": [],
+            "notCheckable": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_app_sample",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_sample",
+      "ok": true,
+      "payload": {
+        "lists": [
+          {
+            "items": "{{result.messages}}",
+            "count": 2,
+            "keys": ["{{item.id}}"],
+            "times": ["{{item.received_at}}"],
+            "preview": [
+              {
+                "title": "Refund for order 7",
+                "key": "m1",
+                "at": 1766019600000
+              },
+              {
+                "title": "Where is my parcel?",
+                "key": "m2",
+                "at": 1766019300000
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.routines.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/routine_watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "routines",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "routines": [
+          {
+            "id": "routine-1",
+            "memberId": "ana",
+            "name": "Morning inbox sweep",
+            "message": "Sweep the inbox and draft replies.",
+            "when": {
+              "kind": "cron",
+              "expr": "0 8 * * *",
+              "timezone": "Asia/Jakarta"
+            },
+            "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
+            "missed": "run_once",
+            "enabled": true,
+            "armed": true,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "nextRunAt": 1766106000000,
+            "upcoming": [1766106000000, 1766192400000],
+            "lastRun": {
+              "runId": "run-1",
+              "status": "succeeded",
+              "finishedAt": 1766019900000
+            },
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.routines.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/routine_watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "routines",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "routines": [
+          {
+            "id": "routine-1",
+            "memberId": "ana",
+            "name": "Morning inbox sweep",
+            "message": "Sweep the inbox and draft replies.",
+            "when": {
+              "kind": "cron",
+              "expr": "0 8 * * *",
+              "timezone": "Asia/Jakarta"
+            },
+            "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
+            "missed": "run_once",
+            "enabled": false,
+            "armed": false,
+            "proposed": false,
+            "revision": 1,
+            "approvedRevision": 1,
+            "upcoming": [],
+            "lastRun": {
+              "runId": "run-1",
+              "status": "succeeded",
+              "finishedAt": 1766019900000
+            },
+            "consecutiveErrors": 0,
+            "unseenFailures": 0,
+            "createdAt": 1766000000000,
+            "updatedAt": 1766000000000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_messages",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_messages",
+      "type": "crew_group_messages",
+      "payload": {
+        "groupId": "launch",
+        "before": 120,
+        "limit": 50
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_group_send",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_send",
+      "type": "crew_group_send",
+      "payload": {
+        "groupId": "launch",
+        "text": "Draft the launch post, please.",
+        "mentions": ["ben"]
+      },
+      "command_id": "cmd-crew_group_send"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_turn_stop",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_stop",
+      "type": "crew_turn_stop",
+      "payload": {
+        "turnId": "turn-1"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_turn_retry",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_retry",
+      "type": "crew_turn_retry",
+      "payload": {
+        "turnId": "turn-1"
+      },
+      "command_id": "cmd-crew_turn_retry"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_turn_continue",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_continue",
+      "type": "crew_turn_continue",
+      "payload": {
+        "turnId": "turn-7"
+      },
+      "command_id": "cmd-crew_turn_continue"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_handoffs",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_handoffs",
+      "type": "crew_handoffs",
+      "payload": {
+        "memberId": "ben",
+        "before": 1766102800000,
+        "limit": 50
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_messages",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_messages",
+      "ok": true,
+      "payload": {
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 5,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": "Here is a first draft.",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-1",
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": 1766102400500,
+            "finishedAt": 1766102460000
+          }
+        ],
+        "hasMore": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_group_send",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_group_send",
+      "ok": true,
+      "payload": {
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 2,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "queued",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": null,
+            "chatTurnId": null,
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": null,
+            "finishedAt": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_stop",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_stop",
+      "ok": true,
+      "payload": {
+        "stopped": 1
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_retry",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_retry",
+      "ok": true,
+      "payload": {
+        "turn": {
+          "kind": "turn",
+          "id": "turn-2",
+          "seq": 3,
+          "rev": 6,
+          "groupId": "launch",
+          "requestId": "msg-1",
+          "memberId": "ben",
+          "memberName": "Ben",
+          "fromTurnId": null,
+          "fromMemberId": null,
+          "fromMemberName": null,
+          "cause": "message",
+          "hop": 0,
+          "hopCap": 0,
+          "title": null,
+          "ask": null,
+          "text": null,
+          "truncated": false,
+          "state": "queued",
+          "waiting": null,
+          "reason": null,
+          "question": null,
+          "canContinue": false,
+          "retryOf": "turn-1",
+          "chatId": null,
+          "chatTurnId": null,
+          "fromChatTurnId": null,
+          "createdAt": 1766102520000,
+          "startedAt": null,
+          "finishedAt": null
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_turn_continue",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_turn_continue",
+      "ok": true,
+      "payload": {
+        "turn": {
+          "kind": "turn",
+          "id": "turn-8",
+          "seq": 10,
+          "rev": 26,
+          "groupId": "launch",
+          "requestId": "msg-1",
+          "memberId": "ben",
+          "memberName": "Ben",
+          "fromTurnId": "turn-7",
+          "fromMemberId": null,
+          "fromMemberName": null,
+          "cause": "continue",
+          "hop": 3,
+          "hopCap": 6,
+          "title": null,
+          "ask": null,
+          "text": null,
+          "truncated": false,
+          "state": "queued",
+          "waiting": null,
+          "reason": null,
+          "question": null,
+          "canContinue": false,
+          "retryOf": null,
+          "chatId": null,
+          "chatTurnId": null,
+          "fromChatTurnId": "crew-turn-7",
+          "createdAt": 1766102820000,
+          "startedAt": null,
+          "finishedAt": null
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_handoffs",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_rooms.rs",
+    "frame": {
+      "id": "req-crew_handoffs",
+      "ok": true,
+      "payload": {
+        "turns": [
+          {
+            "kind": "turn",
+            "id": "turn-7",
+            "seq": 9,
+            "rev": 24,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "cap",
+            "hop": 3,
+            "hopCap": 3,
+            "title": null,
+            "ask": null,
+            "text": "We cannot agree on the numbers. Which week counts?",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": true,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-7",
+            "fromChatTurnId": null,
+            "createdAt": 1766102700000,
+            "startedAt": 1766102700500,
+            "finishedAt": 1766102760000
+          },
+          {
+            "kind": "turn",
+            "id": "turn-3",
+            "seq": 5,
+            "rev": 11,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "cleo",
+            "memberName": "Cleo",
+            "fromTurnId": "turn-1",
+            "fromMemberId": "ben",
+            "fromMemberName": "Ben",
+            "cause": "handoff",
+            "hop": 1,
+            "hopCap": 3,
+            "title": "Check the numbers",
+            "ask": "Compare the launch numbers with last week.",
+            "text": "They match.",
+            "truncated": false,
+            "state": "done",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-cleo",
+            "chatTurnId": "crew-turn-3",
+            "fromChatTurnId": "crew-turn-1",
+            "createdAt": 1766102430000,
+            "startedAt": 1766102430500,
+            "finishedAt": 1766102460000
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.groups.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "groups",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "groups": [
+          {
+            "groupId": "launch",
+            "running": 0,
+            "lastAt": 1766102460000,
+            "last": {
+              "memberId": "ben",
+              "line": "Here is a first draft."
+            }
+          },
+          {
+            "groupId": "support",
+            "running": 0,
+            "lastAt": 0
+          }
+        ],
+        "handoffsRev": 0
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.groups.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "groups",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "groups": [
+          {
+            "groupId": "launch",
+            "running": 1,
+            "lastAt": 1766102400000,
+            "last": {
+              "memberId": null,
+              "line": "Draft the launch post, please."
+            }
+          }
+        ],
+        "handoffsRev": 0
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "groupId": "launch",
+        "entries": [
+          {
+            "kind": "message",
+            "id": "msg-1",
+            "seq": 1,
+            "rev": 1,
+            "groupId": "launch",
+            "at": 1766102400000,
+            "text": "Draft the launch post, please.",
+            "mentions": ["ben"]
+          },
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 2,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "queued",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": null,
+            "chatTurnId": null,
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": null,
+            "finishedAt": null
+          }
+        ],
+        "hasMore": false
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 2
+      },
+      "delta": {
+        "groupId": "launch",
+        "entries": [
+          {
+            "kind": "turn",
+            "id": "turn-1",
+            "seq": 2,
+            "rev": 4,
+            "groupId": "launch",
+            "requestId": "msg-1",
+            "memberId": "ben",
+            "memberName": "Ben",
+            "fromTurnId": null,
+            "fromMemberId": null,
+            "fromMemberName": null,
+            "cause": "message",
+            "hop": 0,
+            "hopCap": 0,
+            "title": null,
+            "ask": null,
+            "text": null,
+            "truncated": false,
+            "state": "running",
+            "waiting": null,
+            "reason": null,
+            "question": null,
+            "canContinue": false,
+            "retryOf": null,
+            "chatId": "sess-crew-ben",
+            "chatTurnId": "crew-turn-1",
+            "fromChatTurnId": null,
+            "createdAt": 1766102400000,
+            "startedAt": 1766102400500,
+            "finishedAt": null
+          }
+        ]
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "crew.group.delta.deleted",
+    "_handwritten": true,
+    "source": "src-tauri/src/crew/rooms/watch.rs",
+    "frame": {
+      "type": "watch",
+      "watch": "crew",
+      "scope": "group:launch",
+      "revision": {
+        "hostEpoch": "fixture-epoch",
+        "n": 3
+      },
+      "delta": {
+        "groupId": "launch",
+        "entries": [],
+        "deleted": true
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "update_project.project_busy",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/projects.rs",
+    "frame": {
+      "id": "req-update_project",
+      "ok": false,
+      "err": {
+        "code": "project_busy",
+        "message": "project 'p-1' has live sessions or terminals; resend with cascade to stop them",
+        "details": {
+          "sessions": ["s-1"],
+          "terminals": []
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_save.revision_conflict",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_save",
+      "ok": false,
+      "err": {
+        "code": "REVISION_CONFLICT",
+        "message": "the routine changed since it was read: it is at revision 1",
+        "details": {
+          "currentRevision": 1
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_routine_save.issues",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_routines.rs",
+    "frame": {
+      "id": "req-crew_routine_save",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "the time of this routine has passed; pick a new time",
+        "details": {
+          "issues": [
+            {
+              "node_id": null,
+              "code": "schedule_in_past",
+              "message": "the time of this routine has passed; pick a new time"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_app_sample.issues",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_app_checks.rs",
+    "frame": {
+      "id": "req-crew_app_sample",
+      "ok": false,
+      "err": {
+        "code": "VALIDATION_ERROR",
+        "message": "Mail does not mark \"send_mail\" as read-only, so a routine cannot check with it",
+        "details": {
+          "issues": [
+            {
+              "node_id": null,
+              "code": "mcp_tool_not_read_only",
+              "message": "Mail does not mark \"send_mail\" as read-only, so a routine cannot check with it"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_initiative",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_initiative",
+      "type": "crew_initiative",
+      "payload": {
+        "memberId": "ana"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_initiative_set",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_initiative_set",
+      "type": "crew_initiative_set",
+      "payload": {
+        "memberId": "ana",
+        "baseRevision": 0,
+        "level": "suggest",
+        "everyMs": 1800000,
+        "hours": {
+          "days": ["mon", "tue", "wed", "thu", "fri", "sat"],
+          "from": "08:00",
+          "to": "20:00",
+          "timezone": "Asia/Jakarta"
+        },
+        "stopAtPercent": 80,
+        "maxLooksPerDay": 12,
+        "maxActsPerDay": 10,
+        "model": null
+      },
+      "command_id": "cmd-crew_initiative_set"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_look_save",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_look_save",
+      "type": "crew_look_save",
+      "payload": {
+        "memberId": "ana",
+        "enabled": true,
+        "source": {
+          "kind": "app_items",
+          "server_id": "srv-mail",
+          "tool": "search_mail",
+          "arguments": [
+            {
+              "name": "query",
+              "value": "to:support"
+            }
+          ],
+          "items": "{{result.messages}}",
+          "key": "{{item.id}}"
+        }
+      },
+      "command_id": "cmd-crew_look_save"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_look_delete",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_look_delete",
+      "type": "crew_look_delete",
+      "payload": {
+        "lookId": "look-1",
+        "revision": 1
+      },
+      "command_id": "cmd-crew_look_delete"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_idea_start",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_idea_start",
+      "type": "crew_idea_start",
+      "payload": {
+        "ideaId": "idea-1",
+        "text": "Draft a kind answer to the refund request."
+      },
+      "command_id": "cmd-crew_idea_start"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_idea_answer",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_idea_answer",
+      "type": "crew_idea_answer",
+      "payload": {
+        "ideaId": "idea-1",
+        "answer": "dismiss"
+      },
+      "command_id": "cmd-crew_idea_answer"
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_topic_unmute",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_initiative.rs",
+    "frame": {
+      "id": "req-crew_topic_unmute",
+      "type": "crew_topic_unmute",
+      "payload": {
+        "memberId": "ana",
+        "topic": "newsletters"
+      },
+      "command_id": "cmd-crew_topic_unmute"
+    }
+  },
+  {
+    "file": "ws-reply.json",
     "name": "crew_initiative",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_initiative.rs",
@@ -4079,103 +4933,10 @@
       "ok": false,
       "err": {
         "code": "CREW_IDEA_CLOSED",
-        "message": "this idea was already answered"
-      }
-    }
-  },
-  {
-    "file": "ws-watch.json",
-    "name": "crew.routines.state",
-    "_handwritten": true,
-    "source": "src-tauri/src/crew/routine_watch.rs",
-    "frame": {
-      "type": "watch",
-      "watch": "crew",
-      "scope": "routines",
-      "revision": {
-        "hostEpoch": "fixture-epoch",
-        "n": 1
-      },
-      "reset": true,
-      "state": {
-        "routines": [
-          {
-            "id": "routine-1",
-            "memberId": "ana",
-            "name": "Morning inbox sweep",
-            "message": "Sweep the inbox and draft replies.",
-            "when": {
-              "kind": "cron",
-              "expr": "0 8 * * *",
-              "timezone": "Asia/Jakarta"
-            },
-            "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
-            "missed": "run_once",
-            "enabled": true,
-            "armed": true,
-            "proposed": false,
-            "revision": 1,
-            "approvedRevision": 1,
-            "nextRunAt": 1766106000000,
-            "upcoming": [1766106000000, 1766192400000],
-            "lastRun": {
-              "runId": "run-1",
-              "status": "succeeded",
-              "finishedAt": 1766019900000
-            },
-            "consecutiveErrors": 0,
-            "unseenFailures": 0,
-            "createdAt": 1766000000000,
-            "updatedAt": 1766000000000
-          }
-        ]
-      }
-    }
-  },
-  {
-    "file": "ws-watch.json",
-    "name": "crew.routines.delta",
-    "_handwritten": true,
-    "source": "src-tauri/src/crew/routine_watch.rs",
-    "frame": {
-      "type": "watch",
-      "watch": "crew",
-      "scope": "routines",
-      "revision": {
-        "hostEpoch": "fixture-epoch",
-        "n": 2
-      },
-      "delta": {
-        "routines": [
-          {
-            "id": "routine-1",
-            "memberId": "ana",
-            "name": "Morning inbox sweep",
-            "message": "Sweep the inbox and draft replies.",
-            "when": {
-              "kind": "cron",
-              "expr": "0 8 * * *",
-              "timezone": "Asia/Jakarta"
-            },
-            "whenLabel": "cron \"0 8 * * *\" in Asia/Jakarta",
-            "missed": "run_once",
-            "enabled": false,
-            "armed": false,
-            "proposed": false,
-            "revision": 1,
-            "approvedRevision": 1,
-            "upcoming": [],
-            "lastRun": {
-              "runId": "run-1",
-              "status": "succeeded",
-              "finishedAt": 1766019900000
-            },
-            "consecutiveErrors": 0,
-            "unseenFailures": 0,
-            "createdAt": 1766000000000,
-            "updatedAt": 1766000000000
-          }
-        ]
+        "message": "this idea was already answered",
+        "details": {
+          "state": "started"
+        }
       }
     }
   },

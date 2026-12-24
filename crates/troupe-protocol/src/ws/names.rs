@@ -219,8 +219,7 @@ wire_enum! {
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`. `request_edit` may also answer
-        // `CREW_FOLLOW_UP_NOT_DELIVERED` (tool rejected, chat agent stopped).
+        // `CREW_WRITE_FAILED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
@@ -251,6 +250,13 @@ wire_enum! {
         CrewRoutineCancelRun = "crew_routine_cancel_run",
         CrewRoutineDelete = "crew_routine_delete",
         CrewRoutineAsk = "crew_routine_ask",
+        // What an event routine can watch. `checks` `{ memberId }` → `{ apps }`
+        // with the tools marked read-only; `sample` `{ memberId, serverId,
+        // tool, arguments, items?, key?, time? }` calls one of them once →
+        // `{ lists }`. Reads that need Write access: they start the app.
+        // Errors as `crew_routine_save`.
+        CrewAppChecks = "crew_app_checks",
+        CrewAppSample = "crew_app_sample",
         // What members suggest by themselves: `crew_initiative` `{ memberId? }`
         // → `{ members, ideas }`, `set` `{ memberId, baseRevision, level?,
         // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
@@ -271,6 +277,21 @@ wire_enum! {
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
         CrewGroupDelete = "crew_group_delete",
+        // A group's conversation: `crew_group_messages` `{ groupId, before?,
+        // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
+        // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
+        // `crew_turn_retry` and, after a reached hand-off limit,
+        // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
+        // `{ memberId?, before?, limit? }` → `{ turns }`, newest first.
+        // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
+        // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
+        CrewGroupMessages = "crew_group_messages",
+        CrewGroupSend = "crew_group_send",
+        CrewTurnStop = "crew_turn_stop",
+        CrewTurnRetry = "crew_turn_retry",
+        CrewTurnContinue = "crew_turn_continue",
+        CrewHandoffs = "crew_handoffs",
         CrewSetPaused = "crew_set_paused",
         // `{ memberId }` → `{ memberId, chatId }`: the member's one home chat,
         // opened in its home folder on its brain when it has none. Every turn

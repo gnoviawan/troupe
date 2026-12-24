@@ -555,5 +555,8 @@ mod commit_detail_tests;
 mod diff_stat_tests;
 #[cfg(test)]
 mod git_exec_tests;
+// Windows file names can't hold most of the characters it uses.
+#[cfg(all(test, unix))]
+mod status_props_tests;
 #[cfg(test)]
 mod tests;

@@ -191,7 +191,7 @@ impl HostMemberChats {
 
 /// The first line of `reply` that says something, secrets removed, at most
 /// [`MAX_SUMMARY_CHARS`] characters.
-fn summary_line(reply: &str) -> Option<String> {
+pub(super) fn summary_line(reply: &str) -> Option<String> {
     let line = reply.lines().map(str::trim).find(|line| !line.is_empty())?;
     let safe = super::approvals::redact_title(line, None, None);
     if safe.chars().count() <= MAX_SUMMARY_CHARS {

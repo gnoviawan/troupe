@@ -573,7 +573,7 @@ const TAGGED_FLAGS: [&str; 3] = [
 
 /// Whether `text` holds a character that shows nothing or reorders others,
 /// anywhere but where an emoji or a script needs it.
-fn hides_something(text: &str) -> bool {
+pub(crate) fn hides_something(text: &str) -> bool {
     let text = TAGGED_FLAGS.iter().fold(text.to_string(), |text, flag| {
         text.replace(flag, "\u{1f3f4}")
     });

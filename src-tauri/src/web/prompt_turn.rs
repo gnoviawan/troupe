@@ -290,6 +290,7 @@ pub async fn accept_prompt_turn(
             content,
             record_content,
             turn_id,
+            origin,
         )
         .await;
         if let Err(Ok(running)) = accepted_tx.send(outcome) {
@@ -297,12 +298,7 @@ pub async fn accept_prompt_turn(
         }
     });
     match accepted_rx.await {
-        Ok(Ok(running)) => {
-            if origin == TurnOrigin::User {
-                crate::telemetry::user_turn();
-            }
-            Ok(PromptAdmission::Running(running))
-        }
+        Ok(Ok(running)) => Ok(PromptAdmission::Running(running)),
         Ok(Err(error)) => Err(error),
         Err(_) => Err(PromptTurnError::Failed(
             "prompt acceptance task ended unexpectedly".to_string(),
@@ -324,6 +320,7 @@ async fn start_claimed_prompt(
     content: Vec<ContentBlock>,
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
+    origin: TurnOrigin,
 ) -> Result<RunningPrompt, PromptTurnError> {
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -347,7 +344,7 @@ async fn start_claimed_prompt(
         Box::new(move || {
             relay.record_user_prompt(&sid, payload);
             for sink in &sinks {
-                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref());
+                sink.note_prompt_accepted(&sid, accepted_turn_id.as_deref(), origin);
             }
         }) as PromptAcceptHook
     });
@@ -356,6 +353,9 @@ async fn start_claimed_prompt(
         .start_prompt(&agent_id, session_id.clone(), content, turn_id, on_accept)
         .await
         .map_err(PromptTurnError::Failed)?;
+    if origin == TurnOrigin::User {
+        crate::telemetry::user_turn();
+    }
 
     // The record was sequenced and enqueued, so a flush failure must not
     // unwind the accepted turn. The error text may embed the raw session

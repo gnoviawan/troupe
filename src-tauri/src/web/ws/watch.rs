@@ -10,7 +10,7 @@
 use super::*;
 use crate::web::watch::{
     agents_state, chat_activity_state, chat_history_state, fs_state, projects_state, store_state,
-    terminals_state, SubscribeError, WatchKind,
+    terminals_state, SubscribeError, WatchKind, WatchRevision,
 };
 
 /// `watch` / `unwatch` payload: `{watch, scope?}`.
@@ -126,6 +126,10 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
                     "Crew is not available on this host",
                 );
             };
+            let group = crate::crew::rooms::watch::scope_group(&scope);
+            if group.is_some() || scope == crate::crew::rooms::watch::GROUPS_SCOPE {
+                return watch_rooms(id, &scope, group, &crew, env);
+            }
             let of_automations = [
                 crate::crew::routine_watch::ROUTINES_SCOPE,
                 crate::crew::initiative::INITIATIVE_SCOPE,
@@ -166,6 +170,47 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             subscribed
         }
     };
+    watch_reply(id, kind, &scope, subscribed)
+}
+
+/// The `groups` scope of the `crew` watch, or the transcript of `group`.
+fn watch_rooms(
+    id: String,
+    scope: &str,
+    group: Option<&str>,
+    crew: &crate::crew::CrewStore,
+    env: &HandlerEnv,
+) -> WsReply {
+    use crate::crew::rooms::watch::{group_value, groups_value};
+
+    let Some(rooms) = crate::crew::rooms::installed() else {
+        return super::crew_rooms::unavailable(id);
+    };
+    let is_gone = || group.is_some_and(|group| crew.state().group(group).is_none());
+    if is_gone() {
+        return WsReply::err(id, WsErrorCode::NotFound, "group not found");
+    }
+    let kind = WatchKind::Crew;
+    let hub = env.relay.watches();
+    let subscribed = hub.subscribe(kind, scope, &env.out_tx, || match group {
+        Some(group) => group_value(rooms.store(), group),
+        None => groups_value(crew, rooms.store()),
+    });
+    // Again after the subscription: a group deleted from here on ends it, so
+    // no watch outlives its group.
+    if is_gone() {
+        hub.unsubscribe(kind, scope, &env.out_tx);
+        return WsReply::err(id, WsErrorCode::NotFound, "group not found");
+    }
+    watch_reply(id, kind, scope, subscribed)
+}
+
+fn watch_reply(
+    id: String,
+    kind: WatchKind,
+    scope: &str,
+    subscribed: Result<WatchRevision, SubscribeError>,
+) -> WsReply {
     match subscribed {
         Ok(revision) => {
             log::info!("[ws] watch subscribed watch={}", kind.as_str());

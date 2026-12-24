@@ -401,19 +401,10 @@ impl AutomationService {
         let Some(look) = store.get(id)? else {
             return Ok(());
         };
-        if !store.delete_look(id, revision, self.engine().now_ms())? {
-            // Changed, or deleted by somebody else just now.
-            return match store.get(id)? {
-                Some(look) => Err(ServiceError::RevisionConflict {
-                    current: look.revision,
-                }),
-                None => Ok(()),
-            };
+        match self.delete_loaded(&look, Some(revision)) {
+            Err(ServiceError::NotFound(_)) => Ok(()),
+            result => result,
         }
-        self.engine().cancel_automation(id);
-        log::info!("[Automation] deleted look {id}");
-        self.changed(&look);
-        Ok(())
     }
 
     pub fn answer_idea(&self, id: &str, answer: Answer) -> Result<Idea, IdeaRefusal> {

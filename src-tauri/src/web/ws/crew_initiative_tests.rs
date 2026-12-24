@@ -28,6 +28,7 @@ use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
 };
+use crate::web::ws::protocol_fixture_tests::assert_refusal;
 use crate::web::ws::tests::{test_env, test_outbound, test_policy};
 
 struct Host {
@@ -452,14 +453,8 @@ async fn an_idea_starts_once_in_the_members_chat() {
     host.send("crew_idea_start", Some("in-start-3"), start)
         .await;
     let late = json!({ "ideaId": idea });
-    assert_eq!(
-        host.refused("crew_idea_start", Some("in-start-5"), late)
-            .await,
-        (
-            "CREW_IDEA_CLOSED".to_string(),
-            json!({ "state": "started" })
-        )
-    );
+    let late = host.send("crew_idea_start", Some("in-start-5"), late).await;
+    assert_refusal("crew_idea_start.closed", &late);
 
     let sent = prompts.lock().clone();
     assert_eq!(sent.len(), 1);
@@ -471,6 +466,52 @@ async fn an_idea_starts_once_in_the_members_chat() {
     let shown = &host.view("in-start").await["ideas"][0];
     assert_eq!(shown["chatId"], "in-start-chat");
     assert_eq!(shown["edited"], true);
+}
+
+#[tokio::test]
+async fn an_edited_idea_starts_only_with_text_that_shows() {
+    let host = host("in-shows");
+    let (idea, prompts) = host.ready("in-shows").await;
+    for (at, hidden) in [
+        "\u{202e}",
+        "\u{200b}",
+        "\u{2066}",
+        "\u{e0041}",
+        "\u{7}",
+        "\r",
+        "\u{2028}",
+        "\u{2029}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let bad = json!({ "ideaId": idea, "text": format!("Pay{hidden}Sam") });
+        let command = format!("in-shows-{at}");
+        let reply = host.send("crew_idea_start", Some(&command), bad).await;
+        let error = reply.err.unwrap();
+        assert_eq!(error.code, "VALIDATION_ERROR", "{hidden:?}");
+        assert_eq!(error.message, "the text has characters that do not show");
+    }
+    let shown = &host.view("in-shows").await["ideas"][0];
+    assert_eq!(shown["state"], "new");
+    assert_eq!(shown["text"], "Draft an answer to Sam");
+    assert!(shown.get("edited").is_none());
+    assert!(prompts.lock().is_empty());
+
+    for text in [
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467} photos",
+        "\u{0645}\u{06cc}\u{200c}\u{062e}\u{0648}\u{0627}\u{0647}\u{0645}",
+        "Trip to \u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}",
+        "One\n\n\t- two",
+    ] {
+        assert_eq!(edited_text(text).ok().as_deref(), Some(text));
+    }
+    let lines = json!({ "ideaId": idea, "text": "Thank Sam\r\nand ask Ana\r\n" });
+    host.ok("crew_idea_start", Some("in-shows-ok"), lines).await;
+    let sent = prompts.lock()[0].to_string();
+    assert!(sent.contains(r"Thank Sam\nand ask Ana"), "{sent}");
+    let shown = &host.view("in-shows").await["ideas"][0];
+    assert_eq!(shown["text"], "Thank Sam\nand ask Ana");
 }
 
 #[tokio::test]

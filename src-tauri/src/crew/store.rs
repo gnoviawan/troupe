@@ -15,12 +15,13 @@ use super::approvals::asks_less;
 use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
-    validate_group, validate_member, validate_role, CrewError, CrewGroup, CrewMember, CrewState,
-    MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
+    validate_group, validate_member, validate_role, CrewError, CrewGroupEdit, CrewMember,
+    CrewState, MemberId, PendingMove, RetainedChat, CREW_SCHEMA_VERSION, MAX_GROUPS, MAX_MEMBERS,
     MAX_PENDING_MOVES, MAX_RETAINED_CHATS,
 };
 use super::turns::ChatIndex;
 use crate::acp::atomic_file;
+use crate::acp::orchestrator::SubagentApprovals;
 
 /// The record file, in the data dir.
 pub const FILE_NAME: &str = "crew.json";
@@ -118,6 +119,9 @@ impl CrewStore {
                 ""
             }
         );
+        if read_only.is_none() {
+            make_missing_homes(&state, &homes);
+        }
         let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
         Self {
             committed_view,
@@ -178,15 +182,21 @@ impl CrewStore {
         self.listeners.lock().push(Box::new(listener));
     }
 
+    /// Refused when the record is kept as found and never written.
+    pub(super) fn writable(&self) -> Result<(), CrewError> {
+        match &self.read_only {
+            None => Ok(()),
+            Some(reason) => Err(CrewError::ReadOnly {
+                reason: reason.clone(),
+            }),
+        }
+    }
+
     /// The record to edit, with finished let-go moves cleared. Refused
     /// when the store is read-only. Call with the writer lock held.
     pub(super) fn prepare(&self) -> Result<CrewState, CrewError> {
-        if let Some(reason) = &self.read_only {
-            log::warn!("[crew] a change was refused: the crew is read-only");
-            return Err(CrewError::ReadOnly {
-                reason: reason.clone(),
-            });
-        }
+        self.writable()
+            .inspect_err(|_| log::warn!("[crew] a change was refused: the crew is read-only"))?;
         let mut next = self.state();
         if !next.pending_moves.is_empty() {
             // Re-establish journal durability before retrying any folder move.
@@ -201,18 +211,29 @@ impl CrewStore {
     /// Save `next` when it differs from the stored record and store it.
     /// Answers whether it changed. Call with the writer lock held.
     fn save(&self, next: CrewState) -> Result<bool, CrewError> {
-        let changed = next != *self.state.lock();
-        if changed {
-            let durability = persist(&self.path, &next)?;
-            self.store_state(next);
-            if let Durability::VisibleNotDurable(error) = durability {
-                // The replacement landed: publish it, never roll it back, but
-                // prevent callers (especially let_go) from proceeding to a move.
-                self.announce();
-                return Err(error);
-            }
+        let (changed, unsynced) = self.save_visible(next)?;
+        if let Some(error) = unsynced {
+            // The replacement landed: publish it, never roll it back, but
+            // prevent callers (especially let_go) from proceeding to a move.
+            self.announce();
+            return Err(error);
         }
         Ok(changed)
+    }
+
+    /// [`Self::save`] for a caller with more to write once the record landed:
+    /// a replacement that landed but was not synced answers its error beside
+    /// the change, and the caller announces it.
+    fn save_visible(&self, next: CrewState) -> Result<(bool, Option<CrewError>), CrewError> {
+        if next == *self.state.lock() {
+            return Ok((false, None));
+        }
+        let durability = persist(&self.path, &next)?;
+        self.store_state(next);
+        Ok(match durability {
+            Durability::Durable => (true, None),
+            Durability::VisibleNotDurable(error) => (true, Some(error)),
+        })
     }
 
     /// Send the current view to every listener and answer it. Call with
@@ -294,7 +315,9 @@ impl CrewStore {
         // Save JSON before replacing ROLE.md. Pre-rename errors preserve the
         // old role; post-rename sync errors leave a visible replacement. Both
         // landed JSON and landed role changes must reach watchers on errors.
-        let changed = self.save(next)?;
+        // A record that landed gets its home and role also when its sync
+        // failed: the member is on the crew, and the typed role is only here.
+        let (changed, unsynced) = self.save_visible(next)?;
         if hired {
             crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::CrewMemberHired);
         }
@@ -306,7 +329,12 @@ impl CrewStore {
         } else {
             self.view()
         };
-        home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source))?;
+        let home =
+            home.map_err(|error| io_error(&format!("writing the home of {id}"), &error.source));
+        if let Some(error) = unsynced {
+            return Err(error);
+        }
+        home?;
         Ok(view)
     }
 
@@ -570,11 +598,51 @@ impl CrewStore {
         *last
     }
 
-    /// Add or replace the group with `group.id`.
-    pub fn upsert_group(&self, mut group: CrewGroup) -> Result<CrewView, CrewError> {
+    /// Add or replace the group with the edit's id. What the edit leaves out
+    /// keeps its stored value. An edit over a revision the group is no longer
+    /// at is [`CrewError::RevisionConflict`], and nothing is saved.
+    pub fn upsert_group(&self, edit: impl Into<CrewGroupEdit>) -> Result<CrewView, CrewError> {
+        self.write_group(edit.into(), true)
+    }
+
+    /// [`Self::upsert_group`] for a device that may not approve: a change
+    /// that lets the group's members ask less is
+    /// [`CrewError::ApproveNotAllowed`], and nothing is saved.
+    pub fn upsert_group_keeping_approvals(
+        &self,
+        edit: CrewGroupEdit,
+    ) -> Result<CrewView, CrewError> {
+        self.write_group(edit, false)
+    }
+
+    fn write_group(&self, edit: CrewGroupEdit, may_approve: bool) -> Result<CrewView, CrewError> {
         let _writer = self.writer.lock();
         let mut next = self.prepare()?;
-        validate_group(&mut group, &next)?;
+        let stored = next.group(&edit.group.id);
+        let asked_before = stored.is_none_or(|group| group.approvals == SubagentApprovals::Ask);
+        let base = edit.base_revision;
+        if base.is_some() && stored.is_none() {
+            return Err(CrewError::UnknownGroup(edit.group.id));
+        }
+        let mut group = edit.over(stored);
+        let valid = validate_group(&mut group, &next);
+        let changes = stored != Some(&group);
+        if let (Some(base), Some(stored)) = (base, stored) {
+            // What is stored already is no conflict: a client sends its edit
+            // again when the first reply got lost.
+            if base != stored.revision && (changes || valid.is_err()) {
+                return Err(CrewError::RevisionConflict {
+                    current: stored.revision,
+                });
+            }
+        }
+        valid?;
+        if !may_approve && asked_before && group.approvals == SubagentApprovals::AllowAll {
+            return Err(CrewError::ApproveNotAllowed);
+        }
+        if changes {
+            group.touch();
+        }
         let full = next.groups.len() >= MAX_GROUPS;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
@@ -634,6 +702,29 @@ fn persist(path: &Path, state: &CrewState) -> Result<Durability, CrewError> {
             &error.source,
         ))),
         Err(error) => Err(io_error("saving the crew", &error.source)),
+    }
+}
+
+/// Give each member on the crew a home when it has none: a crash can come
+/// between saving the record and making the folder.
+fn make_missing_homes(state: &CrewState, homes: &CrewHomes) {
+    for member in &state.members {
+        let Ok(id) = MemberId::parse(&member.id) else {
+            continue;
+        };
+        // An error is no proof that the folder is missing.
+        if !matches!(homes.home_dir(&id).try_exists(), Ok(false)) {
+            continue;
+        }
+        match homes.ensure(&id, None) {
+            Ok(_) => log::warn!("[crew] made the missing home of {id}; its role is empty"),
+            Err(error) => {
+                log::warn!(
+                    "[crew] the missing home of {id} could not be made: {}",
+                    error.source
+                );
+            }
+        }
     }
 }
 

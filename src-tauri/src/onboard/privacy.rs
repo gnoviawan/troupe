@@ -14,7 +14,7 @@ pub(super) const ERROR_REPORTS: &str = "Crashes, app errors, agent failures and 
 pub(super) const OFF_SWITCHES: &str =
     "DO_NOT_TRACK=1, TROUPE_TELEMETRY=off or a CI run turns everything off.";
 pub(super) const USAGE_QUESTION: &str =
-    "Share usage stats (features and agents used, tied to a random install ID)?";
+    "Share usage stats (features, agents and models used, and how much, tied to a random install ID)?";
 pub(super) const ERRORS_QUESTION: &str = "Send error reports?";
 
 const SERVER_TIMEOUT: Duration = Duration::from_secs(3);

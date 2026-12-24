@@ -171,7 +171,7 @@ pub fn role_envelope(member: &MemberId, role: &str) -> String {
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it on this turn. The user does not see this \
-         block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly in a new place; or using an app you were not given.\n{safe}\n</troupe-role>"
+         block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{safe}\n</troupe-role>"
     )
 }
 

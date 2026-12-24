@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
 
+use super::agent_usage::AgentUsage;
 pub use super::exception::ExceptionReport;
+use super::model_kind::ModelKind;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tier {
@@ -26,11 +28,14 @@ impl Tier {
 pub enum PropType {
     Semver,
     Integer,
+    Boolean,
     Hex64,
     OneOf(&'static [&'static str]),
     /// `agent:class:stage` of an [`AgentFailure`].
     Fingerprint,
     ExceptionList,
+    /// Our own program, for the native frames of an [`ExceptionReport`].
+    DebugImages,
     /// Joined with commas, each item one of these.
     ListOf(&'static [&'static str]),
 }
@@ -40,10 +45,12 @@ impl PropType {
         match self {
             Self::Semver => "semver".into(),
             Self::Integer => "integer".into(),
+            Self::Boolean => "boolean".into(),
             Self::Hex64 => "hex64".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
             Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
+            Self::DebugImages => "debug_images".into(),
             Self::ListOf(values) => serde_json::json!({ "list": values }),
         }
     }
@@ -75,6 +82,7 @@ macro_rules! wire_enum {
         }
     };
 }
+pub(super) use wire_enum;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct EventSpec {
@@ -116,7 +124,10 @@ const EXCEPTION: EventSpec = EventSpec {
     sent_when: "When Troupe crashes or hits an error, including in the app window",
     sample_rate: 1.0,
     milestone: false,
-    properties: &[("$exception_list", PropType::ExceptionList)],
+    properties: &[
+        ("$debug_images", PropType::DebugImages),
+        ("$exception_list", PropType::ExceptionList),
+    ],
 };
 
 const AGENT_FAILED: EventSpec = EventSpec {
@@ -239,6 +250,21 @@ const HEARTBEAT: EventSpec = usage(
         ("idle_rss_mb", PropType::Integer),
     ],
 );
+const AGENT_USAGE_DAILY: EventSpec = usage(
+    "agent_usage_daily",
+    "Once per day (UTC) for each agent and model used in a finished turn, after that day ends",
+    true,
+    &[
+        ("agent", PropType::OneOf(AgentKind::VALUES)),
+        ("model", PropType::OneOf(ModelKind::VALUES)),
+        ("turns", PropType::Integer),
+        ("tokens_reported", PropType::Boolean),
+        ("input_tokens", PropType::Integer),
+        ("output_tokens", PropType::Integer),
+        ("cache_tokens", PropType::Integer),
+        ("thought_tokens", PropType::Integer),
+    ],
+);
 
 const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
     name: "install_owner_observed",
@@ -276,6 +302,7 @@ pub const CATALOG: &[EventSpec] = &[
     CONNECT_LINKED,
     CREW_MEMBER_HIRED,
     HEARTBEAT,
+    AGENT_USAGE_DAILY,
     INSTALL_OWNER_OBSERVED,
     ONBOARDING_STEP,
     EXCEPTION,
@@ -335,6 +362,7 @@ pub enum TelemetryEvent {
     ConnectLinked,
     CrewMemberHired,
     Heartbeat(Heartbeat),
+    AgentUsageDaily(AgentUsage),
     InstallOwnerObserved(OwnerHash),
     OnboardingStep {
         step: OnboardingStep,
@@ -363,6 +391,7 @@ impl TelemetryEvent {
             Self::ConnectLinked => &CONNECT_LINKED,
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
+            Self::AgentUsageDaily(_) => &AGENT_USAGE_DAILY,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
             Self::OnboardingStep { .. } => &ONBOARDING_STEP,
         }
@@ -397,6 +426,9 @@ impl TelemetryEvent {
             }
             Self::Exception(report) => {
                 props.insert("$exception_list".into(), report.exception_list());
+                if let Some(images) = report.debug_images() {
+                    props.insert("$debug_images".into(), images);
+                }
             }
             Self::AgentFailed(failure) => {
                 props.insert("agent".into(), failure.agent.as_str().into());
@@ -432,6 +464,7 @@ impl TelemetryEvent {
                     props.insert("idle_rss_mb".into(), mb.into());
                 }
             }
+            Self::AgentUsageDaily(usage) => props = usage.properties(),
             Self::TelemetryOptedOut
             | Self::FirstChat
             | Self::FirstTurn
