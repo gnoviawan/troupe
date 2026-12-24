@@ -24,5 +24,6 @@ serde_json = { workspace = true }
 wgpu = { version = "~30.0.1", default-features = false }
 
 [dev-dependencies]
+automation = { path = "../automation", features = ["tooling"] }
 pollster = "1"
 toml = "1"
