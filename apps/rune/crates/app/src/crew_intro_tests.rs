@@ -442,6 +442,36 @@ fn an_idea_goes_to_the_member_whose_job_it_came_from() {
 }
 
 #[test]
+fn an_idea_goes_to_nobody_else_when_its_member_leaves() {
+    let mut s = State::default();
+    crew::today_first_day_scene(&mut s);
+    let mut rt = runtime_with(s, DESKTOP);
+    let shows = |rt: &rune::Runtime<State>, words: &str| rt.elements().iter().any(|e| e.text.as_deref() == Some(words));
+    tap(&mut rt, "crew-today-try-1");
+    assert!(shows(&rt, "Goes to Raka"));
+    rt.update_if(|s, _| {
+        s.crew.members.retain(|m| m.id != "raka");
+        true
+    });
+    rt.frame(0.1);
+    assert!(shows(&rt, "They left the crew. Clear the field to ask someone else."));
+    let _ = rt.try_click("crew-today-ask-send");
+    rt.state.send_today_ask();
+    assert!(opens(&rt.state).is_empty(), "Nina does not get what was meant for Raka");
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "A post for this week");
+
+    tap(&mut rt, "crew-today-ask");
+    for key in [rune::Key::Backspace, rune::Key::Delete] {
+        for _ in 0.."A post for this week".len() {
+            rt.key(rune::KeyEvent { key: key.clone(), mods: rune::Mods::default() });
+            rt.frame(0.2);
+        }
+    }
+    assert_eq!(rt.state.crew_ui.intro.ask.text, "");
+    assert!(shows(&rt, "Goes to Nina"), "an empty field starts over");
+}
+
+#[test]
 fn an_idea_never_replaces_typed_words() {
     let mut s = State::default();
     crew::today_first_day_scene(&mut s);

@@ -162,8 +162,8 @@ pub(crate) struct GroupsUi {
     /// Groups whose delete the host has not answered. The host adds a group it is sent and does
     /// not have, so a change after the delete would bring one back.
     deleting: BTreeSet<String>,
-    /// The last command and its id, until the host answers it.
-    unanswered: Option<(&'static str, Value, String)>,
+    /// What each command sent and its id, until the host answers it.
+    pub(super) unanswered: Vec<(GroupCall, Value, String)>,
     /// The host refused a change from this device.
     pub(super) view_only: bool,
 }
@@ -174,12 +174,12 @@ impl GroupsUi {
         self.view_only = false;
     }
 
-    /// A new group, a name or words are half typed, or a change waits for the host.
+    /// A new group, a name or words are half typed, or a change waits for the one on the wire.
     pub fn unsaved(&self) -> bool {
         self.draft.is_some()
             || self.name.is_some()
             || self.briefs.values().any(Brief::dirty)
-            || !(self.sending.is_empty() && self.waiting.is_empty())
+            || !self.waiting.is_empty()
     }
 
     pub fn brief(&self, group: &str) -> Option<&Brief> {
@@ -326,14 +326,12 @@ impl State {
         self.send_group(DELETE, json!({ "groupId": id }), GroupCall::Delete(id));
     }
 
-    /// Send one command. The very same command again, while the last one was never answered,
-    /// reuses its id.
+    /// Send one command. The very same command again, while it was never answered, reuses its id.
     fn send_group(&mut self, kind: &'static str, payload: Value, call: GroupCall) {
-        let command = match &self.crew_ui.groups.unanswered {
-            Some((sent, same, id)) if *sent == kind && *same == payload => id.clone(),
-            _ => crate::ids::uuid(),
-        };
-        self.crew_ui.groups.unanswered = Some((kind, payload.clone(), command.clone()));
+        let unanswered = &mut self.crew_ui.groups.unanswered;
+        let last = unanswered.iter().position(|(sent, ..)| *sent == call).map(|at| unanswered.remove(at));
+        let command = last.filter(|(_, same, _)| *same == payload).map_or_else(crate::ids::uuid, |(.., id)| id);
+        unanswered.push((call.clone(), payload.clone(), command.clone()));
         log::info!("[crew.groups] sending {kind}");
         self.raw_call_with_command_id(kind, payload, command, |_| Pending::Crew(Call::Group(call)));
     }
@@ -342,7 +340,7 @@ impl State {
         let closed = matches!(&result, Err(e) if e.code == CLOSED);
         let ui = &mut self.crew_ui.groups;
         if !closed {
-            ui.unanswered = None;
+            ui.unanswered.retain(|(sent, ..)| *sent != call);
         }
         if call == GroupCall::Change {
             ui.sending.clear();
@@ -415,6 +413,12 @@ impl State {
             }
         }
         let gone = |id: &String| !groups.iter().any(|group| group.id == *id);
+        // The crew shows that these were done, whether or not their answer came.
+        ui.unanswered.retain(|(sent, ..)| match sent {
+            GroupCall::Create(id) => gone(id),
+            GroupCall::Delete(id) => !gone(id),
+            GroupCall::Change => true,
+        });
         if ui.delete.as_ref().is_some_and(gone) {
             ui.delete = None;
         }

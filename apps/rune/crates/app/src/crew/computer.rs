@@ -56,7 +56,8 @@ impl State {
     fn crew_has_unsaved(&self) -> bool {
         let ui = &self.crew_ui;
         let run = &self.first_run.crew;
-        ui.role.unsaved()
+        self.crew_has_unanswered()
+            || ui.role.unsaved()
             || !ui.memory.add.text.trim().is_empty()
             || ui.editor.is_some()
             || ui.routines.dialog.is_some()
@@ -65,6 +66,25 @@ impl State {
             || ui.rooms.unsaved()
             || !ui.approval.editing.is_empty()
             || run.people.iter().any(|p| p.on && p.hire != Hire::Hired)
+    }
+
+    /// A command went out and the host has said neither yes nor no: its answer is still to come, or
+    /// a lost link took it. Asked of what each page keeps, because a switch through Troupe Connect
+    /// has already dropped the link's own calls.
+    fn crew_has_unanswered(&self) -> bool {
+        let ui = &self.crew_ui;
+        let settings = &ui.approval_settings;
+        ui.mutation_pending
+            || !ui.role.unanswered.is_empty()
+            || ui.memory.add_command.is_some()
+            || ui.memory.remove_command.is_some()
+            || !ui.routines.commands.is_empty()
+            || !ui.groups.unanswered.is_empty()
+            || !ui.rooms.commands.is_empty()
+            || !ui.approval.busy.is_empty()
+            || ui.approval.rule_command.is_some()
+            || !settings.rule_changes.is_empty()
+            || !settings.approve_changes.is_empty()
     }
 
     /// The computer opened as `was` told its id. It is the same one, so what was typed stays.

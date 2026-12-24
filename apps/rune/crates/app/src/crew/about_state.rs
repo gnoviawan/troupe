@@ -98,12 +98,11 @@ impl Default for RoleEdit {
 }
 
 impl RoleEdit {
-    /// Some text is typed, waiting or on the wire, and the host has not said it has it.
+    /// Some text is typed or waits its turn. A save on its way is in `unanswered`.
     pub(super) fn unsaved(&self) -> bool {
         self.edit.text != self.opened
             || self.drafts.values().any(|draft| draft.edit.text != draft.opened)
             || !self.queued.is_empty()
-            || self.sending.is_some()
     }
 }
 
@@ -232,7 +231,9 @@ impl State {
         let locked = self.crew.truncated_roles.iter().any(|x| x == id);
         if self.crew_ui.role.member.as_deref() != Some(id) {
             if let Some(old) = self.crew_ui.role.member.clone() {
-                if self.crew_ui.role.edit.text == self.crew_ui.role.opened {
+                // A save the host may still refuse is not over, even when it brings back the old text.
+                let settled = !self.crew_ui.role.unanswered.contains_key(&old);
+                if settled && self.crew_ui.role.edit.text == self.crew_ui.role.opened {
                     self.crew_ui.role.drafts.remove(&old);
                 } else {
                     self.crew_ui.role.drafts.insert(
@@ -259,9 +260,10 @@ impl State {
             self.crew_ui.role.locked = locked;
             changed = true;
         }
-        // A pristine field follows a role another client wrote. A dirty draft never does.
+        // A field with nothing typed or on its way follows a role another client wrote.
         if self.crew_ui.role.edit.text == self.crew_ui.role.opened
             && self.crew_ui.role.opened != host
+            && !self.crew_ui.role.unanswered.contains_key(id)
         {
             self.crew_ui.role.edit = TextEdit::new(&host);
             self.crew_ui.role.opened = host;
@@ -468,6 +470,23 @@ impl State {
             state.drafts.remove(id);
         } else if let Some(draft) = state.drafts.get_mut(id) {
             draft.opened = role.to_owned();
+        }
+    }
+
+    /// The host refused `role`. The text can be the one the editor opened with, when an older save
+    /// went unanswered and landed. Against what the host has now, it is a draft again.
+    pub(crate) fn about_role_refused(&mut self, id: &str, role: &str) {
+        let host = self.crew.roles.get(id).cloned().unwrap_or_default();
+        let state = &mut self.crew_ui.role;
+        state.unanswered.remove(id);
+        let (edit, opened) = if state.member.as_deref() == Some(id) {
+            (&state.edit, &mut state.opened)
+        } else {
+            let Some(draft) = state.drafts.get_mut(id) else { return };
+            (&draft.edit, &mut draft.opened)
+        };
+        if edit.text == role && *opened == role {
+            *opened = host;
         }
     }
 

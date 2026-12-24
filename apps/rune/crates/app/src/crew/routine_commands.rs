@@ -204,7 +204,10 @@ impl State {
             Some((id, at)) if !repeats && now - at < RETRY_MS => id.clone(),
             _ => crate::ids::uuid(),
         };
-        ui.commands.insert(print, (id.clone(), now));
+        // A look at the failures changes nothing the user has to check on.
+        if kind != "crew_routine_seen" {
+            ui.commands.insert(print, (id.clone(), now));
+        }
         log::info!("[crew.routines] {kind}");
         self.raw_call_with_command_id(kind, payload, id, |_| Pending::Crew(Call::Routine(act, print)));
         print

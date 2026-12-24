@@ -27,7 +27,7 @@ Crew has three steps, drawn under a bar with the mark, "1 of 3" and Back:
 
 The first hire writes `onboardingCompletedAt`, so closing the app after it never brings first run back. The path ends on Crew's Today.
 
-On the first day Today offers ideas under "Or try". Each names the member whose job it came from. Pressing one fills the field, and the words go to that member until the field is empty.
+On the first day Today offers ideas under "Or try". Each names the member whose job it came from. Pressing one fills the field, and the words go to that member until the field is empty. When that member leaves the crew first, the words stay and go to nobody: Send waits until the field is cleared.
 
 A face the client picks, here, on the hire form or with Shuffle, is one that no member and nobody still being hired here has: a job's own face changes colour first, then character, when somebody already wears it. It is checked again as the hire is sent, in case somebody joined with it meanwhile. A face the user picked stays, a shuffled one included. Once every character is taken in every colour, only a detail differs.
 

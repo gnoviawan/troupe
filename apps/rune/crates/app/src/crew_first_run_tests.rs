@@ -610,3 +610,55 @@ fn an_agent_nobody_could_check_is_not_ready_and_not_the_crews_default() {
     edit(&mut rt, |s| s.account_group_mut(model::settings::accounts::Provider::Claude).loading = false);
     assert!(shows(&rt, "Continue with Codex"), "no answer: one nobody could check is offered");
 }
+
+#[test]
+fn a_sign_in_check_of_an_agent_that_is_not_installed_holds_nothing() {
+    let mut s = State::default();
+    crew::ai_ready_scene(&mut s);
+    s.acp_catalog_fetched(Ok(json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": {} },
+        "agents": [
+            { "id": "codex-acp", "name": "Codex", "status": "ready",
+              "installed": { "command": "/bin/codex", "args": [], "version": "1.0.0" },
+              "distribution": { "npx": { "package": "codex" } } },
+            { "id": "claude-acp", "name": "Claude Agent", "status": "install-required",
+              "distribution": { "npx": { "package": "@anthropic/claude-agent" } } },
+        ],
+    })));
+    let claude = s.account_group_mut(model::settings::accounts::Provider::Claude);
+    claude.snapshot = None;
+    claude.loading = true;
+    let rt = runtime_with(s, DESKTOP);
+    assert!(shows(&rt, "Continue with Codex"));
+}
+
+#[test]
+fn a_sign_in_check_cut_off_with_its_link_is_asked_again() {
+    use model::settings::accounts::Provider;
+    let lists = |s: &State| {
+        let asked = s.session.sync.sent.iter().filter_map(|c| match c {
+            Command::Call { call, kind: WsRequestType::ListClaudeAccounts, .. } => Some(*call),
+            _ => None,
+        });
+        asked.collect::<Vec<_>>()
+    };
+    let mut s = onboarding();
+    s.session.host.get_or_insert_with(crate::host::Host::quiet);
+    s.onboarding_check_agents();
+    let first = *lists(&s).last().expect("the first check");
+
+    s.connect(crate::host::Host::quiet());
+    let again = *lists(&s).last().expect("the check on the new link");
+    assert_ne!(first, again);
+    assert!(s.account_group(Provider::Claude).loading, "it still runs");
+    s.apply(Output::Reply {
+        call: again,
+        result: Ok(Some(json!({ "defaultAccountId": "a1", "accounts": [{ "id": "a1", "name": "Work", "signedIn": true }] }))),
+    });
+    let claude = s.account_group(Provider::Claude);
+    assert!(!claude.loading && claude.snapshot.is_some());
+
+    let asked = lists(&s).len();
+    s.connect(crate::host::Host::quiet());
+    assert_eq!(lists(&s).len(), asked, "a list that is here is not read again for the link");
+}

@@ -447,9 +447,10 @@ pub(crate) fn step(s: &State, t: &'static Tokens, phone: bool, spec: &Spec) -> E
         let signed_in: Vec<&SupportedEntry> =
             ready.iter().copied().filter(|e| s.onboarding_sign_in(&e.id) == Some(SignIn::Ready)).collect();
         // A sign-in check that still runs may find the agent to start on, so none is offered yet.
+        // The sign-in of an agent that is not installed yet decides nothing.
         undecided = picked.is_none()
             && signed_in.is_empty()
-            && entries.iter().any(|e| s.onboarding_sign_in(&e.id) == Some(SignIn::Checking));
+            && entries.iter().any(|e| s.onboarding_status(e) == rules::Status::CheckingSignIn);
         let chosen = rules::crew_chosen(&ready, &signed_in, picked).filter(|_| !undecided);
         (chosen, rules::crew_heading(loading, signed_in.len(), ready.len()))
     } else {

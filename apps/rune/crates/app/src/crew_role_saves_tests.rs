@@ -302,6 +302,64 @@ fn anything_half_typed_says_so_when_another_computer_opens() {
 }
 
 #[test]
+fn a_command_without_an_answer_says_so_when_another_computer_opens() {
+    let sent: [(&str, fn(&mut State)); 8] = [
+        ("a member's setting", |s| s.set_member_field("mia", "notify", json!("quiet"))),
+        ("a pause", |s| s.set_crew_paused(true)),
+        ("a memory note taken away", |s| s.remove_about_memory("mia", "note-1")),
+        ("a routine's delete", |s| {
+            s.crew_ui.routines.delete = Some("monday".into());
+            s.delete_routine();
+        }),
+        ("a group's delete", |s| {
+            s.crew_ui.groups.delete = Some("shop-team".into());
+            s.delete_group();
+        }),
+        ("a turn's stop", |s| s.turn_act("shop-team", "turn-1", crate::crew::rooms::Act::Stop)),
+        ("a rule's delete", |s| s.crew_rule_delete("rule-1")),
+        ("a job put back after its save lost the answer", |s| {
+            write_role(s, "mia", "Mia, second try.");
+            refuse(s, crate::sync::CLOSED, "");
+            s.crew_ui.role.edit = rune::TextEdit::new(HOST_ROLE);
+        }),
+    ];
+    for (what, send) in sent {
+        let mut s = on_host_a();
+        send(&mut s);
+        open_computer(&mut s, "host-b");
+        let said = toasts(&s).iter().filter(|(title, _)| title == "Some crew changes may not be saved").count();
+        assert_eq!(said, 1, "{what}");
+    }
+}
+
+#[test]
+fn a_refused_old_text_is_not_lost_to_the_save_that_landed_unanswered() {
+    for looks_away in [false, true] {
+        let mut s = about();
+        write_role(&mut s, "mia", "Mia, second try.");
+        refuse(&mut s, crate::sync::CLOSED, "");
+        s.crew_ui.role.edit = rune::TextEdit::new(HOST_ROLE);
+        s.crew_about_tick(Some("crew-about-role"));
+        s.crew_about_tick(None);
+        assert_eq!(pairs(&saves(&s)), [("mia", "Mia, second try."), ("mia", HOST_ROLE)]);
+        // The save whose answer was lost had landed.
+        s.crew_watched(crew(json!({"mia": "Mia, second try."})));
+        s.crew_about_tick(None);
+        if looks_away {
+            s.open_crew_member("leo");
+            s.open_crew_about("leo");
+        }
+        refuse(&mut s, "io", "The file could not be written.");
+
+        s.open_crew_member("mia");
+        s.open_crew_about("mia");
+        s.crew_about_tick(None);
+        assert_eq!(s.crew_ui.role.edit.text, HOST_ROLE, "looks away: {looks_away}");
+        assert_eq!(s.crew_ui.role.opened, "Mia, second try.", "it is a change to save");
+    }
+}
+
+#[test]
 fn todays_words_stay_in_their_field_and_a_clean_switch_says_nothing() {
     let mut s = on_host_a();
     s.crew_ui.intro.ask = rune::TextEdit::new("Plan my week");

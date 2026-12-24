@@ -402,6 +402,7 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.ask_history_reads_again(open_reads);
+        self.accounts_link_replaced();
         self.link_previews_tick();
     }
 

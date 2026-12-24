@@ -99,12 +99,13 @@ impl State {
         self.start_first(member, First::Hello);
     }
 
-    /// Who the words on Today go to: whoever the idea came from, else the crew's own target.
+    /// Who the words on Today go to: whoever the idea came from, and nobody else once they left.
+    /// Words that came from no idea go to the crew's own target.
     fn ask_target(&self) -> Option<&CrewMemberView> {
-        let picked = self.crew_ui.intro.ask_to.as_ref();
-        picked
-            .and_then(|id| self.crew.members.iter().find(|m| m.id == *id))
-            .or_else(|| crew_intro::today_target(&self.crew))
+        match &self.crew_ui.intro.ask_to {
+            Some(id) => self.crew.members.iter().find(|m| m.id == *id),
+            None => crew_intro::today_target(&self.crew),
+        }
     }
 
     /// Today's field: open the chat of whoever it goes to, and send the words once it has loaded.
@@ -419,7 +420,9 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let ui = &s.crew_ui.intro;
     let target = s.ask_target();
-    let locked = s.routines_locked() || target.is_none();
+    // The words were for somebody who left the crew. They can be read and cleared, not sent.
+    let left = target.is_none() && ui.ask_to.is_some() && s.crew.loaded;
+    let locked = s.routines_locked() || target.is_none() && !left;
     let who = target.map_or("your crew", |m| m.name.as_str());
     let field = Input::new(&ui.ask)
         .label("Ask your crew to do something")
@@ -444,7 +447,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
         .on_submit(|s: &mut State, _tx: &mut rune::Tx| s.send_today_ask());
     let send = Button::icon_only(&i::ARROW_UP, format!("Send to {who}"), ButtonSize::IconSm)
         .variant(ButtonVariant::Composer)
-        .disabled(locked || ui.ask.text.trim().is_empty())
+        .disabled(locked || left || ui.ask.text.trim().is_empty())
         .build(t)
         .key("crew-today-ask-send")
         .on_press(|s: &mut State| s.send_today_ask());
@@ -467,6 +470,7 @@ pub(super) fn today_ask(s: &State, t: &'static Tokens, phone: bool) -> El {
     let (words, ink) = match target {
         Some(_) if ui.ask_failed => ("Not sent. Your words are still here.".to_owned(), c.destructive),
         Some(m) => (format!("Goes to {}", m.name), c.muted_foreground),
+        None if left => ("They left the crew. Clear the field to ask someone else.".to_owned(), c.muted_foreground),
         None => ("Hire someone first.".to_owned(), c.muted_foreground),
     };
     let foot = row()

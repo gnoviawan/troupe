@@ -189,6 +189,26 @@ fn a_retry_after_a_dropped_link_is_the_same_command() {
 }
 
 #[test]
+fn a_create_still_counts_when_the_delete_before_it_is_answered() {
+    for landed in [false, true] {
+        let mut s = filled();
+        frame(&mut s, &json!([shop(json!({"id": "old-team", "name": "Old team"}))]));
+        s.crew_ui.groups.delete = Some("old-team".into());
+        s.delete_group();
+        s.crew_create_group();
+        s.close_new_group();
+        let left = view(&s, &json!([]));
+        answer(&mut s, DELETE, Ok(left));
+        if landed {
+            frame(&mut s, &json!([shop(json!({}))]));
+        }
+        s.leave_crew();
+        let warned = s.toasts.visible().iter().any(|t| t.title == "Some crew changes may not be saved");
+        assert_eq!(warned, !landed, "landed: {landed}");
+    }
+}
+
+#[test]
 fn a_group_that_landed_without_an_answer_opens_from_the_next_frame() {
     let mut s = filled();
     s.crew_create_group();

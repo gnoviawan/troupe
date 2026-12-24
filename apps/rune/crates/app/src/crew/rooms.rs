@@ -142,7 +142,7 @@ pub(crate) struct RoomsUi {
     /// Commands on the wire, by fingerprint.
     busy: BTreeSet<u64>,
     /// The command id each action went out with, until the host answers it.
-    commands: BTreeMap<u64, (String, f64)>,
+    pub(super) commands: BTreeMap<u64, (String, f64)>,
     /// The last question answered here, by turn: its id and the answer in words.
     answered: BTreeMap<String, (String, String)>,
     /// The element that holds its place while an older page goes in above it.
@@ -152,9 +152,9 @@ pub(crate) struct RoomsUi {
 }
 
 impl RoomsUi {
-    /// A group message is typed or on its way.
+    /// A group message is typed.
     pub fn unsaved(&self) -> bool {
-        self.groups.values().any(|group| group.is_sending() || !group.draft.text.trim().is_empty())
+        self.groups.values().any(|group| !group.draft.text.trim().is_empty())
     }
 
     /// The link was replaced. A read on the old one never answers.

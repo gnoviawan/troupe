@@ -647,7 +647,7 @@ impl State {
                 }
                 Err(e) => {
                     log::warn!("[crew.about] ROLE.md save refused: {}", e.code);
-                    self.crew_ui.role.unanswered.remove(&id);
+                    self.about_role_refused(&id, &role);
                     let title = format!("{} was not saved", self.job_of(&id));
                     self.toast_error(&title, &e.message);
                 }
