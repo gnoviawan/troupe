@@ -202,8 +202,8 @@ async fn a_member_that_need_not_ask_only_loses_the_timers() {
     crew.start_sub_agent(&member).await;
 
     let log = crew.log.to_string_lossy().to_string();
-    let open = crew.host.open_chat_with(&[("MOCK_REQUEST_LOG", &log)]);
-    let ordinary = open.await.session_id;
+    let env = [("MOCK_REQUEST_LOG", log.as_str())];
+    let ordinary = crew.host.open_chat_with(&env).await.session_id;
     crew.move_account(&ordinary).await;
     assert_eq!(
         crew.opened(),

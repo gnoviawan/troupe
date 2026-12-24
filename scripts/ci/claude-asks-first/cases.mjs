@@ -101,7 +101,7 @@ export const unchanged = [
   },
   {
     name: 'a refusal of the user counts, with no request',
-    settings: { permissions: { deny: ['Bash'] } },
+    settings: { permissions: { deny: ['Bash(touch:*)'] } },
     rules: 'all',
     call: touch,
     expect: ({ asked, ran }) => !asked && !ran
