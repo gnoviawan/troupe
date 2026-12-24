@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 86, tested 27, todo 747.
+Progress on rows that aren't skipped: no property 3, partial 87, tested 27, todo 746.
 
 ## Rows
 
@@ -42,7 +42,7 @@ Progress on rows that aren't skipped: no property 3, partial 86, tested 27, todo
 | `8ad10d45b` | 2026-12-17 |  | sidebar | in scope | todo |  |  | fix(sidebar): read a missed frame after a dropped arrangement |
 | `cffba6c78` | 2026-12-17 | #2987 | remote | in scope | partial | wire: a status from a host without `linkLost` reads as not lost (tested). UI: P1.2 | `crates/troupe-protocol/src/ws/compat_tests.rs` | fix(remote): show a lost Connect link with Link again instead of Connecting forever (#2987) |
 | `4f9ef0ada` | 2026-12-17 | #2993 | remote | in scope | partial | wire: `devices.restore` and `devices.forget` map to exactly one request (tested). Device restore and forget: P1.5 | `crates/troupe-protocol/src/wire_names_tests.rs` | fix(remote): list removed devices and show one writes value on Remote access (#2993) |
-| `576a3bde2` | 2026-12-17 | #2990 | fs-watch | in scope | todo |  |  | fix(fs-watch): keep the watch-limit backoff across reconnects and log it once (#2990) |
+| `576a3bde2` | 2026-12-17 | #2990 | fs-watch | in scope | partial | The retry book over random failures, successes and pauses on two projects, on a paused clock landing on its deadlines: the delay follows the project's run of failures (5 s doubling to 10 min at the OS limit, 1 s to 30 s otherwise), a run starts over and is logged after a success, another kind of failure or one longest delay of idle time, a new watcher waits exactly what is left, and projects do not affect each other. The watcher runs that use it: example tests only | `a_failed_watch_waits_as_its_run_of_failures_says` in `src-tauri/src/web/fs_watcher/retry_props_tests.rs` | fix(fs-watch): keep the watch-limit backoff across reconnects and log it once (#2990) |
 | `1942d7f4d` | 2026-12-17 | #2988 | remote | in scope | todo |  |  | fix(remote): stop and refuse public tunnels while End-to-end encrypted only is on (#2988) |
 | `1b48f3372` | 2026-12-17 | #2994 | remote | in scope | partial | Rune's /ws machine over random runs (visibility changes, ticks up to 90 s apart that ping, probe, fail and reconnect, heartbeats, requests, subscribes, drops, reopen and re-authenticate): while hidden and live the last frame on the live socket is background; a shown page sends no background and a hidden one no foreground; showing the page sends foreground once on a live socket. React's background frames and the offline Reconnect through the route race and relay /health probe: example tests only | `a_hidden_page_ends_every_send_with_background` in `apps/rune/crates/client/src/ws_background_props_tests.rs` | fix(remote): keep hidden web sessions alive and make offline Reconnect reach the host (#2994) |
 | `551d74d07` | 2026-12-17 | #2972 | rune | in scope | todo |  |  | fix(rune): make Computer Use and the agent browser work in Rune desktop (#2972) |
