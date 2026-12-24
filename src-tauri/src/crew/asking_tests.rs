@@ -337,6 +337,10 @@ async fn a_member_whose_mode_does_not_come_back_stays_in_the_asking_one_and_the_
             };
             assert_eq!(not_set(), Some(stuck), "{fault}");
         }
+        // One that asks now no longer wants that mode.
+        crew.set(id, |member| member.approvals = SubagentApprovals::Ask);
+        assert_eq!(not_set(), None, "{fault}");
+        crew.set(id, just_does_it);
         std::fs::remove_file(hold.beside(fault)).unwrap();
         assert_eq!(crew.turn(&chat).await.unwrap(), "bypassPermissions");
         assert_eq!(not_set(), None, "{fault}");
@@ -730,6 +734,34 @@ async fn a_goose_member_is_put_in_the_mode_that_approves_each_call() {
     crew.stop_agents().await;
 }
 
+/// The agent goes to another mode that asks as much as the one asked for. That
+/// is the host's doing, not a pick of a person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_members_own_mode_comes_back_from_another_asking_one_too() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "asking-goose-chats";
+    crew.set(id, |member| {
+        member.brain.agent_id = "acp-registry:goose".into();
+        member.approvals = SubagentApprovals::AllowAll;
+    });
+    let env = [
+        ("MOCK_MODES", "auto;auto,approve,smart_approve,chat"),
+        ("MOCK_SET_MODE_AS", "approve=chat"),
+    ];
+    let chat = crew.open(id, &env).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "auto");
+    for _ in 0..2 {
+        assert_eq!(crew.group_turn(&chat).await.unwrap(), "chat");
+        assert_eq!(crew.group_turn(&chat).await.unwrap(), "chat");
+        assert_eq!(crew.turn(&chat).await.unwrap(), "auto");
+    }
+    let not_set = crew.store.view().asks.own_mode_not_set;
+    assert_eq!(not_set.get(id), None);
+    crew.stop_agents().await;
+}
+
 /// The host waits for a file to go before it lets the agent switch.
 struct Hold(std::path::PathBuf);
 
@@ -760,6 +792,46 @@ impl Hold {
     fn end(&self) {
         std::fs::remove_file(&self.0).unwrap();
     }
+}
+
+/// The agent owes the answer to the host's switch when someone sets the mode
+/// by its option, which it answers first and tells in no update.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_option_that_loosens_the_mode_while_it_is_set_stops_the_turn() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let hold = Hold::in_dir(crew.host.state().as_path());
+    let path = hold.0.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_MODES", CLAUDE_LIKE),
+        ("MOCK_MODE_OPTION", "both"),
+        ("MOCK_SET_MODE_HOLD", path.as_str()),
+    ];
+    let id = "asking-overtaken";
+    crew.set(id, |_| {});
+    let chat = crew.open(id, &env).await;
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+
+    std::fs::write(hold.beside("late"), "").unwrap();
+    let agent = crew.agent(&chat).await;
+    let loosens = async {
+        hold.waits().await;
+        let value = ConfigOptionValue::Text("bypassPermissions".into());
+        let acp = &crew.host.acp;
+        let set = acp.set_config_option(&agent, chat.clone(), "mode".into(), value);
+        set.await.unwrap();
+    };
+    match tokio::join!(crew.turn(&chat), loosens).0 {
+        Err(PromptTurnError::CannotAsk(refusal)) => {
+            assert_eq!(refusal.why, CannotAskWhy::NotSet("default".into()));
+        }
+        other => panic!("the turn was not refused: {other:?}"),
+    }
+    assert_eq!(crew.sent(&chat).await, 1);
+    std::fs::remove_file(hold.beside("late")).unwrap();
+    assert_eq!(crew.turn(&chat).await.unwrap(), "default");
+    crew.stop_agents().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

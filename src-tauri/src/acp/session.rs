@@ -44,6 +44,7 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
+pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
