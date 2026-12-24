@@ -53,4 +53,10 @@ describe('SecretCard', () => {
     )
     expect(screen.queryByText('sensitive backend detail')).not.toBeInTheDocument()
   })
+  it('focuses the field when the focus request turns true, and not before', () => {
+    const { rerender } = render(<SecretCard question={question} />)
+    expect(screen.getByLabelText('FOO')).not.toHaveFocus()
+    rerender(<SecretCard question={question} autoFocus />)
+    expect(screen.getByLabelText('FOO')).toHaveFocus()
+  })
 })

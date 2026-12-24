@@ -9,12 +9,15 @@ use crate::acp::{
     events,
 };
 use std::future::Future;
+use std::sync::Arc;
 
 pub(super) struct PendingSecret {
     session: String,
     card_session: String,
     scope: String,
     name: String,
+    /// An answer is being stored. The entry stays so a cancel can still remove it.
+    answering: bool,
     sender: tokio::sync::oneshot::Sender<String>,
 }
 impl HostPlanServer {
@@ -28,10 +31,15 @@ impl HostPlanServer {
             Err(e) => Err(e),
             Ok((scope, cwd)) => {
                 if matches!(req.kind, crate::acp::host_mcp::FrameKind::SecretList) {
-                    secrets::list(&secrets::Keychain, &scope).map(|v| serde_json::json!(v))
+                    let list =
+                        secrets::off_runtime(move || secrets::list(&secrets::Keychain, &scope));
+                    tokio::select! {
+                        result = list => result.map(|v| serde_json::json!(v)),
+                        () = hung_up => Err("secret_list cancelled".into()),
+                    }
                 } else if let Some(input) = req.secret_exec {
                     tokio::select! {
-                        result = secrets::exec(&secrets::Keychain, &scope, &cwd, input) => result,
+                        result = secrets::exec(Arc::new(secrets::Keychain), &scope, &cwd, input) => result,
                         () = hung_up => Err("secret_exec cancelled".into()),
                     }
                 } else {
@@ -92,6 +100,7 @@ impl HostPlanServer {
                 card_session: card_session.into(),
                 scope,
                 name: input.name.clone(),
+                answering: false,
                 sender,
             },
         );
@@ -136,6 +145,7 @@ impl HostPlanServer {
         );
         FrameReply::ok_with(serde_json::json!(result))
     }
+    /// Blocks on the OS keychain. Async callers run it on a blocking thread.
     pub fn answer_secret(
         &self,
         id: &str,
@@ -151,18 +161,42 @@ impl HostPlanServer {
         value: Option<&str>,
         vault: &dyn secrets::SecretVault,
     ) -> Result<(), String> {
-        let mut pending = self.pending_secrets.lock();
-        let request = pending.get(id).ok_or("credential request expired")?;
-        if request.card_session != session {
-            return Err("credential session mismatch".into());
-        }
-        let result = match value {
-            Some(value) => secrets::store(vault, &request.scope, &request.name, value)?,
-            None => "cancelled".into(),
+        // Claim the request, then store without the lock: a slow keychain must not
+        // hold up answers or cancellation in other sessions.
+        let (scope, name) = {
+            let mut pending = self.pending_secrets.lock();
+            let request = pending.get_mut(id).ok_or("credential request expired")?;
+            if request.card_session != session {
+                return Err("credential session mismatch".into());
+            }
+            if request.answering {
+                return Err("credential request is already being answered".into());
+            }
+            request.answering = true;
+            (request.scope.clone(), request.name.clone())
         };
-        let request = pending.remove(id).unwrap();
-        let _ = request.sender.send(result);
-        Ok(())
+        let result = match value {
+            Some(value) => secrets::store(vault, &scope, &name, value),
+            None => Ok("cancelled".into()),
+        };
+        let mut pending = self.pending_secrets.lock();
+        match result {
+            Ok(status) => {
+                if let Some(request) = pending.remove(id) {
+                    let _ = request.sender.send(status);
+                } else {
+                    log::info!("[agent-secrets] request ended while its answer was stored");
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // Open for another try, unless it was cancelled meanwhile.
+                if let Some(request) = pending.get_mut(id) {
+                    request.answering = false;
+                }
+                Err(error)
+            }
+        }
     }
     pub(super) fn cancel_secrets(&self, session: &str) {
         self.pending_secrets

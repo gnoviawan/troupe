@@ -2,7 +2,9 @@
 
 The host MCP server exposes `secret_request`, `secret_exec`, and `secret_list`.
 Agents supply a credential name and its purpose. The React and Rune clients show
-a password card in the question dock with Save and Cancel. The password goes
+a password card in the question dock with Save and Cancel. A name has 1-64
+letters, digits, or underscores and does not start with a digit, so `$NAME` works
+in a shell. A value has at least 4 characters and no NUL. The password goes
 directly to `answer_secret` on the existing server transport. This request uses
 `Replay::Never`; neither its payload nor a receipt enters the command ledger.
 It never goes through the agent question responder or the chat store.
@@ -27,7 +29,8 @@ environment variables. Use `$NAME` in commands. Missing values return
 The host drains both output pipes, retains at most 1 MB from each, masks the
 retained output, and returns at most 30,000 characters plus the exit code.
 Stdout precedes stderr in the combined result. Unix shell process groups are
-killed on completion, timeout, or cancellation.
+killed when the shell exits, on timeout, or on cancellation, so a background
+child does not delay the result.
 
 Masking covers exact values, standard and URL-safe base64 (with and without
 padding), URL percent encoding and form spaces, and lower/uppercase hex. Matching

@@ -586,7 +586,7 @@ fn string_map(value: Option<&Value>) -> std::collections::BTreeMap<String, Strin
 }
 
 /// Sensitive answers bypass the command ledger and all agent responders.
-pub(super) fn handle_answer_secret(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
+pub(super) async fn handle_answer_secret(id: String, payload: &Value, env: &HandlerEnv) -> WsReply {
     let Some(request) = payload.get("questionId").and_then(Value::as_str) else {
         return WsReply::err(id, WsErrorCode::Unsupported, "questionId required");
     };
@@ -604,7 +604,7 @@ pub(super) fn handle_answer_secret(id: String, payload: &Value, env: &HandlerEnv
     }
     let value = match payload.get("value") {
         None | Some(Value::Null) => None,
-        Some(Value::String(value)) => Some(value.as_str()),
+        Some(Value::String(value)) => Some(value.clone()),
         _ => {
             return WsReply::err(
                 id,
@@ -613,7 +613,14 @@ pub(super) fn handle_answer_secret(id: String, payload: &Value, env: &HandlerEnv
             )
         }
     };
-    match env.acp.answer_secret(request, session, value) {
+    // The keychain can wait on an OS prompt, so it never runs on this worker.
+    let (acp, request, session) = (env.acp.clone(), request.to_owned(), session.to_owned());
+    let stored = tokio::task::spawn_blocking(move || {
+        acp.answer_secret(&request, &session, value.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| Err("credential task failed".into()));
+    match stored {
         Ok(()) => WsReply::ok(id, Some(json!({}))),
         Err(error) => {
             log::warn!("[agent-secrets] answer rejected");

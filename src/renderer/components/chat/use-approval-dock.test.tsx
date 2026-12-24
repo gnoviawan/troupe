@@ -313,6 +313,17 @@ describe('useApprovalDock', () => {
       expect(screen.getByTestId('composer')).toHaveFocus()
     })
 
+    it('focuses a credential card on request and returns focus when the host cancels it', () => {
+      const secret = { ...question('secret:FOO:id'), options: [] }
+      const { rerender } = render(<Harness composer={false} question={secret} autoFocusQuestion />)
+      expect(screen.getByLabelText('FOO')).toHaveFocus()
+      expect(findQuestionFocusTarget(screen.getByTestId('root'))).toBe(screen.getByLabelText('FOO'))
+
+      rerender(<Harness question={null} />)
+
+      expect(screen.getByTestId('composer')).toHaveFocus()
+    })
+
     it('moves focus from a resolved elicitation to the composer card', () => {
       const { rerender } = render(<Harness elicitationId="el-1" />)
       focusEl(screen.getByRole('button', { name: 'Submit elicitation' }))

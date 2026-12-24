@@ -8,6 +8,8 @@ const QUESTION_PROMPT_SELECTOR = '[data-approval-prompt^="question:"]'
 // options first (`aria-pressed` toggles), then × Cancel for a question with no
 // options, then the first enabled button (Resume on a minimized panel).
 const QUESTION_FIRST_OPTION_SELECTOR = `${QUESTION_PROMPT_SELECTOR} button[aria-pressed]`
+// A credential card has no options: its password field comes before its buttons.
+const QUESTION_SECRET_SELECTOR = `${QUESTION_PROMPT_SELECTOR} input[type="password"]:not(:disabled)`
 const QUESTION_CANCEL_SELECTOR = `${QUESTION_PROMPT_SELECTOR} button[data-question-cancel]`
 const QUESTION_FIRST_BUTTON_SELECTOR = `${QUESTION_PROMPT_SELECTOR} button:not(:disabled)`
 // Chat tabs stay mounted while hidden (PaneContent), so a question can sit in a
@@ -16,7 +18,8 @@ const VISIBLE_CHAT_TAB_SELECTOR = '[data-chat-tab-state="visible"]'
 
 /**
  * The control to focus in an open question inside `root`: its first option
- * (`aria-pressed` toggle), else its × Cancel for a question with no options,
+ * (`aria-pressed` toggle), else the field of a credential card, else its × Cancel
+ * for a question with no options,
  * else its first enabled button (Resume while minimized). Never just the first
  * button: the stepper renders its pager, minimize and × before the options.
  * Null when no question is open.
@@ -25,6 +28,7 @@ export function findQuestionFocusTarget(root: ParentNode | null | undefined): HT
   if (!root) return null
   return (
     root.querySelector<HTMLElement>(QUESTION_FIRST_OPTION_SELECTOR) ??
+    root.querySelector<HTMLElement>(QUESTION_SECRET_SELECTOR) ??
     root.querySelector<HTMLElement>(QUESTION_CANCEL_SELECTOR) ??
     root.querySelector<HTMLElement>(QUESTION_FIRST_BUTTON_SELECTOR)
   )

@@ -3,6 +3,7 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::process::Stdio;
+use std::sync::Arc;
 use tokio::io::AsyncReadExt;
 
 #[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
@@ -18,11 +19,16 @@ pub struct ExecInput {
     pub timeout_secs: Option<u64>,
 }
 pub fn validate_name(name: &str) -> Result<(), String> {
+    // A leading digit would make `$NAME` expand as a positional parameter.
     if name.is_empty()
         || name.len() > 64
+        || name.as_bytes()[0].is_ascii_digit()
         || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
     {
-        return Err("secret name must contain 1-64 letters, digits, or underscores".into());
+        return Err(
+            "secret name must be 1-64 letters, digits, or underscores and not start with a digit"
+                .into(),
+        );
     }
     Ok(())
 }
@@ -54,6 +60,15 @@ pub fn list(vault: &dyn SecretVault, scope: &str) -> Result<BTreeSet<String>, St
         None => Ok(BTreeSet::new()),
         Some(index) => serde_json::from_str(&index).map_err(|_| "invalid credential index".into()),
     }
+}
+/// Runs keychain work on a blocking thread: the OS may hold a read until the user
+/// answers a prompt, and the host MCP runtime has a single thread.
+pub async fn off_runtime<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| "credential task failed")?
 }
 pub fn store(
     vault: &dyn SecretVault,
@@ -169,7 +184,7 @@ async fn capture(mut pipe: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>,
     Ok(kept)
 }
 pub async fn exec(
-    vault: &dyn SecretVault,
+    vault: Arc<dyn SecretVault>,
     scope: &str,
     cwd: &str,
     input: ExecInput,
@@ -178,14 +193,19 @@ pub async fn exec(
     if timeout == 0 || timeout > 600 {
         return Err("timeout_secs must be 1-600".into());
     }
-    let mut values = Vec::new();
-    for name in &input.secrets {
-        validate_name(name)?;
-        let value = vault
-            .read(&account(scope, name))?
-            .ok_or_else(|| format!("secret_missing:{name}"))?;
-        values.push((name.clone(), value));
-    }
+    let (scope, names) = (scope.to_owned(), input.secrets);
+    let values = off_runtime(move || {
+        let mut values = Vec::new();
+        for name in names {
+            validate_name(&name)?;
+            let value = vault
+                .read(&account(&scope, &name))?
+                .ok_or_else(|| format!("secret_missing:{name}"))?;
+            values.push((name, value));
+        }
+        Ok(values)
+    })
+    .await?;
     log::info!(
         "[agent-secrets] exec started ({} credentials)",
         values.len()
@@ -204,10 +224,20 @@ pub async fn exec(
     command.process_group(0);
     let mut child = command.spawn().map_err(|_| "secret_exec spawn failed")?;
     #[cfg(unix)]
-    let _group = ProcessGroup(child.id().ok_or("secret_exec process unavailable")?);
+    let group = ProcessGroup(child.id().ok_or("secret_exec process unavailable")?);
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
-    let work = async { tokio::join!(child.wait(), capture(stdout), capture(stderr)) };
+    let work = async move {
+        let finished = async {
+            let status = child.wait().await;
+            // Background children hold the output pipes open. Kill them now so the
+            // captures end with the shell; what it already wrote stays readable.
+            #[cfg(unix)]
+            drop(group);
+            status
+        };
+        tokio::join!(finished, capture(stdout), capture(stderr))
+    };
     let (status, out, err) = tokio::time::timeout(std::time::Duration::from_secs(timeout), work)
         .await
         .map_err(|_| "secret_exec timed out")?;

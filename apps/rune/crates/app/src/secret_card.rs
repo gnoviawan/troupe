@@ -26,12 +26,12 @@ impl State {
         if form.busy {
             return;
         }
-        let mut edit = std::mem::replace(&mut form.edit, TextEdit::default().secure());
-        let value = std::mem::take(&mut edit.text);
-        if !cancel && value.chars().count() < 4 {
+        if !cancel && form.edit.text.chars().count() < 4 {
             form.error = "Credential requires at least 4 characters.".into();
             return;
         }
+        let mut edit = std::mem::replace(&mut form.edit, TextEdit::default().secure());
+        let value = std::mem::take(&mut edit.text);
         form.busy = true;
         form.error.clear();
         self.raw_call("answer_secret", json!({ "questionId": id, "sessionId": session, "value": if cancel { None } else { Some(value) } }), Pending::SecretAnswer(id.into()));

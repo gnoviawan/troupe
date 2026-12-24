@@ -55,8 +55,10 @@ fn cancel_sends_null_and_short_value_stays_local() {
         s.session.chat.secret_cards["id"].error,
         "Credential requires at least 4 characters."
     );
+    assert_eq!(s.session.chat.secret_cards["id"].edit.text, "abc");
     let before = s.session.sync.sent.len();
     s.submit_secret("id", "chat", true);
+    assert!(s.session.chat.secret_cards["id"].edit.text.is_empty());
     assert_eq!(s.session.sync.sent.len(), before + 1);
     assert!(
         matches!(s.session.sync.sent.last(), Some(Command::RawCall { kind, payload, .. }) if kind == "answer_secret" && payload["value"].is_null())

@@ -2271,6 +2271,8 @@ export class WsAcpTransport implements AcpTransport {
   }
 
   async answerSecret(questionId: string, sessionId: string, value: string | null): Promise<void> {
+    // The card clears the value on submit, so wait out a reconnect's handshake.
+    await this.connect()
     await this.request('answer_secret', { questionId, sessionId, value })
   }
 

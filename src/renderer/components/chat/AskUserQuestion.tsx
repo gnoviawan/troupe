@@ -10,7 +10,8 @@ import { SecretCard } from './SecretCard'
 interface AskUserQuestionProps {
   question: PendingQuestion
   /**
-   * Move focus to the first option (or the `×` Cancel button when there are none) whenever
+   * Move focus to the first option (or the `×` Cancel button when there are none, or
+   * the field of a credential card) whenever
    * this becomes true: on mount in a visible mobile chat, and when the pane
    * becomes visible with the question open.
    */
@@ -37,7 +38,11 @@ function isMulti(question: PendingQuestion): boolean {
  */
 export function AskUserQuestion(props: AskUserQuestionProps): React.JSX.Element {
   return props.question.questionId.startsWith('secret:') ? (
-    <SecretCard key={props.question.questionId} question={props.question} />
+    <SecretCard
+      key={props.question.questionId}
+      question={props.question}
+      autoFocus={props.autoFocusFirstOption}
+    />
   ) : (
     <QuestionCard {...props} />
   )

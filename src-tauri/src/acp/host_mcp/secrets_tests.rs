@@ -1,5 +1,6 @@
 use super::secrets::*;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 #[derive(Default)]
 struct Vault(parking_lot::Mutex<BTreeMap<String, String>>);
 impl SecretVault for Vault {
@@ -39,14 +40,17 @@ fn store_result_and_scope() {
     );
     assert!(list(&vault, "other").unwrap().is_empty());
     assert!(store(&vault, "project", "FOO", "abc").is_err());
-    for name in ["", "a-b", "a b", "é"] {
+    for name in ["", "a-b", "a b", "é", "1FOO"] {
         assert!(validate_name(name).is_err());
+    }
+    for name in ["FOO1", "_1"] {
+        assert!(validate_name(name).is_ok());
     }
 }
 #[tokio::test]
 async fn exec_injects_and_masks() {
-    let vault = Vault::default();
-    store(&vault, "project", "FOO", "secret-value").unwrap();
+    let vault = Arc::new(Vault::default());
+    store(&*vault, "project", "FOO", "secret-value").unwrap();
     let run = |command: &str| ExecInput {
         command: command.into(),
         secrets: vec!["FOO".into()],
@@ -55,7 +59,7 @@ async fn exec_injects_and_masks() {
     };
     assert_eq!(
         exec(
-            &vault,
+            vault.clone(),
             "project",
             "/tmp",
             run(r#"test -n "$FOO" && echo ok"#)
@@ -65,13 +69,13 @@ async fn exec_injects_and_masks() {
         "ok\n"
     );
     assert_eq!(
-        exec(&vault, "project", "/tmp", run("echo $FOO"))
+        exec(vault.clone(), "project", "/tmp", run("echo $FOO"))
             .await
             .unwrap()["output"],
         "[secret:FOO]\n"
     );
     assert_eq!(
-        exec(&vault, "other", "/tmp", run("echo ok"))
+        exec(vault.clone(), "other", "/tmp", run("echo ok"))
             .await
             .unwrap_err(),
         "secret_missing:FOO"
@@ -97,10 +101,10 @@ fn keychain_failure_is_closed() {
 }
 #[tokio::test]
 async fn exec_masks_stderr_encodings_and_caps_output() {
-    let vault = Vault::default();
-    store(&vault, "p", "FOO", "ab+/ xyz").unwrap();
+    let vault = Arc::new(Vault::default());
+    store(&*vault, "p", "FOO", "ab+/ xyz").unwrap();
     let input = ExecInput { command: "printf '%s' \"$FOO\" >&2; printf ' YWIrLyB4eXo= ab%%2B%%2F%%20xyz 61622b2f2078797a'; exit 7".into(), secrets: vec!["FOO".into()], cwd: None, timeout_secs: None };
-    let result = exec(&vault, "p", "/tmp", input).await.unwrap();
+    let result = exec(vault.clone(), "p", "/tmp", input).await.unwrap();
     assert_eq!(result["exit_code"], 7);
     assert!(!result["output"].as_str().unwrap().contains("ab+/ xyz"));
     assert_eq!(
@@ -118,7 +122,7 @@ async fn exec_masks_stderr_encodings_and_caps_output() {
         timeout_secs: None,
     };
     assert_eq!(
-        exec(&vault, "p", "/tmp", input).await.unwrap()["output"]
+        exec(vault.clone(), "p", "/tmp", input).await.unwrap()["output"]
             .as_str()
             .unwrap()
             .chars()
@@ -135,9 +139,51 @@ async fn timeout_is_bounded() {
         timeout_secs: Some(1),
     };
     assert_eq!(
-        exec(&Vault::default(), "p", "/tmp", input)
+        exec(Arc::new(Vault::default()), "p", "/tmp", input)
             .await
             .unwrap_err(),
         "secret_exec timed out"
     );
+}
+#[cfg(unix)]
+#[tokio::test]
+async fn background_children_do_not_hold_the_result() {
+    let input = ExecInput {
+        command: "sleep 30 & printf ok; printf err >&2".into(),
+        secrets: vec![],
+        cwd: None,
+        timeout_secs: Some(10),
+    };
+    let result = exec(Arc::new(Vault::default()), "p", "/tmp", input)
+        .await
+        .unwrap();
+    assert_eq!(result["exit_code"], 0);
+    assert_eq!(result["output"], "okerr");
+}
+/// Holds every read until the test lets it go, like a keychain prompt.
+struct Prompting(parking_lot::Mutex<std::sync::mpsc::Receiver<()>>);
+impl SecretVault for Prompting {
+    fn read(&self, _: &str) -> Result<Option<String>, String> {
+        let _ = self.0.lock().recv();
+        Ok(Some("secret-value".into()))
+    }
+    fn write(&self, _: &str, _: &str) -> Result<(), String> {
+        unreachable!()
+    }
+}
+#[tokio::test]
+async fn a_waiting_keychain_leaves_the_runtime_free() {
+    let (answer, prompt) = std::sync::mpsc::channel();
+    let input = ExecInput {
+        command: "echo ok".into(),
+        secrets: vec!["FOO".into()],
+        cwd: None,
+        timeout_secs: None,
+    };
+    let vault = Arc::new(Prompting(parking_lot::Mutex::new(prompt)));
+    // This runtime has one thread: the second branch runs only if the read is off it.
+    let (result, ()) = tokio::join!(exec(vault, "p", "/tmp", input), async move {
+        answer.send(()).unwrap();
+    });
+    assert_eq!(result.unwrap()["output"], "ok\n");
 }

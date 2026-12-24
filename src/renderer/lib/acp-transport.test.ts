@@ -4243,6 +4243,41 @@ describe('WsAcpTransport visibility-triggered reconnect (web idle persist)', () 
     transport.dispose()
   })
 
+  it('holds a credential answer until an open socket has authenticated', async () => {
+    let finishAuth = (): void => {}
+    class SlowAuthSocket extends FakeWebSocket {
+      send(data: string): void {
+        const { id, type } = JSON.parse(data) as { id: string; type: string }
+        if (type === 'authenticate') {
+          finishAuth = () => super.send(data)
+          return
+        }
+        this.sent.push(data)
+        if (type === 'answer_secret') this.emitReply({ id, ok: true, payload: {} })
+      }
+    }
+    const transport = new WsAcpTransport({
+      url: 'ws://test/ws',
+      WebSocketImpl: SlowAuthSocket as unknown as typeof WebSocket
+    })
+    const connecting = transport.connect()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const sock = (transport as unknown as { socket: FakeWebSocket }).socket
+    expect(sock.readyState).toBe(FakeWebSocket.OPEN)
+    const answers = (): unknown[] =>
+      sock.sent.map((s) => JSON.parse(s)).filter((r) => r.type === 'answer_secret')
+
+    const answer = transport.answerSecret('secret:FOO:id', 'chat', 'private-value')
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(answers()).toHaveLength(0)
+
+    finishAuth()
+    await connecting
+    await answer
+    expect(answers()).toHaveLength(1)
+    transport.dispose()
+  })
+
   // CLI-F2: per-type timers, each >= the host's own bound for that operation.
   it('keeps install_acp_agent pending past the former 60s timer and times out at 330s', async () => {
     vi.useFakeTimers()
