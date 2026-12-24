@@ -435,6 +435,27 @@ fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'stat
     Ok(destination)
 }
 
+/// Where a copy onto `resolved` lands. Unlike `write`, which replaces the file
+/// one link leads to, `fs::copy` opens the destination and so follows every
+/// link of a chain. Follow them all here, with the checks of
+/// [`resolve_write_destination`] at each step, so the result is no link and
+/// the containment check sees the file the copy creates.
+fn resolve_copy_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
+    /// The kernel's own limit on Linux.
+    const MAX_LINKS: usize = 40;
+    let mut destination = resolved.to_path_buf();
+    for _ in 0..MAX_LINKS {
+        if !destination.is_symlink() {
+            return Ok(destination);
+        }
+        destination = resolve_write_destination(&destination)?;
+    }
+    Err((
+        format!("too many links at '{}'", resolved.display()),
+        "READ_ERROR",
+    ))
+}
+
 /// Canonicalize the deepest existing ancestor of `path` and re-attach the
 /// missing tail. `..` and `.` may appear in the existing part (the kernel
 /// resolves them); the missing tail must be plain names, because the write
@@ -1185,7 +1206,11 @@ pub async fn copy(
     if let Some(outside) = ensure_remote_within_project_root::<()>(&from, peer, &state) {
         return (StatusCode::OK, Json(outside));
     }
-    let to = match resolve_request_path(Path::new(&req.to)) {
+    // The copy follows a dangling link leaf, so both the containment and the
+    // credential check are for the file it leads to, as in `write`.
+    let to = match resolve_request_path(Path::new(&req.to))
+        .and_then(|to| resolve_copy_destination(&to))
+    {
         Ok(safe) => safe,
         Err((msg, code)) => {
             return (StatusCode::OK, Json(IpcBody::<()>::err(msg, code)));
@@ -1428,5 +1453,7 @@ fn sort_directory_entries(entries: &mut [DirectoryEntryDto]) {
     });
 }
 
+#[cfg(all(test, unix))]
+mod containment_props_tests;
 #[cfg(test)]
 mod tests;
