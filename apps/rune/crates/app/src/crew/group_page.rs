@@ -1,7 +1,6 @@
 //! A group's page: the conversation with its composer, and beside it on a wide window who is in
 //! the group and how it works. The group's settings are a page of their own inside this one.
 
-use model::crew::CrewPage;
 use model::crew_groups::CrewGroupView;
 use model::crew_routines::Status;
 use rune::{El, col, el, row, text};
@@ -148,13 +147,13 @@ fn header(s: &State, t: &'static Tokens, group: &CrewGroupView, side: bool, phon
     if phone {
         return head
             .child(
-                Button::icon_only(&i::CHEVRON_LEFT, "Back to Today", ButtonSize::IconXs)
+                Button::icon_only(&i::CHEVRON_LEFT, s.leave_crew_page_words(), ButtonSize::IconXs)
                     .variant(ButtonVariant::Ghost)
                     .build(t)
                     .min_w(44.0)
                     .min_h(44.0)
                     .key("crew-group-back")
-                    .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today)),
+                    .on_press(|s: &mut State| s.leave_crew_page()),
             )
             .child(faces)
             .child(name.grow(1.0))

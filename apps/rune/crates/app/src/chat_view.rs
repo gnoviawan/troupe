@@ -262,6 +262,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         hired: session
             .and_then(|id| s.crew_home_member(id))
             .map(|_| Rc::new(crate::crew::hired_words) as Rc<dyn Fn(f64) -> String>),
+        speaker: crate::crew::member_speaker(s, session),
         scope,
         href_as_written: false,
         body_font: None,
@@ -371,12 +372,17 @@ fn mcp_install_menus(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
 }
 
 impl State {
+    /// The message that opened the chat's last turn.
+    pub(crate) fn last_turn(&self, session_id: &str) -> Option<&model::acp::types::ChatMessage> {
+        self.session.chat.acp.messages.get(session_id)?.iter().rev().find(|m| model::acp::queries::opens_turn(m))
+    }
+
     /// The last user message's display blocks, when one has something to send again
     /// (`canRetryLastUserTurn`). Its pill tokens go back on the wire through
-    /// [`ui::composer::retry_wire_blocks`].
+    /// [`ui::composer::retry_wire_blocks`]. None when the host wrote it: sent again, it would be
+    /// the person's message.
     pub(crate) fn last_user_blocks(&self, session_id: &str) -> Option<Vec<serde_json::Value>> {
-        let messages = self.session.chat.acp.messages.get(session_id)?;
-        let last = messages.iter().rev().find(|m| model::acp::queries::opens_turn(m))?;
+        let last = self.last_turn(session_id).filter(|m| !model::crew_posts::not_typed(&m.id))?;
         let text = |b: &serde_json::Value| b.get("text").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
         let sendable = last.blocks.iter().any(|b| b.get("type").and_then(serde_json::Value::as_str) != Some("text") || !text(b).trim().is_empty());
         sendable.then(|| last.blocks.clone())

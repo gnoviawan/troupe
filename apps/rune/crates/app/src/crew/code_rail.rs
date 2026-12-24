@@ -8,6 +8,14 @@ use rune::{El, col, icon, row, text};
 use theme::{Tokens, icons as i};
 use ui::type_::sans;
 
+/// The way back from a Crew page that was opened from Code.
+pub(crate) struct FromCode {
+    /// The page it opened. Another page on screen has no way back to Code.
+    pub page: CrewPage,
+    /// Code had its Crew page open.
+    home: bool,
+}
+
 impl State {
     pub fn toggle_code_crew(&mut self) {
         // The Crew watch can arrive before this device's place. Never replace that
@@ -43,14 +51,48 @@ impl State {
 
     /// A group's conversation is a Crew page, not a chat, so it opens in the Crew workspace.
     pub(super) fn open_group_from_code(&mut self, id: &str) {
+        self.leave_code_for(CrewPage::Group { id: id.to_owned() });
+    }
+
+    /// Goes from Code to `page` of the Crew workspace, not to the one that was last open there:
+    /// a member's page would start their agent.
+    pub(crate) fn leave_code_for(&mut self, page: CrewPage) {
+        let home = self.code_page_on().is_some_and(|page| page.kind == Kind::Home);
+        // Today is under Settings: its Back goes there.
+        self.crew.last_crew_page = if page == CrewPage::Settings { CrewPage::Today } else { page.clone() };
         self.switch_workspace(WorkspaceMode::Crew);
-        self.open_crew_page(CrewPage::Group { id: id.to_owned() });
+        // The switch opens a member itself, with their chat.
+        if !matches!(page, CrewPage::Member { .. }) {
+            self.open_crew_page(page.clone());
+        }
+        self.crew_ui.from_code = Some(FromCode { page, home });
+    }
+
+    /// Whether the Crew page on screen was opened from Code.
+    fn page_from_code(&self) -> Option<&FromCode> {
+        self.crew_ui.from_code.as_ref().filter(|from| from.page == self.crew.crew_page)
+    }
+
+    /// A phone's way out of a member's or a group's page: to Code when it was opened there.
+    pub(crate) fn leave_crew_page(&mut self) {
+        let Some(home) = self.page_from_code().map(|from| from.home) else {
+            self.open_crew_page(CrewPage::Today);
+            return;
+        };
+        self.switch_workspace(WorkspaceMode::Code);
+        if home {
+            self.open_crew_home();
+        }
+    }
+
+    pub(super) fn leave_crew_page_words(&self) -> &'static str {
+        if self.page_from_code().is_some() { "Back to Code" } else { "Back to Today" }
     }
 
     /// The new group's page is in the Crew workspace, so its form opens there too.
-    pub(super) fn new_group_from_code(&mut self) {
+    pub(crate) fn new_group_from_code(&mut self) {
         if self.new_group_blocked().is_none() {
-            self.switch_workspace(WorkspaceMode::Crew);
+            self.leave_code_for(CrewPage::Today);
             self.new_group();
         }
     }
