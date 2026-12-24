@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 91, tested 29, todo 740.
+Progress on rows that aren't skipped: no property 3, partial 92, tested 29, todo 739.
 
 ## Rows
 
@@ -403,7 +403,7 @@ Progress on rows that aren't skipped: no property 3, partial 91, tested 29, todo
 | `eb4337f16` | 2026-11-01 | #1619 | model-picker | needs Rune check | todo |  |  | fix(model-picker): focus the mobile sheet, not its search field (#1619) |
 | `e1460c012` | 2026-11-01 | #1614 | browser | needs Rune check | todo |  |  | fix(browser): skip replayed agent tab opens after restart (#1614) |
 | `dcf1245f3` | 2026-10-31 | #1615 | acp | needs Rune check | partial | Rune's setup_category reads npx cache damage (a missing cached bin, a damaged entry manifest, a missing module) as spawn only for an npx command, in the same category as React's classifySetupError (tested in Rune, against React's regexes); a command ending in a separator differs (#3191). React's own code: covered by its vitest suite | `rune_and_react_put_a_setup_error_in_the_same_category`, `rune_and_react_agree_on_one_signal_among_decoys` in `apps/rune/crates/model/src/acp/setup_error_category_props_tests.rs` | fix(acp): classify npx cache damage as spawn failure (#1615) |
-| `5304212cf` | 2026-10-31 | #1599 | web | in scope | todo |  |  | fix(web): restore pending tool approvals after reconnect (#1599) |
+| `5304212cf` | 2026-10-31 | #1599 | web | in scope | partial | The host's pending approvals over three chats and three agents, with answers, turns, chats and agents ending and late requests: a reconnecting client gets every request that isn't over, in order, only the first can be answered, and one that is over says so. The clients' side: renderer tests only | `a_chat_waits_on_every_request_that_is_not_over` in `src-tauri/src/web/permissions/tickets_props_tests.rs` | fix(web): restore pending tool approvals after reconnect (#1599) |
 | `2e14cacae` | 2026-10-31 | #1600 | automation | in scope | todo |  |  | fix(automation): address review findings on the automation stack (#1600) |
 | `48cd5975c` | 2026-10-31 | #1608 | automations | needs Rune check | todo |  |  | fix(automations): drop in-flight loads after unmount in useAutomationQuery (#1608) |
 | `663064240` | 2026-10-31 | #1602 | claude-accounts | needs Rune check | todo |  |  | fix(claude-accounts): switch accounts on a rejected turn and restart reopening chats (#1602) |
