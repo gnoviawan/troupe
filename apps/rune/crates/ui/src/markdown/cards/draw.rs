@@ -185,7 +185,7 @@ impl<'a, S: 'static> Pen<'a, S> {
                 tag => Some(words(tag)).filter(|w| !w.is_empty()).map(|w| self.tag(&w, "neutral")),
             })),
             // In a row of its own, so a column does not stretch it.
-            "Tag" => row().child(self.tag(&string(e, "text"), &string(e, "variant"))),
+            "Tag" => row().w_full().min_w(0.0).child(self.tag(&string(e, "text"), &string(e, "variant"))),
             _ => return None,
         };
         Some(el)
@@ -305,7 +305,8 @@ impl<'a, S: 'static> Pen<'a, S> {
 
     fn tag(&self, label: &str, variant: &str) -> El {
         let c = &self.t.colors;
-        let mut out = row().gap(6.0).px(8.0).py(2.0).radius(PILL).items_center().fill(c.muted);
+        // A long label wraps inside its card, so the ends are not full pills.
+        let mut out = row().min_w(0.0).max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted);
         if matches!(variant, "info" | "success" | "warning" | "danger") {
             let ink = if variant == "info" { c.primary } else { tone_look(self.t, tone(variant)).1 };
             out = out.child(el().size(6.0, 6.0).radius(PILL).fill(ink).a11y_hidden());
@@ -345,7 +346,7 @@ impl<'a, S: 'static> Pen<'a, S> {
                 .w_full()
                 .min_w(0.0)
                 .gap(12.0)
-                .child(row().w_full().min_w(0.0).scroll_x().child(strip))
+                .child(row().w_full().min_w(0.0).scroll_x().child(row().child(strip)))
                 .child(panel.key(format!("panel{active}")).role("tabpanel")),
         )
     }
