@@ -25,7 +25,7 @@ class DictationTextTest {
     @Test
     fun theVocabularyIsTheProjectTheFilesTheCommandsAndTheAgents() {
         val state = PickerFakes.idle.copy(
-            draft = ComposerDraft(mentions = listOf(FileMention("src/ui/Footer.kt", "/w/src/ui/Footer.kt"))),
+            draft = ComposerDraft().pick(0, 0, FileMention("src/ui/Footer.kt", "/w/src/ui/Footer.kt").token),
             assist = ComposerAssist(projectName = "troupe-web", commands = listOf(AvailableCommand("compact"))),
         )
         assertEquals(listOf("troupe-web", "Footer.kt", "compact", state.picker.agentName), state.dictationVocabulary().take(4))
