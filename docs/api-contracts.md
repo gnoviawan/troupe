@@ -2213,7 +2213,7 @@ A wake for the member's own sub-agent is the member's own turn. Updates of sub-a
 
 In these turns only a mode that asks about everything counts. Another one chosen for the member, such as Claude `acceptEdits`, gives way to the agent's asking mode; an agent that has none gets the strictest one it has (`some`), and the turn is refused when that never asks. The member's own mode and choice stay saved, and come back at its next turn that is not for such a group. The refusal names the group and never tells the user to change the member's setting.
 
-A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, or when its agent takes the switch and reports a mode that asks less, it does not start, or does not get the follow-up, and the member hears why.
+A sub-agent started with `subagent_start` in such work gets an asking mode too, whatever its profile says. When it cannot, when its agent takes the switch and reports a mode that asks less, or when one of its options turns every question off, it does not start, or does not get the follow-up, and the member hears why. What counts is what its agent reports at that moment, not what the profile asked for.
 
 While a chat, or a sub-agent started with `subagent_start`, works for such a group, a device that may not approve cannot loosen its mode (see [Devices that may not approve](#devices-that-may-not-approve)).
 
@@ -2223,8 +2223,8 @@ Not covered:
 - A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks.
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
-- Without the store of the groups, a turn that goes on with earlier work asks, also when that work was the member's own.
-- A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks.
+- Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
+- A wake for a sub-agent whose chat turn is not known, such as one an older host started before an update, asks, whatever the chat did since.
 
 A client tells two of these next to the group's setting: "Ask me first" does not hold back a sub-agent whose own definition sets a mode, nor an agent that names no modes.
 

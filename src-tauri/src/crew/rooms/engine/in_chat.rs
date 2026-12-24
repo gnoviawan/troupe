@@ -140,10 +140,14 @@ pub fn turn_asks_for(chat: &str, turn: Option<&str>, origin: TurnOrigin) -> Opti
         .or_else(|| helper_asks_for(&rooms, chat))
 }
 
-/// Who has `chat` ask first in what it does now.
+/// Who has `chat` of a member ask first in what it does now. Without the store
+/// of the groups nobody knows what that is, so it counts as unknown for every
+/// member's chat, also one that only did the member's own work.
 #[must_use]
 pub fn open_work_asks_for(chat: &str) -> Option<AsksFor> {
-    let rooms = installed()?;
+    let Some(rooms) = installed() else {
+        return Some(AsksFor::Unknown);
+    };
     let open = rooms.sink.open_work_of_member(chat);
     open.and_then(|began| asks_for(&began))
         .or_else(|| helper_asks_for(&rooms, chat))
@@ -226,9 +230,10 @@ pub fn work_turn(chat: &str, active: Option<String>) -> Option<String> {
 }
 
 /// Tells that the turn `wake`, about to start in `chat`, reports a sub-agent
-/// that the turn `asks_as` started.
+/// that the turn `asks_as` started: `wake` itself when that turn is not known.
+/// Nothing for a chat that is no member's, which takes no such turn.
 pub fn wakes_for(chat: &str, wake: &str, asks_as: String) {
-    if let Some(rooms) = installed() {
+    if let Some(rooms) = installed().filter(|rooms| rooms.is_member_chat(chat)) {
         rooms.sink.wakes_for(chat, wake, asks_as);
     }
 }

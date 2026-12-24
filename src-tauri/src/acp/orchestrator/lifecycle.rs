@@ -20,7 +20,7 @@ use crate::acp::orchestrator::tasks::TaskRunOutcome;
 use crate::acp::orchestrator::wake::WakeNotice;
 use crate::acp::subagents::{Subagent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
-use crate::crew::child_asking::ChildModes;
+use crate::crew::child_asking::ask_first;
 
 /// After a stop, how long the cancel has to settle before the child is
 /// killed outright.
@@ -287,8 +287,7 @@ impl OrchestratorEngine {
                     // It may have come from a group that asks, to a run that
                     // had other work until now.
                     let ready = if work.asking().is_some() {
-                        let modes = &lease.modes;
-                        modes.ask_first(&self.manager, &child_agent, &session).await
+                        ask_first(&self.manager, &child_agent, &session).await
                     } else {
                         Ok(())
                     };
@@ -846,7 +845,6 @@ pub(super) fn settle_card(entry: &ChildRun) -> (AgentId, Subagent, Option<String
 pub(super) struct ChildLease {
     pub(super) manager: Arc<AcpManager>,
     pub(super) child: AgentId,
-    pub(super) modes: ChildModes,
 }
 
 impl Drop for ChildLease {
