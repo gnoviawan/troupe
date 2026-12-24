@@ -88,6 +88,9 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
+    /// The agent's file tool is for a file that can allow commands or steer
+    /// the member, or the host cannot tell for which (`acp::session::tool_policy`).
+    pub protected_file: bool,
     /// An app's tool gets an argument that is not on the list of plain ones,
     /// see [`is_plain_argument`].
     holds_unknown: bool,
@@ -177,7 +180,7 @@ impl GuardContext {
     pub(super) fn is_harmless(&self, request: &ApprovalRequest) -> bool {
         let tool_name = request.tool_name.as_deref().unwrap_or_default();
         self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
-            Some(KnownTool::File) => self.file == FileArguments::OneFile,
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && !self.protected_file,
             Some(KnownTool::App) => !self.holds_unknown,
             None => false,
         }

@@ -118,6 +118,53 @@ fn a_rule_from_an_offer_never_covers_a_call_that_may_do_more_than_it_says() {
 }
 
 #[test]
+fn a_guard_reads_the_name_with_the_apps_own_in_front() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let mut entry = ApprovalRequest {
+        tool_name: Some("mcp__trash__trash_create_note".into()),
+        mcp_server: Some("trash".into()),
+        ..call("create_note")
+    };
+    store.save_rule(&entry, "A rule", None, true).unwrap();
+    let option = store.approve_request(&mut entry, &plain(), &registry(), false);
+    assert_eq!(option.unwrap(), None);
+    assert!(!entry.beyond_offer, "the rest of the name is harmless");
+    assert_eq!(entry.always_asks.as_deref(), Some("delete"));
+}
+
+#[test]
+fn a_rule_from_an_offer_never_covers_a_protected_file() {
+    for tool in ["Read", "Edit", "Write"] {
+        let request = ApprovalRequest {
+            kind: Some(if tool == "Read" { "read" } else { "edit" }.into()),
+            title: tool.into(),
+            tool_name: Some(tool.into()),
+            mcp_server: None,
+            ..request()
+        };
+        for (offered, protected_file) in
+            [(true, false), (true, true), (false, false), (false, true)]
+        {
+            let (_dir, store) = store(SubagentApprovals::Ask);
+            store.save_rule(&request, tool, None, offered).unwrap();
+            let context = GuardContext {
+                protected_file,
+                ..GuardContext::from_raw(Some(&json!({ "file_path": "/a.md" })))
+            };
+            let mut entry = request.clone();
+            let option = store.approve_request(&mut entry, &context, &registry(), false);
+            let case = format!("{tool}, offered {offered}, protected {protected_file}");
+            assert_eq!(entry.beyond_offer, protected_file, "{case}");
+            assert_eq!(
+                option.unwrap().is_some(),
+                !(offered && protected_file),
+                "{case}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_rule_a_person_makes_again_by_hand_is_no_offer_any_more() {
     let (_dir, store) = store(SubagentApprovals::Ask);
     let first = store.save_rule(&request(), "Reply", None, true).unwrap();

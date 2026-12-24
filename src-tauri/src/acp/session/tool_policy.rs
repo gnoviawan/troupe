@@ -35,6 +35,7 @@
 //! profile's mode holds.
 
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
 use agent_client_protocol::schema::v1::{
@@ -240,6 +241,33 @@ impl ToolPolicies {
         }
     }
 
+    /// The files an update of a call that [`Self::note_crew_call`] knows names.
+    /// `None` keeps those of an earlier one.
+    pub(super) fn note_crew_paths(&mut self, session: &str, id: &str, paths: Option<Vec<PathBuf>>) {
+        let seen = self.crew_calls.get_mut(session).and_then(|calls| calls.get_mut(id));
+        if let (Some(seen), Some(paths)) = (seen, paths) { seen.paths = paths; }
+    }
+
+    /// Whether a file tool's `call` is for a file that may not be used without
+    /// asking wherever it is ([`is_protected`]), or the host cannot tell. A
+    /// member's role may be read: what is written there steers its later turns.
+    pub(super) fn names_protected_file(&self, session: &str, root: Option<&Path>, call: &ToolCallUpdate) -> bool {
+        let seen = self.crew_calls.get(session).and_then(|calls| calls.get(call.tool_call_id.0.as_ref()));
+        let reads = call.fields.kind.or_else(|| seen.and_then(|s| s.kind)) == Some(ToolKind::Read);
+        let argument = call.fields.raw_input.as_ref().and_then(|raw| raw.get("file_path")?.as_str());
+        let mut paths = paths_of(call, seen);
+        paths.extend(argument.map(Path::new));
+        let is_open = |path: &Path| {
+            let Some(root) = root else { return false; };
+            let is_free = |path: &Path| {
+                !is_protected(path.strip_prefix(root).unwrap_or(path)) && (reads || !is_role_file(path))
+            };
+            // Both what it is called and what a link leads to.
+            is_free(path) && resolve(root, path).is_some_and(|path| is_free(&path))
+        };
+        paths.is_empty() || !paths.into_iter().all(is_open)
+    }
+
     pub(super) fn forget_crew(&mut self, session: &str) {
         self.crew_calls.remove(session);
         self.crew_order.retain(|(owner, _)| owner != session);
@@ -273,14 +301,7 @@ impl ToolPolicies {
         let policy = self.sessions.get(session_id)?;
         let seen = self.seen_calls.get(session_id).and_then(|calls| calls.get(tool_call.tool_call_id.0.as_ref()));
         let kind = tool_call.fields.kind.or_else(|| seen.and_then(|s| s.kind));
-        let paths: Vec<&Path> = match &tool_call.fields.locations {
-            Some(locations) if !locations.is_empty() => {
-                locations.iter().map(|l| l.path.as_path()).collect()
-            }
-            _ => seen
-                .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
-                .unwrap_or_default(),
-        };
+        let paths = paths_of(tool_call, seen);
         let name = claude_tool_name(tool_call.meta.as_ref())
             .or_else(|| seen.and_then(|s| s.name.as_deref()));
         let permitted = if name == Some(SUBAGENT_TOOL) {
@@ -327,6 +348,18 @@ fn subagent_input_permitted(raw_input: Option<&serde_json::Value>) -> bool {
             != Some("fork")
 }
 
+/// The files a request names, or else what was seen of its call before.
+fn paths_of<'a>(call: &'a ToolCallUpdate, seen: Option<&'a SeenCall>) -> Vec<&'a Path> {
+    match &call.fields.locations {
+        Some(locations) if !locations.is_empty() => {
+            locations.iter().map(|l| l.path.as_path()).collect()
+        }
+        _ => seen
+            .map(|s| s.paths.iter().map(PathBuf::as_path).collect())
+            .unwrap_or_default(),
+    }
+}
+
 fn is_file_kind(kind: ToolKind) -> bool {
     matches!(
         kind,
@@ -352,20 +385,37 @@ fn path_permitted(root: &Path, path: &Path) -> bool {
     let Ok(inside) = resolved.strip_prefix(root) else {
         return false;
     };
-    inside.components().all(|component| {
+    !is_protected(inside)
+}
+
+/// Whether `path` is one of [`PROTECTED_FILES`], an env file or in one of
+/// [`PROTECTED_DIRS`]. Give a path in the root without the root, which may be
+/// in such a folder itself.
+fn is_protected(path: &Path) -> bool {
+    path.components().any(|component| {
         let Component::Normal(name) = component else {
-            return true;
+            return false;
         };
-        // Case-insensitive file systems (macOS, Windows) open `.Claude` as
-        // `.claude`, and Windows drops trailing dots and spaces.
-        let name = name
-            .to_string_lossy()
-            .trim_end_matches(['.', ' '])
-            .to_ascii_lowercase();
-        !PROTECTED_DIRS.contains(&name.as_str())
-            && !PROTECTED_FILES.contains(&name.as_str())
-            && !name.starts_with(".env")
+        let name = plain_name(name);
+        PROTECTED_DIRS.contains(&name.as_str())
+            || PROTECTED_FILES.contains(&name.as_str())
+            || name.starts_with(".env")
     })
+}
+
+/// `name` as every file system may open it: case-insensitive ones (macOS,
+/// Windows) open `.Claude` as `.claude`, and Windows drops trailing dots and
+/// spaces.
+fn plain_name(name: &OsStr) -> String {
+    name.to_string_lossy()
+        .trim_end_matches(['.', ' '])
+        .to_ascii_lowercase()
+}
+
+/// Whether the resolved `path` is a crew member's role, in whatever folder.
+fn is_role_file(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| plain_name(name).eq_ignore_ascii_case(crate::crew::home::ROLE_FILE))
 }
 
 /// `path` made absolute against `root`, with `.` and `..` folded the way the
@@ -404,13 +454,17 @@ fn resolve(root: &Path, path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// `path` with its deepest existing ancestor canonicalized.
+/// `path` with its deepest existing ancestor canonicalized. `None` when a link
+/// on the way leads to nothing: a write through it lands where it points.
 fn canonical_prefix(path: &Path) -> Option<PathBuf> {
     let mut existing = path;
     let mut rest = Vec::new();
     loop {
         if let Ok(canonical) = existing.canonicalize() {
             return Some(rest.iter().rev().fold(canonical, |p, c| p.join(c)));
+        }
+        if existing.is_symlink() {
+            return None;
         }
         rest.push(existing.file_name()?.to_owned());
         existing = existing.parent()?;

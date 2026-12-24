@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 
 use serde_json::Value;
 
-use super::tool_name::{deletes, holds, split, word_parts, CONTROL_SERVERS, GENERIC};
+use super::tool_name::{deletes, holds, split, word_parts, CONTROL_SERVERS};
 
 /// A tool the host knows, by what its arguments have to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,31 +44,48 @@ const READS: &[&str] = &[
 const MAKES: &[&str] = &["create", "add", "write", "save"];
 const CHANGES: &[&str] = &["update", "edit", "append", "rename", "copy"];
 const MARKS: &[&str] = &["label", "tag", "archive", "mark", "move", "close"];
-const VERBS: [&[&str]; 4] = [READS, MAKES, CHANGES, MARKS];
+/// What makes or changes a ticket itself. To add or append may be to comment.
+const TICKET_WORK: &[&str] = &["create", "add", "update", "edit", "rename", "copy"];
 
-/// Things of the user, and the verbs that are harmless on them. Files are not
-/// here: an app does not say in which folder it works.
-const THINGS: [(&[&str], &[&[&str]]); 4] = [
-    (
-        &[
-            "note", "todo", "reminder", "bookmark", "draft", "document", "label", "tag", "list",
-        ],
-        &VERBS,
-    ),
-    (&["task", "ticket", "issue"], &VERBS),
+/// Things of one sort, and the verbs that are harmless on them.
+struct Sort {
+    things: &'static [&'static str],
+    verbs: &'static [&'static [&'static str]],
+}
+
+/// Things that are the user's alone.
+const OWN: Sort = Sort {
+    things: &[
+        "note", "todo", "reminder", "bookmark", "draft", "document", "label", "tag", "list",
+    ],
+    verbs: &[READS, MAKES, CHANGES, MARKS],
+};
+/// Files are not here: an app does not say in which folder it works.
+const SORTS: [Sort; 4] = [
+    OWN,
+    Sort {
+        things: &["task", "ticket", "issue"],
+        verbs: &[READS, MARKS, TICKET_WORK],
+    },
     // A change to an event is mailed to its guests.
-    (&["event", "calendar"], &[READS, MAKES]),
+    Sort {
+        things: &["event", "calendar"],
+        verbs: &[READS, MAKES],
+    },
     // To make or change one can send it.
-    (&["mail", "email", "message", "thread"], &[READS, MARKS]),
+    Sort {
+        things: &["mail", "email", "message", "thread"],
+        verbs: &[READS, MARKS],
+    },
 ];
 /// Words that change nothing about what a name says.
 const FILLERS: [&str; 14] = [
     "a", "an", "the", "my", "new", "to", "in", "of", "by", "as", "id", "unread", "done", "complete",
 ];
 
-/// Arguments that hold content, a time, an order, an id or a page of a list.
+/// Arguments that hold content, an order, an id or a page of a list.
 /// Compared as [`word_parts`] run together: `due_date` is `duedate`.
-const PLAIN_KEYS: [&str; 41] = [
+const PLAIN_KEYS: [&str; 29] = [
     "title",
     "name",
     "subject",
@@ -79,18 +96,6 @@ const PLAIN_KEYS: [&str; 41] = [
     "content",
     "note",
     "notes",
-    "start",
-    "end",
-    "starttime",
-    "endtime",
-    "startdate",
-    "enddate",
-    "datetime",
-    "date",
-    "time",
-    "allday",
-    "due",
-    "duedate",
     "duration",
     "priority",
     "id",
@@ -111,9 +116,26 @@ const PLAIN_KEYS: [&str; 41] = [
     "page",
     "pagesize",
 ];
+/// Arguments that hold a time. `start` could also be a flag, so its value has
+/// to look like one.
+const TIME_KEYS: [&str; 11] = [
+    "start",
+    "end",
+    "starttime",
+    "endtime",
+    "startdate",
+    "enddate",
+    "datetime",
+    "date",
+    "time",
+    "due",
+    "duedate",
+];
 const TIMEZONE_KEYS: [&str; 2] = ["timezone", "tz"];
-/// Marks to put on a thing. Some apps delete with one: `TRASH`.
+/// Marks to put on a thing.
 const LABEL_KEYS: [&str; 6] = ["label", "labels", "labelid", "labelids", "tag", "tags"];
+/// Labels that some apps throw a mail away with, next to what [`deletes`].
+const THROWS_AWAY: [&str; 6] = ["trash", "spam", "junk", "delete", "remove", "bin"];
 /// A state can publish, send or cancel a thing, so its values are listed too.
 const STATE_KEYS: [&str; 2] = ["status", "state"];
 const STATES: [&str; 14] = [
@@ -153,12 +175,16 @@ pub(super) fn known_tool(
     let controls = word_parts(server)
         .iter()
         .any(|word| CONTROL_SERVERS.contains(&word.as_str()));
-    let words = word_parts(tool);
+    let mut words = word_parts(tool);
+    // `notion_create_note` of the app `notion`. The rule holds the app's name.
+    let app = word_parts(server);
+    if words.starts_with(&app) {
+        words.drain(..app.len());
+    }
     let known = if actions.is_empty() {
         is_harmless_name(&words)
     } else {
-        let is_generic = |word: &String| holds(&GENERIC, word);
-        let rest: Vec<String> = words.into_iter().filter(|word| !is_generic(word)).collect();
+        let rest = without_hub_words(&words);
         actions
             .iter()
             .all(|action| is_harmless_name(&[word_parts(action), rest.clone()].concat()))
@@ -166,26 +192,53 @@ pub(super) fn known_tool(
     (of_app && !controls && known).then_some(KnownTool::App)
 }
 
-/// Whether every word is known, and the verbs are harmless on the things. A
-/// name with things of two sorts may use one on the other, as in
-/// `add_note_to_ticket`, which comments. Only reads and marks do not.
+/// `words` of a tool whose arguments say what it does, without those that only
+/// say so: `run_tool`, `manage_mail`. But `run_task` runs the task.
+fn without_hub_words(words: &[String]) -> Vec<String> {
+    let is_hub = |at: Option<usize>| {
+        at.and_then(|at| words.get(at))
+            .is_some_and(|word| holds(&["tool", "action", "api"], word))
+    };
+    let says_nothing = |at: usize, word: &str| {
+        is_hub(Some(at))
+            || holds(&["manage", "manager"], word)
+            || (holds(&["run", "execute", "call", "request"], word)
+                && (is_hub(at.checked_sub(1)) || is_hub(Some(at + 1))))
+    };
+    let words = words.iter().enumerate();
+    words
+        .filter(|(at, word)| !says_nothing(*at, word))
+        .map(|(_, word)| word.clone())
+        .collect()
+}
+
+/// Whether every word is known, the first is a verb and another a thing, and
+/// the verbs are harmless on the things. The order counts: `list_mail` reads,
+/// and `email_list` may write to everybody on the list.
 fn is_harmless_name(words: &[String]) -> bool {
-    let is_verb = |word: &str| VERBS.iter().any(|verbs| verbs.contains(&word));
-    let sort_of = |word: &str| THINGS.iter().position(|(things, _)| holds(things, word));
+    let is_verb = |word: &str| {
+        let verbs = [READS, MAKES, CHANGES, MARKS];
+        verbs.iter().any(|verbs| verbs.contains(&word))
+    };
+    let sort_of = |word: &str| SORTS.iter().position(|sort| holds(sort.things, word));
     let words = || words.iter().map(String::as_str);
     let all_known =
         words().all(|word| is_verb(word) || sort_of(word).is_some() || FILLERS.contains(&word));
-    let sorts: BTreeSet<usize> = words().filter_map(sort_of).collect();
+    let sorts: BTreeSet<usize> = words().skip(1).filter_map(sort_of).collect();
     let only = |allowed: &[&[&str]]| {
         words()
             .filter(|word| is_verb(word))
             .all(|verb| allowed.iter().any(|verbs| verbs.contains(&verb)))
     };
+    // `add_note_to_ticket` and `add_to_ticket` comment. Only on the user's own
+    // things is adding to one harmless. Reads and marks always are.
+    let own = sorts.iter().all(|sort| SORTS[*sort].things == OWN.things);
+    let adds_to = words().any(|word| matches!(word, "to" | "in"));
     all_known
-        && words().any(is_verb)
+        && words().next().is_some_and(is_verb)
         && !sorts.is_empty()
-        && sorts.iter().all(|sort| only(THINGS[*sort].1))
-        && (sorts.len() == 1 || only(&[READS, MARKS]))
+        && sorts.iter().all(|sort| only(SORTS[*sort].verbs))
+        && (own || (sorts.len() == 1 && !adds_to) || only(&[READS, MARKS]))
 }
 
 /// Whether the host knows the argument `key`, and `value` looks like nothing
@@ -207,18 +260,63 @@ pub(super) fn is_plain_argument(key: &str, value: &Value) -> bool {
                 && !zone.contains("//")
         });
     }
-    let is_label = has(&LABEL_KEYS);
-    (is_label || has(&PLAIN_KEYS))
-        && every_text(value, &|text: &str| {
-            is_plain_text(text) && !(is_label && deletes(text))
+    if has(&TIME_KEYS) {
+        return match value {
+            Value::String(text) => is_time(text),
+            // Seconds or milliseconds since 1970, not a flag.
+            Value::Number(at) => at.as_u64().is_some_and(|at| at > 100_000_000),
+            Value::Null | Value::Object(_) => true,
+            Value::Bool(_) | Value::Array(_) => false,
+        };
+    }
+    if has(&LABEL_KEYS) {
+        return match value {
+            Value::String(text) => is_plain_label(text),
+            Value::Array(labels) => labels
+                .iter()
+                .all(|label| label.as_str().is_some_and(is_plain_label)),
+            _ => false,
+        };
+    }
+    match key.as_str() {
+        "allday" => value.is_boolean(),
+        key => PLAIN_KEYS.contains(&key) && is_plain(value),
+    }
+}
+
+/// `2026-12-24T12:00:00+07:00`, `12:30` or `24/12/2026`.
+fn is_time(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_digit())
+        && text.contains(['-', ':', '/'])
+        && text.chars().all(|c| {
+            c.is_ascii_digit() || matches!(c, '-' | ':' | '/' | '+' | '.' | ' ' | 'T' | 'Z')
         })
 }
 
-fn every_text(value: &Value, is_fine: &dyn Fn(&str) -> bool) -> bool {
+/// Whether `text` is some words, and none of them throws a thing away.
+fn is_plain_label(text: &str) -> bool {
+    let words = word_parts(text);
+    let glued = words.concat();
+    let throws_away = |word: &&str| match *word {
+        // Not `cabinet`.
+        "bin" => words.iter().any(|word| word == "bin"),
+        word => glued.contains(word),
+    };
+    !words.is_empty()
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        && !deletes(text)
+        && !THROWS_AWAY.iter().any(throws_away)
+}
+
+fn is_plain(value: &Value) -> bool {
     match value {
-        Value::String(text) => is_fine(text),
-        Value::Array(values) => values.iter().all(|value| every_text(value, is_fine)),
-        _ => true,
+        Value::String(text) => is_plain_text(text),
+        Value::Array(values) => values.iter().all(is_plain),
+        // A flag, which none of the arguments here is.
+        Value::Bool(_) => false,
+        Value::Null | Value::Number(_) | Value::Object(_) => true,
     }
 }
 
