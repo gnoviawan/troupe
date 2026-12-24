@@ -390,6 +390,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
         .focusable(!locked)
         .disabled(locked)
         .h(side)
+        .max_w_full()
         .px(12.0)
         .gap(8.0)
         .items_center()
@@ -400,7 +401,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
         // A phone may be too narrow for both. The name says who gets the words, and the whole
         // idea lands in the field, so the idea is the one cut short.
         .child(words(idea.words).color(c.foreground).truncate().shrink().min_w(0.0))
-        .child(words(&member.name).color(c.muted_foreground).truncate().max_w(if phone { 80.0 } else { 120.0 }))
+        .child(words(&member.name).color(c.muted_foreground).truncate().shrink_by(0.0).max_w(if phone { 80.0 } else { 120.0 }))
         .on_press(move |s: &mut State, tx: &mut rune::Tx| {
             if s.idea_blocked() {
                 return;

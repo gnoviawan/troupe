@@ -399,6 +399,34 @@ fn an_idea_fills_the_field_and_sends_nothing() {
 }
 
 #[test]
+fn a_long_idea_is_cut_short_on_a_narrow_phone_and_the_name_stays() {
+    const WIDTH: f32 = 320.0;
+    let longest = "What is on my calendar this week?";
+    for (name, whole) in [("Sekar Ayu", true), ("Maharani Kusumawardhani", false)] {
+        let mut s = State::default();
+        crew::today_ideas_scene(&mut s);
+        let member = s.crew.members.iter_mut().find(|m| m.name == "Sekar Ayu").expect("the scene's member");
+        member.name = name.into();
+        let rt = runtime_with(s, (WIDTH, 844.0));
+        let all = rt.elements();
+        let label = format!("Try: {longest}, goes to {name}");
+        let chip = all.iter().find(|e| e.label.as_deref() == Some(label.as_str())).expect("the longest idea").rect;
+        let in_chip = |words: &str| {
+            let inside = |y: f32| y >= chip[1] && y < chip[1] + chip[3];
+            all.iter().find(|e| e.text.as_deref() == Some(words) && inside(e.rect[1])).expect("words in the chip")
+        };
+        let (idea, who) = (in_chip(longest), in_chip(name));
+        let right = |rect: [f32; 4]| rect[0] + rect[2];
+        assert!(chip[0] >= 16.0 && right(chip) <= WIDTH - 16.0, "{name}: the chip keeps the page's margins: {chip:?}");
+        assert!(idea.text_cut, "{name}: the idea is cut short");
+        assert!(idea.rect[2] > 100.0, "{name}: enough of the idea is left to read: {:?}", idea.rect);
+        assert!(right(idea.rect) <= who.rect[0], "{name}: the two do not overlap");
+        assert!(right(who.rect) <= right(chip) - 11.0, "{name}: the name ends inside the chip: {:?}", who.rect);
+        assert_eq!(who.text_cut, !whole, "{name}: only a very long name is cut");
+    }
+}
+
+#[test]
 fn an_idea_goes_to_the_member_whose_job_it_came_from() {
     let mut s = State::default();
     crew::today_first_day_scene(&mut s);
