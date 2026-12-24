@@ -55,7 +55,7 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
-use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard};
+use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard, ReportedControls};
 use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,
@@ -454,6 +454,12 @@ enum AcpCommand {
     WaitTurnIdle {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
+    },
+    /// The modes and options of an orchestrated sub-agent's session; `None`
+    /// for any other.
+    ReportedControls {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<Option<ReportedControls>, String>>,
     },
     SetMode {
         session_id: SessionId,
@@ -2744,6 +2750,21 @@ impl AcpManager {
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::WaitTurnIdle { session_id, reply }).await
+    }
+
+    /// The modes and options of an orchestrated sub-agent's session, as its
+    /// agent reports them now.
+    pub(crate) async fn reported_controls(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+    ) -> Result<Option<ReportedControls>, String> {
+        let tx = self.command_tx(agent_id)?;
+        send_command(&tx, |reply| AcpCommand::ReportedControls {
+            session_id,
+            reply,
+        })
+        .await
     }
 
     /// Set the session's active mode.
