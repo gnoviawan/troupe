@@ -1,6 +1,7 @@
 {
   "all": {
     "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
       "permissions": {
         "ask": [
           "Bash",
@@ -15,13 +16,15 @@
           "Edit",
           "Write",
           "NotebookEdit"
-        ]
+        ],
+        "deny": ["CronCreate", "ScheduleWakeup"]
       },
       "sandbox": { "autoAllowBashIfSandboxed": false }
     }
   },
   "allButEdits": {
     "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
       "permissions": {
         "ask": [
           "Bash",
@@ -33,7 +36,8 @@
           "Artifact",
           "RemoteTrigger",
           "mcp__*"
-        ]
+        ],
+        "deny": ["CronCreate", "ScheduleWakeup"]
       },
       "sandbox": { "autoAllowBashIfSandboxed": false }
     }

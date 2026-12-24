@@ -4,6 +4,8 @@
 import { createServer } from 'node:http'
 
 const PROMPT = 'RUN:'
+/** Claude may put words of its own around the prompt of a timer. */
+const CALL = new RegExp(`${PROMPT}({.*})`)
 
 /** What the model does next, from the newest block that says anything. */
 function nextStep(body) {
@@ -13,9 +15,8 @@ function nextStep(body) {
       : [{ type: 'text', text: message.content }]
     for (const block of [...blocks].reverse()) {
       if (block.type === 'tool_result') return { result: block }
-      if (block.type === 'text' && block.text?.startsWith(PROMPT)) {
-        return { call: JSON.parse(block.text.slice(PROMPT.length)) }
-      }
+      const call = block.type === 'text' && CALL.exec(block.text ?? '')
+      if (call) return { call: JSON.parse(call[1]) }
     }
   }
   return {}

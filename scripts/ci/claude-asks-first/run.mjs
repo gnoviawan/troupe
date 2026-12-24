@@ -51,22 +51,29 @@ const metaWith = (rules) => ({
   }
 })
 
-/** One turn that makes the call of `test`, and what came of it. */
-async function turn({ agent, model, place, sessionId, test }) {
+/** One turn that makes `call`, and what the model saw of it. */
+async function make({ agent, model, sessionId }, call) {
+  const id = `toolu_${runs}_${model.calls.size}`
+  await agent.request('session/prompt', {
+    sessionId,
+    prompt: [{ type: 'text', text: promptFor({ id, ...call }) }]
+  })
+  const made = model.calls.get(id)
+  if (!made) throw new Error('the model was not asked')
+  return made
+}
+
+/** Makes the call of `test`, and says what came of it. */
+async function turn(context) {
+  const { agent, place, test } = context
   // An app of the user may still be starting: then the tool is not there yet.
   for (let attempt = 0; attempt < 20; attempt++) {
-    const id = `toolu_${runs}_${attempt}_${model.calls.size}`
     const before = agent.asked.length
     let actedFirst = false
     agent.onAsk = () => {
       actedFirst ||= existsSync(place.marker)
     }
-    await agent.request('session/prompt', {
-      sessionId,
-      prompt: [{ type: 'text', text: promptFor({ id, ...test.call(place) }) }]
-    })
-    const call = model.calls.get(id)
-    if (!call) throw new Error('the model was not asked')
+    const call = await make(context, test.call(place))
     if (!call.offered) {
       await sleep(1000)
       continue
@@ -82,7 +89,21 @@ async function turn({ agent, model, place, sessionId, test }) {
   throw new Error('the agent never offered the tool')
 }
 
-async function run(test, rules) {
+/** Whether a timer set now goes off, after the session got `rules` if any. */
+async function timerFires(context, rules) {
+  const prompt = promptFor({ id: 'timer', tool: 'Bash', input: { command: 'true' } })
+  const input = { cron: '* * * * *', prompt, recurring: true, durable: true }
+  const set = await make(context, { tool: 'CronCreate', input })
+  if (!set.result || set.result.is_error) throw new Error(`no timer: ${JSON.stringify(set)}`)
+  if (rules) await context.reopen(rules)
+  for (let waited = 0; waited < 180; waited++) {
+    if (context.model.calls.has('timer')) return true
+    await sleep(1000)
+  }
+  return false
+}
+
+async function run(test, rules, probe = turn) {
   const place = makePlace(test)
   const model = await startFakeModel()
   const agent = new Agent(
@@ -115,16 +136,18 @@ async function run(test, rules) {
       ...open,
       _meta: metaWith(test.reopens ? undefined : rules)
     })
-    const context = { agent, model, place, sessionId, test }
+    const reopen = (withRules) =>
+      agent.request('session/resume', { ...open, sessionId, _meta: metaWith(withRules) })
+    const context = { agent, model, place, sessionId, test, reopen }
     if (test.mode) await agent.request('session/set_mode', { sessionId, modeId: test.mode })
     if (test.reopens && rules) {
       // Settles the session: an empty one has nothing to resume.
       const first = { ...test, call: () => ({ tool: 'Bash', input: { command: 'true' } }) }
       await turn({ ...context, test: first })
       if (agent.asked.length > 0) throw new Error('the session asked before it had the rules')
-      await agent.request('session/resume', { ...open, sessionId, _meta: metaWith(rules) })
+      await reopen(rules)
     }
-    return await turn(context)
+    return await probe(context)
   } catch (error) {
     return { error: `${error.message}\n${agent.stderr}` }
   } finally {
@@ -158,6 +181,26 @@ for (const test of cases) {
 for (const test of unchanged) {
   const got = await run(test, test.rules)
   record(test.name, !got.error && test.expect(got), got.error ?? got)
+}
+
+for (const tool of ['CronCreate', 'ScheduleWakeup']) {
+  for (const rules of [undefined, 'all', 'allButEdits']) {
+    const probe = async (context) => (await make(context, { tool, input: {} })).offered
+    const got = await run({}, rules, probe)
+    record(
+      `${tool}: ${rules ? `gone with "${rules}"` : 'there in an ordinary chat'}`,
+      got === !rules,
+      got
+    )
+  }
+}
+const allowsTimers = { settings: { permissions: { allow: ['CronCreate'] } } }
+for (const rules of [undefined, 'all']) {
+  const got = await run(allowsTimers, undefined, (context) => timerFires(context, rules))
+  const name = rules
+    ? 'a timer from before the rules stops'
+    : 'a timer goes off in an ordinary chat'
+  record(name, got === !rules, got)
 }
 
 if (process.env.GITHUB_STEP_SUMMARY) {

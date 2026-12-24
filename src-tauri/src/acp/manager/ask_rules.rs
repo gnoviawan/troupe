@@ -41,6 +41,11 @@ const ASK: [&str; 9] = [
     "mcp__*",
 ];
 const ASK_ABOUT_EDITS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
+/// Claude's own timers start work later that the host cannot tell from the work
+/// of the chat's newest turn. A member has routines for that. The variable also
+/// stops timers that were set before.
+const TIMERS: [&str; 2] = ["CronCreate", "ScheduleWakeup"];
+const NO_TIMERS: &str = "CLAUDE_CODE_DISABLE_CRON";
 
 /// How long the agent may take to set one option of a reopened session again.
 const OPTION_LIMIT: Duration = Duration::from_secs(10);
@@ -90,7 +95,8 @@ impl AskRules {
         };
         let ask: Vec<&str> = ASK.iter().chain(edits).copied().collect();
         Some(json!({
-            "permissions": { "ask": ask },
+            "env": { NO_TIMERS: "1" },
+            "permissions": { "ask": ask, "deny": TIMERS },
             "sandbox": { "autoAllowBashIfSandboxed": false },
         }))
     }
