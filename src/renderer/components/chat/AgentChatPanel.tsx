@@ -23,6 +23,7 @@ import { useOskViewport } from '@/hooks/use-osk-viewport'
 import type { AvailableCommand, ContentBlock, PlanEntry, SessionId } from '@/lib/acp-api'
 import { formatAcpAgentError } from '@/lib/agents/acp-spawn-errors'
 import { CODEX_CLI_SIGNED_OUT_MESSAGE } from '@/lib/agents/codex-cli-auth'
+import { useChatOpenTiming } from '@/lib/chat-open-timing'
 import { retryWireBlocks } from '@/lib/composer/retry-wire'
 import type { SelectionContext } from '@/lib/composer/selection-context'
 import { logFrontendError } from '@/lib/log-api'
@@ -776,6 +777,9 @@ export function AgentChatPanel({
   const dockRef = useDockClearance(isMobileShell && isVisible)
   const dockClassName = isMobileShell ? 'flex shrink-0 flex-col' : 'contents'
 
+  const showsPreload = isRestoringChat && !(session && (autoResumeActive || adoptedLaunch))
+  useChatOpenTiming(sessionId, isVisible && session != null && !showsPreload)
+
   // An automatic resume keeps the composer (and the draft being typed)
   // mounted; the "Resuming chat…" strip covers the reconnect instead. So does
   // a chat that started here on a launch placeholder: it is already on screen,
@@ -797,7 +801,7 @@ export function AgentChatPanel({
     )
   }
 
-  if (isRestoringChat && !(session && (autoResumeActive || adoptedLaunch))) {
+  if (showsPreload) {
     return <ChatRestorePreload />
   }
 
