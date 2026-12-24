@@ -666,6 +666,37 @@ impl OrchestratorEngine {
             crate::logging::redact_session_id(root),
             runs.len()
         );
+        self.stop_closed_runs(runs).await;
+    }
+
+    /// `agent` closed its copy of a chat that another agent holds: stop what
+    /// it started there. Its runs report to it, so nobody else can take them
+    /// over; the other agent's runs and the chat's own state stay.
+    pub(crate) async fn agent_left_chat(self: &Arc<Self>, root: &str, agent: &AgentId) {
+        let runs = {
+            let mut ledger = self.ledger.lock();
+            ledger.cancel_starts(|start| start.root == root && &start.parent_agent == agent);
+            let mut runs = ledger.live_runs_of_agent(agent);
+            runs.retain(|id| {
+                let entry = ledger.runs.get_mut(id).filter(|entry| entry.root == root);
+                entry
+                    .map(|entry| entry.stop_origin = Some(StopOrigin::ChatClosed))
+                    .is_some()
+            });
+            runs
+        };
+        if runs.is_empty() {
+            return;
+        }
+        log::info!(
+            "[orchestrator] agent {agent} left chat {}: stopping {} run(s)",
+            crate::logging::redact_session_id(root),
+            runs.len()
+        );
+        self.stop_closed_runs(runs).await;
+    }
+
+    async fn stop_closed_runs(self: &Arc<Self>, runs: Vec<RunId>) {
         for run in runs {
             let cancel = {
                 let mut ledger = self.ledger.lock();

@@ -94,8 +94,8 @@ pub enum ActivityEvent {
         agent_id: Option<String>,
         working: bool,
     },
-    /// `session_closed`: no process works on the chat any more.
-    Closed,
+    /// `session_closed`: this agent's copy of the chat is gone.
+    Closed { agent_id: Option<String> },
     /// A pending prompt was raised or withdrawn: only `needsYou` can change.
     Prompt { agent_id: Option<String> },
 }
@@ -122,7 +122,9 @@ impl ActivityEvent {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             }),
-            "session_closed" => Some(Self::Closed),
+            "session_closed" => Some(Self::Closed {
+                agent_id: agent_id(),
+            }),
             "permission_request"
             | "permission_resolved"
             | "question_request"
@@ -185,9 +187,13 @@ impl Entry {
                     self.agent_working = working;
                 }
             }
-            ActivityEvent::Closed => {
-                self.turn_open = false;
-                self.agent_working = false;
+            // Likewise the previous agent exiting, or closing its copy, ends
+            // nothing of the new agent's (#3485).
+            ActivityEvent::Closed { agent_id } => {
+                if self.owned_by(agent_id.as_deref()) {
+                    self.turn_open = false;
+                    self.agent_working = false;
+                }
             }
             // A prompt does not show which agent the chat moved to: a
             // previous agent can still withdraw one.
@@ -320,6 +326,19 @@ impl ChatActivities {
                 session_id.clone()
             })
             .collect()
+    }
+
+    /// Whether an agent other than `agent_id` is at work on `session_id`: the
+    /// chat moved to it, and `agent_id` holds only a copy it left behind.
+    #[must_use]
+    pub fn works_for_another(&self, session_id: &str, agent_id: &str) -> bool {
+        self.table
+            .lock()
+            .entries
+            .get(session_id)
+            .is_some_and(|entry| {
+                (entry.turn_open || entry.agent_working) && !entry.owned_by(Some(agent_id))
+            })
     }
 
     /// The sessions currently shown as needing the user.

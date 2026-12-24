@@ -796,8 +796,16 @@ pub(super) async fn run_command_loop(
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
-                // never races the turn task's own cleanup.
-                host_plan_server.cancel_asks_for_session(&session_id.0);
+                // never races the turn task's own cleanup. When another
+                // agent holds the chat, only this one's calls are cancelled.
+                let copy = persistence
+                    .as_ref()
+                    .is_some_and(|saved| saved.held_by_another(&session_id.0, &agent_id.0));
+                if copy {
+                    host_plan_server.cancel_agent_asks(&agent_id.0, &session_id.0);
+                } else {
+                    host_plan_server.cancel_asks_for_session(&session_id.0);
+                }
                 let (waiter, pending, pending_questions, pending_elicitations) = {
                     let mut state = driver_state.lock();
                     state.signal_cancel(&session_id.0);
@@ -854,6 +862,7 @@ pub(super) async fn run_command_loop(
                             );
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
+                            &req_agent_id,
                             &session_id.0,
                             was_ephemeral,
                         )
@@ -902,6 +911,7 @@ pub(super) async fn run_command_loop(
                     if result.is_ok() {
                         result = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
+                            &req_agent_id,
                             &session_id.0,
                             was_ephemeral,
                         )

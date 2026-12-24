@@ -198,6 +198,57 @@ async fn a_release_reaches_only_the_session_or_agent_that_ended() {
     assert!(outstanding(&host, "perm-s3"), "another agent is untouched");
 }
 
+/// A chat can move to a new agent while the old one still holds a copy. The old one closing its
+/// copy ends neither the new agent's turn nor its prompts (#3485); the new one closing ends all.
+#[tokio::test(start_paused = true)]
+async fn an_agent_the_chat_left_closes_only_its_own_copy() {
+    let host = host();
+    let emit = |type_: &'static str, agent: &str| {
+        host.relay.emit(&AcpEvent {
+            sid: Some(SESSION.to_string()),
+            type_,
+            payload: json!({"agentId": agent, "sessionId": SESSION}),
+        });
+    };
+    let prompt = |agent: &str| {
+        host.relay
+            .record_user_prompt(SESSION, json!({"agentId": agent, "sessionId": SESSION}));
+    };
+    prompt("old");
+    emit("acp:prompt_complete", "old");
+    prompt("new");
+    question_request(&host, "q-old", "old", SESSION);
+    question_request(&host, "q-new", "new", SESSION);
+    permission_request(&host, "perm-new", "new", SESSION);
+
+    emit("acp:session_closed", "old");
+    assert!(outstanding(&host, "perm-new"), "the new agent's approval still waits");
+    assert!(question_outstanding(&host, "q-new"), "and so does its question");
+    assert!(!question_outstanding(&host, "q-old"), "nothing can answer the old agent's");
+    let activity = host.relay.chat_activity().get(SESSION);
+    assert!(activity.busy && activity.needs_you, "{activity:?}");
+
+    // A sub-agent of the chat waits for an answer too.
+    question_request(&host, "q-sub", "sub", SESSION);
+    emit("acp:session_closed", "new");
+    assert!(!outstanding(&host, "perm-new"));
+    assert!(!question_outstanding(&host, "q-new") && !question_outstanding(&host, "q-sub"));
+    assert!(!host.relay.chat_activity().get(SESSION).busy);
+}
+
+/// With nobody at work in the chat, a close ends everything waiting under it, whoever raised it.
+#[tokio::test(start_paused = true)]
+async fn closing_an_idle_chat_releases_a_sub_agents_prompt() {
+    let host = host();
+    question_request(&host, "q-sub", "sub", SESSION);
+    host.relay.emit(&AcpEvent {
+        sid: Some(SESSION.to_string()),
+        type_: "acp:session_closed",
+        payload: json!({"agentId": TICKET_AGENT, "sessionId": SESSION}),
+    });
+    assert!(!question_outstanding(&host, "q-sub"));
+}
+
 /// The first answer wins across connections, and the answered ticket promotes
 /// the session's next approval; neither waits on a timer.
 #[tokio::test(start_paused = true)]
