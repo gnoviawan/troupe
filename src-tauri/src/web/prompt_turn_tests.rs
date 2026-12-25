@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use agent_client_protocol::schema::v1::{ContentBlock, StopReason, TextContent};
 use tokio::sync::oneshot;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::prompt_turn::*;
 use crate::acp::manager::FakeTurn;
@@ -119,6 +120,49 @@ fn stop_reasons(records: &[PersistedEventRecord]) -> Vec<String> {
 
 fn receipt(reply: &PromptReply) -> serde_json::Value {
     serde_json::to_value(reply).unwrap()
+}
+
+/// Only the host can mark a turn as its own: a client's turn that copies the
+/// text and the turn id of a routine carries no origin.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_record_says_what_the_host_sent_a_turn_for() {
+    let env = env(Vec::new(), false).await;
+    let origin = PromptOrigin {
+        kind: PromptOriginKind::Routine,
+        id: "routine-1".to_string(),
+    };
+    let sent = accept_turn_for(
+        &env.acp,
+        &env.relay,
+        request(Some("routine-run-1")),
+        Some(origin),
+    );
+    let Ok(PromptAdmission::Running(running)) = sent.await else {
+        panic!("the host's turn must run");
+    };
+    complete_prompt_turn(&env.acp, running).await.unwrap();
+
+    let mut typed = request(Some("routine-run-2"));
+    typed.record_content = vec![ContentBlock::Text(TextContent::new(
+        "Routine · Digest\n\nSum up.",
+    ))];
+    run_prompt_turn(&env.acp, &env.relay, typed)
+        .await
+        .expect("the client's turn runs");
+
+    let records = records(&env).await;
+    let prompts: Vec<_> = records
+        .iter()
+        .filter(|r| r.type_ == "user_prompt")
+        .collect();
+    let [sent, typed] = prompts.as_slice() else {
+        panic!("two prompts, got {}", prompts.len());
+    };
+    assert_eq!(
+        sent.payload["origin"],
+        serde_json::json!({"kind": "routine", "id": "routine-1"})
+    );
+    assert!(typed.payload.get("origin").is_none());
 }
 
 /// The reply to a dropped connection: the accepted turn keeps running (the

@@ -3,6 +3,7 @@
 //! in-pane consent strip (`BrowserConsentStrip`), the page's script dialog
 //! drawn over the viewport, and the file chooser.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::browser::{
     BrowserDialogKind, MAX_BROWSER_ZOOM, MIN_BROWSER_ZOOM, ViewportOrientation, ViewportPreset,
@@ -570,7 +571,8 @@ impl State {
                     .w_full()
                     .max_h(240.0)
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(text(message).font(TEXT_SM).color(c.foreground).wrap_anywhere()),
+                    .child(text(message).font(TEXT_SM).color(c.foreground).wrap_anywhere())
+                    .thin_bar(t),
             );
         let size = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
         if read_only {

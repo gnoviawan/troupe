@@ -818,11 +818,8 @@ async fn a_resumed_run_wakes_the_parent_again_when_it_settles() {
     assert!(wakes[1].1.contains("Resumed Run"), "body: {}", wakes[1].1);
 }
 
-#[test]
-fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
-    let wake = WakeRegistry::new();
-    assert_eq!(wake.arm_retry(CHAT), None, "no mailbox, no retry");
-    let notice = WakeNotice::Settled {
+fn settled_notice() -> WakeNotice {
+    WakeNotice::Settled {
         run: WakeRun {
             run_id: RunId("run-retry".to_string()),
             title: "Retry".to_string(),
@@ -837,25 +834,65 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
         workspace: None,
         graph_line: None,
         owed: None,
-    };
-    assert!(wake.enqueue(CHAT, notice));
+    }
+}
+
+#[test]
+fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
+    let wake = WakeRegistry::new();
+    assert_eq!(wake.arm_retry(CHAT), None, "no mailbox, no retry");
+    assert!(wake.enqueue(CHAT, settled_notice()));
 
     let mut delays = Vec::new();
-    for _ in 0..6 {
-        delays.push(wake.arm_retry(CHAT).expect("retry armed").as_secs());
+    for _ in 0..MAX_RETRIES {
+        let retry = wake.arm_retry(CHAT).expect("retry armed");
+        delays.push(retry.delay.as_secs());
         assert_eq!(wake.arm_retry(CHAT), None, "one timer at a time");
-        wake.disarm_retry(CHAT);
+        assert!(wake.disarm_retry(CHAT, retry.id));
     }
-    assert_eq!(delays, vec![5, 10, 20, 40, 60, 60]);
-
-    for _ in 6..MAX_RETRIES {
-        assert!(wake.arm_retry(CHAT).is_some());
-        wake.disarm_retry(CHAT);
-    }
+    assert_eq!(delays[..6], [5, 10, 20, 40, 60, 60]);
     assert_eq!(wake.arm_retry(CHAT), None, "retries exhausted");
 
     wake.on_prompt_accepted(CHAT, Some("user-turn"));
-    assert_eq!(wake.arm_retry(CHAT).map(|d| d.as_secs()), Some(5));
+    let retry = wake.arm_retry(CHAT).expect("retries again");
+    assert_eq!(retry.delay.as_secs(), 5);
+}
+
+/// The timer of a refusal still runs when a later try of the wake is stopped.
+#[test]
+fn a_stop_ends_the_retry_that_is_pending() {
+    let wake = WakeRegistry::new();
+    assert!(wake.enqueue(CHAT, settled_notice()));
+    let refused = wake.arm_retry(CHAT).expect("the chat was busy");
+    wake.cancel_retry(CHAT);
+    assert!(!wake.disarm_retry(CHAT, refused.id), "nothing goes out");
+    assert_eq!(wake.pending_count(CHAT), 1, "it goes with the next turn");
+
+    let later = wake.arm_retry(CHAT).expect("busy again");
+    assert!(!wake.disarm_retry(CHAT, refused.id), "not its timer");
+    assert!(wake.disarm_retry(CHAT, later.id));
+}
+
+/// A chat that is being closed refuses the wake as busy. When that close
+/// fails, no turn ends and no event says the chat is free again.
+#[tokio::test(start_paused = true)]
+async fn a_wake_refused_as_busy_without_a_turn_goes_out_on_the_retry() {
+    let h = WakeHarness::with_turns(vec![FakeTurn::Refuse]);
+    let run = h.seed_run(
+        "Linter",
+        "Gemini",
+        Some("zero lint errors"),
+        WakeHarness::shared_workspace(),
+    );
+    h.engine.finish(&run, RunEnd::Completed).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(h.recorded_wakes().await.is_empty(), "the chat refused it");
+    assert_eq!(h.engine.wake.pending_count(CHAT), 1);
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let wakes = h.wait_for_wakes(1).await;
+    assert_eq!(wakes.len(), 1);
+    assert!(wakes[0].1.contains("zero lint errors"));
 }
 
 fn child_caller(run: &RunId) -> CallerRef {

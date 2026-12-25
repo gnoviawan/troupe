@@ -27,6 +27,8 @@ pub mod message;
 pub mod panel_styles;
 pub mod resizable;
 pub mod scroll_area;
+#[cfg(test)]
+mod scroll_area_tests;
 pub mod separator;
 pub mod shimmer_text;
 #[cfg(test)]
@@ -66,7 +68,7 @@ pub use panel_styles::{
     quiet_icon_button_press_reach,
 };
 pub use resizable::{ResizableDirection, resizable_handle, resizable_handle_keys, resizable_handle_with};
-pub use scroll_area::{scroll_area, scroll_area_xy};
+pub use scroll_area::{ThinBar, scroll_area, scroll_area_xy};
 pub use separator::{Orientation, separator};
 pub use shimmer_text::shimmer_text;
 pub use skeleton::skeleton;

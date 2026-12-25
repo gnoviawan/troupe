@@ -32,6 +32,7 @@ use crate::acp::session_persistence::SessionRegistration;
 mod activity;
 mod background_commands;
 mod commands;
+mod drained;
 mod mode_switches;
 mod quota_hits;
 pub(crate) mod replay_import;
@@ -44,6 +45,9 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
+pub(crate) use drained::{
+    cancel_permissions, ClosingReservation, DrainedPermissions, ReopenRefused,
+};
 pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
@@ -70,14 +74,14 @@ pub(crate) struct ClosingSession {
     /// Whether the session was ephemeral (captured before the marks clear).
     pub was_ephemeral: bool,
     /// Permissions to resolve as cancelled.
-    pub pending: Vec<PendingPermission>,
+    pub pending: DrainedPermissions,
     /// The session's emptied command list, when it listed any.
     pub cleared_commands: Option<BackgroundCommandList>,
 }
 
 /// What `dispose_session` leaves the caller to resolve or announce.
 pub(crate) struct DisposedSession {
-    pub permissions: Vec<PendingPermission>,
+    pub permissions: DrainedPermissions,
     pub questions: Vec<PendingQuestion>,
     pub elicitations: Vec<PendingElicitation>,
     /// The session's emptied command list, when it listed any.
@@ -103,6 +107,14 @@ pub(crate) struct PendingElicitation {
     pub responder: Responder<CreateElicitationResponse>,
 }
 
+/// A prompt turn that holds its session.
+struct ActiveTurn {
+    /// Tells it from a later turn of the same session.
+    number: u64,
+    /// The cancel signal, taken once a cancel has been signalled.
+    cancel: Option<(oneshot::Sender<()>, CancellationToken)>,
+}
+
 /// Mutable state shared across a single agent's driver thread.
 #[derive(Default)]
 pub(crate) struct DriverState {
@@ -116,11 +128,12 @@ pub(crate) struct DriverState {
     session_roots: HashMap<String, PathBuf>,
     /// Authoritative set of non-durable sessions created by the manager.
     ephemeral_sessions: HashSet<String>,
-    /// Sessions with an in-flight prompt turn. The value holds the cancel
-    /// signal sender; it is taken (set to `None`) once a cancel has been
-    /// signalled, but the key remains until the turn task finishes so a
-    /// concurrent turn cannot slip in during the post-cancel grace window.
-    active_turns: HashMap<String, Option<(oneshot::Sender<()>, CancellationToken)>>,
+    /// Sessions with an in-flight prompt turn. The key remains until the turn
+    /// task finishes, also after a cancel, so a concurrent turn cannot slip in
+    /// during the post-cancel grace window.
+    active_turns: HashMap<String, ActiveTurn>,
+    /// Number of the last turn of this connection.
+    last_turn: u64,
     /// Client turn id of each active turn (`None` for turnless callers).
     /// Same lifecycle as `active_turns`; read by the teardown terminator.
     active_turn_ids: HashMap<String, Option<String>>,
@@ -174,6 +187,9 @@ pub(crate) struct DriverState {
     /// reservation until ALL complete. Released on every outcome via
     /// [`ReopenReservation`]'s `Drop`.
     reopen_reservations: HashMap<String, usize>,
+    /// Sessions with a close or delete in flight (see
+    /// [`ClosingReservation`]), with the number of guards.
+    closing: HashMap<String, usize>,
     /// Registration metadata captured at `session/new` for backend-ephemeral
     /// sessions, so `PromoteSession` can register durable metadata without
     /// trusting the client. Dropped on promotion (`unmark_ephemeral`) and on
@@ -291,7 +307,7 @@ impl Drop for ReplayWindowGuard {
 /// lifetime. Ref-counted: overlapping reopens of one session keep the
 /// reservation until the last guard drops.
 /// Admission is refused while a prompt turn is active for the session
-/// (`try_new` returns `None`): the caller must fail the reopen instead of
+/// (`try_new` returns the refusal): the caller must fail the reopen instead of
 /// racing history replay against a live turn.
 ///
 /// NEVER drop this guard while holding the `DriverState` lock on the same
@@ -304,13 +320,14 @@ pub(crate) struct ReopenReservation {
 
 impl ReopenReservation {
     /// Reserve `session_id` for an in-flight reopen (or add a reference to an
-    /// existing reservation). Returns `None` — no reservation — when a prompt
-    /// turn is active for the session.
-    pub(crate) fn try_new(state: Arc<Mutex<DriverState>>, session_id: String) -> Option<Self> {
-        if !state.lock().try_begin_reopen_reservation(&session_id) {
-            return None;
-        }
-        Some(Self { state, session_id })
+    /// existing reservation). Reserves nothing when a prompt turn is active for
+    /// the session or it is being closed.
+    pub(crate) fn try_new(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, ReopenRefused> {
+        state.lock().try_begin_reopen_reservation(&session_id)?;
+        Ok(Self { state, session_id })
     }
 }
 
@@ -326,6 +343,8 @@ impl Drop for ReopenReservation {
 /// (user/system cancel) and the idle-reset receiver (fired on agent activity
 /// to push back the idle deadline).
 pub(crate) struct TurnHandles {
+    /// For [`DriverState::finish_own_turn`].
+    pub number: u64,
     pub cancel_rx: oneshot::Receiver<()>,
     pub cancel_token: CancellationToken,
     pub idle_rx: watch::Receiver<()>,
@@ -501,41 +520,30 @@ impl DriverState {
     /// Used on cancellation and on prompt completion to resolve every
     /// outstanding request for the session (cancelled). The tool calls they
     /// gated never run, so no turn end lists them as background commands.
-    pub(crate) fn drain_session(&mut self, session_id: &str) -> Vec<PendingPermission> {
+    pub(crate) fn drain_session(&mut self, session_id: &str) -> DrainedPermissions {
         let ids: Vec<String> = self
             .pending_permissions
             .iter()
             .filter(|(_, p)| self.parked_for(session_id, &p.session_id))
             .map(|(id, _)| id.clone())
             .collect();
-        Self::expire_crew_permissions(&ids);
-        let drained: Vec<PendingPermission> = ids
+        let drained: Vec<(String, PendingPermission)> = ids
             .into_iter()
-            .filter_map(|id| self.pending_permissions.remove(&id))
+            .filter_map(|id| self.pending_permissions.remove_entry(&id))
             .collect();
-        for permission in &drained {
+        for (_, permission) in &drained {
             self.background_commands
                 .permission_cancelled(&permission.session_id, &permission.tool_call_id);
         }
-        drained
+        DrainedPermissions::new(drained)
     }
 
     /// Remove and return every pending permission, regardless of session.
     ///
     /// Used on shutdown / disconnect so no responder (and no agent-side
     /// `session/request_permission`) is left dangling.
-    pub(crate) fn drain_all(&mut self) -> Vec<PendingPermission> {
-        let ids = self.pending_permissions.keys().cloned().collect::<Vec<_>>();
-        Self::expire_crew_permissions(&ids);
-        self.pending_permissions.drain().map(|(_, p)| p).collect()
-    }
-
-    fn expire_crew_permissions(ids: &[String]) {
-        if let Some(store) = crate::crew::installed() {
-            if store.requests.expire(ids).is_err() {
-                log::warn!("[crew-approvals] responder expiry could not be saved");
-            }
-        }
+    pub(crate) fn drain_all(&mut self) -> DrainedPermissions {
+        DrainedPermissions::new(self.pending_permissions.drain().collect())
     }
 
     /// Record the canonicalized workspace root for a session. Agent `fs`
@@ -628,17 +636,33 @@ impl DriverState {
     /// Capture before native-child traffic is re-addressed to its root chat.
     pub(crate) fn note_crew_notification(&mut self, raw: &serde_json::Value) {
         use agent_client_protocol::schema::v1::{SessionNotification, SessionUpdate};
-        let Ok(notification) = serde_json::from_value::<SessionNotification>(raw.clone()) else { return; };
+        use serde::Deserialize as _;
+        // Most updates are text; only a tool call is worth reading.
+        if !matches!(raw["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) { return; }
+        let Ok(notification) = SessionNotification::deserialize(raw) else { return; };
         let session = notification.session_id.0.as_ref();
+        let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
-            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
-            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref()),
+            SessionUpdate::ToolCall(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
+                self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), Some(paths(&call.locations)));
+            }
+            SessionUpdate::ToolCallUpdate(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref());
+                self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), call.fields.locations.as_deref().map(paths));
+            }
             _ => {}
         }
     }
 
     pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
-        self.tool_policies.details(session, call)
+        let mut details = self.tool_policies.details(session, call);
+        details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
+        details
+    }
+
+    fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {
+        self.session_root(session_id).map(|root| root.canonicalize().unwrap_or(root))
     }
 
     /// The host's answer to a permission request, or `None` when the session
@@ -649,11 +673,9 @@ impl DriverState {
         tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
         options: &[agent_client_protocol::schema::v1::PermissionOption],
     ) -> Option<ToolDecision> {
-        let root = self.session_root(session_id);
-        let root = root.map(|r| r.canonicalize().unwrap_or(r));
         self.tool_policies.answer(
             self.subagents.root_of(session_id),
-            root.as_deref(),
+            self.canonical_root(session_id).as_deref(),
             tool_call,
             options,
         )
@@ -690,7 +712,7 @@ impl DriverState {
     fn release_session(
         &mut self,
         session_id: &str,
-    ) -> (Vec<PendingPermission>, Option<BackgroundCommandList>) {
+    ) -> (DrainedPermissions, Option<BackgroundCommandList>) {
         let pending = self.finish_turn(session_id);
         let cleared_commands = self.background_commands.forget(session_id);
         self.remove_session_root(session_id);
@@ -813,21 +835,30 @@ impl DriverState {
     /// reopen (or add a reference to an existing reservation). While
     /// reserved, `try_begin_turn` rejects new prompt turns for the session,
     /// so the replay window — opened later, immediately before the ACP
-    /// request is sent — can never collide with a live turn. Returns `false`
-    /// — without reserving — when a prompt turn is already active: reopen and
+    /// request is sent — can never collide with a live turn. Refuses — without
+    /// reserving — when a prompt turn is already active: reopen and
     /// turn admission are mutually exclusive so a live turn's updates can
-    /// never be misclassified as replayed history and dropped. Prefer
-    /// [`ReopenReservation`] so the reservation is released on every outcome.
-    pub(crate) fn try_begin_reopen_reservation(&mut self, session_id: &str) -> bool {
+    /// never be misclassified as replayed history and dropped. A closing
+    /// session is refused too: its cleanup would forget what the reopen set.
+    /// Prefer [`ReopenReservation`] so the reservation is released on every
+    /// outcome.
+    pub(crate) fn try_begin_reopen_reservation(
+        &mut self,
+        session_id: &str,
+    ) -> Result<(), ReopenRefused> {
+        // First: the turn a close waits for is no turn to attach to.
+        if self.closing.contains_key(session_id) {
+            return Err(ReopenRefused::Closing);
+        }
         if self.active_turns.contains_key(session_id) {
-            return false;
+            return Err(ReopenRefused::TurnActive);
         }
         self.last_active.touch();
         *self
             .reopen_reservations
             .entry(session_id.to_string())
             .or_default() += 1;
-        true
+        Ok(())
     }
 
     /// Release one reference to a session's reopen reservation; the last
@@ -922,16 +953,18 @@ impl DriverState {
     /// a turn is already active for this session (concurrent turns are
     /// rejected), a replay window is open (a `session/load`/`session/resume`
     /// history replay is in flight — its updates are dropped before fan-out,
-    /// so a live turn must never overlap it), or a reopen reservation is held
+    /// so a live turn must never overlap it), a reopen reservation is held
     /// (an admitted reopen is preparing — e.g. reinstalling the durable
     /// writer — and will open its replay window immediately before the ACP
-    /// request; a turn must not slip in during that preparatory phase). Both
-    /// signals are created atomically so the notification callback can nudge
-    /// the idle deadline from the moment the turn starts.
+    /// request; a turn must not slip in during that preparatory phase), or
+    /// the session is closing (see [`ClosingReservation`]). Both signals are
+    /// created atomically so the notification callback can nudge the idle
+    /// deadline from the moment the turn starts.
     pub(crate) fn try_begin_turn(&mut self, session_id: &str) -> Option<TurnHandles> {
         if self.active_turns.contains_key(session_id)
             || self.replay_windows.contains_key(session_id)
             || self.reopen_reservations.contains_key(session_id)
+            || self.closing.contains_key(session_id)
         {
             return None;
         }
@@ -939,12 +972,15 @@ impl DriverState {
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let cancel_token = CancellationToken::new();
         let (idle_tx, idle_rx) = watch::channel(());
-        self.active_turns.insert(
-            session_id.to_string(),
-            Some((cancel_tx, cancel_token.clone())),
-        );
+        self.last_turn += 1;
+        let turn = ActiveTurn {
+            number: self.last_turn,
+            cancel: Some((cancel_tx, cancel_token.clone())),
+        };
+        self.active_turns.insert(session_id.to_string(), turn);
         self.idle_resets.insert(session_id.to_string(), idle_tx);
         Some(TurnHandles {
+            number: self.last_turn,
             cancel_rx,
             cancel_token,
             idle_rx,
@@ -993,7 +1029,8 @@ impl DriverState {
     /// the only turn new user input may still join (`_session/steering`).
     #[must_use]
     pub(crate) fn is_turn_steerable(&self, session_id: &str) -> bool {
-        matches!(self.active_turns.get(session_id), Some(Some(_)))
+        let turn = self.active_turns.get(session_id);
+        turn.is_some_and(|turn| turn.cancel.is_some())
     }
 
     /// The session id of the only in-flight turn. `None` when zero or several
@@ -1028,8 +1065,8 @@ impl DriverState {
     /// requested). Keeps the session marked active (so no concurrent turn can
     /// start during the grace window). No-op if there is no active turn.
     pub(crate) fn signal_cancel(&mut self, session_id: &str) {
-        if let Some(slot) = self.active_turns.get_mut(session_id) {
-            if let Some((tx, token)) = slot.take() {
+        if let Some(turn) = self.active_turns.get_mut(session_id) {
+            if let Some((tx, token)) = turn.cancel.take() {
                 token.cancel();
                 let _ = tx.send(());
             }
@@ -1050,7 +1087,7 @@ impl DriverState {
 
     /// Mark a session's turn finished and return any still-pending permissions
     /// for that session (to be resolved cancelled). Idempotent.
-    pub(crate) fn finish_turn(&mut self, session_id: &str) -> Vec<PendingPermission> {
+    pub(crate) fn finish_turn(&mut self, session_id: &str) -> DrainedPermissions {
         if self.active_turns.remove(session_id).is_some() {
             self.last_active.touch();
         }
@@ -1062,6 +1099,25 @@ impl DriverState {
             }
         }
         self.drain_session(session_id)
+    }
+
+    /// Whether another turn than `number` runs in the session: a forced close
+    /// ended `number` before its own task did.
+    #[must_use]
+    pub(crate) fn is_turn_replaced(&self, session_id: &str, number: u64) -> bool {
+        let turn = self.active_turns.get(session_id);
+        turn.is_some_and(|turn| turn.number != number)
+    }
+
+    /// [`Self::finish_turn`] for the task of the turn `number`. `None` when
+    /// that turn [is replaced](Self::is_turn_replaced): then everything the
+    /// session holds is the later turn's.
+    pub(crate) fn finish_own_turn(
+        &mut self,
+        session_id: &str,
+        number: u64,
+    ) -> Option<DrainedPermissions> {
+        (!self.is_turn_replaced(session_id, number)).then(|| self.finish_turn(session_id))
     }
 
     /// Mark a session's turn finished and return any still-pending questions

@@ -735,6 +735,21 @@ export type PromptCapabilities = {
   [key: string]: unknown
 }
 
+/** What a turn the host sent to a crew member's chat is for. */
+export type PromptOrigin = {
+  /**
+   * The id of the routine, the idea or the group; of a hand-off, that of
+   * its turn.
+   */
+  id: string
+  kind: PromptOriginKind
+}
+
+/** Why the host sent a turn to a crew member's chat. */
+export type PromptOriginKind = 'routine' | 'idea' | 'group' | 'handoff'
+
+export const PromptOriginKindValues = ['routine', 'idea', 'group', 'handoff'] as const
+
 export type PushConfigPayload = Record<string, never>
 
 export type PushConfigReply = {
@@ -1153,6 +1168,12 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn the host sent for a routine, an idea, a group or a
+   * hand-off; never on one a person sent from the chat. Records of older
+   * hosts have none.
+   */
+  origin?: PromptOrigin
   sessionId: string
   turnId?: string
 }
@@ -1841,6 +1862,9 @@ export type WsRequestType =
   | 'crew_idea_start'
   | 'crew_idea_answer'
   | 'crew_topic_unmute'
+  | 'crew_rule_offers'
+  | 'crew_rule_offer_answer'
+  | 'crew_done_alone'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -2042,6 +2066,9 @@ export const WsRequestTypeValues = [
   'crew_idea_start',
   'crew_idea_answer',
   'crew_topic_unmute',
+  'crew_rule_offers',
+  'crew_rule_offer_answer',
+  'crew_done_alone',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',

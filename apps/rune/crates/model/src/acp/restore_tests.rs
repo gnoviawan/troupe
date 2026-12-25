@@ -232,3 +232,28 @@ fn a_legacy_model_switch_from_the_host_is_not_healed_back() {
         "the switch is saved: {fx:?}"
     );
 }
+
+/// #3503: the creation default is an echo from the agent that created the chat,
+/// and the truth from one the chat reopened on.
+#[test]
+fn only_the_agent_that_created_a_chat_can_echo_its_defaults() {
+    let effort = |value: &str| select("effort", "thought_level", value, &["low", "high"]);
+    for (creator, shown) in [("agent-1", "high"), ("agent-0", "low")] {
+        let mut state = chat(Value::Null, json!([effort("high")]));
+        let session = state.sessions.get_mut("s1").unwrap();
+        session.rest.insert(
+            "creationOptionDefaults".into(),
+            json!({ "configValues": { "effort": "low" }, "agentId": creator }),
+        );
+        apply(
+            &mut state,
+            event(json!({ "_onConfigOptionsUpdate": {
+                "agentId": "agent-1",
+                "sessionId": "s1",
+                "configOptions": [effort("low")],
+            }})),
+        );
+        let options = &state.sessions["s1"].rest["configOptions"];
+        assert_eq!(options[0]["currentValue"], shown, "created by {creator}");
+    }
+}

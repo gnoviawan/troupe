@@ -3,6 +3,7 @@
 //! (`RestartingScreen`), the access token screen (`WebTokenGateScreen`) and the four onboarding
 //! steps (`Onboarding`).
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::setup::{self, AuthGate, Submit};
 use rune::{El, Tx, col, icon, row, text, text_input};
@@ -287,7 +288,7 @@ fn wizard(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> El {
             .w_full()
             .on_press(|s: &mut State| s.submit_wizard()),
     );
-    page(t, "setup-wizard").child(col().w_full().grow(1.0).items_center().justify_center().child(form)).scroll(rune::ScrollSpec { stick_bottom: false })
+    page(t, "setup-wizard").child(col().w_full().grow(1.0).items_center().justify_center().child(form)).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
 }
 
 fn restarting(s: &State, t: &Tokens) -> El {
@@ -559,7 +560,7 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .h_full()
         .fill(t.colors.background)
         .child(col().w_full().grow(1.0).min_h(0.0).px(24.0).py(40.0).items_center().justify_center().child(body))
-        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
 }
 
 pub(crate) fn frame(t: &Tokens, index: usize, heading: &str, body: &str, wide: bool, content: El, footer: El) -> El {

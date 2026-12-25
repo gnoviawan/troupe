@@ -19,6 +19,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::{Lenses, Reader};
 use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD};
 
@@ -301,7 +302,8 @@ pub fn panel<S: 'static>(t: &'static Tokens, session: &str, entries: &[PlanEntry
                 .border_sides([1.0, 0.0, 0.0, 0.0], c.border.alpha(0.4))
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .transition(body_transition(t, still))
-                .child(col().w_full().px(8.0).pb(6.0).pt(2.0).children(rows.collect::<Vec<_>>())),
+                .child(col().w_full().px(8.0).pb(6.0).pt(2.0).children(rows.collect::<Vec<_>>()))
+                .thin_bar(t),
         );
     }
     let dock = row()

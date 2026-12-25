@@ -205,16 +205,10 @@ pub fn view<S: 'static>(
     root.child(body.transition(Transition::none()))
 }
 
-/// What a swap slot showed on its last build, in which commit, and whether that commit swaps it.
-struct Shown {
-    what: String,
-    commit: u64,
-    swaps: bool,
-}
-
 thread_local! {
-    /// Each swap slot's last build: see [`swapped`].
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, Shown>> =
+    /// What each swap slot showed on its last build, and the commit it last changed in: see
+    /// [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, (String, u64)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -243,18 +237,20 @@ fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -
     out
 }
 
-/// Whether this commit changes what `slot` shows, remembering it. A view that swaps its body
-/// whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+/// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
+/// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
 ///
-/// Rune builds the view again within one commit when something it reads moved, such as a size a
-/// new chat asks for. Only the last of those builds goes on screen, so all of them say the same.
+/// Rune can build the view more than once for one commit (a focus move or a layout read makes it
+/// build again) and only the last build goes to the screen, so every build of the commit that
+/// changed answers true.
 pub fn swapped(slot: &'static str, now: String) -> bool {
     let commit = rune::commit_generation();
-    SHOWN.with(|shown| {
-        let mut shown = shown.borrow_mut();
-        let swaps = shown.get(slot).is_none_or(|last| last.what != now || last.commit == commit && last.swaps);
-        shown.insert(slot, Shown { what: now, commit, swaps });
-        swaps
+    SHOWN.with_borrow_mut(|shown| match shown.get(slot) {
+        Some((before, changed)) if *before == now => *changed == commit,
+        _ => {
+            shown.insert(slot, (now, commit));
+            true
+        }
     })
 }
 

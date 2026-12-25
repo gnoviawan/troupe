@@ -2,6 +2,7 @@
 //! the form view), and the OAuth paste-back (`McpOAuthPasteDialog.tsx`), which opens for a web
 //! sign-in once the host knows its link.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Auth, Draft, Field, Kind, Local, Object, Remote, Row, Transport};
@@ -560,7 +561,7 @@ pub fn server_dialog(s: &State, t: &'static Tokens, phone: bool, height: f32, la
     Dialog::new("mcp-server-dialog", if adding { "Add MCP server" } else { "Edit MCP server" })
         .description(if adding { "Where does this server run? The setup page or README usually tells you." } else { "Change how Troupe reaches this server." })
         .width(576.0)
-        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(json_link)
         .footer(cancel)
         .footer(save)

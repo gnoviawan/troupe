@@ -3,6 +3,7 @@
 //! actions (`explorer-header.tsx`), the row menu (`FileTreeContextMenu.tsx`) and the delete
 //! confirm.
 
+use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use std::hash::{Hash, Hasher};
 
@@ -129,7 +130,7 @@ fn body<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks
         .min_h(0.0)
         .focusable(true)
         .on_key(move |s: &mut S, key, tx| on_key(s, lens, key, tx))
-        .child(viewport)
+        .child(viewport.thin_bar(t))
 }
 
 fn tree_list<S: 'static>(x: &Explorer, get: Get<S>, lens: Lens<S>, t: &'static Tokens, hooks: Hooks<S>) -> El {

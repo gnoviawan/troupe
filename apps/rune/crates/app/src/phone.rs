@@ -8,6 +8,7 @@ use model::chats::Chat;
 use model::phone_shell;
 use rune::{Drag, El, Phase, TextEdit, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::mobile::{self, TOUCH};
 use ui::overlay::ModalSurface;
 use ui::overlay::{MobileSheet, SheetDrag};
@@ -554,7 +555,8 @@ pub(crate) fn drawer(s: &State, t: &'static Tokens) -> El {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                })
+                .thin_bar(t),
         ))
         .child(swipe_region(crew_switch))
         .child(swipe_region(footer))

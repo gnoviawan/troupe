@@ -217,14 +217,22 @@ impl State {
         page::send(self.first_run.inbox.clone(), self.first_run.waker.clone(), config, ask, request);
     }
 
+    /// Queues `result` as the reply to `ask`, as a finished request does; the next poll drains it.
+    #[cfg(test)]
+    pub(crate) fn first_run_queue_reply(&self, ask: Ask, result: Result<Value, HttpError>) {
+        self.first_run.inbox.lock().unwrap().push((ask, result));
+    }
+
     /// Ask `/health` again. The tool-strip QR uses this while remote policy is still unknown.
     pub(crate) fn request_health(&mut self) {
         self.first_run_send(Ask::Health, HttpRequest::get("/health"));
     }
 
-    /// Runs the replies that came back and the timers that fell due; the next wake.
-    pub(crate) fn first_run_tick(&mut self, now: f64) -> Option<f64> {
+    /// Runs the replies that came back and the timers that fell due: whether the page may have
+    /// changed, so it needs a redraw (#3349), and the next wake.
+    pub(crate) fn first_run_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let replies: Vec<Reply> = page::drain(&self.first_run.inbox);
+        let mut changed = !replies.is_empty();
         for (ask, result) in replies {
             self.first_run_replied(ask, result);
         }
@@ -239,7 +247,9 @@ impl State {
             if w.began == 0.0 {
                 w.began = now;
             }
-            w.slow = now - w.began >= RESTART_SLOW_S;
+            let slow = now - w.began >= RESTART_SLOW_S;
+            changed |= slow != w.slow;
+            w.slow = slow;
             w.poll_at = Some(now + RESTART_EVERY_S);
             let origin = setup::restart_origin(&applied.host, applied.port, &page::host());
             self.first_run_send(Ask::Restarted, HttpRequest::get(&origin));
@@ -266,12 +276,14 @@ impl State {
         {
             log::warn!("[first-run] the server refused this client's credentials; showing the token screen");
             self.first_run.auth = AuthGate::Unauthorized;
+            changed = true;
         }
-        self.policy_off_halted();
-        self.onboarding_latch();
-        self.onboarding_pick_created();
-        self.crew_hire_next();
-        [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min)
+        changed |= self.policy_off_halted();
+        changed |= self.onboarding_latch();
+        changed |= self.onboarding_pick_created();
+        changed |= self.crew_hire_next();
+        let next = [self.first_run.retry_at, self.first_run.wizard.poll_at].into_iter().flatten().reduce(f64::min);
+        (changed, next)
     }
 
     /// A `#token=` the URL landed on mid-session (the router took it off the URL): keep it,
@@ -701,14 +713,17 @@ impl State {
         }
     }
 
-    fn onboarding_latch(&mut self) {
+    /// Whether the decision latched now.
+    fn onboarding_latch(&mut self) -> bool {
         if self.first_run.latched.is_none() && self.session.status == client::link::Status::Live {
             let live = setup::decide(&self.onboarding_facts());
             if live != Decision::Pending {
                 log::info!("[onboarding] first run {}", if live == Decision::Show { "shows" } else { "skipped" });
                 self.first_run.latched = Some(live);
+                return true;
             }
         }
+        false
     }
 
     /// Whether the first-run onboarding replaces the shell.
@@ -733,13 +748,16 @@ impl State {
     }
 
     /// A project the modal created shows up in the registry: it is the step's pick.
-    fn onboarding_pick_created(&mut self) {
-        let Some(known) = &self.first_run.known_projects else { return };
+    /// Whether one did now.
+    fn onboarding_pick_created(&mut self) -> bool {
+        let Some(known) = &self.first_run.known_projects else { return false };
         if let Some(new) = self.session.projects.store.projects.iter().find(|p| !known.contains(&p.id)) {
             log::info!("[onboarding] Project created");
             self.first_run.project = Some(new.id.clone());
             self.first_run.known_projects = None;
+            return true;
         }
+        false
     }
 
     /// The project step's Skip or Continue (`landOnboarding`): record completion, leave, land.

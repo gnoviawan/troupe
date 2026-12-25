@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::ThinBar as _;
 use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
@@ -262,11 +263,14 @@ impl State {
             return Dispatch::Handled;
         }
         match id {
+            // A shortcut moves the shell at once; only a pointer toggle animates.
             "sidebarToggle" => {
+                tx.instant();
                 let expanded = self.layout.record.rail_expanded;
                 self.layout_step(Layout::SetRailExpanded(json!(!expanded)));
             }
             "toggleFileExplorer" => {
+                tx.instant();
                 let visible = self.layout.record.side_panel_visible;
                 self.layout_step(Layout::SetSidePanelVisible(json!(!visible)));
             }
@@ -542,30 +546,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         )
         .modal_surface(true, |s: &mut State| s.close(MENU));
-    layer.push(
-        rune::el()
-            .key("shortcut-menu-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(c.overlay.alpha(0.4))
-            .backdrop_blur(4.0)
-            .a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("shortcut-menu-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.07).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("shortcut-menu-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("shortcut-menu-layer", (height * 0.07).max(16.0), card, t));
 }
 
 #[cfg(test)]

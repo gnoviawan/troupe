@@ -5,6 +5,7 @@
 //! Create & open. On a phone the fields and buttons are 44 points tall with 15-point text
 //! (`TOUCH_FIELD_CLASS`, `PHONE_MODAL_BUTTON_CLASS`).
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::worktrees::{self as wt, BranchType};
 use rune::{El, TextEdit, Tx, col, icon, row, text, text_input};
@@ -283,7 +284,7 @@ fn branch_picker(_s: &State, t: &'static Tokens, m: Metrics, d: &Dialog) -> El {
         }
         list = list.child(r.on_press(move |s: &mut State| s.worktree_pick_branch(name.clone())));
     }
-    picker.child(list)
+    picker.child(list.thin_bar(t))
 }
 
 pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {

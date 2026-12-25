@@ -1,5 +1,6 @@
 //! The page debug console drawer opened from the browser's More menu.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use rune::{El, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
@@ -124,7 +125,8 @@ impl State {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec { stick_bottom: true })
-                        .child(entries),
+                        .child(entries)
+                        .thin_bar(t),
                 )
                 .child(row().w_full().px(8.0).pb(6.0).child(input)),
         )

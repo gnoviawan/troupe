@@ -391,38 +391,42 @@ impl State {
 
     /// Sends the next hire in line once nothing else is writing the crew. Runs after each
     /// answer and on every poll, so the line goes on after a busy write or a dropped link.
-    pub(crate) fn crew_hire_next(&mut self) {
+    /// Whether the page changed, for the poll's redraw.
+    pub(crate) fn crew_hire_next(&mut self) -> bool {
         if self.first_run.crew.host.as_ref().is_some_and(|h| *h != self.crew_computer()) {
             log::info!("[crew] another computer opened: its crew gets none of these hires");
             self.first_run.crew = CrewRun::default();
-            return;
+            return true;
         }
         if !self.first_run.crew.running || self.crew_hires_offline() {
-            return;
+            return false;
         }
+        let mut changed = false;
         if let CrewCard::Off(reason) = self.crew_card() {
             for p in &mut self.first_run.crew.people {
                 if p.hire == Hire::Waiting {
                     p.hire = Hire::Failed(reason.clone());
+                    changed = true;
                 }
             }
         }
         let busy = self.first_run.crew.people.iter().any(|p| p.hire == Hire::Hiring);
         if busy || self.crew_ui.mutation_pending {
-            return;
+            return changed;
         }
         while let Some(at) = self.first_run.crew.people.iter().position(|p| p.hire == Hire::Waiting) {
             // The fresh crew says whether a hire the link dropped has landed.
             if !self.crew.loaded {
-                return;
+                return changed;
             }
+            changed = true;
             let landed = self.first_run.crew.people[at]
                 .id
                 .as_ref()
                 .is_some_and(|id| self.crew.members.iter().any(|m| &m.id == id));
             if !landed {
                 if self.send_hire(at) {
-                    return;
+                    return true;
                 }
                 continue;
             }
@@ -430,6 +434,7 @@ impl State {
             self.crew_first_hire_landed();
         }
         self.crew_hires_settled();
+        true
     }
 
     /// False when there is no agent to hire them on: they are marked refused.
