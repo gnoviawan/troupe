@@ -737,4 +737,6 @@ async fn watch_root(
 }
 
 #[cfg(test)]
+mod retry_props_tests;
+#[cfg(test)]
 mod tests;

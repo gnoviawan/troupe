@@ -274,6 +274,13 @@ impl ConfigOptionValue {
             _ => Err("config option value must be a string or a boolean".to_string()),
         }
     }
+
+    pub(crate) fn to_json(&self) -> Value {
+        match self {
+            Self::Text(text) => Value::from(text.as_str()),
+            Self::Bool(flag) => Value::from(*flag),
+        }
+    }
 }
 
 /// A key typed into Troupe for an API-key sign-in. Its `Debug` never prints
@@ -367,8 +374,11 @@ pub(super) async fn join_thread_bounded(handle: JoinHandle<()>) {
 /// Backend-ephemeral sessions (un-promoted warm-pool seeds, one-shot
 /// generations) were never registered, so finalizing them would surface a
 /// spurious "history finalization failed" — they skip the call entirely.
+/// Only `agent_id`'s own writer is finalized: another agent the chat moved to
+/// goes on writing its history (#3485).
 pub(super) async fn finalize_closed_session_if_durable(
     persistence: Option<&Arc<SessionPersistence>>,
+    agent_id: &AgentId,
     session_id: &str,
     was_ephemeral: bool,
 ) -> Result<(), String> {
@@ -379,7 +389,11 @@ pub(super) async fn finalize_closed_session_if_durable(
         return Ok(());
     };
     persistence
-        .finalize_session(session_id, PersistedSessionStatus::Closed)
+        .finalize_session_for(
+            session_id,
+            PersistedSessionStatus::Closed,
+            Some(agent_id.0.as_str()),
+        )
         .await
         .map_err(|error| format!("session closed but history finalization failed: {error}"))
 }
@@ -566,7 +580,8 @@ pub(super) fn summarized_thinking_meta() -> Meta {
 /// `meta` plus the Claude Agent ACP options of a headless session. Claude
 /// Code reads, searches and runs some tools inside its cwd without asking,
 /// so the host also limits its built-in tools to the ones `allowlist` names
-/// and denies the protected paths in the flag settings tier. It loads no
+/// and denies the protected paths in the flag settings tier. A session
+/// without built-in tools also gets no MCP server but the host's. It loads no
 /// settings files, so no saved allow rule, hook or sandbox auto-allow runs a
 /// tool without asking the host, and it offers no bypass mode. Other agents
 /// ignore `claudeCode`.
@@ -627,6 +642,10 @@ pub(super) fn with_headless_options(
             serde_json::json!(false),
         );
         options.insert("tools".to_string(), serde_json::json!(tools));
+        if tools.is_empty() {
+            // Else the account's own connectors would still be there.
+            options.insert("strictMcpConfig".to_string(), serde_json::json!(true));
+        }
         let mut permissions = serde_json::json!({ "deny": deny });
         if allowlist.subagents() {
             permissions["ask"] = serde_json::json!([SUBAGENT_TOOL]);

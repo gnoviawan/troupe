@@ -269,6 +269,7 @@ fn the_wake_line_names_progress_starting_and_blocked_tasks() {
             agent_name: "Mock Sub".to_string(),
             agent_id: "agent-child".to_string(),
             config_id: None,
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some("alpha".to_string()),
@@ -277,6 +278,7 @@ fn the_wake_line_names_progress_starting_and_blocked_tasks() {
         graph_line: Some(
             "Task graph: 3 of 5 succeeded; starting: Task b, Task c; blocked: Task d.".to_string(),
         ),
+        owed: None,
     };
     let prompt = format_wake_prompt(&[notice]);
     assert!(

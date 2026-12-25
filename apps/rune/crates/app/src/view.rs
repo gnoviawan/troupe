@@ -305,14 +305,17 @@ fn toast_inset(s: &State, desktop: bool) -> [f32; 2] {
     [right, bottom + notice.map_or(0.0, |[_, h]| h + ui::overlay::toast::GAP)]
 }
 
-/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset; the
-/// desktop clears the tool strip and rises above a composer docked under the stack
-/// ([`ui::overlay::toast::inset_clear_of`]), from last frame's layout.
+/// The corner toasts sit in, `[right, bottom]`: the phone shell keeps the plain inset, unless the
+/// privacy notice shows, which stays until the user closes it; the desktop clears the tool strip.
+/// Both rise above a composer docked under the stack ([`ui::overlay::toast::inset_clear_of`]),
+/// from last frame's layout.
 fn toast_corner(s: &State, desktop: bool) -> [f32; 2] {
     use ui::overlay::toast::{INSET, inset_clear_of};
-    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), desktop) else { return [INSET, INSET] };
+    let clears = desktop || s.session.privacy.notice.open;
+    let (Some(window), true) = (rune::memo::layout_size("overlay-root"), clears) else { return [INSET, INSET] };
     let composers: Vec<[f32; 4]> = s.session.composer.attach.shown.borrow().iter().filter_map(|host| rune::memo::window_layout(&format!("{}-tray", host.key()))).collect();
-    inset_clear_of(window, INSET + ui::shell::TOOL_STRIP, &composers)
+    let right = if desktop { INSET + ui::shell::TOOL_STRIP } else { INSET };
+    inset_clear_of(window, right, &composers)
 }
 
 /// The toasts' region, pinned to the bottom-right of what holds it ([`toast_inset`]). The
@@ -410,7 +413,7 @@ fn desktop_frame(
 ) -> Vec<El> {
     let (lights, caption) = (caption.lights, caption.width);
     let expanded = s.layout.record.rail_expanded;
-    let side = s.layout.record.side_panel_visible && s.active_project().is_some();
+    let side = s.layout.record.side_panel_visible && s.side_panel_tab().is_some();
     let mut parts = vec![rail(s, t, !expanded, cx.is_reduced_motion(), s.width(Edge::Rail) as f32, glass, lights, layer)];
     // The rail's divider (`main`'s `border-l`). A Rune border takes no layout space and the
     // main area's fills would cover it, so the row keeps a 1 pt strip for it, as CSS does,
@@ -715,11 +718,7 @@ fn close_panel(s: &mut State) {
 }
 
 fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) -> El {
-    let project = s
-        .active_project()
-        .map(|p| p.id.as_str())
-        .unwrap_or_default();
-    let tab = s.layout.tab(project);
+    let tab = s.side_panel_tab().unwrap_or_default();
     let close = shell::rail_button(t, &i::X, "Close panel", 28.0, 13.0, false)
         .key("close-panel")
         .on_press(close_panel);
@@ -732,7 +731,7 @@ fn side_panel(s: &State, t: &'static Tokens, caption: f32, layer: &mut Vec<El>) 
         Tab::Changes => (crate::git_view::header_actions(s, t, layer), None, crate::git_view::changes_panel(s, t, false)),
         Tab::Github => (Vec::new(), None, crate::github_view::panel(s, t, false, layer)),
         Tab::Notes => {
-            let chat = active_chat_session(s);
+            let chat = s.notes_chat();
             // `NotesPanel`'s header badge: the shown chat's note count, above zero only.
             let count = chat.as_deref().map_or(0, |chat| s.notes_of(chat).len()) as u64;
             let badge = (count > 0).then(|| {

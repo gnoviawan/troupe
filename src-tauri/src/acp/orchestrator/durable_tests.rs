@@ -162,6 +162,7 @@ fn completed_entry(run: &str) -> LedgerEntry {
         parent_session_id: "chat-restored".to_string(),
         parent_run_id: None,
         depth: 1,
+        work_turn: None,
         child_session_id: Some("child-1".to_string()),
         child_cwd: "/tmp".to_string(),
         agent: SubagentAgent {
@@ -188,6 +189,7 @@ fn completed_entry(run: &str) -> LedgerEntry {
         error: None,
         continued_boot: None,
         resumes: 0,
+        owed_wake: None,
     }
 }
 

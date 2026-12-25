@@ -34,7 +34,7 @@ struct Case {
 #[test]
 fn the_gate_follows_tier_consent_and_notice() {
     use Choice::{Denied, Granted, Undecided};
-    use Tier::{Anonymous, Errors, Usage};
+    use Tier::{Anonymous, Errors, Usage, Website};
     let case =
         |usage: Choice, errors: Choice, noticed: bool, anonymous: bool, sends: &'static [Tier]| {
             Case {
@@ -66,7 +66,7 @@ fn the_gate_follows_tier_consent_and_notice() {
     } in table
     {
         let state = consent(usage, errors, noticed, anonymous);
-        let got: Vec<Tier> = [Anonymous, Usage, Errors]
+        let got: Vec<Tier> = [Anonymous, Usage, Errors, Website]
             .into_iter()
             .filter(|&tier| allowed(tier, &state, &on))
             .collect();

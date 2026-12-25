@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Checks that apps/rune pins one Rune rev: the `rune` dependency's rev, every
-// [patch.crates-io] entry's rev, every Rune git dependency in a member crate's
-// Cargo.toml (`apps/rune/crates/*/Cargo.toml`, such as `rune-notify`) and
-// `apps/rune/rune.pin` must all be the same 40-character commit. Prints each disagreement and exits 1 when they differ.
+// Checks that apps/rune pins one Rune rev: every Rune git dependency in the workspace's,
+// a member crate's (`apps/rune/crates/*`, such as `rune-notify`) and a vendored crate's
+// (`apps/rune/vendor/*`) Cargo.toml, every Rune `[patch]` entry, and
+// `apps/rune/rune.pin` must all be the same 40-character commit. Prints each disagreement
+// and exits 1 when they differ.
 // `node scripts/rune/check-pin.mjs [--root DIR]` (default root: the repo).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
@@ -11,14 +12,13 @@ import { fileURLToPath } from 'node:url'
 
 export const PIN_FILE = 'apps/rune/rune.pin'
 export const WORKSPACE_TOML = 'apps/rune/Cargo.toml'
-export const MEMBERS_DIR = 'apps/rune/crates'
-export const EXPECTED_PATCHES = ['wgpu', 'winit', 'parley_engine', 'wgpu-hal', 'naga']
+export const CRATE_DIRS = ['apps/rune/crates', 'apps/rune/vendor']
 
 const REV = /rev\s*=\s*"([0-9a-f]{40})"/
 const GIT = /git\s*=\s*"([^"]+)"/
 const TABLE = /^\[\s*([^\]]+?)\s*\]/
 const ENTRY = /^([A-Za-z0-9_-]+)\s*=/
-const RUNE_GIT = /github\.com\/anomalyco\/rune(?:\.git)?$/
+const RUNE_GIT = /github\.com\/anomalyco\/rune(?:\.git)?\/?$/i
 
 // Every `{ ... rev = "..." }` dependency entry in the TOML text, tagged with the
 // table it sits under. Dep lines in this repo are single-line; a `rev` inside a
@@ -44,29 +44,19 @@ export function entries(toml) {
 
 // The disagreements between a workspace Cargo.toml and the pinned rev.
 export function check(toml, pin) {
-  const errors = []
-  const all = entries(toml)
-  const rune = all.filter((e) => e.name === 'rune' && e.table.endsWith('dependencies'))
+  const errors = checkMember(toml, pin, WORKSPACE_TOML)
+  const rune = entries(toml).filter((e) => e.name === 'rune' && e.table.endsWith('dependencies'))
   if (rune.length === 0) errors.push('no `rune` dependency with a rev found')
+  // `rune` itself follows the pin from a fork too, which checkMember leaves out.
   for (const e of rune) {
-    if (e.rev !== pin) errors.push(`[${e.table}] rune rev ${e.rev} != rune.pin ${pin}`)
-  }
-  const patches = all.filter((e) => e.table === 'patch.crates-io')
-  for (const name of EXPECTED_PATCHES) {
-    const entry = patches.find((p) => p.name === name)
-    if (!entry) errors.push(`missing [patch.crates-io] entry ${name}`)
-  }
-  for (const p of patches) {
-    const isRunePatch = EXPECTED_PATCHES.includes(p.name) || p.git === null || RUNE_GIT.test(p.git)
-    if (isRunePatch && p.rev !== pin) {
-      errors.push(`[patch.crates-io] ${p.name} rev ${p.rev} != rune.pin ${pin}`)
-    }
+    if (e.rev !== pin && !RUNE_GIT.test(e.git ?? ''))
+      errors.push(`[${e.table}] rune rev ${e.rev} != rune.pin ${pin}`)
   }
   return errors
 }
 
 // The disagreements between one member crate's Cargo.toml and the pinned rev:
-// any dependency taken from the Rune repository at another rev.
+// any dependency or `[patch]` entry taken from the Rune repository at another rev.
 // A Rune git dependency without a full 40-character `rev` (a short rev, a
 // branch or a tag) is a disagreement too.
 //
@@ -174,7 +164,8 @@ export function checkMember(toml, pin, label) {
     }
     for (const [parts, value] of pairs(line)) {
       const full = [...table, ...parts]
-      const at = full.findLastIndex((p) => /dependencies$/.test(p))
+      // `[patch.<registry or URL>]` holds dependencies just as `[dependencies]` does.
+      const at = full[0] === 'patch' ? 1 : full.findLastIndex((p) => /dependencies$/.test(p))
       if (at < 0 || full.length !== at + 3) continue
       const field = full[at + 2]
       if (field === 'git' || field === 'rev')
@@ -191,16 +182,14 @@ export function checkMember(toml, pin, label) {
   return errors
 }
 
-// Every member crate manifest under `root`, as [relative path, text].
-function memberTomls(root) {
-  const dir = join(root, MEMBERS_DIR)
-  if (!existsSync(dir)) return []
-  return readdirSync(dir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, 'Cargo.toml')))
-    .map((d) => {
-      const rel = `${MEMBERS_DIR}/${d.name}/Cargo.toml`
-      return [rel, readFileSync(join(root, rel), 'utf8')]
-    })
+// Every member and vendored crate manifest under `root`, as [relative path, text].
+function crateTomls(root) {
+  return CRATE_DIRS.filter((dir) => existsSync(join(root, dir))).flatMap((dir) =>
+    readdirSync(join(root, dir), { withFileTypes: true })
+      .map((d) => `${dir}/${d.name}/Cargo.toml`)
+      .filter((rel) => existsSync(join(root, rel)))
+      .map((rel) => [rel, readFileSync(join(root, rel), 'utf8')])
+  )
 }
 
 // Reads the workspace files under `root` and returns the process exit code.
@@ -219,12 +208,10 @@ export function run(root) {
     return 1
   }
   const errors = check(toml, pin)
-  for (const [rel, text] of memberTomls(root)) errors.push(...checkMember(text, pin, rel))
+  for (const [rel, text] of crateTomls(root)) errors.push(...checkMember(text, pin, rel))
   for (const error of errors) console.error(`check-pin: ${error}`)
   if (errors.length) return 1
-  console.log(
-    `check-pin: rune pinned at ${pin} (dependency and ${EXPECTED_PATCHES.length} patches agree)`
-  )
+  console.log(`check-pin: rune pinned at ${pin} (every Rune dependency agrees)`)
   return 0
 }
 

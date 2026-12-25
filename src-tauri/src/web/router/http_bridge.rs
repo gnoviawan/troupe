@@ -124,7 +124,7 @@ fn build_request(
     if !http_invoke_path_allowed(&request.path) {
         return Err(BridgeRefusal::new(
             ROUTE_REFUSED_CODE,
-            "only workspace routes (files, git, worktrees, projects, search) can be sent over the socket",
+            "only workspace routes (files, git, worktrees, projects, search, GitHub, skills) can be sent over the socket",
         ));
     }
     let uri: Uri = request

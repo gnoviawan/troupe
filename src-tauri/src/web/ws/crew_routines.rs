@@ -11,10 +11,12 @@ use crate::automation::model::{Automation, AutomationId, RunId, Trigger};
 use crate::automation::routines::{RoutineDraft, RoutineRef, RoutineWhen, MAX_RUNS_PAGE};
 use crate::automation::scope::{Missed, Scope};
 use crate::automation::service::{AutomationService, ServiceError, ServiceResult};
+use crate::crew::asking::CannotAsk;
 use crate::crew::post::{host_agent, StartError};
 use crate::crew::routine_chat;
 use crate::crew::routine_watch::{routine_view, routines};
 use crate::crew::{CrewStore, MemberId};
+use crate::web::prompt_turn::PromptTurnError;
 
 const DEFAULT_RUNS: usize = 20;
 const MAX_ASK_BYTES: usize = 2 * 1024;
@@ -71,7 +73,7 @@ struct RoutinePayload {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RunNowPayload {
+struct RoutineAtPayload {
     routine_id: String,
     revision: Option<u64>,
 }
@@ -90,14 +92,15 @@ struct AskPayload {
 }
 
 /// A refused request: the code, the message and what else the client needs.
+#[derive(Debug)]
 pub(super) struct Refusal {
     pub(super) code: &'static str,
     message: String,
-    details: Option<Value>,
+    pub(super) details: Option<Value>,
 }
 
 impl Refusal {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -105,12 +108,25 @@ impl Refusal {
         }
     }
 
-    fn invalid(message: impl Into<String>) -> Self {
+    pub(super) fn invalid(message: impl Into<String>) -> Self {
         Self::new("VALIDATION_ERROR", message)
     }
 
-    fn unknown_member(id: &str) -> Self {
+    pub(super) fn unknown_member(id: &str) -> Self {
         Self::new("not_found", format!("no crew member is named {id}"))
+    }
+
+    /// The message says what helps, and the person reads it.
+    pub(super) fn cannot_ask(refusal: &CannotAsk) -> Self {
+        Self::new(CannotAsk::CODE, refusal.to_string())
+    }
+
+    /// The person's own Stop came first.
+    pub(super) fn stopped() -> Self {
+        Self::new(
+            PromptTurnError::STOPPED_CODE,
+            PromptTurnError::STOPPED_MESSAGE,
+        )
     }
 
     pub(super) fn reply(self, id: String) -> WsReply {
@@ -338,7 +354,7 @@ fn answer(
             routine(service.routine_seen(&AutomationId::from(asked.routine_id)))
         }
         "crew_routine_run_now" => {
-            let asked: RunNowPayload = parse(payload)?;
+            let asked: RoutineAtPayload = parse(payload)?;
             let run =
                 service.run_routine_now(&AutomationId::from(asked.routine_id), asked.revision)?;
             Ok(json!({ "run": run }))
@@ -349,8 +365,8 @@ fn answer(
             Ok(json!({ "cancelled": cancelled }))
         }
         "crew_routine_delete" => {
-            let asked: RoutinePayload = parse(payload)?;
-            service.delete_routine(&AutomationId::from(asked.routine_id))?;
+            let asked: RoutineAtPayload = parse(payload)?;
+            service.delete_routine(&AutomationId::from(asked.routine_id), asked.revision)?;
             Ok(json!({}))
         }
         other => Err(Refusal::invalid(format!("unknown routine request {other}"))),
@@ -395,7 +411,7 @@ fn save(
     };
     // Let go while this saved: that cleanup may have missed the routine.
     if crew.state().member(member.as_str()).is_none() {
-        service.delete_routine(&saved.id)?;
+        service.delete_routine(&saved.id, None)?;
         return Err(Refusal::unknown_member(member.as_str()));
     }
     Ok(Ok(saved))
@@ -426,8 +442,9 @@ async fn ask(payload: &Value, env: &HandlerEnv, crew: &Arc<CrewStore>) -> Result
         ),
         StartError::MemberGone => Refusal::unknown_member(&asked.member_id),
         StartError::Paused => Refusal::new("CREW_PAUSED", "the member is paused"),
+        StartError::CannotAsk(refusal) => Refusal::cannot_ask(&refusal),
         StartError::Unavailable(reason) => Refusal::new("CREW_CHAT_FAILED", reason),
-        StartError::Cancelled => Refusal::new("CREW_CHAT_FAILED", "the request was cancelled"),
+        StartError::Cancelled => Refusal::stopped(),
     })?;
     Ok(json!({ "chatId": chat }))
 }

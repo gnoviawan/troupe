@@ -1,4 +1,7 @@
+import { UNASSIGNED_PROJECT_ID } from '@shared/types/web-projects.types'
 import { logFrontendError } from '@/lib/log-api'
+import { useProjectStore } from '@/stores/project-store'
+import { useQuickChatStore } from '@/stores/quick-chat-store'
 import { type ShellLastColumnTab, useShellLayoutStore } from '@/stores/shell-layout-store'
 import { useSSHStore } from '@/stores/ssh-store'
 
@@ -55,4 +58,32 @@ export function openNotesTab(projectId: string, { focus = true }: { focus?: bool
     source: 'column-tab-focus'
   })
   if (focus) focusStripButton('notes')
+}
+
+/**
+ * What the right panel's view is remembered under while a quick chat shows:
+ * the active project, else the unassigned sentinel (no project yet).
+ */
+export function quickPanelKey(activeProjectId: string | undefined): string {
+  return activeProjectId || UNASSIGNED_PROJECT_ID
+}
+
+/** Shows Notes beside the open quick chat, keeping focus where it is. */
+export function openQuickNotesTab(): void {
+  const { projects, activeProjectId } = useProjectStore.getState()
+  openNotesTab(quickPanelKey(projects.find((p) => p.id === activeProjectId)?.id), { focus: false })
+}
+
+/**
+ * The side panel shortcut in a quick chat. Notes is the only view there, so
+ * when another view is remembered the panel is not on screen, and the shortcut
+ * shows Notes. `false` when the caller should flip the panel's visibility.
+ */
+export function revealQuickNotes(): boolean {
+  if (useQuickChatStore.getState().view.mode !== 'chat') return false
+  const { projects, activeProjectId } = useProjectStore.getState()
+  const key = quickPanelKey(projects.find((p) => p.id === activeProjectId)?.id)
+  if (useShellLayoutStore.getState().lastColumnTabByProject[key] === 'notes') return false
+  openQuickNotesTab()
+  return true
 }

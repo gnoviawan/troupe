@@ -131,7 +131,7 @@ impl std::error::Error for PausedTurn {}
 
 /// Escape every Troupe tag opener in text the member or agent controls,
 /// whatever its case, so it cannot close or imitate the hidden envelopes.
-pub(super) fn escape_troupe_tags(text: &str) -> String {
+pub(crate) fn escape_troupe_tags(text: &str) -> String {
     let lower = text.to_ascii_lowercase();
     let mut escaped = String::with_capacity(text.len());
     let mut at = 0;
@@ -171,7 +171,7 @@ pub fn role_envelope(member: &MemberId, role: &str) -> String {
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it on this turn. The user does not see this \
-         block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly in a new place; or using an app you were not given.\n{safe}\n</troupe-role>"
+         block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{safe}\n</troupe-role>"
     )
 }
 

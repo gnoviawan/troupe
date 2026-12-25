@@ -22,6 +22,7 @@ use agent_client_protocol::schema::v1::{
     AgentCapabilities, ContentBlock, McpServer, SessionModeState, StopReason, TextContent,
 };
 use parking_lot::Mutex;
+use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
@@ -52,6 +53,9 @@ pub struct OneShotRequest {
     pub tools: ToolAllowlist,
     /// Servers whose transport the agent does not support are skipped.
     pub mcp_servers: Vec<McpServer>,
+    /// Ends a turn with [`OneShotError::ToolUsed`] as soon as the agent shows
+    /// a tool call, one the host refuses included.
+    pub forbid_tools: bool,
 }
 
 /// Modes known to ask before a tool acts (Claude Agent, Cursor, Codex,
@@ -81,6 +85,8 @@ pub enum OneShotError {
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
     Cancelled,
+    /// The agent used a tool in a session that forbids them.
+    ToolUsed,
     /// The agent failed the turn, or its process went away.
     Agent(String),
 }
@@ -93,6 +99,7 @@ impl fmt::Display for OneShotError {
             Self::ModelUnavailable(detail) => write!(f, "model unavailable: {detail}"),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
+            Self::ToolUsed => f.write_str("agent used a tool"),
             Self::Agent(detail) => write!(f, "agent turn failed: {detail}"),
         }
     }
@@ -107,6 +114,7 @@ pub struct OneShotSession {
     agent: AgentLease,
     session_id: SessionId,
     collector: Arc<ReplyCollector>,
+    forbid_tools: bool,
 }
 
 impl OneShotSession {
@@ -123,6 +131,7 @@ impl OneShotSession {
             project_id,
             tools,
             mcp_servers,
+            forbid_tools,
         } = request;
         let agent_name = config.name.clone();
         let collector = Arc::new(ReplyCollector::default());
@@ -191,12 +200,23 @@ impl OneShotSession {
             agent,
             session_id,
             collector,
+            forbid_tools,
         })
+    }
+
+    /// Resolves once the agent showed a tool call this session forbids.
+    async fn forbidden_tool(&self) {
+        if self.forbid_tools {
+            self.collector.tool_used.cancelled().await;
+        } else {
+            std::future::pending().await
+        }
     }
 
     /// Run one turn and return the agent's final message. A turn still
     /// running after `timeout` is cancelled and fails with
-    /// [`OneShotError::Timeout`]; the session stays usable afterwards.
+    /// [`OneShotError::Timeout`]; the session stays usable afterwards. After
+    /// [`OneShotError::ToolUsed`] the turn may still run: dispose the session.
     pub async fn prompt(
         &mut self,
         text: &str,
@@ -213,7 +233,16 @@ impl OneShotSession {
             .map_err(|error| self.turn_error(error))?;
         let completion = manager.wait_prompt(started);
         tokio::pin!(completion);
-        let outcome = match tokio::time::timeout(timeout, &mut completion).await {
+        let ended = tokio::select! {
+            // First, so a turn that ended with a tool call is no answer.
+            biased;
+            () = self.forbidden_tool() => {
+                log::warn!("[acp-oneshot] agent {agent_id} session {session} used a tool; giving up");
+                return Err(OneShotError::ToolUsed);
+            }
+            ended = tokio::time::timeout(timeout, &mut completion) => ended,
+        };
+        let outcome = match ended {
             Ok(outcome) => outcome,
             Err(_) => {
                 log::warn!(
@@ -260,6 +289,12 @@ impl OneShotSession {
                 Err(self.turn_error(error))
             }
         }
+    }
+
+    /// The tokens in use after the last turn, as the agent reported them.
+    #[must_use]
+    pub fn tokens_used(&self) -> Option<u64> {
+        self.collector.turn.lock().tokens_used
     }
 
     /// Stop the agent and wait (bounded) for its driver to exit.
@@ -410,6 +445,9 @@ fn is_auth_required(error: &str) -> bool {
 struct ReplyCollector {
     session_id: OnceLock<String>,
     turn: Mutex<TurnCapture>,
+    /// Cancelled by the first tool call of any of the agent's sessions, or the
+    /// first request for one, which the host answers by itself.
+    tool_used: CancellationToken,
 }
 
 /// Cap on one turn's collected reply, so a runaway agent cannot grow host
@@ -425,6 +463,7 @@ struct TurnCapture {
     /// A tool call ended the current message; the next chunk starts another.
     message_closed: bool,
     auth_required: bool,
+    tokens_used: Option<u64>,
 }
 
 impl ReplyCollector {
@@ -445,6 +484,14 @@ impl ReplyCollector {
 
 impl EventSink for ReplyCollector {
     fn emit(&self, event: &AcpEvent) {
+        if matches!(
+            event.type_,
+            events::EVENT_TOOL_CALL
+                | events::EVENT_TOOL_CALL_UPDATE
+                | events::EVENT_PERMISSION_RESOLVED
+        ) {
+            self.tool_used.cancel();
+        }
         let Some(session_id) = self.session_id.get() else {
             return;
         };
@@ -481,6 +528,7 @@ impl EventSink for ReplyCollector {
                 }
             }
             events::EVENT_TOOL_CALL => turn.message_closed = true,
+            events::EVENT_USAGE_UPDATE => turn.tokens_used = payload["used"].as_u64(),
             events::EVENT_AGENT_ERROR
                 if payload["code"].as_i64()
                     == Some(i64::from(i32::from(

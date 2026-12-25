@@ -24,7 +24,9 @@ use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::orchestrator::tasks::TaskGraph;
 use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
+use crate::crew::child_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
@@ -135,6 +137,21 @@ impl OrchestratorEngine {
         entry.session().cloned()
     }
 
+    /// Whether `session` is that of a run that asks first in its work.
+    pub(crate) fn child_asks_first(&self, session: &str) -> bool {
+        let work: Vec<WorkTurn> = {
+            let ledger = self.ledger.lock();
+            let runs = ledger.runs.values();
+            let of_session = runs.filter(|entry| {
+                let id = entry.session_id.as_ref();
+                id.is_some_and(|id| id.0 == session)
+            });
+            of_session.map(|entry| entry.work.clone()).collect()
+        };
+        // Looked up without the lock: it reads the store of the groups.
+        work.iter().any(|work| work.asking().is_some())
+    }
+
     /// The caller session's workspace root, from the caller agent's
     /// authoritative session roots.
     async fn caller_cwd(&self, caller: &CallerRef) -> Result<String, StartError> {
@@ -158,6 +175,14 @@ impl OrchestratorEngine {
             .project_id
             .filter(|project| !project.is_empty())
             .clone()
+    }
+
+    /// The chat turn `caller` works for: its run's, or its chat's own.
+    pub(super) fn work_of(&self, caller: &CallerRef) -> WorkTurn {
+        let ledger = self.ledger.lock();
+        let run = ledger.run_with_session(caller).map(|run| run.work.clone());
+        drop(ledger);
+        run.unwrap_or_else(|| WorkTurn::of_chat(&caller.session.0))
     }
 
     fn checks(&self, caller: &CallerRef, req: &StartRequest) -> Result<StartChecks, StartError> {
@@ -221,6 +246,7 @@ impl OrchestratorEngine {
             parent_run,
             parent_agent,
             depth,
+            work: self.work_of(caller),
             config,
             model,
             profile,
@@ -256,20 +282,26 @@ impl OrchestratorEngine {
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
     ) -> Result<RunSummary, StartError> {
-        self.start_with_id_until(caller, req, abandoned, None).await
+        self.start_with_id_until(caller, req, abandoned, None, WorkTurn::default())
+            .await
     }
 
     /// [`start_until`](Self::start_until), optionally using a pre-minted run id.
     /// The task graph uses this so a start failure after the announce still
-    /// settles the task that launched it.
+    /// settles the task that launched it, and names the `work` it was created
+    /// in: the caller may be on other work by now.
     pub(super) async fn start_with_id_until(
         self: &Arc<Self>,
         caller: CallerRef,
         req: StartRequest,
         abandoned: tokio_util::sync::CancellationToken,
         run_id: Option<RunId>,
+        work: WorkTurn,
     ) -> Result<RunSummary, StartError> {
-        let checks = self.checks(&caller, &req)?;
+        let mut checks = self.checks(&caller, &req)?;
+        if work.get().is_some() {
+            checks.work = work;
+        }
         let reservation = self.reserve(&checks, &abandoned, run_id)?;
         let run = Arc::new(reservation.run.clone());
         let cancel = reservation.cancel.clone();
@@ -378,6 +410,7 @@ impl OrchestratorEngine {
             parent_run,
             parent_agent,
             depth,
+            work,
             config,
             model,
             profile,
@@ -482,6 +515,7 @@ impl OrchestratorEngine {
             parent_session_id: caller.session.0.clone(),
             parent_run,
             depth,
+            work: work.clone(),
             identity: SubagentAgent {
                 name: agent_name.clone(),
                 config_id,
@@ -522,6 +556,7 @@ impl OrchestratorEngine {
             dispatch_id: run.dispatch_id(),
             depth,
             auto_approve: profile.approvals == SubagentApprovals::AllowAll,
+            work: work.clone(),
         };
         let inherited = self
             .manager
@@ -568,6 +603,10 @@ impl OrchestratorEngine {
         .await;
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
+        }
+        if work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &session);
+            asks.await.map_err(StartError::SpawnFailed)?;
         }
 
         // Announce: from here on, failures settle through the card path,
@@ -704,7 +743,7 @@ impl OrchestratorEngine {
 
     fn settled(&self, root: &str, summary: RunSummary) -> WaitOutcome {
         if summary.state.is_terminal() {
-            self.wake.acknowledge(root, &summary.run);
+            self.outcome_read(root, &summary);
         }
         WaitOutcome::Settled(Box::new(summary))
     }
@@ -744,7 +783,7 @@ impl OrchestratorEngine {
         };
         for summary in &summaries {
             if summary.state.is_terminal() {
-                self.wake.acknowledge(&root, &summary.run);
+                self.outcome_read(&root, summary);
             }
         }
         Ok(summaries)
@@ -804,6 +843,7 @@ struct StartChecks {
     parent_run: Option<RunId>,
     parent_agent: AgentId,
     depth: u8,
+    work: WorkTurn,
     config: AgentConfig,
     /// The start's model, else the profile's.
     model: Option<String>,

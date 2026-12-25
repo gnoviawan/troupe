@@ -99,6 +99,7 @@ pub mod search;
 pub(crate) mod search_dirs;
 pub(crate) mod search_file_hits;
 pub(crate) mod search_rank;
+pub(crate) mod search_rg;
 pub mod ssh;
 pub mod telemetry;
 pub mod terminal;
@@ -156,6 +157,9 @@ mod search_file_hits_tests;
 
 #[cfg(test)]
 mod search_rank_tests;
+
+#[cfg(test)]
+mod search_rg_tests;
 
 #[cfg(test)]
 mod forwarder_teardown_tests;

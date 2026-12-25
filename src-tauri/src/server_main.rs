@@ -740,12 +740,21 @@ fn main() -> ExitCode {
         );
         // The Crew record: members, groups and their home folders, in the
         // same state dir as the orchestrator settings.
-        termul_manager_lib::crew::install(&cfg.service_account_state_dir(), Arc::clone(&ws_relay));
+        let crew_store = termul_manager_lib::crew::install(
+            &cfg.service_account_state_dir(),
+            Arc::clone(&ws_relay),
+        );
         termul_manager_lib::crew::rooms::install(
             &cfg.service_account_state_dir(),
             Arc::clone(&acp),
             Arc::clone(&ws_relay),
             crew_rooms,
+        );
+        termul_manager_lib::crew::follow_up::resume_queued(
+            &acp,
+            &ws_relay,
+            &crew_store,
+            &tokio::runtime::Handle::current(),
         );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
@@ -768,6 +777,7 @@ fn main() -> ExitCode {
         // The `/canvas/<id>/` figcraft bundle route rides the same web router,
         // same-origin; there is no separate listener to start here.
         termul_manager_lib::canvas::static_server::log_bundle_status();
+        tokio::task::spawn_blocking(termul_manager_lib::web::search_api::warn_if_rg_missing);
         // Opt-in self-update loop (default off): enablement + channel +
         // interval resolve via `resolve_update_settings` — the
         // `server-config.json` file written by onboarding wins over the

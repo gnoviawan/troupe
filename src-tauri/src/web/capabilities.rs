@@ -500,10 +500,12 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         | "crew_always_asks"
         | "crew_routines"
         | "crew_routine_runs"
+        | "crew_initiative"
         | "crew_list"
         | "crew_group_messages"
         | "crew_handoffs"
         | "crew_member_memory"
+        | "crew_turn_steps"
         | "store_read"
         | "mark_chat_read" => Requirement::View,
         "store_write" | "store_delete" => Requirement::DeviceStore,

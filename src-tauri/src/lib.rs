@@ -2007,12 +2007,18 @@ pub fn run() {
             );
             // The Crew record lives beside the orchestrator settings; the
             // shared-live web server reuses this store.
-            crew::install(&app_data_dir, Arc::clone(&ws_relay));
+            let crew_store = crew::install(&app_data_dir, Arc::clone(&ws_relay));
             crew::rooms::install(
                 &app_data_dir,
                 Arc::clone(&acp_manager),
                 Arc::clone(&ws_relay),
                 crew_rooms,
+            );
+            crew::follow_up::resume_queued(
+                &acp_manager,
+                &ws_relay,
+                &crew_store,
+                tauri::async_runtime::handle().inner(),
             );
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
@@ -2386,6 +2392,7 @@ pub fn run() {
             commands::telemetry_get,
             commands::telemetry_set,
             commands::telemetry_onboarding_step,
+            commands::telemetry_chats_opened,
             commands::troupe_mcp_get_status,
             commands::troupe_mcp_update_settings,
             commands::troupe_mcp_forget_client,

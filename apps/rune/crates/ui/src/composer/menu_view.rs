@@ -145,6 +145,8 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
         .key(format!("{key}-list"))
         .w_full()
         .max_h(LIST_MAX)
+        .shrink()
+        .min_h(0.0)
         .scroll(rune::ScrollSpec { stick_bottom: false });
     // A last line about what is not listed stays in view under the rows.
     let (sections, more) = match menu.sections.split_last() {
@@ -167,7 +169,17 @@ pub(super) fn menu_surface<S: 'static>(t: &'static Tokens, key: &str, menu: &Men
     if n == 0 && menu.sections.iter().all(|s| s.notice.is_none()) {
         list = list.child(notice(t, menu.empty));
     }
-    let surface = col().key(format!("{key}-menu")).role("listbox").w_full().padding(PANEL_PAD);
+    // A press on its heading or edge is the menu's: through it, it would take focus from the field,
+    // which closes the menu.
+    let surface = col()
+        .key(format!("{key}-menu"))
+        .role("listbox")
+        .w_full()
+        .padding(PANEL_PAD)
+        .cursor(rune::Cursor::Default)
+        .on_press(|_: &mut S| {})
+        .focusable(false)
+        .preserve_focus_on_press(true);
     crate::overlay::popover_surface(t, surface, 12.0)
         .children(menu.title.as_deref().map(|title| back_row(t, key, title, &menu.crumb, hooks)))
         .child(list)

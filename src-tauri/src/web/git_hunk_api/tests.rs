@@ -348,6 +348,8 @@ fn classify_hunk_error_maps_every_class() {
         "Refusing hunk patch for unsafe path: ../x",
         "Hunk patch path 'b.txt' does not match expected 'a.txt'",
         "Hunk patch is missing its --- or +++ header",
+        "Hunk patch has a line outside its hunks: \"diff --git a/b b/b\"",
+        "Hunk patch has an unreadable hunk header: \"@@\"",
     ] {
         assert_eq!(
             classify_hunk_error(Stage, msg),

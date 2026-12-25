@@ -47,7 +47,7 @@ pub fn screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     if f.auth == AuthGate::Unauthorized {
         return Some(crate::first_run_fleet::home(s, t, phone, layer).unwrap_or_else(|| token_gate(s, t, phone)));
     }
-    let screen = s.onboarding_shown().then(|| onboarding(s, t, phone));
+    let screen = s.onboarding_shown().then(|| onboarding(s, t, phone, layer));
     if screen.is_some() {
         // The agents step's Sign in opens the accounts sign-in dialogs over onboarding.
         crate::settings_accounts_dialogs::dialogs(s, t, layer);
@@ -542,11 +542,11 @@ pub(crate) fn touch(button: El, phone: bool) -> El {
     if phone { button.min_h(44.0) } else { button }
 }
 
-fn onboarding(s: &State, t: &'static Tokens, phone: bool) -> El {
+fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -> El {
     let body = match s.first_run.step {
         0 => welcome(s, t, phone),
         setup::AGENTS_STEP => crate::first_run_agents::step(s, t, phone),
-        setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone),
+        setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone, layer),
         _ => project(s, t, phone),
     };
     col()

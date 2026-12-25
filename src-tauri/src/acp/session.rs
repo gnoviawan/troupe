@@ -32,6 +32,7 @@ use crate::acp::session_persistence::SessionRegistration;
 mod activity;
 mod background_commands;
 mod commands;
+mod mode_switches;
 mod quota_hits;
 pub(crate) mod replay_import;
 mod sign_in;
@@ -43,6 +44,7 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
+pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
@@ -200,6 +202,7 @@ pub(crate) struct DriverState {
     background_commands: BackgroundCommands,
     /// Plan limits reported as turn text (Antigravity).
     quota_hits: quota_hits::QuotaHits,
+    mode_switches: mode_switches::ModeSwitches,
     turn_models: turn_models::TurnModels,
 }
 
@@ -335,6 +338,10 @@ impl DriverState {
 
     pub(crate) fn sign_in(&mut self) -> &mut SignInSlot {
         &mut self.sign_in
+    }
+
+    pub(crate) fn mode_switches(&mut self) -> &mut mode_switches::ModeSwitches {
+        &mut self.mode_switches
     }
 
     pub(crate) fn quota_hits(&mut self) -> &mut quota_hits::QuotaHits {

@@ -79,8 +79,10 @@ mod connect;
 mod crew;
 mod crew_app_checks;
 mod crew_approvals;
+mod crew_initiative;
 mod crew_rooms;
 mod crew_routines;
+mod crew_steps;
 mod devices;
 mod http_invoke;
 mod push;
@@ -718,6 +720,8 @@ mod canvas_tests;
 #[cfg(test)]
 mod capability_tests;
 #[cfg(test)]
+mod crew_chat_list_tests;
+#[cfg(test)]
 pub(crate) mod harness;
 #[cfg(test)]
 mod host_local_tests;
@@ -747,6 +751,8 @@ mod registry_check_tests;
 mod spawn_rejection_tests;
 #[cfg(test)]
 mod ssh_tests;
+#[cfg(test)]
+mod stop_before_sent_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

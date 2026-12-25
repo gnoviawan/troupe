@@ -19,6 +19,8 @@ use crate::acp::orchestrator::run::{
 };
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ask_first;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -72,6 +74,10 @@ impl OrchestratorEngine {
             Some(sender) => sender.to_string(),
             None => self.caller_sender_name(&caller),
         };
+
+        // Before the ledger is locked: it reads what a group says.
+        let work = self.work_of(&caller);
+        let asking = work.asking();
 
         enum Decision {
             Queued {
@@ -135,6 +141,9 @@ impl OrchestratorEngine {
                             message: req.message.clone(),
                             sender: sender.clone(),
                         });
+                        if let Some(turn) = &asking {
+                            entry.work.ask_as(turn.clone());
+                        }
                         let (cancel, cleared_permission) = if req.interrupt {
                             let cleared = std::mem::replace(awaiting_permission, false);
                             (Some((child_agent.clone(), session.clone())), cleared)
@@ -179,6 +188,12 @@ impl OrchestratorEngine {
                             parent_session_id: entry.parent_session_id.clone(),
                             parent_run: entry.parent_run.clone(),
                             depth: entry.depth,
+                            // The host goes on with what the run did before.
+                            work: if host_sender.is_some() {
+                                entry.work.clone()
+                            } else {
+                                work.clone()
+                            },
                             profile_id: entry.profile_id.clone(),
                             execution_policy: entry.execution_policy.clone(),
                             child_cwd: entry.child_cwd.clone(),
@@ -473,6 +488,7 @@ impl OrchestratorEngine {
             dispatch_id: run.dispatch_id(),
             depth: meta.depth,
             auto_approve: checks.profile.approvals == SubagentApprovals::AllowAll,
+            work: meta.work.clone(),
         };
         let loaded = self
             .manager
@@ -498,6 +514,11 @@ impl OrchestratorEngine {
             &run_log,
         )
         .await;
+
+        if meta.work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
+            asks.await.map_err(SendError::SpawnFailed)?;
+        }
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(
@@ -532,6 +553,7 @@ impl OrchestratorEngine {
                 awaiting_permission: false,
             };
             entry.identity.agent_id = child_agent.0.clone();
+            entry.work = meta.work.clone();
             entry.model = model;
             entry.result = None;
             entry.stop_origin = None;
@@ -638,6 +660,7 @@ struct ResumeMeta {
     parent_session_id: String,
     parent_run: Option<RunId>,
     depth: u8,
+    work: WorkTurn,
     profile_id: String,
     execution_policy: Option<(AgentConfig, SubagentProfile, Option<String>)>,
     child_cwd: String,
