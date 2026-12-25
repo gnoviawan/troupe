@@ -23,7 +23,7 @@ vi.mock('@/lib/tauri-opener-api', () => ({
   openerApi: { openUrlWithSystemBrowser: mocks.openUrlWithSystemBrowser }
 }))
 vi.mock('@/lib/saved-hosts', () => ({
-  savedHostsStore: () => ({ upsertHost: mocks.upsertHost })
+  savedHostsStore: () => ({ upsertHost: mocks.upsertHost, hostsOffAccount: async () => [] })
 }))
 vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/tauri-runtime')>()),
@@ -167,6 +167,36 @@ describe('troupe connect store', () => {
     useTroupeConnectStore.setState({ session })
     await useTroupeConnectStore.getState().refresh()
     expect(mocks.upsertHost).toHaveBeenCalledTimes(2)
+  })
+
+  it('reads only the computers in the background and leaves the rest of the screen alone (#3461)', async () => {
+    const status = { hostId: 'this-pc', linked: true } as never
+    useTroupeConnectStore.setState({ session, githubRepos: [connectRepo], loading: false })
+    const read = deferred<ReturnType<typeof fleet>>()
+    mocks.fetchConnectFleet.mockReturnValueOnce(read.promise)
+
+    const reading = useTroupeConnectStore.getState().refresh({ background: true })
+    await vi.waitFor(() => expect(mocks.fetchConnectFleet).toHaveBeenCalled())
+    expect(useTroupeConnectStore.getState().loading).toBe(false)
+    useTroupeConnectStore.setState({ hostStatus: status })
+    read.resolve(fleet([host('a')]))
+    await reading
+
+    const state = useTroupeConnectStore.getState()
+    expect(state.fleetHosts.map((h) => h.hostId)).toEqual(['a'])
+    expect(state.hostStatus).toBe(status)
+    expect(state.githubRepos).toEqual([connectRepo])
+    expect(mocks.fetchConnectGithubRepos).not.toHaveBeenCalled()
+  })
+
+  it('shows no error when a background read fails', async () => {
+    useTroupeConnectStore.setState({ session, fleetHosts: [host('a')], loading: false })
+    mocks.fetchConnectFleet.mockRejectedValueOnce(new Error('offline'))
+
+    await useTroupeConnectStore.getState().refresh({ background: true })
+
+    expect(useTroupeConnectStore.getState().error).toBeNull()
+    expect(useTroupeConnectStore.getState().fleetHosts.map((h) => h.hostId)).toEqual(['a'])
   })
 
   it('reports a failed sign-in when the user signs out during the post-login refresh', async () => {

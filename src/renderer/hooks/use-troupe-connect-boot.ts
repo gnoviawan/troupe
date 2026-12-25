@@ -2,12 +2,14 @@ import { PersistenceKeys } from '@shared/types/persistence.types'
 import { useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 import { launchChat } from '@/components/agents/launcher/launch-chat'
+import { useConnectAccountWatch } from '@/hooks/use-connect-account-watch'
 import type { ContentBlock } from '@/lib/acp-api'
 import { persistenceApi } from '@/lib/api'
 import { copyText } from '@/lib/copy-text'
 import { announceRecoveredLaunchDraft } from '@/lib/launch-draft-recovery'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
+import { announceComputerLeftWhileShown } from '@/lib/troupe-connect/account-hosts'
 import {
   popPendingLaunchForActiveHost,
   provisionGithubRepoForLaunch,
@@ -75,7 +77,8 @@ function abortToast(message: string, kept: KeptLaunch, alreadyHinted = false): v
  *
  * 1. Hydrates any persisted Troupe Connect session, fleet computers
  *    (`savedHostsStore`), and accessible GitHub repositories.
- * 2. Resumes any pending cross-computer launch intent (`CrossHostLaunchIntent`)
+ * 2. Keeps the computers current while the window is open (`useConnectAccountWatch`).
+ * 3. Resumes any pending cross-computer launch intent (`CrossHostLaunchIntent`)
  *    once the destination host is authenticated and agent configs are ready.
  */
 export function useTroupeConnectBoot(): void {
@@ -89,7 +92,9 @@ export function useTroupeConnectBoot(): void {
 
   useEffect(() => {
     void useTroupeConnectStore.getState().initialize()
+    announceComputerLeftWhileShown()
   }, [])
+  useConnectAccountWatch()
 
   useEffect(() => {
     if (consumedRef.current) return

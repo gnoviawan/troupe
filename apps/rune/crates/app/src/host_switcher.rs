@@ -132,8 +132,10 @@ pub struct HostSwitcherUi {
     /// When the open picker re-reads the Troupe Connect fleet next (app clock).
     pub fleet_refresh_at: Option<f64>,
     #[cfg(target_arch = "wasm32")]
-    pub(crate) removal_inbox:
-        std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<Result<String, String>>>>,
+    pub(crate) removal_inbox: crate::host_forget::RemovalInbox,
+    /// Computers that left the account and are being forgotten now, with their names.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) forgetting: BTreeMap<String, String>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) write_inbox:
         std::rc::Rc<std::cell::RefCell<std::collections::VecDeque<HostWriteOutcome>>>,
@@ -171,9 +173,9 @@ impl Default for HostSwitcherUi {
             now_override: None,
             fleet_refresh_at: None,
             #[cfg(target_arch = "wasm32")]
-            removal_inbox: std::rc::Rc::new(std::cell::RefCell::new(
-                std::collections::VecDeque::new(),
-            )),
+            removal_inbox: crate::host_forget::RemovalInbox::default(),
+            #[cfg(target_arch = "wasm32")]
+            forgetting: BTreeMap::new(),
             #[cfg(target_arch = "wasm32")]
             write_inbox: std::rc::Rc::new(std::cell::RefCell::new(
                 std::collections::VecDeque::new(),
@@ -550,9 +552,7 @@ impl State {
         self.close(REMOVE_CONFIRM);
     }
 
-    /// Delete only the pending host's cached chats (summaries and payload files),
-    /// device credential, namespaced storage and push prefs, and finally its
-    /// saved-host record (record LAST, matching React's `removeSavedHostData`).
+    /// Delete only the pending host's local data (`host_forget.rs`).
     /// Never closes as success or switches away until every durable delete commits.
     pub fn confirm_remove_host(&mut self) {
         if self.host_switcher.removing {
@@ -569,123 +569,15 @@ impl State {
         self.host_switcher.remove_error = None;
 
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Err(err) = remote_hosts::try_delete_offline_host(&target.id) {
-                log::warn!("[host-switcher] failed to delete cached chats for {}: {err}", target.id);
-                self.host_switcher.remove_error = Some(
-                    "Could not remove cached chats for this host. The host was kept so you can try again."
-                        .to_owned(),
-                );
-                return;
-            }
-            if let Err(err) = self.push.chat_cache.delete_host(&target.id) {
-                log::warn!(
-                    "[host-switcher] failed to delete cached chat payloads for {}: {err}",
-                    target.id
-                );
-                self.host_switcher.remove_error = Some(
-                    "Could not remove cached chats for this host. The host was kept so you can try again."
-                        .to_owned(),
-                );
-                return;
-            }
-
-            if let Some(device_auth) = &self.host_switcher.device_auth
-                && let Err(err) = device_auth.try_clear_host(&target.id)
-            {
-                log::warn!(
-                    "[host-switcher] failed to clear device credential for {}: {err}",
-                    target.id
-                );
-                self.host_switcher.remove_error = Some(
-                    "Could not remove the device credential for this host. The host was kept so you can try again."
-                        .to_owned(),
-                );
-                return;
-            }
-            if let Err(err) = remote_hosts::try_clear_host_credential_storage(&target.id) {
-                log::warn!(
-                    "[host-switcher] failed to clear host credential storage for {}: {err}",
-                    target.id
-                );
-                self.host_switcher.remove_error = Some(
-                    "Could not remove the device credential for this host. The host was kept so you can try again."
-                        .to_owned(),
-                );
-                return;
-            }
-            if let Err(err) =
-                crate::push_storage::clear_host_push_prefs(&*self.push.store, &target.id)
-            {
-                log::warn!(
-                    "[host-switcher] failed to clear push preferences for {}: {err}",
-                    target.id
-                );
-                self.host_switcher.remove_error = Some(
-                    "Could not clear local data for this host. The host was kept so you can try again."
-                        .to_owned(),
-                );
-                return;
-            }
-
-            let mut next_hosts = self.remote_hosts.clone();
-            next_hosts.remove_host(&target.id);
-            if let Err(err) = remote_hosts::try_save(&next_hosts) {
-                log::warn!(
-                    "[host-switcher] failed to delete saved host record for {}: {err}",
-                    target.id
-                );
-                self.host_switcher.remove_error =
-                    Some("Could not delete the saved host record. Try again.".to_owned());
-                return;
-            }
-
-            self.remote_hosts = next_hosts;
-            self.offline_chats.delete_host(&target.id);
-            self.finish_host_removal(&target.id);
+        match self.forget_host_data(&target.id) {
+            Ok(()) => self.finish_host_removal(&target.id),
+            Err(message) => self.host_switcher.remove_error = Some(message),
         }
 
         #[cfg(target_arch = "wasm32")]
         {
             self.host_switcher.removing = true;
-            let host_id = target.id;
-            let inbox = self.host_switcher.removal_inbox.clone();
-            let waker = self.waker.clone();
-            let push_store = std::sync::Arc::clone(&self.push.store);
-            wasm_bindgen_futures::spawn_local(async move {
-                let outcome = async {
-                    remote_hosts::delete_offline_host_async(&host_id).await.map_err(|err| {
-                        log::warn!("[host-switcher] failed to delete cached chats for {host_id}: {err}");
-                        "Could not remove cached chats for this host. The host was kept so you can try again."
-                            .to_owned()
-                    })?;
-                    client::browser_device::clear_async(&host_id).await.map_err(|err| {
-                        log::warn!("[host-switcher] failed to clear device credential for {host_id}: {err}");
-                        "Could not remove the device credential for this host. The host was kept so you can try again."
-                            .to_owned()
-                    })?;
-                    remote_hosts::clear_host_namespaced_storage_strict(&host_id).map_err(|err| {
-                        log::warn!("[host-switcher] failed to clear browser storage for {host_id}: {err}");
-                        "Could not clear local browser storage for this host. The host was kept so you can try again."
-                            .to_owned()
-                    })?;
-                    crate::push_storage::clear_host_push_prefs(&*push_store, &host_id).map_err(|err| {
-                        log::warn!("[host-switcher] failed to clear push preferences for {host_id}: {err}");
-                        "Could not clear local browser storage for this host. The host was kept so you can try again."
-                            .to_owned()
-                    })?;
-                    remote_hosts::delete_host_async(&host_id).await.map_err(|err| {
-                        log::warn!("[host-switcher] failed to delete saved host record for {host_id}: {err}");
-                        "Could not delete the saved host record. Try again.".to_owned()
-                    })?;
-                    Ok::<String, String>(host_id)
-                }
-                .await;
-                inbox.borrow_mut().push_back(outcome);
-                if let Some(wake) = waker {
-                    wake();
-                }
-            });
+            self.spawn_forget_host_data(target.id);
         }
     }
 
@@ -695,27 +587,14 @@ impl State {
     pub(crate) fn host_switcher_tick(&mut self) -> bool {
         #[cfg(target_arch = "wasm32")]
         {
-            let outcomes: Vec<Result<String, String>> =
+            let outcomes: Vec<(String, Result<(), String>)> =
                 self.host_switcher.removal_inbox.borrow_mut().drain(..).collect();
             let wrote = self.drain_host_writes();
             if outcomes.is_empty() && !wrote {
                 return false;
             }
-            for outcome in outcomes {
-                match outcome {
-                    Ok(host_id) => {
-                        if let Some(device_auth) = &self.host_switcher.device_auth {
-                            device_auth.clear_host_memory(&host_id);
-                        }
-                        self.offline_chats.delete_host(&host_id);
-                        self.remote_hosts.remove_host(&host_id);
-                        self.finish_host_removal(&host_id);
-                    }
-                    Err(message) => {
-                        self.host_switcher.removing = false;
-                        self.host_switcher.remove_error = Some(message);
-                    }
-                }
+            for (host_id, outcome) in outcomes {
+                self.host_data_forgotten(&host_id, outcome);
             }
             true
         }
@@ -725,36 +604,38 @@ impl State {
         }
     }
 
+    /// Remove went through: a computer on screen gives way to the next one.
     pub(crate) fn finish_host_removal(&mut self, host_id: &str) {
+        let remaining = self.remote_hosts.hosts();
+        let next = remaining.iter().find(|h| !h.archived).or_else(|| remaining.first());
+        let next_id = match next {
+            Some(host) if !self.host_switcher.is_desktop => host.id.clone(),
+            _ => LOCAL_HOST_ID.to_owned(),
+        };
+        self.settle_host_removal(host_id, &next_id);
+    }
+
+    /// The local data of `host_id` is gone: drop its link, and show `next_id` if it was on
+    /// screen. A Remove dialog open for another computer stays.
+    pub(crate) fn settle_host_removal(&mut self, host_id: &str, next_id: &str) {
         self.drop_parked(host_id);
-        self.host_switcher.removing = false;
-        self.host_switcher.remove_error = None;
-        self.host_switcher.pending_remove = None;
-        self.close(REMOVE_CONFIRM);
+        if self.host_switcher.pending_remove.as_ref().is_none_or(|h| h.id == host_id) {
+            self.host_switcher.removing = false;
+            self.host_switcher.remove_error = None;
+            self.host_switcher.pending_remove = None;
+            self.close(REMOVE_CONFIRM);
+        }
 
         if self.session.remote_host.as_ref().is_some_and(|h| h.id == host_id) {
             self.session.remote_host = None;
         }
         self.host_switcher.host_statuses.remove(host_id);
-        self.host_switcher.selected_offline_chat = None;
-        if host_id == self.host_switcher.active_host_id {
-            self.host_switcher.blocked_route_reason = None;
-        }
         log::info!("[host-switcher] removed saved host {host_id} and its local cache");
 
         if host_id == self.host_switcher.active_host_id {
-            let remaining = self.remote_hosts.hosts();
-            let next_id = if self.host_switcher.is_desktop {
-                LOCAL_HOST_ID.to_owned()
-            } else {
-                remaining
-                    .iter()
-                    .find(|h| !h.archived)
-                    .or_else(|| remaining.first())
-                    .map(|h| h.id.clone())
-                    .unwrap_or_else(|| LOCAL_HOST_ID.to_owned())
-            };
-            self.switch_host(&next_id);
+            self.host_switcher.selected_offline_chat = None;
+            self.host_switcher.blocked_route_reason = None;
+            self.switch_host(next_id);
             // Switching away parked the removed host; it must not keep its links.
             self.drop_parked(host_id);
         }

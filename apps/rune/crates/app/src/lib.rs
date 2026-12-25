@@ -17,6 +17,9 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod account_hosts_tests;
+mod account_watch;
 mod add_computer;
 #[cfg(test)]
 mod add_computer_tests;
@@ -234,6 +237,7 @@ mod host_session;
 mod host_local;
 #[cfg(test)]
 mod host_local_tests;
+mod host_forget;
 mod host_switcher;
 mod host_switcher_picker;
 #[cfg(test)]
@@ -1095,6 +1099,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
         }
         state.push_start(&launch.search);
     }
+    #[cfg(target_arch = "wasm32")]
+    state.announce_host_left_while_shown();
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
@@ -1167,6 +1173,9 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let (parked_changed, next_parked) = state.tick_parked(now);
     changed |= parked_changed;
     changed |= state.host_switcher_tick();
+    if let Some(at) = state.account_watch_tick(now, tx.window_visible()) {
+        tx.wake_at(at);
+    }
     changed |= state.worktree_autoname();
     let next_worktrees = state.worktree_reconcile_tick(now);
     let next_prefs = state.sidebar_prefs_tick(now);

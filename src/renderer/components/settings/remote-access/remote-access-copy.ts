@@ -189,6 +189,7 @@ export const REMOTE_ACCESS_COPY = {
   'computers.lock': 'End-to-end encrypted only',
   'computers.open': 'Open',
   'computers.disconnect': 'Disconnect from my account',
+  'computers.left': '{name} was disconnected from your account.',
   'computers.join.title': '{server} wants to join your account',
   'computers.join.body': 'Enter the 6-digit code shown in its terminal.',
   'computers.join.approve': 'Approve',

@@ -157,6 +157,8 @@ export function useHostPicker(open: boolean, options: HostPickerOptions = {}) {
     }
   }, [store, now, desktop, thisHostId])
 
+  // A fleet read can save or forget computers, so each one lists them again.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: fleetHosts is the trigger.
   useEffect(() => {
     if (!open && activeId === LOCAL_HOST_ID) return
     let cancelled = false
@@ -179,7 +181,7 @@ export function useHostPicker(open: boolean, options: HostPickerOptions = {}) {
     return () => {
       cancelled = true
     }
-  }, [open, activeId, store, now, desktop, thisHostId])
+  }, [open, activeId, store, now, desktop, thisHostId, fleetHosts])
 
   useEffect(() => {
     if (!open) setActionError(null)

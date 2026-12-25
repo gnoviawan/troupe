@@ -458,29 +458,17 @@ impl State {
             Vec::new(),
             None,
         );
+        self.troupe_connect_fetch_fleet();
         if let Some(session) = self.troupe_connect.model.session.clone() {
             let base = normalize_connect_url(&session.connect_url);
             let auth = vec![(
                 "Authorization".to_owned(),
                 format!("Bearer {}", session.session_token),
             )];
-            self.troupe_connect.fleet_seq += 1;
-            let generation = self.troupe_connect.model.sign_in_generation;
-            self.troupe_connect_control_send(
-                ConnectControlAsk::Fleet {
-                    connect_url: base.clone(),
-                    seq: self.troupe_connect.fleet_seq,
-                    generation,
-                },
-                Method::Get,
-                format!("{base}/v1/fleet"),
-                auth.clone(),
-                None,
-            );
             self.troupe_connect_control_send(
                 ConnectControlAsk::GithubRepos {
                     connect_url: base.clone(),
-                    generation,
+                    generation: self.troupe_connect.model.sign_in_generation,
                 },
                 Method::Get,
                 format!("{base}/v1/github/repos"),
@@ -488,6 +476,25 @@ impl State {
                 None,
             );
         }
+    }
+
+    /// Ask for the account's computers alone.
+    pub(crate) fn troupe_connect_fetch_fleet(&mut self) {
+        let Some(session) = &self.troupe_connect.model.session else { return };
+        let base = normalize_connect_url(&session.connect_url);
+        let auth = vec![("Authorization".to_owned(), format!("Bearer {}", session.session_token))];
+        self.troupe_connect.fleet_seq += 1;
+        self.troupe_connect_control_send(
+            ConnectControlAsk::Fleet {
+                connect_url: base.clone(),
+                seq: self.troupe_connect.fleet_seq,
+                generation: self.troupe_connect.model.sign_in_generation,
+            },
+            Method::Get,
+            format!("{base}/v1/fleet"),
+            auth,
+            None,
+        );
     }
 
     pub(crate) fn troupe_connect_start_token_login(&mut self, body: Value) {

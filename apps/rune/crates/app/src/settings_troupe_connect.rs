@@ -152,6 +152,8 @@ pub struct TroupeConnectUi {
     /// current one the list has not been read for this session (a failed read does not count),
     /// so the lobby shows a loading row instead of "No computers linked yet".
     pub fleet_read_generation: Option<u64>,
+    /// Reads the account with no panel open (`account_watch.rs`).
+    pub(crate) account_watch: crate::account_watch::AccountWatch,
     /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
     /// launch puts them back with its prompt.
     pub intent_launch_attachments: Vec<ui::composer::Attachment>,
@@ -211,6 +213,7 @@ impl Default for TroupeConnectUi {
             fleet_seq: 0,
             fleet_floor: 0,
             fleet_read_generation: None,
+            account_watch: Default::default(),
             intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,

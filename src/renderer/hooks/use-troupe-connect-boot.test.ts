@@ -29,6 +29,7 @@ const h = vi.hoisted(() => {
 
 vi.mock('sonner', () => ({ toast: { error: h.toastError } }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat: vi.fn() }))
+vi.mock('@/hooks/use-connect-account-watch', () => ({ useConnectAccountWatch: () => {} }))
 vi.mock('@/lib/api', () => ({ persistenceApi: { write: h.write } }))
 vi.mock('@/lib/copy-text', () => ({ copyText: vi.fn(async () => true) }))
 vi.mock('@/lib/launch-draft-recovery', () => ({ announceRecoveredLaunchDraft: h.announce }))

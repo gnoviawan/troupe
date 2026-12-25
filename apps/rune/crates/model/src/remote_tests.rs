@@ -360,3 +360,26 @@ fn rename_host_persists_across_reconnect_and_remove_leaves_other_host_untouched(
     let beta_saved = store.get("host-beta", 4_000).expect("beta untouched");
     assert_eq!(beta_saved.display_name, "Cloud Box");
 }
+
+#[test]
+fn hosts_off_account_are_those_the_connect_server_listed_before_and_not_now() {
+    const CONNECT: &str = "https://connect.example.com";
+    let mut store = SavedHosts::default();
+    let mut save = |id: &str, url: &str, kind: RouteKind| {
+        let identity =
+            AuthHost { id: id.into(), display_name: id.into(), public_spki: format!("spki-{id}"), generation: 1 };
+        store.upsert_host(&identity, &[route(url, kind)], 1_000).unwrap();
+    };
+    save("listed", CONNECT, RouteKind::Relay);
+    save("left", CONNECT, RouteKind::Relay);
+    save("paired", CONNECT, RouteKind::Relay);
+    save("elsewhere", "https://other.example.com", RouteKind::Relay);
+    save("lan", "http://192.168.1.9:8787", RouteKind::Lan);
+    store.add_manual_route("paired", "http://192.168.1.4:8787", RouteKind::Lan, 1_000).unwrap();
+
+    let listed = std::collections::HashSet::from(["listed".to_owned()]);
+    let ids = |url: &str| store.hosts_off_account(url, &listed).into_iter().map(|h| h.id).collect::<Vec<_>>();
+
+    assert_eq!(ids("https://connect.example.com/"), ["left"]);
+    assert!(ids("not a url").is_empty());
+}
