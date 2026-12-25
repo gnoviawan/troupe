@@ -101,6 +101,35 @@ fn a_traversal_out_of_the_root_is_refused() {
     );
 }
 
+/// The first save would create the file the last link leads to.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_doc_that_does_not_exist_counts_as_what_it_leads_to() {
+    let (dir, plain) = project();
+    let (elsewhere, elsewhere_plain) = project();
+    let registry = ProjectRegistry::with_roots_for_test(&[("a", dir.path())]);
+    let link = |name: &str, target: &str| {
+        let link = dir.path().join(name);
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        link.to_string_lossy().into_owned()
+    };
+    let out = link("out", &format!("{elsewhere_plain}/new.figcraft"));
+    let out_twice = link("out-twice", "out");
+    for doc in [&out, &out_twice] {
+        assert_eq!(
+            refused_code(doc, "a", &registry),
+            CODE_PATH_VALIDATION_FAILED,
+            "{doc}"
+        );
+    }
+    assert!(!elsewhere.path().join("new.figcraft").exists());
+    let inside = link("inside", "new.figcraft");
+    assert_eq!(
+        resolve_doc_path(&inside, "a", Some(&registry)),
+        Ok(format!("{plain}/new.figcraft"))
+    );
+}
+
 /// The Windows project registry stores `\\?\D:\…` roots, and the renderer
 /// echoes them back joined with `/` or with every `\` turned into `/`.
 #[cfg(windows)]

@@ -423,7 +423,7 @@ fn link_error(error: std::io::Error) -> (String, &'static str) {
 /// A destination that is a host credential (`web::host_secrets`) is refused
 /// with `FORBIDDEN` for every peer, loopback included: a project link to an
 /// absent credential file must not let a write create it.
-fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
+pub(crate) fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
     let target = precondition::resolve_symlink(resolved).map_err(link_error)?;
     if target.as_path() == resolved {
         return Ok(target);

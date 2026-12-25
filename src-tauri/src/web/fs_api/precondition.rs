@@ -145,6 +145,13 @@ fn write_checked_at(
     expected: &Expected,
     already_applied: bool,
 ) -> io::Result<CheckedWrite> {
+    // Reading a named pipe waits for its other end.
+    if fs::metadata(path).is_ok_and(|now| !now.is_file()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only a file can be written",
+        ));
+    }
     let lock = lock_for(path);
     let _held = lock.lock();
     let current = match fs::read(path) {

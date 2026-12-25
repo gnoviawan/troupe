@@ -297,16 +297,22 @@ async fn links_without_an_end_are_refused() {
 
 /// A named pipe never ends, and opening one waits for its other end.
 #[test]
-fn a_copy_of_a_named_pipe_is_refused_at_once() {
+fn a_named_pipe_is_refused_at_once() {
     let dir = tempfile::tempdir().expect("a folder");
     let pipe = dir.path().join("pipe");
     let made = std::process::Command::new("mkfifo").arg(&pipe).status();
     assert!(made.expect("mkfifo").success());
-    let (done, wait) = std::sync::mpsc::channel();
     let to = dir.path().join("copy");
-    std::thread::spawn(move || done.send(precondition::copy_replacing(&pipe, &to)));
-    let copied = wait.recv_timeout(std::time::Duration::from_secs(10));
-    assert!(copied.expect("an answer").is_err());
+    let (done, wait) = std::sync::mpsc::channel();
+    let copied = done.clone();
+    let source = pipe.clone();
+    std::thread::spawn(move || copied.send(precondition::copy_replacing(&source, &to).is_err()));
+    let expected = Expected::Sha256(sha256_hex(b""));
+    std::thread::spawn(move || done.send(write_checked(&pipe, b"a", &expected, false).is_err()));
+    for _ in 0..2 {
+        let refused = wait.recv_timeout(std::time::Duration::from_secs(10));
+        assert!(refused.expect("an answer in time"));
+    }
 }
 
 /// Directly or through a link.
