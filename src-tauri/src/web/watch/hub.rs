@@ -234,6 +234,8 @@ pub enum SubscribeError {
     QueueFull,
     /// The connection is closing.
     Closed,
+    /// The state could not be read now.
+    StateUnread,
 }
 
 struct Subscriber {
@@ -312,6 +314,18 @@ impl WatchHub {
         out: &OutboundSender,
         state: impl FnOnce() -> Value,
     ) -> Result<WatchRevision, SubscribeError> {
+        self.try_subscribe(kind, scope, out, || Some(state()))
+    }
+
+    /// [`Self::subscribe`] to a state that may not be readable now; `None`
+    /// from `state` is [`SubscribeError::StateUnread`].
+    pub(crate) fn try_subscribe(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        out: &OutboundSender,
+        state: impl FnOnce() -> Option<Value>,
+    ) -> Result<WatchRevision, SubscribeError> {
         // Subscriptions are made by request handlers, which run on a runtime;
         // without one no resync marker could ever be queued.
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
@@ -322,7 +336,7 @@ impl WatchHub {
             host_epoch: inner.host_epoch.clone(),
             n: 1,
         };
-        let frame = WatchFrame::state(kind, scope, revision.clone(), state());
+        let state = state();
         let key = (kind, scope.to_string());
         // The replaced subscription (if any) is released first: its pending
         // resync marker is cancelled before the fresh state frame is queued, so
@@ -330,6 +344,11 @@ impl WatchHub {
         if let Some(list) = inner.subscribers.get_mut(&key) {
             retain_not_on(list, out);
         }
+        let Some(state) = state else {
+            drop_empty(&mut inner, &key);
+            return Err(SubscribeError::StateUnread);
+        };
+        let frame = WatchFrame::state(kind, scope, revision.clone(), state);
         match out.try_enqueue(Outbound::Watch(frame)) {
             EnqueueOutcome::Enqueued => {}
             EnqueueOutcome::Full => {

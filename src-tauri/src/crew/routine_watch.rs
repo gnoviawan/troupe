@@ -97,14 +97,17 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     }
 }
 
-/// The state of the `routines` scope; its deltas have the same shape.
+/// The state of the `routines` scope; its deltas have the same shape. `None`
+/// when the routines cannot be read now: an empty list would say there are none.
 #[must_use]
-pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
-    let routines = routines(service, crew, None).unwrap_or_else(|error| {
-        log::warn!("[crew-routines] the watch could not read the routines: {error}");
-        Vec::new()
-    });
-    json!({ "routines": routines })
+pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Option<Value> {
+    match routines(service, crew, None) {
+        Ok(routines) => Some(json!({ "routines": routines })),
+        Err(error) => {
+            log::warn!("[crew-routines] the watch could not read the routines: {error}");
+            None
+        }
+    }
 }
 
 /// Member names by id.

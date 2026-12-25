@@ -142,13 +142,13 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             } else {
                 None
             };
-            hub.subscribe(kind, &scope, &env.out_tx, || match &service {
+            hub.try_subscribe(kind, &scope, &env.out_tx, || match &service {
                 Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
-                    crate::crew::initiative::watch_value(service, &crew.state())
+                    Some(crate::crew::initiative::watch_value(service, &crew.state()))
                 }
                 Some(service) => crate::crew::routine_watch::watch_value(service, &crew.state()),
-                None if scope == "requests" => crew.requests.view(),
-                None => crate::crew::view_value(&crew.view()),
+                None if scope == "requests" => Some(crew.requests.view()),
+                None => Some(crate::crew::view_value(&crew.view())),
             })
         }
         WatchKind::Fs => {
@@ -227,6 +227,12 @@ fn watch_reply(
         Err(SubscribeError::Closed) => {
             WsReply::err(id, WsErrorCode::RateLimited, "connection is closing")
         }
+        // Only the routines are refused for this.
+        Err(SubscribeError::StateUnread) => WsReply::err_with_code(
+            id,
+            "CREW_ROUTINES_FAILED",
+            "the routines could not be read; retry the watch",
+        ),
     }
 }
 

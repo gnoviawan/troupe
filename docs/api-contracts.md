@@ -1310,7 +1310,8 @@ refusal keeps the code and message but not `err.details`.
 initial state and as each replacement delta. A run that starts, reaches its chat or
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one. A member with routines that
-gets another name sends one too, because `proposedBy` holds the name.
+gets another name sends one too, because `proposedBy` holds the name. While the host
+cannot read the routines, the watch is refused with `CREW_ROUTINES_FAILED`; ask again.
 
 #### Event routines (B11b)
 
