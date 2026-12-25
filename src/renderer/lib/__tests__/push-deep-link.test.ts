@@ -27,6 +27,7 @@ const {
   connectionStateRef,
   hostListeners,
   openAgentChatMock,
+  chatOpenAskedMock,
   navigateToChatMock,
   navigateToWorkspaceRootMock,
   sessionsRef,
@@ -36,6 +37,7 @@ const {
   connectionStateRef: { current: 'connecting' as AcpConnectionState },
   hostListeners: new Set<(hostId: string | null) => void>(),
   openAgentChatMock: vi.fn(),
+  chatOpenAskedMock: vi.fn(),
   navigateToChatMock: vi.fn(),
   navigateToWorkspaceRootMock: vi.fn(),
   sessionsRef: { current: {} as Record<string, { id: string }> },
@@ -66,6 +68,8 @@ vi.mock('../acp-transport', () => ({
 vi.mock('../open-agent-chat', () => ({
   openAgentChatInOwnProject: (chatId: string, source: string) => openAgentChatMock(chatId, source)
 }))
+
+vi.mock('../chat-open-timing', () => ({ chatOpenAsked: chatOpenAskedMock }))
 
 vi.mock('../router-navigate', () => ({
   navigateToChatSession: (chatId: string) => navigateToChatMock(chatId),
@@ -484,6 +488,7 @@ describe('usePushDeepLink hook', () => {
       expect(navigateToChatMock).toHaveBeenCalledWith('chat-boot')
       expect(window.location.search).toBe('')
     })
+    expect(chatOpenAskedMock).toHaveBeenCalledExactlyOnceWith('chat-boot')
   })
 
   it('navigates to target host route after reassigned-origin auth and opens chat once target host authenticates', async () => {

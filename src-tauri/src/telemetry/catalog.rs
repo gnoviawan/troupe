@@ -1,9 +1,14 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use regex::Regex;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::agent_usage::AgentUsage;
+use super::chat_opens::ChatOpens;
+use super::client::ClientKind;
 pub use super::exception::ExceptionReport;
 use super::model_kind::ModelKind;
 
@@ -12,6 +17,7 @@ pub enum Tier {
     Anonymous,
     Usage,
     Errors,
+    Website,
 }
 
 impl Tier {
@@ -20,6 +26,7 @@ impl Tier {
             Self::Anonymous => "Anonymous ping",
             Self::Usage => "Usage stats",
             Self::Errors => "Error reports",
+            Self::Website => "Website visits",
         }
     }
 }
@@ -30,6 +37,7 @@ pub enum PropType {
     Integer,
     Boolean,
     Hex64,
+    Slug,
     OneOf(&'static [&'static str]),
     /// `agent:class:stage` of an [`AgentFailure`].
     Fingerprint,
@@ -47,6 +55,7 @@ impl PropType {
             Self::Integer => "integer".into(),
             Self::Boolean => "boolean".into(),
             Self::Hex64 => "hex64".into(),
+            Self::Slug => "slug".into(),
             Self::OneOf(values) => values.iter().copied().collect(),
             Self::Fingerprint => "string".into(),
             Self::ExceptionList => "exception_list".into(),
@@ -94,6 +103,17 @@ pub struct EventSpec {
     pub properties: &'static [(&'static str, PropType)],
 }
 
+impl EventSpec {
+    pub fn allows(&self, key: &str) -> bool {
+        self.properties.iter().any(|(name, _)| *name == key)
+    }
+}
+
+// Which build an event is about, see `Program`.
+const VERSION: (&str, PropType) = ("version", PropType::Semver);
+const OS: (&str, PropType) = ("os", PropType::OneOf(Os::VALUES));
+const SURFACE: (&str, PropType) = ("surface", PropType::OneOf(Surface::VALUES));
+
 const DAILY_PING: EventSpec = EventSpec {
     name: "daily_ping",
     tier: Tier::Anonymous,
@@ -101,11 +121,11 @@ const DAILY_PING: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: true,
     properties: &[
-        ("version", PropType::Semver),
-        ("os", PropType::OneOf(Os::VALUES)),
+        VERSION,
+        OS,
         ("arch", PropType::OneOf(Arch::VALUES)),
         ("channel", PropType::OneOf(Channel::VALUES)),
-        ("surface", PropType::OneOf(Surface::VALUES)),
+        SURFACE,
     ],
 };
 
@@ -125,8 +145,13 @@ const EXCEPTION: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("$debug_images", PropType::DebugImages),
         ("$exception_list", PropType::ExceptionList),
+        // Absent for the host's own panics.
+        ("client", PropType::OneOf(ClientKind::VALUES)),
     ],
 };
 
@@ -137,6 +162,9 @@ const AGENT_FAILED: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("agent", PropType::OneOf(AgentKind::VALUES)),
         ("class", PropType::OneOf(AgentFailureClass::VALUES)),
         ("stage", PropType::OneOf(AgentStage::VALUES)),
@@ -150,7 +178,12 @@ const WRITER_UNHEALTHY: EventSpec = EventSpec {
     sent_when: "When Troupe can no longer save a chat to disk",
     sample_rate: 1.0,
     milestone: false,
-    properties: &[("reason", PropType::OneOf(WriterFailure::VALUES))],
+    properties: &[
+        VERSION,
+        OS,
+        SURFACE,
+        ("reason", PropType::OneOf(WriterFailure::VALUES)),
+    ],
 };
 
 const UPDATE_FAILED: EventSpec = EventSpec {
@@ -160,8 +193,10 @@ const UPDATE_FAILED: EventSpec = EventSpec {
     sample_rate: 1.0,
     milestone: false,
     properties: &[
+        VERSION,
+        OS,
+        SURFACE,
         ("stage", PropType::OneOf(UpdateStage::VALUES)),
-        ("surface", PropType::OneOf(Surface::VALUES)),
     ],
 };
 
@@ -185,7 +220,13 @@ const APP_STARTED: EventSpec = usage(
     "app_started",
     "Each time Troupe starts",
     false,
-    &[("startup_ms", PropType::Integer)],
+    &[
+        VERSION,
+        OS,
+        SURFACE,
+        ("startup_ms", PropType::Integer),
+        ("error_reports", PropType::Boolean),
+    ],
 );
 const INSTALL_FIRST_SEEN: EventSpec = usage(
     "install_first_seen",
@@ -266,6 +307,26 @@ const AGENT_USAGE_DAILY: EventSpec = usage(
     ],
 );
 
+const CHAT_OPENS_DAILY: EventSpec = usage(
+    "chat_opens_daily",
+    "Once per day (UTC) for each app and app version you opened a chat in, after that day ends",
+    true,
+    &[
+        VERSION,
+        OS,
+        SURFACE,
+        ("client", PropType::OneOf(ClientKind::VALUES)),
+        ("opens_0_100ms", PropType::Integer),
+        ("opens_100_200ms", PropType::Integer),
+        ("opens_200_400ms", PropType::Integer),
+        ("opens_400_700ms", PropType::Integer),
+        ("opens_700_1000ms", PropType::Integer),
+        ("opens_1000_2000ms", PropType::Integer),
+        ("opens_2000_5000ms", PropType::Integer),
+        ("opens_5000ms_up", PropType::Integer),
+    ],
+);
+
 const INSTALL_OWNER_OBSERVED: EventSpec = EventSpec {
     name: "install_owner_observed",
     tier: Tier::Usage,
@@ -287,6 +348,15 @@ const ONBOARDING_STEP: EventSpec = EventSpec {
     ],
 };
 
+const ACQUISITION_ANSWERED: EventSpec = EventSpec {
+    name: "acquisition_answered",
+    tier: Tier::Usage,
+    sent_when: "Once, if you answer \"How did you hear about Troupe?\" in onboarding",
+    sample_rate: 1.0,
+    milestone: true,
+    properties: &[("source", PropType::OneOf(AcquisitionSource::VALUES))],
+};
+
 pub const CATALOG: &[EventSpec] = &[
     DAILY_PING,
     TELEMETRY_OPTED_OUT,
@@ -303,13 +373,45 @@ pub const CATALOG: &[EventSpec] = &[
     CREW_MEMBER_HIRED,
     HEARTBEAT,
     AGENT_USAGE_DAILY,
+    CHAT_OPENS_DAILY,
     INSTALL_OWNER_OBSERVED,
     ONBOARDING_STEP,
+    ACQUISITION_ANSWERED,
     EXCEPTION,
     AGENT_FAILED,
     WRITER_UNHEALTHY,
     UPDATE_FAILED,
 ];
+
+const LANDING_VIEWED: EventSpec = EventSpec {
+    name: "landing_viewed",
+    tier: Tier::Website,
+    sent_when: "Each page you open on usetroupe.dev, except the docs",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("page", PropType::OneOf(LandingPage::VALUES)),
+        ("utm_source", PropType::Slug),
+        ("utm_campaign", PropType::Slug),
+    ],
+};
+
+const DOWNLOAD_CLICKED: EventSpec = EventSpec {
+    name: "download_clicked",
+    tier: Tier::Website,
+    sent_when: "Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count",
+    sample_rate: 1.0,
+    milestone: false,
+    properties: &[
+        ("page", PropType::OneOf(LandingPage::VALUES)),
+        ("os", PropType::OneOf(Os::VALUES)),
+        ("channel", PropType::OneOf(Channel::VALUES)),
+        ("utm_source", PropType::Slug),
+        ("utm_campaign", PropType::Slug),
+    ],
+};
+
+pub const WEBSITE_EVENTS: &[EventSpec] = &[LANDING_VIEWED, DOWNLOAD_CLICKED];
 
 /// An event the Troupe Connect service sends for a signed-in account, keyed by
 /// its owner hash. Hosts never record these; they are listed here so the
@@ -348,9 +450,13 @@ pub enum TelemetryEvent {
     },
     UpdateFailed {
         stage: UpdateStage,
-        surface: Surface,
     },
-    AppStarted { startup_ms: u32 },
+    AppStarted {
+        startup_ms: u32,
+        /// Whether error reports are on at this start, so that crashes can be
+        /// counted against the installs that would report one.
+        error_reports: bool,
+    },
     InstallFirstSeen { first_version: Version },
     FirstChat,
     FirstTurn,
@@ -363,11 +469,13 @@ pub enum TelemetryEvent {
     CrewMemberHired,
     Heartbeat(Heartbeat),
     AgentUsageDaily(AgentUsage),
+    ChatOpensDaily(ChatOpens),
     InstallOwnerObserved(OwnerHash),
     OnboardingStep {
         step: OnboardingStep,
         outcome: StepOutcome,
     },
+    AcquisitionAnswered(AcquisitionSource),
 }
 
 impl TelemetryEvent {
@@ -392,8 +500,10 @@ impl TelemetryEvent {
             Self::CrewMemberHired => &CREW_MEMBER_HIRED,
             Self::Heartbeat(_) => &HEARTBEAT,
             Self::AgentUsageDaily(_) => &AGENT_USAGE_DAILY,
+            Self::ChatOpensDaily(_) => &CHAT_OPENS_DAILY,
             Self::InstallOwnerObserved(_) => &INSTALL_OWNER_OBSERVED,
             Self::OnboardingStep { .. } => &ONBOARDING_STEP,
+            Self::AcquisitionAnswered(_) => &ACQUISITION_ANSWERED,
         }
     }
 
@@ -411,11 +521,14 @@ impl TelemetryEvent {
         let mut props = Map::new();
         match self {
             Self::DailyPing(ping) => {
-                props.insert("version".into(), ping.version.0.into());
+                props.insert("version".into(), ping.version.as_str().into());
                 props.insert("os".into(), ping.os.as_str().into());
                 props.insert("arch".into(), ping.arch.as_str().into());
                 props.insert("channel".into(), ping.channel.as_str().into());
                 props.insert("surface".into(), ping.surface.as_str().into());
+            }
+            Self::AcquisitionAnswered(source) => {
+                props.insert("source".into(), source.as_str().into());
             }
             Self::OnboardingStep { step, outcome } => {
                 props.insert("step".into(), step.as_str().into());
@@ -429,6 +542,9 @@ impl TelemetryEvent {
                 if let Some(images) = report.debug_images() {
                     props.insert("$debug_images".into(), images);
                 }
+                if let Some(client) = report.client() {
+                    props.insert("client".into(), client.as_str().into());
+                }
             }
             Self::AgentFailed(failure) => {
                 props.insert("agent".into(), failure.agent.as_str().into());
@@ -439,15 +555,18 @@ impl TelemetryEvent {
             Self::WriterUnhealthy { reason } => {
                 props.insert("reason".into(), reason.as_str().into());
             }
-            Self::UpdateFailed { stage, surface } => {
+            Self::UpdateFailed { stage } => {
                 props.insert("stage".into(), stage.as_str().into());
-                props.insert("surface".into(), surface.as_str().into());
             }
-            Self::AppStarted { startup_ms } => {
+            Self::AppStarted {
+                startup_ms,
+                error_reports,
+            } => {
                 props.insert("startup_ms".into(), (*startup_ms).into());
+                props.insert("error_reports".into(), (*error_reports).into());
             }
             Self::InstallFirstSeen { first_version } => {
-                props.insert("first_version".into(), first_version.0.into());
+                props.insert("first_version".into(), first_version.as_str().into());
             }
             Self::ChatStarted { agent } => {
                 props.insert("agent".into(), agent.as_str().into());
@@ -465,6 +584,10 @@ impl TelemetryEvent {
                 }
             }
             Self::AgentUsageDaily(usage) => props = usage.properties(),
+            Self::ChatOpensDaily(opens) => {
+                props = opens.properties();
+                opens.program.add_to(&mut props, self.spec());
+            }
             Self::TelemetryOptedOut
             | Self::FirstChat
             | Self::FirstTurn
@@ -657,7 +780,7 @@ impl AgentFailure {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DailyPing {
     pub version: Version,
     pub os: Os,
@@ -670,10 +793,10 @@ impl DailyPing {
     pub fn current(surface: Surface) -> Self {
         let version = Version::current();
         Self {
+            channel: Channel::of(&version),
             version,
             os: Os::current(),
             arch: Arch::current(),
-            channel: Channel::of(version),
             surface,
         }
     }
@@ -699,25 +822,75 @@ impl OwnerHash {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Version(&'static str);
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct Version(String);
 
-impl Version {
-    pub fn current() -> Self {
-        Self(env!("CARGO_PKG_VERSION"))
+impl TryFrom<String> for Version {
+    type Error = &'static str;
+
+    fn try_from(raw: String) -> Result<Self, Self::Error> {
+        Self::parse(&raw).ok_or("not a version")
     }
 }
 
-wire_enum!(Os {
-    Macos => "macos",
-    Windows => "windows",
-    Linux => "linux",
-    Other => "other",
+/// What the ingest Worker takes as a `semver`.
+pub(super) static VERSION_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.[0-9]{1,8})?)?$",
+    )
+    .expect("version pattern")
 });
+
+/// A stamped build has more after that: `0.8.0-nightly.20261223.45.gabcdef1`,
+/// `0.0.0-dispatch.123`.
+static STAMPED_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,8})(?:(-(?:alpha|beta|rc|nightly|dev))(?:\.[0-9A-Za-z.-]+)?|-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$",
+    )
+    .expect("stamped version pattern")
+});
+
+impl Version {
+    pub fn current() -> Self {
+        Self::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|| Self("0.0.0".into()))
+    }
+
+    /// Shortens a stamped version to the part that the ingest takes. `None` for
+    /// text that is no version.
+    pub fn parse(raw: &str) -> Option<Self> {
+        if VERSION_RE.is_match(raw) {
+            return Some(Self(raw.to_string()));
+        }
+        let stamped = STAMPED_RE.captures(raw)?;
+        let prerelease = stamped.get(2).map_or("", |tag| tag.as_str());
+        Some(Self(format!("{}{prerelease}", &stamped[1])))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+wire_enum!(
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    Os {
+        Macos => "macos",
+        Windows => "windows",
+        Linux => "linux",
+        Other => "other",
+    }
+);
 
 impl Os {
     pub fn current() -> Self {
-        match std::env::consts::OS {
+        Self::named(std::env::consts::OS)
+    }
+
+    /// By its name in `std::env::consts::OS`.
+    pub fn named(name: &str) -> Self {
+        match name {
             "macos" => Self::Macos,
             "windows" => Self::Windows,
             "linux" => Self::Linux,
@@ -748,8 +921,8 @@ wire_enum!(Channel {
 });
 
 impl Channel {
-    pub fn of(version: Version) -> Self {
-        if crate::rune_handoff::is_nightly(version.0) {
+    pub fn of(version: &Version) -> Self {
+        if crate::rune_handoff::is_nightly(version.as_str()) {
             Self::Nightly
         } else {
             Self::Stable
@@ -757,10 +930,40 @@ impl Channel {
     }
 }
 
-wire_enum!(Surface {
-    Desktop => "desktop",
-    Server => "server",
+wire_enum!(
+    #[derive(Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "lowercase")]
+    AcquisitionSource {
+        Github => "github",
+        X => "x",
+        Youtube => "youtube",
+        Friend => "friend",
+        Search => "search",
+        Newsletter => "newsletter",
+        Other => "other",
+    }
+);
+
+wire_enum!(LandingPage {
+    Home => "home",
+    Features => "features",
+    Pricing => "pricing",
+    Faq => "faq",
+    Compare => "compare",
+    Privacy => "privacy",
+    Terms => "terms",
+    Testimonials => "testimonials",
+    Other => "other",
 });
+
+wire_enum!(
+    #[derive(serde::Serialize, serde::Deserialize)]
+    #[serde(rename_all = "lowercase")]
+    Surface {
+        Desktop => "desktop",
+        Server => "server",
+    }
+);
 
 wire_enum!(
     #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -782,9 +985,12 @@ wire_enum!(
     }
 );
 
+fn all_specs() -> impl Iterator<Item = &'static EventSpec> {
+    CATALOG.iter().chain(WEBSITE_EVENTS)
+}
+
 pub fn catalog_json() -> Value {
-    let events: BTreeMap<&str, BTreeMap<&str, Value>> = CATALOG
-        .iter()
+    let events: BTreeMap<&str, BTreeMap<&str, Value>> = all_specs()
         .map(|spec| {
             let keys: BTreeMap<&str, Value> = spec
                 .properties
@@ -803,8 +1009,7 @@ pub fn catalog_json() -> Value {
 }
 
 pub fn event_docs_json() -> Value {
-    let events: BTreeMap<&str, Value> = CATALOG
-        .iter()
+    let events: BTreeMap<&str, Value> = all_specs()
         .map(|spec| {
             let docs = serde_json::json!({
                 "tier": spec.tier.label(),

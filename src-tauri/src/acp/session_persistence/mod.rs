@@ -2957,6 +2957,8 @@ pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
 mod before_page_tests;
 #[cfg(test)]
+mod cursor_replay_props_tests;
+#[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]
 mod cwd_tests;

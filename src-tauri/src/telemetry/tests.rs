@@ -3,7 +3,10 @@ use std::time::Duration;
 
 use chrono::{TimeZone, Utc};
 
-use super::catalog::{AgentKind, OwnerHash, Surface, TelemetryEvent, Version};
+use super::catalog::{
+    AcquisitionSource, AgentFailure, AgentFailureClass, AgentKind, AgentStage, Os, OwnerHash,
+    Surface, TelemetryEvent, UpdateStage, Version, WriterFailure,
+};
 use super::heartbeat::{self, Tick};
 use super::policy::{DisabledBy, EnvSwitches, OffSwitch};
 use super::state::{self, Choice};
@@ -22,6 +25,17 @@ fn open_beside(dir: &Path, sessions_dir: &Path) -> Telemetry {
 
 pub(crate) fn open_without_off_switch(dir: &Path) -> Telemetry {
     open_beside(dir, &dir.join("no-saved-chats"))
+}
+
+/// The properties of each queued event, as they go out.
+pub(crate) fn queued_properties(telemetry: &Telemetry) -> Vec<serde_json::Value> {
+    telemetry
+        .pending
+        .lock()
+        .queue
+        .iter()
+        .map(|queued| queued.to_wire()["properties"].clone())
+        .collect()
 }
 
 pub(crate) fn queued_names(telemetry: &Telemetry) -> Vec<&'static str> {
@@ -203,6 +217,117 @@ fn unknown_consent_fields_are_refused() {
     );
 }
 
+fn onboarding_answers(usage: Choice) -> ConsentChange {
+    ConsentChange {
+        noticed: Some(true),
+        usage: Some(usage),
+        heard_from: Some(AcquisitionSource::Youtube),
+        ..ConsentChange::default()
+    }
+}
+
+#[test]
+fn the_onboarding_answer_is_sent_with_usage_allowed() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+
+    let queue = telemetry.pending.lock().queue.clone();
+    assert_eq!(queue.len(), 1);
+    assert_eq!(
+        queue[0].event,
+        TelemetryEvent::AcquisitionAnswered(AcquisitionSource::Youtube)
+    );
+    assert_eq!(
+        serde_json::Value::Object(queue[0].event.properties()),
+        serde_json::json!({ "source": "youtube" })
+    );
+}
+
+#[tokio::test]
+async fn the_onboarding_answer_wakes_the_sender_instead_of_waiting_for_the_next_interval() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(sender_woken(&telemetry).await);
+}
+
+#[test]
+fn the_onboarding_answer_is_dropped_with_usage_denied() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Denied))
+        .unwrap();
+    assert!(queued_names(&telemetry).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_is_dropped_by_an_off_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    *telemetry.env.lock() = EnvSwitches {
+        off: Some(OffSwitch::DoNotTrack),
+    };
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(queued_names(&telemetry).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_is_sent_once_even_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    for usage in [Choice::Denied, Choice::Granted, Choice::Granted] {
+        telemetry.update(&onboarding_answers(usage)).unwrap();
+    }
+    assert_eq!(queued_names(&telemetry), vec!["acquisition_answered"]);
+    let batch = std::mem::take(&mut telemetry.pending.lock().queue);
+    telemetry.mark_sent(&batch);
+
+    let restarted = open_without_off_switch(dir.path());
+    restarted
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    assert!(queued_names(&restarted).is_empty());
+}
+
+#[test]
+fn the_onboarding_answer_waits_when_its_grant_is_older_than_a_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    let acted_on = telemetry.view().consent_count;
+    let refused = telemetry
+        .update(&onboarding_answers(Choice::Denied))
+        .unwrap();
+    let grant = |consent_count| ConsentChange {
+        consent_count: Some(consent_count),
+        ..onboarding_answers(Choice::Granted)
+    };
+
+    telemetry.update(&grant(acted_on)).unwrap();
+    assert!(!queued_names(&telemetry).contains(&"acquisition_answered"));
+
+    telemetry.update(&grant(refused.consent_count)).unwrap();
+    assert!(queued_names(&telemetry).contains(&"acquisition_answered"));
+}
+
+#[test]
+fn the_onboarding_answer_is_not_stored() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    telemetry
+        .update(&onboarding_answers(Choice::Granted))
+        .unwrap();
+    let on_disk = std::fs::read_to_string(state::state_path(dir.path())).unwrap();
+    assert!(!on_disk.contains("youtube"), "{on_disk}");
+}
+
 #[test]
 fn spooled_events_follow_the_consent_in_force_but_the_opt_out_always_leaves() {
     let dir = tempfile::tempdir().unwrap();
@@ -313,14 +438,15 @@ fn only_uncaught_and_error_boundary_errors_are_sent_from_the_renderer() {
         error_type: None,
         message: "paste move failed for plan.docx",
         frames: &[],
+        ..super::exception::FrontendError::default()
     };
 
-    assert!(!telemetry.record_frontend(&error(Some("file-explorer"))));
-    assert!(!telemetry.record_frontend(&error(None)));
+    assert!(!telemetry.record_frontend(&error(Some("file-explorer")), None));
+    assert!(!telemetry.record_frontend(&error(None), None));
     assert!(queued_names(&telemetry).is_empty(), "a log line stays local");
 
-    assert!(telemetry.record_frontend(&error(Some("window.onerror"))));
-    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane"))));
+    assert!(telemetry.record_frontend(&error(Some("window.onerror")), None));
+    assert!(telemetry.record_frontend(&error(Some("ErrorBoundary:Terminal Pane")), None));
     assert_eq!(queued_names(&telemetry), vec!["$exception", "$exception"]);
 }
 
@@ -333,7 +459,24 @@ fn the_limiter_caps_each_error_event_per_minute() {
     assert!(limiter.admit(spec, 180), "a new minute admits again");
 }
 
-fn a_panic() -> super::crash::Panic {
+#[test]
+fn an_event_sent_often_leaves_room_for_error_reports() {
+    let mut limiter = super::sender::Limiter::default();
+    let chat = TelemetryEvent::ChatStarted {
+        agent: super::catalog::AgentKind::Custom,
+    };
+    let chat = chat.spec();
+    let minutes = u64::from(super::sender::PER_NAME_PER_RUN);
+    let admitted = (0..minutes)
+        .flat_map(|minute| [minute * 60; 2])
+        .filter(|&now| limiter.admit(chat, now))
+        .count();
+
+    assert_eq!(admitted, super::sender::PER_NAME_PER_RUN as usize);
+    assert!(limiter.admit(an_exception().spec(), minutes * 60));
+}
+
+pub(crate) fn a_panic() -> super::crash::Panic {
     super::crash::Panic {
         thread: "main".into(),
         location: "src/app.rs:1:1".into(),
@@ -352,13 +495,79 @@ fn crash_files(dir: &Path) -> usize {
     })
 }
 
-fn grant_errors(telemetry: &Telemetry) {
+pub(crate) fn grant_errors(telemetry: &Telemetry) {
     telemetry
         .update(&ConsentChange {
             errors: Some(Choice::Granted),
             ..ConsentChange::default()
         })
         .unwrap();
+}
+
+#[test]
+fn a_failure_in_this_process_names_its_version_os_and_surface() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = open_without_off_switch(dir.path());
+    grant_errors(&telemetry);
+    for event in [
+        TelemetryEvent::AgentFailed(AgentFailure {
+            agent: AgentKind::ClaudeAcp,
+            class: AgentFailureClass::Timeout,
+            stage: AgentStage::Initialize,
+        }),
+        TelemetryEvent::WriterUnhealthy {
+            reason: WriterFailure::Io,
+        },
+        TelemetryEvent::UpdateFailed {
+            stage: UpdateStage::Check,
+        },
+    ] {
+        assert!(telemetry.record(event));
+    }
+
+    let sent = queued_properties(&telemetry);
+    assert_eq!(sent.len(), 3);
+    for properties in sent {
+        assert_eq!(properties["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(properties["os"], Os::current().as_str());
+        assert_eq!(properties["surface"], "server");
+    }
+}
+
+#[test]
+fn a_start_says_whether_error_reports_are_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    assert!(telemetry.record_app_started(420));
+    grant_errors(&telemetry);
+    assert!(telemetry.record_app_started(420));
+
+    let start = |error_reports| {
+        serde_json::json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "os": Os::current().as_str(),
+            "surface": "server",
+            "startup_ms": 420,
+            "error_reports": error_reports,
+        })
+    };
+    assert_eq!(queued_properties(&telemetry), [start(false), start(true)]);
+}
+
+#[test]
+fn a_start_is_not_sent_while_usage_stats_are_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = noticed(dir.path());
+    grant_errors(&telemetry);
+    telemetry
+        .update(&ConsentChange {
+            usage: Some(Choice::Denied),
+            ..ConsentChange::default()
+        })
+        .unwrap();
+
+    assert!(!telemetry.record_app_started(420));
+    assert_eq!(queued_names(&telemetry), ["telemetry_opted_out"]);
 }
 
 #[test]
@@ -441,7 +650,7 @@ fn a_host_that_wakes_after_the_spread_window_pings_at_once() {
     assert_eq!(queued_names(&telemetry), vec!["daily_ping"]);
 }
 
-fn noticed(dir: &Path) -> Telemetry {
+pub(crate) fn noticed(dir: &Path) -> Telemetry {
     noticed_beside(dir, &dir.join("no-saved-chats"))
 }
 
