@@ -308,7 +308,8 @@ impl MobileSheet {
             .key(format!("{}-sheet", self.key))
             .role("dialog")
             .label(self.title)
-            .w_full()
+            // Pinned with no wrapper around it, so it slides out by its own height too.
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
             .max_h(max_h)
             .corners([14.0, 14.0, 0.0, 0.0])
             .fill(c.popover)
@@ -324,6 +325,6 @@ impl MobileSheet {
         let sheet = close.surface(animate(shadows(sheet, &t.shadows.elevation_lg), slide, t));
         let fade = 1.0 - (self.drag.y / max_h.max(1.0)).clamp(0.0, 1.0);
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.8)).opacity(fade));
-        layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(sheet));
+        layer.push(sheet);
     }
 }

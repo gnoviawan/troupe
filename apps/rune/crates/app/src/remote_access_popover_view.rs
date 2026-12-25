@@ -257,6 +257,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .focus_return(BUTTON);
     let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
-    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
+    let surface = surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round();
+    let corner = ui::overlay::OverlayMotion::Popper { anchor: rune::Vec2::new(1.0, 1.0) };
+    layer.push(ui::overlay::animate(surface, corner, t));
     layer.extend(menus);
 }
