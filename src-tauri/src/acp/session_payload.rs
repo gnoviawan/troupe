@@ -1085,7 +1085,7 @@ pub(crate) fn fold_session_records(
                     // Same run still open: coalesce into the trailing bubble
                     // (`appendBlocks` semantics).
                     if let Some(last) = messages.last_mut() {
-                        append_block(&mut last.blocks, content.clone());
+                        append_block(&mut last.blocks, content);
                     }
                     continue;
                 }
@@ -1126,19 +1126,22 @@ pub(crate) fn fold_session_records(
 
 /// `appendBlocks` semantics: text coalesces into a trailing text block; every
 /// other block appends.
-fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
-    if is_text_block(&incoming) {
+fn append_block(blocks: &mut Vec<Value>, incoming: &Value) {
+    if is_text_block(incoming) {
         if let Some(last) = blocks.last_mut() {
             if is_text_block(last) {
-                let merged = format!("{}{}", block_text(last), block_text(&incoming));
-                if let Some(object) = last.as_object_mut() {
-                    object.insert("text".to_string(), Value::String(merged));
-                    return;
+                // Grow the text in place: rebuilding it for every chunk made a
+                // long reply cost quadratic time to fold.
+                let addition = block_text(incoming);
+                match last.get_mut("text") {
+                    Some(Value::String(text)) => text.push_str(addition),
+                    _ => last["text"] = Value::String(addition.to_string()),
                 }
+                return;
             }
         }
     }
-    blocks.push(incoming);
+    blocks.push(incoming.clone());
 }
 
 fn is_text_block(block: &Value) -> bool {
