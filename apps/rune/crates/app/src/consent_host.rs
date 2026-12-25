@@ -149,9 +149,8 @@ impl State {
     /// `syncPendingPrompts` for `pendingPermissions` (`pending-permission-sync.ts`).
     ///
     /// A subscribe or snapshot list is the host's authority for that chat. Each request is
-    /// installed with no event seq, so the history watermark cannot hide a consent the log
-    /// does not carry (Computer Use, browser, or an agent approval). A request the host no
-    /// longer lists is dropped. One whose answer is still in flight stays gone
+    /// installed with no event seq, so the history watermark cannot hide a request the log
+    /// does not carry. An agent approval the host no longer lists is dropped. One whose answer is still in flight stays gone
     /// (`noteAnswering`). `None` means the reply carried no list, and the cards stay.
     pub(crate) fn replay_pending_permissions(&mut self, session_id: &str, pending: Option<Vec<Value>>) {
         let Some(pending) = pending else { return };
@@ -167,7 +166,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains(id) {
+            if answering.contains_key(id) {
                 continue;
             }
             match serde_json::from_value::<PermissionRequestEvent>(raw) {
@@ -176,6 +175,12 @@ impl State {
             }
         }
         self.drop_unlisted_permissions(session_id, &listed);
+        // An answer still out for an approval the host no longer waits for must not bring its card
+        // back.
+        let approval = |id: &str| !id.starts_with(model::acp::approvals::HOST_TICKET_PREFIX);
+        for (id, _) in answering.iter().filter(|(id, chat)| *chat == session_id && approval(id) && !listed.contains(*id)) {
+            self.session.chat.acp.note_request_closed(id);
+        }
         let restored = events.len();
         for event in events {
             self.acp_step(Event::PermissionRequest(event, None));
@@ -185,16 +190,14 @@ impl State {
         }
     }
 
-    /// Drop this chat's consents and approvals the host list leaves out.
+    /// Drop this chat's approvals the host list leaves out. The list never has a browser or
+    /// Computer Use request (`src-tauri/src/web/permissions.rs` keeps agent approvals only), so
+    /// those stay until the host closes them.
     fn drop_unlisted_permissions(&mut self, session_id: &str, listed: &BTreeSet<String>) {
-        let keep = |id: &String, owner: Option<&str>| owner != Some(session_id) || listed.contains(id);
         let acp = &mut self.session.chat.acp;
-        let before = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
-        acp.pending_comu_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
-        acp.pending_browser_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
-        acp.pending_permissions.retain(|id, pending| keep(id, Some(pending.session_id.as_str())));
-        let after = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
-        let dropped = before.saturating_sub(after);
+        let before = acp.pending_permissions.len();
+        acp.pending_permissions.retain(|id, pending| pending.session_id != session_id || listed.contains(id));
+        let dropped = before - acp.pending_permissions.len();
         if dropped > 0 {
             log::info!("[consent] dropped {dropped} pending permission(s) the host no longer holds");
         }

@@ -76,7 +76,12 @@ import {
 } from '../helpers'
 import { latestHostReport, recordHostReport } from '../host-session-reports'
 import { useAcpStore } from '../index'
-import { forgetAnswering, noteAnswering } from '../pending-permission-sync'
+import {
+  closedWhileAnswering,
+  forgetAnswering,
+  noteAnswering,
+  notePermissionClosed
+} from '../pending-permission-sync'
 import { withoutRejectedRateLimit } from '../rate-limit'
 import {
   activeWirePromptTurns,
@@ -1321,7 +1326,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingPermissions }
     })
     // A resubscribe racing the answer must not restore the card (#1595).
-    noteAnswering('permissions', requestId)
+    noteAnswering('permissions', requestId, pending.sessionId)
     try {
       await acpApi.respondPermission(pending.agentId, requestId, optionId)
     } catch (err) {
@@ -1330,6 +1335,8 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       // resurrect an unanswerable modal), and propagate so the UI informs the
       // user instead of pretending their click applied.
       if (isAlreadyResolved(err)) throw err
+      // The host closed it before the answer failed: nothing is left to answer.
+      if (closedWhileAnswering(requestId)) return
       // Restore the entry so the user can retry.
       set((s) => ({ pendingPermissions: { ...s.pendingPermissions, [requestId]: pending } }))
       throw err
@@ -1523,6 +1530,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   },
 
   _onPermissionResolved: (e) => {
+    notePermissionClosed(e.requestId)
     set((s) => {
       if (!s.pendingPermissions[e.requestId]) return {}
       const pendingPermissions = { ...s.pendingPermissions }

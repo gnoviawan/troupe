@@ -329,16 +329,17 @@ impl Sync {
 }
 
 impl State {
-    /// Request ids of permission and consent answers still waiting on the host
+    /// Request ids of permission and consent answers still waiting on the host, with their chat
     /// (`noteAnswering`). A resubscribe list must not bring those cards back.
-    pub(crate) fn permission_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn permission_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        let of = |ticket: &Value, field: &str| ticket.get(field).and_then(Value::as_str).map(str::to_owned);
         self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
-                Pending::ComuConsent(ticket) | Pending::BrowserConsent(ticket) => ticket.get("requestId").and_then(Value::as_str).map(str::to_owned),
+                Pending::ComuConsent(ticket) | Pending::BrowserConsent(ticket) => of(ticket, "requestId").zip(of(ticket, "sessionId")),
                 Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Permission { pending, .. } => Some(pending.request_id.clone()),
+                    model::acp::answer::Answer::Permission { pending, .. } => Some((pending.request_id.clone(), pending.session_id.clone())),
                     _ => None,
                 },
                 _ => None,
