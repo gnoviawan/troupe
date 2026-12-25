@@ -26,7 +26,8 @@ mod hand_offs;
 pub use hand_offs::HandOffError;
 mod in_chat;
 pub(crate) use in_chat::{
-    asks_first, chat_turn_of, helper_works, is_for_a_group, member_turn_of, wakes_for, work_turn,
+    asks_first, chat_turn_of, helper_works, installed_work_for, is_for_a_group, member_turn_of,
+    open_work_asks_for, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
 };
 mod moves;
 
@@ -39,6 +40,7 @@ use super::store::{RoomStore, Scope};
 use super::watch;
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
+use crate::crew::asking::CannotAsk;
 use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
@@ -662,6 +664,7 @@ impl RoomsEngine {
             record,
             turn_id: chat_turn_id(&turn.id),
             origin: turn.cause.origin(),
+            sent_for: Some(turn.sent_for()),
             max_wait: Duration::ZERO,
         };
         post::start(
@@ -680,7 +683,10 @@ impl RoomsEngine {
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),
             // The agent went down with the host.
-            StartError::Unavailable(_) if self.is_shutting_down() => failed("host_stopped"),
+            StartError::Unavailable(_) | StartError::CannotAsk(_) if self.is_shutting_down() => {
+                failed("host_stopped")
+            }
+            StartError::CannotAsk(_) => failed(CannotAsk::REASON),
             StartError::Unavailable(reason) => failed(reason),
         })
     }

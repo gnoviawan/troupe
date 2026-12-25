@@ -8,7 +8,7 @@ pub(super) fn request() -> ApprovalRequest {
         member_id: Some("ana".into()), created_at: now_ms(), tool_call_id: "call".into(),
         kind: Some("edit".into()), title: "Reply in thread".into(), tool_name: Some("mcp__mail__reply".into()),
         mcp_server: Some("mail".into()), options: vec![json!({"kind":"allow_once", "optionId":"once"}), json!({"kind":"reject_once", "optionId":"no"})],
-        preview: String::new(), draft: None, always_asks: None, state: RequestState::Pending, answer: None, resolved_at: None,
+        preview: String::new(), draft: None, always_asks: None, rule_id: None, beyond_offer: false, state: RequestState::Pending, answer: None, resolved_at: None,
     }
 }
 
@@ -76,6 +76,7 @@ fn rules_match_all_fields_and_never_cross_members() {
     assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap(), None);
     store.change_rule(&rule.id, Some(true)).unwrap();
     assert_eq!(store.approve_request(&mut request(), &GuardContext::from_raw(Some(&json!({}))), &registry(), false).unwrap().as_deref(), Some("once"));
+    store.save_rule_uses();
     let reopened = CrewStore::open(dir.path());
     assert_eq!(reopened.state().rules[0].uses, 1);
     assert_eq!(reopened.state().rules[0].created_by_device.as_deref(), Some("phone"));
@@ -749,4 +750,143 @@ fn entries_of_older_hosts_still_load() {
     assert_eq!(old.as_object_mut().unwrap().remove("alwaysAsks"), Some(Value::Null));
     let loaded: ApprovalRequest = serde_json::from_value(old).unwrap();
     assert_eq!(loaded, entry);
+}
+
+/// A store with "ana" and one rule that allows [`request`].
+fn store_with_rule(dir: &std::path::Path) -> std::sync::Arc<CrewStore> {
+    let store = std::sync::Arc::new(CrewStore::open(dir));
+    store.upsert_member(member(), None).unwrap();
+    store.rule_from_request(&request(), None, None).unwrap();
+    store
+}
+
+fn use_rule(store: &CrewStore, n: usize) -> Result<Option<String>, CrewError> {
+    let mut entry = request();
+    entry.request_id = format!("use-{n}");
+    store.approve_request(&mut entry, &GuardContext::from_raw(Some(&json!({}))), &registry(), false)
+}
+
+fn saved_crew(dir: &std::path::Path) -> Value {
+    serde_json::from_slice(&std::fs::read(dir.join("crew.json")).unwrap()).unwrap()
+}
+
+#[test]
+fn a_hundred_uses_of_a_rule_write_and_announce_no_crew() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    let announced = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = std::sync::Arc::clone(&announced);
+    store.on_change(move |_| { count.fetch_add(1, Ordering::SeqCst); });
+    let before = saved_crew(dir.path());
+    for n in 0..100 {
+        assert_eq!(use_rule(&store, n).unwrap().as_deref(), Some("once"));
+    }
+    assert_eq!(saved_crew(dir.path()), before);
+    let rule = store.state().rules[0].clone();
+    assert_eq!(rule.uses, 100, "what `crew_rules` answers");
+    assert!(rule.last_used_at.is_some());
+
+    store.save_rule_uses();
+    assert_eq!(announced.load(Ordering::SeqCst), 0);
+    drop(store);
+    assert_eq!(CrewStore::open(dir.path()).state().rules, [rule]);
+}
+
+#[test]
+fn a_change_of_the_crew_saves_the_uses_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    use_rule(&store, 1).unwrap();
+    let view = store.set_paused_until(Some(1)).unwrap();
+    assert_eq!(view.state.rules[0].uses, 1);
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 1);
+    // Nothing is left to save, so the file is not written again.
+    std::fs::remove_file(dir.path().join("crew.json")).unwrap();
+    store.save_rule_uses();
+    assert!(!dir.path().join("crew.json").exists());
+}
+
+/// A restart replaces the process, so nothing is saved after it.
+#[cfg(unix)]
+#[test]
+fn a_restart_of_the_server_saves_the_uses_first() {
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("restart-saves");
+    member.mcp_servers = vec!["mail-id".into()];
+    store.upsert_member(member, None).unwrap();
+    let mut entry = request();
+    entry.request_id = "restart-saves-use".into();
+    entry.member_id = Some("restart-saves".into());
+    let rule = store.rule_from_request(&entry, None, None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({})));
+    let allowed = store.approve_request(&mut entry, &context, &registry(), false);
+    assert_eq!(allowed.unwrap().as_deref(), Some("once"));
+
+    // A NUL is refused before `exec` changes the signals of this process.
+    let no_binary = std::path::Path::new("troupe\0server");
+    assert!(crate::server_update::restart_binary(no_binary).is_err());
+    let saved = saved_crew(store.path.parent().unwrap());
+    let rules = saved["rules"].as_array().unwrap();
+    let saved = rules.iter().find(|saved| saved["id"] == rule.id.as_str());
+    assert_eq!(saved.unwrap()["uses"], 1);
+}
+
+#[test]
+fn uses_that_landed_unsynced_are_saved_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    use_rule(&store, 1).unwrap();
+    let pause = || store.set_paused_until(Some(1));
+    let refused = crate::acp::atomic_file::sync_fault::during(dir.path(), pause);
+    assert_eq!(refused.unwrap_err().code(), "CREW_WRITE_FAILED");
+    // As a crash before the rename was synced leaves it.
+    std::fs::remove_file(dir.path().join("crew.json")).unwrap();
+    store.save_rule_uses();
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 1);
+}
+
+#[test]
+fn a_use_the_ledger_cannot_hold_asks_and_does_not_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    // A folder in its place refuses every write.
+    std::fs::create_dir(dir.path().join("crew-requests.json")).unwrap();
+    assert!(use_rule(&store, 1).is_err());
+    assert_eq!(store.state().rules[0].uses, 0);
+}
+
+/// The user is asked then, so the record must not say that it was allowed.
+#[test]
+fn a_request_without_allow_once_is_neither_recorded_nor_counted() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    let mut allow_all = member();
+    allow_all.id = "ben".into();
+    allow_all.approvals = SubagentApprovals::AllowAll;
+    store.upsert_member(allow_all, None).unwrap();
+    for id in ["ana", "ben"] {
+        let mut entry = request();
+        entry.member_id = Some(id.into());
+        entry.options.remove(0);
+        let context = GuardContext::from_raw(Some(&json!({})));
+        assert_eq!(store.approve_request(&mut entry, &context, &registry(), false).unwrap(), None);
+        assert_eq!(entry.state, RequestState::Pending);
+    }
+    assert_eq!(store.requests.view()["requests"], json!([]));
+    assert_eq!(store.state().rules[0].uses, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_uses_are_saved_within_the_interval() {
+    use crate::crew::rule_uses::{save_regularly, SAVE_EVERY};
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    save_regularly(&store, &tokio::runtime::Handle::current());
+    use_rule(&store, 1).unwrap();
+    tokio::time::sleep(SAVE_EVERY / 2).await;
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 0);
+    // The clock stands still while the save runs on its own thread.
+    tokio::time::sleep(SAVE_EVERY).await;
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 1);
 }

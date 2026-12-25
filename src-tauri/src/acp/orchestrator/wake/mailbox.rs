@@ -2,15 +2,20 @@
 //! flight, what the parent already read, the wake streak and the retries.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
 use super::{WakeNotice, MAX_WAKE_STREAK, WAKE_TURN_PREFIX};
 use crate::acp::orchestrator::run::RunId;
+use crate::crew::rooms::WorkFor;
+
+/// Whom each chat turn that has sub-agents to report is for.
+pub(crate) type ForWhom = HashMap<String, WorkFor>;
 
 /// First delay of the retry that re-attempts a wake the root chat could not
-/// take (no live agent owns it, or the prompt was refused for a reason other
-/// than a running turn); it doubles up to [`MAX_RETRY_DELAY`].
+/// take (no live agent owns it, or the prompt was refused); it doubles up to
+/// [`MAX_RETRY_DELAY`].
 const FIRST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Retries before a chat waits for its next prompt to flush (about 40 min).
@@ -38,6 +43,10 @@ enum DeliveryState {
 struct RootMailbox {
     /// Settled notices in arrival order.
     pending: VecDeque<WakeNotice>,
+    /// Notices whose wake the chat refused for good. They wait until the chat
+    /// did something else or another notice comes, so they do not hold up the
+    /// ones after them.
+    refused: Vec<WakeNotice>,
     /// Runs that have already produced a wake notice for this chat (at most
     /// one notice per settle).
     enqueued: HashSet<RunId>,
@@ -55,8 +64,8 @@ struct RootMailbox {
     streak_epoch: u64,
     /// Ensures the loop-guard warning is logged once per streak saturation.
     limit_logged: bool,
-    /// A retry timer is pending for this chat.
-    retry_armed: bool,
+    /// The id of the retry timer that is pending for this chat.
+    retry: Option<u64>,
     /// Retries since the last accepted prompt on this chat.
     retries: u32,
 }
@@ -65,6 +74,7 @@ impl RootMailbox {
     fn new() -> Self {
         Self {
             pending: VecDeque::new(),
+            refused: Vec::new(),
             enqueued: HashSet::new(),
             acknowledged: HashSet::new(),
             resolved_questions: HashSet::new(),
@@ -72,7 +82,7 @@ impl RootMailbox {
             streak: 0,
             streak_epoch: 0,
             limit_logged: false,
-            retry_armed: false,
+            retry: None,
             retries: 0,
         }
     }
@@ -92,6 +102,7 @@ impl RootMailbox {
         {
             return false;
         }
+        self.take_refused_back();
         self.pending.push_back(notice);
         if let DeliveryState::Starting { recheck } | DeliveryState::InFlight { recheck, .. } =
             &mut self.delivery
@@ -99,6 +110,46 @@ impl RootMailbox {
             *recheck = true;
         }
         true
+    }
+
+    /// Whether `notice` still says something nobody read or answered.
+    fn is_news(&self, notice: &WakeNotice) -> bool {
+        let was_read = notice.is_settled() && self.acknowledged.contains(notice.run_id());
+        let is_closed = notice
+            .question_id()
+            .is_some_and(|id| self.resolved_questions.contains(id));
+        !was_read && !is_closed
+    }
+
+    /// Drop every waiting notice that `wanted` does not keep.
+    fn keep(&mut self, wanted: impl Fn(&WakeNotice) -> bool) {
+        self.pending.retain(&wanted);
+        self.refused.retain(&wanted);
+    }
+
+    fn is_in_flight(&self, turn_id: &str) -> bool {
+        matches!(&self.delivery, DeliveryState::InFlight { turn_id: active, .. } if active == turn_id)
+    }
+
+    /// The chat did not take a wake: it does not count, unless a user's prompt
+    /// began a new count meanwhile.
+    fn undo_streak(&mut self, streak_epoch: u64) {
+        if self.streak_epoch == streak_epoch {
+            self.streak = self.streak.saturating_sub(1);
+        }
+    }
+
+    fn put_first(&mut self, notices: Vec<WakeNotice>) {
+        for notice in notices.into_iter().rev() {
+            if self.is_news(&notice) {
+                self.pending.push_front(notice);
+            }
+        }
+    }
+
+    fn take_refused_back(&mut self) {
+        let refused = std::mem::take(&mut self.refused);
+        self.put_first(refused);
     }
 }
 
@@ -115,6 +166,15 @@ pub(crate) struct TakenBatch {
 #[derive(Default)]
 pub(crate) struct WakeRegistry {
     mailboxes: Mutex<HashMap<String, RootMailbox>>,
+    /// Id of the next retry timer.
+    next_retry: AtomicU64,
+}
+
+/// A retry timer to start.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Retry {
+    pub(crate) id: u64,
+    pub(crate) delay: std::time::Duration,
 }
 
 impl WakeRegistry {
@@ -164,9 +224,7 @@ impl WakeRegistry {
             .entry(root.to_string())
             .or_insert_with(RootMailbox::new);
         mailbox.acknowledged.insert(run.clone());
-        mailbox
-            .pending
-            .retain(|notice| !notice.is_settled() || notice.run_id() != run);
+        mailbox.keep(|notice| !notice.is_settled() || notice.run_id() != run);
     }
 
     /// Record that `question_id` resolved, dropping its pending notice. The
@@ -178,9 +236,7 @@ impl WakeRegistry {
             return;
         };
         mailbox.resolved_questions.insert(question_id.to_string());
-        mailbox
-            .pending
-            .retain(|notice| notice.question_id().is_none_or(|id| id != question_id));
+        mailbox.keep(|notice| notice.question_id().is_none_or(|id| id != question_id));
     }
 
     /// Claim the `Idle -> Starting` transition for `root` if notices are
@@ -225,12 +281,22 @@ impl WakeRegistry {
         }
     }
 
-    /// Transition `Starting -> InFlight { turn_id }` and take the pending
-    /// notices as one batch. Those an earlier host already sent in a turn go
-    /// out on their own, together and under that turn's id, so a chat that
-    /// took it does not run it again. Returns `None` (returning to `Idle`) if
-    /// the mailbox was closed, emptied, or hit the wake cap during the probe.
-    pub(crate) fn take_for_delivery(&self, root: &str) -> Option<TakenBatch> {
+    /// The turns the pending notices of `root` are of.
+    pub(crate) fn pending_turns(&self, root: &str) -> HashSet<String> {
+        let mailboxes = self.mailboxes.lock();
+        let pending = mailboxes.get(root).into_iter().flat_map(|m| &m.pending);
+        pending.filter_map(|notice| notice.work().get()).collect()
+    }
+
+    /// Transition `Starting -> InFlight { turn_id }` and take the first pending
+    /// notice as one batch with all others for the same group, or for the same
+    /// lack of one, which `for_whom` tells: a wake is one turn, so it has the
+    /// rule of one group and shows in one. Those an earlier host already sent
+    /// in a turn go out on their own, together and under that turn's id, so a
+    /// chat that took it does not run it again. Returns `None` (returning to
+    /// `Idle`) if the mailbox was closed, emptied, or hit the wake cap during
+    /// the probe.
+    pub(crate) fn take_for_delivery(&self, root: &str, for_whom: &ForWhom) -> Option<TakenBatch> {
         let mut mailboxes = self.mailboxes.lock();
         let mailbox = mailboxes.get_mut(root)?;
         if !matches!(mailbox.delivery, DeliveryState::Starting { .. }) {
@@ -251,11 +317,20 @@ impl WakeRegistry {
             mailbox.delivery = DeliveryState::Idle;
             return None;
         }
-        let sent = mailbox.pending.front().and_then(WakeNotice::sent_turn);
-        let sent = sent.map(str::to_string);
+        let first = mailbox.pending.front()?;
+        let sent = first.sent_turn().map(str::to_string);
+        let work = first.work().get();
+        let whom = |work: &Option<String>| work.as_ref().and_then(|turn| for_whom.get(turn));
+        // A turn that is not in `for_whom` came just now and goes on its own.
+        let goes_along = |notice: &WakeNotice| {
+            let other = notice.work().get();
+            other == work || whom(&work).is_some_and(|first| whom(&other) == Some(first))
+        };
         let (notices, later): (Vec<_>, Vec<_>) = std::mem::take(&mut mailbox.pending)
             .into_iter()
-            .partition(|notice| notice.sent_turn() == sent.as_deref());
+            .partition(|notice| {
+                notice.sent_turn() == sent.as_deref() && (sent.is_some() || goes_along(notice))
+            });
         mailbox.pending = later.into();
         let turn_id = sent.unwrap_or_else(|| format!("{WAKE_TURN_PREFIX}{}", uuid::Uuid::new_v4()));
         mailbox.streak += 1;
@@ -271,6 +346,28 @@ impl WakeRegistry {
             streak,
             streak_epoch,
         })
+    }
+
+    /// The chat refused the wake turn `turn_id` for good: keep its `notices`
+    /// aside. Returns whether others are left to deliver.
+    pub(crate) fn set_aside(
+        &self,
+        root: &str,
+        turn_id: &str,
+        notices: Vec<WakeNotice>,
+        streak_epoch: u64,
+    ) -> bool {
+        let mut mailboxes = self.mailboxes.lock();
+        let Some(mailbox) = mailboxes.get_mut(root) else {
+            return false;
+        };
+        if !mailbox.is_in_flight(turn_id) {
+            return false;
+        }
+        mailbox.delivery = DeliveryState::Idle;
+        mailbox.undo_streak(streak_epoch);
+        mailbox.refused.extend(notices);
+        !mailbox.pending.is_empty()
     }
 
     /// Put `notices` back at the front of `root`'s pending queue (skipping any
@@ -296,18 +393,8 @@ impl WakeRegistry {
             _ => return false,
         };
         mailbox.delivery = DeliveryState::Idle;
-        for notice in notices.into_iter().rev() {
-            let drop = (notice.is_settled() && mailbox.acknowledged.contains(notice.run_id()))
-                || notice
-                    .question_id()
-                    .is_some_and(|id| mailbox.resolved_questions.contains(id));
-            if !drop {
-                mailbox.pending.push_front(notice);
-            }
-        }
-        if mailbox.streak_epoch == streak_epoch {
-            mailbox.streak = mailbox.streak.saturating_sub(1);
-        }
+        mailbox.put_first(notices);
+        mailbox.undo_streak(streak_epoch);
         recheck && !mailbox.pending.is_empty()
     }
 
@@ -319,6 +406,10 @@ impl WakeRegistry {
         let Some(mailbox) = mailboxes.get_mut(root) else {
             return false;
         };
+        // After a wake of others the chat would only refuse them again.
+        if !completed_turn_id.is_some_and(|id| id.starts_with(WAKE_TURN_PREFIX)) {
+            mailbox.take_refused_back();
+        }
         match &mut mailbox.delivery {
             DeliveryState::Idle => !mailbox.pending.is_empty(),
             DeliveryState::Starting { recheck } => {
@@ -361,8 +452,7 @@ impl WakeRegistry {
         let Some(mailbox) = mailboxes.get_mut(root) else {
             return false;
         };
-        if matches!(&mailbox.delivery, DeliveryState::InFlight { turn_id: active, .. } if active == turn_id)
-        {
+        if mailbox.is_in_flight(turn_id) {
             mailbox.delivery = DeliveryState::Idle;
             !mailbox.pending.is_empty()
         } else {
@@ -371,26 +461,35 @@ impl WakeRegistry {
     }
 
     /// Arm a retry for `root` when notices are pending and no retry timer is
-    /// pending. Returns the delay to wait, or `None` when nothing is pending,
+    /// pending. Returns the timer to start, or `None` when nothing is pending,
     /// a timer is already pending, or the retries ran out.
-    pub(crate) fn arm_retry(&self, root: &str) -> Option<std::time::Duration> {
+    pub(crate) fn arm_retry(&self, root: &str) -> Option<Retry> {
         let mut mailboxes = self.mailboxes.lock();
         let mailbox = mailboxes.get_mut(root)?;
-        if mailbox.pending.is_empty() || mailbox.retry_armed || mailbox.retries >= MAX_RETRIES {
+        if mailbox.pending.is_empty() || mailbox.retry.is_some() || mailbox.retries >= MAX_RETRIES {
             return None;
         }
         let delay = FIRST_RETRY_DELAY
             .saturating_mul(1 << mailbox.retries.min(4))
             .min(MAX_RETRY_DELAY);
         mailbox.retries += 1;
-        mailbox.retry_armed = true;
-        Some(delay)
+        let id = self.next_retry.fetch_add(1, Ordering::Relaxed);
+        mailbox.retry = Some(id);
+        Some(Retry { id, delay })
     }
 
-    /// The retry timer of `root` fired.
-    pub(crate) fn disarm_retry(&self, root: &str) {
+    /// The retry timer `id` of `root` fired. Returns whether it still counts.
+    pub(crate) fn disarm_retry(&self, root: &str, id: u64) -> bool {
+        let mut mailboxes = self.mailboxes.lock();
+        let mailbox = mailboxes.get_mut(root);
+        mailbox.is_some_and(|mailbox| mailbox.retry.take_if(|armed| *armed == id).is_some())
+    }
+
+    /// Someone stopped a wake of `root`: the retry timer that is pending from
+    /// an earlier refusal no longer counts.
+    pub(crate) fn cancel_retry(&self, root: &str) {
         if let Some(mailbox) = self.mailboxes.lock().get_mut(root) {
-            mailbox.retry_armed = false;
+            mailbox.retry = None;
         }
     }
 
@@ -425,7 +524,7 @@ impl WakeRegistry {
         self.mailboxes
             .lock()
             .get(root)
-            .map_or(0, |mailbox| mailbox.pending.len())
+            .map_or(0, |mailbox| mailbox.pending.len() + mailbox.refused.len())
     }
 
     #[cfg(test)]

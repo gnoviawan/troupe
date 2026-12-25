@@ -133,6 +133,8 @@ pub struct Doc {
     pub draft_conflict: Option<Draft>,
     /// The host refused the last save because the file changed on disk.
     pub external_conflict: bool,
+    /// The user chose Overwrite and no write landed since: writes carry no precondition.
+    overwrite: bool,
     /// The disk file broke every line with `\r\n`. The buffer holds `\n` (as CodeMirror
     /// reads it); a write puts the `\r\n` back, so an edit changes only the lines it touched.
     pub crlf: bool,
@@ -159,6 +161,7 @@ impl Doc {
             queued: false,
             draft_conflict: None,
             external_conflict: false,
+            overwrite: false,
             crlf: false,
             bom: false,
             loads: 0,
@@ -287,6 +290,14 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
+            // A tab closed while it loaded and opened again has two reads on the wire. The
+            // later answer is news of an open file, which may hold edits by now.
+            if doc.load == Load::Ready {
+                if result.as_ref().is_ok_and(|read| read.modified_at < doc.modified_at) {
+                    return vec![log(Level::Info, format!("editor ignored an old read of {}", name(&path)))];
+                }
+                return step(docs, Event::Refreshed { path, result }, now);
+            }
             match result {
                 Ok(read) => load(doc, read),
                 Err((code, message)) => {
@@ -335,6 +346,9 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             if disk.as_deref() == Some(content.as_str()) {
                 written(doc, &content, now)
             } else {
+                // The disk may have changed since the user chose Overwrite, so the next save
+                // checks it again.
+                doc.overwrite = false;
                 failed(doc, "the write's reply was lost and the file does not hold it")
             }
         }
@@ -381,11 +395,14 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             Vec::new()
         }
         Event::Rename { from, to } => {
-            if let Some(mut doc) = docs.docs.remove(&from) {
-                doc.path.clone_from(&to);
-                docs.docs.insert(to, doc);
-            }
-            Vec::new()
+            let Some(mut doc) = docs.docs.remove(&from) else {
+                return Vec::new();
+            };
+            doc.path.clone_from(&to);
+            // Its read answers for the old path, where no file is open any more.
+            let loading = doc.load == Load::Loading;
+            docs.docs.insert(to.clone(), doc);
+            if loading { vec![Effect::Read { path: to }] } else { Vec::new() }
         }
     }
 }
@@ -403,6 +420,7 @@ fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
     }
     doc.saved = doc.editor.rope().clone();
     doc.hash = read.content_hash;
+    doc.overwrite = false;
     doc.modified_at = read.modified_at;
     doc.load = Load::Ready;
     let mut fx = vec![log(Level::Info, format!("editor opened {} {} bytes", name(&doc.path), read.content.len()))];
@@ -438,6 +456,7 @@ const UNCERTAIN: [&str; 3] = ["NETWORK_ERROR", "OUTCOME_UNKNOWN", "COMMAND_IN_PR
 /// The host holds `content`: it is the new disk text, and a queued save runs now.
 fn written(doc: &mut Doc, content: &str, now: f64) -> Vec<Effect> {
     doc.saving = None;
+    doc.overwrite = false;
     doc.hash = Some(sha256_hex(content));
     // Only the byte order mark this file was read with is set aside; a U+FEFF typed at the
     // start of a file without one is text.
@@ -489,9 +508,11 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
         }
         return vec![Effect::Saved { path, clean: true, wrote: false }];
     }
+    // Another try after a failure keeps the user's choice.
+    doc.overwrite |= overwrite;
     let content = doc.disk_text();
     doc.saving = Some(content.clone());
-    let expected = if overwrite { None } else { doc.hash.clone() };
+    let expected = if doc.overwrite { None } else { doc.hash.clone() };
     vec![Effect::Write { path, content, expected }]
 }
 

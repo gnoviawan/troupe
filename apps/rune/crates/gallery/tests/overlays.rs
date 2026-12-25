@@ -45,7 +45,7 @@ fn roles(rt: &Runtime<State>) -> Vec<(String, String)> {
         }
     }
     let mut out = Vec::new();
-    walk(&rt.accessibility_json(), &mut out);
+    walk(&serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON"), &mut out);
     out
 }
 

@@ -7,6 +7,7 @@ use model::editor::outline::{self, Heading, Row};
 use rune::{Color, Cursor, Drag, El, Phase, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::Editors;
 use super::outline_progress::{BAR_H, BAR_W};
 use super::view::Lens;
@@ -447,6 +448,7 @@ pub(super) fn panel<S: 'static>(
                     .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                     .children(list_rows),
             )
+            .thin_bar(t)
     };
     // `TableOfContents` shows the footer once the outline has loaded, has headings, and the
     // document scrolls; its percent follows the viewport's scroll (`use-scroll-progress.ts`).
@@ -612,7 +614,8 @@ pub(super) fn strip<S: 'static>(
                         .focus_group()
                         .w_full()
                         .children(list_rows),
-                ),
+                )
+                .thin_bar(t),
         );
     }
     strip

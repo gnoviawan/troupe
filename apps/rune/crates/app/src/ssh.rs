@@ -539,7 +539,7 @@ impl State {
 
     pub(crate) fn ssh_submit_secret(&mut self, tab: &str) {
         let secret = self.ssh.secret.text.clone();
-        self.ssh.secret = TextEdit::default();
+        self.ssh.secret.clear();
         let attempt = self.ssh_attempt_id();
         let save = self.ssh.save_secret;
         let effects = self.ssh.model.retry(tab, &attempt, Some(&secret), save);

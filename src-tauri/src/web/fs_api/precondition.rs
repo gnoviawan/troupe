@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
 use parking_lot::Mutex;
@@ -133,8 +134,24 @@ pub fn write_checked(
     expected: &Expected,
     already_applied: bool,
 ) -> io::Result<CheckedWrite> {
-    let resolved = resolve_symlink(path);
-    let path = resolved.as_path();
+    write_checked_at(&resolve_symlink(path)?, content, expected, already_applied)
+}
+
+/// [`write_checked`] for a `path` that is already resolved: a link that
+/// appears there later is replaced, not followed.
+fn write_checked_at(
+    path: &Path,
+    content: &[u8],
+    expected: &Expected,
+    already_applied: bool,
+) -> io::Result<CheckedWrite> {
+    // Reading a named pipe waits for its other end.
+    if fs::metadata(path).is_ok_and(|now| !now.is_file()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only a file can be written",
+        ));
+    }
     let lock = lock_for(path);
     let _held = lock.lock();
     let current = match fs::read(path) {
@@ -164,47 +181,97 @@ pub fn write_checked(
 /// atomic replace as [`write_checked`], so it cannot land between a checked
 /// writer's hash check and its rename and be lost.
 pub fn write_unchecked(path: &Path, content: &[u8]) -> io::Result<()> {
-    let resolved = resolve_symlink(path);
-    let lock = lock_for(&resolved);
+    write_unchecked_at(&resolve_symlink(path)?, content)
+}
+
+/// [`write_unchecked`] for a `path` that is already resolved, as in
+/// [`write_checked_at`].
+fn write_unchecked_at(path: &Path, content: &[u8]) -> io::Result<()> {
+    let lock = lock_for(path);
     let _held = lock.lock();
-    let existed = resolved.exists();
-    write_atomic(&resolved, content, existed)
+    write_atomic(path, content, path.exists())
 }
 
 /// The file a write to `path` must update: the symlink's target when `path` is
-/// a link (a dangling link resolves to where it points), else `path` itself.
-pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
+/// a link (dangling links resolve to where the last one points), else `path`
+/// itself. Links that go in a circle, or too many of them, are an error.
+pub(super) fn resolve_symlink(path: &Path) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return path.to_path_buf();
+        return Ok(path.to_path_buf());
     }
-    fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
-        Ok(target) if target.is_absolute() => target,
-        Ok(target) => path.parent().map_or(target.clone(), |dir| dir.join(&target)),
-        Err(_) => path.to_path_buf(),
+    if let Ok(target) = fs::canonicalize(path) {
+        return Ok(target);
+    }
+    let mut last = path.to_path_buf();
+    // As many links as the Linux kernel follows.
+    for _ in 0..40 {
+        let Ok(target) = fs::read_link(&last) else {
+            return Ok(last);
+        };
+        // An absolute target replaces the folder it is joined to.
+        last = last.parent().map_or(target.clone(), |dir| dir.join(&target));
+    }
+    if last.is_symlink() {
+        return Err(io::Error::other("too many links, or links in a circle"));
+    }
+    Ok(last)
+}
+
+/// Copy the file `from` and its permissions to `to`, under the same lock and
+/// atomic replace as the writes. `to` is replaced, never opened: a link that
+/// appears there after the caller's checks is not followed, and a copy of a
+/// file onto itself does not empty it.
+pub(super) fn copy_replacing(from: &Path, to: &Path) -> io::Result<()> {
+    // Before it is opened: opening a named pipe waits for its other end.
+    if !fs::metadata(from)?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "only a file can be copied",
+        ));
+    }
+    // Before the source is read: a write to the same file must not land in
+    // between and be undone.
+    let lock = lock_for(to);
+    let _held = lock.lock();
+    let mut source = fs::File::open(from)?;
+    let permissions = source.metadata()?.permissions();
+    replace_atomic(to, Some(permissions), |file| {
+        io::copy(&mut source, file).map(|_| ())
     })
 }
 
-/// Temp file next to `path`, then rename over it. An existing file keeps its
-/// permissions.
+/// Replace `path` with `content`. An existing file keeps its permissions.
 fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Result<()> {
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path has no file name"))?;
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_nanos());
-    let mut temp_name = std::ffi::OsString::from(".");
-    temp_name.push(name);
-    temp_name.push(format!(".termul-{}-{nanos}.tmp", std::process::id()));
-    let temp = match parent {
-        Some(dir) => dir.join(&temp_name),
-        None => PathBuf::from(&temp_name),
-    };
     let existing = if keep_permissions {
         fs::metadata(path).ok().map(|metadata| metadata.permissions())
     } else {
         None
+    };
+    replace_atomic(path, existing, |file| file.write_all(content))
+}
+
+/// Temp file next to `path` that `fill` writes, then rename over it. It gets
+/// `permissions`, or those of a new file.
+fn replace_atomic(
+    path: &Path,
+    permissions: Option<fs::Permissions>,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    if path.file_name().is_none() {
+        let error = "path has no file name";
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, error));
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    // Without the file's own name, which may be as long as a name can be.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let next = NEXT.fetch_add(1, Ordering::Relaxed);
+    let temp_name = format!(".termul-{}-{nanos}-{next}.tmp", std::process::id());
+    let temp = match parent {
+        Some(dir) => dir.join(&temp_name),
+        None => PathBuf::from(&temp_name),
     };
     let result = (|| {
         let mut options = fs::OpenOptions::new();
@@ -215,16 +282,17 @@ fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Resu
         #[cfg(unix)]
         {
             use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-            options.mode(existing.as_ref().map_or(0o666, |p| p.mode() & 0o7777));
+            options.mode(permissions.as_ref().map_or(0o666, |p| p.mode() & 0o7777));
         }
         let mut file = options.open(&temp)?;
-        file.write_all(content)?;
+        fill(&mut file)?;
+        // Exact bits (and non-unix attributes) after the umask-narrowed create,
+        // on the open file: its name could lead elsewhere by now.
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
         file.sync_all()?;
         drop(file);
-        // Exact bits (and non-unix attributes) after the umask-narrowed create.
-        if let Some(permissions) = existing {
-            fs::set_permissions(&temp, permissions)?;
-        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {
@@ -235,7 +303,8 @@ fn write_atomic(path: &Path, content: &[u8], keep_permissions: bool) -> io::Resu
 
 /// The effect of `POST /fs/write`: a plain write without `expected`, a checked
 /// one with it. `has_command_id`: the request is a resend candidate (see
-/// [`write_checked`]).
+/// [`write_checked`]). `path` is the destination the caller checked, with its
+/// links resolved.
 pub async fn write_effect(
     path: PathBuf,
     content: String,
@@ -243,8 +312,8 @@ pub async fn write_effect(
     has_command_id: bool,
 ) -> IpcBody<()> {
     let result = tokio::task::spawn_blocking(move || match expected {
-        None => write_unchecked(&path, content.as_bytes()).map(|()| CheckedWrite::Written),
-        Some(expected) => write_checked(&path, content.as_bytes(), &expected, has_command_id),
+        None => write_unchecked_at(&path, content.as_bytes()).map(|()| CheckedWrite::Written),
+        Some(expected) => write_checked_at(&path, content.as_bytes(), &expected, has_command_id),
     })
     .await;
     match result {

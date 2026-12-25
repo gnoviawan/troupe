@@ -1,6 +1,7 @@
 //! The empty browser tab's start page (`BrowserStartPage`): an opener field,
 //! detected loopback development servers, recent pages, and shortcuts.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::browser::{format_recent_age, split_display_url};
 use rune::{El, Tx, col, icon, row, text, text_input};
@@ -221,5 +222,6 @@ impl State {
                     .child(sections)
                     .child(shortcuts),
             )
+            .thin_bar(t)
     }
 }

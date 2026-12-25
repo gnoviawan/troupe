@@ -9,6 +9,7 @@ use std::rc::Rc;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::floating::{Placement, anchor};
 use super::menu::{MENU_HIGHLIGHT, MENU_PICKED};
 use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
@@ -182,9 +183,15 @@ impl Select {
             .role("listbox")
             .label(self.label)
             .focus_group()
-            .padding(5.0)
             .items_stretch()
             .max_h(LISTBOX_MAX_H)
+            .min_h(0.0);
+        // The options scroll inside the surface, so its bar lies over them and its shadow is not cut.
+        let mut options = col()
+            .key("options")
+            .padding(5.0)
+            .items_stretch()
+            .shrink()
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false });
         list = if self.wrap_options {
@@ -205,7 +212,7 @@ impl Select {
             if self.wrap_options {
                 group_text = group_text.wrap_anywhere().grow(1.0).min_w(0.0);
             }
-            list = list.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0]).key("group").child(group_text));
+            options = options.child(crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0]).key("group").child(group_text));
         }
         for (i, option) in self.options.into_iter().enumerate() {
             let picked = self.value == Some(i);
@@ -242,8 +249,9 @@ impl Select {
             if let Some(pick) = &self.pick {
                 row_el = pick(row_el, i);
             }
-            list = list.child(row_el);
+            options = options.child(row_el);
         }
+        let list = list.child(options.thin_bar(t));
         let grow = OverlayMotion::Popper { anchor: placement_anchor(Placement::BottomStart) };
         let list = close.surface(animate(popover_surface(t, list, 12.0), grow, t)).focus_return(&trigger_key);
         layer.push(anchor(list, &trigger_key, Placement::BottomStart, 4.0));

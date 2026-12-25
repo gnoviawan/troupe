@@ -11,6 +11,7 @@ use model::settings::mcp_install::{Control, Field, initial_values, missing, spli
 use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::chat::prompt_card::{INSET, Weight, answer, footer, panel};
 use ui::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
 
@@ -374,7 +375,7 @@ pub(crate) fn card(s: &State, t: &'static Tokens, install: &Value, phone: bool, 
         .role("dialog")
         .label(name)
         .w_full()
-        .child(col().w_full().max_h(500.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body))
+        .child(col().w_full().max_h(500.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body).thin_bar(t))
         .child(footer(t, phone, Vec::new(), buttons).key("mcp-install-actions"));
     panel(t, card)
 }

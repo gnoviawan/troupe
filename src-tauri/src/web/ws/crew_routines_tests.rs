@@ -739,3 +739,92 @@ async fn a_burst_of_changes_reaches_a_watcher_as_one_delta() {
     assert_eq!(routines[0]["memberId"], "rt-watch");
     assert!(host.out.try_recv().is_err(), "exactly one delta");
 }
+
+/// A host with one routine of `member`, whose watcher has the state already.
+async fn watched_routine(member: &str) -> Host {
+    let mut host = host(&[member]);
+    let id = MemberId::parse(member).unwrap();
+    host.service
+        .create_routine(&id, hourly("Digest", "hi"))
+        .unwrap();
+    let watch = json!({ "watch": "crew", "scope": "routines" });
+    ok(&host.env, "watch", None, watch).await;
+    assert!(matches!(host.out.try_recv(), Ok(Outbound::Watch(_))));
+    tokio::spawn(routine_watch::forward_changes(
+        host.service.subscribe(),
+        Arc::downgrade(&host.service),
+        host.env.relay.clone(),
+    ));
+    // The task reads the names it starts from before it first waits.
+    tokio::task::yield_now().await;
+    host
+}
+
+/// A proposal is signed with its member's name, so a new name is a change of
+/// the routines. Another change of the crew is not.
+#[tokio::test]
+async fn a_renamed_member_signs_its_routines_with_the_new_name() {
+    let mut host = watched_routine("rt-renamed").await;
+    let mut member = crate::crew::test_member("rt-renamed");
+    member.title = "Editor".to_string();
+    host.crew.upsert_member(member.clone(), None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert!(host.out.try_recv().is_err(), "no routine changed");
+
+    member.name = "Nadia".to_string();
+    host.crew.upsert_member(member, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("a delta for the new name");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines[0]["proposedBy"], "Nadia");
+}
+
+#[tokio::test]
+async fn a_new_name_waits_until_the_routines_can_be_read() {
+    let mut host = watched_routine("rt-unread").await;
+    let table = |from: &str, to: &str| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to};");
+        host.service.engine().store().raw_sql(&sql);
+    };
+    tokio::time::pause();
+    table("automation", "unread");
+    let mut member = crate::crew::test_member("rt-unread");
+    member.name = "Nadia".to_string();
+    host.crew.upsert_member(member, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(host.out.try_recv().is_err(), "nothing was read");
+
+    table("unread", "automation");
+    tokio::time::sleep(routine_watch::LOOKUP_RETRY * 2).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("a delta for the new name");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines[0]["proposedBy"], "Nadia");
+}
+
+/// The change of a routine has no other event, so the delta must not be lost,
+/// and an empty list would tell the watchers that every routine is gone.
+#[tokio::test]
+async fn a_changed_routine_waits_until_the_routines_can_be_read() {
+    let mut host = watched_routine("rt-changed").await;
+    let store = host.service.engine().store();
+    tokio::time::pause();
+    let id = MemberId::parse("rt-changed").unwrap();
+    host.service
+        .create_routine(&id, hourly("Report", "hi"))
+        .unwrap();
+    store.raw_sql("ALTER TABLE automation RENAME TO unread;");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(host.out.try_recv().is_err(), "nothing was read");
+
+    store.raw_sql("ALTER TABLE unread RENAME TO automation;");
+    tokio::time::sleep(routine_watch::LOOKUP_RETRY * 2).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("a delta for the new routine");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines.as_array().unwrap().len(), 2);
+}

@@ -6,6 +6,7 @@
 //!   (pure transitions).
 //! - [`engine`] owns the ledger and every side effect: spawn, announce,
 //!   supervise, settle, stop.
+//! - [`cascade`] stops the runs below a stopped run.
 //! - [`settings`] is the host-side truth for the feature gates and the
 //!   sub-agent profiles; [`profiles`] resolves and applies the profiles,
 //!   and [`agents`] lists the launchable agents.
@@ -23,6 +24,7 @@
 //! where the `AcpManager` is built.
 
 mod agents;
+mod cascade;
 mod durable;
 mod engine;
 mod ledger;

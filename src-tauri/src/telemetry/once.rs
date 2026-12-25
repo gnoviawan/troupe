@@ -10,6 +10,7 @@ pub(super) enum Once {
     FirstChat,
     FirstTurn,
     ActiveDay(i64),
+    AcquisitionAnswered,
 }
 
 impl Once {
@@ -19,6 +20,7 @@ impl Once {
             TelemetryEvent::FirstChat => Some(Self::FirstChat),
             TelemetryEvent::FirstTurn => Some(Self::FirstTurn),
             TelemetryEvent::ActiveDay => Some(Self::ActiveDay(utc_day(queued.timestamp))),
+            TelemetryEvent::AcquisitionAnswered(_) => Some(Self::AcquisitionAnswered),
             _ => None,
         }
     }
@@ -36,6 +38,7 @@ impl Once {
             Self::FirstChat => reached.first_chat,
             Self::FirstTurn => reached.first_turn,
             Self::ActiveDay(day) => state.last_active_day == Some(day),
+            Self::AcquisitionAnswered => state.acquisition_answered,
         }
     }
 
@@ -46,6 +49,7 @@ impl Once {
             Self::FirstChat => reached.first_chat = true,
             Self::FirstTurn => reached.first_turn = true,
             Self::ActiveDay(day) => state.last_active_day = Some(day),
+            Self::AcquisitionAnswered => state.acquisition_answered = true,
         }
     }
 }

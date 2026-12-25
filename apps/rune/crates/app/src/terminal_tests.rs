@@ -151,6 +151,27 @@ fn terminal_names_are_saved_in_the_projects_terminal_layout() {
 }
 
 #[test]
+fn a_terminal_layout_is_still_saved_after_the_link_was_replaced() {
+    for lost_write in [false, true] {
+        let mut s = alpha_with_layout(serde_json::Value::Null);
+        s.session.host = Some(crate::host::Host::quiet());
+        spawned(&mut s, 41, "pty-1");
+        if lost_write {
+            save(&mut s, serde_json::Value::Null).expect("a write is out");
+        } else {
+            s.now = s.terminal_layout_tick().expect("a debounced save");
+            s.terminal_layout_tick();
+        }
+        let before = layout_calls(&s).len();
+        s.connect(crate::host::Host::quiet());
+        s.apply(client::ws::Output::Status(client::link::Status::Live));
+        s.now = s.terminal_layout_tick().expect("the save is tried again");
+        s.terminal_layout_tick();
+        assert_eq!(layout_calls(&s).len(), before + 1, "lost_write {lost_write}");
+    }
+}
+
+#[test]
 fn an_entry_react_added_after_runes_read_survives_runes_write() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     spawned(&mut s, 41, "pty-1");
@@ -309,6 +330,26 @@ fn a_failed_layout_read_is_read_again_before_any_save() {
     assert!(value.is_none());
     s.apply(crate::tests::read_reply(call, json!({ "terminals": [{ "id": "react-1", "name": "x", "shell": "" }] })));
     assert!(s.session.terms.layouts.contains_key("p-a"), "the layout is known now, so saves can run");
+}
+
+#[test]
+fn a_layout_being_read_again_is_asked_for_after_the_link_was_replaced() {
+    let mut s = crate::tests::showing_alpha();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    let err = troupe_protocol::ws::WsError { code: "closed".into(), message: String::new(), details: None };
+    s.apply(client::ws::Output::Reply { call: 9, result: Err(err) });
+    s.now = s.terminal_layout_tick().expect("a read again is due");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 1, "it is on the wire");
+
+    s.connect(crate::host::Host::quiet());
+    s.apply(client::ws::Output::Status(client::link::Status::Live));
+    let due = s.terminal_layout_tick().expect("due again");
+    assert!(due < s.now + 60.0, "soon, not at the end of time: {due}");
+    s.now = due;
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 2);
 }
 
 fn spawn_calls(s: &crate::State) -> Vec<(u64, serde_json::Value)> {

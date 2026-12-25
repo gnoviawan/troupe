@@ -647,6 +647,14 @@ export type HttpInvokeRequest = {
   path: string
 }
 
+/**
+ * What a listed chat with no project is: a quick chat, or a crew member's
+ * home chat, which belongs to Crew and to no list of quick chats.
+ */
+export type ListedChatKind = 'quick' | 'crew'
+
+export const ListedChatKindValues = ['quick', 'crew'] as const
+
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
   acp?: boolean
@@ -681,7 +689,7 @@ export type PersistedSessionSummary = {
   createdAt: number
   cwd: string
   discovered?: boolean
-  kind?: 'quick'
+  kind?: ListedChatKind
   lastActivityAt: number
   lastSeq: number
   /** The session log's epoch. The hand-written type lacks it. */
@@ -726,6 +734,21 @@ export type PromptCapabilities = {
   image?: boolean
   [key: string]: unknown
 }
+
+/** What a turn the host sent to a crew member's chat is for. */
+export type PromptOrigin = {
+  /**
+   * The id of the routine, the idea or the group; of a hand-off, that of
+   * its turn.
+   */
+  id: string
+  kind: PromptOriginKind
+}
+
+/** Why the host sent a turn to a crew member's chat. */
+export type PromptOriginKind = 'routine' | 'idea' | 'group' | 'handoff'
+
+export const PromptOriginKindValues = ['routine', 'idea', 'group', 'handoff'] as const
 
 export type PushConfigPayload = Record<string, never>
 
@@ -1145,6 +1168,12 @@ export type UpdateProjectPayload = {
 export type UserPromptEvent = {
   agentId: string
   content: Array<unknown>
+  /**
+   * Only on a turn the host sent for a routine, an idea, a group or a
+   * hand-off; never on one a person sent from the chat. Records of older
+   * hosts have none.
+   */
+  origin?: PromptOrigin
   sessionId: string
   turnId?: string
 }
@@ -1826,6 +1855,16 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_initiative'
+  | 'crew_initiative_set'
+  | 'crew_look_save'
+  | 'crew_look_delete'
+  | 'crew_idea_start'
+  | 'crew_idea_answer'
+  | 'crew_topic_unmute'
+  | 'crew_rule_offers'
+  | 'crew_rule_offer_answer'
+  | 'crew_done_alone'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
@@ -2020,6 +2059,16 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_initiative',
+  'crew_initiative_set',
+  'crew_look_save',
+  'crew_look_delete',
+  'crew_idea_start',
+  'crew_idea_answer',
+  'crew_topic_unmute',
+  'crew_rule_offers',
+  'crew_rule_offer_answer',
+  'crew_done_alone',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',

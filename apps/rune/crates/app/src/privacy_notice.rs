@@ -1,5 +1,6 @@
 //! The one-time usage stats notice (`PrivacyNoticeCard.tsx`): a small card where the toasts sit,
 //! with one switch. The toasts rise above it while it shows, so nothing covers it.
+//! Its controls leave the keyboard where it is, since it can sit over an open dialog.
 
 use model::privacy::{PAGE, copy};
 use rune::{El, col, row, text};
@@ -57,6 +58,7 @@ fn card(s: &State, t: &'static Tokens, phone: bool, width: f32) -> El {
                         .label(label)
                         .build(t)
                         .key("privacy-notice-usage")
+                        .preserve_focus_on_press(true)
                         .on_press(|s: &mut State| s.privacy_notice_toggle()),
                 ),
         );
@@ -71,6 +73,7 @@ fn card(s: &State, t: &'static Tokens, phone: bool, width: f32) -> El {
         .hover_group()
         .child(text(copy("notice.settings")).font(TEXT_XS).color(c.muted_foreground).group_color(c.foreground))
         .focusable(true)
+        .preserve_focus_on_press(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .press_on_return()
         .on_press(|s: &mut State| {
@@ -84,6 +87,7 @@ fn card(s: &State, t: &'static Tokens, phone: bool, width: f32) -> El {
                 .size(ButtonSize::Sm)
                 .build(t)
                 .key("privacy-notice-got-it")
+                .preserve_focus_on_press(true)
                 .on_press(|s: &mut State| s.privacy_notice_close("Got it")),
             phone,
         )),

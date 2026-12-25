@@ -61,7 +61,7 @@ fn legal_ports(source: Option<NodeKind>) -> &'static [Port] {
     match source {
         None => &[Port::Out],
         Some(NodeKind::Condition) => &[Port::True, Port::False, Port::Error],
-        Some(NodeKind::Fail) => &[],
+        Some(NodeKind::Fail | NodeKind::Look) => &[],
         Some(
             NodeKind::Http
             | NodeKind::Agent

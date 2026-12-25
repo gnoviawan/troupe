@@ -756,6 +756,10 @@ fn main() -> ExitCode {
             &crew_store,
             &tokio::runtime::Handle::current(),
         );
+        termul_manager_lib::crew::rule_uses::save_regularly(
+            &crew_store,
+            &tokio::runtime::Handle::current(),
+        );
         // The standalone binary owns its interactive PTYs and kills them only
         // after Axum drains. Desktop shared-live passes its existing manager and
         // never reaches that cleanup path.
@@ -777,6 +781,7 @@ fn main() -> ExitCode {
         // The `/canvas/<id>/` figcraft bundle route rides the same web router,
         // same-origin; there is no separate listener to start here.
         termul_manager_lib::canvas::static_server::log_bundle_status();
+        tokio::task::spawn_blocking(termul_manager_lib::web::search_api::warn_if_rg_missing);
         // Opt-in self-update loop (default off): enablement + channel +
         // interval resolve via `resolve_update_settings` — the
         // `server-config.json` file written by onboarding wins over the

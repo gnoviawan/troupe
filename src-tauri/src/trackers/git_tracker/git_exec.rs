@@ -128,17 +128,25 @@ impl GitCommand {
 ///
 /// `cwd` is passed through [`crate::path_validation::git_path`] so a Windows
 /// verbatim (`\\?\…`) path from `canonicalize` does not reach `git.exe`.
+/// Inherited repository-location variables (`GIT_DIR`, `GIT_WORK_TREE`, …)
+/// are cleared so git acts on `cwd` rather than a repository inherited from
+/// a hook or wrapper shell; a caller's own `.env(...)` still wins afterwards.
 pub(super) fn git_command(cwd: &str) -> GitCommand {
     let cwd = crate::path_validation::git_path(cwd);
-    if let Some(target) = wsl::wsl_target(cwd.as_ref()) {
-        return GitCommand {
+    let mut git = if let Some(target) = wsl::wsl_target(cwd.as_ref()) {
+        GitCommand {
             command: target.git_command(),
             min_wait_ms: wsl::WSL_START_TIMEOUT_MS,
-        };
+        }
+    } else {
+        let mut command = backend_command(resolve_git_binary());
+        command.current_dir(cwd.as_ref());
+        command.into()
+    };
+    for key in crate::worktree::git::REPOSITORY_LOCATION_ENV {
+        git.command.env_remove(key);
     }
-    let mut command = backend_command(resolve_git_binary());
-    command.current_dir(cwd.as_ref());
-    command.into()
+    git
 }
 
 pub(crate) struct GitChild {

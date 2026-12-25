@@ -189,6 +189,19 @@ fn approve_takes_the_six_digit_code_and_says_the_server_joined() {
 }
 
 #[test]
+fn a_letter_refused_in_the_middle_of_the_code_leaves_the_caret_there() {
+    let mut rt = steps(true, Tab::Server, vec![request()]);
+    type_into(&mut rt, "add-computer-code", "12345");
+    rt.state.add_computer.code.set_caret(1);
+    for typed in ["x", "9"] {
+        rt.key(KeyEvent { key: Key::Text(typed.into()), mods: Mods::default() });
+        rt.frame(0.016);
+        tick(&mut rt);
+    }
+    assert_eq!(rt.state.add_computer.code.text, "192345");
+}
+
+#[test]
 fn enter_in_the_code_field_approves_too() {
     let mut rt = steps(true, Tab::Server, vec![request()]);
     type_into(&mut rt, "add-computer-code", "482913");

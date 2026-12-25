@@ -119,6 +119,8 @@ chmod +x troupe-server
 
 `releases/latest/download/` resolves to the latest stable release only. For the nightly channel use `https://github.com/gnoviawan/troupe/releases/download/nightly/$asset`. Each asset has a minisign signature next to it (`$asset.sig`) and is listed in the release's `SHA256SUMS.txt`. The arm64 binary is built on Ubuntu 22.04 (glibc 2.35 or newer required), so musl-based distributions such as Alpine are not supported.
 
+The server is one file and does not carry ripgrep, which file search, content search and `@` mentions run. Install it from the distribution (`sudo apt install ripgrep`, `sudo dnf install ripgrep`) so `rg` is on the server's `PATH`, or point `TROUPE_RG_PATH` at the binary. Without it the server logs one warning at startup and searches answer `RG_NOT_INSTALLED`. A search after the install works without a restart. The Docker image and the desktop packages include ripgrep.
+
 The opt-in self-updater selects its manifest key from the architecture the binary was built for (`linux-x86_64-server` or `linux-aarch64-server`), so each host updates to its own binary and keeps the installed filename.
 
 #### Agent browser host
@@ -272,7 +274,7 @@ The choice lives only in that browser's cookie, not in synced settings, so other
 
 ## Run in Docker
 
-`Dockerfile` and `docker-compose.yml` at the repository root run `troupe-server` in a container as the non-root user `termul`. The image holds the published release binary for `linux/amd64` or `linux/arm64`, plus `bash`, `git`, `ssh`, and `curl`. The build checks the binary's minisign signature against the updater public key in `src-tauri/tauri.conf.json`. Release tags publish the image to `ghcr.io/gnoviawan/troupe-server`, and the nightly workflow publishes the `nightly` tag. For the 0.5 release cycle every tag is also pushed to the old name `ghcr.io/gnoviawan/termul-server`. Inside the image `/usr/local/bin/termul-server` is a link to `/usr/local/bin/troupe-server`, so a Compose file whose `entrypoint` names the old binary keeps working. The image's own entrypoint is `/usr/bin/tini -- /usr/local/bin/troupe-server`, so keep `tini` in an override, and `command` holds only server options, as before. The Compose project, the `termul-server` service, and the `termul-home` volume keep their names, so `docker compose up -d` with the new file replaces the running container and keeps its state.
+`Dockerfile` and `docker-compose.yml` at the repository root run `troupe-server` in a container as the non-root user `termul`. The image holds the published release binary for `linux/amd64` or `linux/arm64`, plus `bash`, `git`, `ssh`, `curl`, and `rg` (ripgrep, for search). The build checks the binary's minisign signature against the updater public key in `src-tauri/tauri.conf.json`. Release tags publish the image to `ghcr.io/gnoviawan/troupe-server`, and the nightly workflow publishes the `nightly` tag. For the 0.5 release cycle every tag is also pushed to the old name `ghcr.io/gnoviawan/termul-server`. Inside the image `/usr/local/bin/termul-server` is a link to `/usr/local/bin/troupe-server`, so a Compose file whose `entrypoint` names the old binary keeps working. The image's own entrypoint is `/usr/bin/tini -- /usr/local/bin/troupe-server`, so keep `tini` in an override, and `command` holds only server options, as before. The Compose project, the `termul-server` service, and the `termul-home` volume keep their names, so `docker compose up -d` with the new file replaces the running container and keeps its state.
 
 ### Start the server
 

@@ -25,7 +25,7 @@ vi.mock('@/lib/acp-transport', () => ({
 vi.mock('@/lib/acp-history-persistence', () => ({
   runHistoryWipeMigration: vi.fn(() => Promise.resolve()),
   // Stand-in for the real wire → index mapping (covered with the persistence module).
-  fromPersistedSessionSummary: (entry: { sessionId: string }) => ({ id: entry.sessionId })
+  sessionIndexFromHost: (list: { sessionId: string }[]) => list.map((e) => ({ id: e.sessionId }))
 }))
 vi.mock('@/stores/acp-store', () => ({
   useAcpStore: (select: (s: typeof state) => unknown) => select(state)

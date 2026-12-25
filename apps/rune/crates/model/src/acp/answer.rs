@@ -109,6 +109,8 @@ impl State {
         let resolved = code == Some(ALREADY_RESOLVED);
         match answer {
             Answer::Permission { .. } | Answer::Question { .. } if resolved => {}
+            // Closed while the answer was out.
+            Answer::Permission { pending, .. } if self.closed_consents.contains(&pending.request_id) => {}
             Answer::Permission { pending, .. } => {
                 self.pending_permissions
                     .insert(pending.request_id.clone(), pending);

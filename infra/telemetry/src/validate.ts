@@ -4,6 +4,7 @@ export type PropertyType =
   | 'string'
   | 'semver'
   | 'hex64'
+  | 'slug'
   | 'integer'
   | 'number'
   | 'boolean'
@@ -56,6 +57,7 @@ const NAMED_TYPES = new Set([
   'string',
   'semver',
   'hex64',
+  'slug',
   'integer',
   'number',
   'boolean',
@@ -71,6 +73,7 @@ export const OWNER_KEYED_EVENTS: ReadonlySet<string> = new Set([
   'connect_host_linked',
   'connect_relay_session_started'
 ])
+const SLUG = /^[a-z0-9_-]{1,40}$/
 const SEMVER = /^\d{1,5}\.\d{1,5}\.\d{1,8}(?:-(?:alpha|beta|rc|nightly|dev)(?:\.\d{1,8})?)?$/
 const ISO_TIMESTAMP =
   /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/
@@ -126,6 +129,8 @@ function matchesType(
       return typeof value === 'string' && SEMVER.test(value)
     case 'hex64':
       return typeof value === 'string' && HEX64.test(value)
+    case 'slug':
+      return typeof value === 'string' && SLUG.test(value)
     case 'boolean':
       return typeof value === 'boolean'
     case 'integer':

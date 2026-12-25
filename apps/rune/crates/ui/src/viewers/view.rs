@@ -5,6 +5,7 @@ use rune::{El, Image, ScrollSpec, col, el, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::pdf::{MAX_SCALE, MIN_SCALE, PdfDoc};
 use super::video::{Player, format_duration};
 use super::{Content, Load, Viewer, Viewers, Zoom};
@@ -100,7 +101,8 @@ fn image_view<S: 'static>(t: &'static Tokens, lens: Lens<S>, path: &str, viewer:
                 v.area_h = h;
             }
         })
-        .child(col().w_full().min_h(viewer.area_h).padding(16.0).center().child(picture.fill(c.muted)));
+        .child(col().w_full().min_h(viewer.area_h).padding(16.0).center().child(picture.fill(c.muted)))
+        .thin_bar(t);
     let (out, inn, one, fit) = (path.to_owned(), path.to_owned(), path.to_owned(), path.to_owned());
     let controls = vec![
         icon_button::<S>(t, &i::ZOOM_OUT, "Zoom out", false, move |s| lens(s).zoom_by(&out, -1, scale)),
@@ -185,7 +187,8 @@ fn pdf_view<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, path: &s
             let page = if at.max[1] > 0.0 && at.offset[1] >= at.max[1] - 1.0 { count } else { ((at.offset[1] - 16.0) / row_h).floor().max(0.0) as usize + 1 };
             label.set(format!("{} / {count}", page.min(count)));
         })
-        .child(pages.min_w((w0 * scale).round() + 32.0));
+        .child(pages.min_w((w0 * scale).round() + 32.0))
+        .thin_bar(t);
     col().w_full().grow(1.0).min_h(0.0).child(header).child(area)
 }
 
