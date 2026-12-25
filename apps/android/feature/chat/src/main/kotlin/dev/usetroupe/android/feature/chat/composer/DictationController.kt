@@ -84,6 +84,9 @@ internal class DictationController(
     private var known: SpeechSupport? = null
     private var answer: CompletableDeferred<SpeechSupport?>? = null
 
+    /** The language whose finished download goes on with the dictation that asked for it; leaving or ending that withdraws it. */
+    private var awaited: String? = null
+
     /** The timer runs from [since], on top of the [earlier] time before the last stop. */
     private var since = 0L
     private var earlier = 0L
@@ -121,12 +124,17 @@ internal class DictationController(
     }
 
     override fun retry() {
-        if (listening?.problem != null) resume()
+        if (listening?.problem == null) return
+        // Android says nothing when a scheduled download ends, so ask what is installed now.
+        if (languages.download?.state == DownloadState.Scheduled) answer = null
+        resume()
     }
 
     /** Listens with a clean slate, keeping the words so far. */
     private fun resume() {
         tries = Tries()
+        awaited = null
+        if (languages.download?.state == DownloadState.Done) languages = languages.copy(download = null)
         since = clock()
         lastHeardAt = since
         update { it.copy(problem = null) }
@@ -134,6 +142,7 @@ internal class DictationController(
     }
 
     override fun cancel() {
+        awaited = null
         close()
         if (listening != null) phase = VoicePhase.Idle
     }
@@ -146,6 +155,7 @@ internal class DictationController(
 
     /** The app left the screen, where a phone does not let it listen. */
     fun pause() {
+        awaited = null
         if (listening != null && listening?.problem == null) stop(VoiceProblem.Paused)
     }
 
@@ -158,6 +168,7 @@ internal class DictationController(
 
     override fun showLanguages() {
         here = phone()
+        answer = null
         refreshLanguages()
         scope.launch {
             known = support().await()
@@ -178,13 +189,14 @@ internal class DictationController(
     }
 
     override fun download(tag: String) {
+        if (listening?.problem == VoiceProblem.NotInstalled && languages.current == tag) awaited = tag
         engine?.download(tag) { state ->
             languages = languages.copy(download = LanguageDownload(tag, state))
             if (state == DownloadState.Done) scope.launch {
                 answer = null
                 known = support().await()
                 refreshLanguages()
-                if (listening?.problem == VoiceProblem.NotInstalled && languages.current == tag) resume()
+                if (awaited == tag) resume()
             }
         }
     }
@@ -210,7 +222,7 @@ internal class DictationController(
             others = rest.sortedWith(compareBy(::languageName, { regionName(it).orEmpty() })),
             downloadable = if (engine?.canDownload == true) spoken.filter { it in support?.downloadable.orEmpty() && it !in installed } else emptyList(),
             mixed = if (engine?.canMix == true && current in installed) spoken.filter { it != current && it in installed } else emptyList(),
-            download = languages.download,
+            download = languages.download?.takeUnless { it.state == DownloadState.Scheduled && it.language in installed },
         )
     }
 

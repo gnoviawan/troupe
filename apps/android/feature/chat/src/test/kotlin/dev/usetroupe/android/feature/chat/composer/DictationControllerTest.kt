@@ -16,7 +16,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class DictationControllerTest {
     private class FakeEngine(
-        val support: SpeechSupport?,
+        var support: SpeechSupport?,
         override val canMix: Boolean = true,
         override val canDownload: Boolean = true,
     ) : SpeechEngine {
@@ -285,6 +285,75 @@ class DictationControllerTest {
         state(DownloadState.Done)
         runCurrent()
         assertNull(voice.row.problem)
+        assertEquals(2, engine.asked.size)
+    }
+
+    private val indonesianToDownload = SpeechSupport(installed = setOf("en-US"), downloadable = setOf("id-ID"))
+    private val indonesianInstalled = SpeechSupport(installed = setOf("en-US", "id-ID"))
+
+    /** Dictation stopped on the missing pack, with its download asked for from the row. */
+    private fun TestScope.downloading(engine: FakeEngine): DictationController = started(engine).also {
+        engine.send(SpeechEvent.Failed(SpeechError.NotInstalled))
+        it.download("id-ID")
+    }
+
+    @Test
+    fun aScheduledDownloadIsLookedForAgainOnRetry() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        engine.downloads.single().second(DownloadState.Scheduled)
+        engine.support = indonesianInstalled
+        voice.retry()
+        runCurrent()
+        assertEquals(emptyList<String>(), voice.languages.downloadable)
+        assertNull(voice.languages.download)
+        engine.send(SpeechEvent.Failed(SpeechError.Network))
+        runCurrent()
+        assertTrue(engine.asked.last().offline)
+    }
+
+    @Test
+    fun openingTheSheetLooksAgainAtWhatIsInstalled() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = dictation(engine)
+        voice.showLanguages()
+        runCurrent()
+        assertEquals(listOf("id-ID"), voice.languages.downloadable)
+        voice.download("id-ID")
+        engine.downloads.single().second(DownloadState.Scheduled)
+        engine.support = indonesianInstalled
+        voice.showLanguages()
+        runCurrent()
+        assertEquals(emptyList<String>(), voice.languages.downloadable)
+        assertNull(voice.languages.download)
+    }
+
+    @Test
+    fun aDownloadThatEndsAfterTheUserLeftWaitsForThem() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        voice.pause()
+        engine.support = indonesianInstalled
+        engine.downloads.single().second(DownloadState.Done)
+        runCurrent()
+        assertEquals(1, engine.asked.size)
+        assertEquals("Indonesian is ready." to ProblemAction.Retry, problemCopy(voice.row.problem!!, voice.languages))
+        voice.retry()
+        runCurrent()
+        assertEquals(2, engine.asked.size)
+    }
+
+    @Test
+    fun aDownloadDoesNotRestartALaterDictation() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        voice.cancel()
+        voice.start()
+        runCurrent()
+        engine.send(SpeechEvent.Failed(SpeechError.NotInstalled))
+        engine.downloads.single().second(DownloadState.Done)
+        runCurrent()
+        assertEquals(VoiceProblem.NotInstalled, voice.row.problem)
         assertEquals(2, engine.asked.size)
     }
 

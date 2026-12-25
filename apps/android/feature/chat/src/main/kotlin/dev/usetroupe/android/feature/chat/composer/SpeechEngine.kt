@@ -208,24 +208,23 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         val asked = ask()
         val intent = SpeechRequest(language, plain = true).toIntent(context.packageName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            asked.triggerModelDownload(intent, context.mainExecutor, downloadListener(asked, onState))
+            val listener = downloadListener(
+                onState = { state ->
+                    if (state !is DownloadState.Running) answered(asked)
+                    onState(state)
+                },
+                unheard = { downloadUnheard(asked, intent, onState) },
+            )
+            asked.triggerModelDownload(intent, context.mainExecutor, listener)
         } else {
-            asked.triggerModelDownload(intent)
-            onState(DownloadState.Scheduled)
+            downloadUnheard(asked, intent, onState)
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun downloadListener(asked: SpeechRecognizer, onState: (DownloadState) -> Unit) = object : ModelDownloadListener {
-        override fun onProgress(completedPercent: Int) = onState(DownloadState.Running(completedPercent))
-        override fun onScheduled() = end(DownloadState.Scheduled)
-        override fun onSuccess() = end(DownloadState.Done)
-        override fun onError(error: Int) = end(DownloadState.Failed)
-
-        private fun end(state: DownloadState) {
-            answered(asked)
-            onState(state)
-        }
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+    private fun downloadUnheard(asked: SpeechRecognizer, intent: Intent, onState: (DownloadState) -> Unit) {
+        asked.triggerModelDownload(intent)
+        onState(DownloadState.Scheduled)
     }
 
     private fun ask(): SpeechRecognizer = SpeechRecognizer.createSpeechRecognizer(context).also { asking += it }
@@ -255,4 +254,14 @@ internal class AndroidSpeechEngine(private val context: Context) : SpeechEngine 
         private fun best(results: Bundle?): String =
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
     }
+}
+
+/** Download news as [DownloadState]s. [unheard] asks a recognizer that downloads but does not report on it. */
+@RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+internal fun downloadListener(onState: (DownloadState) -> Unit, unheard: () -> Unit) = object : ModelDownloadListener {
+    override fun onProgress(completedPercent: Int) = onState(DownloadState.Running(completedPercent))
+    override fun onScheduled() = onState(DownloadState.Scheduled)
+    override fun onSuccess() = onState(DownloadState.Done)
+    override fun onError(error: Int) =
+        if (error == SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS) unheard() else onState(DownloadState.Failed)
 }

@@ -72,7 +72,7 @@ data class LanguageDownload(val language: String, val state: DownloadState)
 sealed interface DownloadState {
     data class Running(val percent: Int) : DownloadState
 
-    /** The recognizer took the request and reports nothing more. */
+    /** The recognizer took the request and reports nothing more, not even a failure. */
     data object Scheduled : DownloadState
 
     data object Done : DownloadState

@@ -318,7 +318,8 @@ internal fun problemCopy(problem: VoiceProblem, languages: VoiceLanguages): Pair
             is DownloadState.Running -> "Downloading $language, ${download.percent}%." to null
             DownloadState.Scheduled -> "Your phone is getting $language ready." to ProblemAction.Retry
             DownloadState.Failed -> "$language did not download." to ProblemAction.Download
-            DownloadState.Done, null ->
+            DownloadState.Done -> "$language is ready." to ProblemAction.Retry
+            null ->
                 "$language is not on this phone yet." to
                     if (languages.current in languages.downloadable) ProblemAction.Download else ProblemAction.ChangeLanguage
         }
