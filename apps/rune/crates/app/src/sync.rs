@@ -5,7 +5,7 @@
 //! read what the other wrote. Shared keys (`shared/lww/...`) carry the revision this client
 //! last saw as `baseRevision`; a shared key is never written before it was read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use client::CallId;
 use client::link::Status;
@@ -270,6 +270,8 @@ pub struct Sync {
     pub(crate) lost_writes: HashSet<Shared>,
     /// What each shared key held when this client and the host last agreed on it.
     pub(crate) agreed: HashMap<Shared, Value>,
+    /// The fields of `agreed` the host doesn't have: the loader filled them in.
+    pub(crate) filled: HashMap<Shared, BTreeSet<String>>,
     /// The newest write to each shared key not read yet, held until a read lands
     /// (`sync_unread`).
     pub(crate) unread: HashMap<Shared, crate::sync_unread::Unread>,
@@ -918,6 +920,7 @@ impl State {
                     self.browser_reconnected();
                     self.explorer_retry_root();
                     self.unread_reconnected();
+                    self.reread_lost_writes();
                     self.sidebar_reconnected();
                 }
             }
@@ -1876,6 +1879,8 @@ impl State {
         };
         if self.session.sync.writing.contains_key(&shared) {
             self.session.sync.queued.insert(shared, data);
+            // Waiting for a read that failed: this change asks again.
+            self.reread_lost_writes();
             return;
         }
         self.session.sync.writing.insert(shared, data.clone());

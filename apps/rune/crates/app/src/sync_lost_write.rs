@@ -13,6 +13,8 @@
 //! what the lost write sent, that write landed and a newer list goes over the revision just read;
 //! otherwise it goes over the old one and the host decides.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 
 use crate::State;
@@ -40,13 +42,14 @@ fn overlay(under: &Value, over: &Value) -> Value {
     }
 }
 
-/// `theirs` with what `ours` changed since `agreed`, and the fields only the loader gave a value;
-/// `None` unless all three are records.
-fn merge(agreed: &Value, theirs: &Value, ours: &Value) -> Option<Value> {
+/// `theirs` with what `ours` changed since `agreed`; `None` unless all three are records. A field
+/// `theirs` lacks was removed by another device, or is one of the `filled`: the host never had it
+/// and the loader gave it a value, which every write carries.
+fn merge(agreed: &Value, theirs: &Value, ours: &Value, filled: &BTreeSet<String>) -> Option<Value> {
     let (agreed, theirs, ours) = (agreed.as_object()?, theirs.as_object()?, ours.as_object()?);
     let mut out = theirs.clone();
     out.retain(|field, _| ours.contains_key(field) || !agreed.contains_key(field));
-    for (field, value) in ours.iter().filter(|(field, value)| agreed.get(*field) != Some(*value) || !theirs.contains_key(*field)) {
+    for (field, value) in ours.iter().filter(|(field, value)| agreed.get(*field) != Some(*value) || (filled.contains(*field) && !theirs.contains_key(*field))) {
         out.insert(field.clone(), value.clone());
     }
     Some(Value::Object(out))
@@ -71,7 +74,16 @@ impl State {
     /// a lost write, the change goes out now unless the host has it.
     pub(crate) fn own_change_over_read(&mut self, shared: Shared, revision: u64, read: Option<&Value>) -> Option<Value> {
         let sync = &mut self.session.sync;
+        let filled = sync.filled.get(&shared).cloned().unwrap_or_default();
         if !sync.lost_writes.remove(&shared) {
+            // The values on their way take what another device changed, so the screen (and the
+            // time limits it sends to the host) and the next write don't go back on it.
+            let agreed = sync.agreed.get(&shared);
+            for value in sync.writing.get_mut(&shared).into_iter().chain(sync.queued.get_mut(&shared)) {
+                if let Some(merged) = agreed.zip(read).and_then(|(agreed, read)| merge(agreed, read, value, &filled)) {
+                    *value = merged;
+                }
+            }
             return sync.queued.get(&shared).or_else(|| sync.writing.get(&shared)).cloned();
         }
         let sent = sync.writing.remove(&shared)?;
@@ -80,8 +92,8 @@ impl State {
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
         let merged = sync.agreed.get(&shared).zip(read).and_then(|(agreed, read)| {
-            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent)?)?;
-            queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest))
+            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent)?, &filled)?;
+            queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest, &filled))
         });
         let by_field = merged.is_some();
         let next = merged.or(queued).unwrap_or(sent);
@@ -89,9 +101,13 @@ impl State {
         if landed || by_field || held || read.is_none() {
             sync.revisions.insert(shared, revision);
             if let Some(read) = read {
-                // The fields the host lacks keep the values the loader gave them.
-                let agreed = sync.agreed.get(&shared).map_or_else(|| read.clone(), |agreed| overlay(agreed, read));
-                sync.agreed.insert(shared, agreed);
+                let mut now = read.clone();
+                if let (Value::Object(now), Some(Value::Object(agreed))) = (&mut now, sync.agreed.get(&shared)) {
+                    for (field, value) in agreed.iter().filter(|(field, _)| filled.contains(*field)) {
+                        now.entry(field.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+                sync.agreed.insert(shared, now);
             }
         }
         if !held {
@@ -108,8 +124,8 @@ impl State {
     }
 
     /// A read of `shared` failed: true when it was asked after a lost write, whose value stays
-    /// on screen. A dropped link asks again; after any other failure the newest value goes out
-    /// over the old revision.
+    /// on screen and is kept. A dropped link asks again now, any other failure with the next change
+    /// or the next link. Sent without the read, the host could drop it without a word.
     pub(crate) fn lost_write_unread(&mut self, shared: Shared, code: &str) -> bool {
         if !self.session.sync.lost_writes.contains(&shared) {
             return false;
@@ -118,11 +134,20 @@ impl State {
             self.reread_lost_writes();
             return true;
         }
-        let sync = &mut self.session.sync;
-        sync.lost_writes.remove(&shared);
-        let sent = sync.writing.remove(&shared);
-        if let Some(next) = sync.queued.remove(&shared).or(sent) {
-            self.write_shared(shared, next);
+        if shared == Shared::AcpAgents {
+            // Its screens wait for the save: they take the list back and show the error.
+            let sync = &mut self.session.sync;
+            sync.lost_writes.remove(&shared);
+            sync.writing.remove(&shared);
+            sync.queued.remove(&shared);
+            let error = format!("The saved agents could not be read ({code})");
+            self.selector_agents_saved(Err(error.clone()));
+            self.agents_saved(Err(error));
+        } else if shared != Shared::AcpAuthMethods {
+            self.toast_error(
+                "Failed to save the setting",
+                &format!("The saved value could not be read ({code}). The change is kept and saved with the next one."),
+            );
         }
         true
     }
@@ -136,9 +161,10 @@ impl State {
         let waiting = sync.queued.remove(&shared);
         if let Some(agreed) = merged.clone().or_else(|| sent.clone()) {
             sync.agreed.insert(shared, agreed);
+            sync.filled.remove(&shared);
         }
         let waiting = waiting?;
-        let Some(next) = sent.zip(merged).and_then(|(sent, merged)| merge(&sent, &merged, &waiting)) else {
+        let Some(next) = sent.zip(merged).and_then(|(sent, merged)| merge(&sent, &merged, &waiting, &BTreeSet::new())) else {
             return Some(waiting);
         };
         self.shared_changed(shared, next.clone());
@@ -154,7 +180,11 @@ impl State {
             (Some(baseline), Some(read)) => Some(overlay(&baseline, read)),
             (baseline, read) => read.cloned().or(baseline),
         });
-        self.session.sync.agreed.extend(agreed.map(|agreed| (shared, agreed)));
+        let Some(agreed) = agreed else { return };
+        let had = |field: &String| read.is_some_and(|read| read.get(field).is_some());
+        let filled = agreed.as_object().map(|agreed| agreed.keys().filter(|field| !had(field)).cloned().collect());
+        self.session.sync.filled.insert(shared, filled.unwrap_or_default());
+        self.session.sync.agreed.insert(shared, agreed);
     }
 
     /// Reads each key whose write was lost, unless a read of it is on the wire.

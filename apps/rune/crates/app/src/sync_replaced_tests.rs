@@ -125,31 +125,92 @@ fn a_replaced_link_asks_again_whether_a_lost_write_landed() {
     assert_eq!(calls(&s, WsRequestType::StoreRead, key).len(), 2, "asked on the new link");
 }
 
-/// The host refuses the read that asks whether a lost write landed: the change still goes out.
+/// The host refuses the read that asks whether a lost write landed: the change is kept, the user
+/// is told, and the next change asks again.
 #[test]
-fn a_change_goes_out_when_the_read_after_a_lost_write_is_refused() {
+fn a_change_is_kept_when_the_read_after_a_lost_write_is_refused() {
     let mut s = on_a_link();
-    s.mark_shared_read(Shared::PinnedCommands, 3);
-    s.write_shared(Shared::PinnedCommands, json!(["a"]));
-    s.connect(Host::quiet());
-    let key = "settings/pinned-commands";
+    let key = "settings/app";
+    let mut record = model::settings::defaults();
+    answer_last_read(&mut s, key, 3, &Value::Object(record.clone()));
+    s.set_setting("terminalFontSize", json!(20));
+    let write = calls(&s, WsRequestType::StoreWrite, key)[0].0;
+    lose(&mut s, write);
     let read = calls(&s, WsRequestType::StoreRead, key).last().expect("a read").0;
     let refused = troupe_protocol::ws::WsError { code: "STORE".into(), message: String::new(), details: None };
     s.apply(Output::Reply { call: read, result: Err(refused) });
+    assert_eq!(calls(&s, WsRequestType::StoreWrite, key).len(), 1, "nothing goes over the old revision");
+    assert_eq!(s.settings.get("terminalFontSize"), &json!(20));
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save the setting"));
+
+    s.set_setting("editorAutoSaveDelayMs", json!(2000));
+    record.insert("terminalFontSize".into(), json!(20));
+    answer_last_read(&mut s, key, 4, &Value::Object(record));
+    let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").1.clone();
+    assert_eq!((&write["terminalFontSize"], &write["editorAutoSaveDelayMs"]), (&json!(20), &json!(2000)));
+}
+
+/// The same, and the link comes back before the user changes anything else.
+#[test]
+fn a_kept_change_goes_out_when_the_link_comes_back() {
+    let mut s = on_a_link();
+    let key = "settings/app";
+    let record = Value::Object(model::settings::defaults());
+    answer_last_read(&mut s, key, 3, &record);
+    s.set_setting("terminalFontSize", json!(20));
+    let write = calls(&s, WsRequestType::StoreWrite, key)[0].0;
+    lose(&mut s, write);
+    let read = calls(&s, WsRequestType::StoreRead, key).last().expect("a read").0;
+    let refused = troupe_protocol::ws::WsError { code: "STORE".into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: read, result: Err(refused) });
+
+    s.apply(Output::Status(client::link::Status::Reconnecting { tries: 1, delay_s: 0.0 }));
+    s.apply(Output::Status(client::link::Status::Live));
+    assert!(calls(&s, WsRequestType::StoreRead, key).last().expect("a read").0 > read, "asked again");
+    answer_last_read(&mut s, key, 3, &record);
     let writes = calls(&s, WsRequestType::StoreWrite, key);
-    assert_eq!(writes.len(), 2, "sent again");
-    assert_eq!(writes[1].1, json!(["a"]));
+    assert_eq!(writes.last().expect("a write").1["terminalFontSize"], json!(20));
+    assert_eq!(writes.len(), 2);
 }
 
-fn lose(s: &mut State, call: u64) {
-    let closed = troupe_protocol::ws::WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
-    s.apply(Output::Reply { call, result: Err(closed) });
+/// Reconnect reads the settings while a change is on its way: another device's time limit shows,
+/// and is the one sent to the host.
+#[test]
+fn a_read_during_a_save_does_not_bring_back_an_old_time_limit() {
+    let mut s = on_a_link();
+    let key = "settings/app";
+    let mut record = model::settings::defaults();
+    record.insert("acpTurnTimeoutSecs".into(), json!(60));
+    answer_last_read(&mut s, key, 3, &Value::Object(record.clone()));
+    s.connect(Host::quiet());
+    s.set_setting("terminalFontSize", json!(20));
+    record.insert("acpTurnTimeoutSecs".into(), json!(120));
+    answer_last_read(&mut s, key, 4, &Value::Object(record));
+    assert_eq!(s.settings.get("acpTurnTimeoutSecs"), &json!(120));
+    assert_eq!(s.settings.get("terminalFontSize"), &json!(20));
 }
 
-fn answer_last_read(s: &mut State, key: &str, revision: u64, value: &Value) {
-    let read = calls(s, WsRequestType::StoreRead, key).last().expect("a read").0;
-    let value = model::persistence::stored(value.clone());
-    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": revision, "value": value }))) });
+/// Another device forgot a sign-in method while two saves were on their way.
+#[test]
+fn a_sign_in_method_another_device_removed_stays_removed() {
+    for lost in [false, true] {
+        let mut s = on_a_link();
+        let key = "acp/auth-methods";
+        s.request_read_for_test(Shared::AcpAuthMethods);
+        answer_last_read(&mut s, key, 3, &json!({ "gone": "x" }));
+        s.write_shared(Shared::AcpAuthMethods, json!({ "gone": "x", "a": "1" }));
+        s.write_shared(Shared::AcpAuthMethods, json!({ "gone": "x", "a": "1", "b": "2" }));
+        let write = calls(&s, WsRequestType::StoreWrite, key)[0].0;
+        if lost {
+            lose(&mut s, write);
+            answer_last_read(&mut s, key, 5, &json!({ "a": "1" }));
+        } else {
+            let value = model::persistence::stored(json!({ "a": "1" }));
+            s.apply(Output::Reply { call: write, result: Ok(Some(json!({ "revision": 5, "value": value, "merged": true }))) });
+        }
+        let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").1.clone();
+        assert_eq!(write, json!({ "a": "1", "b": "2" }), "lost {lost}");
+    }
 }
 
 /// The lost save landed, and then another device changed the same setting.
@@ -220,4 +281,15 @@ fn a_record_written_after_a_lost_save_has_every_field() {
     let after = calls(&s, WsRequestType::StoreWrite, "settings/app");
     assert!(after.len() > writes.len(), "it is sent again");
     assert!(after[writes.len()].1.as_object().expect("a record").contains_key("acpTurnTimeoutSecs"));
+}
+
+fn lose(s: &mut State, call: u64) {
+    let closed = troupe_protocol::ws::WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call, result: Err(closed) });
+}
+
+fn answer_last_read(s: &mut State, key: &str, revision: u64, value: &Value) {
+    let read = calls(s, WsRequestType::StoreRead, key).last().expect("a read").0;
+    let value = model::persistence::stored(value.clone());
+    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": revision, "value": value }))) });
 }
