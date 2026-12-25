@@ -63,7 +63,7 @@ fn tls_connector() -> &'static tokio_rustls::TlsConnector {
     })
 }
 
-/// Shared by all addresses of a host.
+/// Shared by the lookup of a host and all its addresses.
 const TCP_DIAL_LIMIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -148,12 +148,14 @@ pub(crate) async fn connect_ws(
     };
     let port = parsed.port().unwrap_or(if is_tls { 443 } else { 80 });
 
+    let started = tokio::time::Instant::now();
     let addrs = tokio::time::timeout(TCP_DIAL_LIMIT, tokio::net::lookup_host((dial_host.as_str(), port)))
         .await
         .map_err(|_| "ws host lookup timed out".to_string())?
         .map_err(|e| format!("ws host lookup failed: {e}"))?
         .collect();
-    let (tcp, family) = dial(addrs, route.avoid, TCP_DIAL_LIMIT).await?;
+    let left = TCP_DIAL_LIMIT.saturating_sub(started.elapsed());
+    let (tcp, family) = dial(addrs, route.avoid, left).await?;
     let _ = route.used.set(family);
     let _ = tcp.set_nodelay(true);
 

@@ -1,4 +1,4 @@
-use tokio::net::{TcpListener, TcpSocket};
+use tokio::net::TcpListener;
 
 use super::*;
 
@@ -8,10 +8,12 @@ async fn listening_on(ip: &str) -> (TcpListener, SocketAddr) {
     (listener, addr)
 }
 
-/// An address that never answers, because the queue of its listener is full.
+/// An address that never answers, because the queue of its listener is full. Windows refuses a
+/// connection to a full queue, so the tests that use this do not run there.
+#[cfg(unix)]
 async fn silent_address() -> (TcpListener, Vec<TcpStream>, SocketAddr) {
-    let socket = TcpSocket::new_v6().unwrap();
-    socket.bind("[::1]:0".parse().unwrap()).unwrap();
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
     let listener = socket.listen(1).unwrap();
     let addr = listener.local_addr().unwrap();
     let mut queued = Vec::new();
@@ -23,6 +25,10 @@ async fn silent_address() -> (TcpListener, Vec<TcpStream>, SocketAddr) {
 
 #[tokio::test]
 async fn the_family_of_the_lost_connection_is_dialed_last() {
+    if TcpListener::bind("[::1]:0").await.is_err() {
+        eprintln!("skipped: this machine has no IPv6 loopback");
+        return;
+    }
     let (_v4_listener, v4) = listening_on("127.0.0.1").await;
     let (_v6_listener, v6) = listening_on("::1").await;
     for (resolved, avoid, want) in [
@@ -38,16 +44,18 @@ async fn the_family_of_the_lost_connection_is_dialed_last() {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_address_that_never_answers_leaves_time_for_the_next_one() {
     let (_listener, _queued, silent) = silent_address().await;
-    let (_v4_listener, v4) = listening_on("127.0.0.1").await;
+    let (_next_listener, next) = listening_on("127.0.0.1").await;
 
-    let (tcp, _) = dial(vec![silent, v4], None, Duration::from_secs(2)).await.unwrap();
+    let (tcp, _) = dial(vec![silent, next], None, Duration::from_secs(2)).await.unwrap();
 
-    assert_eq!(tcp.peer_addr().unwrap(), v4);
+    assert_eq!(tcp.peer_addr().unwrap(), next);
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn an_address_that_fails_at_once_leaves_its_time_to_the_next_one() {
     let (_listener, _queued, silent) = silent_address().await;
