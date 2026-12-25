@@ -53,8 +53,11 @@ struct List {
     reading: bool,
     /// The host's number of changes when this was asked for.
     read_at: Option<i64>,
-    /// Which of all the reads this was: a later one knows more. 0 before the first.
+    /// Which of all the reads this was, by when it was asked for: a later one knows more. 0 before
+    /// the first.
     read: u32,
+    /// The number of the read on the wire.
+    sent: u32,
     /// Something changed that the host's number does not count.
     stale: bool,
     tries: u8,
@@ -80,8 +83,8 @@ pub(crate) struct HandOffsUi {
     held: BTreeMap<String, [u32; 2]>,
     /// The groups the host last named.
     groups: BTreeSet<String>,
-    /// Turns that came as the answer to a command and that no list has had yet.
-    unlisted: BTreeSet<String>,
+    /// The last read that had each hand-off. One that is not here came as the answer to a command.
+    listed: BTreeMap<String, u32>,
 }
 
 impl HandOffsUi {
@@ -128,14 +131,10 @@ impl HandOffsUi {
         self.lists.get(of).is_some_and(|list| list.whole && list.read_at.is_some())
     }
 
-    /// The answer to a command has this turn. A list that was asked for before that may lack it.
-    pub(super) fn stored(&mut self, turn: &Value) {
-        self.unlisted.extend(turn.get("id").and_then(Value::as_str).map(str::to_owned));
-    }
-
     /// The host no longer has a hand-off that a member's chat holds: the last list that would have
-    /// it has not. The turns of a deleted group go like that. Their `rev` can be above the host's
-    /// number then, because that is the highest one left.
+    /// it has not, and no later one had. The turns of a deleted group go like that. Their `rev` can be
+    /// above the host's number then, because that is the highest one left. So `rev` says only of a
+    /// turn no list ever had whether the list was asked for before it was made.
     fn gone(&self, member: &str, turn: &Turn) -> bool {
         if !matches!(turn.cause, Cause::Handoff | Cause::Cap) {
             return false;
@@ -144,16 +143,29 @@ impl HandOffsUi {
         let own = theirs.then(|| self.lists.get(&Of::Member(member.to_owned()))).flatten();
         let read = self.lists.get(&Of::Everyone).into_iter().chain(own).filter(|list| list.read_at.is_some());
         let Some(last) = read.filter(|list| list.reaches(turn)).max_by_key(|list| list.read) else { return false };
-        let newer = self.unlisted.contains(&turn.id) && last.read_at < Some(turn.rev);
-        !newer && !last.rows.iter().any(|row| row.id == turn.id)
+        match self.listed.get(&turn.id) {
+            Some(read) => *read < last.read,
+            None => last.read_at >= Some(turn.rev) || turn.group_id.as_ref().is_some_and(|id| !self.groups.contains(id)),
+        }
+    }
+
+    /// An answer that came: `rows` is what the host has, and `whole` that it has no more.
+    fn take(&mut self, of: Of, rows: Vec<Turn>, whole: bool, rev: i64) {
+        let list = self.lists.entry(of).or_default();
+        (list.rows, list.whole, list.read_at, list.read, list.tries) = (rows, whole, Some(rev), list.sent, 0);
+        for row in &list.rows {
+            let last = self.listed.entry(row.id.clone()).or_default();
+            *last = list.read.max(*last);
+        }
     }
 
     /// The hand-offs a scene shows.
     pub fn fill(&mut self, of: Of, rows: Vec<Turn>) {
         self.rev = Some(1);
         self.reads += 1;
+        self.lists.insert(of.clone(), List { sent: self.reads, ..List::default() });
         let whole = rows.len() < LISTED;
-        self.lists.insert(of, List { rows, whole, read_at: Some(1), read: self.reads, ..List::default() });
+        self.take(of, rows, whole, 1);
     }
 }
 
@@ -211,6 +223,8 @@ impl State {
             }
             list.reading = true;
             list.stale = false;
+            self.crew_ui.hand_offs.reads += 1;
+            list.sent = self.crew_ui.hand_offs.reads;
             let payload = match &of {
                 Of::Everyone => json!({"limit": LISTED}),
                 Of::Member(id) => json!({"memberId": id, "limit": LISTED}),
@@ -244,19 +258,12 @@ impl State {
 
     pub(super) fn hand_offs_read(&mut self, of: Of, rev: i64, result: Result<Option<Value>, WsError>) {
         let ui = &mut self.crew_ui.hand_offs;
-        let list = ui.lists.entry(of).or_default();
+        let list = ui.lists.entry(of.clone()).or_default();
         list.reading = false;
         match result {
             Ok(value) => {
-                list.rows = value.as_ref().map(crew_handoffs::parse).unwrap_or_default();
-                list.whole = value.as_ref().is_some_and(crew_handoffs::whole);
-                list.read_at = Some(rev);
-                list.tries = 0;
-                ui.reads += 1;
-                list.read = ui.reads;
-                for row in &list.rows {
-                    ui.unlisted.remove(&row.id);
-                }
+                let value = value.unwrap_or_default();
+                ui.take(of, crew_handoffs::parse(&value), crew_handoffs::whole(&value), rev);
             }
             Err(e) if e.code == CLOSED => {}
             Err(e) if e.code == "unsupported" || e.code == "forbidden" || unknown_command(&e.code, &e.message) => {
