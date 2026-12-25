@@ -414,6 +414,12 @@ impl OrchestratorEngine {
                 return Err(SendError::Busy("the subagent state changed while resuming"));
             }
         }
+        let parent = meta.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(SendError::NotResumable(
+                "the subagent that started it was stopped",
+            ));
+        }
         if ledger.occupied_of_root(&meta.root) >= max as usize {
             return Err(SendError::Capacity { max });
         }
@@ -423,6 +429,7 @@ impl OrchestratorEngine {
             Starting {
                 root: meta.root.clone(),
                 parent_agent: meta.parent_agent.clone(),
+                parent_run: meta.parent_run.clone(),
                 cancel: cancel.clone(),
             },
         );

@@ -39,11 +39,20 @@ def chunk(text, sid="mock-1"):
 # does. If one with ".late" does, a switch of the mode writes that ".seen" and is
 # answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
-# value of an option of that kind.
+# value of an option of that kind. MOCK_EFFORT="<start>;<id>,<id>" offers an
+# effort option every new process starts at <start>, also for a chat it
+# resumes; MOCK_EFFORT_FAIL=1 refuses to set it.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+closes = []
 offered = [m for m in offered.split(",") if m]
 
+effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+
 def controls():
+    if efforts:
+        return {"configOptions": [{
+            "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+            "currentValue": effort, "options": [{"value": e, "name": e} for e in efforts.split(",")]}]}
     if not offered:
         return {}
     by_option = {"configOptions": [{
@@ -105,6 +114,14 @@ for line in sys.stdin:
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
+        if os.environ.get("MOCK_EFFORT_FAIL") == "1":
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock effort refused"}})
+        else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
+            effort = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/set_mode", "session/set_config_option"):
         wanted = msg["params"].get("modeId") or msg["params"].get("value")
         hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
@@ -324,6 +341,9 @@ for line in sys.stdin:
         elif text == "mode" or text.endswith("\nmode"):
             chunk("mode=" + mode, msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "effort":
+            chunk("effort=" + effort, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -342,6 +362,18 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": hung, "result": {"stopReason": "cancelled"}})
             hung = None
     elif method == "session/close":
+        time.sleep(float(os.environ.get("MOCK_CLOSE_DELAY", "0")))
+        # MOCK_CLOSE_HOLD=1: the first close waits, the second is refused, and
+        # the third answers both itself and the first.
+        closes.append(rid)
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 1:
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 2:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock close refused"}})
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1":
+            send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))

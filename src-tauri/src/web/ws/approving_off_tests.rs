@@ -204,6 +204,8 @@ async fn a_rule_can_be_turned_off_or_deleted_but_not_on() {
         preview: String::new(),
         draft: None,
         always_asks: None,
+        rule_id: None,
+        beyond_offer: false,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -459,4 +461,37 @@ async fn the_host_itself_is_never_held_back() {
     let own = json!({ "deviceId": "off-phone", "canApprove": true });
     assert_eq!(send(&phone.env, "device_set_can_approve", "host-own", own).await, None);
     assert!(phone.auth.device("off-phone").unwrap().may_approve());
+}
+
+#[tokio::test]
+async fn a_rule_offer_can_be_turned_down_but_not_accepted() {
+    use crate::crew::offers::rule_offers;
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-offers"), None).unwrap();
+    let hired_at = store.state().member("gate-offers").unwrap().created_at;
+    for n in 0..5 {
+        let at = hired_at + n;
+        let yes = json!({
+            "requestId": format!("gate-offer-{n}"), "agentId": "gate-agent", "sessionId": "gate-chat",
+            "memberId": "gate-offers", "createdAt": at, "toolCallId": "call", "kind": "edit",
+            "title": "Edit notes", "toolName": "Edit", "preview": "", "state": "answered",
+            "options": [{ "kind": "allow_once", "optionId": "once" }],
+            "answer": { "optionId": "once", "at": at, "edited": false },
+        });
+        store.requests.insert(serde_json::from_value(yes).unwrap()).unwrap();
+    }
+    let offers = || rule_offers(&store, Some("gate-offers"));
+    let answer = |answer: &str| json!({ "offerId": offers()[0].id, "answer": answer });
+    let kind = "crew_rule_offer_answer";
+    let accept = answer("accept");
+    assert!(refused(send(&phone.env, kind, "gate-offer-yes", accept.clone()).await));
+    assert!(!store.state().rules.iter().any(|rule| rule.member_id == "gate-offers"));
+    assert_eq!(offers().len(), 1);
+    // Refused before the ledger.
+    let keep = answer("keep_asking");
+    assert!(approve_before_ledger(&frame(kind, "x", &accept), &phone.env).is_some());
+    assert!(approve_before_ledger(&frame(kind, "x", &keep), &phone.env).is_none());
+    assert_eq!(send(&phone.env, kind, "gate-offer-no", keep).await, None);
+    assert!(offers().is_empty());
 }

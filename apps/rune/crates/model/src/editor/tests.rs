@@ -295,3 +295,86 @@ fn a_reload_changes_the_version_even_though_the_revision_restarts() {
     assert_eq!(docs.docs[PATH].editor.revision(), before.1);
     assert_ne!(docs.docs[PATH].version(), before);
 }
+
+/// A tab closed while its file loaded and opened again has two reads on the wire.
+#[test]
+fn a_second_read_never_replaces_the_buffer_of_an_open_file() {
+    let mut docs = Docs::default();
+    let read = || Read { content: "disk".into(), modified_at: 1.0, content_hash: Some(sha256_hex("disk")) };
+    let loaded = |result| Event::Loaded { path: "/p/a".into(), result };
+    step(&mut docs, Event::Open { path: "/p/a".into(), draft: None }, 0.0);
+    step(&mut docs, loaded(Ok(read())), 0.0);
+    docs.docs.get_mut("/p/a").expect("open").editor.reset("typed", 0.0);
+    step(&mut docs, loaded(Ok(read())), 0.0);
+    step(&mut docs, loaded(Err(("READ_ERROR".into(), "gone".into()))), 0.0);
+    assert_eq!(docs.docs["/p/a"].editor.text(), "typed");
+    assert_eq!(docs.docs["/p/a"].load, Load::Ready);
+}
+
+#[test]
+fn a_second_read_updates_an_open_file_without_edits() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("older", 1.0));
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("newer", 2.0)) }, 0.0);
+    assert_eq!(docs.docs[PATH].editor.text(), "newer");
+    assert_eq!(docs.docs[PATH].hash, Some(sha256_hex("newer")));
+}
+
+#[test]
+fn a_read_from_before_a_save_does_not_bring_the_old_text_back() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("old", 1.0));
+    type_text(&mut docs, "!");
+    step(&mut docs, Event::Save { path: PATH.into() }, 5.0);
+    step(&mut docs, Event::Written { path: PATH.into(), content: "old!".into(), result: Ok(()) }, 5.0);
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("old", 1.0)) }, 6.0);
+    assert_eq!(docs.docs[PATH].editor.text(), "old!");
+    assert_eq!(docs.docs[PATH].hash, Some(sha256_hex("old!")));
+}
+
+/// Whether the Overwrite landed is unknown, and the file doesn't hold it: the disk may have
+/// changed since the user chose, so the next save checks it.
+#[test]
+fn an_overwrite_whose_reply_was_lost_is_not_repeated_unasked() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("disk", 1.0));
+    type_text(&mut docs, "!");
+    step(&mut docs, Event::Overwrite { path: PATH.into() }, 0.0);
+    let content = || "disk!".to_owned();
+    let lost = Err(("NETWORK_ERROR".into(), "gone".into()));
+    let fx = step(&mut docs, Event::Written { path: PATH.into(), content: content(), result: lost }, 0.0);
+    assert_eq!(fx, [Effect::ReadBack { path: PATH.into(), content: content() }]);
+    step(&mut docs, Event::ReadBack { path: PATH.into(), content: content(), disk: Some("theirs".into()) }, 0.0);
+    let fx = step(&mut docs, Event::Save { path: PATH.into() }, 0.0);
+    assert_eq!(fx, [Effect::Write { path: PATH.into(), content: content(), expected: Some(sha256_hex("disk")) }]);
+}
+
+#[test]
+fn another_try_after_a_failed_overwrite_still_overwrites() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("disk", 1.0));
+    type_text(&mut docs, "!");
+    let write = [Effect::Write { path: PATH.into(), content: "disk!".into(), expected: None }];
+    assert_eq!(step(&mut docs, Event::Overwrite { path: PATH.into() }, 0.0), write);
+    let failed = Err(("WRITE_ERROR".into(), "disk full".into()));
+    step(&mut docs, Event::Written { path: PATH.into(), content: "disk!".into(), result: failed }, 0.0);
+    assert_eq!(step(&mut docs, Event::Save { path: PATH.into() }, 0.0), write);
+
+    // Once it lands, the next save checks the disk again.
+    step(&mut docs, Event::Written { path: PATH.into(), content: "disk!".into(), result: Ok(()) }, 0.0);
+    type_text(&mut docs, "!");
+    let next = Effect::Write { path: PATH.into(), content: "disk!!".into(), expected: Some(sha256_hex("disk!")) };
+    assert_eq!(step(&mut docs, Event::Save { path: PATH.into() }, 0.0), [next]);
+}
+
+#[test]
+fn a_file_renamed_while_it_loads_is_read_at_its_new_path() {
+    let mut docs = Docs::default();
+    step(&mut docs, Event::Open { path: "/p/a".into(), draft: None }, 0.0);
+    let fx = step(&mut docs, Event::Rename { from: "/p/a".into(), to: "/p/b".into() }, 0.0);
+    assert_eq!(fx, [Effect::Read { path: "/p/b".into() }]);
+    let read = Read { content: "disk".into(), modified_at: 1.0, content_hash: Some(sha256_hex("disk")) };
+    step(&mut docs, Event::Loaded { path: "/p/b".into(), result: Ok(read) }, 0.0);
+    let fx = step(&mut docs, Event::Rename { from: "/p/b".into(), to: "/p/c".into() }, 0.0);
+    assert_eq!(fx, [], "an open file keeps its buffer");
+}

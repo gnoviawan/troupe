@@ -98,7 +98,7 @@ import {
   withSessionResumeError,
   withSwitchMarker
 } from '../helpers'
-import { noteHistoryHead } from '../history-head'
+import { noteDurableHistory, noteHistoryHead } from '../history-head'
 import {
   forgetHostReports,
   hostReportAfter,
@@ -184,6 +184,7 @@ function installableTranscript(
 ): { messages: ChatMessage[]; toolCalls: ToolCall[]; switches: AgentSwitchRecord[] } {
   noteHistoryWatermark(sessionId, payload)
   const installed = projectTranscript(payload, options)
+  noteDurableHistory(sessionId, installed.messages[0])
   // A head-anchored payload with no earlier agent bands starts the chat: its
   // first message is the history's head (Notes reads this to tell a missing
   // source from one in older, unloaded history).
@@ -937,7 +938,8 @@ async function openHistorySessionInner(
         worktreePath: meta.worktreePath,
         worktreeBranch: meta.worktreeBranch,
         // An open crew chat works as a quick chat; only the lists tell them apart.
-        kind: meta.kind && ('quick' as const)
+        kind: meta.kind && ('quick' as const),
+        ...(meta.crew ? { crew: true as const } : {})
       }
     },
     messages: { ...s.messages, [id]: trimLiveWindow(installed.messages, id) },
@@ -1838,6 +1840,7 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
               creationOptionDefaults:
                 existing?.creationOptionDefaults ??
                 creationOptionDefaultsFrom({
+                  agentId,
                   modes: outcome.modes ?? existing?.modes,
                   models: outcome.models ?? existing?.models,
                   configOptions: outcome.configOptions ?? existing?.configOptions

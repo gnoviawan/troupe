@@ -8,6 +8,7 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::list::scroller;
 use super::options::{Controls, effort_stop, inline_width, stops_of};
 use super::rows::{ROW_PX, Scale, agent_glyph_or_bot, section_label};
@@ -192,5 +193,5 @@ pub(super) fn more_options<S: 'static>(
     let stops = if spec.disabled { Vec::new() } else { stops_of(key, &options.more) };
     let controls = Controls { t, spec, hooks, stops: Rc::from(stops) };
     let list = scroller(format!("{key}-options")).gap(1.0).children(controls.rows(&options.more, layer)).children(foot);
-    Some(col().w_full().grow(1.0).shrink().min_h(0.0).child(back).child(list))
+    Some(col().w_full().grow(1.0).shrink().min_h(0.0).child(back).child(list.thin_bar(t)))
 }

@@ -344,6 +344,10 @@ pub fn restart_binary(binary_path: &Path) -> Result<()> {
             .skip(1)
             .filter(|arg| arg != "--check-update")
             .collect();
+        // `exec` ends this process before the save at shutdown.
+        if let Some(crew) = crate::crew::installed() {
+            crew.save_rule_uses();
+        }
         let error = std::process::Command::new(binary_path).args(&args).exec();
         // `exec` only returns on failure.
         Err(anyhow!(

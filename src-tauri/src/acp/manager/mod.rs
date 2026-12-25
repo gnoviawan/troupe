@@ -77,13 +77,16 @@ pub(crate) use gates::{
     gate_mcp_servers, is_claude_agent_acp, ApiKey, AuthCredential, ConfigOptionValue,
     GatewayAuthInput, SubagentSessions,
 };
+mod handover;
 mod history;
 mod import_session_history;
+mod late_record;
 mod launch;
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod native_subagents;
+mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
 mod subagent_settle;
@@ -335,6 +338,9 @@ enum AcpCommand {
     },
     CloseSession {
         session_id: SessionId,
+        /// Refuse the close when the agent works on the session, instead of
+        /// ending that work. A refusal changes nothing.
+        only_idle: Option<launch::LeftCopy>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     DisposeEphemeralSession {
@@ -728,7 +734,13 @@ pub struct AcpManager {
     /// leave this inactive.
     antigravity_agent: Arc<crate::acp::antigravity_agent::AntigravityAgentService>,
     launches: Mutex<HashMap<AgentId, AgentLaunch>>,
-    recipes: Mutex<HashMap<SessionId, LaunchRecipe>>,
+    recipes: Arc<Mutex<HashMap<SessionId, LaunchRecipe>>>,
+    /// The recipes of agents that still hold a chat which reopened on another
+    /// agent, oldest first. The newest live one is used again once the agent
+    /// of `recipes` stops (see `forget_recipes_without_agent`).
+    earlier_recipes: launch::EarlierRecipes,
+    /// Host records of chats with no history writer, waiting for one.
+    late_records: Arc<late_record::LateRecords>,
     /// Chats whose launch recipe must survive an idle reap. Both the Claude
     /// and the Codex limit supervisors hold a chat here while it waits for
     /// its limit to reset, and release it when that wait ends.
@@ -791,7 +803,9 @@ impl AcpManager {
                 crate::acp::antigravity_agent::AntigravityAgentService::without_host_state(),
             ),
             launches: Mutex::new(HashMap::new()),
-            recipes: Mutex::new(HashMap::new()),
+            recipes: Arc::default(),
+            earlier_recipes: Arc::default(),
+            late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
@@ -858,7 +872,9 @@ impl AcpManager {
                 crate::acp::antigravity_agent::AntigravityAgentService::without_host_state(),
             ),
             launches: Mutex::new(HashMap::new()),
-            recipes: Mutex::new(HashMap::new()),
+            recipes: Arc::default(),
+            earlier_recipes: Arc::default(),
+            late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
@@ -2000,8 +2016,10 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2011,12 +2029,18 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            if let Some(restoring) = restoring {
+                restoring.opened();
+                self.restore_options(agent_id, &session_id, &saved, reopen)
+                    .await;
+            }
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
             }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
+            let left = self.keep_left_recipes(agent_id, &session_id).await;
             self.record_launch_recipe(
                 agent_id,
                 &session_key,
@@ -2024,6 +2048,7 @@ impl AcpManager {
                 mcp_servers,
                 directories,
             );
+            self.close_left_copies(agent_id, &session_id, left).await;
         }
         outcome
     }
@@ -2099,7 +2124,8 @@ impl AcpManager {
     /// accept prompts on the same session (the reload-duplicate scenario: the
     /// original agent is still streaming, a fresh `spawn_agent` + `resume`
     /// would race it). Same-session-ownership (the agent itself owns it) and
-    /// idle owners pass through — the driver-side `ReopenReservation` admission
+    /// idle owners pass through, and an idle owner's copy is closed once this
+    /// agent has the chat (`handover`, #3501) — the driver-side `ReopenReservation` admission
     /// still rejects overlapping turns on the SAME agent.
     pub async fn resume_session(
         &self,
@@ -2174,8 +2200,10 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2183,12 +2211,18 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            if let Some(restoring) = restoring {
+                restoring.opened();
+                self.restore_options(agent_id, &session_id, &saved, reopen)
+                    .await;
+            }
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
             }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
+            let left = self.keep_left_recipes(agent_id, &session_id).await;
             self.record_launch_recipe(
                 agent_id,
                 &session_key,
@@ -2196,6 +2230,7 @@ impl AcpManager {
                 mcp_servers,
                 directories,
             );
+            self.close_left_copies(agent_id, &session_id, left).await;
         }
         outcome
     }
@@ -2320,7 +2355,7 @@ impl AcpManager {
         gate_close_session(&caps)?;
         let tx = self.command_tx(agent_id)?;
         let closed_session = session_id.0.clone();
-        let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, reply }).await;
+        let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, only_idle: None, reply }).await;
         // A closed chat stops its orchestrated subagents, whatever the agent
         // answered: their own agents are private and would otherwise keep
         // running unnoticed. A chat that moved to another agent is not
@@ -2452,6 +2487,7 @@ impl AcpManager {
         if content.is_empty() {
             return Err("prompt content must not be empty".to_string());
         }
+        self.options_restored(agent_id, &session_id).await?;
         let tx = self.command_tx(agent_id)?;
         // A turn of a durable chat (one with an accept hook) ends its
         // scheduled resume. The driver runs the hook before the agent sees
@@ -2674,32 +2710,7 @@ impl AcpManager {
         agent_id: &AgentId,
         session_id: &SessionId,
     ) -> Result<(), String> {
-        let other_owners: Vec<AgentId> = {
-            let agents = self.agents.lock();
-            agents
-                .keys()
-                .filter(|id| *id != agent_id)
-                .cloned()
-                .collect()
-        };
-        for owner in other_owners {
-            // Ownership + turn state both come from the owner's own driver —
-            // the authoritative sources (`OwnsSession`/`IsTurnActive`).
-            let owned = match self.owns_session(&owner, session_id.clone()).await {
-                Ok(owned) => owned,
-                Err(error) => {
-                    // The candidate owner vanished mid-query (crash/kill); it
-                    // cannot hold a live turn — skip it.
-                    log::debug!(
-                        "[acp] ownership query failed for agent {}: {error}",
-                        owner.0
-                    );
-                    continue;
-                }
-            };
-            if !owned {
-                continue;
-            }
+        for owner in self.other_holders(agent_id, session_id).await {
             let turn_active = self
                 .is_turn_active(&owner, session_id.clone())
                 .await
