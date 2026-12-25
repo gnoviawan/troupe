@@ -140,6 +140,12 @@ export function createWebPersistenceApi(opts?: {
   const pendingDebounce = new Map<string, PendingDebounceEntry>()
   /** Last revision seen per host key; present = the key was read/written in this page. */
   const revisions = new Map<string, number>()
+  /**
+   * The revision of the shared record the page last showed or stored. A read
+   * after a failed write moves only `revisions`: the page never saw that value,
+   * so it must not delete it.
+   */
+  const seenRevisions = new Map<string, number>()
   /** Host keys whose last read failed with something other than KEY_NOT_FOUND. */
   const unhydrated = new Set<string>()
   /** Last known stored (wrapped) value of shared/cas keys: the default `expected`. */
@@ -390,6 +396,7 @@ export function createWebPersistenceApi(opts?: {
     const raw = reply?.value ?? null
     unhydrated.delete(logicalKey)
     revisions.set(logicalKey, raw === null ? 0 : revision)
+    seenRevisions.set(logicalKey, raw === null ? 0 : revision)
     if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
     if (scopeOf(logicalKey) === 'sharedLww') {
       lww.read(logicalKey, raw === null ? undefined : unwrap(raw))
@@ -554,7 +561,10 @@ export function createWebPersistenceApi(opts?: {
       // The page doesn't hold another device's fields yet: the watch's frame brings them.
       const holds = scope !== 'sharedLww' || deepEqual(stored, write.asked)
       watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
-      if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
+      if (typeof reply?.revision === 'number') {
+        revisions.set(logicalKey, reply.revision)
+        seenRevisions.set(logicalKey, reply.revision)
+      }
       // What is stored is now what this page wrote, so it is known again.
       unhydrated.delete(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
@@ -584,7 +594,7 @@ export function createWebPersistenceApi(opts?: {
       let intent = ''
       let kind = ''
       if (scope === 'sharedLww') {
-        payload.baseRevision = revisions.get(logicalKey) ?? 0
+        payload.baseRevision = seenRevisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
         const expected = casValues.get(logicalKey) ?? null
         kind = 'store_cas_delete'
@@ -602,7 +612,10 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
-      if (scope !== 'device') revisions.set(logicalKey, 0)
+      if (scope !== 'device') {
+        revisions.set(logicalKey, 0)
+        seenRevisions.set(logicalKey, 0)
+      }
       lww.deleted(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()

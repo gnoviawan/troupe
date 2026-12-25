@@ -48,6 +48,25 @@ function uncontested(held: Record<string, unknown>, now: unknown, sent: unknown)
   return out
 }
 
+/**
+ * `wanted`, where a field another device changed since `held` keeps its value:
+ * the page was told that its own change of it failed. A field that holds what
+ * `sent` stored was changed by this page alone.
+ */
+function unsentOver(
+  held: Record<string, unknown>,
+  now: unknown,
+  sent: unknown,
+  wanted: unknown
+): unknown {
+  if (!isRecord(now) || !isRecord(sent) || !isRecord(wanted)) return wanted
+  const out = { ...wanted }
+  for (const [field, value] of Object.entries(now)) {
+    if (!deepEqual(held[field], value) && !deepEqual(sent[field], value)) out[field] = value
+  }
+  return out
+}
+
 /** A write of a record on its way to the host. */
 export interface LwwWrite {
   /** The record its changes count from. */
@@ -124,9 +143,9 @@ export class SharedLwwBook {
     if (now !== undefined && !records && !deepEqual(now, sent)) return false
     const held = this.held.get(key)
     const agreed = isRecord(held) ? held : {}
-    // First what the failed write changed, then what the page changed after it.
+    // First what the failed write changed, then the changes after it that could not be sent.
     const withSent = merge(agreed, now, uncontested(agreed, now, sent)) ?? sent
-    const under = merge(sent, withSent, wanted) ?? wanted
+    const under = merge(sent, withSent, unsentOver(agreed, now, sent, wanted)) ?? wanted
     this.owed.set(key, { sent: now ?? under, wanted: under })
     this.set(this.held, key, now)
     return true

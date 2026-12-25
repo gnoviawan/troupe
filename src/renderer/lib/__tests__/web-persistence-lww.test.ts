@@ -327,6 +327,47 @@ describe('shared/lww writes', () => {
     expect(host.record).toEqual({ a: 3, b: 3 })
   })
 
+  it("lets another device's value stand over a change that could not be sent", async () => {
+    host.set('a', 0)
+    host.set('b', 0)
+    host.set('c', 0)
+    const api = createApi()
+    await readFirst(api)
+    void api.write(KEY, { a: 1, b: 0, c: 0 })
+    await onTheWire()
+    host.drop(0)
+    const unsent = api.write(KEY, { a: 1, b: 1, c: 0 })
+    await onTheWire()
+    host.drop(0)
+    expect((await unsent).success).toBe(false)
+    host.set('b', 2)
+    void api.write(KEY, { a: 1, b: 1, c: 1 })
+    await settle()
+    expect(host.record).toEqual({ a: 1, b: 2, c: 1 })
+  })
+
+  it('deletes only the record the page has seen', async () => {
+    host.set('icon', 'mine')
+    const api = createApi()
+    await readFirst(api)
+    const seen = host.revision
+    void api.write(KEY, { icon: 'new' })
+    await onTheWire()
+    host.drop(0)
+    host.set('icon', 'theirs')
+    void api.write(KEY, { icon: 'newer' })
+    await onTheWire()
+    host.answer()
+    await onTheWire()
+    host.drop(0)
+    void api.delete(KEY)
+    await onTheWire()
+    expect(host.wire[0].request).toMatchObject({
+      type: 'store_delete',
+      payload: { baseRevision: seen }
+    })
+  })
+
   it('leaves a list another device changed after a lost write to the host', async () => {
     host.list = ['a']
     host.revision = 1
