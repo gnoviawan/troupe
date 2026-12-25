@@ -465,14 +465,20 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/examples/theme-swatches --scene termul --snap theme-swatches-Linux.png
 
-      # `cargo test` builds troupe-dev's libraries but not its binary (it has no
-      # integration tests). With no TROUPE_SERVER_URL it draws the shell frame
-      # unconnected.
+      # `cargo test` builds the libraries of troupe-dev and troupe-rune but not their
+      # binaries (they have no integration tests). The same package and feature
+      # selection only links them; `-p troupe-dev` resolves other features and
+      # compiles the shell again.
+      - name: Build the snapshot binaries (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: cargo build --workspace --all-features --bins
+
+      # With no TROUPE_SERVER_URL it draws the shell frame unconnected.
       - name: Snapshot the Troupe shell (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-dev
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
@@ -482,7 +488,6 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-desktop
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           TROUPE_RUNE_DATA_DIR="$RUNNER_TEMP/troupe-rune" VK_ICD_FILENAMES="$icd" \
             ./target/debug/troupe-rune --snap troupe-rune-Linux.png
