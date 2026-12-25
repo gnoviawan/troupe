@@ -92,3 +92,19 @@ fn every_named_colour_reads_as_words_in_every_theme() {
         }
     }
 }
+
+#[test]
+fn a_shape_filled_with_surface_is_a_tint_its_label_reads_on() {
+    use super::super::paint;
+    use crate::paint::contrast;
+    for t in theme::all() {
+        let filled = |name| paint::filling(t, name).expect("a colour");
+        let (tint, card) = (filled("surface"), t.colors.card);
+        let mix = |over: f32, under: f32| over * tint.a + under * (1.0 - tint.a);
+        let shown = rune::Color { r: mix(tint.r, card.r), g: mix(tint.g, card.g), b: mix(tint.b, card.b), a: 1.0 };
+        let ratio = contrast(t.colors.foreground, shown);
+        assert!(ratio >= 4.5, "{}: {ratio}", t.name);
+        assert_eq!(filled("surface-strong"), t.colors.muted, "the theme's own pair");
+        assert_eq!(filled("info"), paint::ink(t, "info").expect("a colour"), "the others keep their own");
+    }
+}
