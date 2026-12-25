@@ -582,14 +582,13 @@ export const handoffOnlyTurnIds = new Set<string>()
 
 /**
  * Chats whose last prompt came from another device while they were stopped
- * here. That prompt is not the one that failed, so a Retry sends nothing. The
- * chat's next prompt decides again.
+ * here. That prompt is not the one that failed, so a Retry sends nothing.
  */
 export const chatsContinuedElsewhere = new Set<SessionId>()
 
-/** A prompt landed in the chat. While the chat is stopped here, it is another device's. */
-export function noteLastPrompt(sessionId: SessionId, whileStopped: boolean): void {
-  if (whileStopped) chatsContinuedElsewhere.add(sessionId)
+/** Runs for each new last prompt of a chat, and when its transcript goes. */
+export function setContinuedElsewhere(sessionId: SessionId, continued: boolean): void {
+  if (continued) chatsContinuedElsewhere.add(sessionId)
   else chatsContinuedElsewhere.delete(sessionId)
 }
 

@@ -51,6 +51,7 @@ import {
   mayStartChunkMessage,
   mergeAgentConfigOptions,
   newId,
+  plainLastError,
   SWITCH_SPLICE_ID_PREFIX,
   sessionTurnBusy,
   toolIntervened,
@@ -77,11 +78,11 @@ import {
   MAX_COMMIT_MESSAGE_RESPONSE_CHARS,
   MAX_TERMINAL_ASSIST_RESPONSE_CHARS,
   nextSeq,
-  noteLastPrompt,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  setContinuedElsewhere,
   terminalAssistCollectors
 } from '../shared-state'
 import { appendSubagentChunk, withSubagentIngest } from '../subagent-transcript'
@@ -883,6 +884,7 @@ export function dropSessionTranscriptState(
   sessionId: SessionId
 ): SessionTranscriptState {
   dropSessionBookkeeping(sessionId)
+  setContinuedElsewhere(sessionId, false)
   for (const call of state.toolCalls[sessionId] ?? []) {
     clampedToolCallIds.delete(clampLogKey(call.toolCallId))
   }
@@ -1462,26 +1464,34 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {}),
         ...(subagentUpdate ? { subagentUpdate } : {})
       }
-      if (!session.replaying) {
-        const stopped =
-          session.status === 'error' ||
-          session.status === 'closed' ||
-          s.agentStatus[session.agentId] === 'error'
-        noteLastPrompt(e.sessionId, !duplicate && stopped)
-      }
+      const stopped =
+        session.status === 'error' ||
+        session.status === 'closed' ||
+        s.agentStatus[session.agentId] === 'error'
+      // A subagent's report comes from the host: nobody went on with the chat.
+      const goesOn = !session.replaying && !subagentUpdate
+      if (goesOn) setContinuedElsewhere(e.sessionId, !duplicate && stopped)
       if (duplicate) return {}
+      // The error is about an earlier prompt, and its Retry would now send this one.
+      const errorOutdated = goesOn && !stopped && Boolean(session.lastError)
       return {
         messages: { ...s.messages, [e.sessionId]: [...list, message] },
-        sessions: markTurnActive
-          ? {
-              ...s.sessions,
-              [e.sessionId]: {
-                ...session,
-                activeTurn: true,
-                openTurnId: e.turnId ? `turn:${e.turnId}` : session.openTurnId
+        sessions:
+          markTurnActive || errorOutdated
+            ? {
+                ...s.sessions,
+                [e.sessionId]: {
+                  ...session,
+                  ...(errorOutdated ? plainLastError(null) : {}),
+                  ...(markTurnActive
+                    ? {
+                        activeTurn: true,
+                        openTurnId: e.turnId ? `turn:${e.turnId}` : session.openTurnId
+                      }
+                    : {})
+                }
               }
-            }
-          : s.sessions
+            : s.sessions
       }
     })
   },

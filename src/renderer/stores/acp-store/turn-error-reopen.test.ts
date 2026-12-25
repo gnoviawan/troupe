@@ -79,6 +79,7 @@ vi.mock('@/lib/api', async (importActual) => {
 })
 
 import { toast } from 'sonner'
+import type { ContentBlock } from '@/lib/acp-api'
 import type { AcpTransport } from '@/lib/acp-transport'
 import { _resetAcpTransportForTests, _setAcpTransportForTests } from '@/lib/acp-transport'
 import { describeProviderFailure } from '@/lib/agents/acp-spawn-errors'
@@ -483,6 +484,34 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
     return { ...persistedRecord('active'), messages }
   }
 
+  function crash(): void {
+    const agentId = useAcpStore.getState().sessions[SESSION].agentId
+    useAcpStore.getState()._onAgentCrashed({ agentId, sessionId: SESSION, message: 'boom' })
+  }
+
+  /** A prompt that this client did not send reaches it. */
+  function promptArrives(
+    turnId: string,
+    content: ContentBlock[] = [{ type: 'text', text: turnId }],
+    agentId = OWNER
+  ): void {
+    useAcpStore.getState()._onUserPrompt({ agentId, sessionId: SESSION, turnId, content })
+  }
+
+  /** What the host sends when a subagent reports back. */
+  const SUBAGENT_REPORT = [
+    {
+      type: 'text',
+      text: 'wake',
+      _meta: {
+        'troupe.dev/subagentUpdate': {
+          version: 1,
+          items: [{ kind: 'settled', runId: 'r1', title: 'T', agentName: 'A', state: 'completed' }]
+        }
+      }
+    }
+  ] as ContentBlock[]
+
   it('Retry sends the prompt that failed when a full disk kept it out of the history', async () => {
     const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
     _setAcpTransportForTests(transport)
@@ -524,20 +553,170 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
       [SESSION]: savedPrompts(['do the thing', 'from the phone'])
     })
     _setAcpTransportForTests(transport)
-    const store = useAcpStore.getState()
 
-    store._onAgentCrashed({ agentId: OWNER, sessionId: SESSION, message: 'boom' })
-    store._onUserPrompt({
-      agentId: FRESH_AGENT,
-      sessionId: SESSION,
-      turnId: 'from the phone',
-      content: [{ type: 'text', text: 'from the phone' }]
-    })
-    await store.retryCrashedSession(SESSION)
+    crash()
+    promptArrives('from the phone')
+    await useAcpStore.getState().retryCrashedSession(SESSION)
 
     expect(transport.sendPrompt).not.toHaveBeenCalled()
     expect(useAcpStore.getState().sessions[SESSION].status).toBe('active')
     expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('Retry sends nothing when another device sent the same text after the failed prompt', async () => {
+    const saved = [
+      userMessage('m1', 'do the thing', 1),
+      userMessage('turn:t1', 'continue', 2),
+      userMessage('turn:p1', 'continue', 3)
+    ]
+    const transport = fakeWebTransport([], {
+      [SESSION]: { ...persistedRecord('active'), messages: saved }
+    })
+    _setAcpTransportForTests(transport)
+    showPrompt('continue', 'turn:t1')
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(shownPrompts()).toEqual(['do the thing', 'continue', 'continue'])
+    expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('a second Retry sends the prompt again when only its first attempt is saved', async () => {
+    const transport = fakeWebTransport([], {
+      [SESSION]: savedPrompts(['do the thing', 'and now this'])
+    })
+    _setAcpTransportForTests(transport)
+    showPrompt('and now this')
+
+    crash()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+    crash()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(2)
+    expect(transport.sendPrompt.mock.calls[1][2]).toBe('and now this')
+    expect(shownPrompts()).toEqual(['do the thing', 'and now this'])
+  })
+
+  it('Retry works for the next own prompt after another device went on', async () => {
+    const transport = fakeWebTransport([], {
+      [SESSION]: savedPrompts(['do the thing', 'from the phone'])
+    })
+    _setAcpTransportForTests(transport)
+
+    crash()
+    promptArrives('from the phone')
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+    transport.sendPrompt.mockRejectedValueOnce(new Error('unknown agent'))
+    await useAcpStore
+      .getState()
+      .sendPrompt(SESSION, 'my next prompt')
+      .catch(() => undefined)
+    crash()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(2)
+    expect(transport.sendPrompt.mock.calls[1][2]).toBe('my next prompt')
+    expect(shownPrompts()).toEqual(['do the thing', 'from the phone', 'my next prompt'])
+  })
+
+  it('Retry works in a chat that was closed and opened again after another device went on', async () => {
+    const transport = fakeWebTransport([], {
+      [SESSION]: savedPrompts(['do the thing', 'from the phone'])
+    })
+    _setAcpTransportForTests(transport)
+
+    crash()
+    promptArrives('from the phone')
+    await useAcpStore.getState().closeSession(SESSION)
+    await useAcpStore.getState().openHistorySession(SESSION)
+    crash()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(1)
+  })
+
+  it('Retry does not stop the turn that another device runs on the retired agent', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
+    _setAcpTransportForTests(transport)
+
+    retireOnAuthRequired()
+    promptArrives('from the phone')
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.killAgent).not.toHaveBeenCalled()
+    expect(transport.closeSession).not.toHaveBeenCalled()
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().sessions[SESSION].activeTurn).toBe(true)
+    expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('Retry sends the failed prompt when a subagent reported back while the chat was stopped', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
+    _setAcpTransportForTests(transport)
+
+    retireOnAuthRequired()
+    promptArrives('w1', SUBAGENT_REPORT)
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(1)
+    expect(transport.sendPrompt.mock.calls[0][2]).toBe('do the thing')
+  })
+
+  it("another device's prompt in a live chat takes the error of an earlier prompt away", () => {
+    failTurn()
+    promptArrives('from the phone')
+
+    const session = useAcpStore.getState().sessions[SESSION]
+    expect(session.lastError).toBeNull()
+    expect(session.lastErrorCode).toBeNull()
+    expect(session.lastErrorData).toBeUndefined()
+    expect(session.activeTurn).toBe(true)
+  })
+
+  it('the error stays when a subagent reports back in a live chat', () => {
+    failTurn()
+    promptArrives('w1', SUBAGENT_REPORT)
+
+    expect(useAcpStore.getState().sessions[SESSION].lastError).toBe('Internal error')
+  })
+
+  it('a restart that sends nothing adds no bubble to a chat whose saved tail holds no prompt', async () => {
+    const reply: ChatMessage = { ...userMessage('a9', 'step nine', 9), role: 'agent' }
+    const transport = fakeWebTransport([], {
+      [SESSION]: { ...persistedRecord('active'), messages: [{ ...reply, id: 'seq-9' }] }
+    })
+    _setAcpTransportForTests(transport)
+    useAcpStore.setState((s) => ({ messages: { [SESSION]: [...s.messages[SESSION], reply] } }))
+
+    await useAcpStore.getState().retryCrashedSession(SESSION, { resend: false })
+
+    expect(shownPrompts()).toEqual(['step nine'])
+  })
+
+  it('a chat that was closed during a Retry gets no transcript back', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
+    let started: (agent: unknown) => void = () => {}
+    transport.spawnAgent.mockReturnValue(
+      new Promise((resolve) => {
+        started = resolve
+      })
+    )
+    _setAcpTransportForTests(transport)
+
+    crash()
+    const retry = useAcpStore
+      .getState()
+      .retryCrashedSession(SESSION)
+      .catch(() => undefined)
+    await vi.waitFor(() => expect(transport.spawnAgent).toHaveBeenCalled())
+    await useAcpStore.getState().closeSession(SESSION)
+    started({ agentId: FRESH_AGENT, capabilities: { loadSession: true } })
+    await retry
+
+    expect(useAcpStore.getState().messages[SESSION]).toBeUndefined()
   })
 
   it('Retry sends a repeated prompt under its own bubble when only the first one is saved', async () => {

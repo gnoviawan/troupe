@@ -402,9 +402,11 @@ function withFailedPromptLast(history: ChatMessage[], shown: ChatMessage[]): Cha
   const end = lastOwnUserPrompt(history) ?? history.at(-1)
   if (end) {
     const newestFirst = [...shown].reverse()
+    // Another device can send the same text: two turns are two prompts.
+    const isTurn = (row: ChatMessage): boolean => row.id.startsWith('turn:')
     const known =
-      newestFirst.find((message) => message.id === end.id) ??
-      newestFirst.find((message) => isPersistedTwin(end, message, false))
+      newestFirst.find((row) => row.id === end.id || row.resentFrom === end.id) ??
+      newestFirst.find((row) => !(isTurn(row) && isTurn(end)) && isPersistedTwin(end, row, false))
     if (!known) return null
     if (known.id === failed.id) return history
   }
@@ -2089,7 +2091,7 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
       // Read before the reopen installs the saved history, which can lack the
       // prompt that failed.
       const shown = get().messages[sessionId] ?? []
-      let wentOn = false
+      let wentOn = chatsContinuedElsewhere.has(sessionId)
       // A turn error retired this chat's agent, but the process still runs
       // and owns the session, so a web reopen would adopt it again. Release
       // it first. Stop the process, or close only this session when other
@@ -2102,6 +2104,11 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         get().agentStatus[session.agentId] === 'error' &&
         !reloadInFlight.has(sessionId)
       ) {
+        // Another device's turn runs on that agent: a release would stop it.
+        if (wentOn && sessionTurnBusy(session)) {
+          toast.error('Could not retry. Try again.')
+          return
+        }
         releasing = true
         reloadInFlight.add(sessionId)
         if (liveSiblingCount(get().sessions, sessionId, session.agentId) === 0) {
@@ -2136,12 +2143,15 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         await get().openHistorySession(sessionId, { forceNewAgent: true })
       } finally {
         if (releasing) reloadInFlight.delete(sessionId)
-        // Also when the reopen failed: the prompt must not leave the screen.
-        const history = get().messages[sessionId] ?? []
-        const restored = withFailedPromptLast(history, shown)
-        wentOn = !restored
-        if (restored && restored !== history && get().sessions[sessionId]) {
-          set((s) => ({ messages: { ...s.messages, [sessionId]: restored } }))
+        // Also when the reopen failed: the prompt must not leave the screen. A
+        // chat that was closed meanwhile has no transcript to put it in.
+        const history = get().messages[sessionId]
+        if (history && !wentOn && options?.resend !== false) {
+          const restored = withFailedPromptLast(history, shown)
+          wentOn = !restored
+          if (restored && restored !== history) {
+            set((s) => ({ messages: { ...s.messages, [sessionId]: restored } }))
+          }
         }
       }
       // Reopen failed (still closed / no live agent): leave the recovered

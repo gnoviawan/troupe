@@ -364,21 +364,134 @@ fn a_retry_sends_nothing_when_the_chat_went_on_after_the_failed_prompt() {
     }
 }
 
+/// A prompt that this client did not send reaches it.
+fn prompt_arrives(s: &mut State, turn_id: &str, block: Value) {
+    let event = UserPromptEvent { session_id: "s1".into(), turn_id: Some(turn_id.into()), content: Some(vec![block]) };
+    run(s, Event::UserPrompt(event, None));
+}
+
+fn from_the_phone() -> Value {
+    json!({ "type": "text", "text": "from the phone" })
+}
+
+/// What the host sends when a subagent reports back.
+fn subagent_report() -> Value {
+    let item = json!({ "kind": "settled", "runId": "r1", "title": "T", "agentName": "A", "state": "completed" });
+    json!({ "type": "text", "text": "wake", "_meta": { "troupe.dev/subagentUpdate": { "version": 1, "items": [item] } } })
+}
+
+/// The chat stops, and another device goes on with it.
+fn continued_elsewhere() -> State {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "error", "lastError": "Error: crashed" })) }));
+    prompt_arrives(&mut s, "p1", from_the_phone());
+    assert_eq!(shown(&s), [("turn:t0", "hello"), ("turn:p1", "from the phone")]);
+    s
+}
+
+/// The chat stops again; its Retry reopens it with `saved`.
+fn retry_again(s: &mut State, saved: Vec<ChatMessage>) -> Vec<Effect> {
+    s.sessions.get_mut("s1").expect("the chat").status = SessionStatus::Error;
+    run(s, Event::RetryCrashedSession("s1".into(), None));
+    s.messages.insert("s1".into(), saved);
+    finish_retry(s)
+}
+
 #[test]
 fn a_retry_does_not_run_a_prompt_that_another_device_sent_while_the_chat_was_stopped() {
-    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "error", "lastError": "Error: crashed" })) }));
-    let phone = UserPromptEvent {
-        session_id: "s1".into(),
-        turn_id: Some("p1".into()),
-        content: Some(vec![json!({ "type": "text", "text": "from the phone" })]),
-    };
-    run(&mut s, Event::UserPrompt(phone, None));
-    assert_eq!(shown(&s), [("turn:t0", "hello"), ("turn:p1", "from the phone")]);
+    let mut s = continued_elsewhere();
     run(&mut s, Event::RetryCrashedSession("s1".into(), None));
 
     let fx = finish_retry(&mut s);
     assert!(dispatched(&fx).is_none(), "{fx:?}");
     assert_eq!(toast(&fx), Some("Could not retry. Try again."));
+}
+
+#[test]
+fn a_retry_sends_nothing_when_another_device_sent_the_same_text_after_the_failed_prompt() {
+    let shown = vec![prompt("turn:t0", "hello"), prompt("turn:t1", "continue")];
+    let saved = [shown.clone(), vec![prompt("turn:p1", "continue")]].concat();
+    let (s, fx) = retried(shown, saved.clone());
+    assert!(dispatched(&fx).is_none(), "{fx:?}");
+    assert_eq!(toast(&fx), Some("Could not retry. Try again."));
+    assert_eq!(s.messages["s1"], saved);
+}
+
+#[test]
+fn a_second_retry_sends_the_prompt_again_when_only_its_first_attempt_is_saved() {
+    let saved = vec![prompt("turn:t0", "hello"), prompt("turn:t1", "and now this")];
+    let (mut s, fx) = retried(saved.clone(), saved.clone());
+    let (first, ..) = dispatched(&fx).expect("the resend");
+    assert_eq!(s.messages["s1"][1].id, format!("turn:{first}"));
+
+    let fx = retry_again(&mut s, saved);
+    let (_, blocks, _) = dispatched(&fx).expect("the second resend");
+    assert_eq!(blocks, [json!({ "type": "text", "text": "and now this" })]);
+    assert_eq!(s.messages["s1"].len(), 2, "no second bubble");
+}
+
+#[test]
+fn a_retry_works_for_the_next_own_prompt_after_another_device_went_on() {
+    let mut s = continued_elsewhere();
+    s.sessions.get_mut("s1").expect("the chat").active_turn = false;
+    s.sessions.get_mut("s1").expect("the chat").open_turn_id = None;
+    let fx = run(&mut s, Event::SendPrompt("s1".into(), "my next prompt".into()));
+    assert!(dispatched(&fx).is_some(), "{fx:?}");
+
+    let saved = s.messages["s1"].clone();
+    let (_, blocks, _) = dispatched(&retry_again(&mut s, saved)).expect("the resend");
+    assert_eq!(blocks, [json!({ "type": "text", "text": "my next prompt" })]);
+}
+
+#[test]
+fn a_retry_works_in_a_chat_that_was_closed_and_opened_again_after_another_device_went_on() {
+    let mut s = continued_elsewhere();
+    let saved = s.messages["s1"].clone();
+    run(&mut s, Event::DropSessionTranscript("s1".into()));
+    s.messages.insert("s1".into(), saved.clone());
+    assert!(dispatched(&retry_again(&mut s, saved)).is_some());
+}
+
+#[test]
+fn a_retry_does_not_stop_the_turn_that_another_device_runs_on_the_retired_agent() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "lastError": "Error: sign in" })) }));
+    s.agent_status.insert("agent-1".into(), json!("error"));
+    prompt_arrives(&mut s, "p1", from_the_phone());
+    let fx = run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    assert!(kill(&fx).is_none(), "{fx:?}");
+    assert_eq!(toast(&fx), Some("Could not retry. Try again."));
+    assert!(!s.is_retrying_crashed("s1"));
+    assert!(s.sessions["s1"].active_turn);
+}
+
+#[test]
+fn a_retry_sends_the_failed_prompt_when_a_subagent_reported_back_while_the_chat_was_stopped() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "error", "lastError": "Error: crashed" })) }));
+    prompt_arrives(&mut s, "w1", subagent_report());
+    run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    let (turn_id, blocks, _) = dispatched(&finish_retry(&mut s)).expect("the resend");
+    assert_eq!(blocks, [json!({ "type": "text", "text": "hello" })]);
+    assert_eq!(shown(&s), [(format!("turn:{turn_id}").as_str(), "hello"), ("turn:w1", "wake")]);
+}
+
+#[test]
+fn a_prompt_of_another_device_in_a_live_chat_takes_the_error_of_an_earlier_prompt_away() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "lastError": "Error: boom", "lastErrorCode": 1.0 })) }));
+    prompt_arrives(&mut s, "w1", subagent_report());
+    assert_eq!(s.sessions["s1"].last_error, Some(Some("Error: boom".into())), "a subagent's report leaves it");
+    prompt_arrives(&mut s, "p1", from_the_phone());
+    let session = &s.sessions["s1"];
+    assert_eq!((&session.last_error, session.last_error_code), (&Some(None), Some(None)));
+    assert!(session.active_turn);
+}
+
+#[test]
+fn a_chat_that_was_closed_during_a_retry_gets_no_transcript_back() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "error", "lastError": "Error: crashed" })) }));
+    run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    run(&mut s, Event::DropSessionTranscript("s1".into()));
+    let fx = finish_retry(&mut s);
+    assert!(dispatched(&fx).is_none(), "{fx:?}");
+    assert!(!s.messages.contains_key("s1"));
 }
 
 #[test]

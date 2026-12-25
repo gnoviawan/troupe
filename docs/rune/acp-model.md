@@ -286,8 +286,8 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      from an agent that took the chat after the lookup, starts the open over
      once, on the agent it names. A Retry sends the prompt that failed, and puts
      it back when the saved history lacks it (`restore_failed_prompt`). It sends
-     nothing when another device went on with the chat. A resume that misses the
-     session falls back to one load. The
+     nothing when another device went on with the chat, and does not stop a turn
+     that device runs. A resume that misses the session falls back to one load. The
      replay window closes on
      `endReplay`, which the app sends back as `replayEnd` after the queued
      events, and a titled chat in the index is persisted then.

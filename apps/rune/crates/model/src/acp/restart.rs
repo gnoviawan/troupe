@@ -45,7 +45,7 @@ struct Restart {
     wire: Option<RetryWire>,
     /// What the chat showed when a Retry began: its last own prompt is the one to send again.
     shown: Vec<ChatMessage>,
-    /// Another device ran a turn in the chat while it opened.
+    /// Another device went on with the chat: nothing of it runs again.
     superseded: bool,
 }
 
@@ -69,10 +69,11 @@ pub(crate) struct RestartBook {
 }
 
 impl RestartBook {
-    /// A prompt landed in the chat. One that lands while the chat is stopped here is another
-    /// device's: the last prompt is then not the one that failed (`chatsContinuedElsewhere`).
-    pub(super) fn note_prompt(&mut self, session_id: &str, while_stopped: bool) {
-        if while_stopped {
+    /// Runs for each new last prompt of a chat, and when its transcript goes. A prompt that lands
+    /// while the chat is stopped here is another device's, not the one that failed
+    /// (`chatsContinuedElsewhere`).
+    pub(super) fn set_continued(&mut self, session_id: &str, continued: bool) {
+        if continued {
             self.continued.insert(session_id.to_owned());
         } else {
             self.continued.remove(session_id);
@@ -200,6 +201,10 @@ impl State {
         // A turn error retired the agent, but the process still runs and owns the chat.
         let retired = !matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
             && self.agent_status.get(&agent_id).and_then(Value::as_str) == Some("error");
+        // Another device's turn runs on that agent: a release would stop it.
+        if retired && session.turn_busy() && self.book.restarts.continued.contains(&session_id) {
+            return fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
+        }
         fx.push(Effect::info(RETRY_SOURCE, "Retrying a stopped chat on a new agent process".into()));
         if retired {
             let siblings = self.live_sibling_count(&session_id, &agent_id);
@@ -227,9 +232,11 @@ impl State {
 
     fn set_retry_prompt(&mut self, session_id: &str, wire: Option<RetryWire>) {
         let shown = self.messages.get(session_id).cloned().unwrap_or_default();
-        if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
+        let restarts = &mut self.book.restarts;
+        if let Some(run) = restarts.runs.get_mut(session_id) {
             run.wire = wire;
             run.shown = shown;
+            run.superseded |= restarts.continued.contains(session_id);
         }
     }
 
@@ -238,14 +245,17 @@ impl State {
     /// it goes back in at the end. False when the history ends on something the chat never showed:
     /// the chat went on elsewhere.
     fn restore_failed_prompt(&mut self, session_id: &str, shown: &[ChatMessage]) -> bool {
-        let Some(failed) = last_own_user_prompt(shown) else {
+        // A chat that was closed meanwhile has no transcript to put the prompt in.
+        let (Some(failed), Some(messages)) = (last_own_user_prompt(shown), self.messages.get_mut(session_id)) else {
             return true;
         };
-        let messages = self.messages.entry(session_id.to_owned()).or_default();
         // A long turn leaves no prompt in the tail that the chat reopens with.
         if let Some(end) = last_own_user_prompt(messages).or(messages.last()) {
-            let same_id = shown.iter().rfind(|message| message.id == end.id);
-            let known = same_id.or_else(|| shown.iter().rfind(|message| is_persisted_twin(end, message, false)));
+            let resent_from = |row: &ChatMessage| row.rest.get("resentFrom").and_then(Value::as_str) == Some(end.id.as_str());
+            // Another device can send the same text: two turns are two prompts.
+            let two_turns = |row: &ChatMessage| row.id.starts_with("turn:") && end.id.starts_with("turn:");
+            let same_id = shown.iter().rfind(|row| row.id == end.id || resent_from(row));
+            let known = same_id.or_else(|| shown.iter().rfind(|row| !two_turns(row) && is_persisted_twin(end, row, false)));
             match known {
                 None => return false,
                 Some(known) if known.id == failed.id => return true,
