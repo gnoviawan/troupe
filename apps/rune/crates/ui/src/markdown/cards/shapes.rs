@@ -328,7 +328,8 @@ fn placed(label: Label, fit: Transform) -> El {
         words = words.origin(side, BASELINE / LINE).rotate(turn);
     }
     // A box with no width at the label's point, which its words leave on one side or both.
-    anchor(row().absolute(x, y - BASELINE * size).w(0.0).h(0.0).child(words))
+    // They keep their own height, which they turn about.
+    anchor(row().absolute(x, y - BASELINE * size).w(0.0).h(0.0).items_start().child(words))
 }
 
 #[cfg(test)]
