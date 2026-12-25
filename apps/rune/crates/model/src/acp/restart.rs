@@ -9,15 +9,16 @@
 //! prompt again without a second bubble. While a restart runs, a close the old process
 //! announces keeps the transcript (`reloadInFlight`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
 use super::agent_commands::Killer;
 use super::history::{OpenHistoryOptions, OpenWaiter};
 use super::host_error::HostError;
-use super::queries::{is_background_work_block, last_own_user_prompt_blocks};
-use super::types::SessionStatus;
+use super::older::is_persisted_twin;
+use super::queries::{is_background_work_block, last_own_user_prompt, last_own_user_prompt_blocks};
+use super::types::{ChatMessage, SessionStatus};
 use super::{Effect, Env, State};
 
 const SOURCE: &str = "acp.reloadChat";
@@ -42,6 +43,10 @@ struct Restart {
     started: f64,
     /// A Retry's wire for the last prompt, built by the client.
     wire: Option<RetryWire>,
+    /// What the chat showed when a Retry began: its last own prompt is the one to send again.
+    shown: Vec<ChatMessage>,
+    /// Another device went on with the chat: nothing of it runs again.
+    superseded: bool,
 }
 
 /// The wire a client built for a chat's last prompt (`retryWireBlocks`), beside the display
@@ -57,8 +62,23 @@ pub struct RetryWire {
 pub(crate) struct RestartBook {
     seq: u64,
     runs: BTreeMap<String, Restart>,
+    /// Chats whose last prompt came from another device while they were stopped here.
+    continued: BTreeSet<String>,
     /// Reopens that finished during the step, handled once it ends.
     pub(crate) done: Vec<(u64, Option<HostError>)>,
+}
+
+impl RestartBook {
+    /// Runs for each new last prompt of a chat, and when its transcript goes. A prompt that lands
+    /// while the chat is stopped here is another device's, not the one that failed
+    /// (`chatsContinuedElsewhere`).
+    pub(super) fn set_continued(&mut self, session_id: &str, continued: bool) {
+        if continued {
+            self.continued.insert(session_id.to_owned());
+        } else {
+            self.continued.remove(session_id);
+        }
+    }
 }
 
 /// `stoppedWorkText`: what a reload stops, as its confirm says it.
@@ -181,28 +201,72 @@ impl State {
         // A turn error retired the agent, but the process still runs and owns the chat.
         let retired = !matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
             && self.agent_status.get(&agent_id).and_then(Value::as_str) == Some("error");
+        // Another device's turn runs on that agent: a release would stop it.
+        if retired && session.turn_busy() && self.book.restarts.continued.contains(&session_id) {
+            return fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
+        }
         fx.push(Effect::info(RETRY_SOURCE, "Retrying a stopped chat on a new agent process".into()));
         if retired {
             let siblings = self.live_sibling_count(&session_id, &agent_id);
             self.release(session_id.clone(), agent_id, siblings, Kind::Retry, env, fx);
-            return self.set_retry_wire(&session_id, wire);
+            return self.set_retry_prompt(&session_id, wire);
         }
         self.begin_restart(&session_id, Kind::Retry, env);
-        self.set_retry_wire(&session_id, wire);
+        self.set_retry_prompt(&session_id, wire);
         self.reopen_restarted(session_id, fx);
     }
 
     fn begin_restart(&mut self, session_id: &str, kind: Kind, env: &Env<'_>) -> u64 {
         let book = &mut self.book.restarts;
         book.seq += 1;
-        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None });
+        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, shown: Vec::new(), superseded: false });
         book.seq
     }
 
-    fn set_retry_wire(&mut self, session_id: &str, wire: Option<RetryWire>) {
+    /// The last prompt of a restarting chat may be another device's: nothing is sent again.
+    pub(super) fn supersede_restart(&mut self, session_id: &str) {
         if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
-            run.wire = wire;
+            run.superseded = true;
         }
+    }
+
+    fn set_retry_prompt(&mut self, session_id: &str, wire: Option<RetryWire>) {
+        let shown = self.messages.get(session_id).cloned().unwrap_or_default();
+        let restarts = &mut self.book.restarts;
+        if let Some(run) = restarts.runs.get_mut(session_id) {
+            run.wire = wire;
+            run.shown = shown;
+            run.superseded |= restarts.continued.contains(session_id);
+        }
+    }
+
+    /// `withFailedPromptLast`: the prompt that failed, the last one the chat showed, is its last
+    /// one again. A full disk can keep it out of the saved history, which then ends on older work:
+    /// it goes back in at the end. False when the history ends on something the chat never showed:
+    /// the chat went on elsewhere.
+    fn restore_failed_prompt(&mut self, session_id: &str, shown: &[ChatMessage]) -> bool {
+        // A chat that was closed meanwhile has no transcript to put the prompt in.
+        let (Some(failed), Some(messages)) = (last_own_user_prompt(shown), self.messages.get_mut(session_id)) else {
+            return true;
+        };
+        // A long turn leaves no prompt in the tail that the chat reopens with.
+        if let Some(end) = last_own_user_prompt(messages).or(messages.last()) {
+            let resent_from = |row: &ChatMessage| row.rest.get("resentFrom").and_then(Value::as_str) == Some(end.id.as_str());
+            // Another device can send the same text: two turns are two prompts.
+            let two_turns = |row: &ChatMessage| row.id.starts_with("turn:") && end.id.starts_with("turn:");
+            let same_id = shown.iter().rfind(|row| row.id == end.id || resent_from(row));
+            let known = same_id.or_else(|| shown.iter().rfind(|row| !two_turns(row) && is_persisted_twin(end, row, false)));
+            match known {
+                None => return false,
+                Some(known) if known.id == failed.id => return true,
+                Some(_) => {}
+            }
+        }
+        let mut failed = failed.clone();
+        failed.seq = Some(self.book.next_seq());
+        failed.host_seq = None;
+        messages.push(failed);
+        true
     }
 
     fn release(&mut self, session_id: String, agent_id: String, siblings: usize, kind: Kind, env: &Env<'_>, fx: &mut Vec<Effect>) {
@@ -297,6 +361,7 @@ impl State {
                 continue;
             };
             let reopened = error.is_none()
+                && !run.superseded
                 && self.sessions.get(&session_id).is_some_and(|session| session.status == SessionStatus::Active);
             match run.kind {
                 Kind::Reload => match &error {
@@ -305,7 +370,11 @@ impl State {
                     None => {}
                 },
                 Kind::Retry => {
-                    if error.is_some() {
+                    let continued = run.superseded || self.book.restarts.continued.contains(&session_id);
+                    // Also when the reopen failed: the prompt must not leave the screen.
+                    let went_on = continued
+                        || (self.sessions.contains_key(&session_id) && !self.restore_failed_prompt(&session_id, &run.shown));
+                    if error.is_some() || went_on {
                         fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
                     }
                     let blocks = self
@@ -314,7 +383,7 @@ impl State {
                         .and_then(|messages| last_own_user_prompt_blocks(messages))
                         .filter(|blocks| !blocks.is_empty())
                         .map(<[Value]>::to_vec);
-                    if let (true, Some(display)) = (reopened, blocks) {
+                    if let (true, Some(display)) = (reopened && !went_on, blocks) {
                         match run.wire.filter(|wire| wire.display == display) {
                             Some(wire) => self.resend_last_prompt(&session_id, wire.wire, display, env, fx),
                             // Pill tokens are private-use characters the agent cannot read:

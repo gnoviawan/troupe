@@ -15,9 +15,8 @@ use serde_json::{Value, json};
 
 use super::create::select_mcp_servers;
 use super::effect::error_text;
-use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history_install::{Installed, resume_misses_session};
-use super::host_error::{HostError, SIGNED_OUT};
+use super::host_error::{HostError, OWNED_BY_OTHER, SIGNED_OUT};
 use super::import::RequestId;
 use super::session::RESUME_FAILED_PREFIX;
 use super::types::{Replaying, SessionStatus};
@@ -73,30 +72,33 @@ pub(crate) enum OpenWaiter {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Open {
     pub(crate) session_id: String,
-    generation: u64,
-    options: OpenHistoryOptions,
-    waiters: Vec<OpenWaiter>,
+    pub(super) generation: u64,
+    pub(super) options: OpenHistoryOptions,
+    pub(super) waiters: Vec<OpenWaiter>,
     /// The index held the chat when the open began, so its row going away
     /// meanwhile is a delete.
-    was_indexed: bool,
+    pub(super) was_indexed: bool,
     pub(crate) payload: Value,
     /// The payload starts at the conversation head (not a tail cut mid-turn).
-    head_anchored: bool,
-    turn_live: bool,
-    keep_error: bool,
-    owner_connected: bool,
-    live_agent: String,
+    pub(super) head_anchored: bool,
+    pub(super) turn_live: bool,
+    pub(super) keep_error: bool,
+    pub(super) owner_connected: bool,
+    pub(super) live_agent: String,
     /// `hostReportSeq()` when the agent was looked for.
-    report_seq: u64,
-    capabilities: Value,
+    pub(super) report_seq: u64,
+    pub(super) capabilities: Value,
     /// The session's controls before the reopen call.
-    baseline: Option<[Value; 3]>,
+    pub(super) baseline: Option<[Value; 3]>,
+    pub(super) disconnected: std::collections::BTreeSet<String>,
+    /// The agent the host named when it refused the reopen. The open then began again, once.
+    pub(super) turn_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HistoryBook {
     seq: OpenId,
-    opens: BTreeMap<OpenId, Open>,
+    pub(super) opens: BTreeMap<OpenId, Open>,
     /// The open in flight per session.
     by_session: BTreeMap<String, OpenId>,
     /// Per session, the reopen generation (`sessionReopenGenerations`): a
@@ -131,6 +133,22 @@ impl State {
     /// Every session an open from its history is in flight for (`openingHistoryIds`).
     pub fn history_opening_ids(&self) -> impl Iterator<Item = &str> {
         self.book.history.by_session.keys().map(String::as_str)
+    }
+
+    /// The session's current reopen generation (`sessionReopenGenerations`).
+    #[must_use]
+    pub fn history_reopen_generation(&self, session_id: &str) -> u64 {
+        self.reopen_generation(session_id)
+    }
+
+    /// The open is walking the sources of the chat it reopens
+    /// (`respliceLiveSwitchTarget`).
+    #[must_use]
+    pub fn history_resplicing_switch(&self, open: OpenId) -> bool {
+        matches!(
+            self.book.history.walks.get(&open),
+            Some(super::reopen_switch::Walk::Resplice(_))
+        )
     }
 }
 
@@ -262,6 +280,8 @@ impl State {
                 report_seq: 0,
                 capabilities: Value::Null,
                 baseline: None,
+                disconnected: Default::default(),
+                turn_owner: None,
             },
         );
         fx.push(Effect::ReadSessionPayload {
@@ -286,6 +306,13 @@ impl State {
             book.by_session.remove(&open.session_id);
             book.flush.push(open.session_id.clone());
         }
+        // Another device runs a turn here, or did during the open: the last prompt may be its own,
+        // so a Retry must not send that again.
+        let taken = open.turn_owner.is_some()
+            || self
+                .sessions
+                .get(&open.session_id)
+                .is_some_and(|session| session.active_turn);
         for waiter in open.waiters {
             match (waiter, &error) {
                 (OpenWaiter::Action(request), None) => fx.push(Effect::ActionResolved {
@@ -301,7 +328,12 @@ impl State {
                     self.on_create_failed(create, error.clone(), fx);
                 }
                 (OpenWaiter::Redirect(open), error) => self.on_redirect_opened(open, error, fx),
-                (OpenWaiter::Restart(restart), error) => self.book.restarts.done.push((restart, error.clone())),
+                (OpenWaiter::Restart(restart), error) => {
+                    if taken {
+                        self.supersede_restart(&open.session_id);
+                    }
+                    self.book.restarts.done.push((restart, error.clone()));
+                }
             }
         }
     }
@@ -332,7 +364,7 @@ impl State {
     }
 
     /// `withSessionResumeError`, then the open fails with the same error.
-    fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
+    pub(super) fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
         let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
             return;
         };
@@ -456,71 +488,6 @@ impl State {
         self.redirect_switched_reopen(id, band, fx);
     }
 
-    /// Resolve the agent the chat reopens on: the persisted one when it
-    /// still runs the turn, else whatever `ensureLiveAgent` gives.
-    pub(crate) fn find_history_agent(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
-        let Some(open) = self.open_of(id).cloned() else {
-            return;
-        };
-        if !self.open_current(&open) {
-            return self.finish_open(id, None, fx);
-        }
-        let meta = open.payload.get("metadata").cloned().unwrap_or(Value::Null);
-        let agent_id = js::string_of(meta.get("agentId"));
-        let force = open.options.force_new_agent;
-        let connected =
-            |state: &Self, agent: &str| state.agent_status.get(agent) == Some(&json!("connected"));
-        // The host's owner listing is not ported, so it never vouches; the
-        // persisted agent, still connected, may still run the turn.
-        let owner_connected = !force && open.turn_live && connected(self, &agent_id);
-        if open.turn_live && !owner_connected {
-            fx.push(Effect::warn(
-                SOURCE,
-                format!(
-                    "Session {} persisted a live turn but no owning agent is connected; clearing the dead turn and reopening normally",
-                    open.session_id
-                ),
-            ));
-            self.clear_dead_turn(&open.session_id);
-        }
-        if force
-            && self
-                .sessions
-                .get(&open.session_id)
-                .is_some_and(|session| session.active_turn || session.open_turn_id.is_some())
-        {
-            self.clear_dead_turn(&open.session_id);
-        }
-        let report_seq = self.book.report_seq;
-        if let Some(open) = self.book.history.opens.get_mut(&id) {
-            open.owner_connected = owner_connected;
-            open.live_agent = agent_id;
-            open.report_seq = report_seq;
-        }
-        let config_id = text(&meta, "agentConfigId");
-        let cwd = text(&meta, "cwd");
-        match (owner_connected, config_id, cwd) {
-            (false, Some(config_id), Some(cwd)) => {
-                // `readReuseScope`: a chat with its own Account gets an agent keyed to it.
-                let scope = self
-                    .book
-                    .own_account_chats
-                    .contains(&open.session_id)
-                    .then(|| open.session_id.clone());
-                let options = EnsureOptions {
-                    silent: true,
-                    surface_definite: true,
-                    project_id: text(&meta, "projectId"),
-                    session_id: scope,
-                    holder: Some(Holder::Chat),
-                    ..EnsureOptions::default()
-                };
-                self.ensure_live_agent(&config_id, &cwd, options, Caller::HistoryOpen(id), fx);
-            }
-            _ => self.reopen_history(id, fx),
-        }
-    }
-
     /// `ensureLiveAgent` answered the open.
     pub(crate) fn on_history_agent(
         &mut self,
@@ -552,7 +519,7 @@ impl State {
     }
 
     /// Attach to the running turn, or bring the session back on the agent.
-    fn reopen_history(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    pub(super) fn reopen_history(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id).cloned() else {
             return;
         };
@@ -562,10 +529,12 @@ impl State {
         let session_id = open.session_id.clone();
         let live = open.live_agent.clone();
         let connected = self.agent_status.get(&live) == Some(&json!("connected"));
-        if !open.options.force_new_agent && open.turn_live && open.owner_connected {
-            if connected {
-                return self.attach_live_turn(id, fx);
-            }
+        let owned = !open.options.force_new_agent && open.owner_connected;
+        let held = owned && connected;
+        if held && open.turn_live {
+            return self.attach_live_turn(id, fx);
+        }
+        if owned && !connected {
             fx.push(Effect::warn(
                 SOURCE,
                 format!(
@@ -631,8 +600,14 @@ impl State {
         if late_working.is_some() {
             session.agent_working = late_working;
         }
-        session.background_commands = late_commands;
+        // The owner's listing brought the commands of a held chat.
+        if !held {
+            session.background_commands = late_commands;
+        }
         session.replaying = Some(match strategy {
+            // The host answers for the owner and replays nothing. What arrives meanwhile belongs to
+            // a new turn, and waits for the end of the open.
+            _ if held => None,
             Strategy::Load => Some(Replaying::Pending),
             Strategy::Resume => Some(Replaying::Streaming),
             Strategy::Local => None,
@@ -681,6 +656,7 @@ impl State {
             }
         };
         match strategy {
+            Strategy::Local if held => self.end_reopen(id, open.keep_error, fx),
             Strategy::Local => self.finish_open(id, None, fx),
             Strategy::Load => fx.push(call(true)),
             Strategy::Resume => fx.push(call(false)),
@@ -689,7 +665,7 @@ impl State {
 
     /// `attachLiveTurn`: the host still runs the turn, so the chat takes its
     /// events as they come instead of reopening.
-    fn attach_live_turn(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    pub(super) fn attach_live_turn(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id).cloned() else {
             return;
         };
@@ -738,7 +714,7 @@ impl State {
 
     /// `withSessionActive`, then the replay window ends after the events
     /// already queued.
-    fn end_reopen(&mut self, id: OpenId, keep_error: bool, fx: &mut Vec<Effect>) {
+    pub(super) fn end_reopen(&mut self, id: OpenId, keep_error: bool, fx: &mut Vec<Effect>) {
         let Some(open) = self.open_of(id) else {
             return;
         };
@@ -823,6 +799,10 @@ impl State {
         }
         if turn_active(&error) {
             return self.attach_live_turn(id, fx);
+        }
+        if error.is(&OWNED_BY_OTHER) && open.turn_owner.is_none() {
+            let owner = error.turn_owner().unwrap_or_default().to_owned();
+            return self.start_open_over(id, owner, fx);
         }
         let session_id = open.session_id.clone();
         if let Effect::ResumeSession {

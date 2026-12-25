@@ -354,3 +354,14 @@ fn paginated_history_page_never_overwrites_cached_full_transcript() {
         .expect("full fallback read must cache the complete transcript");
     assert_eq!(fallback_cached.messages, expected_messages);
 }
+
+#[test]
+fn host_owner_lookup_is_an_unledgered_read_for_viewers_too() {
+    // list_agents is a read permitted by the host's view-only capability gate.
+    let mut s = showing_alpha();
+    s.session.sync.sent.clear();
+    assert!(s.run_agent_command(Effect::ListHostAgents { open: 1 }).is_none());
+    assert!(matches!(s.session.sync.sent.as_slice(), [Command::Call {
+        kind: WsRequestType::ListAgents, payload, ledgered: false, ..
+    }] if payload == &json!({})));
+}

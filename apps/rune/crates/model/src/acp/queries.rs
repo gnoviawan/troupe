@@ -82,7 +82,7 @@ pub fn opens_turn(message: &ChatMessage) -> bool {
 }
 
 /// A user prompt of this chat's own: one that opened its turn, not spliced pre-switch history.
-fn own_prompt(message: &ChatMessage) -> bool {
+pub(super) fn own_prompt(message: &ChatMessage) -> bool {
     opens_turn(message) && !message.id.starts_with(SPLICE_PREFIX)
 }
 

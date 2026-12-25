@@ -36,6 +36,11 @@ impl HostError {
             self.code.as_deref() == Some(*code) || self.message.starts_with(&format!("{tag}: "))
         })
     }
+
+    /// The agent an [`OWNED_BY_OTHER`] refusal names: the one that runs the turn.
+    pub(crate) fn turn_owner(&self) -> Option<&str> {
+        self.message.split("owned by live agent ").nth(1)?.split_whitespace().next()
+    }
 }
 
 /// A `/ws` code and the desktop message tag of the same verdict.
@@ -56,6 +61,10 @@ pub(crate) const SIGNED_OUT: [Verdict; 3] = [
         "ACP_ANTIGRAVITY_ACCOUNT_SIGNED_OUT",
     ),
 ];
+
+/// Another live agent owns the session and runs a turn in it (`isSessionOwnedByOtherError`).
+pub(crate) const OWNED_BY_OTHER: [Verdict; 1] =
+    [("session_owned_by_other", "ACP_SESSION_OWNED_BY_OTHER")];
 
 /// `AMBIGUOUS_AUTH_CODE`: several sign-in methods and none chosen.
 pub(crate) const AMBIGUOUS_AUTH: &str = "ACP_MULTI_AUTH";

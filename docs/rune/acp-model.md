@@ -269,26 +269,33 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      error (provider wording, stop-reason note) shows, a placeholder title
      gives way to the index's, the payload's commands apply, and the newest
      `termul-plan` fence becomes the plan (settled unless the turn runs; a
-     malformed one is logged). A turn the persisted agent still runs is
-     attached (`acp.attachLiveTurn`, with the replay floor below its
-     prompt); a turn no agent runs is cleared. Otherwise `ensureLiveAgent`
-     (`Caller::HistoryOpen`, silent, chat holder) gives the agent, and
-     `decideResume` picks `resumeSession`, `loadSession` or nothing. Both
+     malformed one is logged). Then the host is asked which agent owns the
+     chat (`listHostAgents`, `acp/history_owner.rs`). The payload's `agentId`
+     cannot say it: it stays the agent the chat was created on after the chat
+     moves to another one. An owner is adopted with no start: a running turn
+     is attached (`acp.attachLiveTurn`, with the replay floor below its
+     prompt), and an idle chat is resumed on it. The host answers that resume
+     itself, after it checked that the chat has a working history writer. A
+     turn no agent runs is cleared. With no owner, `ensureLiveAgent` (`Caller::HistoryOpen`,
+     silent, chat holder) gives the agent, and `decideResume` picks `resumeSession`, `loadSession` or nothing. Both
      go through `withAuthRetry` on the text surface. The reply's controls
      apply where no event changed them meanwhile; a load that replayed
      nothing closes its window at once. A failure restores the payload's
      transcript and shows `Resume failed: …`; the host's
-     `ACP_REOPEN_TURN_ACTIVE` attaches instead; a resume that misses the
-     session falls back to one load. The replay window closes on
+     `ACP_REOPEN_TURN_ACTIVE` attaches instead; `ACP_SESSION_OWNED_BY_OTHER`,
+     from an agent that took the chat after the lookup, starts the open over
+     once, on the agent it names. A Retry sends the prompt that failed, and puts
+     it back when the saved history lacks it (`restore_failed_prompt`). It sends
+     nothing when another device went on with the chat, and does not stop a turn
+     that device runs. A resume that misses the session falls back to one load. The
+     replay window closes on
      `endReplay`, which the app sends back as `replayEnd` after the queued
      events, and a titled chat in the index is persisted then.
      `Book::history` keeps the reopen generation per session
      (`invalidateSessionReopen`, also bumped by `createSession`), and a
      prompt queued meanwhile goes out when the open ends. Not here: the
      tail-first fetch (`loadSessionPayloadTail`; the full payload is read),
-     the web client's adoption of a host-owned agent and
-     `ACP_SESSION_OWNED_BY_OTHER` (the switch redirect and re-splice are 9e), the
-     config reload, the Claude, Codex and Antigravity account reuse scope,
+     the switch redirect and re-splice (9e), the config reload, the Claude, Codex and Antigravity account reuse scope,
      the reopened chat's own model restore (`restoreReopenedChatSelection`,
      it needs `applyPendingLauncherOptions`), the 3 s capability wait (an
      agent without capabilities reopens locally), the durable plan replay

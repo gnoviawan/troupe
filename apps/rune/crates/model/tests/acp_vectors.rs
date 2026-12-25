@@ -167,7 +167,8 @@ fn replay(vector: &Value) -> Result<usize, String> {
             if let Some(offset) = effects[acknowledged..].iter().position(|effect| {
                 matches!(
                     effect,
-                    Effect::SetMode { .. }
+                    Effect::ListHostAgents { .. }
+                        | Effect::SetMode { .. }
                         | Effect::SetModel { .. }
                         | Effect::SetConfigOption { .. }
                         | Effect::ReadComposerOptions { .. }
@@ -204,6 +205,12 @@ fn replay(vector: &Value) -> Result<usize, String> {
                 let command = effects[acknowledged + offset].clone();
                 acknowledged += offset + 1;
                 let event = match command {
+                    // The TS recorder has no live host listing. Model that unavailable
+                    // read without consuming an unrelated scripted agent reply. Dedicated
+                    // history_owner_tests cover authoritative listings and races.
+                    Effect::ListHostAgents { .. } => Event::AgentCommandFailed(
+                        command, "Host listing unavailable in recorded context".into(), None,
+                    ),
                     Effect::ReadComposerOptions { .. } => {
                         Event::ComposerOptionsRead(command, saved.clone())
                     }
@@ -360,6 +367,9 @@ fn replay(vector: &Value) -> Result<usize, String> {
             }
             break;
         }
+        // Owner discovery is an internal read absent from the desktop recorder.
+        effects.retain(|effect| !matches!(effect, Effect::ListHostAgents { .. })
+            && !matches!(effect, Effect::Log { source, .. } if source == "acp.openHistorySession.hostOwner"));
         // The recorder cannot see the busy-retry timer (`setTimeout`), the
         // one-shots' timeouts or the prompt resend ladder.
         effects.retain(|effect| {

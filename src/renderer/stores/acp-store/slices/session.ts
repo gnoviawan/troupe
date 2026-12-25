@@ -76,8 +76,10 @@ import {
   dropRecordKey,
   extractTermulPlanFenceJson,
   finalizeStreaming,
+  isPersistedTwin,
   isResumeFailureError,
   lastErrorFromPersistedTurn,
+  lastOwnUserPrompt,
   lastOwnUserPromptBlocks,
   mergeSessionIndexEntries,
   normalizeUserMessages,
@@ -90,6 +92,7 @@ import {
   SWITCH_SPLICE_ID_PREFIX,
   type SwitchMarkerFacts,
   scanPlanFenceFromMessages,
+  sessionTurnBusy,
   spliceSwitchTranscript,
   stampSwitchContinuation,
   trimLiveToolCalls,
@@ -126,12 +129,14 @@ import {
   beginSessionReopen,
   bugReportCollectors,
   cancelledChatLaunches,
+  chatsContinuedElsewhere,
   commitMessageCollectors,
   ensureLiveAgent,
   ephemeralSessionIds,
   invalidateSessionReopen,
   isCurrentSessionReopen,
   liveSwitchSources,
+  nextSeq,
   noteHistoryWatermark,
   noteLiveTurnReplayFloor,
   persistSession,
@@ -383,6 +388,31 @@ let sessionIndexAppliedGeneration = 0
 /** Sessions with an in-flight `retryCrashedSession` (re-launch + replay + re-send).
  * Dedupes concurrent Retry clicks so only one reopen+send runs per session. */
 const inFlightCrashedRetries = new Set<SessionId>()
+
+/**
+ * The reopened chat's transcript in which the prompt that failed, the last one
+ * `shown`, is the last one again. A full disk can keep it out of the saved
+ * history, which then ends on older work: it goes back in at the end. `null`
+ * when the history ends on something the chat never showed: it went on
+ * elsewhere.
+ */
+function withFailedPromptLast(history: ChatMessage[], shown: ChatMessage[]): ChatMessage[] | null {
+  const failed = lastOwnUserPrompt(shown)
+  if (!failed) return history
+  // A long turn leaves no prompt in the tail that the chat reopens with.
+  const end = lastOwnUserPrompt(history) ?? history.at(-1)
+  if (end) {
+    const newestFirst = [...shown].reverse()
+    // Another device can send the same text: two turns are two prompts.
+    const isTurn = (row: ChatMessage): boolean => row.id.startsWith('turn:')
+    const known =
+      newestFirst.find((row) => row.id === end.id || row.resentFrom === end.id) ??
+      newestFirst.find((row) => !(isTurn(row) && isTurn(end)) && isPersistedTwin(end, row, false))
+    if (!known) return null
+    if (known.id === failed.id) return history
+  }
+  return [...history, { ...failed, seq: nextSeq(), hostSeq: undefined }]
+}
 
 /** In-flight `deleteHistorySession` calls per session. `retryFailedLaunch`
  * refuses a session with any: a retry started before the durable delete
@@ -2060,6 +2090,10 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     try {
       const session = get().sessions[sessionId]
       if (!session) throw new Error(`unknown session ${sessionId}`)
+      // Read before the reopen installs the saved history, which can lack the
+      // prompt that failed.
+      const shown = get().messages[sessionId] ?? []
+      let wentOn = chatsContinuedElsewhere.has(sessionId)
       // A turn error retired this chat's agent, but the process still runs
       // and owns the session, so a web reopen would adopt it again. Release
       // it first. Stop the process, or close only this session when other
@@ -2072,6 +2106,11 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         get().agentStatus[session.agentId] === 'error' &&
         !reloadInFlight.has(sessionId)
       ) {
+        // Another device's turn runs on that agent: a release would stop it.
+        if (wentOn && sessionTurnBusy(session)) {
+          toast.error('Could not retry. Try again.')
+          return
+        }
         releasing = true
         reloadInFlight.add(sessionId)
         if (liveSiblingCount(get().sessions, sessionId, session.agentId) === 0) {
@@ -2106,12 +2145,27 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
         await get().openHistorySession(sessionId, { forceNewAgent: true })
       } finally {
         if (releasing) reloadInFlight.delete(sessionId)
+        // Also when the reopen failed: the prompt must not leave the screen. A
+        // chat that was closed meanwhile has no transcript to put it in.
+        const history = get().messages[sessionId]
+        if (history && !wentOn && options?.resend !== false) {
+          const restored = withFailedPromptLast(history, shown)
+          wentOn = !restored
+          if (restored && restored !== history) {
+            set((s) => ({ messages: { ...s.messages, [sessionId]: restored } }))
+          }
+        }
       }
       // Reopen failed (still closed / no live agent): leave the recovered
       // transcript + let the resume error show — do not blank.
       const reopened = get().sessions[sessionId]
       if (!reopened || reopened.status === 'closed') return
       if (options?.resend === false) return
+      // Another device went on with the chat: nothing of it runs again.
+      if (wentOn || chatsContinuedElsewhere.has(sessionId) || sessionTurnBusy(reopened)) {
+        toast.error('Could not retry. Try again.')
+        return
+      }
       // Re-send the last user prompt to produce a fresh assistant turn (retry).
       const lastUserBlocks = lastOwnUserPromptBlocks(get().messages[sessionId] ?? [])
       if (!lastUserBlocks || lastUserBlocks.length === 0) return

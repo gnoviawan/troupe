@@ -89,6 +89,10 @@ impl State {
                 }
                 return None;
             }
+            Effect::ListHostAgents { .. } => {
+                self.call(WsRequestType::ListAgents, json!({}), Pending::Agent(Box::new(effect)));
+                return None;
+            }
             // `acpListSessions`: a read, outside the ledger.
             Effect::ListSessions { agent_id, cwd, cursor, project_id, .. } => {
                 let payload = json!({ "agentId": agent_id, "cwd": cwd, "cursor": cursor, "projectId": project_id });
@@ -206,6 +210,7 @@ impl State {
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
         }
+        let owner_lookup = matches!(effect, Effect::ListHostAgents { .. });
         let authenticate = matches!(effect, Effect::Authenticate { .. });
         let sign_in_response = match &effect {
             Effect::RespondElicitation { agent_id, request_id, action } => Some((agent_id.clone(), request_id.clone(), action.clone())),
@@ -251,6 +256,9 @@ impl State {
                 self.accounts_ui.auth_rejection = false;
                 self.agent_auth.response_rejection = false;
             }
+        }
+        if owner_lookup {
+            self.settle_deferred_history_follows();
         }
     }
 

@@ -311,6 +311,8 @@ mod handlers_tests;
 mod history_host;
 #[cfg(test)]
 mod history_host_tests;
+#[cfg(test)]
+mod history_relink_tests;
 mod host;
 mod host_motion;
 mod host_fetch;

@@ -2288,6 +2288,11 @@ export const SWITCH_SPLICE_ID_PREFIX = 'switch-splice:'
  * joined a running turn instead of opening one, so it is not the prompt.
  */
 export function lastOwnUserPromptBlocks(messages: ChatMessage[]): ContentBlock[] | null {
+  return lastOwnUserPrompt(messages)?.blocks ?? null
+}
+
+/** The message {@link lastOwnUserPromptBlocks} reads. */
+export function lastOwnUserPrompt(messages: ChatMessage[]): ChatMessage | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     if (
       messages[i].role === 'user' &&
@@ -2295,7 +2300,7 @@ export function lastOwnUserPromptBlocks(messages: ChatMessage[]): ContentBlock[]
       !messages[i].steered &&
       !messages[i].id.startsWith(SWITCH_SPLICE_ID_PREFIX)
     ) {
-      return messages[i].blocks
+      return messages[i]
     }
   }
   return null

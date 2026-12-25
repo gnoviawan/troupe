@@ -94,6 +94,7 @@ import {
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  setContinuedElsewhere,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -470,8 +471,13 @@ export async function runPromptTurn(
           break
         }
       }
-      userMessage =
-        userIndex >= 0 ? { ...list[userIndex], id: `turn:${turnId}`, ...guardField } : null
+      const reused = userIndex >= 0 ? list[userIndex] : null
+      userMessage = reused && {
+        ...reused,
+        id: `turn:${turnId}`,
+        ...(reused.id.startsWith('turn:') ? { resentFrom: reused.id } : {}),
+        ...guardField
+      }
       if (!userMessage) {
         // An explicitly-empty display override (the summary-only switch
         // dispatch) appends NO user bubble: the caller said the turn has no
@@ -585,6 +591,7 @@ export async function runPromptTurn(
   // dispatch): a replayed `prompt_complete` for the PREVIOUS turn arriving
   // while a warm-pool promotion is awaited must not close this new turn.
   activeWirePromptTurns.set(sessionId, turnId)
+  setContinuedElsewhere(sessionId, false)
 
   /**
    * AD-6: the reply (a receipt, or the stop reason the turn ran to) resolves
