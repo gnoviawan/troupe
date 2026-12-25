@@ -500,15 +500,19 @@ fn a_chat_that_comes_back_on_its_old_agent_twice_did_not_move() {
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 2, "it does not try for ever");
 }
 
-#[test]
-fn a_chat_that_closed_late_still_moves_after_the_phones_turn() {
-    let mut rt = closing_on_a_shared_agent();
-    // The close outlives its 20 s wait.
+/// The host answers no close within its 20 s wait.
+fn close_takes_too_long(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         s.now += 25.0;
         true
     });
-    settle(&mut rt);
+    settle(rt);
+}
+
+#[test]
+fn a_chat_that_closed_late_still_moves_after_the_phones_turn() {
+    let mut rt = closing_on_a_shared_agent();
+    close_takes_too_long(&mut rt);
     assert!(toasts(&rt).contains(&"Could not restart this chat on Work".to_owned()), "{:?}", toasts(&rt));
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     phone_goes_on(&mut rt, "agent-2");
@@ -517,6 +521,19 @@ fn a_chat_that_closed_late_still_moves_after_the_phones_turn() {
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     reopen(&mut rt, "agent-3");
     assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "agent-3");
+}
+
+#[test]
+fn a_late_close_on_the_second_try_gives_no_third_one() {
+    let mut rt = leaving_a_shared_agent();
+    phone_goes_on(&mut rt, "agent-2");
+    phone_turn_ends(&mut rt, "phone-1");
+    close_takes_too_long(&mut rt);
+    assert!(toasts(&rt).contains(&"Could not restart this chat on Work".to_owned()), "{:?}", toasts(&rt));
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    phone_goes_on(&mut rt, "agent-3");
+    phone_turn_ends(&mut rt, "phone-2");
+    assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 2, "it does not try for ever");
 }
 
 #[test]
