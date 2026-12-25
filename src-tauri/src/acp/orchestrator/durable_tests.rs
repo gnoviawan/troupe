@@ -695,6 +695,7 @@ fn spawning_child(
         Starting {
             root: "chat-restored".to_string(),
             parent_agent: parent.clone(),
+            parent_run: None,
             cancel: cancel.clone(),
         },
     );

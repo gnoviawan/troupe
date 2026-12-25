@@ -122,6 +122,24 @@ fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
 }
 
 #[test]
+fn a_crew_call_is_judged_by_the_folder_of_its_chat() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = DriverState::new();
+    state.set_session_root("chat".into(), root.clone());
+    let call = serde_json::from_value(json!({ "toolCallId": "call" })).unwrap();
+    for (file, own) in [("notes.md", true), ("../notes.md", false)] {
+        state.note_crew_notification(&json!({ "sessionId": "chat", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "call", "kind": "edit", "title": "Edit",
+            "status": "pending", "rawInput": {}, "locations": [{ "path": root.join(file) }],
+        }}));
+        let context = state.crew_tool_details("chat", &call).3;
+        assert_eq!(context.in_own_folder, own, "{file}");
+    }
+}
+
+#[test]
 fn session_roots_track_and_clear() {
     let mut state = DriverState::new();
     assert!(state.session_root("sess-1").is_none());

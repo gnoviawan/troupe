@@ -31,7 +31,7 @@ pub(crate) fn word_parts(name: &str) -> Vec<String> {
 }
 
 /// `mcp__server__tool` as (`server`, `tool`); any other name is all tool.
-fn split(name: &str) -> (&str, &str) {
+pub(super) fn split(name: &str) -> (&str, &str) {
     name.strip_prefix("mcp__").and_then(|rest| rest.split_once("__")).unwrap_or(("", name))
 }
 
@@ -81,7 +81,7 @@ const CONJUNCTIONS: [&str; 3] = ["and", "or", "then"];
 const PREPOSITIONS: [&str; 11] = ["from", "by", "with", "in", "on", "to", "of", "for", "at", "using", "where"];
 
 /// Whether `words` holds `word` or its singular.
-fn holds(words: &[&str], word: &str) -> bool {
+pub(super) fn holds(words: &[&str], word: &str) -> bool {
     words.contains(&word) || word.strip_suffix('s').is_some_and(|one| words.contains(&one))
 }
 
@@ -198,7 +198,7 @@ const OTHER_WORDS: [&str; 57] = [
     "api", "json", "sql", "data", "template", "site", "undo", "cancel",
 ];
 /// Apps whose `send_text` types into a page or a terminal.
-const CONTROL_SERVERS: [&str; 18] = [
+pub(super) const CONTROL_SERVERS: [&str; 18] = [
     "shell", "terminal", "tmux", "bash", "zsh", "ssh", "pty", "iterm", "exec", "browser", "chrome",
     "playwright", "puppeteer", "selenium", "computer", "desktop", "keyboard", "filesystem",
 ];
@@ -215,6 +215,17 @@ pub(super) fn sends_message(tool_name: &str) -> bool {
     any_of(&parts, &SEND_WORDS)
         || parts.first().is_some_and(|first| MESSAGE_WORDS[..5].contains(&first.as_str()))
         || (any_of(&parts, &MESSAGE_WORDS) && any_of(&parts, &CREATE_WORDS))
+}
+
+const MAX_PLAIN_NAME_CHARS: usize = 100;
+
+/// The tool's name as a person reads it, without its app:
+/// `mcp__mail__create_draft` is "Create draft".
+pub(super) fn plain_name(tool_name: &str) -> String {
+    let name = split(tool_name).1.replace(['_', '-'], " ");
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| first.to_uppercase().chain(chars).take(MAX_PLAIN_NAME_CHARS).collect())
 }
 
 /// Whether the tool comments on something, so a path in its input says where

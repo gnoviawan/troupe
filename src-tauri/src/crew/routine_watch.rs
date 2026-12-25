@@ -139,8 +139,9 @@ fn renamed_an_owner(
 /// Sends the routines and the initiative to their watchers after each change
 /// of one, a burst of changes as one delta. Both also follow the crew: the
 /// routines a new name of their member, the initiative who is on the crew and
-/// who is paused, and the looks of a member who was paused stop. Returns when
-/// the service is gone.
+/// who is paused, and the looks of a member who was paused stop. The answers
+/// in the approval ledger make the initiative's rule offers. Returns when the
+/// service is gone.
 pub async fn forward_changes(
     mut changes: broadcast::Receiver<AutomationChanged>,
     service: std::sync::Weak<AutomationService>,
@@ -150,8 +151,12 @@ pub async fn forward_changes(
     let mut names = HashMap::new();
     if let Some(crew) = super::installed() {
         // One that waits already says it.
+        let ledger_changed = crew_changed.clone();
         crew.on_change(move |_| {
             let _ = crew_changed.try_send(());
+        });
+        crew.requests.on_change(move |_| {
+            let _ = ledger_changed.try_send(());
         });
         names = names_in(&crew.state());
     }
@@ -202,7 +207,7 @@ pub async fn forward_changes(
             });
         }
         watches.publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
-            initiative::watch_value(&service, &crew.state())
+            initiative::watch_value(&service, &crew)
         });
     }
 }

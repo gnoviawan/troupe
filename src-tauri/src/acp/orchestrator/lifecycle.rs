@@ -530,12 +530,13 @@ impl OrchestratorEngine {
         }
     }
 
+    /// Stop this run alone; [`Self::stop_run`] also stops the runs below it.
     /// `None` when the ledger holds no run of `root` with this id: the
     /// caller's stop was for something else (the native path). `Sent`
     /// reports the stop accepted, not the child's reply: the cancel goes out
     /// on its own task, and the backstop settles a run whose child ignores
     /// it or is already gone.
-    pub(super) async fn stop_run(
+    pub(super) async fn stop_one(
         self: &Arc<Self>,
         run: &RunId,
         root: &str,
