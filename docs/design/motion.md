@@ -8,6 +8,8 @@ Motion answers a question (what changed, where did it go, did my press land) or 
 What happened?
  ├── Keyboard navigation, typing, scrolling, resize, drag → no animation
  │     (one exception: the docked composer that opens on focus, below)
+ ├── The screen changes (Settings, a project, a quick chat, Snapshots, SSH, a tab) → no animation
+ ├── The command palette opens or closes → no animation
  ├── Hover or focus → colour or fill only: transition-colors duration-150 ease-out
  ├── A press on a main button → the Button PRESS (below). Nothing else scales on press.
  ├── Something opens or closes (menu, popover, dialog, sheet) → the overlay timings below
@@ -15,6 +17,8 @@ What happened?
  ├── One element moves to a new place (the first-send composer) → a shared-element spring
  └── A value changes in a figure → no animation
 ```
+
+Screens swap at once, as in a native app: a full-window fade draws two screens through each other. Keep motion for the small parts. Rune fades every element that mounts or leaves without an `El::transition` of its own, so a new full-window surface joins `apps/rune/crates/app/src/screen_swap.rs`; the commit that changes the screen then lands whole.
 
 ## Curves and durations
 

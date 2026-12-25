@@ -112,6 +112,7 @@ mod chat_start_pick;
 mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
+mod screen_swap;
 mod shell_frame;
 mod chat_strips;
 #[cfg(test)]
