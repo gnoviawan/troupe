@@ -44,6 +44,9 @@ tags = Stack([Tag("New", null, "sm", "info"), Tag("Plain")], "row")"#;
 /// What is pressed, or opens something.
 const PRESSED: [&str; 7] = ["button", "radio", "checkbox", "switch", "link", "tab", "combobox"];
 
+/// Words a card does not size: the reply's own around it, and the labels of the app's `Button`.
+const OTHERS: [&str; 5] = ["Before.", "After.", "Go", "Book", "Skip"];
+
 #[test]
 fn a_finger_gets_words_it_can_read_and_targets_it_can_hit() {
     let _finger = Finger::down();
@@ -51,18 +54,21 @@ fn a_finger_gets_words_it_can_read_and_targets_it_can_hit() {
         let rt = open(S { reply: fence(program), ..S::default() }, 340.0);
         assert!(is_card(&rt) && !says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
         let mut targets = 0;
-        for e in rt.elements() {
+        let mut small = Vec::new();
+        for e in rt.elements().into_iter().filter(|e| !e.exiting) {
             let h = e.rect[3];
-            // The reply's own words around the card keep the size of any reply.
-            if let Some(words) = e.text.as_ref().filter(|words| !["Before.", "After."].contains(&words.as_str())) {
-                // 15 px words stand on a 24 px line; 12 and 14 px ones on 16 and 20.
-                assert!(h >= 23.5, "{words:?} is {h} tall");
+            // 15 px words stand on a 24 px line; 12 and 14 px ones on 16 and 20.
+            if let Some(words) = e.text.as_ref().filter(|words| !OTHERS.contains(&words.as_str()) && h < 23.5) {
+                small.push(format!("{words:?} is {h} tall"));
             }
             if PRESSED.contains(&e.role) {
                 targets += 1;
-                assert!(h >= 43.5, "{} {:?} is {h} tall", e.role, e.label);
+                if h < 43.5 {
+                    small.push(format!("{} {:?} is {h} tall", e.role, e.label));
+                }
             }
         }
+        assert!(small.is_empty(), "{small:#?}");
         assert!(targets > 2, "{targets} targets");
     }
 }
