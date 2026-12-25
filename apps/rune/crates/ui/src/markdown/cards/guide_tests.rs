@@ -49,9 +49,12 @@ fn the_guide_lists_every_component_and_function_with_its_arguments() {
     };
     check(guide!("tool"), &TOOL, names(include_str!("tool.json"), "/components"));
     check(guide!("report"), &LIBRARY, names(include_str!("library.json"), "/components"));
+    let parts = names(include_str!("library.json"), "/components");
     for name in names(include_str!("tool.json"), "/schema/functions") {
-        for library in [&TOOL, &LIBRARY] {
-            let function = library.function(&name).unwrap_or_else(|| panic!("@{name} works in both kinds of card"));
+        // A component keeps its name: `Slice` is part of a pie in a report.
+        let report = (!parts.contains(&name)).then_some(&LIBRARY);
+        for library in [Some(&TOOL), report].into_iter().flatten() {
+            let function = library.function(&name).unwrap_or_else(|| panic!("@{name} is known"));
             let params: Vec<String> = function.params.iter().map(|param| param.name.clone()).collect();
             assert_eq!(listed(guide!("functions"), &format!("@{name}")), Some(params), "@{name}");
         }
