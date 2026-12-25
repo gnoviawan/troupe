@@ -131,6 +131,11 @@ export interface SessionIndexEntry {
    */
   kind?: 'quick' | 'crew'
   /**
+   * The chat lists show this chat as `crew`, while its `kind` stays `quick`.
+   * Present on session payloads only; absent on older hosts.
+   */
+  crew?: true
+  /**
    * The user chose this title (host `titleSource: local_alias`). A chain fold
    * shows it even when it reads like the host's "Untitled Chat N" placeholder.
    */
@@ -680,7 +685,10 @@ export async function loadSessionIndex(): Promise<SessionIndexEntry[]> {
     mode = historyMode()
   }
   if (mode === 'server' && transport.listPersistedSessions) {
-    return (await transport.listPersistedSessions()).map(fromPersistedSessionSummary)
+    const entries = (await transport.listPersistedSessions()).map(fromPersistedSessionSummary)
+    // An older host may have listed them as quick chats, which are saved.
+    for (const entry of entries) if (entry.kind === 'crew') forgetOfflineCopy(entry.id)
+    return entries
   }
   if (mode === 'live_only') return []
   return (await acpHistoryApi.list()).sessions
@@ -823,11 +831,24 @@ export async function saveSessionIndex(_entries: SessionIndexEntry[]): Promise<v
 const payloadCache = new Map<string, SessionPayload>()
 const pinnedPayloads = new Set<string>()
 
+/** Delete the copies of a chat that this client keeps for reading while the active host is away. */
+function forgetOfflineCopy(id: string): void {
+  const host = getActiveHostId()
+  if (host === 'local') return
+  void offlineChatCache.delete(host, id)
+  try {
+    localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
+  } catch {
+    /* Best effort offline eviction. */
+  }
+}
+
 function touchPayload(id: string, payload: SessionPayload, persist = true): void {
   payloadCache.delete(id)
   payloadCache.set(id, payload)
   if (!persist && getActiveHostId() !== 'local') void offlineChatCache.touch(getActiveHostId(), id)
-  if (persist && getActiveHostId() !== 'local') {
+  // No chat list shows a crew chat, so the offline lists do not either.
+  if (persist && getActiveHostId() !== 'local' && !payload.metadata?.crew) {
     const host = getActiveHostId()
     void offlineChatCache.put(host, id, payload).then((durable) => {
       if (!durable) return
@@ -1156,14 +1177,7 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 
 export async function deleteSessionPayload(id: string): Promise<void> {
   invalidatePayloadReads(id)
-  if (getActiveHostId() !== 'local') void offlineChatCache.delete(getActiveHostId(), id)
-  if (getActiveHostId() !== 'local') {
-    try {
-      localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
-    } catch {
-      /* Best effort offline eviction. */
-    }
-  }
+  forgetOfflineCopy(id)
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
   planFences.delete(id)
