@@ -93,7 +93,7 @@ fn header(p: &Page, turn: &Turn) -> El {
 }
 
 fn note(p: &Page, words: String) -> El {
-    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().role("status")
+    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().min_w(0.0).shrink().role("status")
 }
 
 /// A turn with nothing to show yet: the face, and what it waits for or that it works.

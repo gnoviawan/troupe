@@ -320,6 +320,18 @@ fn a_failed_turn_says_why_and_is_tried_again_once() {
 }
 
 #[test]
+fn why_a_turn_failed_stays_inside_a_phone() {
+    let rt = runtime_with(scene(crew::group_failed_scene), PHONE);
+    let drawn = rt.elements();
+    let why = drawn
+        .iter()
+        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Troupe stopped while Raka")))
+        .expect("the reason is drawn");
+    assert!(why.rect[0] + why.rect[2] <= PHONE.0 - 12.0, "the reason runs off the page: {:?}", why.rect);
+    assert!(why.rect[3] > 30.0, "the reason takes a second line: {:?}", why.rect);
+}
+
+#[test]
 fn a_limit_offers_more_hand_offs_and_folds_the_chain() {
     let mut rt = runtime_with(scene(crew::group_limit_scene), DESKTOP);
     assert!(says(&rt, "Raka asked Bima") && says(&rt, "Bima asked Raka"));
