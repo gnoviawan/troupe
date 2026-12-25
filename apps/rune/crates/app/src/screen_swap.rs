@@ -36,6 +36,16 @@ pub(crate) fn land(s: &State, root: El) -> El {
     if ui::workspace::swapped("screen", shown(s)) { root.instant_changes() } else { root }
 }
 
+/// The phone's `main` landing this commit at once when its project or its tab changed. The desktop
+/// shell and workspace do this for their own parts, and a phone draws neither. It covers the body
+/// alone, so the drawer the pick came from still slides shut.
+pub(crate) fn land_phone(s: &State, main: El) -> El {
+    let project = s.active_project().map(|p| &p.id);
+    let tab = crate::view::active_phone_tab(s).map(|tab| tab.id());
+    let launcher = s.session.workspace.launcher_pane();
+    if ui::workspace::swapped("phone-main", format!("{:?}", (project, tab, launcher))) { main.instant_changes() } else { main }
+}
+
 #[cfg(test)]
 #[path = "screen_swap_tests.rs"]
 mod tests;
