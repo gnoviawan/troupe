@@ -79,6 +79,8 @@ mod connect;
 mod crew;
 mod crew_app_checks;
 mod crew_approvals;
+mod crew_initiative;
+mod crew_offers;
 mod crew_rooms;
 mod crew_routines;
 mod crew_steps;
@@ -718,6 +720,8 @@ mod authenticate_agent_tests;
 mod canvas_tests;
 #[cfg(test)]
 mod capability_tests;
+#[cfg(test)]
+mod crew_chat_list_tests;
 #[cfg(test)]
 pub(crate) mod harness;
 #[cfg(test)]

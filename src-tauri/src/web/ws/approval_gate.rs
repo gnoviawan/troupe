@@ -4,7 +4,7 @@
 
 use super::dispatch::approve_capability_refusal;
 use super::*;
-use crate::acp::approval_reach::{mode_asks_less, option_asks_less, start_baseline};
+use crate::acp::approval_reach::{mode_asks_less, option_asks_less, start_baseline, ASKS};
 use crate::acp::session_payload::SessionControls;
 
 /// What a switch is measured against.
@@ -13,7 +13,7 @@ struct ChatState {
     /// The registry id of the agent; empty when it is not running or has none.
     agent: String,
     /// How far the chat acts unasked anyway: as its agent starts, or as the
-    /// host sets it for a crew member set to "Ask me first".
+    /// host sets it for a crew member, or for a sub-agent, that asks first.
     start: u8,
 }
 
@@ -29,7 +29,12 @@ async fn chat_state(env: &HandlerEnv, payload: &Value) -> ChatState {
     let member = crate::crew::installed()
         .zip(payload["sessionId"].as_str())
         .and_then(|(crew, chat)| crew.asking_chat_reach(chat));
-    let start = member.unwrap_or_else(|| start_baseline(&agent));
+    let sub_agent = || {
+        let engine = crate::acp::orchestrator::installed()?;
+        let asks = engine.child_asks_first(payload["sessionId"].as_str()?);
+        asks.then_some(ASKS)
+    };
+    let start = member.or_else(sub_agent).unwrap_or_else(|| start_baseline(&agent));
     ChatState { controls, agent, start }
 }
 

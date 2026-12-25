@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::origin::{CanonicalOrigin, OriginError, OriginPattern};
 use super::refusal::PolicyRefusal;
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
 
 /// Entries a policy list may hold. Bounds file size and UI length.
 pub const MAX_ALLOW_LIST: usize = 256;
@@ -318,9 +319,12 @@ pub fn preapproval_origin(
     }
 }
 
-/// Project ids name a file, so they are restricted to a safe charset.
+/// Project ids name a file, so they are restricted to a safe charset. Chats
+/// with no project share one id, which is refused: an approval saved under it
+/// would reach every such chat (#3547).
 pub fn validate_project_id(id: &str) -> Result<&str, PolicyRefusal> {
     let valid = !id.is_empty()
+        && id != UNASSIGNED_PROJECT_ID
         && id.len() <= 128
         && id
             .bytes()

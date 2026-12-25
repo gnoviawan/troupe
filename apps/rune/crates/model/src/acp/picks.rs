@@ -17,6 +17,7 @@ use super::controls::{
     merge_config_options, model_catalog, model_snapshot,
 };
 use super::restore::RunId;
+use super::session::creation_values_for;
 use super::{Effect, Env, State};
 
 /// A mode-category option (Claude's permission mode) stays agent-wide.
@@ -253,9 +254,7 @@ impl State {
                 })
                 .collect()
         });
-        let creation = prior
-            .and_then(|session| session.rest.get("creationOptionDefaults"))
-            .and_then(|defaults| defaults.get("configValues"));
+        let creation = prior.and_then(|session| creation_values_for(session, &set.agent_id));
         let mut echoed = Vec::new();
         let updated =
             merge_config_options(previous, next, creation, Some(&set.config_id), &mut echoed);

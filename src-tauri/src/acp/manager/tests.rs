@@ -318,6 +318,7 @@ async fn gated_call_without_capability_returns_err_and_does_not_send() {
         gate_close_session(&caps)?;
         send_command(&tx, |reply| AcpCommand::CloseSession {
             session_id: SessionId::new("s"),
+            only_idle: None,
             reply,
         })
         .await
@@ -339,6 +340,7 @@ async fn capable_call_enqueues_command() {
     let (reply_tx, _reply_rx) = oneshot::channel::<Result<(), String>>();
     tx.send(AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
+        only_idle: None,
         reply: reply_tx,
     })
     .unwrap();
@@ -357,6 +359,7 @@ async fn send_command_errors_when_thread_gone() {
 
     let result: Result<(), String> = send_command(&tx, |reply| AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
+        only_idle: None,
         reply,
     })
     .await;
@@ -2095,8 +2098,9 @@ async fn reopen_reservation_blocks_turns_without_suppressing_updates() {
     let state = Arc::new(Mutex::new(DriverState::new()));
     // Turn-before-reopen ordering: admission is refused while a turn lives.
     let handles = state.lock().try_begin_turn("sess-1").expect("turn starts");
-    assert!(
-        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).is_none(),
+    assert_eq!(
+        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).err(),
+        Some(crate::acp::session::ReopenRefused::TurnActive),
         "reopen reservation must be rejected while a turn is active"
     );
     let _ = state.lock().finish_turn("sess-1");

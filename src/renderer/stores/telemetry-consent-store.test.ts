@@ -317,6 +317,21 @@ describe('useTelemetryConsentStore', () => {
       expect(sent()).toEqual([{ usage: 'granted', errors: 'granted' }, { usage: 'denied' }])
     })
 
+    it('is refused again without its acquisition answer or its ID reset', async () => {
+      const host = heldHost(VIEW)
+      const { change } = useTelemetryConsentStore.getState()
+      const once = { usage: 'granted', heard_from: 'friend', reset_install_id: true } as const
+      void change(once)
+      await vi.advanceTimersByTimeAsync(STALLED_REQUEST_MS)
+      void change({ usage: 'denied', noticed: true })
+      await host.serve(1)
+
+      await host.serve(0)
+      await host.serve(2)
+      await host.serve(3)
+      expect(sent()).toEqual([once, { usage: 'denied', noticed: true }, { usage: 'denied' }])
+    })
+
     it('is refused again when the newer refusal could not be saved, and only that', async () => {
       const host = heldHost(VIEW)
       const { change } = useTelemetryConsentStore.getState()
@@ -504,6 +519,21 @@ describe('useTelemetryConsentStore', () => {
       host.changeElsewhere({ usage: 'denied' })
       await host.serve(1)
       expect(host.state.usage).toBe('denied')
+    })
+
+    it('turns a grant the host ignored into a failure, and the next press works', async () => {
+      const host = await readView({ ...COUNTED, usage: 'denied' })
+      host.changeElsewhere({ usage: 'granted' })
+      host.changeElsewhere({ usage: 'denied' })
+      const { change } = useTelemetryConsentStore.getState()
+      const first = change({ usage: 'granted' })
+      await host.serve(1)
+      expect(await first).toMatchObject({ success: false, code: 'TELEMETRY_STALE_GRANT' })
+      expect(useTelemetryConsentStore.getState().view).toEqual(host.state)
+
+      const second = change({ usage: 'granted' })
+      await host.serve(2)
+      expect(await second).toMatchObject({ success: true, data: { usage: 'granted' } })
     })
 
     it('moves on with this client, so off and on again in a hurry ends on', async () => {

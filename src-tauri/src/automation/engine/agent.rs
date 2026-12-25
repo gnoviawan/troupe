@@ -13,6 +13,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::ToolKind;
 use serde_json::Value;
 use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
 use crate::acp::oneshot::{OneShotError, OneShotRequest, OneShotSession};
@@ -74,6 +75,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         project_id: Some(scope.run.project_id.to_string()),
         tools: allowlist(spec.tools),
         mcp_servers,
+        forbid_tools: false,
     };
     let started = tokio::select! {
         started = tokio::time::timeout_at(deadline, OneShotSession::start(&engine.acp, request)) => started,
@@ -84,8 +86,10 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         Ok(Err(error)) => return Err(NodeError::failed(format!("agent_failed: {error}"))),
         Err(_) => return Err(NodeError::failed("agent_timeout")),
     };
+    let label = format!("run {} step {}", scope.run.run.id, scope.node_id);
     let result = converse(
-        scope,
+        &label,
+        scope.run.cancel,
         &mut session,
         first,
         &schema,
@@ -153,8 +157,10 @@ pub(super) fn tool_rule(tools: &[AgentTool]) -> String {
     )
 }
 
-async fn converse(
-    scope: &NodeScope<'_>,
+/// Asks until a reply matches `schema`. `label` names the caller in the log.
+pub(super) async fn converse(
+    label: &str,
+    cancel: &CancellationToken,
     session: &mut OneShotSession,
     first: String,
     schema: &Schema,
@@ -170,7 +176,7 @@ async fn converse(
         }
         let reply = tokio::select! {
             reply = session.prompt(&text, remaining) => reply,
-            _ = scope.run.cancel.cancelled() => return Err(NodeError::Cancelled),
+            _ = cancel.cancelled() => return Err(NodeError::Cancelled),
         };
         let reply = match reply {
             Ok(reply) => reply.text,
@@ -188,9 +194,7 @@ async fn converse(
             }
         };
         log::info!(
-            "[Automation] run {} step {} attempt {attempt}/{max_attempts}: reply did not match the schema ({} problem(s))",
-            scope.run.run.id,
-            scope.node_id,
+            "[Automation] {label} attempt {attempt}/{max_attempts}: reply did not match the schema ({} problem(s))",
             problems.len()
         );
         text = format!(

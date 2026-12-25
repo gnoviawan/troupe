@@ -128,21 +128,16 @@ impl Sheet {
         }
         let button = close.press(super::close_button(t, "Close", 28.0));
         panel = panel.child(row().key("corner").absolute(0.0, 10.0).w_full().pr(10.0).justify_end().child(button));
+        // Pinned to its edge with no wrapper around it, so it slides out by its own size too.
         let panel = match self.side {
-            SheetSide::Left | SheetSide::Right => panel.h_full().w_frac(0.75).max_w(384.0),
-            SheetSide::Top => panel.w_full(),
-            SheetSide::Bottom => panel.w_full().corners([12.0, 12.0, 0.0, 0.0]),
+            SheetSide::Left => panel.pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(0.75).max_w(384.0),
+            SheetSide::Right => panel.pin(None, Some(0.0), Some(0.0), Some(0.0)).w_frac(0.75).max_w(384.0),
+            SheetSide::Top => panel.pin(Some(0.0), Some(0.0), Some(0.0), None),
+            SheetSide::Bottom => panel.pin(Some(0.0), None, Some(0.0), Some(0.0)).corners([12.0, 12.0, 0.0, 0.0]),
         };
         let slide = OverlayMotion::Sheet { edge: self.side.edge() };
         let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
-        let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
-        let place = match self.side {
-            SheetSide::Top => place.justify_start(),
-            SheetSide::Bottom => place.justify_end(),
-            SheetSide::Left => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_start(),
-            SheetSide::Right => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end(),
-        };
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.8)));
-        layer.push(place.child(panel));
+        layer.push(panel);
     }
 }

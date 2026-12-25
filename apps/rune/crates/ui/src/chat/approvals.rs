@@ -11,6 +11,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::Lenses;
 use super::prompt_card::{INSET, Weight, actions, answer, inset, panel, small};
 pub use super::question::{minimize_key, option_key, other_key, question_card, question_is_multi, resume_key};
@@ -104,7 +105,7 @@ fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
         .items_start()
         .children(prompt.then(|| text("$").font(font).color(c.success).a11y_hidden()))
         .child(text(words).font(font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0));
-    let scroll = col().key("permission-command").w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0));
+    let scroll = col().key("permission-command").w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0)).thin_bar(t);
     col().w_full().px(INSET).child(inset(t, 12.0).child(scroll))
 }
 
@@ -213,7 +214,7 @@ pub fn permission_prompt<S: 'static>(t: &'static Tokens, p: &PendingPermission, 
     if choices.is_empty() {
         asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(asked).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
     if has_reject {
         card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
     }

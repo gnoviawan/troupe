@@ -104,11 +104,12 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return Some("subagent_settings".to_string());
     }
-    // Trying out an app changes no Crew state and can take over a minute. It
-    // has its own limit per member; a pause must not wait behind it.
+    // These wait for an app or a busy chat, a minute or two; a pause must not
+    // wait behind them. Trying out an app changes no Crew state; a revision or
+    // the idea's state orders the others.
     if matches!(
         request.type_.as_str(),
-        "crew_app_checks" | "crew_app_sample"
+        "crew_app_checks" | "crew_app_sample" | "crew_look_save" | "crew_idea_start"
     ) {
         return None;
     }

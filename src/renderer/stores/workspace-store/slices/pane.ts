@@ -179,6 +179,8 @@ export const createPaneSlice: StateCreator<WorkspaceState, [], [], PaneSliceStat
   moveTabToPane: (tabId: string, sourcePaneId: string, targetPaneId: string): void => {
     if (sourcePaneId === targetPaneId) return
     const { root } = get()
+    // A drop can name a pane that closed meanwhile: the tab stays where it is.
+    if (findPaneById(root, targetPaneId)?.type !== 'leaf') return
 
     const sourcePane = findPaneById(root, sourcePaneId)
     if (sourcePane?.type !== 'leaf') return
@@ -237,6 +239,11 @@ export const createPaneSlice: StateCreator<WorkspaceState, [], [], PaneSliceStat
     const tab = sourcePane.tabs.find((t) => t.id === tabId)
     if (!tab) return
 
+    // Neither a pane that closed meanwhile nor a pane this move would empty
+    // can be split: the tab stays where it is (#2004).
+    if (findPaneById(root, targetPaneId)?.type !== 'leaf') return
+    if (sourcePaneId === targetPaneId && sourcePane.tabs.length === 1) return
+
     // Remove tab from source
     let newRoot = updateLeaf(root, sourcePaneId, (leaf) => {
       const newTabs = leaf.tabs.filter((t) => t.id !== tabId)
@@ -258,12 +265,7 @@ export const createPaneSlice: StateCreator<WorkspaceState, [], [], PaneSliceStat
 
     // Split at target
     const target = findPaneById(newRoot, targetPaneId)
-    if (target?.type !== 'leaf') {
-      // If target was the same pane that got removed, just create a single leaf
-      const newLeaf = createLeaf([tab], tab.id)
-      set({ root: newLeaf, activePaneId: newLeaf.id, fullscreenPaneId: null })
-      return
-    }
+    if (target?.type !== 'leaf') return
 
     const direction: PaneDirection =
       position === 'left' || position === 'right' ? 'horizontal' : 'vertical'
@@ -273,13 +275,6 @@ export const createPaneSlice: StateCreator<WorkspaceState, [], [], PaneSliceStat
     const parentSplit = findParentSplit(newRoot, targetPaneId)
     if (parentSplit && parentSplit.direction === direction) {
       const targetIndex = parentSplit.children.findIndex((c) => c.id === targetPaneId)
-      if (targetIndex === -1) {
-        // Fallback
-        const newSingleRoot = createLeaf([tab], tab.id)
-        set({ root: newSingleRoot, activePaneId: newSingleRoot.id, fullscreenPaneId: null })
-        return
-      }
-
       const isLeading = position === 'left' || position === 'top'
       const insertIndex = isLeading ? targetIndex : targetIndex + 1
       const childCount = parentSplit.children.length

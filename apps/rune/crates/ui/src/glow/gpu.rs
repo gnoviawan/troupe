@@ -561,6 +561,8 @@ fn pipeline(
     layout: &wgpu::BindGroupLayout,
     pipe: Pipe,
 ) -> wgpu::RenderPipeline {
+    // Rune compiles only its own shaders ahead of time. An app's WGSL needs this compiler.
+    rune::gpu::register_wgsl_compiler();
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("ascii glow"),
         source: wgpu::ShaderSource::Wgsl(pipe.source.into()),

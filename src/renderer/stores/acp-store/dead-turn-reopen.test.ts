@@ -426,6 +426,37 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
     expect(session?.lastError).toBeNull()
   })
 
+  // A close that fails sends nothing more, so a chat shown as working for it
+  // would stay so for good.
+  it.each([
+    { path: 'load', capabilities: { loadSession: true } },
+    { path: 'resume', capabilities: { loadSession: false, sessionCapabilities: { resume: {} } } }
+  ])('a $path refused while the chat is being closed does not show it as working', async ({
+    capabilities
+  }) => {
+    const transport = fakeWebTransport([], {
+      's-closing': trailingUserPayload('s-closing', { status: 'active' })
+    })
+    transport.spawnAgent.mockResolvedValue({ agentId: FRESH_AGENT, capabilities })
+    const refused = new AcpTransportError(
+      'not_implemented',
+      'ACP_SESSION_CLOSING: this chat is being closed or deleted. Open it again in a moment.'
+    )
+    transport.loadSession.mockRejectedValue(refused)
+    transport.resumeSession.mockRejectedValue(refused)
+    _setAcpTransportForTests(transport)
+
+    await expect(useAcpStore.getState().openHistorySession('s-closing')).rejects.toThrow(
+      'ACP_SESSION_CLOSING'
+    )
+
+    const session = useAcpStore.getState().sessions['s-closing']
+    expect(transport.subscribeSession).not.toHaveBeenCalled()
+    expect(session?.activeTurn).toBe(false)
+    expect(session?.openTurnId).toBeNull()
+    expect(session?.lastError).toContain('Open it again in a moment.')
+  })
+
   it('resume failure on the resume path surfaces the banner with cleared flags', async () => {
     const transport = fakeWebTransport([], {
       's-rfail': trailingUserPayload('s-rfail', { status: 'active' })

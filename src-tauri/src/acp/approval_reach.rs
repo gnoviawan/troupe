@@ -254,7 +254,7 @@ pub(crate) fn is_mode_id(id: &str) -> bool {
 }
 
 /// Whether a config option of this id decides when the agent asks.
-fn is_approval_option(id: &str) -> bool {
+pub(crate) fn is_approval_option(id: &str) -> bool {
     let id = normalized(id);
     ["permission", "approv", "sandbox"].iter().any(|word| id.contains(word))
 }
@@ -344,8 +344,10 @@ pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool 
         && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }
 
-/// Whether `new` asks less than both `stored` and a new chat of its agent.
-/// Call it only for a device that may not approve: it logs an unknown mode.
+/// Whether `new` asks less than both `stored` and a new chat of its agent. The
+/// start mode of another agent than that of `stored` is no excuse when it never
+/// asks: then the change of agent is what asks less. Call it only for a device
+/// that may not approve: it logs an unknown mode.
 #[must_use]
 pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> bool {
     if new.mode != stored.and_then(|stored| stored.mode) {
@@ -353,13 +355,24 @@ pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> b
             note_unknown_mode(new.agent, mode);
         }
     }
-    let start = if new.asks_when_unset { ASKS } else { start_baseline(new.agent) };
+    let moves = stored.is_some_and(|stored| registry_id(stored.agent) != registry_id(new.agent));
+    let start = match start_baseline(new.agent) {
+        _ if new.asks_when_unset => ASKS,
+        NEVER_ASKS if moves => ASKS,
+        start => start,
+    };
     let allowed = stored.map_or(ASKS, |stored| stored.reach()).max(start);
     new.reach() > allowed
 }
 
 pub(crate) fn is_mode_option(option: &Value) -> bool {
     option["id"] == "mode" || option["category"] == "mode"
+}
+
+/// The value of the mode option among `options`.
+pub(crate) fn mode_option_value(options: &Value) -> Option<&str> {
+    let option = options.as_array()?.iter().find(|option| is_mode_option(option))?;
+    Some(value_text(&option["currentValue"])).filter(|mode| !mode.is_empty())
 }
 
 fn stored_options(controls: Option<&SessionControls>) -> &[Value] {

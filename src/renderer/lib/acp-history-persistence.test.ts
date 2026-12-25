@@ -54,6 +54,7 @@ vi.mock('@/lib/api', () => ({
   }
 }))
 
+import type { PersistedSessionSummary } from '@shared/types/web-protocol.types'
 import type { ToolCall } from '@/lib/acp-api'
 import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
@@ -97,6 +98,7 @@ import {
   sanitizeToolCallsForPersistence,
   saveSessionPayload,
   scopeSessionIndex,
+  sessionIndexFromHost,
   sessionPayloadKey,
   setCachedSessionPayload,
   toPersistedSessionSummaries,
@@ -1673,6 +1675,89 @@ it('reading a memory payload updates recency without writing its snapshot again'
   expect(write).not.toHaveBeenCalled()
   write.mockRestore()
   setActiveHostId('local')
+})
+
+it('keeps a crew chat out of the offline chats, also one an older host listed as quick', async () => {
+  setActiveHostId('crew-offline')
+  mockTransport.historyMode.mockReturnValue('server')
+  const saved = async () =>
+    (await offlineChatCache.listHost('crew-offline')).map((chat) => chat.chatId)
+  const old = payload('ada', [msg('assistant', 'hello')])
+  const opened: SessionPayload = { ...old, metadata: { ...old.metadata, crew: true } }
+  setCachedSessionPayload('ada', old)
+  expect(await saved()).toEqual(['ada'])
+
+  // Before the first list the payload says it.
+  setCachedSessionPayload('ada', opened)
+  expect(await saved()).toEqual([])
+  setCachedSessionPayload('ada', old)
+  mockTransport.getSessionPayloadTail.mockResolvedValueOnce(opened)
+  await loadSessionPayloadTail('ada', 50)
+  expect(await saved()).toEqual([])
+
+  const listed = (kind: 'quick' | 'crew') =>
+    [
+      { storageKey: 'opaque', sessionId: 'ada', cwd: '/crew/ada', kind }
+    ] as unknown as PersistedSessionSummary[]
+  setCachedSessionPayload('ada', old)
+  mockTransport.listPersistedSessions.mockResolvedValueOnce(listed('crew'))
+  await loadSessionIndex()
+  expect(await saved()).toEqual([])
+  // The payload of the older host still says nothing.
+  setCachedSessionPayload('ada', old)
+  expect(await saved()).toEqual([])
+
+  // Let go, then hired by a pushed list: both follow the list, not the payload.
+  sessionIndexFromHost(listed('quick'))
+  setCachedSessionPayload('ada', opened)
+  expect(await saved()).toEqual(['ada'])
+  sessionIndexFromHost(listed('crew'))
+  expect(await saved()).toEqual([])
+  setActiveHostId('local')
+})
+
+describe('offline copies and the chat lists', () => {
+  const listed = (id: string, kind: 'quick' | 'crew') =>
+    [
+      { storageKey: 'opaque', sessionId: id, cwd: '/w', kind }
+    ] as unknown as PersistedSessionSummary[]
+  const saved = async (host: string) =>
+    (await offlineChatCache.listHost(host)).map((chat) => chat.chatId)
+
+  it('keeps the copy of a normal chat when a list is empty or does not have it', async () => {
+    setActiveHostId('normal-offline')
+    setCachedSessionPayload('q1', payload('q1', [msg('assistant', 'hello')]))
+    sessionIndexFromHost([])
+    expect(await saved('normal-offline')).toEqual(['q1'])
+    sessionIndexFromHost(listed('ada', 'crew'))
+    expect(await saved('normal-offline')).toEqual(['q1'])
+    setActiveHostId('local')
+  })
+
+  it('deletes the copy of a crew chat once, and again only after a failure or a new copy', async () => {
+    setActiveHostId('evict-offline')
+    const evict = vi.spyOn(offlineChatCache, 'evict').mockResolvedValueOnce(false)
+    const list = async () => {
+      sessionIndexFromHost(listed('ada', 'crew'))
+      await saved('evict-offline')
+      return evict.mock.calls.length
+    }
+    expect(await list()).toBe(1)
+    expect(await list()).toBe(2)
+    expect(await list()).toBe(2)
+
+    // Another computer has its own copies.
+    setActiveHostId('evict-offline-2')
+    expect(await list()).toBe(3)
+    setActiveHostId('evict-offline')
+    sessionIndexFromHost(listed('ada', 'quick'))
+    setCachedSessionPayload('ada', payload('ada', [msg('assistant', 'hello')]))
+    expect(await saved('evict-offline')).toEqual(['ada'])
+    expect(await list()).toBe(4)
+    expect(await saved('evict-offline')).toEqual([])
+    evict.mockRestore()
+    setActiveHostId('local')
+  })
 })
 
 it('does not reinstall a full payload whose read preceded deletion', async () => {

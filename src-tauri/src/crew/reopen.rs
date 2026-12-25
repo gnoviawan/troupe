@@ -18,7 +18,7 @@ use crate::path_validation::strip_verbatim_prefix;
 
 /// Who a crew chat belongs to, as the index answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum ChatOwner {
+pub(super) enum ChatOwner {
     /// The home chat of the member `id`, hired at `hire` (its `createdAt`).
     Member { id: MemberId, hire: u64 },
     /// The chat of a let-go member, kept with its parked folder name.
@@ -48,7 +48,7 @@ impl CrewReopen {
 }
 
 impl CrewStore {
-    fn chat_owner(&self, chat: &str) -> Option<ChatOwner> {
+    pub(super) fn chat_owner(&self, chat: &str) -> Option<ChatOwner> {
         let index = self.chat_index();
         if let Some((id, hire)) = index.member_hire(chat) {
             return Some(ChatOwner::Member { id, hire });

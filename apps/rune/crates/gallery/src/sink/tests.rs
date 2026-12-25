@@ -31,6 +31,8 @@ const NOT_DRAWN: &[&str] = &[
     "BubbleLink",
     // The keys half of `resizable_handle_with`, for a caller whose drag is already wired.
     "resizable_handle_keys",
+    // The trait behind the bar the ScrollArea cell shows.
+    "ThinBar",
 ];
 
 /// The names a module's `pub use` statements export, one statement at a time so a list rustfmt

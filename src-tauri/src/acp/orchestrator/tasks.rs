@@ -1,7 +1,7 @@
 //! The per-root-chat sub-agent task graph: dependency validation and state
 //! transitions only. The engine owns every start, stop and wake side effect.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::acp::orchestrator::run::{CallerRef, RunId, StartRequest};
@@ -538,6 +538,32 @@ impl TaskGraph {
             run,
             blocked,
         })
+    }
+
+    /// Cancel every task the callers in `sessions` created that has no run
+    /// yet. Returns how many.
+    pub(crate) fn cancel_unstarted_of(&mut self, sessions: &HashSet<String>, at_ms: u64) -> usize {
+        let unstarted: Vec<TaskId> = self
+            .tasks
+            .iter()
+            .filter(|(_, task)| {
+                matches!(task.state, TaskState::Waiting | TaskState::Queued)
+                    && sessions.contains(&task.caller.session.0)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        // All at once: cancelling one by one would report the rest blocked.
+        for id in &unstarted {
+            if let Some(task) = self.tasks.get_mut(id) {
+                task.state = TaskState::Cancelled;
+                task.ended_at = Some(at_ms);
+                task.start_claimed = false;
+            }
+        }
+        for id in &unstarted {
+            self.block_dependents(id, at_ms, &mut Vec::new());
+        }
+        unstarted.len()
     }
 
     fn block_dependents(&mut self, root: &TaskId, at_ms: u64, blocked: &mut Vec<TaskEffect>) {
