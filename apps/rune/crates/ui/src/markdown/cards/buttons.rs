@@ -33,9 +33,8 @@ fn sends(plan: Option<&Plan>) -> bool {
 /// Whether a card can do every step of `plan`.
 fn runnable(plan: &Plan) -> bool {
     let known = |step: &Step| match step {
-        Step::Set { .. } | Step::Reset { .. } | Step::ToAssistant { .. } | Step::OpenUrl { .. } => true,
+        Step::Set { .. } | Step::Reset { .. } | Step::ToAssistant { .. } | Step::OpenUrl { .. } | Step::Run { .. } => true,
         Step::Custom { name, .. } => name == view::COPY,
-        Step::Run { .. } => false,
     };
     !plan.steps.is_empty() && plan.steps.iter().all(known)
 }
@@ -104,7 +103,7 @@ impl<S: 'static> Pen<'_, S> {
         };
         let able = !on(e, "disabled") && plan.as_ref().is_none_or(runnable) && !(self.streaming && sends(plan.as_ref()));
         let checks = !matches!(e.props.get("checks"), Some(Value::Bool(false)));
-        able.then(|| CardRun { program: self.program.to_owned(), plan, label, entries: Vec::new(), checks })
+        able.then(|| CardRun { card: self.key.to_owned(), program: self.program.to_owned(), plan, label, entries: Vec::new(), checks })
     }
 
     /// The handler of a control that runs `run`.

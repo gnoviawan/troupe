@@ -1,6 +1,7 @@
 //! The cards setting: off until the reader turns it on, and it decides whether a chat's `openui`
 //! fence draws as a card.
 
+use client::http::HttpError;
 use client::ws::Command;
 use rune::Runtime;
 use serde_json::json;
@@ -8,6 +9,7 @@ use troupe_protocol::ws::WsRequestType;
 
 use super::SETTING;
 use crate::State;
+use crate::host::{Fetch, Host};
 use crate::composer_accounts_tests::{claude_chat, settle};
 use crate::tests::{present, runtime_at, tap};
 
@@ -135,4 +137,117 @@ fn a_cards_list_opens_over_the_window_and_a_pick_closes_it() {
     settle(&mut rt);
     assert!(says(&rt, "size Large"));
     assert!(rt.state.session.chat.card_views.values().all(|view| view.over().is_none()));
+}
+
+/// Runs the parts of a tick that hand over answers and send what cards wait for.
+fn turn(rt: &mut Runtime<State>) {
+    for _ in 0..2 {
+        rt.update_if(|s, tx| {
+            let now = s.now;
+            s.pump(now);
+            s.card_calls_tick(now, tx);
+            true
+        });
+        settle(rt);
+    }
+}
+
+/// Answers the call of `statement` that is out.
+fn answer(rt: &mut Runtime<State>, statement: &str, result: Result<serde_json::Value, HttpError>) {
+    let running = &rt.state.session.chat.card_calls.running;
+    let call = running.iter().find(|(_, call)| call.statement == statement).expect("the call is out").1.clone();
+    let fetch = Fetch::CardCall { session: Some("chat-1".into()), call: Box::new(call) };
+    rt.state.session.host.as_ref().expect("a host").answer((fetch, result));
+    turn(rt);
+}
+
+fn sent(rt: &Runtime<State>) -> Vec<(String, bool)> {
+    let calls = rt.state.session.chat.card_calls.sent.iter();
+    calls.map(|body| (body["tool"].as_str().unwrap_or_default().to_owned(), body["approved"] == true)).collect()
+}
+
+const TOOLS: &str = "```openui\nitems = Query(\"shop.list\", {}, {rows: []})\nbuy = Mutation(\"shop.buy\", {})\nroot = Col([Text(\"Rows \" + @Count(items.rows)), Button(\"Buy\", Action([@Run(buy), @ToAssistant(\"Bought\")]))])\n```\n";
+
+#[test]
+fn a_card_reads_by_itself_and_changes_something_only_once_allowed() {
+    let mut rt = chat(TOOLS);
+    rt.update_if(|s, _| {
+        s.session.host = Some(Host::quiet());
+        s.set_setting(SETTING, json!(true));
+        true
+    });
+    settle(&mut rt);
+    turn(&mut rt);
+    turn(&mut rt);
+    assert_eq!(sent(&rt), [("shop.list".to_owned(), false)], "one read, however often the card is drawn");
+    answer(&mut rt, "items", Ok(json!({ "result": { "rows": [1, 2] } })));
+    assert!(says(&rt, "Rows 2"));
+
+    press(&mut rt, "Buy");
+    settle(&mut rt);
+    let refused = HttpError::Refused { status: 200, code: "NEEDS_APPROVAL".into(), message: "ask".into() };
+    answer(&mut rt, "buy", Err(refused));
+    assert!(says(&rt, "Allow buy on shop?") && prompts(&rt.state).is_empty());
+    press(&mut rt, "Allow once");
+    settle(&mut rt);
+    assert_eq!(sent(&rt)[1..], [("shop.buy".to_owned(), false), ("shop.buy".to_owned(), true)]);
+    answer(&mut rt, "buy", Ok(json!({ "result": "ok" })));
+    assert_eq!(prompts(&rt.state).len(), 1, "the step after it runs once it is done");
+}
+
+fn with_tools() -> Runtime<State> {
+    let mut rt = chat(TOOLS);
+    rt.update_if(|s, _| {
+        s.session.host = Some(Host::quiet());
+        s.set_setting(SETTING, json!(true));
+        true
+    });
+    settle(&mut rt);
+    turn(&mut rt);
+    turn(&mut rt);
+    rt
+}
+
+fn refused(code: &str) -> HttpError {
+    HttpError::Refused { status: 200, code: code.into(), message: "why".into() }
+}
+
+#[test]
+fn a_new_link_reads_again_and_never_repeats_a_change() {
+    let mut rt = with_tools();
+    press(&mut rt, "Buy");
+    settle(&mut rt);
+    assert_eq!(rt.state.session.chat.card_calls.running.len(), 2);
+    rt.update_if(|s, tx| {
+        s.card_calls_link_replaced();
+        s.card_calls_tick(s.now + 1.0, tx);
+        true
+    });
+    settle(&mut rt);
+    let tools: Vec<String> = sent(&rt).into_iter().map(|(tool, _)| tool).collect();
+    assert_eq!(tools, ["shop.list", "shop.buy", "shop.list"]);
+    assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| t.contains("it may have run"))));
+}
+
+#[test]
+fn a_change_whose_answer_is_too_large_still_counts_as_done() {
+    let mut rt = with_tools();
+    press(&mut rt, "Buy");
+    settle(&mut rt);
+    answer(&mut rt, "buy", Err(refused("MCP_RESULT_TOO_LARGE")));
+    assert_eq!(prompts(&rt.state).len(), 1, "the step after it runs");
+}
+
+#[test]
+fn a_call_names_its_chat_and_none_goes_out_once_cards_are_off() {
+    let mut rt = with_tools();
+    assert_eq!(rt.state.session.chat.card_calls.sent[0]["chatId"], "chat-1");
+    let (session, call) = rt.state.session.chat.card_calls.running.pop().expect("the read is out");
+    rt.update_if(|s, tx| {
+        crate::card_calls::want(&s.session.chat.card_calls.wanted, session.as_deref(), &[call], None);
+        s.set_setting(SETTING, json!(false));
+        s.card_calls_tick(s.now + 1.0, tx);
+        true
+    });
+    assert_eq!(sent(&rt).len(), 1);
 }

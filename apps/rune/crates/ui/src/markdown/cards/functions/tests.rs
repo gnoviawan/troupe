@@ -3,11 +3,11 @@
 
 use std::cell::{Cell, RefCell};
 
-use openui_lang::{Map, Value};
+use openui_lang::Value;
 use serde_json::Value as J;
 
 use super::{World, call_in};
-use crate::markdown::cards::Page;
+use crate::markdown::cards::{CardView, Page};
 
 thread_local! {
     static OFFSET: Cell<f64> = const { Cell::new(0.0) };
@@ -28,7 +28,7 @@ const RECORDED: World = World {
 
 /// What `expression` gives inside a program, parsed and checked as an agent's is.
 fn value(statements: &str, expression: &str) -> J {
-    let mut page = Page::open(&format!("{statements}root = Table([\"v\"], [[{expression}]])"), &Map::new());
+    let mut page = Page::open(&format!("{statements}root = Table([\"v\"], [[{expression}]])"), "card", &CardView::default(), false);
     page.runtime.functions = |name, args| call_in(&RECORDED, name, args);
     let (root, _) = page.runtime.tree();
     match root.as_ref().and_then(|root| root.props.get("rows")) {

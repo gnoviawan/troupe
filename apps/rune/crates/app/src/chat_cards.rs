@@ -7,7 +7,7 @@ use model::acp::Event;
 use rune::{El, Tx};
 use serde_json::json;
 use theme::Tokens;
-use ui::markdown::{CardAsk, CardEdit, CardHooks, CardPage, CardView};
+use ui::markdown::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardView};
 use ui::overlay::ToastKind;
 use ui::settings::{card, described, switch_row};
 
@@ -24,6 +24,7 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Option<CardHooks<State>
     // Only cards the reader touched keep a view, so this copy stays small.
     let views = s.session.chat.card_views.clone();
     let pages = s.session.chat.card_pages.clone();
+    let (wanted, reading, woken) = (s.session.chat.card_calls.wanted.clone(), session.map(str::to_owned), s.waker.clone());
     let (dark, wake, shown_in) = (s.tokens().dark, s.waker.clone(), session.map(str::to_owned));
     let (touched, asking) = (session.map(str::to_owned), session.map(str::to_owned));
     Some(CardHooks {
@@ -31,6 +32,7 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Option<CardHooks<State>
         card: Rc::new(move |s: &mut State, key: &str| s.touch_card(touched.as_deref(), key)),
         ask: Rc::new(move |s: &mut State, ask: CardAsk, tx: &mut Tx| s.card_asked(asking.as_deref(), ask, tx)),
         page: Rc::new(move |page: &CardPage| pages.face(page, dark, shown_in.as_deref(), wake.as_ref())),
+        calls: Rc::new(move |calls: &[CardCall]| crate::card_calls::want(&wanted, reading.as_deref(), calls, woken.as_ref())),
     })
 }
 
@@ -63,9 +65,10 @@ impl State {
         chat.card_views.entry(key.to_owned()).or_default()
     }
 
-    fn card_asked(&mut self, session: Option<&str>, ask: CardAsk, tx: &mut Tx) {
+    pub(crate) fn card_asked(&mut self, session: Option<&str>, ask: CardAsk, tx: &mut Tx) {
         match ask {
             CardAsk::OpenUrl(url) => self.request_link_open(&url),
+            CardAsk::Call { call, allowed } => self.card_call(session.map(str::to_owned), call, allowed),
             CardAsk::Copy(words) => {
                 tx.copy(words);
                 self.toasts.push(self.now, ToastKind::Success, "Copied", None);

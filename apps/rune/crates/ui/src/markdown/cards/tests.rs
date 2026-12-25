@@ -6,17 +6,18 @@ use std::rc::Rc;
 
 use rune::{Cx, El, Env, Runtime, Tx, col, el};
 
-use super::{CardAsk, CardHooks, CardPage, CardPageFace, CardView, LIBRARY, TOOL, layer, program};
+use super::{CardAsk, CardCall, CardHooks, CardPage, CardPageFace, CardView, LIBRARY, TOOL, layer, program};
 use crate::markdown::{Hooks, LinkTarget, prose};
 
 #[derive(Default)]
-struct S {
-    reply: String,
-    streaming: bool,
-    off: bool,
-    views: HashMap<String, CardView>,
-    asks: Vec<CardAsk>,
-    links: Vec<LinkTarget>,
+pub(super) struct S {
+    pub(super) reply: String,
+    pub(super) streaming: bool,
+    pub(super) off: bool,
+    pub(super) views: HashMap<String, CardView>,
+    pub(super) asks: Vec<CardAsk>,
+    pub(super) links: Vec<LinkTarget>,
+    pub(super) reads: Rc<std::cell::RefCell<Vec<CardCall>>>,
 }
 
 fn view(s: &S, _cx: &mut Cx<S>) -> El {
@@ -27,6 +28,10 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
         card: Rc::new(|s: &mut S, key: &str| s.views.entry(key.to_owned()).or_default()),
         ask: Rc::new(|s: &mut S, ask: CardAsk, _: &mut Tx| s.asks.push(ask)),
         page: Rc::new(|page: &CardPage| CardPageFace::Runs(page.data.first().map(|(_, n)| *n as f32))),
+        calls: Rc::new({
+            let reads = s.reads.clone();
+            move |calls: &[CardCall]| reads.borrow_mut().extend_from_slice(calls)
+        }),
     };
     let on_link = Rc::new(|s: &mut S, link: LinkTarget, _: &mut Tx| s.links.push(link));
     let hooks = Hooks::<S> { cards: (!s.off).then_some(cards), on_link, ..Hooks::default() };
@@ -38,13 +43,13 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     el().w_full().h_full().child(page).children(over)
 }
 
-fn settle(rt: &mut Runtime<S>) {
+pub(super) fn settle(rt: &mut Runtime<S>) {
     for _ in 0..40 {
         rt.frame(1.0 / 30.0);
     }
 }
 
-fn open(s: S, width: f32) -> Runtime<S> {
+pub(super) fn open(s: S, width: f32) -> Runtime<S> {
     let mut rt = Runtime::new(s, view, (width, 2400.0), Env::new(true, 1.0));
     settle(&mut rt);
     rt
@@ -54,7 +59,7 @@ fn fence(program: &str) -> String {
     format!("Before.\n\n```openui\n{program}\n```\n\nAfter.\n")
 }
 
-fn drawn(program: &str) -> Runtime<S> {
+pub(super) fn drawn(program: &str) -> Runtime<S> {
     open(S { reply: fence(program), ..S::default() }, 760.0)
 }
 
@@ -63,7 +68,7 @@ fn texts(rt: &Runtime<S>) -> Vec<String> {
     rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).map(|t| t.replace(['\u{2066}', '\u{2069}'], "")).collect()
 }
 
-fn says(rt: &Runtime<S>, words: &str) -> bool {
+pub(super) fn says(rt: &Runtime<S>, words: &str) -> bool {
     texts(rt).iter().any(|t| t.contains(words))
 }
 
@@ -75,7 +80,7 @@ fn rect(rt: &Runtime<S>, words: &str) -> [f32; 4] {
     rt.elements().into_iter().find(|e| e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words} drawn")).rect
 }
 
-fn press(rt: &mut Runtime<S>, words: &str) {
+pub(super) fn press(rt: &mut Runtime<S>, words: &str) {
     let r = rect(rt, words);
     let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
     rt.pointer_move(x, y);

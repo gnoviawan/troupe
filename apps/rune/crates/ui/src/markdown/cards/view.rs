@@ -9,6 +9,7 @@ use openui_lang::{Map, Plan, Value};
 use rune::TextEdit;
 
 use super::Page;
+use super::calls::{CardCall, Calls};
 
 /// Where a control keeps its value.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -57,6 +58,8 @@ pub struct CardView {
     counts: BTreeMap<Slot, (Option<f64>, f64)>,
     /// The forms whose send found something wrong: their fields say what.
     tried: BTreeSet<String>,
+    /// What its tools answered. Behind an `Arc`, as an app copies its views on every build.
+    calls: Arc<Calls>,
     /// Counts the changes to everything but `picks`, which stand in for it in the hash.
     changes: u64,
 }
@@ -90,11 +93,14 @@ pub enum CardEdit {
     Count { slot: Slot, from: Option<f64> },
     /// Pressed a button that sends the form of this name while a field of it is wrong.
     Tried(String),
+    /// Lets the read of this statement, which failed, be asked again.
+    Retry(String),
 }
 
 /// A press on a button of `program`: its steps, or without any, sending `label`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardRun {
+    pub card: String,
     pub program: String,
     pub plan: Option<Plan>,
     pub label: String,
@@ -105,11 +111,14 @@ pub struct CardRun {
 }
 
 /// What a press asks of the app.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum CardAsk {
     /// Send this to the agent as the reader's message.
     Send(String),
     OpenUrl(String),
+    /// Call this tool, then [`CardView::answer`]. Unless the reader `allowed` it, only when the tool
+    /// changes nothing.
+    Call { call: CardCall, allowed: bool },
     Copy(String),
 }
 
@@ -190,8 +199,13 @@ impl CardView {
         for name in hidden {
             self.apply(CardEdit::Write { slot: Slot::State(name), value: Value::Bool(false) });
         }
-        let due = self.notices.values().copied().flatten();
-        (changed, self.counts.values().filter_map(|(next, _)| *next).chain(due).reduce(f64::min))
+        // Asked first, as this runs each frame and `calls_mut` may copy.
+        let (again, next) = if self.calls.repeats() { self.calls_mut().tick(now) } else { (false, None) };
+        if again {
+            self.changes += 1;
+        }
+        let due = self.notices.values().copied().flatten().chain(next);
+        (changed | again, self.counts.values().filter_map(|(next, _)| *next).chain(due).reduce(f64::min))
     }
 
     /// The program that draws what is open over the page, if anything is.
@@ -233,15 +247,25 @@ impl CardView {
             CardEdit::Count { slot, from: Some(left) } => drop(self.counts.insert(slot, (None, left))),
             CardEdit::Count { slot, from: None } => drop(self.counts.remove(&slot)),
             CardEdit::Tried(form) => drop(self.tried.insert(form)),
+            CardEdit::Retry(statement) => self.retry(&statement),
         }
         self.changes += 1;
     }
 
-    /// Runs a button's steps: `$state` changes here, the rest is for the app.
-    pub fn run(&mut self, run: CardRun) -> Vec<CardAsk> {
-        let CardRun { program, plan, label, entries, .. } = run;
-        let mut page = Page::open(&program, &self.state);
-        let effects = page.runtime.act(&label, None, plan.as_ref());
+    pub(super) fn calls(&self) -> &Calls {
+        &self.calls
+    }
+
+    pub(super) fn calls_mut(&mut self) -> &mut Calls {
+        Arc::make_mut(&mut self.calls)
+    }
+
+    pub(super) fn changed(&mut self) {
+        self.changes += 1;
+    }
+
+    /// Keeps what a press left in `page`: its state, its dialog and its notices.
+    pub(super) fn settled(&mut self, page: &Page, program: String) {
         self.state = Arc::new(page.runtime.store().changed());
         let (dialog, notices) = page.showing();
         self.dialog = dialog.then_some(program);
@@ -250,7 +274,6 @@ impl CardView {
             self.notices.entry(name).or_insert(None);
         }
         self.changes += 1;
-        effects.into_iter().filter_map(|effect| ask(effect, &entries)).collect()
     }
 }
 
@@ -260,7 +283,7 @@ const NOTICE: f64 = 3.0;
 /// The library's action that puts text on the clipboard.
 pub(super) const COPY: &str = "CopyToClipboard";
 
-fn ask(effect: Effect, entries: &[(String, String)]) -> Option<CardAsk> {
+pub(super) fn ask(effect: Effect, entries: &[(String, String)]) -> Option<CardAsk> {
     let Effect::Event(event) = effect else { return None };
     let param = |name: &str| event.params.get(name).map(super::draw::words).filter(|w| !w.is_empty());
     match event.kind.as_str() {
