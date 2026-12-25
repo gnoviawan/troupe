@@ -26,10 +26,18 @@ pub const MENU: &str = "text-field-menu";
 /// One open menu: where it opened and what its field allowed then.
 #[derive(Clone)]
 struct Request {
+    /// The window it opened in, which alone draws and closes it.
+    window: String,
     at: PointerPress,
     selected: bool,
     /// The field's key, to give it the keyboard back after a row runs.
     field: Option<String>,
+}
+
+impl Request {
+    fn is_here(&self) -> bool {
+        crate::window::is_current(&self.window)
+    }
 }
 
 thread_local! {
@@ -38,12 +46,14 @@ thread_local! {
 
 /// Whether a text field menu is open.
 pub fn is_open() -> bool {
-    OPEN.with(|o| o.borrow().is_some())
+    OPEN.with(|o| o.borrow().as_ref().is_some_and(Request::is_here))
 }
 
 /// Closes the menu without running a row.
 pub fn close() {
-    OPEN.with(|o| *o.borrow_mut() = None);
+    OPEN.with(|o| {
+        o.borrow_mut().take_if(|r| r.is_here());
+    });
 }
 
 /// Closes the menu, without running a row, only when it was opened on a field whose key
@@ -51,7 +61,7 @@ pub fn close() {
 pub fn close_on(prefix: &str) {
     OPEN.with(|o| {
         let mut open = o.borrow_mut();
-        if open.as_ref().and_then(|r| r.field.as_deref()).is_some_and(|f| f.starts_with(prefix)) {
+        if open.as_ref().filter(|r| r.is_here()).and_then(|r| r.field.as_deref()).is_some_and(|f| f.starts_with(prefix)) {
             *open = None;
         }
     });
@@ -81,7 +91,7 @@ impl FieldMenu for El {
             let (a, b) = e.range();
             let selected = a != b && !e.is_secure();
             log::debug!("text field menu: open (selection: {selected})");
-            OPEN.with(|o| *o.borrow_mut() = Some(Request { at, selected, field: None }));
+            OPEN.with(|o| *o.borrow_mut() = Some(Request { window: tx.window_key().unwrap_or_default().to_owned(), at, selected, field: None }));
             // The field takes the keyboard, as a browser's right-click focuses it, so the menu
             // hands focus back to it when it closes; a row focuses it again by its key.
             // Interactive targets only: a passive decoration drawn over the field, such as a
@@ -92,7 +102,7 @@ impl FieldMenu for El {
                     // A row acts through the field's key; without one it could not act, so no
                     // menu is better than one whose rows do nothing.
                     log::warn!("text field menu: the field has no key, so no menu opens");
-                    close();
+                    OPEN.with(|o| *o.borrow_mut() = None);
                     return;
                 };
                 tx.focus(k.clone(), false);
@@ -160,7 +170,7 @@ fn run<S: 'static>(tx: &mut Tx, action: Action) {
 
 /// Mounts the open text field menu in `layer`, at the press that opened it.
 pub fn build<S: 'static>(t: &Tokens, layer: &mut Vec<El>) {
-    let Some(req) = OPEN.with(|o| o.borrow().clone()) else {
+    let Some(req) = OPEN.with(|o| o.borrow().clone().filter(Request::is_here)) else {
         return;
     };
     let row = |label: &str, letter: char, enabled: bool, action: Action| {
@@ -169,10 +179,16 @@ pub fn build<S: 'static>(t: &Tokens, layer: &mut Vec<El>) {
             .disabled(!enabled)
             .on_select_tx(move |_: &mut S, tx: &mut Tx| run::<S>(tx, action))
     };
+    let window = req.window.clone();
     Menu::new(MENU)
         .width(192.0)
         .at(Some(req.at))
-        .on_close(|_: &mut S| close())
+        // Another window may have drawn since: the menu closes by the window it is in.
+        .on_close(move |_: &mut S| {
+            OPEN.with(|o| {
+                o.borrow_mut().take_if(|r| r.window == window);
+            });
+        })
         .item(row("Copy", 'C', req.selected, Action::Copy))
         .item(row("Cut", 'X', req.selected, Action::Cut))
         .separator()

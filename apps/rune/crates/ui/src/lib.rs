@@ -38,6 +38,7 @@ pub mod shell;
 pub mod terminal;
 pub mod type_;
 pub mod viewers;
+pub mod window;
 pub mod workspace;
 pub mod zoom;
 

@@ -434,7 +434,7 @@ mod rail_read;
 mod rail_stamp;
 mod rail_view;
 mod rail_view_options;
-mod thread_window;
+pub mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
@@ -1038,6 +1038,11 @@ pub fn reload(state: &mut State) {
         return;
     };
     log::info!("[app] reload");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Route::ThreadWindow(session) = state.route.clone() {
+        thread_window::native::reload(state, &session, wake);
+        return;
+    }
     *state = State::default();
     setup(state, wake);
 }
@@ -1155,6 +1160,7 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    ui::window::enter(tx.window_key());
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
@@ -1408,6 +1414,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    #[cfg(not(target_arch = "wasm32"))]
+    state.thread_window_tick(tx);
     changed
 }
 
@@ -1429,6 +1437,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
     if LAUNCH.set(launch).is_err() {
         log::warn!("[app] launched twice; keeping the first launch");
     }
+    window_spec()
+}
+
+/// The spec every window of the app has in common: the shell's, and each chat popped out of it.
+fn window_spec() -> AppSpec<State> {
     AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

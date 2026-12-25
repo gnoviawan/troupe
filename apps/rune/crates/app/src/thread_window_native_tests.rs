@@ -1,0 +1,111 @@
+use std::cell::Cell;
+
+use rune::{Env, Key, KeyEvent, Mods, Runtime};
+
+use super::*;
+use crate::keys::Dispatch;
+use crate::tests::connected;
+
+fn config() -> client::Config {
+    client::Config {
+        base_url: "http://localhost".into(),
+        token: None,
+        device_id: "device".into(),
+        client_instance_id: "main-client".into(),
+        seed: 7,
+        expected_host_id: None,
+        host_local: None,
+        device: None,
+    }
+}
+
+fn main_state() -> State {
+    let mut s = connected();
+    s.first_run.config = Some(config());
+    s
+}
+
+thread_local! {
+    static OPENED: Cell<usize> = const { Cell::new(0) };
+}
+
+fn opener(window: ThreadWindow) -> WindowHandle {
+    OPENED.set(OPENED.get() + 1);
+    rune::open_window(rune::WindowSpec::from_app(window.key, window.app))
+}
+
+#[test]
+fn a_thread_window_is_a_client_of_its_own_on_the_same_server() {
+    let mut s = main_state();
+    s.zoom = s.zoom.zoom_in();
+    let fresh = state_for(&s, "s1").expect("a state");
+    assert_eq!(fresh.route, Route::ThreadWindow("s1".into()));
+    let own = fresh.first_run.config.as_ref().expect("its config");
+    assert_eq!(own.base_url, "http://localhost");
+    assert_eq!(own.device_id, "device");
+    assert_ne!(own.client_instance_id, "main-client", "two clients must not share command ids");
+    assert_ne!(own.seed, 7);
+    assert_eq!(fresh.zoom, s.zoom, "it opens at the zoom of the window it came from");
+    assert_eq!(s.first_run.config.as_ref().map(|c| c.client_instance_id.as_str()), Some("main-client"));
+}
+
+#[test]
+fn a_second_pop_out_of_one_chat_does_not_open_a_second_window() {
+    OPENED.set(0);
+    let s = main_state();
+    assert_eq!(open_with(opener, &s, "s1"), OpenKind::Opened);
+    assert_eq!(open_with(opener, &s, "s1"), OpenKind::Focused);
+    assert_eq!(OPENED.get(), 1);
+    assert_eq!(open_with(opener, &s, "s2"), OpenKind::Opened);
+    assert_eq!(OPENED.get(), 2);
+
+    let mut popped = state_for(&s, "s1").expect("a state");
+    popped.thread_window_closed();
+    assert_eq!(open_with(opener, &s, "s1"), OpenKind::Opened, "a closed window opens anew");
+    assert_eq!(OPENED.get(), 3);
+}
+
+#[test]
+fn only_a_thread_window_in_front_counts_as_watched() {
+    let s = main_state();
+    let mut popped = state_for(&s, "s1").expect("a state");
+    (popped.notify.focused, popped.notify.visible) = (true, true);
+    let mut rt = Runtime::new(popped, |_: &State, _: &mut rune::Cx<State>| rune::el(), (400.0, 400.0), Env::default());
+    rt.update(|s, tx| s.thread_window_tick(tx));
+    assert_eq!(watched().as_deref(), Some("s1"));
+    rt.update(|s, tx| {
+        s.notify.focused = false;
+        s.thread_window_tick(tx);
+    });
+    assert_eq!(watched(), None);
+}
+
+#[test]
+fn reload_keeps_the_chat() {
+    let s = main_state();
+    let popped = state_for(&s, "s1").expect("a state");
+    let again = state_for(&popped, "s1").expect("a state from the thread window's own");
+    assert_eq!(again.route, Route::ThreadWindow("s1".into()));
+    assert_eq!(again.session.server, "http://localhost");
+}
+
+#[test]
+fn shortcuts_of_the_shell_do_nothing_but_zoom_works() {
+    let s = main_state();
+    let popped = state_for(&s, "s1").expect("a state");
+    let mut rt = Runtime::new(popped, |_: &State, _: &mut rune::Cx<State>| rune::el(), (400.0, 400.0), Env::default());
+    let before = rt.state.zoom;
+    rt.update(|s, tx| {
+        assert_eq!(s.fire("sidebarToggle", tx), Dispatch::Handled);
+        assert_eq!(s.fire("closeTab", tx), Dispatch::Handled);
+        assert_eq!(s.fire("zoomIn", tx), Dispatch::Handled);
+    });
+    assert_eq!(rt.state.zoom, before.zoom_in());
+    assert_eq!(rt.state.route, Route::ThreadWindow("s1".into()));
+    assert!(super::super::closed_for_test(), "Close Tab closes the window");
+    // Keys that reach the shell another way (project digits) leave the route alone too.
+    rt.update(|s, tx| {
+        crate::keys::on_key(s, &KeyEvent { key: Key::Command('1'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }, tx);
+    });
+    assert_eq!(rt.state.route, Route::ThreadWindow("s1".into()));
+}

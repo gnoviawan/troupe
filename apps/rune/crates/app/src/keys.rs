@@ -255,6 +255,9 @@ impl State {
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
         }
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return self.thread_window_shortcut(id, tx);
+        }
         if self.ssh_workspace_shortcut(id) {
             return Dispatch::Handled;
         }

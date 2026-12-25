@@ -14,9 +14,9 @@ pub const BOUNDS_KEY: &str = "termul.threadWindow.bounds";
 
 pub const DEFAULT_WIDTH: i32 = 720;
 pub const DEFAULT_HEIGHT: i32 = 860;
-const MIN_WIDTH: i32 = 320;
-const MIN_HEIGHT: i32 = 360;
-const CASCADE: i32 = 48;
+pub const MIN_WIDTH: i32 = 320;
+pub const MIN_HEIGHT: i32 = 360;
+pub const CASCADE: i32 = 48;
 
 /// A saved content size and the window's outer position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

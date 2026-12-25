@@ -186,3 +186,22 @@ fn the_menu_key_opens_the_menu_on_the_focused_field() {
     assert_eq!(rt.state.secret.text, "hunter2", "the field below is untouched");
 }
 
+
+/// Two windows of the desktop app run on one thread: the menu belongs to the one it opened in.
+#[test]
+fn a_menu_open_in_one_window_is_not_open_in_another() {
+    let (mut rt, _) = runtime("hello world");
+    rt.set_window_key(Some("chat"));
+    let (x, y) = rt.find("field").expect("the field");
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    for i in 1..=3 {
+        rt.frame(0.016 * f64::from(i));
+    }
+    crate::window::enter(Some("main"));
+    assert!(!super::is_open(), "the main window has no menu");
+    super::close();
+    crate::window::enter(Some("chat"));
+    assert!(super::is_open(), "and does not close the other's");
+    crate::window::enter(None);
+}

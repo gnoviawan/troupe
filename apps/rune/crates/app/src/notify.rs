@@ -153,6 +153,10 @@ impl State {
 
         let viewing = match self.notify_active_tab() {
             Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
+            // The user looks at a chat in its own window: this one is not in front then.
+            #[cfg(not(target_arch = "wasm32"))]
+            _ => crate::thread_window::native::watched(),
+            #[cfg(target_arch = "wasm32")]
             _ => None,
         };
         let snapshot = chat::snapshot(
@@ -221,6 +225,10 @@ impl State {
     }
 
     fn post_notice(&mut self, notice: Notice) {
+        // The main window posts it (`useThreadWindowEffects`): a thread window would repeat it.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         let kind = match &notice.target {
             Some(Target::Chat(_)) => "chat",
             Some(Target::Terminal(_)) => "terminal",

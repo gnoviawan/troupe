@@ -26,17 +26,17 @@ const DIVIDER: f32 = 1.0;
 
 /// What the window's own controls take of the view, from `Cx::chrome_insets`.
 #[derive(Clone, Copy)]
-struct Caption {
+pub(crate) struct Caption {
     /// The view is the window's titlebar (Windows): the shell's top row, or a drag band over a
     /// screen without one.
-    titlebar: bool,
+    pub(crate) titlebar: bool,
     /// The caption buttons' width from the window's right edge; 0 in full screen and where the
     /// native titlebar stays.
-    width: f32,
+    pub(crate) width: f32,
     /// How far the window's controls reach from its left edge: the macOS traffic lights, or
     /// caption buttons mirrored to the left. 0 in full screen and while they are hidden. The
     /// expanded rail's header steps aside for them.
-    lights: f32,
+    pub(crate) lights: f32,
 }
 
 impl Caption {
@@ -64,6 +64,7 @@ fn hide_traffic_lights(cx: &mut Cx<State>) {
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let t = s.tokens();
+    ui::window::enter(cx.window_key());
     // Each build records afresh the chats it draws (`chat_view::tab_body`).
     s.session.chat.drawn.borrow_mut().clear();
     // The https video is a page element. Hide it while a dialog is open.
@@ -189,7 +190,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     }
     if let Route::ThreadWindow(id) = &s.route {
         let id = id.clone();
-        let screen = crate::thread_window::screen(s, t, &id, phone);
+        let screen = crate::thread_window::screen(s, t, &id, phone, caption);
         // The chat's own overlays, as in the workspace: phone sheets (model, Add,
         // message actions), the selection's Add to context, and the staged-image viewer.
         // No rail sheet can open here, so `sheets` draws only the chat's.
@@ -202,7 +203,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         // The thread's composer and other fields have the text field menu too.
         ui::overlay::text_menu::build::<State>(t, layer);
         toaster(s, t, phone, layer);
-        return root.child(banded(screen, caption));
+        // Its breadcrumb row is the window's titlebar, so no band goes above it.
+        return root.child(screen);
     }
     if let Some(screen) = crate::offline_host_view::offline_screen(s, t, phone, layer) {
         crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);

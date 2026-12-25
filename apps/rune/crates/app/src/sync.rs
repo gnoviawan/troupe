@@ -1691,6 +1691,10 @@ impl State {
     }
 
     fn write_workspace_record(&mut self, project_id: String, mut record: persistence::Record) {
+        // The layout belongs to the main window; a thread window would race its writes.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         if self.session.sync.unwritable.contains(&project_id) {
             return;
         }
