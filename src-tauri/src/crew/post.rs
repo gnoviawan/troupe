@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio_util::sync::CancellationToken;
+use troupe_protocol::ws::PromptOrigin;
 
 use super::asking::CannotAsk;
 use super::chat::{open_member_chat, AgentResolver, OpenMemberChatError};
@@ -16,8 +17,7 @@ use crate::acp::chat_turn::{is_busy, owner_for_send};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
 use crate::web::prompt_turn::{
-    accept_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
-    TurnOrigin,
+    accept_turn_for, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt, TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
@@ -56,6 +56,9 @@ pub(super) struct Turn {
     pub(super) record: String,
     pub(super) turn_id: String,
     pub(super) origin: TurnOrigin,
+    /// What the transcript says the host sent it for; `None` when the text is
+    /// a person's own.
+    pub(super) sent_for: Option<PromptOrigin>,
     /// How long a busy chat is retried; zero tries once.
     pub(super) max_wait: Duration,
 }
@@ -130,7 +133,7 @@ pub(super) async fn start(
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,
         };
-        let accepting = accept_prompt_turn(acp, relay, request);
+        let accepting = accept_turn_for(acp, relay, request, turn.sent_for.clone());
         tokio::pin!(accepting);
         let accepted = tokio::select! {
             biased;

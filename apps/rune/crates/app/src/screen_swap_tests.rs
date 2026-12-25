@@ -1,6 +1,7 @@
+use model::workspace::Event;
 use rune::{ElementInfo, Key, KeyEvent, Mods, Runtime};
 
-use crate::tests::{runtime_at, runtime_with, showing_alpha, tap};
+use crate::tests::{runtime_at, runtime_with, showing_alpha, tap, tap_settled};
 use crate::{Route, State};
 
 fn window() -> Runtime<State> {
@@ -33,15 +34,10 @@ fn lands_at_once(rt: &mut Runtime<State>, shows: &[&str], gone: &[&str]) {
     }
 }
 
-fn escape(rt: &mut Runtime<State>) {
-    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+fn press(rt: &mut Runtime<State>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
     rt.frame(0.016);
     rt.frame(0.032);
-}
-
-fn change(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
-    rt.update(|s, _| f(s));
-    rt.frame(0.016);
 }
 
 #[test]
@@ -54,7 +50,7 @@ fn settings_opens_changes_page_and_closes_at_once() {
     tap(&mut rt, "settings-back");
     lands_at_once(&mut rt, &["shell-main"], &["settings-window"]);
     tap(&mut rt, "rail-settings");
-    escape(&mut rt);
+    press(&mut rt, Key::Escape);
     lands_at_once(&mut rt, &["shell-main"], &["settings-window"]);
 }
 
@@ -67,13 +63,43 @@ fn a_quick_chat_and_a_project_swap_at_once() {
     lands_at_once(&mut rt, &["shell-main"], &["quick-chat-main"]);
 }
 
+/// By key press, not `Runtime::update`: Rune lands a commit no input caused whatever this does.
 #[test]
 fn snapshots_and_the_workspace_swap_at_once() {
     let mut rt = window();
-    change(&mut rt, State::open_snapshots);
+    rt.on_key = Some(|s, key, _| {
+        match key.key {
+            Key::Function(2) => s.open_snapshots(),
+            Key::Function(3) => s.route = Route::Workspace,
+            _ => return false,
+        }
+        true
+    });
+    press(&mut rt, Key::Function(2));
     lands_at_once(&mut rt, &["snapshots-page"], &["shell-main"]);
-    change(&mut rt, |s| s.route = Route::Workspace);
+    press(&mut rt, Key::Function(3));
     lands_at_once(&mut rt, &["shell-main"], &["snapshots-page"]);
+}
+
+/// The phone draws neither the desktop shell nor its workspace, which land their own swaps.
+#[test]
+fn a_phone_swaps_tabs_at_once() {
+    let mut s = showing_alpha();
+    for call in [8, 9] {
+        s.apply(client::ws::Output::Reply { call, result: Ok(None) });
+    }
+    s.session.workspace.step(Event::AddEditorTab("/w/alpha/a.md".into(), None));
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(Event::AddAgentChatTab("chat-1".into(), None));
+    let mut rt = runtime_with(s, (390.0, 844.0));
+    tap_settled(&mut rt, "phone-menu");
+    tap_settled(&mut rt, "drawer-tab-editors");
+    assert_eq!(all(&rt, "composer-dock-chat-1").len(), 1, "the chat shows under the drawer");
+    let row = rt.elements().into_iter().filter_map(|e| e.key).find(|key| {
+        key.strip_prefix("drawer-editor-").is_some_and(|rest| !rest.starts_with("close-"))
+    });
+    tap(&mut rt, &row.expect("the editor's row"));
+    lands_at_once(&mut rt, &["workspace-main"], &["composer-dock-chat-1"]);
 }
 
 #[test]
@@ -81,7 +107,7 @@ fn the_command_palette_opens_and_closes_at_once() {
     let mut rt = window();
     tap(&mut rt, "rail-search");
     lands_at_once(&mut rt, &["palette-scrim", "palette-panel"], &[]);
-    escape(&mut rt);
+    press(&mut rt, Key::Escape);
     lands_at_once(&mut rt, &["shell-main"], &["palette-scrim", "palette-panel"]);
 }
 

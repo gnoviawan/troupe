@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 98, tested 33, todo 729.
+Progress on rows that aren't skipped: no property 3, partial 99, tested 33, todo 728.
 
 ## Rows
 
@@ -746,7 +746,7 @@ Progress on rows that aren't skipped: no property 3, partial 98, tested 33, todo
 | `048205fa3` | 2026-08-08 | #568 | release | skipped | CI only |  |  | fix(release): drop APPLE\_\* env from tauri-action (unsigned macOS like v0.4.8) + disable standalone-server cache-on-failure (#568) |
 | `6bdca4dd4` | 2026-08-08 | #566 | release | skipped | CI only |  |  | fix(release): gate macOS preflight + codesign verify via env.APPLE\_CERTIFICATE (secrets context unavailable in step if) (#566) |
 | `1ca4d8a92` | 2026-08-08 | #562 | release | skipped | CI only |  |  | fix(release): make macOS Apple preflight + codesign verification optional when APPLE\_CERTIFICATE unset (#562) |
-| `67247f176` | 2026-08-07 | #557 | web | in scope | todo |  |  | fix(web): reconcile /fs/\* containment policy with git/skills/search (CAP-2) (#557) |
+| `67247f176` | 2026-08-07 | #557 | web | in scope | partial | Random write, folder, copy, rename and delete requests from another computer, on a project full of links: nothing outside the project changes or gets in. The git, skills and search routes, and Connect workspaces: not covered | `a_remote_client_stays_in_the_project` in `src-tauri/src/web/fs_api/containment_props_tests.rs` | fix(web): reconcile /fs/\* containment policy with git/skills/search (CAP-2) (#557) |
 | `f3bf4d119` | 2026-08-07 | #556 | web | in scope | todo |  |  | fix(web): bind shared-live project\_root to active project (CAP-1/CAP-8) (#556) |
 | `80bd3be9e` | 2026-08-07 | #554 | acp | in scope | todo |  |  | fix(acp): restore click-to-install, host-aware catalog, and web agent auth (#554) |
 | `c8d52eaf3` | 2026-08-06 | #552 | - | in scope | todo |  |  | fix: address CodeRabbit review findings from CAP-6 PR (#551) (#552) |
