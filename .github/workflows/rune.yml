@@ -352,11 +352,16 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          # v1: apps/rune/Cargo.toml optimizes some dependencies. A new prefix keeps the
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
           # unoptimized copies in v0 caches from being restored and saved again.
           prefix-key: v1-rust
           shared-key: native
@@ -394,11 +399,17 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates (Linux)
+        if: runner.os == 'Linux'
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
-          # v1: apps/rune/Cargo.toml optimizes some dependencies. A new prefix keeps the
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
           # unoptimized copies in v0 caches from being restored and saved again.
           prefix-key: v1-rust
           shared-key: native
