@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use model::crew;
+use model::crew::{self, CrewPage};
 use model::crew_initiative::{CrewLook, Hours, Level, MemberInitiative, Status};
 use model::crew_initiative_settings::{Field, Setting};
 use model::crew_routine_when::parse_time;
@@ -16,6 +16,7 @@ use troupe_protocol::ws::WsError;
 
 use super::about_state::AboutTab;
 use super::app_source::issues;
+use super::apps::SettingsPage;
 use super::initiative::NOT_ANSWERED;
 use super::look_dialog::LookDialog;
 use super::members::Call;
@@ -84,6 +85,8 @@ pub(crate) struct HoursEdit {
     pub member: String,
     pub from: TextEdit,
     pub to: TextEdit,
+    /// The times the fields started from: the host's, or what went to it last.
+    opened: (String, String),
     focused: bool,
     /// What is typed is no time, and stays until it is one.
     wrong: bool,
@@ -92,8 +95,22 @@ pub(crate) struct HoursEdit {
 impl HoursEdit {
     fn new(member: &str, hours: &Hours) -> HoursEdit {
         let (from, to) = (TextEdit::new(&hours.from), TextEdit::new(&hours.to));
-        HoursEdit { member: member.to_owned(), from, to, focused: false, wrong: false }
+        HoursEdit { member: member.to_owned(), from, to, opened: times(hours), focused: false, wrong: false }
     }
+
+    /// Something was typed that did not go to the host.
+    fn typed(&self) -> bool {
+        self.from.text != self.opened.0 || self.to.text != self.opened.1
+    }
+
+    /// Show these times, with nothing typed over them.
+    fn show(&mut self, hours: &Hours) {
+        *self = HoursEdit { focused: self.focused, ..HoursEdit::new(&self.member, hours) };
+    }
+}
+
+fn times(hours: &Hours) -> (String, String) {
+    (hours.from.clone(), hours.to.clone())
 }
 
 #[derive(Default)]
@@ -294,40 +311,76 @@ impl State {
         }
     }
 
-    /// Save the times that are typed, once nobody types in them.
+    /// Save the times that are typed, once nobody types in them. Times nobody typed over send
+    /// nothing, and times typed over older ones give way to what the host has now.
     pub(crate) fn save_hours(&mut self) {
         let Some(edit) = &self.crew_ui.initiative.settings.hours else { return };
         let member = edit.member.clone();
+        let Some(host) = self.member_initiative(&member).map(|shown| shown.hours) else { return };
         let read = |edit: &TextEdit| parse_time(&edit.text).map(|(hour, minute)| format!("{hour:02}:{minute:02}"));
-        let typed = (read(&edit.from), read(&edit.to));
-        let Some(shown) = self.member_initiative(&member) else { return };
-        let why = match typed {
-            (Some(from), Some(to)) if from != to => {
-                self.hours_wrong(false);
-                self.set_initiative(&member, Setting::Hours(Hours { from, to, ..shown.hours }));
+        let opened = edit.opened.clone();
+        let picked = match (read(&edit.from), read(&edit.to)) {
+            _ if !edit.typed() => Ok(opened.clone()),
+            (Some(from), Some(to)) if from != to => Ok((from, to)),
+            (Some(_), Some(_)) => Err("Pick two different times."),
+            _ => Err("Enter times like 08:00."),
+        };
+        let spot = Spot::Field(Field::Hours);
+        let ui = &mut self.crew_ui.initiative.settings;
+        let Some(edit) = &mut ui.hours else { return };
+        let (from, to) = match picked {
+            Ok(picked) => picked,
+            Err(why) => {
+                edit.wrong = true;
+                ui.fail(&member, spot, why);
                 return;
             }
-            (Some(_), Some(_)) => "Pick two different times.",
-            _ => "Enter times like 08:00.",
         };
-        self.hours_wrong(true);
-        self.crew_ui.initiative.settings.fail(&member, Spot::Field(Field::Hours), why);
-    }
-
-    fn hours_wrong(&mut self, wrong: bool) {
-        if let Some(edit) = &mut self.crew_ui.initiative.settings.hours {
-            edit.wrong = wrong;
+        let now = times(&host);
+        if (&from, &to) == (&opened.0, &opened.1) {
+            edit.show(&host);
+            if ui.error(&member, &spot) != Some(CHANGED) {
+                ui.forgive(&member, spot);
+            }
+        } else if now != opened && (&from, &to) != (&now.0, &now.1) {
+            edit.show(&host);
+            self.settings_failed(&member, &[Field::Hours], CHANGED);
+        } else {
+            let hours = Hours { from, to, ..host };
+            edit.show(&hours);
+            self.set_initiative(&member, Setting::Hours(hours));
+            self.refresh_hours();
         }
     }
 
-    /// The times on screen follow the host's, unless a person is typing them.
+    /// The times on screen follow the host's, unless something else is typed over them. Times the
+    /// host never answered about stay to be tried again, until it has others.
     fn refresh_hours(&mut self) {
-        let Some(member) = self.crew_ui.initiative.settings.hours.as_ref().map(|edit| edit.member.clone()) else { return };
-        let Some(hours) = self.member_initiative(&member).map(|shown| shown.hours) else { return };
-        if let Some(edit) = self.crew_ui.initiative.settings.hours.as_mut().filter(|e| !e.focused && !e.wrong)
-            && (edit.from.text != hours.from || edit.to.text != hours.to)
-        {
-            *edit = HoursEdit::new(&member, &hours);
+        let Some(edit) = &self.crew_ui.initiative.settings.hours else { return };
+        let member = edit.member.clone();
+        let Some(host) = self.member_initiative(&member).map(|shown| shown.hours) else { return };
+        let Some(edit) = &mut self.crew_ui.initiative.settings.hours else { return };
+        let typed = edit.typed();
+        if times(&host) == edit.opened || (typed && (edit.focused || edit.wrong)) {
+            return;
+        }
+        let lost = typed && (edit.from.text != host.from || edit.to.text != host.to);
+        edit.show(&host);
+        if lost {
+            self.settings_failed(&member, &[Field::Hours], CHANGED);
+        }
+    }
+
+    /// Say at its fields that a change was not saved, and in a toast when no page shows them now.
+    fn settings_failed(&mut self, member: &str, fields: &[Field], why: &str) {
+        let settings = self.in_crew() && self.crew.crew_page == CrewPage::Settings;
+        let settings = settings && self.crew_apps.page == SettingsPage::Initiative && fields.contains(&Field::Level);
+        for field in fields {
+            self.crew_ui.initiative.settings.fail(member, Spot::Field(*field), why);
+        }
+        if !settings && self.initiative_tab_member().as_deref() != Some(member) {
+            let title = format!("Could not save how {} looks around", self.crew_name(member));
+            self.toast_error(&title, why);
         }
     }
 
@@ -479,11 +532,13 @@ impl State {
         if closed {
             request.lost = true;
             queue.sent = Some((setting, request));
+            // The times that were typed are not saved, so they count as typed again.
+            let edit = ui.settings.hours.as_mut().filter(|edit| edit.member == member);
+            if let (Some(edit), Some(host)) = (edit, ui.list.member(member)) {
+                edit.opened = times(&host.hours);
+            }
         }
-        let why = words(&error, &name);
-        for field in fields {
-            ui.settings.fail(member, Spot::Field(field), why.clone());
-        }
+        self.settings_failed(member, &fields, &words(&error, &name));
         if conflict {
             self.read_initiative();
         }

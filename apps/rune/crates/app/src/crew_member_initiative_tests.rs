@@ -108,6 +108,36 @@ fn settled(s: State) -> Runtime<State> {
     rt
 }
 
+/// Open a picker and press one of what it offers.
+fn pick(rt: &mut Runtime<State>, picker: &str, item: &str) {
+    tap_settled(rt, picker);
+    tap_settled(rt, item);
+}
+
+/// Where the level cards and their words are.
+fn level_cards(rt: &Runtime<State>) -> Vec<[f32; 4]> {
+    let all = rt.elements();
+    let one = |found: &dyn Fn(&rune::ElementInfo) -> bool| all.iter().find(|e| !e.exiting && found(e)).expect("a level card").rect;
+    let cards = ["quiet", "suggest"].map(|level| format!("crew-initiative-level-{level}"));
+    let words = ["Only routines and what you ask", "Looks around, you press Start"];
+    let cards = cards.iter().map(|key| one(&|e| e.key.as_deref() == Some(key.as_str())));
+    cards.chain(words.iter().map(|words| one(&|e| e.text.as_deref() == Some(*words)))).collect()
+}
+
+/// Type over the first of the two times.
+fn type_from(s: &mut State, from: &str) {
+    s.crew_ui.initiative.settings.hours.as_mut().expect("unfolded").from = rune::TextEdit::new(from);
+}
+
+fn from_time(s: &State) -> &str {
+    &s.crew_ui.initiative.settings.hours.as_ref().expect("unfolded").from.text
+}
+
+fn later() -> Value {
+    json!({"level": "suggest", "looks": [look("a")], "revision": 4,
+        "hours": {"days": ["mon", "tue"], "from": "10:00", "to": "18:00", "timezone": "Asia/Jakarta"}})
+}
+
 fn watches(s: &State) -> usize {
     let asks = |c: &&Command| matches!(c, Command::Watch { watch: WsWatchName::Crew, scope } if scope == "initiative");
     s.session.sync.sent.iter().filter(asks).count()
@@ -158,13 +188,7 @@ fn each_control_sends_its_own_setting_on_the_hosts_revision() {
     type Press = fn(&mut Runtime<State>);
     let cases: [(Press, Value); 6] = [
         (|rt| tap(rt, "crew-initiative-level-quiet"), json!({"level": "quiet"})),
-        (
-            |rt| {
-                tap_settled(rt, "crew-initiative-every-pick");
-                rt.update(|s, _| s.set_initiative("leo", Setting::Every(900_000)));
-            },
-            json!({"everyMs": 900_000}),
-        ),
+        (|rt| pick(rt, "crew-initiative-every-pick", "crew-initiative-every-item0"), json!({"everyMs": 900_000})),
         (
             |rt| {
                 tap_settled(rt, "crew-initiative-hours");
@@ -172,12 +196,17 @@ fn each_control_sends_its_own_setting_on_the_hosts_revision() {
             },
             json!({"hours": {"days": ["mon", "tue", "wed", "thu", "fri"], "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta"}}),
         ),
-        (|rt| rt.update(|s, _| s.set_initiative("leo", Setting::StopAt(70))), json!({"stopAtPercent": 70})),
+        (|rt| pick(rt, "crew-initiative-stop-pick", "crew-initiative-stop-item2"), json!({"stopAtPercent": 70})),
         (|rt| tap(rt, "crew-initiative-per-day-inc"), json!({"maxLooksPerDay": 13})),
-        (|rt| rt.update(|s, _| s.set_initiative("leo", Setting::Model(Some("opus".into())))), json!({"model": "opus"})),
+        // The agent's default comes before the models it offers.
+        (|rt| pick(rt, "crew-initiative-model-pick", "crew-initiative-model-item2"), json!({"model": "opus"})),
     ];
     for (press, setting) in cases {
-        let mut rt = runtime_with(looking(), DESKTOP);
+        let mut s = looking();
+        let models = json!([{"modelId": "sonnet", "name": "Sonnet"}, {"modelId": "opus", "name": "Opus"}]);
+        let saved = json!({"models": {"currentModelId": "sonnet", "availableModels": models}});
+        s.session.composer.selector.catalogs.on_read("assistant", Some(saved));
+        let mut rt = runtime_with(s, DESKTOP);
         press(&mut rt);
         let mut want = json!({"memberId": "leo", "baseRevision": 3});
         want.as_object_mut().expect("a payload").extend(setting.as_object().expect("a field").clone());
@@ -240,26 +269,130 @@ fn a_change_the_link_lost_is_tried_again_as_the_same_one_or_seen_to_have_landed(
 fn the_hours_save_when_the_times_are_left_and_not_while_they_are_typed() {
     let mut s = looking();
     s.toggle_hours("leo");
-    let typed = |s: &mut State, from: &str| {
-        s.crew_ui.initiative.settings.hours.as_mut().expect("unfolded").from = rune::TextEdit::new(from);
-    };
     s.crew_about_tick(Some(FROM));
-    typed(&mut s, "9:30");
+    type_from(&mut s, "9:30");
     s.crew_about_tick(Some(FROM));
     s.crew_about_tick(Some(TO));
     assert!(sent(&s, SET).is_empty(), "the other time is still to come");
     s.crew_about_tick(None);
     assert_eq!(sent(&s, SET)[0]["hours"]["from"], "09:30");
     s.crew_about_tick(Some(FROM));
-    typed(&mut s, "soon");
+    type_from(&mut s, "soon");
     s.crew_about_tick(None);
     assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some("Enter times like 08:00."));
     assert_eq!(sent(&s, SET).len(), 1);
-    typed(&mut s, "20:00");
+    type_from(&mut s, "20:00");
     s.select_about_tab(AboutTab::Job);
     s.crew_about_tick(None);
     assert!(s.crew_ui.initiative.settings.hours.is_none(), "leaving the tab folds them away");
     assert_eq!(sent(&s, SET).len(), 1, "from and to are the same");
+}
+
+#[test]
+fn hours_nobody_typed_over_follow_another_device_and_send_nothing() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    frame(&mut s, &[member("leo", &later())]);
+    assert_eq!(from_time(&s), "10:00");
+    s.crew_about_tick(None);
+    assert!(sent(&s, SET).is_empty());
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)), None);
+}
+
+#[test]
+fn hours_typed_over_ones_another_device_changed_give_way_and_say_so() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    frame(&mut s, &[member("leo", &later())]);
+    assert_eq!(from_time(&s), "09:30", "not under the keyboard");
+    s.crew_about_tick(None);
+    assert!(sent(&s, SET).is_empty());
+    assert_eq!(from_time(&s), "10:00");
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+}
+
+#[test]
+fn hours_the_host_refused_as_old_are_not_sent_again_when_the_field_is_left() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    s.save_hours();
+    answer(&mut s, SET, Err(("REVISION_CONFLICT", "it is at revision 4")));
+    answer(&mut s, "crew_initiative", Ok(json!({"members": [member("leo", &later())], "ideas": []})));
+    assert_eq!(from_time(&s), "10:00");
+    s.crew_about_tick(None);
+    assert_eq!(sent(&s, SET).len(), 1);
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+}
+
+#[test]
+fn hours_a_lost_link_kept_from_the_host_stay_to_be_tried_again() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    let leave_with = |s: &mut State, from: &str| {
+        s.crew_about_tick(Some(FROM));
+        type_from(s, from);
+        s.crew_about_tick(None);
+    };
+    leave_with(&mut s, "09:30");
+    answer(&mut s, SET, Err((CLOSED, "")));
+    frame(&mut s, &[member("leo", &json!({"level": "suggest", "looks": [look("a")]}))]);
+    assert_eq!(from_time(&s), "09:30");
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(NOT_ANSWERED));
+    s.crew_about_tick(Some(FROM));
+    s.crew_about_tick(None);
+    let commands: Vec<_> = calls(&s, SET).into_iter().map(|(_, _, command)| command).collect();
+    assert_eq!(commands.len(), 2);
+    assert_eq!(commands[0], commands[1], "the host does it once");
+    answer(&mut s, SET, Err((CLOSED, "")));
+    frame(&mut s, &[member("leo", &later())]);
+    assert_eq!(from_time(&s), "10:00");
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+}
+
+#[test]
+fn hours_refused_after_the_tab_was_left_say_so_in_a_toast() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    s.select_about_tab(AboutTab::Job);
+    s.crew_about_tick(None);
+    assert_eq!(sent(&s, SET).len(), 1);
+    assert!(s.toasts.visible().is_empty());
+    answer(&mut s, SET, Err(("CREW_INITIATIVE_FAILED", "The disk is full")));
+    let titles: Vec<_> = s.toasts.visible().iter().map(|toast| toast.title.clone()).collect();
+    assert_eq!(titles, ["Could not save how Leo looks around"]);
+}
+
+#[test]
+fn picking_a_level_moves_nothing() {
+    for size in [DESKTOP, PHONE] {
+        let mut rt = runtime_with(looking(), size);
+        let before = level_cards(&rt);
+        tap_settled(&mut rt, "crew-initiative-level-quiet");
+        assert!(picked(&rt, "quiet"));
+        assert_eq!(level_cards(&rt), before, "at {size:?}");
+    }
+}
+
+#[test]
+fn settings_say_why_a_member_does_not_look_before_where_they_would() {
+    for size in [DESKTOP, PHONE] {
+        let mut s = State::default();
+        crew::initiative_settings_scene(&mut s);
+        let held = json!({"reason": "agent_not_supported"});
+        let leo = member("leo", &json!({"level": "suggest", "looks": [look("a")], "holding": held}));
+        frame(&mut s, &[leo, member("bima", &json!({"holding": held}))]);
+        let rt = runtime_with(s, size);
+        assert!(says(&rt, "Can't look around with this AI"));
+        assert!(!says(&rt, "Looks at Gmail"));
+        assert!(says(&rt, "Routines only"), "nothing holds a quiet member");
+    }
 }
 
 #[test]
@@ -431,10 +564,10 @@ fn settings_list_the_crew_and_send_a_member_without_a_look_to_their_page() {
             assert!(present(&rt, &format!("crew-initiative-row-{id}")));
             assert!(says(&rt, hint), "{hint} at {size:?}");
         }
-        rt.update(|s, _| s.choose_level_in_settings("leo", Level::Quiet));
+        pick(&mut rt, "crew-initiative-of-leo", "crew-initiative-level-item0");
         assert_eq!(sent(&rt.state, SET), [json!({"memberId": "leo", "baseRevision": 1, "level": "quiet"})]);
         assert_eq!(rt.state.crew.crew_page, CrewPage::Settings);
-        rt.update(|s, _| s.choose_level_in_settings("bima", Level::Suggest));
+        pick(&mut rt, "crew-initiative-of-bima", "crew-initiative-level-item1");
         assert_eq!(rt.state.initiative_tab_member().as_deref(), Some("bima"));
         assert!(rt.state.crew_ui.initiative.settings.dialog.is_some(), "the first look is picked there");
         assert_eq!(sent(&rt.state, SET).len(), 1);

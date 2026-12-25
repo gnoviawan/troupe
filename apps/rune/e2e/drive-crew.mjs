@@ -1052,8 +1052,8 @@ async function run() {
     await clickKey('crew-about-back')
     await clickKey('crew-settings')
     await clickKey('crew-settings-nav-initiative')
-    // Settings only says where a member looks once they may suggest.
-    await poll('her row in Settings', { contains: 'Looks at Fake shop' }, 15_000)
+    // The host only lets agents look whose tools it can take away, and the fake one is not one.
+    await poll('her row in Settings', { contains: "Can't look around with this AI" }, 15_000)
     const settings = await snapSettled('settings-initiative')
     await clickKey('crew-settings-back')
     await poll('Ana in the rail again', { key: 'crew-member-ana-2' }, 10_000)

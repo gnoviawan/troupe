@@ -2,7 +2,7 @@
 //! What a member looks at, when and how much is on their own page.
 
 use model::crew::CrewMemberView;
-use model::crew_initiative::{MemberInitiative, Status};
+use model::crew_initiative::{Level, MemberInitiative, Status};
 use model::crew_initiative_settings::Field;
 use rune::{El, col, el, row, text};
 use theme::Tokens;
@@ -13,6 +13,7 @@ use super::about::initiative::{levels, not_ready};
 use super::approval_settings_view::section;
 use super::form_rows::{FADE, choices, error, note, picker, under, value};
 use super::initiative_settings::Spot;
+use super::local_time;
 use crate::State;
 
 /// Overlay key of the level menu, for the member in `leveling`.
@@ -67,7 +68,12 @@ fn member_row(
     let c = &t.colors;
     let ui = &s.crew_ui.initiative;
     let now = crate::ids::now_ms() as i64;
-    let hint = x.hint(ui.list.ideas_since(&m.id, now - WEEK));
+    // Why nobody looks comes before where they would.
+    let held = x.held(now).filter(|_| x.level != Level::Quiet);
+    let hint = held.map_or_else(
+        || x.hint(ui.list.ideas_since(&m.id, now - WEEK)),
+        |held| x.held_words(held, ui.list.waiting(&m.id), |at| local_time::soon(at, now)),
+    );
     let size = if phone { 15.0 } else { 12.0 };
     let name = text(m.name.clone()).font(sans(size, 500.0, 16.0)).color(c.foreground).single_line().truncate_fade_width(FADE);
     let anchor = format!("crew-initiative-of-{}", m.id);
