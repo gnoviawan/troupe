@@ -551,7 +551,7 @@ impl Editors {
             }
         }
         for (key, value) in refresh {
-            file.drafts.insert(key.clone(), TextEdit::new(value.clone()));
+            file.drafts.entry(key.clone()).or_default().replace_text(value.clone());
             file.origins.insert(key, value);
         }
         for (key, value) in catch_up {

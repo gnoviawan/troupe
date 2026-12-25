@@ -860,7 +860,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         texture: &wgpu::TextureView,
-        sampler_descriptor: wgpu::SamplerDescriptor<'_>,
+        sampler_descriptor: wgpu::SamplerDescriptor<wgpu::Label<'_>>,
     ) -> epaint::TextureId {
         profiling::function_scope!();
 
@@ -914,7 +914,7 @@ impl Renderer {
         &mut self,
         device: &wgpu::Device,
         texture: &wgpu::TextureView,
-        sampler_descriptor: wgpu::SamplerDescriptor<'_>,
+        sampler_descriptor: wgpu::SamplerDescriptor<wgpu::Label<'_>>,
         id: epaint::TextureId,
     ) {
         profiling::function_scope!();

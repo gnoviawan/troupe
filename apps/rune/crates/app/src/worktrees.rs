@@ -355,7 +355,7 @@ impl State {
         };
         match d.form().auto_name() {
             Some(name) if name != d.name.text => {
-                d.name = TextEdit::new(&name);
+                d.name.replace_text(&name);
                 true
             }
             _ => false,
