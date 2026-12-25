@@ -209,6 +209,45 @@ async fn claiming_a_failed_live_writer_heals_it_when_the_disk_persists() {
 }
 
 #[tokio::test]
+async fn a_turn_replaces_a_failed_writer_once_the_disk_takes_writes() {
+    let root = temp_dir("before-turn");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+
+    let index = break_index(&root);
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(is_unhealthy(persistence.ensure_writer_healthy("session-1")));
+    assert!(persistence.inner.sessions.lock().contains_key("session-1"));
+
+    fs::remove_dir_all(&index).unwrap();
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    persistence.ensure_writer_healthy("session-1").unwrap();
+    assert!(persistence.held_by_another("session-1", "agent-b"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn a_turn_of_a_copy_leaves_the_writer_to_the_agent_that_holds_the_chat() {
+    let root = temp_dir("copy-turn");
+    let persistence = registered(&root).await;
+    persistence
+        .reopen_writer_for("session-1", Some("agent-b"))
+        .await
+        .unwrap();
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(is_unhealthy(persistence.ensure_writer_healthy("session-1")));
+    assert!(persistence.held_by_another("session-1", "agent-a"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
 async fn a_failed_reopen_closes_the_writer_it_installed() {
     let root = temp_dir("release-installed");
     let persistence = registered(&root).await;

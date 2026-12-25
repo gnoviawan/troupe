@@ -376,6 +376,23 @@ async fn accepted_user_prompt_is_durable_when_accept_returns() {
     complete_prompt_turn(&env.acp, running).await.unwrap();
 }
 
+/// The disk was full for a while, and the chat stayed open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_next_prompt_after_a_full_disk_is_saved() {
+    let env = env(Vec::new(), false).await;
+    env.persistence
+        .mark_writer_unhealthy_for_test(SESSION, "disk full");
+    let PromptAdmission::Running(running) =
+        accept_prompt_turn(&env.acp, &env.relay, request(Some("t1")))
+            .await
+            .unwrap_or_else(|_| panic!("accepted"))
+    else {
+        panic!("must run");
+    };
+    complete_prompt_turn(&env.acp, running).await.unwrap();
+    assert_eq!(count(&records(&env).await, "user_prompt"), 1);
+}
+
 /// The carrier may drop the accept future while the post-accept flush is still
 /// pending (peer gone → read task aborted). The turn is already running, so
 /// the claim must stay held: a same-`turnId` resend is `in_progress` (never

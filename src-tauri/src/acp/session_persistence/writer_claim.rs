@@ -76,6 +76,27 @@ impl SessionPersistence {
         }
     }
 
+    /// Before `agent` takes a turn: replace the chat's writer when it failed
+    /// and the disk takes writes again. While it takes none, the failed writer
+    /// stays, because it tries every later record and a retired one does not.
+    /// The writer of another agent that holds the chat stays too.
+    pub(crate) async fn heal_writer_before_turn(&self, session_id: &str, agent: &str) {
+        let failed = matches!(
+            self.ensure_writer_healthy(session_id),
+            Err(SessionPersistenceError::PersistenceUnhealthy(_))
+        );
+        if !failed || self.held_by_another(session_id, agent) || self.persist_index().await.is_err()
+        {
+            return;
+        }
+        if let Err(error) = self.reopen_writer_for(session_id, Some(agent)).await {
+            log::warn!(
+                "[acp-history] session {} still has no healthy writer before a turn: {error}",
+                crate::logging::redact_session_id(session_id)
+            );
+        }
+    }
+
     /// Give back what a failed reopen took (`claim`, by `agent`; `None` for a
     /// host probe with no agent yet). A writer it installed is finalized. A
     /// writer it claimed goes back to its previous owner, or is finalized
