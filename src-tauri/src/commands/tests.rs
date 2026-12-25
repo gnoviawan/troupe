@@ -204,6 +204,19 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
     assert_eq!(desktop["modelId"], ws["modelId"]);
     assert_eq!(desktop["modelName"], ws["modelName"]);
 
+    use crate::acp::session_persistence::SessionKind;
+    for (kind, name) in [
+        (SessionKind::Project, serde_json::json!(null)),
+        (SessionKind::Quick, serde_json::json!("quick")),
+        (SessionKind::Crew, serde_json::json!("crew")),
+    ] {
+        entry.kind = kind;
+        let ws = serde_json::to_value(&entry).unwrap();
+        let desktop = serde_json::to_value(host_entry_to_desktop(entry.clone())).unwrap();
+        assert_eq!(ws["kind"], name);
+        assert_eq!(desktop["kind"], name);
+    }
+
     entry.model_id = None;
     entry.model_name = None;
     let ws = serde_json::to_value(&entry).unwrap();
@@ -212,6 +225,29 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
         assert!(json.get("modelId").is_none());
         assert!(json.get("modelName").is_none());
     }
+}
+
+#[tokio::test]
+async fn acp_history_list_says_a_members_chat_is_a_crew_chat() {
+    use tauri::Manager;
+    let dir = tempfile::tempdir().unwrap();
+    let sessions = crate::crew::listing::listing_tests::sessions_with_member_chat(
+        dir.path(),
+        "desktop-list-ana",
+        "chat-desktop-list-ana",
+    )
+    .await;
+    let app = tauri::test::mock_app();
+    app.manage(HostHistoryStore(Some(sessions)));
+    app.manage(crate::acp::ChatHistoryStore::open(dir.path().join("legacy")).unwrap());
+
+    let reply = acp_history_list(app.state(), app.state()).await.unwrap();
+
+    let rows = serde_json::to_value(reply.data.unwrap().sessions).unwrap();
+    assert_eq!(rows.as_array().map(Vec::len), Some(1));
+    assert_eq!(rows[0]["id"], "chat-desktop-list-ana");
+    assert_eq!(rows[0]["kind"], "crew");
+    assert_eq!(rows[0]["projectId"], "");
 }
 
 #[test]

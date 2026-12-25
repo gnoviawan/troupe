@@ -98,7 +98,7 @@ fn the_picked_day_reads_as_a_pressed_button() {
     rt.frame(0.0);
     rt.settle_all();
     rt.frame(0.0);
-    let tree = rt.accessibility_json();
+    let tree: serde_json::Value = serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON");
     let picked = a11y_find(&tree, "due-day-8").unwrap_or_else(|| panic!("the picked day: {tree}"));
     assert_eq!(picked.get("role").and_then(serde_json::Value::as_str), Some("button"), "{picked}");
     assert!(states(picked).contains(&"checked"), "the picked day is pressed: {picked}");

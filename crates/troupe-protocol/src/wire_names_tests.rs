@@ -6,15 +6,15 @@
 //! catch a duplicate there because each name has its own fixture. Value sets
 //! with no fixtures (`DeviceAccess`, `RouteKind`, `TitleSource` and others)
 //! had no such check: a string copied onto a second variant reads back as
-//! the first one. This test covers all 18 sets the same way.
+//! the first one. This test covers all 19 sets the same way.
 
 use std::collections::BTreeSet;
 
 use crate::terminal::{TerminalKind, WebTerminalErrorCode, WebTerminalRequestType};
 use crate::ws::{
     AgentsWatchEvent, CanvasLeaseLostReason, DeviceAccess, DeviceApproval, HistoryMode,
-    PersistedSessionStatus, ReliabilityTier, RouteKind, RouteSource, SshHostKeyStatus, TitleSource,
-    WsErrorCode, WsEventType, WsRequestType, WsWatchName,
+    ListedChatKind, PersistedSessionStatus, ReliabilityTier, RouteKind, RouteSource,
+    SshHostKeyStatus, TitleSource, WsErrorCode, WsEventType, WsRequestType, WsWatchName,
 };
 
 macro_rules! check_wire_names {
@@ -45,6 +45,7 @@ fn every_wire_name_maps_to_exactly_one_variant() {
         DeviceAccess,
         DeviceApproval,
         HistoryMode,
+        ListedChatKind,
         PersistedSessionStatus,
         ReliabilityTier,
         RouteKind,

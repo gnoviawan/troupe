@@ -362,6 +362,12 @@ pub(crate) fn is_mode_option(option: &Value) -> bool {
     option["id"] == "mode" || option["category"] == "mode"
 }
 
+/// The value of the mode option among `options`.
+pub(crate) fn mode_option_value(options: &Value) -> Option<&str> {
+    let option = options.as_array()?.iter().find(|option| is_mode_option(option))?;
+    Some(value_text(&option["currentValue"])).filter(|mode| !mode.is_empty())
+}
+
 fn stored_options(controls: Option<&SessionControls>) -> &[Value] {
     controls
         .and_then(|controls| controls.config_options.as_ref())

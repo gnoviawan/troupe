@@ -63,6 +63,7 @@ pub mod note_markdown;
 pub mod notes;
 pub mod overlay;
 pub mod persistence;
+pub mod picture_bytes;
 pub mod phone_shell;
 pub mod prefs;
 pub mod privacy;

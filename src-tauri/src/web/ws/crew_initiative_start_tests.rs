@@ -161,6 +161,7 @@ async fn a_person_reads_why_a_member_cannot_ask_first() {
     let prompts = acp.install_approval_test_agent(agent_of("in-cannot"), &chat_of("in-cannot"));
     let why = CannotAsk {
         member: "Member in-cannot".to_string(),
+        asks_for: None,
         why: CannotAskWhy::NoAskingMode,
     };
     let sentence = json!({ "memberId": "in-cannot", "text": "Every morning sum up my inbox" });

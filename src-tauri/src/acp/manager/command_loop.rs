@@ -367,6 +367,11 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
+                                    let controls = ReportedControls::opened(
+                                        response.modes.as_ref(),
+                                        response.config_options.as_deref(),
+                                    );
+                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -602,6 +607,11 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
+                            let controls = ReportedControls::opened(
+                                outcome.modes.as_ref(),
+                                outcome.config_options.as_deref(),
+                            );
+                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
@@ -1416,6 +1426,14 @@ pub(super) async fn run_command_loop(
                 let _ = reply.send(Ok(driver_state.lock().is_turn_active(&session_id.0)));
             }
 
+            AcpCommand::ReportedControls { session_id, reply } => {
+                let controls = driver_state
+                    .lock()
+                    .mode_switches()
+                    .controls_of(&session_id.0);
+                let _ = reply.send(Ok(controls));
+            }
+
             AcpCommand::ActivityProbe { reply } => {
                 let running_terminals = terminals.lock().running_count();
                 let _ = reply.send(Ok(driver_state.lock().activity(running_terminals)));
@@ -1717,15 +1735,19 @@ pub(super) async fn run_command_loop(
                 spawn_request(&cx, slot, async move {
                     let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
-                    req_state.lock().mode_switches().begin(&session_id.0);
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let answer = req_cx.send_request(request).block_task().await;
-                    let reported = req_state.lock().mode_switches().end(&session_id.0);
                     match answer {
                         Ok(_) => {
+                            let reported = req_state.lock().mode_switches().took_mode(
+                                switch,
+                                &session_id.0,
+                                &mode_id.0,
+                            );
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
                             // One it did send says which mode it is in.
-                            let mode_id = reported.map_or(mode_id, Into::into);
+                            let mode_id = reported.by_mode.clone().map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1738,9 +1760,12 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_MODE_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(reported.all()));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1818,12 +1843,18 @@ pub(super) async fn run_command_loop(
                         config_id,
                         model_id.as_str(),
                     );
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     match req_cx.send_request(request).block_task().await {
                         Ok(response) => {
-                            req_state
-                                .lock()
-                                .turn_models()
-                                .switch(&session_id.0, &model_id);
+                            {
+                                let mut state = req_state.lock();
+                                state.turn_models().switch(&session_id.0, &model_id);
+                                state.mode_switches().took_options(
+                                    switch,
+                                    &session_id.0,
+                                    &serde_json::json!(response.config_options),
+                                );
+                            }
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1837,7 +1868,10 @@ pub(super) async fn run_command_loop(
                             );
                             send_reply(&task_slot, Ok(()));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1866,6 +1900,7 @@ pub(super) async fn run_command_loop(
                     _ => None,
                 };
                 spawn_request(&cx, slot, async move {
+                    let (option, asked) = (config_id.clone(), value.to_json());
                     let request = match &value {
                         ConfigOptionValue::Text(text) => SetSessionConfigOptionRequest::new(
                             &session_id,
@@ -1876,6 +1911,7 @@ pub(super) async fn run_command_loop(
                             SetSessionConfigOptionRequest::new(&session_id, config_id, *flag)
                         }
                     };
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let result = if profile.lenient_config_option_ack {
                         match UntypedMessage::new("session/set_config_option", &request) {
                             Ok(message) => req_cx
@@ -1893,6 +1929,19 @@ pub(super) async fn run_command_loop(
                             .await
                             .map(|response| Some(response.config_options))
                             .map_err(|e| e.to_string())
+                    };
+                    let reported = {
+                        let mut state = req_state.lock();
+                        let (switches, session) = (state.mode_switches(), &session_id.0);
+                        let reported = match &result {
+                            Ok(Some(options)) => {
+                                let options = serde_json::json!(options);
+                                switches.took_options(switch, session, &options)
+                            }
+                            Ok(None) => switches.took_option(switch, session, &option, &asked),
+                            Err(_) => switches.end(switch),
+                        };
+                        reported.all()
                     };
                     match result {
                         Ok(Some(config_options)) => {
@@ -1927,7 +1976,8 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(Some(config_options)));
+                            let options = Some(config_options);
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Ok(None) => {
                             log::info!(
@@ -1939,7 +1989,8 @@ pub(super) async fn run_command_loop(
                                     .turn_models()
                                     .switch(&session_id.0, &model);
                             }
-                            send_reply(&task_slot, Ok(None));
+                            let options = None;
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),
                     }

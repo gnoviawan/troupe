@@ -135,7 +135,9 @@ fn covering<S: 'static>(rt: &Runtime<S>, key: &str, (x, y): (f32, f32)) -> Optio
 pub fn act<S: 'static>(rt: &mut Runtime<S>, cmd: &Command) -> Reply {
     match cmd {
         Command::Tree => Ok(json!({ "elements": elements(rt) })),
-        Command::A11y => Ok(json!({ "a11y": rt.accessibility_json() })),
+        Command::A11y => serde_json::from_str::<Value>(&rt.accessibility_json().to_string())
+            .map(|tree| json!({ "a11y": tree }))
+            .map_err(|e| e.to_string()),
         Command::Find(target) => find(&elements(rt), target),
         Command::Click(at) => {
             let (x, y) = match at {

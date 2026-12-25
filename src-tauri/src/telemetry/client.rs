@@ -6,6 +6,7 @@ use uuid::Uuid;
 use super::catalog::{wire_enum, TelemetryEvent, Tier};
 use super::crash;
 use super::exception::{self, ExceptionReport, FrontendError};
+use super::program::{ClientBuild, Program};
 use super::state::TelemetryState;
 use super::Telemetry;
 
@@ -61,6 +62,11 @@ impl Occurrence {
 }
 
 impl Telemetry {
+    /// The build that a client's report is about.
+    pub(super) fn program_of(&self, client: Option<ClientKind>, build: &ClientBuild<'_>) -> Program {
+        build.program(client, self.program(), super::uptime())
+    }
+
     /// Scrubbing is skipped while error reports are off.
     pub fn record_frontend(
         &self,
@@ -72,7 +78,11 @@ impl Telemetry {
                 .is_some_and(|report| {
                     // A stored crash without its age could be from any time.
                     (occurrence.is_some() || !report.is_panic())
-                        && self.record_occurrence(TelemetryEvent::Exception(report), occurrence)
+                        && self.record_about(
+                            self.program_of(error.client, &error.build),
+                            TelemetryEvent::Exception(report),
+                            occurrence,
+                        )
                 })
     }
 }

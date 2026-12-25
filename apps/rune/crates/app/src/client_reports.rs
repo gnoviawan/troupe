@@ -86,14 +86,20 @@ struct Crash {
     message: String,
     location: Option<String>,
     stack: String,
+    /// The build that crashed, which an update may have replaced since. Absent for a crash that
+    /// an older app stored.
+    version: Option<String>,
+    os: Option<String>,
 }
 
 impl Crash {
     /// Reads the desktop's crash file (`logs::crash_text`).
     fn parse(text: &str, host: &str, recovered: bool) -> Option<Self> {
         let (head, rest) = text.split_once("\n\nMessage:\n")?;
-        let time = head.lines().find_map(|line| line.strip_prefix("Time: "))?;
-        let at_ms = crate::git_history::parse_iso(time)?;
+        let line = |name: &str| head.lines().find_map(|line| line.strip_prefix(name));
+        let at_ms = crate::git_history::parse_iso(line("Time: ")?)?;
+        // `OS: linux x86_64`
+        let os = line("OS: ").and_then(|os| os.split_whitespace().next());
         let (message, stack) = rest.split_once("\n\nBacktrace:\n").unwrap_or((rest, ""));
         let panicked = message.strip_prefix("panicked at ").and_then(|at| at.split_once(":\n"));
         let (location, message) = panicked.map_or((None, message), |(location, message)| (Some(location.to_owned()), message));
@@ -105,6 +111,8 @@ impl Crash {
             message: head_of(message, MAX_MESSAGE_BYTES).to_owned(),
             location,
             stack: head_of(stack, MAX_STACK_BYTES).to_owned(),
+            version: line("Version: ").map(str::to_owned),
+            os: os.map(str::to_owned),
         })
     }
 
@@ -121,6 +129,8 @@ impl Crash {
                 "stack": self.stack,
                 "reportId": self.id,
                 "ageMs": (now_ms - self.at_ms).max(0.0),
+                "version": self.version,
+                "os": self.os,
             })),
             command_id: None,
         }
@@ -250,6 +260,18 @@ impl State {
         Some(self.client_reports.next_try)
     }
 
+    /// The chat open times and the build that measured them. The web app has no version of its own:
+    /// it has its host's, if that host served the page.
+    fn chats_opened(&self, latencies: &[f64]) -> Value {
+        #[cfg(target_arch = "wasm32")]
+        let mut body = json!({ "page_age_ms": self.session.host.as_ref().and_then(|host| host.served_page_age_ms()) });
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut body = json!({ "version": crate::settings_about::build_version(), "os": std::env::consts::OS });
+        body["client"] = CLIENT.into();
+        body["latencies_ms"] = latencies.into();
+        body
+    }
+
     fn send_chat_opens(&mut self, now: f64) -> Option<f64> {
         let opens = &self.session.chat.opens;
         let at = opens.report_at.get()?;
@@ -262,7 +284,7 @@ impl State {
             let request = HttpRequest {
                 method: Method::Post,
                 path: format!("{}/chats-opened", model::privacy::ROUTE),
-                body: Some(json!({ "client": CLIENT, "latencies_ms": latencies })),
+                body: Some(self.chats_opened(&latencies)),
                 command_id: None,
             };
             self.send_report(request, ClientReport::ChatsOpened);

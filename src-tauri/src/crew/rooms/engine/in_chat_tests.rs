@@ -72,10 +72,14 @@ async fn a_turn_asks_first_when_its_group_does_or_cannot_be_read() {
     };
     let alone = chat_turn_id(&host.engine.store.queue(&alone, now()).unwrap().id);
     let unknown = chat_turn_id(&uuid::Uuid::new_v4().to_string());
-    // Without the transcripts nobody knows what the group says.
+    // Without the transcripts nobody knows what the group says, nor what the
+    // chat does.
     assert!(asks_first(&in_group));
+    let chat = chat_of("ana");
+    assert_eq!(open_work_asks_for(&chat), Some(AsksFor::Unknown));
 
     let _installed = test_install::install(Arc::clone(&host.engine));
+    assert_eq!(open_work_asks_for(&chat), None);
     host.set_group_approvals(SubagentApprovals::Ask);
     assert!(asks_first(&in_group));
     host.set_group_approvals(SubagentApprovals::AllowAll);
