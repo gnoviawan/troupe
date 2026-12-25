@@ -77,7 +77,12 @@ impl<S: 'static> Pen<'_, S> {
             data,
         };
         let c = &self.t.colors;
-        let frame = |height: f32| el().key(page.key.clone()).role("group").label(page.title.clone()).w_full().h(height).radius(8.0).border(1.0, c.border);
+        // Inside a column, as whatever holds the page gives its child a key of its own, and the app finds
+        // the page's place by this one.
+        let frame = |height: f32| {
+            let place = el().key(page.key.clone()).role("group").label(page.title.clone()).w_full().h(height).radius(8.0).border(1.0, c.border);
+            col().w_full().child(place)
+        };
         let says = |words: &str| {
             let words = text(words.to_owned()).font(TEXT_XS).color(c.muted_foreground).wrap();
             col().w_full().gap(4.0).padding(12.0).radius(8.0).border(1.0, c.border).child(text(page.title.clone()).font(TEXT_SM).color(c.foreground).wrap()).child(words)

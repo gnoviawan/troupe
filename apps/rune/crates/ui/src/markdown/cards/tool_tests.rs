@@ -239,6 +239,8 @@ fn a_page_gets_a_place_as_tall_as_it_is_and_waits_for_the_reply_to_end() {
     let program = |height: &str| format!("$n = 500\nroot = Col([HtmlView(\"<b>x</b>\", {height}, \"Game\", {{level: $n}})])");
     assert_eq!(place(&drawn(&program("null"))), Some(502.0), "as tall as it measured, and its border");
     assert_eq!(place(&drawn(&program("120"))), Some(120.0), "as tall as it says");
+    let named = drawn(&program("120")).elements().into_iter().any(|e| e.key.is_some_and(|key| key.ends_with("-page")));
+    assert!(named, "the app finds its place by its key");
     let rt = open(S { reply: fence(&program("null")), streaming: true, ..S::default() }, 760.0);
     assert!(place(&rt).is_none() && says(&rt, "Preparing"), "{:?}", texts(&rt));
 }
