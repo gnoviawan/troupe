@@ -1,7 +1,8 @@
-//! The editor's renderer (egui-wgpu, vendored in `apps/rune/vendor/egui-wgpu`) on a real wgpu
+//! The editor's renderer (egui-wgpu, vendored in `apps/rune/vendor/egui-wgpu`) on a real
 //! device: two meshes in one frame land where they should, so the vertex and index slices that
-//! `update_buffers` now uploads with `Queue::write_buffer` line up (#2644). Rune's Metal backend
-//! has no `Queue::write_buffer_with`; the source check keeps a re-vendor from bringing it back.
+//! `update_buffers` uploads with `Queue::write_buffer` line up. egui's own renderer panics when
+//! `Queue::write_buffer_with` gives no staging view, which stopped the canvas on every Mac
+//! (#2644); the source check keeps a re-vendor from bringing it back.
 
 use egui::TextureOptions;
 use egui::epaint::{
@@ -31,7 +32,7 @@ fn the_vendored_renderer_never_asks_for_a_staging_view() {
     }
     assert!(
         !code.contains("write_buffer_with"),
-        "Rune's Metal backend has no Queue::write_buffer_with (#2644)"
+        "egui's renderer panics when Queue::write_buffer_with gives no view (#2644)"
     );
     let manifest: toml::Table = WORKSPACE_MANIFEST
         .parse()
@@ -43,6 +44,7 @@ fn the_vendored_renderer_never_asks_for_a_staging_view() {
 const SIZE: u32 = 64;
 
 fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
+    rune::gpu::register_wgsl_compiler();
     let instance =
         wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
