@@ -35,12 +35,17 @@ fn opening(turn_live: bool) -> (State, OpenId) {
         &mut state,
         Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, 7)),
     );
+    let id = read_history(&mut state, fx, turn_live);
+    (state, id)
+}
+/// Answers the history read in `fx`, which ends at the owner lookup.
+fn read_history(state: &mut State, fx: Vec<Effect>, turn_live: bool) -> OpenId {
     let read = fx
         .into_iter()
         .find(|e| matches!(e, Effect::ReadSessionPayload { .. }))
         .unwrap();
     let fx = run(
-        &mut state,
+        state,
         Event::SessionPayloadRead(
             read,
             Ok(Some(json!({
@@ -60,7 +65,7 @@ fn opening(turn_live: bool) -> (State, OpenId) {
     assert!(!fx
         .iter()
         .any(|e| matches!(e, Effect::SpawnAgent { .. } | Effect::ResumeSession { .. })));
-    (state, id)
+    id
 }
 fn owners(config: &str) -> Value {
     json!([{ "id": "host", "configId": config, "ownsSession": ["s1"],
@@ -113,7 +118,7 @@ fn live_turn_attaches_to_its_host_owner() {
     assert_attached(&state, &fx);
     assert!(state.sessions["s1"].active_turn);
 }
-fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) {
+fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) -> Effect {
     let spawn = fx
         .into_iter()
         .find(|e| matches!(e, Effect::SpawnAgent { .. }))
@@ -127,11 +132,10 @@ fn finish_spawn_and_expect_resume(state: &mut State, fx: Vec<Effect>) {
             }),
         ),
     );
-    assert!(
-        fx.iter()
-            .any(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "fresh")),
-        "{fx:?}"
-    );
+    let resume = fx
+        .iter()
+        .find(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "fresh"));
+    resume.unwrap_or_else(|| panic!("{fx:?}")).clone()
 }
 #[test]
 fn no_owner_falls_back_to_resume() {
@@ -238,4 +242,51 @@ fn authoritative_empty_listing_does_not_attach_a_connected_non_owner() {
     let fx = listed(&mut state, id, json!([]));
     assert!(!state.sessions["s1"].active_turn);
     finish_spawn_and_expect_resume(&mut state, fx);
+}
+
+/// The host refuses the resume, since `host` runs a turn in the chat.
+fn refused(state: &mut State, resume: Effect) -> Vec<Effect> {
+    let message = "ACP_SESSION_OWNED_BY_OTHER: session s1 is owned by live agent host with a turn in flight; stop that agent or wait for the turn to complete";
+    run(
+        state,
+        Event::AgentCommandFailed(resume, message.into(), Some("session_owned_by_other".into())),
+    )
+}
+fn rejected(fx: &[Effect]) -> bool {
+    fx.iter()
+        .any(|e| matches!(e, Effect::ActionRejected { request: Some(7), .. }))
+}
+
+#[test]
+fn a_chat_another_agent_takes_during_the_resume_attaches_to_that_agent() {
+    for still_running in [true, false] {
+        let (mut state, id) = opening(false);
+        let fx = listed(&mut state, id, json!([]));
+        let resume = finish_spawn_and_expect_resume(&mut state, fx);
+        let fx = refused(&mut state, resume);
+        assert!(!rejected(&fx), "{fx:?}");
+        assert_eq!(read_history(&mut state, fx, still_running), id, "the same open goes on");
+        let fx = listed(&mut state, id, owners("config"));
+        assert_attached(&state, &fx);
+        assert_eq!(state.sessions["s1"].active_turn, still_running);
+        assert_eq!(state.sessions["s1"].last_error, Some(None));
+    }
+}
+
+#[test]
+fn a_chat_refused_twice_shows_the_hosts_reason() {
+    let (mut state, id) = opening(false);
+    let fx = listed(&mut state, id, json!([]));
+    let resume = finish_spawn_and_expect_resume(&mut state, fx);
+    let fx = refused(&mut state, resume);
+    read_history(&mut state, fx, true);
+    let fx = listed(&mut state, id, json!([]));
+    let resume = finish_spawn_and_expect_resume(&mut state, fx);
+    let fx = refused(&mut state, resume);
+    assert!(rejected(&fx), "{fx:?}");
+    let shown = state.sessions["s1"].last_error.clone().flatten().unwrap_or_default();
+    assert!(
+        shown.starts_with("Resume failed: ") && shown.contains("ACP_SESSION_OWNED_BY_OTHER"),
+        "{shown}"
+    );
 }

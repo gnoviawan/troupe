@@ -6,6 +6,7 @@ use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history::OpenId;
 use super::reuse_key::agent_reuse_key;
 use super::spawn_env::resolve_spawn_project;
+use super::window::PayloadRead;
 use super::{js, Effect, State};
 
 const SOURCE: &str = "acp.openHistorySession.hostOwner";
@@ -45,6 +46,30 @@ impl State {
         for open in self.book.history.opens.values_mut() {
             open.disconnected.insert(agent_id.to_owned());
         }
+    }
+
+    /// Another agent took the chat after its owner was looked up, and runs a turn there. The open
+    /// reads the chat and its owner again, once, and attaches to that turn.
+    pub(super) fn start_open_over(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+        let Some(open) = self.book.history.opens.get_mut(&id) else {
+            return;
+        };
+        open.started_over = true;
+        // The host takes no new agent for the chat while that turn runs.
+        open.options.force_new_agent = false;
+        let session_id = open.session_id.clone();
+        // The resume is over: what the turn streams waits for the new transcript.
+        if let Some(session) = self.sessions.get_mut(&session_id) {
+            session.replaying = Some(None);
+        }
+        fx.push(Effect::info(
+            SOURCE,
+            format!("Another agent runs a turn in session {session_id}; opening it again"),
+        ));
+        fx.push(Effect::ReadSessionPayload {
+            session_id,
+            read: PayloadRead::HistoryTail(id),
+        });
     }
 
     pub(crate) fn on_history_owners(

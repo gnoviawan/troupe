@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::create::select_mcp_servers;
 use super::effect::error_text;
 use super::history_install::{Installed, resume_misses_session};
-use super::host_error::{HostError, SIGNED_OUT};
+use super::host_error::{HostError, OWNED_BY_OTHER, SIGNED_OUT};
 use super::import::RequestId;
 use super::session::RESUME_FAILED_PREFIX;
 use super::types::{Replaying, SessionStatus};
@@ -91,6 +91,8 @@ pub(crate) struct Open {
     /// The session's controls before the reopen call.
     pub(super) baseline: Option<[Value; 3]>,
     pub(super) disconnected: std::collections::BTreeSet<String>,
+    /// The host refused the reopen for an owner the lookup missed, and the open began again.
+    pub(super) started_over: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -279,6 +281,7 @@ impl State {
                 capabilities: Value::Null,
                 baseline: None,
                 disconnected: Default::default(),
+                started_over: false,
             },
         );
         fx.push(Effect::ReadSessionPayload {
@@ -782,6 +785,9 @@ impl State {
         }
         if turn_active(&error) {
             return self.attach_live_turn(id, fx);
+        }
+        if error.is(&OWNED_BY_OTHER) && !open.started_over {
+            return self.start_open_over(id, fx);
         }
         let session_id = open.session_id.clone();
         if let Effect::ResumeSession {

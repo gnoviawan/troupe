@@ -281,7 +281,9 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      apply where no event changed them meanwhile; a load that replayed
      nothing closes its window at once. A failure restores the payload's
      transcript and shows `Resume failed: …`; the host's
-     `ACP_REOPEN_TURN_ACTIVE` attaches instead; a resume that misses the session falls back to one load. The
+     `ACP_REOPEN_TURN_ACTIVE` attaches instead; `ACP_SESSION_OWNED_BY_OTHER`,
+     from an agent that took the chat after the lookup, starts the open over
+     once; a resume that misses the session falls back to one load. The
      replay window closes on
      `endReplay`, which the app sends back as `replayEnd` after the queued
      events, and a titled chat in the index is persisted then.

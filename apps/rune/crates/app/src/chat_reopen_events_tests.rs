@@ -204,6 +204,55 @@ fn no_owner(s: &mut State) {
     hear(s, Output::Reply { call, result: Ok(Some(json!([]))) });
 }
 
+fn last_call(s: &State, wanted: WsRequestType) -> u64 {
+    let sent = s.session.sync.sent.iter().rev().find_map(|command| match command {
+        Command::Call { call, kind, .. } if *kind == wanted => Some(*call),
+        _ => None,
+    });
+    sent.unwrap_or_else(|| panic!("no {wanted:?} sent"))
+}
+
+#[test]
+fn a_chat_another_device_takes_during_the_resume_attaches_to_its_turn() {
+    let (mut s, call) = reopening();
+    let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
+    s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
+    hear(&mut s, ended_turn(call, Some("claude")));
+    no_owner(&mut s);
+    let started = json!({ "agentId": "agent-2", "capabilities": { "sessionCapabilities": { "resume": {} } }, "authMethods": [] });
+    let call = last_call(&s, WsRequestType::SpawnAgent);
+    hear(&mut s, Output::Reply { call, result: Ok(Some(started)) });
+    let resume = last_call(&s, WsRequestType::ResumeSession);
+
+    hear(&mut s, prompt(4, "t-2", "second ask"));
+    hear(&mut s, words(5, "one "));
+    let error = WsError {
+        code: "session_owned_by_other".into(),
+        message: "ACP_SESSION_OWNED_BY_OTHER: session is owned by live agent agent-3 with a turn in flight".into(),
+        details: None,
+    };
+    let since = s.session.sync.sent.len();
+    hear(&mut s, Output::Reply { call: resume, result: Err(error) });
+    hear(&mut s, words(6, "two"));
+    let mut tail = mid_turn(last_read(&s));
+    if let Output::Reply { result: Ok(Some(tail)), .. } = &mut tail {
+        tail["metadata"]["agentConfigId"] = json!("claude");
+        tail["metadata"]["cwd"] = json!("/work");
+    }
+    hear(&mut s, tail);
+    let owners = json!([{ "id": "agent-3", "configId": "claude", "ownsSession": [CHAT] }]);
+    let call = owner_call(&s).expect("the host is asked again who owns the chat");
+    hear(&mut s, Output::Reply { call, result: Ok(Some(owners)) });
+
+    assert_eq!(s.session.chat.acp.sessions[CHAT].agent_id, "agent-3");
+    assert_eq!(s.session.chat.acp.sessions[CHAT].last_error, Some(None), "no stopped card");
+    assert!(working(&s));
+    assert!(text_of(&s).ends_with("second ask\none two"), "{}", text_of(&s));
+    assert!(follows_since(&s, since).is_empty(), "the chat was followed all along");
+    hear(&mut s, done(7, "t-2"));
+    assert!(!working(&s));
+}
+
 /// Leaves for another computer, comes back and opens the chat again.
 fn there_and_back(s: &mut State) -> u64 {
     s.reset_for_host_switch();

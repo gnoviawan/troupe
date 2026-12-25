@@ -57,6 +57,10 @@ pub(crate) const SIGNED_OUT: [Verdict; 3] = [
     ),
 ];
 
+/// Another live agent owns the session and runs a turn in it (`isSessionOwnedByOtherError`).
+pub(crate) const OWNED_BY_OTHER: [Verdict; 1] =
+    [("session_owned_by_other", "ACP_SESSION_OWNED_BY_OTHER")];
+
 /// `AMBIGUOUS_AUTH_CODE`: several sign-in methods and none chosen.
 pub(crate) const AMBIGUOUS_AUTH: &str = "ACP_MULTI_AUTH";
 
