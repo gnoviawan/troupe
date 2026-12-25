@@ -38,17 +38,8 @@ impl State {
                 self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::PagePayload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
-                let head = self.session.chat.acp.messages.get(session_id).and_then(|list| list.first());
-                let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
-                // A live `turn:` or `msg-` row has no host seq yet. Its `seq` is a renderer counter.
-                let unstamped = head.is_some_and(|head| {
-                    head.host_seq.is_none() && (head.id.starts_with("turn:") || head.id.starts_with("msg-"))
-                });
-                let before = head
-                    .filter(|_| !unstamped)
-                    .and_then(|head| head.host_seq.or(head.seq))
-                    .filter(|seq| seq.is_finite() && *seq >= 1.0);
-                if let (false, Some(before)) = (spliced, before) {
+                let before = self.session.chat.acp.older_cursor(session_id).filter(|seq| *seq >= 1.0);
+                if let Some(before) = before {
                     let payload = json!({
                         "sessionId": session_id,
                         "beforeSeq": before.floor() as u64,
