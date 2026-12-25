@@ -3,6 +3,7 @@ package dev.usetroupe.android.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dev.usetroupe.android.core.data.composer.ComposeResult
+import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
@@ -10,6 +11,7 @@ import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -66,22 +68,26 @@ sealed interface LauncherNav {
     data class OpenChat(val chatId: String) : LauncherNav
 }
 
+/** The model and effort picked for the next chat on [agentId]; null keeps what its last chat ran with. */
+private data class Picks(val agentId: String, val modelId: String? = null, val effort: String? = null)
+
 private data class LauncherLocal(
     /** Null: a quick chat. */
     val projectId: String? = null,
     val draft: ComposerDraft = ComposerDraft(),
     val sheet: LauncherSheet? = null,
     val agentKey: String? = null,
-    /** The picks for the next chat; null keeps what the agent's last chat ran with. */
-    val modelId: String? = null,
-    val effort: String? = null,
+    val picks: Picks? = null,
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
     val launching: Boolean = false,
     val error: String? = null,
     val assist: AssistLocal = AssistLocal(),
-)
+) {
+    /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
+    fun picksOn(agentId: String): Picks = picks?.takeIf { it.agentId == agentId } ?: Picks(agentId)
+}
 
 private data class LauncherData(
     val projects: ProjectsState = ProjectsState(),
@@ -89,8 +95,8 @@ private data class LauncherData(
     val chats: List<ChatSummary> = emptyList(),
 )
 
-/** The controls of [configId]'s newest chat on [host]. Two computers can share an agent's id. */
-private data class LastUsed(val host: HostWorkspace, val configId: String, val controls: SessionControls)
+/** What [chatId] on [host] runs with. */
+private data class LastUsed(val host: HostWorkspace, val chatId: SessionId, val controls: SessionControls)
 
 private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
 
@@ -98,9 +104,10 @@ private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || 
  * The last chat's model and effort with this launcher's picks over them. Its mode and switches stay
  * behind: a new chat starts on the agent's own mode, so Bypass is never carried over unseen.
  */
-private fun SessionControls.beforeStart(modelId: String?, effort: String?): SessionControls {
-    val model = modelId?.takeIf { id -> modelChoices.any { it.first == id } }
+private fun SessionControls.beforeStart(picks: Picks): SessionControls {
+    val model = picks.modelId?.takeIf { id -> modelChoices.any { it.first == id } }
     val effortId = thoughtLevelOption?.id
+    val effort = picks.effort?.takeIf { value -> thoughtLevelOption?.flatOptions.orEmpty().any { it.value == value } }
     return SessionControls(
         models = models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
         configOptions = listOfNotNull(modelOption, thoughtLevelOption).map { option ->
@@ -155,10 +162,9 @@ class LauncherViewModel(
      * only with a session, so this is what lets the pill name the model and effort before Send.
      */
     private val lastUsed: Flow<LastUsed?> = combine(sessions.workspace, data, local.map { it.agentKey }.distinctUntilChanged()) { ws, d, key ->
-        val configId = selectedEntry(d.entries, key)?.configId
-        Triple(ws, configId, configId?.let { id -> d.chats.filter { it.agentConfigId == id }.maxByOrNull { it.lastAt }?.id })
-    }.distinctUntilChanged().transformLatest<_, LastUsed?> { (ws, configId, chatId) ->
-        if (ws == null || configId == null || chatId == null) {
+        ws to newestChat(d.chats, selectedEntry(d.entries, key))
+    }.distinctUntilChanged().transformLatest<_, LastUsed?> { (ws, chatId) ->
+        if (ws == null || chatId == null) {
             emit(null)
             return@transformLatest
         }
@@ -166,10 +172,10 @@ class LauncherViewModel(
         // they only fill in until the stored ones arrive.
         val held = ws.controls(chatId)
         val first = held.value
-        if (first.known) emit(LastUsed(ws, configId, first))
+        if (first.known) emit(LastUsed(ws, chatId, first))
         val stored = ws.storedControls(chatId)?.takeIf { it.known }
-        if (stored != null || !first.known) emit(stored?.let { LastUsed(ws, configId, it) })
-        emitAll(held.dropWhile { it == first }.filter { it.known }.map { LastUsed(ws, configId, it) })
+        if (stored != null || !first.known) emit(stored?.let { LastUsed(ws, chatId, it) })
+        emitAll(held.dropWhile { it == first }.filter { it.known }.map { LastUsed(ws, chatId, it) })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val hostFacts = combine(computerName, branch, lastUsed) { computer, branch, last -> Triple(computer, branch, last) }
@@ -185,16 +191,20 @@ class LauncherViewModel(
      * (Home can type before it picks where), and so do the agent, model and effort picks. A
      * [draft] replaces it, as a starter does.
      */
-    fun open(projectId: String?, draft: String? = null) {
+    fun open(projectId: String?, draft: String? = null) = target(projectId, draft?.let(::ComposerDraft))
+
+    /** Opens the launcher on [projectId] with [file] picked, as the `@` menu writes it. */
+    fun mention(projectId: String, file: FileMention) = target(projectId, ComposerDraft().pick(0, 0, file.token))
+
+    private fun target(projectId: String?, draft: ComposerDraft?) {
         if (opened && local.value.projectId == projectId && draft == null) return
         opened = true
         local.update {
             LauncherLocal(
                 projectId = projectId,
                 agentKey = it.agentKey,
-                modelId = it.modelId,
-                effort = it.effort,
-                draft = draft?.let(::ComposerDraft) ?: it.draft,
+                picks = it.picks,
+                draft = draft ?: it.draft,
             )
         }
     }
@@ -219,10 +229,10 @@ class LauncherViewModel(
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
             is LauncherEvent.PickProject -> local.update { it.copy(projectId = event.projectId, error = null) }
             is LauncherEvent.Picker -> when (val e = event.event) {
-                is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, modelId = null, effort = null, error = null) }
-                is ModelPickerEvent.SelectModel -> local.update { it.copy(modelId = e.modelId) }
+                is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, picks = null, error = null) }
+                is ModelPickerEvent.SelectModel -> local.update { it.copy(picks = it.picksOn(current.picker.agentId).copy(modelId = e.modelId)) }
                 // Effort is the one option the picker offers before a chat starts.
-                is ModelPickerEvent.SetOption -> local.update { it.copy(effort = e.value) }
+                is ModelPickerEvent.SetOption -> local.update { it.copy(picks = it.picksOn(current.picker.agentId).copy(effort = e.value)) }
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
@@ -250,7 +260,8 @@ class LauncherViewModel(
         viewModelScope.launch {
             when (val result = ws.newChat(project, entry, prompt.text, modelId, prompt.blocks, effort)) {
                 is NewChatResult.Started -> {
-                    local.update { it.copy(launching = false, draft = ComposerDraft()) }
+                    // The new chat runs on the picks, so the pill can follow it from here.
+                    local.update { it.copy(launching = false, draft = ComposerDraft(), picks = null) }
                     _nav.emit(LauncherNav.Started(result.chatId.value))
                 }
                 is NewChatResult.Failed ->
@@ -264,7 +275,8 @@ class LauncherViewModel(
         val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
         val project = l.projectId?.let { id -> projects.projects.firstOrNull { it.id.value == id } }
-        val controls = last?.takeIf { it.configId == entry?.configId }?.controls?.beforeStart(l.modelId, l.effort) ?: SessionControls()
+        // Until the newest chat's own controls arrive, the last ones can be an older chat's.
+        val controls = last?.takeIf { it.chatId == newestChat(d.chats, entry) }?.controls?.beforeStart(l.picksOn(entry?.configId.orEmpty())) ?: SessionControls()
         val picker = ChatMapping.picker(
             agentKey = entry?.configId.orEmpty(),
             agentName = entry?.name ?: "Agent",
@@ -343,6 +355,9 @@ class LauncherViewModel(
         }
 
         private val ChatSummary.lastAt: Long get() = updatedAt.takeIf { it > 0L } ?: createdAt
+
+        private fun newestChat(chats: List<ChatSummary>, agent: ComposerAgentEntry?): SessionId? =
+            agent?.let { a -> chats.filter { it.agentConfigId == a.configId }.maxByOrNull { it.lastAt }?.id }
 
         /** The picked agent, else the first ready one, else the first listed. */
         fun selectedEntry(entries: List<ComposerAgentEntry>, key: String?): ComposerAgentEntry? =

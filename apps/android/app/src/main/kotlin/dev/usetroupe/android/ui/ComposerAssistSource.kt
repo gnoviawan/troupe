@@ -61,11 +61,17 @@ internal class ComposerAssistSource(scope: CoroutineScope, target: Flow<AssistTa
         }
     }
 
+    /** The read [skills] holds the answer to. */
+    private var skillsRead: Any? = null
+
     val skills: StateFlow<SkillsLoad> = combine(target.map { it.workspace to it.skillsRoot }.distinctUntilChanged(), skillsRetries) { (ws, root), retries ->
         Triple(ws, root, retries)
-    }.transformLatest { (ws, root, retries) ->
-        // Takes the failure line away while the retry runs, so the tap shows.
-        if (retries > 0) emit(SkillsLoad())
+    }.transformLatest { read ->
+        val (ws, root) = read
+        // Another target's skills carry its paths, and a failure line that stays hides the Retry tap.
+        // A screen that comes back to the same target keeps its list while it reads again.
+        if (read != skillsRead) emit(SkillsLoad())
+        skillsRead = read
         emit(
             when (val result = ws?.files?.skills(root)) {
                 is WorkspaceResult.Ok -> SkillsLoad(result.value)

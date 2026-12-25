@@ -1,5 +1,7 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.model.ConfigSelectEntry
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.Fixtures
@@ -162,5 +164,89 @@ class LauncherRecentTest {
         sessions.workspace.value = FakeWorkspace().apply { beforeStoredControls = { answer.await() } }
         runCurrent()
         assertEquals("while the other computer has not answered", "Default model. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun aNewerChatTakesTheOlderChatsModelOffThePillAtOnce() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+
+        val answer = CompletableDeferred<Unit>()
+        ws.beforeStoredControls = { answer.await() }
+        ws.historyControls["c9"] = Fixtures.controls.copy(models = Fixtures.controls.models!!.copy(currentModelId = "opus"))
+        ws.chats.value += Fixtures.chat("c9", "Newest", ageMs = 1_000)
+        runCurrent()
+        assertEquals("while the host has not answered", "Default model. Claude Code", pillDescription(vm.state.value.picker))
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Opus 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun aStartUsesUpThePicksAndAFailedOneKeepsThem() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
+        val started = ws.newChatResult
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
+        vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Go")))
+        runCurrent()
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals("Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+
+        ws.newChatResult = started
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        val picks = "opus" to ("thought_level" to JsonPrimitive("low"))
+        assertEquals(listOf(picks, picks), ws.newChatPicks)
+        assertEquals("the next chat follows the newest one", "Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun aComputerWithoutThePickedAgentTakesNoneOfItsPicks() = runTest(main.dispatcher) {
+        val sessions = FakeSessions(FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls })
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
+        runCurrent()
+        assertEquals("Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+
+        val chat = Fixtures.chat("g1", "Tidy the docs").copy(stableAgentNamespace = "config:${Fixtures.gemini.configId}")
+        sessions.workspace.value = FakeWorkspace(chats = listOf(chat), entries = listOf(Fixtures.gemini)).apply { historyControls["g1"] = Fixtures.controls }
+        runCurrent()
+        assertEquals("Sonnet 5.5. High. Gemini CLI", pillDescription(vm.state.value.picker))
+    }
+
+    @Test
+    fun anEffortThatIsNoLongerOfferedFallsBackToTheHosts() = runTest(main.dispatcher) {
+        val live = MutableStateFlow(Fixtures.controls)
+        val ws = FakeWorkspace().apply {
+            liveControls["c1"] = live
+            historyControls["c1"] = Fixtures.controls
+        }
+        val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
+        runCurrent()
+        assertEquals("Sonnet 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+
+        val effort = Fixtures.controls.thoughtLevelOption!!
+        live.value = Fixtures.controls.copy(configOptions = listOf(effort.copy(options = listOf(ConfigSelectEntry.Option("high", "High")))))
+        runCurrent()
+        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
     }
 }

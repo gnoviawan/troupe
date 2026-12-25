@@ -172,7 +172,7 @@ sealed interface FilesEvent {
 
     data class CopyPath(val row: FileRowUi) : FilesEvent
 
-    data class Mention(val path: String) : FilesEvent
+    data class Mention(val row: FileRowUi) : FilesEvent
 
     data class AskDelete(val row: FileRowUi?) : FilesEvent
 

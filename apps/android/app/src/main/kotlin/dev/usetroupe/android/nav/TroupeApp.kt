@@ -317,7 +317,7 @@ fun TroupeApp(
                     FilesNav.OpenProjects -> vms.shell.onEvent(ShellEvent.OpenProjects)
                     FilesNav.Back -> tabs = tabs.edit(Tab.Files, BackStack::pop)
                     is FilesNav.Mention -> {
-                        vms.launcher.open(nav.projectId, nav.draft)
+                        vms.launcher.mention(nav.projectId, nav.file)
                         tabs = tabs.copy(current = Tab.Chats).edit(Tab.Chats) { BackStack.push(it, Route.Launcher(nav.projectId)) }
                     }
                     is FilesNav.Copy -> copy(context, nav.text)

@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.workspace.WritePrecondition
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -282,11 +283,20 @@ class FilesViewModelTest {
     }
 
     @Test
-    fun mentionStartsAChatDraftWithTheRelativePath() = runTest(main.dispatcher) {
+    fun mentionStartsAChatWithTheFilePicked() = runTest(main.dispatcher) {
         val h = harness()
         watch(h.vm.file(readme))
         h.vm.onFile(readme, FileViewEvent.Mention)
-        assertEquals(FilesNav.Mention("p-web", "@README.md "), h.navs.last())
+        assertEquals(FilesNav.Mention("p-web", FileMention("README.md", readme)), h.navs.last())
+    }
+
+    @Test
+    fun aMentionedFolderStaysAFolder() = runTest(main.dispatcher) {
+        val h = harness()
+        h.vm.onEvent(FilesEvent.Mention(h.vm.state.value.tree.rows.single { it.name == "docs" }))
+        val file = (h.navs.last() as FilesNav.Mention).file
+        assertEquals(FileMention("docs/", "$root/docs/"), file)
+        assertTrue(file.isFolder)
     }
 
     @Test
