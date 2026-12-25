@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::{Answers, Change, Choice, Field, Known, LastWords, StepOutcome, View, copy, never_sent};
+use super::{ACQUISITION_OPTIONS, Answers, Change, Choice, Field, Known, LastWords, StepOutcome, View, copy, never_sent};
 
 fn view(patch: Value) -> View {
     let mut body = json!({
@@ -75,6 +75,24 @@ fn what_usage_stats_hold_reads_word_for_word_as_reacts() {
         assert!(copy(key).contains(names), "{key}");
         assert!(react.contains(&format!("'{key}': '{}'", copy(key))), "{key}");
     }
+}
+
+#[test]
+fn the_acquisition_options_send_the_hosts_source_names() {
+    let sent = ACQUISITION_OPTIONS.map(|(heard_from, _)| serde_json::to_value(Change { heard_from, ..Change::default() }).unwrap());
+    assert_eq!(
+        sent,
+        [
+            json!({ "heard_from": "github" }),
+            json!({ "heard_from": "x" }),
+            json!({ "heard_from": "youtube" }),
+            json!({ "heard_from": "friend" }),
+            json!({ "heard_from": "search" }),
+            json!({ "heard_from": "newsletter" }),
+            json!({ "heard_from": "other" }),
+            json!({}),
+        ]
+    );
 }
 
 #[test]

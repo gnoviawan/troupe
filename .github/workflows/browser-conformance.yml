@@ -24,6 +24,7 @@ on:
       - ".github/workflows/browser-conformance.yml"
       - ".github/workflows/browser-conformance-run.yml"
       - "scripts/ci/native-legs.mjs"
+      - "scripts/ci/pr-base.sh"
   push:
     branches: [dev]
     paths:
@@ -31,6 +32,7 @@ on:
       - ".github/workflows/browser-conformance.yml"
       - ".github/workflows/browser-conformance-run.yml"
       - "scripts/ci/native-legs.mjs"
+      - "scripts/ci/pr-base.sh"
   workflow_dispatch:
   workflow_call:
 
@@ -70,7 +72,8 @@ jobs:
           elif [ "$IS_DRAFT" = "true" ]; then
             legs=linux
           else
-            legs=$(node scripts/ci/native-legs.mjs --base "$BASE_SHA" src-tauri .github/workflows/browser-conformance.yml .github/workflows/browser-conformance-run.yml)
+            base=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+            legs=$(node scripts/ci/native-legs.mjs --base "$base" src-tauri .github/workflows/browser-conformance.yml .github/workflows/browser-conformance-run.yml)
           fi
           echo "OS legs: $legs"
           echo "legs=$legs" >> "$GITHUB_OUTPUT"

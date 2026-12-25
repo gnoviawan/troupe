@@ -6,6 +6,7 @@ use std::rc::Rc;
 use model::workspace::Tab;
 use rune::{El, col, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::chat::{Lenses, Reader};
 use ui::overlay::dialog::{Dialog, DialogKind};
 use ui::overlay::{Menu, MenuItem};
@@ -283,16 +284,22 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
     // The pane this view is drawn in: a table or diagram it opens becomes that pane's.
     let pane = model::workspace::find_pane_containing_tab(s.session.workspace.root(), tab.id()).map(|leaf| leaf.id.clone());
     let start = crate::chat_start::shown(s, t, session_id);
+    let loaded = s.session.chat.loaded.contains(session_id);
+    if start || loaded {
+        s.session.chat.opens.shown(session_id);
+    }
     let body = if start {
         crate::chat_start::start_screen(s, t, session_id, phone)
-    } else if s.session.chat.loaded.contains(session_id) {
+    } else if loaded {
         let transcript = ui::chat::transcript_on(t, s, session_id, lenses(), hooks_pane(s, Some(session_id), None, pane.as_deref()), place == ui::composer::view::Place::Phone);
         crate::chat_start::stage(s, session_id, transcript)
     } else {
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
-    if start {
+    // Decoration: a native thread window goes without it (it has no compositor to paint it).
+    let glow = cfg!(target_arch = "wasm32") || !matches!(s.route, crate::Route::ThreadWindow(_));
+    if start && glow {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {
@@ -522,7 +529,8 @@ fn link_confirm(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .w_full()
         .max_h(160.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(text(url).font(MONO_XS).color(c.muted_foreground).wrap_anywhere());
+        .child(text(url).font(MONO_XS).color(c.muted_foreground).wrap_anywhere())
+        .thin_bar(t);
     Dialog::new("link-confirm", "Open external link?")
         .kind(DialogKind::Alert)
         .child(address)

@@ -76,6 +76,8 @@ mod chat_docks;
 #[cfg(test)]
 mod chat_docks_tests;
 mod chat_clips;
+#[cfg(test)]
+mod panel_motion_tests;
 mod pending_prompts;
 #[cfg(test)]
 mod pending_prompts_tests;
@@ -92,6 +94,9 @@ mod chat_lifecycle;
 mod chat_lifecycle_tests;
 mod chat_lightbox;
 mod chat_notices;
+mod chat_reopen_events;
+#[cfg(test)]
+mod chat_reopen_events_tests;
 mod chat_restore;
 #[cfg(test)]
 mod chat_restore_tests;
@@ -111,11 +116,13 @@ mod chat_start_pick;
 mod chat_start_pick_tests;
 #[cfg(test)]
 mod chat_start_tests;
+mod screen_swap;
 mod shell_frame;
 mod chat_strips;
 #[cfg(test)]
 mod chat_strips_tests;
 mod chat_view;
+mod client_reports;
 mod client_switch;
 #[cfg(test)]
 mod client_switch_tests;
@@ -140,6 +147,8 @@ mod composer_connectors;
 #[cfg(test)]
 mod composer_connectors_tests;
 mod composer_drafts;
+#[cfg(test)]
+mod composer_drafts_props_tests;
 #[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
@@ -179,6 +188,8 @@ mod composer_view;
 mod consent_host;
 #[cfg(test)]
 mod consent_host_tests;
+#[cfg(test)]
+mod consent_props_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;
@@ -205,6 +216,8 @@ mod editor_diagrams;
 #[cfg(test)]
 mod editor_diagrams_tests;
 mod editor_host;
+#[cfg(test)]
+mod editor_host_props_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod editor_images;
@@ -432,7 +445,7 @@ mod rail_read;
 mod rail_stamp;
 mod rail_view;
 mod rail_view_options;
-mod thread_window;
+pub mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
@@ -553,6 +566,11 @@ mod sync;
 mod sync_legacy;
 #[cfg(test)]
 mod sync_legacy_tests;
+#[cfg(test)]
+mod sync_replaced_tests;
+mod sync_lost_write;
+#[cfg(test)]
+mod sync_lost_write_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
@@ -761,6 +779,8 @@ pub struct State {
     pub device_trust: device_trust::DeviceTrustUi,
     /// The Report a Bug dialog.
     pub bug: bug_report::BugReportUi,
+    /// Crashes the host has not taken yet.
+    pub(crate) client_reports: client_reports::ClientReports,
     /// Settings → About: the web client's server settings and the log copy.
     pub about: settings_server::AboutUi,
     /// The web client's setup wizard, token screen and first-run onboarding.
@@ -915,6 +935,7 @@ impl Default for State {
             troupe_mcp: settings_troupe_mcp::TroupeMcpUi::default(),
             agent_auth: agent_auth::AgentAuthUi::default(),
             bug: bug_report::BugReportUi::default(),
+            client_reports: client_reports::ClientReports::default(),
             about: settings_server::AboutUi::default(),
             first_run: first_run::FirstRun::default(),
             ssh: ssh::SshUi::default(),
@@ -1036,6 +1057,11 @@ pub fn reload(state: &mut State) {
         return;
     };
     log::info!("[app] reload");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Route::ThreadWindow(session) = state.route.clone() {
+        thread_window::native::reload(state, &session, wake);
+        return;
+    }
     *state = State::default();
     setup(state, wake);
 }
@@ -1088,6 +1114,9 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     let cleaned_hash = state.remote_access_setup_boot(&cleaned_hash);
     if let Some(launch) = LAUNCH.get() {
         state.chat_route_start(&cleaned_hash);
+        if let Some(load) = chat_route::load_type() {
+            state.chat_route_linked(&load);
+        }
         state.push_start(&launch.search);
     }
     state.whats_new_start();
@@ -1151,6 +1180,11 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    ui::window::enter(tx.window_key());
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.thread_window_ended() {
+        return false;
+    }
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
@@ -1269,6 +1303,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_troupe_mcp = state.troupe_mcp_tick(now);
     let (privacy_changed, next_privacy) = state.privacy_tick(now);
     changed |= privacy_changed;
+    let next_client_report = state.client_reports_tick(now);
     let (troupe_connect_changed, next_troupe_connect) = state.troupe_connect_tick(now, tx);
     changed |= troupe_connect_changed;
     let (remote_access_changed, next_remote_access) = state.remote_access_tick(now, tx);
@@ -1290,7 +1325,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_sheet = state.model_sheet_tick(now);
     let next_completion = state.pump_command_editors(tx);
     state.history_tick();
-    let next_first_run = state.first_run_tick(now);
+    let (first_run_changed, next_first_run) = state.first_run_tick(now);
+    changed |= first_run_changed;
     let (device_trust_changed, next_device_trust) = state.device_trust_tick(now, tx);
     changed |= device_trust_changed;
     state.bug_report_tick(tx);
@@ -1357,6 +1393,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
         next_catalog,
         next_troupe_mcp,
         next_privacy,
+        next_client_report,
         next_troupe_connect,
         next_remote_access,
         next_add_computer,
@@ -1403,6 +1440,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    #[cfg(not(target_arch = "wasm32"))]
+    state.thread_window_tick(tx);
     changed
 }
 
@@ -1424,6 +1463,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
     if LAUNCH.set(launch).is_err() {
         log::warn!("[app] launched twice; keeping the first launch");
     }
+    window_spec()
+}
+
+/// The spec every window of the app has in common: the shell's, and each chat popped out of it.
+fn window_spec() -> AppSpec<State> {
     AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

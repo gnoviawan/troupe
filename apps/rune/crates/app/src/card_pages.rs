@@ -146,7 +146,7 @@ mod frame {
     use ui::markdown::CardPage;
     use wasm_bindgen::closure::Closure;
     use wasm_bindgen::{JsCast, JsValue};
-    use web_sys::{Event, HtmlIFrameElement, MessageEvent, PointerEvent, PointerEventInit, WheelEvent, WheelEventInit};
+    use web_sys::{Event, HtmlIFrameElement, MessageEvent, MessagePort, PointerEvent, PointerEventInit, WheelEvent, WheelEventInit};
 
     pub(super) const RUNS: bool = true;
 
@@ -155,9 +155,16 @@ mod frame {
         height: Cell<Option<f32>>,
         /// How many documents it loaded. The first is the card's own.
         loads: Cell<u32>,
-        /// Where its top left corner is in the window.
-        corner: Cell<[f32; 2]>,
+        /// It went to another address, or its own document did.
+        left: Cell<bool>,
+        /// The way to the card's own document alone: what takes its place in the frame has no end
+        /// of it. None until that document starts.
+        port: RefCell<Option<MessagePort>>,
+        /// Its top left corner in the window, and the corners of what shows of it.
+        shown: Cell<Option<[[f32; 2]; 3]>>,
         data: RefCell<Vec<(String, f64)>>,
+        /// Whether it was told numbers, so it hears when there are none left.
+        told: Cell<bool>,
         dark: Cell<bool>,
         news: Cell<bool>,
     }
@@ -165,7 +172,8 @@ mod frame {
     pub(super) struct Frame {
         iframe: HtmlIFrameElement,
         heard: Rc<Heard>,
-        on_message: Closure<dyn FnMut(MessageEvent)>,
+        on_start: Closure<dyn FnMut(MessageEvent)>,
+        _on_message: Closure<dyn FnMut(MessageEvent)>,
         _on_load: Closure<dyn FnMut(Event)>,
     }
 
@@ -174,22 +182,40 @@ mod frame {
     }
 
     /// Sends the page its numbers and the theme.
-    fn post(iframe: &HtmlIFrameElement, heard: &Heard) {
-        let Some(page) = iframe.content_window() else { return };
+    fn post(heard: &Heard) {
+        let port = heard.port.borrow();
+        let Some(port) = &*port else { return };
         let data: serde_json::Map<String, serde_json::Value> = heard.data.borrow().iter().map(|(name, n)| (name.clone(), json!(n))).collect();
         let scheme = json!({ "card": "scheme", "scheme": if heard.dark.get() { "dark" } else { "light" } });
-        for message in [scheme].into_iter().chain((!data.is_empty()).then(|| data.into())) {
-            // A sandboxed page has no origin to name.
+        for message in [scheme].into_iter().chain((heard.told.get() || !data.is_empty()).then(|| data.into())) {
             if let Ok(message) = js_sys::JSON::parse(&message.to_string()) {
-                let _ = page.post_message(&message, "*");
+                let _ = port.post_message(&message);
             }
+        }
+        heard.told.set(heard.told.get() || !heard.data.borrow().is_empty());
+    }
+
+    fn hang_up(heard: &Heard) {
+        if let Some(port) = heard.port.take() {
+            port.set_onmessage(None);
+            port.close();
         }
     }
 
-    /// Scrolls the app under the page by what the page had no use for.
-    fn scroll(corner: [f32; 2], message: &JsValue) -> Option<()> {
+    /// Closes a page that went to another address, whatever loads there.
+    fn leave(iframe: &HtmlIFrameElement, heard: &Heard) {
+        heard.left.set(true);
+        heard.news.set(true);
+        hang_up(heard);
+        iframe.remove();
+    }
+
+    /// Scrolls the app under the page by what the page had no use for. Only where the page shows:
+    /// the rest of the app is not its to point at.
+    fn scroll(shown: Option<[[f32; 2]; 3]>, message: &JsValue) -> Option<()> {
+        let [corner, least, most] = shown?;
         let canvas = web_sys::window()?.document()?.query_selector("canvas").ok()??;
-        let at = |name: &str, n: usize| Some((number(message, name)? + f64::from(corner[n])) as i32);
+        let at = |name: &str, n: usize| Some((number(message, name)? as f32 + corner[n]).max(least[n]).min(most[n]) as i32);
         let (x, y) = (at("x", 0)?, at("y", 1)?);
         let here = PointerEventInit::new();
         here.set_client_x(x);
@@ -226,35 +252,51 @@ mod frame {
             }
             let heard = Rc::new(Heard { data: RefCell::new(page.data.clone()), dark: Cell::new(dark), ..Heard::default() });
 
+            let kind = |message: &JsValue| Reflect::get(message, &"card".into()).ok().and_then(|kind| kind.as_string());
             let (from, told, woken) = (iframe.clone(), Rc::clone(&heard), wake.clone());
             let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-                let (Some(page), Some(source)) = (from.content_window(), event.source()) else { return };
-                if AsRef::<JsValue>::as_ref(&page) != AsRef::<JsValue>::as_ref(&source) {
-                    return;
-                }
                 let message = event.data();
-                match Reflect::get(&message, &"card".into()).ok().and_then(|kind| kind.as_string()).as_deref() {
+                match kind(&message).as_deref() {
                     Some("height") => {
                         told.height.set(number(&message, "height").map(|h| h as f32));
                         told.news.set(true);
                         woken();
                     }
                     Some("scroll") => {
-                        let _ = scroll(told.corner.get(), &message);
+                        let _ = scroll(told.shown.get(), &message);
+                    }
+                    Some("left") => {
+                        leave(&from, &told);
+                        woken();
                     }
                     _ => {}
                 }
             });
-            window.add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref()).ok()?;
+            // The app's own script is the first to run in the card's document, so the first port to
+            // come from the frame is that document's.
+            let (from, told, hears) = (iframe.clone(), Rc::clone(&heard), on_message.as_ref().unchecked_ref::<js_sys::Function>().clone());
+            let on_start = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+                let (Some(page), Some(source)) = (from.content_window(), event.source()) else { return };
+                if AsRef::<JsValue>::as_ref(&page) != AsRef::<JsValue>::as_ref(&source) || kind(&event.data()).as_deref() != Some("start") || told.port.borrow().is_some() {
+                    return;
+                }
+                if let Ok(port) = event.ports().get(0).dyn_into::<MessagePort>() {
+                    port.set_onmessage(Some(&hears));
+                    told.port.replace(Some(port));
+                    post(&told);
+                }
+            });
+            window.add_event_listener_with_callback("message", on_start.as_ref().unchecked_ref()).ok()?;
             let (from, told) = (iframe.clone(), Rc::clone(&heard));
             let on_load = Closure::<dyn FnMut(Event)>::new(move |_| {
                 told.loads.set(told.loads.get() + 1);
-                told.news.set(true);
-                post(&from, &told);
-                wake();
+                if told.loads.get() > 1 {
+                    leave(&from, &told);
+                    wake();
+                }
             });
             let _ = iframe.add_event_listener_with_callback("load", on_load.as_ref().unchecked_ref());
-            let frame = Frame { iframe, heard, on_message, _on_load: on_load };
+            let frame = Frame { iframe, heard, on_start, _on_message: on_message, _on_load: on_load };
             frame.place(None);
             document.body()?.append_child(&frame.iframe).ok()?;
             Some(frame)
@@ -265,7 +307,7 @@ mod frame {
         }
 
         pub(super) fn left(&self) -> bool {
-            self.heard.loads.get() > 1
+            self.heard.left.get()
         }
 
         pub(super) fn news(&self) -> bool {
@@ -275,7 +317,7 @@ mod frame {
         pub(super) fn tell(&self, data: &[(String, f64)], dark: bool) {
             *self.heard.data.borrow_mut() = data.to_vec();
             self.heard.dark.set(dark);
-            post(&self.iframe, &self.heard);
+            post(&self.heard);
         }
 
         /// Inside its card's border at the place of the first, less the second. Without one it
@@ -288,10 +330,11 @@ mod frame {
                 }
             };
             let Some(([x, y, w, h], cut)) = shown else {
+                self.heard.shown.set(None);
                 set("left", "-10000px".to_owned());
                 return;
             };
-            self.heard.corner.set([x + 1.0, y + 1.0]);
+            self.heard.shown.set(Some([[x + 1.0, y + 1.0], [x + cut[3], y + cut[0]], [x + w - cut[1], y + h - cut[2]]]));
             set("left", format!("{}px", x + 1.0));
             set("top", format!("{}px", y + 1.0));
             set("width", format!("{}px", (w - 2.0).max(1.0)));
@@ -304,8 +347,9 @@ mod frame {
     impl Drop for Frame {
         fn drop(&mut self) {
             if let Some(window) = web_sys::window() {
-                let _ = window.remove_event_listener_with_callback("message", self.on_message.as_ref().unchecked_ref());
+                let _ = window.remove_event_listener_with_callback("message", self.on_start.as_ref().unchecked_ref());
             }
+            hang_up(&self.heard);
             self.iframe.remove();
         }
     }

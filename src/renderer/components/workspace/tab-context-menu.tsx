@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { ReloadChatMenuItem } from '@/components/chat/ReloadChatMenuItem'
-import { Copy, CopyX, Edit, Skull, X, XCircle } from '@/components/icons'
+import { Copy, CopyX, Edit, PopOut, Skull, X, XCircle } from '@/components/icons'
 import {
   ContextMenu,
   ContextMenuContent,
@@ -8,6 +8,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger
 } from '@/components/ui/context-menu'
+import { isThreadWindowSupported, popOutThread } from '@/lib/thread-window'
 import type { WorkspaceTab } from '@/stores/workspace-store'
 
 /**
@@ -92,8 +93,8 @@ interface TabContextMenuProps extends TabBulkMenuProps {
   onKill?: () => void
   /** Editor: copy the file path. */
   onCopyPath?: () => void
-  /** Agent chat: the session that Reload this chat moves onto a new agent process. */
-  reloadChatSessionId?: string
+  /** Agent chat: the session Reload this chat and Open in new window act on. */
+  chatSessionId?: string
   /** Disable close/kill while a close is already in flight (terminal). */
   isClosing?: boolean
   /** Disable close while the editor is saving/reloading (editor). */
@@ -112,7 +113,7 @@ export function TabContextMenu({
   onCloseOtherTabs,
   onCloseAllTabs,
   onCopyPath,
-  reloadChatSessionId,
+  chatSessionId,
   hasOtherTabsOfKind = false,
   hasOtherTabsInPane = false,
   isClosing = false,
@@ -137,7 +138,12 @@ export function TabContextMenu({
             <Edit className="h-4 w-4" /> Rename
           </ContextMenuItem>
         )}
-        {reloadChatSessionId && <ReloadChatMenuItem sessionId={reloadChatSessionId} />}
+        {chatSessionId && <ReloadChatMenuItem sessionId={chatSessionId} />}
+        {chatSessionId && isThreadWindowSupported() && (
+          <ContextMenuItem onSelect={() => popOutThread(chatSessionId, 'chat-tab-menu')}>
+            <PopOut className="h-4 w-4" /> Open in new window
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={onClose} disabled={closeDisabled}>
           <X className="h-4 w-4" /> Close
         </ContextMenuItem>

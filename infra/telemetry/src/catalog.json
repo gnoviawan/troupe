@@ -1,7 +1,14 @@
 {
   "$exception": {
     "$debug_images": "debug_images",
-    "$exception_list": "exception_list"
+    "$exception_list": "exception_list",
+    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+    "os": ["macos", "windows", "linux", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
+  },
+  "acquisition_answered": {
+    "source": ["github", "x", "youtube", "friend", "search", "newsletter", "other"]
   },
   "active_day": {},
   "agent_failed": {
@@ -58,7 +65,10 @@
     ],
     "class": ["unavailable", "start_failed", "timeout", "protocol", "error", "crashed"],
     "fingerprint": "string",
-    "stage": ["spawn", "initialize", "session_new", "running"]
+    "os": ["macos", "windows", "linux", "other"],
+    "stage": ["spawn", "initialize", "session_new", "running"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "agent_usage_daily": {
     "agent": [
@@ -225,9 +235,27 @@
     "turns": "integer"
   },
   "app_started": {
-    "startup_ms": "integer"
+    "error_reports": "boolean",
+    "os": ["macos", "windows", "linux", "other"],
+    "startup_ms": "integer",
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "automation_run": {},
+  "chat_opens_daily": {
+    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+    "opens_0_100ms": "integer",
+    "opens_1000_2000ms": "integer",
+    "opens_100_200ms": "integer",
+    "opens_2000_5000ms": "integer",
+    "opens_200_400ms": "integer",
+    "opens_400_700ms": "integer",
+    "opens_5000ms_up": "integer",
+    "opens_700_1000ms": "integer",
+    "os": ["macos", "windows", "linux", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
+  },
   "chat_started": {
     "agent": [
       "amp-acp",
@@ -294,6 +322,23 @@
     "version": "semver"
   },
   "device_paired": {},
+  "download_clicked": {
+    "channel": ["stable", "nightly"],
+    "os": ["macos", "windows", "linux", "other"],
+    "page": [
+      "home",
+      "features",
+      "pricing",
+      "faq",
+      "compare",
+      "privacy",
+      "terms",
+      "testimonials",
+      "other"
+    ],
+    "utm_campaign": "slug",
+    "utm_source": "slug"
+  },
   "first_chat": {},
   "first_turn": {},
   "heartbeat": {
@@ -361,6 +406,21 @@
   "install_owner_observed": {
     "owner_hash": "hex64"
   },
+  "landing_viewed": {
+    "page": [
+      "home",
+      "features",
+      "pricing",
+      "faq",
+      "compare",
+      "privacy",
+      "terms",
+      "testimonials",
+      "other"
+    ],
+    "utm_campaign": "slug",
+    "utm_source": "slug"
+  },
   "mcp_installed": {
     "source": ["registry", "custom"]
   },
@@ -370,10 +430,15 @@
   },
   "telemetry_opted_out": {},
   "update_failed": {
+    "os": ["macos", "windows", "linux", "other"],
     "stage": ["check", "download", "install"],
-    "surface": ["desktop", "server"]
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "writer_unhealthy": {
-    "reason": ["disk_full", "io", "other"]
+    "os": ["macos", "windows", "linux", "other"],
+    "reason": ["disk_full", "io", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   }
 }

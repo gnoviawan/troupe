@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { toast } from 'sonner'
 import type { ProjectChatEntry } from '@/components/sidebar/project-chat-row'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { logFrontendError } from '@/lib/log-api'
 import { openNoProjectChat } from '@/lib/no-project-chat'
 import { openAgentChatInOwnProject } from '@/lib/open-agent-chat'
@@ -33,6 +34,7 @@ export function useChatCardActions(): ChatCardActions {
         })
         toast.error('Could not open that chat. Try again.')
       }
+      chatOpenAsked(entry.id)
       try {
         const opening = openHistorySession(entry.id)
         if (!openNoProjectChat(entry.id, LOG_SOURCE)) {

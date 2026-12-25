@@ -317,10 +317,7 @@ pub async fn check_and_apply_update(opts: &UpdateOptions) -> Result<UpdateOutcom
 }
 
 fn report_update_failure(stage: crate::telemetry::catalog::UpdateStage) {
-    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed {
-        stage,
-        surface: crate::telemetry::catalog::Surface::Server,
-    });
+    crate::telemetry::record(crate::telemetry::catalog::TelemetryEvent::UpdateFailed { stage });
 }
 
 /// Restart into the (just-swapped) new binary via self-reexec. `exec` replaces
@@ -347,6 +344,10 @@ pub fn restart_binary(binary_path: &Path) -> Result<()> {
             .skip(1)
             .filter(|arg| arg != "--check-update")
             .collect();
+        // `exec` ends this process before the save at shutdown.
+        if let Some(crew) = crate::crew::installed() {
+            crew.save_rule_uses();
+        }
         let error = std::process::Command::new(binary_path).args(&args).exec();
         // `exec` only returns on failure.
         Err(anyhow!(

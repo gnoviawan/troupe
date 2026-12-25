@@ -1,10 +1,17 @@
 use serde_json::{json, Value};
 
-use super::engine::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
+use super::engine::{
+    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+};
 use super::graph::apply_ops;
-use super::model::{Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, Schedule, Trigger};
+use super::initiative::{Day, Hire, Hours, Level, PlanReading, SettingsChange, StartOutcome};
+use super::model::{
+    Automation, AutomationId, Graph, NodeId, Op, Run, RunId, RunStatus, RunTrigger, Schedule,
+    Trigger,
+};
 use super::routines::RoutineDraft;
 use super::scope::Missed;
+use crate::acp::config::AgentConfig;
 use crate::crew::model::MemberId;
 
 /// Chat history with no prompts.
@@ -136,16 +143,29 @@ pub struct FakeChats {
     pub reply: parking_lot::Mutex<Option<Result<RoutineTurn, RoutinePostError>>>,
     /// `(member id, post)` in order.
     pub posts: parking_lot::Mutex<Vec<(String, RoutinePost)>>,
+    /// When every member was hired; `None` when nobody is on the crew.
+    pub hired_at: parking_lot::Mutex<Option<i64>>,
+    /// What looks think with, notes and plan included.
+    pub agent: parking_lot::Mutex<Option<AgentConfig>>,
+    pub notes: parking_lot::Mutex<Notes>,
+    pub plan: parking_lot::Mutex<Option<PlanReading>>,
+    pub plan_reads: std::sync::atomic::AtomicUsize,
+    /// What the home chat says about the turn of an unfinished start.
+    pub turn: parking_lot::Mutex<StartOutcome>,
 }
 
 impl FakeChats {
-    pub fn answering(
-        reply: Option<Result<RoutineTurn, RoutinePostError>>,
-    ) -> std::sync::Arc<Self> {
+    pub fn answering(reply: Option<Result<RoutineTurn, RoutinePostError>>) -> std::sync::Arc<Self> {
         std::sync::Arc::new(Self {
             home: Some(std::env::temp_dir()),
             reply: parking_lot::Mutex::new(reply),
             posts: parking_lot::Mutex::default(),
+            hired_at: parking_lot::Mutex::new(Some(0)),
+            agent: parking_lot::Mutex::default(),
+            notes: parking_lot::Mutex::default(),
+            plan: parking_lot::Mutex::default(),
+            plan_reads: std::sync::atomic::AtomicUsize::new(0),
+            turn: parking_lot::Mutex::new(StartOutcome::NotSent),
         })
     }
 
@@ -165,6 +185,40 @@ impl MemberChats for FakeChats {
 
     fn paused(&self, _: &MemberId) -> bool {
         matches!(&*self.reply.lock(), Some(Err(RoutinePostError::Paused)))
+    }
+
+    fn looker(&self, member: &MemberId) -> Option<Looker> {
+        Some(Looker {
+            hire: Hire {
+                member: member.clone(),
+                at: (*self.hired_at.lock())?,
+            },
+            name: "Ana".to_string(),
+            agent_id: "mock".to_string(),
+        })
+    }
+
+    fn notes(&self, _: &MemberId) -> Notes {
+        self.notes.lock().clone()
+    }
+
+    fn agent(&self, _: &str) -> Option<AgentConfig> {
+        self.agent.lock().clone()
+    }
+
+    fn plan_used<'a>(
+        &'a self,
+        _: &'a AgentConfig,
+    ) -> futures::future::BoxFuture<'a, Option<PlanReading>> {
+        self.plan_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let used = *self.plan.lock();
+        Box::pin(async move { used })
+    }
+
+    fn find_turn(&self, _: &Hire, _: String) -> futures::future::BoxFuture<'static, StartOutcome> {
+        let turn = self.turn.lock().clone();
+        Box::pin(async move { turn })
     }
 
     fn post(
@@ -198,6 +252,54 @@ impl MemberChats for FakeChats {
                 }
             }
         })
+    }
+}
+
+/// Settings that let a member look around at any hour.
+pub fn suggesting() -> SettingsChange {
+    SettingsChange {
+        level: Some(Level::Suggest),
+        hours: Some(any_time()),
+        ..SettingsChange::default()
+    }
+}
+
+/// Every minute of every day in UTC but the last one.
+pub fn any_time() -> Hours {
+    Hours {
+        days: vec![
+            Day::Mon,
+            Day::Tue,
+            Day::Wed,
+            Day::Thu,
+            Day::Fri,
+            Day::Sat,
+            Day::Sun,
+        ],
+        from: "00:00".to_string(),
+        to: "23:59".to_string(),
+        timezone: "UTC".to_string(),
+    }
+}
+
+/// A run of the look `look` that began at `now`.
+pub fn look_run(look: &Automation, now: i64) -> Run {
+    Run {
+        id: RunId::generate(),
+        automation_id: look.id.clone(),
+        revision: look.revision,
+        graph: look.graph.clone(),
+        trigger: RunTrigger::Event,
+        scheduled_for: now,
+        status: RunStatus::Running,
+        started_at: now,
+        finished_at: None,
+        stop_reason: None,
+        summary: None,
+        conversation_id: None,
+        worktree_id: None,
+        parked: None,
+        event: None,
     }
 }
 

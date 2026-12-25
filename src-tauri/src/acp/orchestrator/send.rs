@@ -20,6 +20,7 @@ use crate::acp::orchestrator::run::{
 use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
+use crate::crew::child_asking::ask_first;
 use crate::web::EventSink;
 
 impl OrchestratorEngine {
@@ -413,6 +414,12 @@ impl OrchestratorEngine {
                 return Err(SendError::Busy("the subagent state changed while resuming"));
             }
         }
+        let parent = meta.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(SendError::NotResumable(
+                "the subagent that started it was stopped",
+            ));
+        }
         if ledger.occupied_of_root(&meta.root) >= max as usize {
             return Err(SendError::Capacity { max });
         }
@@ -422,6 +429,7 @@ impl OrchestratorEngine {
             Starting {
                 root: meta.root.clone(),
                 parent_agent: meta.parent_agent.clone(),
+                parent_run: meta.parent_run.clone(),
                 cancel: cancel.clone(),
             },
         );
@@ -513,6 +521,11 @@ impl OrchestratorEngine {
             &run_log,
         )
         .await;
+
+        if meta.work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
+            asks.await.map_err(SendError::SpawnFailed)?;
+        }
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(
