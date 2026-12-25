@@ -915,6 +915,7 @@ pub(super) async fn run_command_loop(
                     let _ = reply.send(Err(error));
                     continue;
                 };
+                let turn_number = handles.number;
                 let cancel_rx = handles.cancel_rx;
                 let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
@@ -1120,13 +1121,34 @@ pub(super) async fn run_command_loop(
                     // Turn is over: clear the host-plan routing marker and the
                     // driver active-turn marker, then resolve permissions that
                     // were never answered (H3 — normal completion, not just cancel).
-                    turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
-                    // Issue #784: an `ask_user` call still open when the turn ends
-                    // resolves as cancelled, like the `_session/question` path below.
-                    turn_plan_server.cancel_asks_for_session(&session_id.0);
-                    cancel_permissions(&turn_state, &session_id.0).await;
+                    // A forced close ends the turn without this task, and a new
+                    // turn may have begun since, also during the write below.
+                    let is_replaced =
+                        turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
+                    if !is_replaced {
+                        turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
+                        // Issue #784: an `ask_user` call still open when the turn ends
+                        // resolves as cancelled, like the `_session/question` path below.
+                        turn_plan_server.cancel_asks_for_session(&session_id.0);
+                        cancel_permissions(&turn_state, &session_id.0).await;
+                    }
+                    let pending =
+                        turn_state.lock().finish_own_turn(&session_id.0, turn_number);
+                    let Some(pending) = pending else {
+                        // What the session holds is the new turn's, and a
+                        // terminator would end that one for the clients. They
+                        // heard `session_closed` for this one.
+                        log::info!(
+                            "[acp] session {} turn ended after a forced close; a new turn runs",
+                            crate::logging::redact_session_id(&log_session.0)
+                        );
+                        let answer = outcome.map_err(|detail| {
+                            crate::acp::provider_errors::tag_provider_error(&detail)
+                        });
+                        send_reply(&task_slot, answer);
+                        return Ok(());
+                    };
                     // Only what was asked during that write is left.
-                    let pending = turn_state.lock().finish_turn(&session_id.0);
                     pending.cancel_now();
                     // Listed before the turn's terminator so no client sees the
                     // chat finished with its command still running.

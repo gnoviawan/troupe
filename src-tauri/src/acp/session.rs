@@ -107,6 +107,14 @@ pub(crate) struct PendingElicitation {
     pub responder: Responder<CreateElicitationResponse>,
 }
 
+/// A prompt turn that holds its session.
+struct ActiveTurn {
+    /// Tells it from a later turn of the same session.
+    number: u64,
+    /// The cancel signal, taken once a cancel has been signalled.
+    cancel: Option<(oneshot::Sender<()>, CancellationToken)>,
+}
+
 /// Mutable state shared across a single agent's driver thread.
 #[derive(Default)]
 pub(crate) struct DriverState {
@@ -120,11 +128,12 @@ pub(crate) struct DriverState {
     session_roots: HashMap<String, PathBuf>,
     /// Authoritative set of non-durable sessions created by the manager.
     ephemeral_sessions: HashSet<String>,
-    /// Sessions with an in-flight prompt turn. The value holds the cancel
-    /// signal sender; it is taken (set to `None`) once a cancel has been
-    /// signalled, but the key remains until the turn task finishes so a
-    /// concurrent turn cannot slip in during the post-cancel grace window.
-    active_turns: HashMap<String, Option<(oneshot::Sender<()>, CancellationToken)>>,
+    /// Sessions with an in-flight prompt turn. The key remains until the turn
+    /// task finishes, also after a cancel, so a concurrent turn cannot slip in
+    /// during the post-cancel grace window.
+    active_turns: HashMap<String, ActiveTurn>,
+    /// Number of the last turn of this connection.
+    last_turn: u64,
     /// Client turn id of each active turn (`None` for turnless callers).
     /// Same lifecycle as `active_turns`; read by the teardown terminator.
     active_turn_ids: HashMap<String, Option<String>>,
@@ -334,6 +343,8 @@ impl Drop for ReopenReservation {
 /// (user/system cancel) and the idle-reset receiver (fired on agent activity
 /// to push back the idle deadline).
 pub(crate) struct TurnHandles {
+    /// For [`DriverState::finish_own_turn`].
+    pub number: u64,
     pub cancel_rx: oneshot::Receiver<()>,
     pub cancel_token: CancellationToken,
     pub idle_rx: watch::Receiver<()>,
@@ -824,11 +835,12 @@ impl DriverState {
         &mut self,
         session_id: &str,
     ) -> Result<(), ReopenRefused> {
-        if self.active_turns.contains_key(session_id) {
-            return Err(ReopenRefused::TurnActive);
-        }
+        // First: the turn a close waits for is no turn to attach to.
         if self.closing.contains_key(session_id) {
             return Err(ReopenRefused::Closing);
+        }
+        if self.active_turns.contains_key(session_id) {
+            return Err(ReopenRefused::TurnActive);
         }
         self.last_active.touch();
         *self
@@ -949,12 +961,15 @@ impl DriverState {
         let (cancel_tx, cancel_rx) = oneshot::channel();
         let cancel_token = CancellationToken::new();
         let (idle_tx, idle_rx) = watch::channel(());
-        self.active_turns.insert(
-            session_id.to_string(),
-            Some((cancel_tx, cancel_token.clone())),
-        );
+        self.last_turn += 1;
+        let turn = ActiveTurn {
+            number: self.last_turn,
+            cancel: Some((cancel_tx, cancel_token.clone())),
+        };
+        self.active_turns.insert(session_id.to_string(), turn);
         self.idle_resets.insert(session_id.to_string(), idle_tx);
         Some(TurnHandles {
+            number: self.last_turn,
             cancel_rx,
             cancel_token,
             idle_rx,
@@ -1003,7 +1018,8 @@ impl DriverState {
     /// the only turn new user input may still join (`_session/steering`).
     #[must_use]
     pub(crate) fn is_turn_steerable(&self, session_id: &str) -> bool {
-        matches!(self.active_turns.get(session_id), Some(Some(_)))
+        let turn = self.active_turns.get(session_id);
+        turn.is_some_and(|turn| turn.cancel.is_some())
     }
 
     /// The session id of the only in-flight turn. `None` when zero or several
@@ -1038,8 +1054,8 @@ impl DriverState {
     /// requested). Keeps the session marked active (so no concurrent turn can
     /// start during the grace window). No-op if there is no active turn.
     pub(crate) fn signal_cancel(&mut self, session_id: &str) {
-        if let Some(slot) = self.active_turns.get_mut(session_id) {
-            if let Some((tx, token)) = slot.take() {
+        if let Some(turn) = self.active_turns.get_mut(session_id) {
+            if let Some((tx, token)) = turn.cancel.take() {
                 token.cancel();
                 let _ = tx.send(());
             }
@@ -1072,6 +1088,25 @@ impl DriverState {
             }
         }
         self.drain_session(session_id)
+    }
+
+    /// Whether another turn than `number` runs in the session: a forced close
+    /// ended `number` before its own task did.
+    #[must_use]
+    pub(crate) fn is_turn_replaced(&self, session_id: &str, number: u64) -> bool {
+        let turn = self.active_turns.get(session_id);
+        turn.is_some_and(|turn| turn.number != number)
+    }
+
+    /// [`Self::finish_turn`] for the task of the turn `number`. `None` when
+    /// that turn [is replaced](Self::is_turn_replaced): then everything the
+    /// session holds is the later turn's.
+    pub(crate) fn finish_own_turn(
+        &mut self,
+        session_id: &str,
+        number: u64,
+    ) -> Option<DrainedPermissions> {
+        (!self.is_turn_replaced(session_id, number)).then(|| self.finish_turn(session_id))
     }
 
     /// Mark a session's turn finished and return any still-pending questions
