@@ -1132,7 +1132,8 @@ export function mergeSessionIndexEntries(
             continuedFrom: hostEntry.continuedFrom ?? entry.continuedFrom,
             startedBy: hostEntry.startedBy ?? entry.startedBy,
             // A newer local row that forgot `kind` must not hide a quick chat.
-            kind: entry.kind ?? hostEntry.kind,
+            // The host decides between `crew` and `quick`.
+            kind: hostEntry.kind ?? entry.kind,
             turnActive: mergeTurnActive(entry.turnActive, hostEntry.turnActive, true),
             // The host stamps `created_at` once at registration; a local
             // projection re-stamped by a reopen must not override it.

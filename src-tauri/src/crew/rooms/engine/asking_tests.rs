@@ -1,6 +1,6 @@
-//! The turns of a group and the work members hand on run in the mode the
-//! member's own setting stands for. The host looks members up in the installed
-//! crew, so these share it, with members of their own.
+//! The turns of a group and the work members hand on run in a mode that asks.
+//! The host looks members up in the installed crew, so these share it, with
+//! members of their own.
 
 use agent_client_protocol::schema::v1::{SessionMode, SessionModeId};
 
@@ -11,7 +11,7 @@ const ASKED: &str = "room-asks-ben";
 
 impl Host {
     /// The agent of `member` says it is in `mode` and offers `modes`.
-    fn starts_in(&self, member: &str, mode: &str, modes: &[&str]) {
+    pub(super) fn starts_in(&self, member: &str, mode: &str, modes: &[&str]) {
         let chat = chat_of(member);
         let offered = modes.iter();
         let event = events::ModeUpdateEvent {
@@ -26,7 +26,7 @@ impl Host {
         events::fan_out(sinks, Some(&chat), events::EVENT_MODE_UPDATE, &event);
     }
 
-    async fn mode(&self, member: &str) -> Option<String> {
+    pub(super) async fn mode(&self, member: &str) -> Option<String> {
         let history = self.acp.persistence().unwrap();
         history.flush_session(&chat_of(member)).await.unwrap();
         history.current_mode_id(&chat_of(member)).await

@@ -190,6 +190,8 @@ impl State {
         }
         self.crew_ui.about = true;
         self.crew_ui.about_tab = AboutTab::Job;
+        // About is drawn in place of the chat.
+        self.session.chat.opens.forget();
         // The host sends no memory-change frame, so entering About makes the next Memory
         // read fresh even when this member's tab was already read on this link.
         self.crew_ui.memory.stale = true;
@@ -265,7 +267,7 @@ impl State {
             && self.crew_ui.role.opened != host
             && !self.crew_ui.role.unanswered.contains_key(id)
         {
-            self.crew_ui.role.edit = TextEdit::new(&host);
+            self.crew_ui.role.edit.replace_text(&host);
             self.crew_ui.role.opened = host;
             changed = true;
         }
@@ -758,7 +760,7 @@ impl State {
                         self.crew_ui.memory.add_error = None;
                     }
                     if pending == MemoryPending::Add {
-                        self.crew_ui.memory.add = TextEdit::default();
+                        self.crew_ui.memory.add.clear();
                     }
                     self.crew_ui.memory.status = MemoryStatus::Ready(view);
                 }

@@ -159,7 +159,11 @@ fn top(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool, phone: b
             .min_w(side)
             .min_h(side)
             .key("crew-group-rename")
-            .on_press(move |s: &mut State| s.crew_ui.groups.name = Some(TextEdit::new(&name))),
+            .on_press(move |s: &mut State| {
+                let mut edit = TextEdit::new(&name);
+                edit.focused = true;
+                s.crew_ui.groups.name = Some(edit);
+            }),
     );
     bar.child(el().grow(1.0).h_full().window_drag())
 }

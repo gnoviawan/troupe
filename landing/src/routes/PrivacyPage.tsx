@@ -72,9 +72,10 @@ export function PrivacyPage() {
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
               which agent you picked, how long the app takes to start and a chat
-              takes to open, the days you use it, and where you heard about
-              Troupe if you answer that question during setup. For each day, how
-              many turns and tokens each agent and model used. These events
+              takes to open, on which version and operating system, whether
+              error reports are on, the days you use it, and where you heard
+              about Troupe if you answer that question during setup. For each
+              day, how many turns and tokens each agent and model used. These events
               carry a random install ID that Troupe makes on your computer, and
               you can reset it. If the computer is linked to Troupe Connect, one
               event ties the install ID to a keyed hash of your Connect account.
@@ -124,8 +125,9 @@ export function PrivacyPage() {
         </LegalSubsection>
         <LegalSubsection title="What an error report contains">
           <p>
-            An error report contains an error message and a stack trace.
-            Before a report leaves your computer, Troupe replaces your home
+            An error report contains an error message and a stack trace. It
+            also names the version that failed, its operating system, and
+            whether it is the desktop app or troupe-server. Before a report leaves your computer, Troupe replaces your home
             folder, project paths, email addresses and tokens with
             placeholders, but a message can still contain text that Troupe
             does not recognise, such as a name, a key in an unknown format,
@@ -209,7 +211,8 @@ export function PrivacyPage() {
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
               misalnya memulai chat dan agen yang Anda pilih, waktu yang
-              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, hari Anda
+              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, versi dan
+              sistem operasinya, apakah laporan error nyala, hari Anda
               memakainya, dan dari mana Anda mengenal Troupe jika Anda menjawab
               pertanyaan itu saat penyiapan. Untuk setiap hari, jumlah giliran
               dan token yang dipakai setiap agen dan model. Peristiwa ini
@@ -263,7 +266,9 @@ export function PrivacyPage() {
         </LegalSubsection>
         <LegalSubsection title="Isi laporan error">
           <p>
-            Laporan error berisi pesan error dan stack trace. Sebelum laporan
+            Laporan error berisi pesan error dan stack trace. Laporan juga
+            menyebut versi yang gagal, sistem operasinya, dan apakah itu
+            aplikasi desktop atau troupe-server. Sebelum laporan
             meninggalkan komputer Anda, Troupe mengganti folder home, path
             proyek, alamat email, dan token dengan placeholder, tetapi pesan
             error masih bisa memuat teks yang tidak dikenali Troupe, misalnya

@@ -463,3 +463,19 @@ fn the_memory_outlives_a_restart_for_the_chats_of_members() {
     let store = ChatModes::open(dir.path(), &both);
     assert_eq!(store.get("ana-chat"), Some(mode));
 }
+
+#[test]
+fn a_chat_is_owed_a_new_choice_or_the_mode_it_had() {
+    let memory = |set, before, chosen, start| ChatMode {
+        set: some(set),
+        before,
+        chosen,
+        start,
+    };
+    let after_a_group = memory("default", some("auto"), some("auto"), None);
+    assert_eq!(after_a_group.owed(Some("auto")), some("auto"));
+    assert_eq!(after_a_group.owed(Some("plan")), some("plan"));
+    let settled = memory("auto", None, some("auto"), some("plan"));
+    assert_eq!(settled.owed(Some("auto")), None);
+    assert_eq!(settled.owed(None), some("plan"));
+}

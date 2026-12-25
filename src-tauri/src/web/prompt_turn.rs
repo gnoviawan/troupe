@@ -153,6 +153,11 @@ pub(crate) fn tell_refused(
         PromptTurnError::Stopped => PromptTurnError::STOPPED_MESSAGE.to_string(),
         _ => return,
     };
+    tell(acp, agent, chat, why);
+}
+
+/// Say `why` in the chat, as [`tell_refused`] does.
+pub(crate) fn tell(acp: &AcpManager, agent: &AgentId, chat: &SessionId, why: String) {
     let event = AcpErrorDetail::from(why).into_agent_error(agent.clone(), Some(chat.clone()));
     events::fan_out(
         acp.sinks(),
@@ -406,13 +411,13 @@ async fn start_claimed_prompt(
         .map_err(PromptTurnError::Failed)?;
 
     // Dropping the switch halfway is safe: the crew noted what it was doing.
-    tokio::select! {
+    let _asks = tokio::select! {
         biased;
         () = starting.stopped() => return Err(starting.end_stopped()),
-        ready = crate::crew::asking::before_turn(acp, &agent_id, &session_id, false) => {
-            ready.map_err(PromptTurnError::CannotAsk)?;
-        }
-    }
+        ready = crate::crew::asking::before_turn(
+            acp, &agent_id, &session_id, turn_id.as_deref(), origin,
+        ) => ready.map_err(PromptTurnError::CannotAsk)?,
+    };
     if starting.is_stopped() {
         return Err(starting.end_stopped());
     }

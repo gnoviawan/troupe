@@ -55,7 +55,7 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
-use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard};
+use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard, ReportedControls};
 use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,
@@ -455,10 +455,17 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// The modes and options of an orchestrated sub-agent's session; `None`
+    /// for any other.
+    ReportedControls {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<Option<ReportedControls>, String>>,
+    },
     SetMode {
         session_id: SessionId,
         mode_id: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Answers the modes the agent reported meanwhile.
+        reply: oneshot::Sender<Result<Vec<String>, String>>,
     },
     SetModel {
         session_id: SessionId,
@@ -469,7 +476,7 @@ enum AcpCommand {
         session_id: SessionId,
         config_id: String,
         value: ConfigOptionValue,
-        reply: oneshot::Sender<Result<Option<Vec<SessionConfigOption>>, String>>,
+        reply: oneshot::Sender<Result<OptionSet, String>>,
     },
     RespondPermission {
         request_id: String,
@@ -498,6 +505,14 @@ enum AcpCommand {
     },
     /// Ask the driver thread to wind down its connection and exit.
     Shutdown,
+}
+
+/// The answer of an agent that took a config option.
+pub(crate) struct OptionSet {
+    /// All its options after that, if it answered with them.
+    pub(crate) options: Option<Vec<SessionConfigOption>>,
+    /// The modes it reported meanwhile.
+    pub(crate) reported: Vec<String>,
 }
 
 pub(crate) struct StartedPrompt {
@@ -2737,6 +2752,21 @@ impl AcpManager {
         send_command(&tx, |reply| AcpCommand::WaitTurnIdle { session_id, reply }).await
     }
 
+    /// The modes and options of an orchestrated sub-agent's session, as its
+    /// agent reports them now.
+    pub(crate) async fn reported_controls(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+    ) -> Result<Option<ReportedControls>, String> {
+        let tx = self.command_tx(agent_id)?;
+        send_command(&tx, |reply| AcpCommand::ReportedControls {
+            session_id,
+            reply,
+        })
+        .await
+    }
+
     /// Set the session's active mode.
     pub async fn set_mode(
         &self,
@@ -2744,6 +2774,18 @@ impl AcpManager {
         session_id: SessionId,
         mode_id: String,
     ) -> Result<(), String> {
+        self.switch_mode(agent_id, session_id, mode_id).await?;
+        Ok(())
+    }
+
+    /// [`Self::set_mode`]. Answers the modes the agent reported while it
+    /// switched: one that takes a switch may stay where it was.
+    pub(crate) async fn switch_mode(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        mode_id: String,
+    ) -> Result<Vec<String>, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetMode {
             session_id,
@@ -2777,6 +2819,21 @@ impl AcpManager {
         config_id: String,
         value: ConfigOptionValue,
     ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        let set = self
+            .switch_option(agent_id, session_id, config_id, value)
+            .await?;
+        Ok(set.options)
+    }
+
+    /// [`Self::set_config_option`], with the modes the agent reported while it
+    /// did so.
+    pub(crate) async fn switch_option(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        config_id: String,
+        value: ConfigOptionValue,
+    ) -> Result<OptionSet, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetConfigOption {
             session_id,
@@ -3232,7 +3289,7 @@ impl AcpManager {
                         };
                         let chat = Some(event.session_id.0.as_str());
                         events::fan_out(&sinks, chat, events::EVENT_MODE_UPDATE, &event);
-                        let _ = reply.send(Ok(()));
+                        let _ = reply.send(Ok(Vec::new()));
                     }
                     // Story 10 (cross-client continuity): `IsEphemeralSession`
                     // → false (so the accepted `user_prompt` is the durable

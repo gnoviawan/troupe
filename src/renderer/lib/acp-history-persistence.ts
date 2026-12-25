@@ -126,9 +126,10 @@ export interface SessionIndexEntry {
   /**
    * `quick` for a chat with no project. Absent on project chats and on
    * sessions saved before quick chats existed. The unassigned project id is
-   * not this flag.
+   * not this flag. `crew` for a crew member's home chat, which no chat list
+   * shows.
    */
-  kind?: 'quick'
+  kind?: 'quick' | 'crew'
   /**
    * The user chose this title (host `titleSource: local_alias`). A chain fold
    * shows it even when it reads like the host's "Untitled Chat N" placeholder.
@@ -497,10 +498,10 @@ export function quickSessions(entries: SessionIndexEntry[]): SessionIndexEntry[]
   return entries.filter((entry) => entry.kind === 'quick')
 }
 
-/** Legacy chats with no project. Quick chats are not included. */
+/** Legacy chats with no project. Quick and crew chats are not included. */
 export function olderChats(entries: SessionIndexEntry[]): SessionIndexEntry[] {
   return entries.filter(
-    (entry) => entry.projectId === UNASSIGNED_PROJECT_ID && entry.kind !== 'quick'
+    (entry) => entry.projectId === UNASSIGNED_PROJECT_ID && entry.kind === undefined
   )
 }
 
@@ -642,7 +643,7 @@ export function fromPersistedSessionSummary(entry: PersistedSessionSummary): Ses
     modelName: entry.modelName,
     continuedFrom: entry.continuedFrom,
     startedBy: entry.startedBy,
-    kind: entry.kind === 'quick' ? 'quick' : undefined,
+    kind: entry.kind === 'quick' || entry.kind === 'crew' ? entry.kind : undefined,
     localAlias: entry.titleSource === 'local_alias' ? true : undefined
   }
 }

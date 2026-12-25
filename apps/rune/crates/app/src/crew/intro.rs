@@ -241,7 +241,7 @@ impl State {
             if self.crew_ui.intro.ask.text.trim().is_empty() {
                 // Theirs even when they have left since: the field then says so.
                 self.crew_ui.intro.ask_to = Some(sent.member);
-                self.crew_ui.intro.ask = TextEdit::new(words);
+                self.crew_ui.intro.ask.replace_text(words);
             }
             return;
         }
@@ -408,7 +408,7 @@ fn chip(s: &State, t: &'static Tokens, n: usize, idea: Idea, member: &CrewMember
             if s.idea_blocked() {
                 return;
             }
-            s.crew_ui.intro.ask = TextEdit::new(idea.words);
+            s.crew_ui.intro.ask.replace_text(idea.words);
             s.crew_ui.intro.ask_to = Some(to.clone());
             s.crew_ui.intro.ask_failed = false;
             tx.focus(ASK_FIELD, true);

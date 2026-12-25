@@ -1,12 +1,14 @@
 use std::path::Path;
 
 use chrono::{DateTime, Duration, Utc};
+use serde_json::json;
 use uuid::Uuid;
 
 use super::client::{ClientKind, Occurrence};
 use super::exception::FrontendError;
+use super::program::ClientBuild;
 use super::state::{self, Choice};
-use super::tests::{open_without_off_switch, queued_names};
+use super::tests::{open_without_off_switch, queued_names, queued_properties, sender_woken};
 use super::{ConsentChange, Telemetry};
 
 fn errors(choice: Choice) -> ConsentChange {
@@ -148,6 +150,28 @@ fn a_report_from_a_clock_that_was_set_back_is_dropped() {
     assert!(telemetry.record_frontend(&rune_panic(), aged(-20.0)));
 }
 
+#[tokio::test]
+async fn an_error_does_not_wait_for_the_next_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = granted_for(dir.path(), Duration::hours(1));
+    let uncaught = FrontendError {
+        client: Some(ClientKind::RuneWeb),
+        source: Some("window.onerror"),
+        message: "boom",
+        ..FrontendError::default()
+    };
+    sender_woken(&telemetry).await;
+
+    assert!(!sender_woken(&telemetry).await);
+    assert!(telemetry.record_frontend(&rune_panic(), at(Utc::now())));
+    assert!(
+        sender_woken(&telemetry).await,
+        "a crash that a client handed over"
+    );
+    assert!(telemetry.record_frontend(&uncaught, None));
+    assert!(sender_woken(&telemetry).await, "an error in a page");
+}
+
 #[test]
 fn an_occurrence_needs_a_uuid_and_an_age_in_range() {
     let now = Utc::now();
@@ -163,4 +187,30 @@ fn an_occurrence_needs_a_uuid_and_an_age_in_range() {
     assert_eq!(parse(Some(id), None), None);
     assert_eq!(parse(Some("crash-1"), Some(0.0)), None);
     assert_eq!(parse(None, Some(0.0)), None);
+}
+
+#[test]
+fn a_rune_desktop_crash_names_the_version_from_its_crash_file_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let telemetry = granted_for(dir.path(), Duration::hours(1));
+    for version in [Some("0.0.9"), Some("unknown build"), None] {
+        let crash = FrontendError {
+            build: ClientBuild {
+                version,
+                os: Some("windows"),
+                ..ClientBuild::default()
+            },
+            ..rune_panic()
+        };
+        assert!(telemetry.record_frontend(&crash, at(Utc::now())));
+    }
+
+    let sent = queued_properties(&telemetry);
+    let versions: Vec<_> = sent.iter().map(|props| props.get("version")).collect();
+    assert_eq!(versions, [Some(&json!("0.0.9")), None, None]);
+    for props in &sent {
+        assert_eq!(props["os"], "windows");
+        assert_eq!(props["surface"], "desktop");
+        assert_eq!(props["$exception_list"], sent[0]["$exception_list"]);
+    }
 }

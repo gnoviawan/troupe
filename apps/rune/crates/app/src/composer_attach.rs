@@ -163,7 +163,7 @@ impl State {
             return;
         }
         if let Some(cache) = &self.session.viewers.images {
-            let image = cache.load(bytes.to_vec());
+            let image = cache.load(model::picture_bytes::picture_bytes(bytes));
             self.session.composer.attach.thumbs.insert(id.to_owned(), image);
         }
     }

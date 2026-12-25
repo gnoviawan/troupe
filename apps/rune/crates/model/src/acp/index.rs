@@ -74,7 +74,8 @@ fn merge_newer_local(host: &Object, local: &Object) -> Object {
         either(host, local, "continuedFrom"),
     );
     set_or_drop(&mut merged, "startedBy", either(host, local, "startedBy"));
-    set_or_drop(&mut merged, "kind", either(local, host, "kind"));
+    // The host decides between `crew` and `quick`.
+    set_or_drop(&mut merged, "kind", either(host, local, "kind"));
     let turn = if local.get("turnActive") == Some(&json!(true))
         || host.get("turnActive") == Some(&json!(true))
     {

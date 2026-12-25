@@ -9,7 +9,7 @@ import type {
   TelemetryView
 } from '@shared/types/telemetry.types'
 import { hostKey } from './host-context'
-import { getJson, postJson, putJson } from './ipc/http'
+import { getJson, postJson, putJson, servedPageAgeMs } from './ipc/http'
 import { invokeIpc } from './ipc/tauri'
 import { logFrontendError } from './log-api'
 import { isTauriContext } from './tauri-runtime'
@@ -34,7 +34,8 @@ export const webTelemetryApi: TelemetryApi = {
   get: () => getJson(ROUTE),
   set: (change) => putJson(ROUTE, change),
   reportOnboardingStep: (report) => postJson(`${ROUTE}/onboarding-step`, report),
-  reportChatsOpened: (report) => postJson(`${ROUTE}/chats-opened`, report)
+  reportChatsOpened: (report) =>
+    postJson(`${ROUTE}/chats-opened`, { ...report, page_age_ms: servedPageAgeMs() })
 }
 
 function transport(): TelemetryApi {

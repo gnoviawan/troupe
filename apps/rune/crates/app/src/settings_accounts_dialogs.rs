@@ -582,7 +582,7 @@ impl State {
                 let Step::Signing(Link::Submitting { url }) = flow.step.clone() else {
                     return;
                 };
-                flow.code = TextEdit::new("");
+                flow.code.clear();
                 match result {
                     Ok(_) => {
                         flow.step = Step::Done;

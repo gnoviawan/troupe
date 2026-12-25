@@ -605,6 +605,27 @@ fn a_newer_version_fills_what_was_not_touched_here() {
 }
 
 #[test]
+fn an_answer_changes_the_words_of_a_field_and_keeps_its_keyboard() {
+    let mut s = with(&[]);
+    s.crew_ui.routines.ask = TextEdit::new("Every Friday, send me the sales");
+    s.crew_ui.routines.ask.focused = true;
+    s.ask_for_routine("mia");
+    answer(&mut s, "crew_routine_ask", Ok(json!({"chatId": "crew-mia"})));
+    let ask = &s.crew_ui.routines.ask;
+    assert_eq!((ask.text.as_str(), ask.focused), ("", true));
+
+    let mut s = with(&[routine("a")]);
+    s.edit_routine("a");
+    s.crew_ui.routines.dialog.as_mut().expect("the dialog").name.focused = true;
+    let mut newer = routine("a");
+    newer["revision"] = json!(5);
+    newer["name"] = json!("Inbox");
+    frame(&mut s, &[newer]);
+    let name = &dialog(&s).name;
+    assert_eq!((name.text.as_str(), name.focused), ("Inbox", true));
+}
+
+#[test]
 fn a_routine_is_renamed_and_a_new_one_is_named_after_its_message_until_then() {
     let mut s = with(&[routine("a")]);
     s.edit_routine("a");
