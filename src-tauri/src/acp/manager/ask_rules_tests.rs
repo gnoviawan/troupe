@@ -111,14 +111,20 @@ fn the_log_gets_no_name_of_what_runs() {
     assert!(!logged.contains("secret"), "{logged}");
 }
 
-/// From the moment a reopen is admitted, before the agent hears of it.
+/// From the moment the host's own reopen is admitted, before the agent hears of
+/// it. Someone who only opens the chat changes nothing.
 #[test]
-fn nobody_knows_the_rules_while_a_reopen_is_on_its_way() {
+fn nobody_knows_the_rules_while_the_host_reopens_a_session() {
     let state = Arc::new(Mutex::new(DriverState::new()));
     state.lock().set_ask_rules("chat", AskRules::All);
-    let reopen = ReopenReservation::try_new(state.clone(), "chat".to_string()).unwrap();
+    let opens = ReopenReservation::try_new(state.clone(), "chat".to_string()).unwrap();
+    assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
+
+    let reopen = || HeldReopen::try_new(state.clone(), "chat".to_string()).unwrap();
+    let (first, second) = (reopen(), reopen());
+    drop((opens, second));
     assert_eq!(state.lock().ask_rules("chat"), AskRules::None);
-    // One that was refused changed nothing.
-    drop(reopen);
+    // One that never reached the agent changed nothing.
+    drop(first);
     assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
 }

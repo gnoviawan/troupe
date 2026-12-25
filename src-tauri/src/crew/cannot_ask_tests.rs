@@ -9,7 +9,7 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 8] {
+fn all_reasons() -> [CannotAskWhy; 9] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
@@ -18,6 +18,7 @@ fn all_reasons() -> [CannotAskWhy; 8] {
         CannotAskWhy::NotSet("default".to_string()),
         CannotAskWhy::Unreadable,
         CannotAskWhy::StillWorking(BackgroundWork::default()),
+        CannotAskWhy::Reopening,
         CannotAskWhy::NotReopened,
     ]
 }
@@ -86,6 +87,16 @@ fn a_refusal_says_what_runs_and_how_to_stop_it() {
     runs(&[&long], false, &short);
 }
 
+/// It is over in a moment, so nobody is told to change a setting.
+#[test]
+fn a_chat_that_is_being_opened_again_only_needs_another_try() {
+    assert_eq!(
+        refusal(None, CannotAskWhy::Reopening).to_string(),
+        "Ana has to ask first, so this was not sent: Ana's chat is just being opened again. \
+         Send it again."
+    );
+}
+
 /// The member's own setting does not matter in the turns of a group, so a
 /// refusal there does not send the user to it.
 #[test]
@@ -112,7 +123,7 @@ fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
     assert_eq!(
         may_pass,
-        [false, false, false, false, true, true, true, true]
+        [false, false, false, false, true, true, true, true, true]
     );
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));

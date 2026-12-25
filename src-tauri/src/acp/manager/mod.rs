@@ -55,7 +55,9 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
-use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard, ReportedControls};
+use crate::acp::session::{
+    DriverState, HeldReopen, ReopenReservation, ReplayWindowGuard, ReportedControls,
+};
 use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,

@@ -1,8 +1,45 @@
 //! The ask rules each session was opened with (`manager::ask_rules`).
 
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
 use super::background_commands::CommandState;
 use super::DriverState;
 use crate::acp::manager::{AskRules, BackgroundWork};
+
+/// The host reopens a live session, from the moment that is admitted until it is
+/// over. Someone who opens the chat does not: the host answers that itself.
+pub(crate) struct HeldReopen {
+    state: Arc<Mutex<DriverState>>,
+    session_id: String,
+}
+
+impl HeldReopen {
+    /// `None` while the agent does something that a reopen would stop.
+    pub(crate) fn try_new(state: Arc<Mutex<DriverState>>, session_id: String) -> Option<Self> {
+        {
+            let mut state = state.lock();
+            if !state.background_work(&session_id).is_none() {
+                return None;
+            }
+            *state.held_reopens.entry(session_id.clone()).or_default() += 1;
+        }
+        Some(Self { state, session_id })
+    }
+}
+
+impl Drop for HeldReopen {
+    fn drop(&mut self) {
+        let mut state = self.state.lock();
+        if let Some(count) = state.held_reopens.get_mut(&self.session_id) {
+            *count -= 1;
+            if *count == 0 {
+                state.held_reopens.remove(&self.session_id);
+            }
+        }
+    }
+}
 
 impl DriverState {
     pub(crate) fn set_ask_rules(&mut self, session_id: &str, rules: AskRules) {
@@ -15,10 +52,10 @@ impl DriverState {
         self.ask_rules.remove(session_id);
     }
 
-    /// The rules `session_id` holds to; none while a reopen of it is on its way,
-    /// which may replace them.
+    /// The rules `session_id` holds to; none while a [`HeldReopen`] may replace
+    /// them.
     pub(crate) fn ask_rules(&self, session_id: &str) -> AskRules {
-        if self.reopen_reservations.contains_key(session_id) {
+        if self.held_reopens.contains_key(session_id) {
             return AskRules::None;
         }
         self.ask_rules.get(session_id).copied().unwrap_or_default()

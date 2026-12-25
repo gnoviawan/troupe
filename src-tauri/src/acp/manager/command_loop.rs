@@ -702,18 +702,27 @@ pub(super) async fn run_command_loop(
                     );
                     continue;
                 };
-                spawn_request(&cx, slot, async move {
-                    // The reservation acquired by the command loop is held for
-                    // the whole reopen and released on every outcome.
-                    let reopen_reservation = reopen_reservation;
-                    if reopen_held && !req_state.lock().background_work(&session_id.0).is_none() {
+                // Likewise here, so that nobody relies on the old rules once this
+                // reopen is admitted.
+                let held_reopen = if reopen_held {
+                    let held = HeldReopen::try_new(driver_state.clone(), session_id.0.to_string());
+                    if held.is_none() {
                         drop(reopen_reservation);
                         send_reply(
-                            &task_slot,
+                            &slot,
                             Err(format!("{ACP_SESSION_WORKING}: session {}", session_id.0)),
                         );
-                        return;
+                        continue;
                     }
+                    held
+                } else {
+                    None
+                };
+                spawn_request(&cx, slot, async move {
+                    // What the command loop acquired is held for the whole
+                    // reopen and released on every outcome.
+                    let reopen_reservation = reopen_reservation;
+                    let held_reopen = held_reopen;
                     // Same durable-writer reopen as LoadSession above — it
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
@@ -813,6 +822,7 @@ pub(super) async fn run_command_loop(
                     // As for session/load: before the caller goes on.
                     drop(replay_guard);
                     drop(reopen_reservation);
+                    drop(held_reopen);
                     if result.is_err() {
                         release_failed_claim(
                             req_persistence.as_ref(),

@@ -183,6 +183,8 @@ impl std::fmt::Debug for BackgroundWork {
 pub(crate) enum NoAskRules {
     /// It still does this in the background, and a reopen would stop it.
     Working(BackgroundWork),
+    /// Another reopen of it, which a stopped turn began, ends after this one.
+    Reopening,
     NotReopened(String),
 }
 
@@ -271,10 +273,8 @@ impl AcpManager {
                         crate::logging::redact_session_id(&chat.0),
                         started.elapsed().as_millis()
                     );
-                    // One that a stopped turn began may end after this one.
                     if self.ask_rules_of(agent, chat).await? != Some(wanted) {
-                        let why = "the session is being reopened by someone else";
-                        return Err(NoAskRules::NotReopened(why.to_string()));
+                        return Err(NoAskRules::Reopening);
                     }
                     rules = wanted;
                     starts_with = outcome.config_options;

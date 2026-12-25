@@ -596,6 +596,7 @@ impl CrewStore {
             Err(no) => {
                 let why = match no {
                     NoAskRules::Working(work) => format!("{work:?}"),
+                    NoAskRules::Reopening => "it is being reopened".to_string(),
                     NoAskRules::NotReopened(why) => crate::acp::limit_runtime::scrub(why, chat),
                 };
                 log::warn!(
@@ -717,6 +718,7 @@ pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
 fn no_ask_rules(no: NoAskRules, chat: &SessionId) -> CannotAskWhy {
     match no {
         NoAskRules::Working(work) => CannotAskWhy::StillWorking(work),
+        NoAskRules::Reopening => CannotAskWhy::Reopening,
         NoAskRules::NotReopened(why) => {
             log::warn!(
                 "[crew-asking] a chat did not reopen to ask first: {}",

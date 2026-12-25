@@ -41,9 +41,10 @@ def chunk(text, sid="mock-1"):
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
 # value an option of that kind starts with. With MOCK_RESUME_RESETS=1 a resumed
 # session starts with the first mode and that value again, and while the file
-# MOCK_RESUME_FAIL exists it does not resume. With MOCK_REQUEST_LOG each request
-# that opens a session, or sets its mode or an option, is added to that file,
-# one per line.
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
+# the first resume a second after the next one. With MOCK_REQUEST_LOG each
+# request that opens a session, or sets its mode or an option, is added to that
+# file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 offered = [m for m in offered.split(",") if m]
@@ -68,6 +69,8 @@ late = None
 auth = None
 client_caps = {}
 sessions = 0
+late_resumes = []
+resumes_late = os.environ.get("MOCK_RESUME_LATE") == "1"
 elicit_prompt = None
 for line in sys.stdin:
     line = line.strip()
@@ -358,10 +361,17 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
           and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
+        if resumes_late:
+            resumes_late = False
+            late_resumes.append(rid)
+            continue
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
         if os.environ.get("MOCK_RESUME_RESETS") == "1":
             mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        if late_resumes:
+            time.sleep(1)
+            send({"jsonrpc": "2.0", "id": late_resumes.pop(), "result": controls()})
     elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):

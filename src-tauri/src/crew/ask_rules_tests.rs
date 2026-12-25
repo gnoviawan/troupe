@@ -247,7 +247,7 @@ impl Crew {
     }
 
     /// A turn that needs `rules` is stopped while the agent reopens the chat for
-    /// it, and the agent then does so all the same.
+    /// it. The agent goes on with that.
     async fn stop_while_reopening(&self, chat: &SessionId, rules: AskRules) {
         let agent = self.agent(chat).await;
         let acp = &self.host.acp;
@@ -261,6 +261,11 @@ impl Crew {
             () = agent_reopens => {}
         }
         assert_ne!(acp.ask_rules_of(&agent, chat).await.unwrap(), had);
+    }
+
+    async fn until_it_has(&self, chat: &SessionId, rules: AskRules) {
+        let agent = self.agent(chat).await;
+        let acp = &self.host.acp;
         soon(async || acp.ask_rules_of(&agent, chat).await.unwrap() == Some(rules)).await;
     }
 
@@ -519,12 +524,39 @@ async fn a_turn_stopped_during_a_reopen_leaves_no_old_rules() {
     let slow = [("MOCK_RESUME_DELAY", "1")];
     let chat = crew.hire("rules-stopped", &slow, |_| {}).await;
     crew.stop_while_reopening(&chat, AskRules::NoTimers).await;
+    crew.until_it_has(&chat, AskRules::NoTimers).await;
     crew.turn(&chat, "mode").await.unwrap();
     assert_eq!(
         crew.opened(),
         [
             request("new", "all"),
             request("resume", "noTimers"),
+            request("resume", "all"),
+        ]
+    );
+    crew.stop_agents().await;
+}
+
+/// The reopen of a stopped turn may end after that of the turn that asks, and
+/// then the chat has the looser rules.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_does_not_start_before_an_older_reopen_is_over() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let late = [("MOCK_RESUME_LATE", "1")];
+    let chat = crew.hire("rules-late", &late, |_| {}).await;
+    crew.stop_while_reopening(&chat, AskRules::NoTimers).await;
+    assert_eq!(crew.why_not(&chat).await, CannotAskWhy::Reopening);
+
+    crew.until_it_has(&chat, AskRules::NoTimers).await;
+    crew.turn(&chat, "mode").await.unwrap();
+    assert_eq!(
+        crew.opened(),
+        [
+            request("new", "all"),
+            request("resume", "noTimers"),
+            request("resume", "all"),
             request("resume", "all"),
         ]
     );
@@ -550,6 +582,7 @@ async fn a_mode_lost_by_a_stopped_turn_comes_back_without_a_reopen() {
     crew.turn(&chat, "mode").await.unwrap();
     crew.pick_mode(&chat, "default").await;
     crew.stop_while_reopening(&chat, AskRules::All).await;
+    crew.until_it_has(&chat, AskRules::All).await;
     assert_eq!(crew.sets(), ["default"]);
 
     std::fs::write(&fails, "").unwrap();
