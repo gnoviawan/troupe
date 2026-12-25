@@ -402,7 +402,12 @@ jobs:
           # every PR restores, to speed up legs that run a few times a day.
           save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'Linux' }}
 
-      - name: Build hello (release)
+      # Linux only. macOS and Windows have no saved cache, so a release build there
+      # compiles Rune a second time, for 12 minutes, to draw one frame. They
+      # snapshot the debug binary the Test step builds. The nightly's archive
+      # jobs build and run release binaries on both.
+      - name: Build hello (release, Linux)
+        if: runner.os == 'Linux'
         working-directory: apps/rune
         run: cargo build --release -p hello --features tooling
 
@@ -494,12 +499,12 @@ jobs:
       - name: Snapshot hello (macOS)
         if: runner.os == 'macOS'
         working-directory: apps/rune
-        run: ./target/release/hello --snap "hello-snap-${{ runner.os }}.png"
+        run: ./target/debug/hello --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Snapshot hello (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/rune
-        run: .\target\release\hello.exe --snap "hello-snap-${{ runner.os }}.png"
+        run: .\target\debug\hello.exe --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Upload snapshot
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
