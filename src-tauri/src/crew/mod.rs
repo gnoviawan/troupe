@@ -39,6 +39,7 @@ mod tool_name;
 pub mod home;
 pub mod listing;
 pub mod initiative;
+mod let_go;
 mod load;
 pub mod model;
 pub mod memory;
@@ -47,6 +48,7 @@ pub mod reopen;
 pub mod rooms;
 pub mod routine_chat;
 pub mod routine_watch;
+pub mod rule_uses;
 pub mod store;
 pub mod turns;
 

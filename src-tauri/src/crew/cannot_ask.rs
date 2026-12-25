@@ -22,6 +22,9 @@ pub enum CannotAskWhy {
     UnclearModes,
     /// This option of the chat turns every question off.
     OptionNeverAsks(String),
+    /// The same, and the option is saved for the member: turned off only in
+    /// the chat, it comes back with the next one.
+    SavedOptionNeverAsks(String),
     /// The agent did not switch to this mode.
     NotSet(String),
     /// The modes of the chat could not be read.
@@ -83,6 +86,10 @@ impl CannotAsk {
             CannotAskWhy::OptionNeverAsks(option) => format!(
                 "the option {option} lets {member}'s agent act without asking. Turn it off in \
                  {member}'s chat, or {instead}."
+            ),
+            CannotAskWhy::SavedOptionNeverAsks(option) => format!(
+                "the option {option}, which is saved for {member}, lets its agent act without \
+                 asking. Turn it off in {member}'s settings and in its chat, or {instead}."
             ),
             CannotAskWhy::NotSet(mode) => format!(
                 "{member}'s agent did not switch to its {mode} mode. {again} If that does not \
