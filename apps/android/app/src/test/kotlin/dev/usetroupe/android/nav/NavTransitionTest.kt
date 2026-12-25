@@ -3,6 +3,7 @@ package dev.usetroupe.android.nav
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -15,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performTouchInput
 import androidx.navigation3.ui.NavDisplay
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.projects.shell.Tab
@@ -39,18 +43,27 @@ class NavTransitionTest {
     private val chat = Route.Chat("c1")
     private val stack = mutableStateOf<List<Route>>(listOf(home))
     private val taps = mutableListOf<Route>()
+    private val swipe = DirectNavigationEventInput()
 
     private fun show(reduced: Boolean = false) {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = reduced) {
                 val motion = rememberNavMotion()
+                val back = LocalNavigationEventDispatcherOwner.current!!.navigationEventDispatcher
+                DisposableEffect(back) {
+                    back.addInput(swipe)
+                    onDispose { back.removeInput(swipe) }
+                }
                 NavDisplay(
                     backStack = stack.value,
                     entryDecorators = rememberScreenDecorators(),
                     transitionSpec = motion.change,
                     popTransitionSpec = motion.change,
                     predictivePopTransitionSpec = motion.swipeBack,
-                    onBack = { stack.value = stack.value.dropLast(1) },
+                    onBack = {
+                        motion.onBack()
+                        stack.value = stack.value.dropLast(1)
+                    },
                     entryProvider = { route ->
                         routeEntry(route) { Box(Modifier.fillMaxSize().testTag(tag(it)).clickable { taps += it }) }
                     },
@@ -126,6 +139,55 @@ class NavTransitionTest {
         settle()
         assertEquals(0f, x(home), 0f)
         composeRule.onAllNodesWithTag(tag(chat)).assertCountEquals(0)
+    }
+
+    private fun swipeTo(progress: Float) {
+        composeRule.runOnUiThread { swipe.backStarted(NavigationEvent(NavigationEvent.EDGE_LEFT)) }
+        play(2 * FRAME_MS)
+        for (step in 1..5) {
+            composeRule.runOnUiThread { swipe.backProgressed(NavigationEvent(NavigationEvent.EDGE_LEFT, progress * step / 5)) }
+            play(2 * FRAME_MS)
+        }
+    }
+
+    /** Where the chat is on each frame until it is gone or [ms] pass. */
+    private fun chatPath(ms: Int): List<Float> = buildList {
+        repeat(ms / FRAME_MS) {
+            play(FRAME_MS)
+            val node = composeRule.onAllNodesWithTag(tag(chat)).fetchSemanticsNodes().firstOrNull() ?: return@buildList
+            add(node.positionInRoot.x)
+        }
+    }
+
+    @Test
+    fun aSwipeCarriesTheChatWithTheFingerAndEndsFromWhereItWasLetGo() {
+        stack.value = listOf(home, chat)
+        show()
+        swipeTo(0.4f)
+        assertEquals("under the finger", 160f, x(chat), 2f)
+        assertEquals(-60f, x(home), 2f)
+        composeRule.runOnUiThread { swipe.backCompleted() }
+        val path = chatPath(TroupeDurations.PAGE_OUT + 4 * FRAME_MS)
+        val steps = (listOf(160f) + path).zipWithNext { a, b -> b - a }
+        assertTrue("only ever moves on, in small steps: $path", steps.all { it in -1f..110f })
+        assertTrue("slides out, does not cut: $path", path.count { it in 165f..395f } >= 3)
+        settle()
+        assertEquals(0f, x(home), 0f)
+        composeRule.onAllNodesWithTag(tag(chat)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aCancelledSwipePutsTheChatBack() {
+        stack.value = listOf(home, chat)
+        show()
+        swipeTo(0.4f)
+        composeRule.runOnUiThread { swipe.backCancelled() }
+        val path = chatPath(TroupeDurations.PAGE_OUT)
+        val steps = (listOf(160f) + path).zipWithNext { a, b -> b - a }
+        assertTrue("only ever moves back, in small steps: $path", steps.all { it in -110f..1f })
+        settle()
+        assertEquals(0f, x(chat), 0f)
+        composeRule.onAllNodesWithTag(tag(home)).assertCountEquals(0)
     }
 
     @Test
