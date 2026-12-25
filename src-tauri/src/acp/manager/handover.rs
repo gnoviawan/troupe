@@ -7,7 +7,7 @@ use std::time::Duration;
 use futures::future::join_all;
 use tokio::time::{timeout_at, Instant};
 
-use super::launch::{drop_earlier_recipe, EarlierRecipes};
+use super::launch::ChatRecipes;
 use super::*;
 
 /// How long a reopen waits for the old agents, all of them and every question
@@ -43,11 +43,13 @@ impl AcpManager {
         agents
     }
 
-    /// The chat reopened on `agent_id`: close the copy of every idle agent
-    /// that holds it too, and keep the launch recipes of the agents whose copy
-    /// stays. Called before the chat's own recipe is replaced. Commands such
-    /// an agent left running stop with its copy, and its clients are told.
-    pub(super) async fn hand_over(&self, agent_id: &AgentId, session_id: &SessionId) {
+    /// The chat reopened on `agent_id`: find the agents that hold it too and
+    /// keep their launch recipes. Called before the chat's own is replaced.
+    pub(super) async fn keep_left_recipes(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+    ) -> LeftCopies {
         let deadline = Instant::now() + HANDOVER_WAIT;
         let asked = self.other_agents(agent_id).into_iter().map(|agent| async {
             let owns = timeout_at(deadline, self.owns_session(&agent, session_id.clone())).await;
@@ -56,9 +58,22 @@ impl AcpManager {
         });
         let holders: Vec<AgentId> = join_all(asked).await.into_iter().flatten().collect();
         self.keep_earlier_recipes(session_id, &holders);
-        let closing = holders
+        LeftCopies { holders, deadline }
+    }
+
+    /// Close the copy of every idle agent among `left`; its recipe goes with
+    /// it. Commands such an agent left running stop too, and its clients are
+    /// told.
+    pub(super) async fn close_left_copies(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+        left: LeftCopies,
+    ) {
+        let closing = left
+            .holders
             .iter()
-            .map(|old| self.close_left_copy(agent_id, old, session_id, deadline));
+            .map(|old| self.close_left_copy(agent_id, old, session_id, left.deadline));
         join_all(closing).await;
     }
 
@@ -92,41 +107,20 @@ impl AcpManager {
             );
             return;
         }
-        let mut closing = match self.start_idle_close(old, session_id) {
+        let closing = match self.start_idle_close(old, session_id) {
             Ok(closing) => closing,
             Err(error) => {
                 log::warn!("[acp] agent {old} cannot close its copy of chat {chat}: {error}");
                 return;
             }
         };
-        match timeout_at(deadline, &mut closing).await {
-            Ok(Ok(Ok(()))) => {
-                log::info!(
-                    "[acp] chat {chat} reopened on agent {agent_id}; closed the copy of agent {old}"
-                );
-                copy_closed(&self.earlier_recipes, session_id, old).await;
-                self.release_session_tickets(&session_id.0, Some(old));
-            }
-            Ok(Ok(Err(error))) => {
-                log::info!(
-                    "[acp] chat {chat} reopened on agent {agent_id}; agent {old} keeps its copy: {error}"
-                );
-            }
-            Ok(Err(_)) => log::debug!("[acp] agent {old} stopped while it closed its copy"),
-            Err(_) => {
-                log::warn!("[acp] agent {old} is slow to close its copy of chat {chat}");
-                let (earlier, session, old) = (
-                    Arc::clone(&self.earlier_recipes),
-                    session_id.clone(),
-                    old.clone(),
-                );
-                tokio::spawn(async move {
-                    if let Ok(Ok(())) = closing.await {
-                        log::info!("[acp] agent {old} closed its copy of chat {chat} late");
-                        copy_closed(&earlier, &session, &old).await;
-                    }
-                });
-            }
+        // In a task of its own: a close that outlasts the wait, or a subagent
+        // that is slow to stop, is still seen through.
+        let settled = tokio::spawn(settle_close(closing, session_id.clone(), old.clone()));
+        match timeout_at(deadline, settled).await {
+            Ok(Ok(true)) => self.release_session_tickets(&session_id.0, Some(old)),
+            Ok(_) => {}
+            Err(_) => log::warn!("[acp] agent {old} is slow to close its copy of chat {chat}"),
         }
     }
 
@@ -140,7 +134,10 @@ impl AcpManager {
         let (reply, closing) = oneshot::channel();
         let command = AcpCommand::CloseSession {
             session_id: session_id.clone(),
-            only_idle: true,
+            only_idle: Some(ChatRecipes {
+                current: Arc::clone(&self.recipes),
+                earlier: Arc::clone(&self.earlier_recipes),
+            }),
             reply,
         };
         self.command_tx(old)?
@@ -150,13 +147,35 @@ impl AcpManager {
     }
 }
 
-/// `old` no longer holds the chat: forget how to launch it there, and stop
-/// what it started under the chat.
-async fn copy_closed(earlier: &EarlierRecipes, session_id: &SessionId, old: &AgentId) {
-    drop_earlier_recipe(earlier, session_id, old);
-    if let Some(engine) = crate::acp::orchestrator::installed() {
-        engine.agent_left_chat(&session_id.0, old).await;
+/// The agents a chat left, and how long its reopen still waits for them.
+pub(super) struct LeftCopies {
+    holders: Vec<AgentId>,
+    deadline: Instant,
+}
+
+/// Wait for the close and stop what `old` started under the chat. Returns
+/// whether the copy closed.
+async fn settle_close(
+    closing: oneshot::Receiver<Result<(), String>>,
+    session_id: SessionId,
+    old: AgentId,
+) -> bool {
+    let chat = crate::logging::redact_session_id(&session_id.0);
+    match closing.await {
+        Ok(Ok(())) => log::info!("[acp] agent {old} closed its copy of chat {chat}"),
+        Ok(Err(error)) => {
+            log::info!("[acp] agent {old} keeps its copy of chat {chat}: {error}");
+            return false;
+        }
+        Err(_) => {
+            log::debug!("[acp] agent {old} stopped while it closed its copy");
+            return false;
+        }
     }
+    if let Some(engine) = crate::acp::orchestrator::installed() {
+        engine.agent_left_chat(&session_id.0, &old).await;
+    }
+    true
 }
 
 #[cfg(test)]

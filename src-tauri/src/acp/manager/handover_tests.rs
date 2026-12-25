@@ -204,3 +204,64 @@ async fn a_copy_that_closes_late_is_not_launched_from_again() {
     .await;
     let _ = host.acp.kill(&old).await;
 }
+
+/// The user closes the chat on the old agent while its copy is still closing,
+/// and the agent refuses that second close. The copy stays reserved: a prompt
+/// let in now would be cut off when the first close succeeds.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_close_by_the_user_does_not_reopen_a_copy_that_is_closing() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat_with(&[("MOCK_CLOSE_HOLD", "1")]).await;
+    let new = host.spawn_agent(&[]).await;
+    reopen(&host, &new, &chat).await;
+
+    let close = || host.acp.close_session_keeping_recipe(&old, chat.clone());
+    let refused = close().await.unwrap_err();
+    assert!(refused.contains("mock close refused"), "{refused}");
+    let content = vec![agent_client_protocol::schema::v1::ContentBlock::Text(
+        agent_client_protocol::schema::v1::TextContent::new("hang"),
+    )];
+    let prompt = host
+        .acp
+        .start_prompt(&old, chat.clone(), content, None, None)
+        .await;
+    let refused = prompt.err().expect("no turn starts there");
+    assert!(refused.contains("ACP_TURN_IN_PROGRESS"), "{refused}");
+
+    let _ = close().await;
+    eventually("the old agent's copy closed", || async {
+        (holders(&host, &chat).await == [new.clone()]).then_some(())
+    })
+    .await;
+    let _ = host.acp.kill(&old).await;
+    let _ = host.acp.kill(&new).await;
+}
+
+/// The newer agent stops while the old one still closes its copy, so the old
+/// recipe is the chat's again for a moment and the chat's history has ended.
+/// Once the copy closed, nothing may launch from that recipe.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_that_closes_after_the_newer_agent_stopped_leaves_no_recipe() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat_with(&[("MOCK_CLOSE_DELAY", "8")]).await;
+    let new = host.spawn_agent(&[]).await;
+    reopen(&host, &new, &chat).await;
+    host.acp.reap_agent(&new).await.unwrap();
+
+    eventually("the old agent's copy closed", || async {
+        holders(&host, &chat).await.is_empty().then_some(())
+    })
+    .await;
+    assert!(host.acp.launch_recipe(&chat).is_none());
+    let _ = host.acp.kill(&old).await;
+}

@@ -807,7 +807,7 @@ pub(super) async fn run_command_loop(
                 only_idle,
                 reply,
             } => {
-                if only_idle {
+                if only_idle.is_some() {
                     let reserved = driver_state.lock().try_begin_leaving(&session_id.0);
                     if let Err(work) = reserved {
                         let _ = reply.send(Err(work.to_string()));
@@ -915,10 +915,17 @@ pub(super) async fn run_command_loop(
                     // durable record to finalize, so closing one must not
                     // surface a spurious "history finalization failed").
                     let (mut was_ephemeral, mut cleared_commands) = (false, None);
-                    if result.is_err() {
+                    // Only the close that reserved the session gives it back: a
+                    // user's close that fails meanwhile must not.
+                    if only_idle.is_some() && result.is_err() {
                         req_state.lock().finish_leaving(&session_id.0);
                     }
                     if result.is_ok() {
+                        // While the session is still reserved, so a reopen on
+                        // this agent cannot record a new recipe first.
+                        if let Some(recipes) = &only_idle {
+                            recipes.drop_copy(&session_id, &req_agent_id);
+                        }
                         // Forget the workspace root, resolve any pending
                         // tickets for the now-closed session, and evict
                         // host-plan auth only after the agent confirmed the
@@ -946,6 +953,14 @@ pub(super) async fn run_command_loop(
                             &session_id,
                             cleared_commands,
                         );
+                    }
+                    // A copy is closed whatever its history says: the agent
+                    // that took the chat over may have ended that already.
+                    if let (Some(_), Err(error)) = (&only_idle, &result) {
+                        if req_state.lock().session_root(&session_id.0).is_none() {
+                            log::debug!("[acp] {error}");
+                            result = Ok(());
+                        }
                     }
                     send_reply(&task_slot, result);
                 });

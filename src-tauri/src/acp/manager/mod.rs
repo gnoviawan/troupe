@@ -339,7 +339,7 @@ enum AcpCommand {
         session_id: SessionId,
         /// Refuse the close when the agent works on the session, instead of
         /// ending that work. A refusal changes nothing.
-        only_idle: bool,
+        only_idle: Option<launch::ChatRecipes>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     DisposeEphemeralSession {
@@ -733,7 +733,7 @@ pub struct AcpManager {
     /// leave this inactive.
     antigravity_agent: Arc<crate::acp::antigravity_agent::AntigravityAgentService>,
     launches: Mutex<HashMap<AgentId, AgentLaunch>>,
-    recipes: Mutex<HashMap<SessionId, LaunchRecipe>>,
+    recipes: Arc<Mutex<HashMap<SessionId, LaunchRecipe>>>,
     /// The recipes of agents that still hold a chat which reopened on another
     /// agent, oldest first. The newest live one is used again once the agent
     /// of `recipes` stops (see `forget_recipes_without_agent`).
@@ -802,7 +802,7 @@ impl AcpManager {
                 crate::acp::antigravity_agent::AntigravityAgentService::without_host_state(),
             ),
             launches: Mutex::new(HashMap::new()),
-            recipes: Mutex::new(HashMap::new()),
+            recipes: Arc::default(),
             earlier_recipes: Arc::default(),
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
@@ -871,7 +871,7 @@ impl AcpManager {
                 crate::acp::antigravity_agent::AntigravityAgentService::without_host_state(),
             ),
             launches: Mutex::new(HashMap::new()),
-            recipes: Mutex::new(HashMap::new()),
+            recipes: Arc::default(),
             earlier_recipes: Arc::default(),
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
@@ -2032,7 +2032,7 @@ impl AcpManager {
                 self.remember_chat_mcp(&session_key, list).await;
             }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
-            self.hand_over(agent_id, &session_id).await;
+            let left = self.keep_left_recipes(agent_id, &session_id).await;
             self.record_launch_recipe(
                 agent_id,
                 &session_key,
@@ -2040,6 +2040,7 @@ impl AcpManager {
                 mcp_servers,
                 directories,
             );
+            self.close_left_copies(agent_id, &session_id, left).await;
         }
         outcome
     }
@@ -2206,7 +2207,7 @@ impl AcpManager {
                 self.remember_chat_mcp(&session_key, list).await;
             }
             let effective_cwd = reopen.recovered_cwd.clone().unwrap_or(orig_cwd);
-            self.hand_over(agent_id, &session_id).await;
+            let left = self.keep_left_recipes(agent_id, &session_id).await;
             self.record_launch_recipe(
                 agent_id,
                 &session_key,
@@ -2214,6 +2215,7 @@ impl AcpManager {
                 mcp_servers,
                 directories,
             );
+            self.close_left_copies(agent_id, &session_id, left).await;
         }
         outcome
     }
@@ -2338,7 +2340,7 @@ impl AcpManager {
         gate_close_session(&caps)?;
         let tx = self.command_tx(agent_id)?;
         let closed_session = session_id.0.clone();
-        let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, only_idle: false, reply }).await;
+        let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, only_idle: None, reply }).await;
         // A closed chat stops its orchestrated subagents, whatever the agent
         // answered: their own agents are private and would otherwise keep
         // running unnoticed. A chat that moved to another agent is not

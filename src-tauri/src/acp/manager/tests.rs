@@ -318,7 +318,7 @@ async fn gated_call_without_capability_returns_err_and_does_not_send() {
         gate_close_session(&caps)?;
         send_command(&tx, |reply| AcpCommand::CloseSession {
             session_id: SessionId::new("s"),
-            only_idle: false,
+            only_idle: None,
             reply,
         })
         .await
@@ -340,7 +340,7 @@ async fn capable_call_enqueues_command() {
     let (reply_tx, _reply_rx) = oneshot::channel::<Result<(), String>>();
     tx.send(AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
-        only_idle: false,
+        only_idle: None,
         reply: reply_tx,
     })
     .unwrap();
@@ -359,7 +359,7 @@ async fn send_command_errors_when_thread_gone() {
 
     let result: Result<(), String> = send_command(&tx, |reply| AcpCommand::CloseSession {
         session_id: SessionId::new("s"),
-        only_idle: false,
+        only_idle: None,
         reply,
     })
     .await;

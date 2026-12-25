@@ -35,21 +35,35 @@ pub struct LaunchRecipe {
     pub additional_directories: Vec<String>,
 }
 
-/// The recipes of agents that hold a chat which reopened elsewhere. Shared
-/// with the task that waits for such an agent to close its copy late.
+/// The recipes of agents that hold a chat which reopened elsewhere.
 pub(super) type EarlierRecipes = Arc<Mutex<HashMap<SessionId, Vec<LaunchRecipe>>>>;
 
-/// `agent_id` closed its copy of the chat: its recipe is not used again.
-pub(super) fn drop_earlier_recipe(
-    earlier: &EarlierRecipes,
-    session_id: &SessionId,
-    agent_id: &AgentId,
-) {
-    let mut earlier = earlier.lock();
-    if let Some(kept) = earlier.get_mut(session_id) {
+/// Every launch recipe of the chats, for the driver that closes a copy.
+#[derive(Debug, Clone)]
+pub(super) struct ChatRecipes {
+    pub(super) current: Arc<Mutex<HashMap<SessionId, LaunchRecipe>>>,
+    pub(super) earlier: EarlierRecipes,
+}
+
+impl ChatRecipes {
+    /// `agent_id` closed its copy of the chat: its recipe is not used again,
+    /// also when it became the chat's own because the newer agent stopped.
+    pub(super) fn drop_copy(&self, session_id: &SessionId, agent_id: &AgentId) {
+        let mut current = self.current.lock();
+        let mut earlier = self.earlier.lock();
+        let mut kept = earlier.remove(session_id).unwrap_or_default();
         kept.retain(|recipe| recipe.agent_id != *agent_id);
-        if kept.is_empty() {
-            earlier.remove(session_id);
+        if current
+            .get(session_id)
+            .is_some_and(|recipe| recipe.agent_id == *agent_id)
+        {
+            current.remove(session_id);
+            if let Some(older) = kept.pop() {
+                current.insert(session_id.clone(), older);
+            }
+        }
+        if !kept.is_empty() {
+            earlier.insert(session_id.clone(), kept);
         }
     }
 }

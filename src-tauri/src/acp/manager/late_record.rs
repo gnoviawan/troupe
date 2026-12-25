@@ -30,74 +30,77 @@ struct Waiting {
     of_session: HashMap<String, usize>,
 }
 
+impl Waiting {
+    fn push(&mut self, record: LateRecord) {
+        *self
+            .of_session
+            .entry(record.session_id.clone())
+            .or_default() += 1;
+        self.records.push_back(record);
+    }
+
+    fn written(&mut self, session_id: &str) {
+        if let Some(count) = self.of_session.get_mut(session_id) {
+            *count -= 1;
+            if *count == 0 {
+                self.of_session.remove(session_id);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct LateRecords {
+    /// Also held while a record goes to its log directly, so no writer for an
+    /// earlier one can come or go between the look at the queue and the write.
     waiting: Mutex<Waiting>,
-    /// Held while one record is written, so the queue's order is the log's.
+    /// Held while the queue is written, so its order is the log's.
     turn: tokio::sync::Mutex<()>,
 }
 
 impl LateRecords {
-    fn push(&self, record: LateRecord) {
-        let mut waiting = self.waiting.lock();
-        *waiting
-            .of_session
-            .entry(record.session_id.clone())
-            .or_default() += 1;
-        waiting.records.push_back(record);
-    }
-
-    /// Whether an earlier record of the session is not in its log yet. A new
-    /// one waits behind it: the writer that record installed may take records
-    /// already, or be closing again.
-    fn is_behind(&self, session_id: &str) -> bool {
-        self.waiting.lock().of_session.contains_key(session_id)
-    }
-
-    fn written(&self, session_id: &str) {
-        let mut waiting = self.waiting.lock();
-        if let Some(count) = waiting.of_session.get_mut(session_id) {
-            *count -= 1;
-            if *count == 0 {
-                waiting.of_session.remove(session_id);
-            }
-        }
-    }
-
-    /// Write the oldest waiting record. Every record starts one such call.
-    async fn write_next(&self, sinks: &[Arc<dyn EventSink>], persistence: &SessionPersistence) {
+    /// Write the waiting records, those that arrive meanwhile included.
+    async fn write_all(&self, sinks: &[Arc<dyn EventSink>], persistence: &SessionPersistence) {
         let _turn = self.turn.lock().await;
-        let Some(record) = self.waiting.lock().records.pop_front() else {
-            return;
-        };
-        let LateRecord {
-            session_id,
-            type_,
-            payload,
-        } = record;
-        let written = match persistence.reopen_writer_for(&session_id, None).await {
-            Ok(claim) => {
-                let written = record_host_event(
-                    sinks,
-                    &session_id,
-                    type_,
-                    &payload,
-                    HostRecordFanout::AllSinks,
-                );
-                // Leaves a writer an agent claimed in the meantime.
-                persistence.release_claim(&session_id, None, claim).await;
-                written.map(|_| ()).map_err(|error| error.to_string())
-            }
-            Err(error) => Err(error.to_string()),
-        };
-        match written {
-            Ok(()) => log::info!(
-                "[acp] recorded {type_} for session {}, which had no agent",
-                redact_session_id(&session_id)
-            ),
-            Err(error) => deliver_live_only(sinks, &session_id, type_, &payload, &error),
+        loop {
+            let next = self.waiting.lock().records.pop_front();
+            let Some(record) = next else {
+                return;
+            };
+            let session_id = record.session_id.clone();
+            write(record, sinks, persistence).await;
+            self.waiting.lock().written(&session_id);
         }
-        self.written(&session_id);
+    }
+}
+
+async fn write(record: LateRecord, sinks: &[Arc<dyn EventSink>], persistence: &SessionPersistence) {
+    let LateRecord {
+        session_id,
+        type_,
+        payload,
+    } = record;
+    let written = match persistence.reopen_writer_for(&session_id, None).await {
+        Ok(claim) => {
+            let written = record_host_event(
+                sinks,
+                &session_id,
+                type_,
+                &payload,
+                HostRecordFanout::AllSinks,
+            );
+            // Leaves a writer an agent claimed in the meantime.
+            persistence.release_claim(&session_id, None, claim).await;
+            written.map(|_| ()).map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    match written {
+        Ok(()) => log::info!(
+            "[acp] recorded {type_} for session {}, which had no agent",
+            redact_session_id(&session_id)
+        ),
+        Err(error) => deliver_live_only(sinks, &session_id, type_, &payload, &error),
     }
 }
 
@@ -125,8 +128,15 @@ impl AcpManager {
         type_: &'static str,
         payload: &P,
     ) {
-        if self.late_records.is_behind(session_id) && self.record_late(session_id, type_, payload) {
-            return;
+        let mut waiting = self.late_records.waiting.lock();
+        // An earlier record of the session is not in its log yet: the writer
+        // it got may take records already, or be closing again. This one waits
+        // behind it, and whoever writes that one writes this one too.
+        if waiting.of_session.contains_key(session_id) {
+            if let Some(record) = late_record(session_id, type_, payload) {
+                waiting.push(record);
+                return;
+            }
         }
         let error = match record_host_event(
             &self.sinks,
@@ -143,42 +153,35 @@ impl AcpManager {
             error,
             HostRecordError::Persistence(SessionPersistenceError::SessionNotFound)
         );
-        if no_writer && self.record_late(session_id, type_, payload) {
-            return;
-        }
-        deliver_live_only(&self.sinks, session_id, type_, payload, &error.to_string());
-    }
-
-    /// Queue the record of a saved session. Returns whether it was queued.
-    fn record_late<P: serde::Serialize>(
-        &self,
-        session_id: &str,
-        type_: &'static str,
-        payload: &P,
-    ) -> bool {
-        let Some(persistence) = self
+        let saved = self
             .persistence
             .clone()
-            .filter(|persistence| persistence.metadata(session_id).is_ok())
-        else {
-            return false;
-        };
-        let (Ok(runtime), Ok(payload)) = (
+            .filter(|persistence| no_writer && persistence.metadata(session_id).is_ok());
+        if let (Some(persistence), Ok(runtime), Some(record)) = (
+            saved,
             tokio::runtime::Handle::try_current(),
-            serde_json::to_value(payload),
-        ) else {
-            return false;
-        };
-        let records = Arc::clone(&self.late_records);
-        records.push(LateRecord {
-            session_id: session_id.to_string(),
-            type_,
-            payload,
-        });
-        let sinks = self.sinks.clone();
-        runtime.spawn(async move { records.write_next(&sinks, &persistence).await });
-        true
+            late_record(session_id, type_, payload),
+        ) {
+            waiting.push(record);
+            let (records, sinks) = (Arc::clone(&self.late_records), self.sinks.clone());
+            runtime.spawn(async move { records.write_all(&sinks, &persistence).await });
+            return;
+        }
+        drop(waiting);
+        deliver_live_only(&self.sinks, session_id, type_, payload, &error.to_string());
     }
+}
+
+fn late_record<P: serde::Serialize>(
+    session_id: &str,
+    type_: &'static str,
+    payload: &P,
+) -> Option<LateRecord> {
+    Some(LateRecord {
+        session_id: session_id.to_string(),
+        type_,
+        payload: serde_json::to_value(payload).ok()?,
+    })
 }
 
 #[cfg(test)]
