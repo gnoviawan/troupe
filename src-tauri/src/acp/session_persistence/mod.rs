@@ -1101,6 +1101,22 @@ impl SessionPersistence {
         self.persist_index().await
     }
 
+    /// [`Self::flush_session`] before a read. A full disk fails this flush, and a writer it broke
+    /// fails every later one, but the records already on disk stay valid. The read goes on with
+    /// those, so the chat still opens.
+    async fn flush_for_read(&self, session_id: &str) -> Result<()> {
+        match self.flush_session(session_id).await {
+            Err(error) if !matches!(error, SessionPersistenceError::SessionNotFound) => {
+                log::warn!(
+                    "[acp-history] session {} could not flush before a read; reading what is on disk: {error}",
+                    crate::logging::redact_session_id(session_id)
+                );
+                Ok(())
+            }
+            flushed => flushed,
+        }
+    }
+
     pub async fn finalize_session(
         &self,
         session_id: &str,
@@ -2066,13 +2082,14 @@ impl SessionPersistence {
     /// Same barrier pattern as `subscribe_snapshot`: flush the writer queue
     /// first so every already-assigned seq is on disk before reading an active
     /// session (finalized sessions short-circuit the flush). Unknown session
-    /// ids surface as [`SessionPersistenceError::SessionNotFound`]; any storage
-    /// failure propagates as an error — never a fabricated empty payload.
+    /// ids surface as [`SessionPersistenceError::SessionNotFound`]; a failed
+    /// read propagates as an error, never as a fabricated empty payload. A
+    /// failed flush does not (see [`Self::flush_for_read`]).
     pub async fn session_payload_async(
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
-        self.flush_session(session_id).await?;
+        self.flush_for_read(session_id).await?;
         let metadata = self.metadata(session_id)?;
         let records = self.replay_after_async(session_id.to_string(), 0).await?;
         let payload = crate::acp::session_payload::materialize_session_payload(&metadata, &records);
@@ -2138,7 +2155,7 @@ impl SessionPersistence {
         session_id: &str,
         limit: usize,
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
-        self.flush_session(session_id).await?;
+        self.flush_for_read(session_id).await?;
         let metadata = self.metadata(session_id)?;
         let persistence = Arc::clone(self);
         let id = session_id.to_string();
@@ -2200,7 +2217,7 @@ impl SessionPersistence {
         session_id: &str,
         limit: usize,
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
-        self.flush_session(session_id).await?;
+        self.flush_for_read(session_id).await?;
         let metadata = self.metadata(session_id)?;
         let TailReplay {
             records,
@@ -2996,6 +3013,8 @@ mod model_tests;
 mod open_turn_props_tests;
 #[cfg(test)]
 mod open_work_tests;
+#[cfg(test)]
+mod read_barrier_tests;
 #[cfg(test)]
 mod rename_tests;
 #[cfg(test)]
