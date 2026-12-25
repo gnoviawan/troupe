@@ -30,6 +30,7 @@ use super::gates::{summarized_thinking_meta, with_headless_options, AgentRuntime
 use super::*;
 use crate::acp::approval_reach::{is_mode_id, is_mode_option, mode_reach_on, PARTLY, SELF_REVIEW};
 use crate::acp::session::ToolAllowlist;
+use crate::acp::session_payload::SessionControls;
 
 /// The tools that change something outside the chat, send something out of it
 /// or remove work. An MCP server the user set up is not known by name, so the
@@ -344,15 +345,35 @@ impl AcpManager {
         outcome
     }
 
-    /// Keep the mode and options `chat` has now. What an earlier reopen lost and
-    /// nobody set since counts more than the record of the session after it.
-    async fn note_lost(&self, chat: &SessionId) -> Result<(), String> {
+    /// What `chat` is recorded with. An option an earlier reopen lost and
+    /// nobody set since counts more than the record of the session after it: it
+    /// comes back before the next turn.
+    pub(crate) async fn controls_of(
+        &self,
+        chat: &SessionId,
+    ) -> Result<Option<SessionControls>, String> {
         let Some(persistence) = self.persistence() else {
-            return Ok(());
+            return Ok(None);
         };
         let controls = persistence.last_controls_async(&chat.0).await;
-        let controls = controls.map_err(|_| "the options of the chat could not be read")?;
-        let Some(controls) = controls else {
+        let mut controls = controls.map_err(|_| "the options of the chat could not be read")?;
+        let options = controls
+            .as_mut()
+            .and_then(|all| all.config_options.as_mut());
+        let options = options.and_then(Value::as_array_mut);
+        if let Some(lost) = self.lost_in_reopen.lock().get(chat) {
+            for option in options.into_iter().flatten() {
+                if let Some(was) = lost.options.iter().find(|was| option["id"] == *was.id) {
+                    option["currentValue"] = was.value.to_json();
+                }
+            }
+        }
+        Ok(controls)
+    }
+
+    /// Keep the mode and options `chat` has now.
+    async fn note_lost(&self, chat: &SessionId) -> Result<(), String> {
+        let Some(controls) = self.controls_of(chat).await? else {
             return Ok(());
         };
         let mode = controls.modes.as_ref();
@@ -367,14 +388,12 @@ impl AcpManager {
                 value: ConfigOptionValue::from_json(&option["currentValue"]).ok()?,
             })
         });
+        let mut options: Vec<LostOption> = options.collect();
+        // A switch of the model resets the values that belong to it.
+        options.sort_by_key(|option| !option.is_model);
         let mut all = self.lost_in_reopen.lock();
         let lost = all.entry(chat.clone()).or_default();
-        let earlier = std::mem::take(&mut lost.options);
-        let options = options.map(|option| {
-            let earlier = earlier.iter().find(|earlier| earlier.id == option.id);
-            earlier.cloned().unwrap_or(option)
-        });
-        lost.options = options.collect();
+        lost.options = options;
         lost.mode = lost.mode.take().or(mode);
         Ok(())
     }
@@ -415,8 +434,14 @@ impl AcpManager {
         self.forget_lost(chat, |lost| lost.options.retain(|option| !option.is_model));
     }
 
-    /// Set the options a reopened session lost. `now` is what the session
-    /// starts with, where that is known.
+    /// Another agent process has `chat` and gets its options from
+    /// `option_restore`, which knows the lost ones ([`Self::controls_of`]).
+    pub(super) fn options_moved(&self, chat: &SessionId) {
+        self.forget_lost(chat, |lost| lost.options.clear());
+    }
+
+    /// Set the options a reopen in place lost. `now` is what the session starts
+    /// with, where that is known.
     async fn set_lost_options(
         &self,
         agent: &AgentId,

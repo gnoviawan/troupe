@@ -21,11 +21,12 @@ impl AcpManager {
     /// The options the chat ran with, from its history. Read before a reopen:
     /// the new agent's first report replaces them there.
     pub(super) async fn saved_options(&self, session_id: &str) -> Vec<Value> {
-        let Some(persistence) = &self.persistence else {
-            return Vec::new();
-        };
-        let controls = persistence.session_controls(session_id).await;
-        match controls.and_then(|controls| controls.config_options) {
+        let controls = self.controls_of(&SessionId(session_id.to_string())).await;
+        match controls
+            .ok()
+            .flatten()
+            .and_then(|controls| controls.config_options)
+        {
             Some(Value::Array(options)) => options,
             _ => Vec::new(),
         }
@@ -48,6 +49,7 @@ impl AcpManager {
         let Some(mut reported) = outcome.config_options.as_ref().map(|now| json!(now)) else {
             return;
         };
+        self.options_moved(session_id);
         let chat = crate::logging::redact_session_id(&session_id.0);
         let mut restored = 0;
         // The model first: a switch resets the values that belong to it.

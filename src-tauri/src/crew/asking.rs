@@ -435,10 +435,8 @@ impl CrewStore {
         // A chat that was just opened is recorded by a writer that may still
         // be on its way.
         let flushed = persistence.flush_session(&chat.0).await.is_ok();
-        let controls = persistence
-            .last_controls_async(&chat.0)
-            .await
-            .map_err(|_| CannotAskWhy::Unreadable)?;
+        let controls = acp.controls_of(chat).await;
+        let controls = controls.map_err(|_| CannotAskWhy::Unreadable)?;
         let modes = controls
             .as_ref()
             .map(|controls| Modes::of_controls(agent, controls));

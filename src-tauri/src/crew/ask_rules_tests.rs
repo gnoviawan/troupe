@@ -119,6 +119,16 @@ impl Crew {
         kind: &str,
     ) -> Result<(), PromptTurnError> {
         let agent = owner_for_send(&self.host.acp, chat).await.unwrap();
+        self.turn_on(agent, chat, text, kind).await
+    }
+
+    async fn turn_on(
+        &self,
+        agent: AgentId,
+        chat: &SessionId,
+        text: &str,
+        kind: &str,
+    ) -> Result<(), PromptTurnError> {
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let request = PromptTurnRequest {
             agent_id: agent,
@@ -162,12 +172,12 @@ impl Crew {
         set.await.unwrap();
     }
 
-    /// Someone picks a value of the option `auto_approve` in the chat.
-    async fn pick_option(&self, chat: &SessionId, value: &str) {
+    /// Someone picks a value of the option `id` in the chat.
+    async fn pick_option(&self, chat: &SessionId, id: &str, value: &str) {
         let agent = self.agent(chat).await;
         let value = ConfigOptionValue::Text(value.into());
         let acp = &self.host.acp;
-        let set = acp.set_config_option(&agent, chat.clone(), "auto_approve".into(), value);
+        let set = acp.set_config_option(&agent, chat.clone(), id.into(), value);
         set.await.unwrap();
     }
 
@@ -368,7 +378,7 @@ async fn a_chat_gets_a_new_session_when_what_it_has_to_ask_about_changes() {
     let chat = crew.hire(id, &RESETS, just_does_it).await;
     crew.turn(&chat, "mode").await.unwrap();
     crew.pick_mode(&chat, "default").await;
-    crew.pick_option(&chat, "false").await;
+    crew.pick_option(&chat, "auto_approve", "false").await;
     let agent = crew.agent(&chat).await;
     assert_eq!(crew.opened(), [request("new", "noTimers")]);
 
@@ -480,7 +490,7 @@ async fn a_failed_reopen_is_tried_again_with_what_the_user_picked_since() {
     std::fs::write(&fails, "").unwrap();
     crew.set(id, |member| member.approvals = Ask);
     assert_eq!(crew.why_not(&chat).await, CannotAskWhy::NotReopened);
-    crew.pick_option(&chat, "false").await;
+    crew.pick_option(&chat, "auto_approve", "false").await;
     std::fs::remove_file(&fails).unwrap();
     crew.turn(&chat, "mode").await.unwrap();
     let picked = ["auto_approve=false"];
@@ -589,6 +599,90 @@ async fn a_mode_lost_by_a_stopped_turn_comes_back_without_a_reopen() {
     crew.turn(&chat, "mode").await.unwrap();
     assert!(crew.hooks_still_off(id));
     assert_eq!(crew.sets(), ["default", "default"]);
+    crew.stop_agents().await;
+}
+
+const EFFORT: (&str, &str) = ("MOCK_EFFORT", "medium;low,medium,high");
+
+/// The host sets the options of a chat on a new agent one by one. A turn that
+/// reopens the chat meanwhile would leave it with the agent's own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_waits_until_a_new_agent_has_the_options_of_the_chat() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let log = crew.log.to_string_lossy().to_string();
+    let env = [
+        EFFORT,
+        ("MOCK_EFFORT_DELAY", "1"),
+        ("MOCK_RESUME_RESETS", "1"),
+        ("MOCK_MODES", MODES),
+        ("MOCK_REQUEST_LOG", log.as_str()),
+    ];
+    let chat = crew.hire("rules-options", &env, just_does_it).await;
+    crew.pick_option(&chat, "effort", "high").await;
+    crew.stop_agents().await;
+
+    let new = crew.host.spawn_agent(&env).await;
+    let acp = &crew.host.acp;
+    let opens = acp.resume_session(&new, chat.clone(), crew.host.cwd(), vec![], None);
+    let group_turn = async {
+        soon(async || acp.owns_session(&new, chat.clone()).await == Ok(true)).await;
+        loop {
+            match crew.turn_on(new.clone(), &chat, "mode", "crew").await {
+                Err(PromptTurnError::Failed(why)) if why.starts_with("ACP_TURN_IN_PROGRESS") => {
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+                ran => break ran,
+            }
+        }
+    };
+    let (opened, ran) = tokio::join!(opens, group_turn);
+    opened.unwrap();
+    ran.unwrap();
+    assert_eq!(crew.opened().last(), Some(&request("resume", "all")));
+    let [picked, moved, reopened] = ["effort=high"; 3];
+    assert_eq!(crew.sets(), [picked, moved, reopened, "default"]);
+    crew.stop_agents().await;
+}
+
+/// The reopen of a stopped turn leaves the chat with the agent's own options,
+/// and its record says so once the user picks another one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn options_lost_by_a_stopped_turn_count_until_they_are_back() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let env = [
+        EFFORT,
+        ("MOCK_AUTO_APPROVE", "false"),
+        ("MOCK_RESUME_RESETS", "1"),
+        ("MOCK_RESUME_DELAY", "1"),
+    ];
+    // One that never asks comes back too, so the turn that asks is refused.
+    let chat = crew.hire("rules-back", &env, just_does_it).await;
+    crew.pick_option(&chat, "auto_approve", "true").await;
+    crew.stop_while_reopening(&chat, AskRules::All).await;
+    crew.until_it_has(&chat, AskRules::All).await;
+    crew.pick_option(&chat, "effort", "high").await;
+    crew.set("rules-back", |member| member.approvals = Ask);
+    let never_asks = CannotAskWhy::OptionNeverAsks("auto_approve".into());
+    assert_eq!(crew.why_not(&chat).await, never_asks);
+    crew.stop_agents().await;
+
+    // A new agent gets them once, and never one that decides about asking.
+    let before = crew.sets().len();
+    let chat = crew.hire("rules-moves", &env, just_does_it).await;
+    crew.pick_option(&chat, "effort", "high").await;
+    crew.pick_option(&chat, "auto_approve", "true").await;
+    crew.stop_while_reopening(&chat, AskRules::All).await;
+    crew.until_it_has(&chat, AskRules::All).await;
+    crew.pick_option(&chat, "auto_approve", "true").await;
+    crew.move_account(&chat).await;
+    crew.turn(&chat, "mode").await.unwrap();
+    let picked = ["effort=high", "auto_approve=true", "auto_approve=true"];
+    let restored = ["effort=high", "default"];
+    assert_eq!(crew.sets()[before..], [&picked[..], &restored].concat());
     crew.stop_agents().await;
 }
 
