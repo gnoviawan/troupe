@@ -588,7 +588,8 @@ pub(super) async fn run_command_loop(
                             if profile.summarize_thinking {
                                 request = request.meta(summarized_thinking_meta());
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
@@ -646,12 +647,14 @@ pub(super) async fn run_command_loop(
                                 .await;
                         }
                     }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // Release both guards before waking the caller so an
                     // immediate `SendPrompt` cannot race their drop and hit
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
-                    if result.is_err() {
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -702,7 +705,7 @@ pub(super) async fn run_command_loop(
                 spawn_request(&cx, slot, async move {
                     // The reservation acquired by the command loop is held for
                     // the whole reopen and released on every outcome.
-                    let _reopen_reservation = reopen_reservation;
+                    let reopen_reservation = reopen_reservation;
                     // Same durable-writer reopen as LoadSession above — it
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
@@ -771,7 +774,8 @@ pub(super) async fn run_command_loop(
                             if profile.summarize_thinking {
                                 request = request.meta(summarized_thinking_meta());
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
@@ -791,7 +795,9 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
-                    if result.is_err() {
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
