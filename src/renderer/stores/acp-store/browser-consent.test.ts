@@ -272,33 +272,21 @@ describe('respondBrowserConsent', () => {
     expect(mockToastError).not.toHaveBeenCalled()
   })
 
-  it('does not bring back a ticket whose answer is still on its way', async () => {
+  it('restores a refused ticket although the host list of approvals leaves it out', async () => {
     let finish: (result: string) => void = () => {}
-    const answer = () =>
-      mockAnswerBrowserConsent.mockReturnValue(new Promise((resolve) => (finish = resolve)))
-    const list = (permissions: unknown[]) =>
-      syncPendingPrompts(useAcpStore.getState, useAcpStore.setState, 'sess-1', {
-        permissions,
-        questions: null,
-        elicitations: null,
-        mcpInstalls: null
-      } as never)
-    const shown = () => useAcpStore.getState().pendingBrowserConsents[TICKET_ID] !== undefined
-    answer()
+    mockAnswerBrowserConsent.mockReturnValue(new Promise((resolve) => (finish = resolve)))
     arrive()
     useAcpStore.getState().respondBrowserConsent(TICKET_ID, 'deny')
-    list([permissionRequest()])
-    expect(shown()).toBe(false)
+    syncPendingPrompts(useAcpStore.getState, useAcpStore.setState, 'sess-1', {
+      permissions: [],
+      questions: null,
+      elicitations: null,
+      mcpInstalls: null
+    })
     finish('refused')
-    await vi.waitFor(() => expect(shown()).toBe(true))
-
-    // The next list no longer has it, so a lost answer leaves it gone.
-    answer()
-    useAcpStore.getState().respondBrowserConsent(TICKET_ID, 'deny')
-    list([])
-    finish('refused')
-    await new Promise((r) => setTimeout(r, 0))
-    expect(shown()).toBe(false)
+    await vi.waitFor(() =>
+      expect(useAcpStore.getState().pendingBrowserConsents[TICKET_ID]).toBeDefined()
+    )
   })
 
   it('lets a ticket answered elsewhere stay gone', async () => {

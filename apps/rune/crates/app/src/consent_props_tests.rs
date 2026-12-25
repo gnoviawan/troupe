@@ -33,7 +33,7 @@ enum Step {
     Answer { refuse: bool },
     /// Another device answers, or the agent withdraws the request; this client may miss it.
     Close { which: Index, told: bool },
-    /// The host says what a chat waits for.
+    /// The host says which approvals a chat waits for. Its list never has the other kinds.
     Subscribe(usize),
     /// Reconnect: the answers on the wire are lost, after the host took this many.
     ReplaceLink { taken: usize },
@@ -54,9 +54,11 @@ fn step() -> impl Strategy<Value = Step> {
 
 struct World {
     s: State,
+    /// The browser and Computer Use requests this client missed: nothing brings them back.
+    missed: BTreeSet<String>,
     /// Every request so far: its kind, its chat and whether the host still waits.
     asked: BTreeMap<String, (Kind, usize, bool)>,
-    /// Requests this client was told are closed, or are gone from a chat's list.
+    /// Requests this client was told are closed, or approvals gone from a chat's list.
     told_closed: BTreeSet<String>,
     /// Answers on the wire: call and request.
     wire: VecDeque<(u64, String)>,
@@ -87,7 +89,7 @@ impl World {
         for chat in CHATS {
             s.install_chat(chat, json!({ "agentId": "agent-1", "turnActive": true, "projectId": "p-a", "cwd": "/w/alpha" }));
         }
-        World { seen: s.session.sync.sent.len(), s, asked: BTreeMap::new(), told_closed: BTreeSet::new(), wire: VecDeque::new() }
+        World { seen: s.session.sync.sent.len(), s, missed: BTreeSet::new(), asked: BTreeMap::new(), told_closed: BTreeSet::new(), wire: VecDeque::new() }
     }
 
     fn event(&mut self, event: Value) {
@@ -129,9 +131,12 @@ impl World {
     fn subscribe(&mut self, chat: usize) {
         let mut open = Vec::new();
         for (id, (kind, of, waits)) in &self.asked {
-            if *of == chat && *waits {
+            if *of != chat || *kind != Kind::Approval {
+                continue;
+            }
+            if *waits {
                 open.push(request(id, *kind, chat));
-            } else if *of == chat {
+            } else {
                 self.told_closed.insert(id.clone());
             }
         }
@@ -155,6 +160,8 @@ impl World {
                 self.asked.insert(id.clone(), (*kind, *chat, true));
                 if *told {
                     self.event(json!({ "_onPermissionRequest": [request(&id, *kind, *chat), null] }));
+                } else if *kind != Kind::Approval {
+                    self.missed.insert(id);
                 }
             }
             Step::Press(which) => {
@@ -211,7 +218,8 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
 
     /// Whatever is refused, lost or answered elsewhere: no card shows for a request this client
-    /// knows is closed or has answered, and in the end each request the host waits for has one.
+    /// knows is closed or has answered, and in the end each request the host waits for has one,
+    /// unless the client never heard of it.
     #[test]
     fn a_card_shows_while_the_host_waits_for_its_answer(steps in prop::collection::vec(step(), 1..40)) {
         let mut world = World::new();
@@ -224,7 +232,12 @@ proptest! {
         for chat in 0..CHATS.len() {
             world.step(&Step::Subscribe(chat))?;
         }
-        let open: BTreeSet<String> = world.asked.iter().filter(|(_, asked)| asked.2).map(|(id, _)| id.clone()).collect();
-        prop_assert_eq!(world.cards(), open);
+        let cards = world.cards();
+        for (id, (kind, _, waits)) in &world.asked {
+            // A browser or Computer Use card stays when the client missed that it closed.
+            if *waits || *kind == Kind::Approval {
+                prop_assert_eq!(cards.contains(id), *waits && !world.missed.contains(id), "{}", id);
+            }
+        }
     }
 }

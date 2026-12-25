@@ -189,8 +189,8 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
       )
       toast.error(message)
     }
-    // A resubscribe racing the answer must not restore the card.
-    noteAnswering('permissions', requestId, original.sessionId)
+    // The host may close it before the answer fails.
+    noteAnswering('permissions', requestId)
     void answerComuConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return

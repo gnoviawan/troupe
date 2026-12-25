@@ -12,7 +12,7 @@ use super::subagent::{Reader, SubagentState};
 use super::types::Object;
 use super::{Effect, State, clamp, js};
 
-const HOST_TICKET_PREFIX: &str = "host:";
+pub const HOST_TICKET_PREFIX: &str = "host:";
 const OPTION_IDS: [&str; 3] = ["allow_session", "allow_project", "deny"];
 const ACTIONS: [&str; 7] = [
     "navigate",
@@ -326,6 +326,7 @@ impl State {
 
     /// The host no longer waits for this request: an answer that fails later leaves its card gone.
     pub fn note_request_closed(&mut self, request_id: &str) {
+        self.closed_consents.retain(|id| id != request_id);
         self.closed_consents.push_back(request_id.to_owned());
         if self.closed_consents.len() > 512 {
             self.closed_consents.pop_front();

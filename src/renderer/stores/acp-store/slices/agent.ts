@@ -1440,8 +1440,8 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
       toast.error(message)
     }
     const agentId = get().sessions[original.sessionId]?.agentId ?? ''
-    // A resubscribe racing the answer must not restore the card.
-    noteAnswering('permissions', requestId, original.sessionId)
+    // The host may close it before the answer fails.
+    noteAnswering('permissions', requestId)
     void answerBrowserConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return

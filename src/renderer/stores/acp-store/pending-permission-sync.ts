@@ -31,7 +31,7 @@ const answering: Record<PendingPromptKind, Set<string>> = {
 
 /** Approvals and consents the host closed while their answer was on its way. */
 const closedMeanwhile = new Set<string>()
-/** The session of each approval or consent whose answer is on its way. */
+/** The session of each agent approval whose answer is on its way. */
 const answeringSession = new Map<string, SessionId>()
 
 export function noteAnswering(kind: PendingPromptKind, id: string, sessionId?: SessionId): void {
@@ -124,6 +124,8 @@ export function syncPendingPrompts(
 ): void {
   if (prompts.permissions) {
     const listed = new Set(prompts.permissions.map((request) => request.requestId))
+    // The list has agent approvals only: a missing browser or Computer Use
+    // request says nothing, and those carry no session here.
     for (const [id, session] of answeringSession) {
       if (session === sessionId && !listed.has(id)) notePermissionClosed(id)
     }
