@@ -6,6 +6,7 @@ use client::ws::Output;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use rune::Runtime;
 use serde_json::json;
+use troupe_protocol::ws::WsWatchName;
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::apps::Tab;
@@ -150,6 +151,29 @@ fn the_apps_open_in_one_frame() {
     });
 }
 
+/// What the host sends of Mia's settings.
+fn mia_looks(s: &mut State) {
+    let mia = json!({"memberId": "mia", "revision": 1, "level": "quiet", "everyMs": 1_800_000, "maxLooksPerDay": 12});
+    let view = json!({"members": [mia], "ideas": []});
+    s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "initiative".into(), delta: view });
+}
+
+#[test]
+fn who_looks_around_opens_in_one_frame_and_so_does_the_hosts_answer() {
+    there_and_back(State::open_crew_initiative, "crew-initiative-page");
+    everywhere(on_today, |rt| {
+        lands(rt, |s| s.open_crew_approvals(), "crew-approvals-page", "crew-today");
+        lands(rt, State::open_crew_initiative, "crew-initiative-loading", "crew-approvals-page");
+        lands(rt, mia_looks, "crew-initiative-members", "crew-initiative-loading");
+        lands(rt, |s| s.open_crew_approvals(), "crew-approvals-page", "crew-initiative-page");
+        lands(rt, State::open_crew_initiative, "crew-initiative-members", "crew-approvals-page");
+    });
+    everywhere(on_today, |rt| {
+        lands(rt, |s| s.open_member_initiative("mia"), "crew-initiative-loading", "crew-today");
+        lands(rt, mia_looks, "crew-initiative-levels", "crew-initiative-loading");
+    });
+}
+
 #[test]
 fn the_hire_page_opens_in_one_frame() {
     everywhere(on_today, |rt| {
@@ -164,6 +188,8 @@ fn about_and_its_tabs_open_in_one_frame() {
         lands(rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-today");
         lands(rt, |s| s.open_crew_about("mia"), "crew-about-page", "crew-member-head");
         lands(rt, |s| s.select_about_tab(AboutTab::Brain), "crew-brain-agent", "crew-about-let-go");
+        lands(rt, |s| s.select_about_tab(AboutTab::Initiative), "crew-initiative", "crew-brain-agent");
+        lands(rt, |s| s.select_about_tab(AboutTab::Job), "crew-about-let-go", "crew-initiative");
         lands(rt, State::close_crew_about, "crew-member-head", "crew-about-page");
     });
 }

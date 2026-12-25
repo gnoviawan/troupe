@@ -222,6 +222,8 @@ mod crew_routine_events_tests;
 #[cfg(test)]
 mod crew_initiative_tests;
 #[cfg(test)]
+mod crew_member_initiative_tests;
+#[cfg(test)]
 mod crew_idea_places_tests;
 #[cfg(test)]
 mod crew_routines_tests;
@@ -1582,6 +1584,15 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-ideas-hard", crew::ideas_hard_scene),
             ("crew-looking-around", crew::looking_around_scene),
             ("crew-idea-marker", crew::idea_marker_scene),
+            ("crew-initiative", crew::initiative_scene),
+            ("crew-initiative-quiet", crew::initiative_quiet_scene),
+            ("crew-initiative-hours", crew::initiative_hours_scene),
+            ("crew-initiative-limit", crew::initiative_limit_scene),
+            ("crew-initiative-plan-unknown", crew::initiative_unknown_scene),
+            ("crew-initiative-failing", crew::initiative_failing_scene),
+            ("crew-initiative-muted", crew::initiative_muted_scene),
+            ("crew-initiative-look", crew::initiative_look_scene),
+            ("crew-settings-initiative", crew::initiative_settings_scene),
             ("crew-schedule", crew::schedule_scene),
             ("crew-schedule-all", crew::schedule_all_scene),
             ("crew-schedule-empty", crew::schedule_empty_scene),

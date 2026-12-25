@@ -1,14 +1,15 @@
-//! About a member: Job, Brain, Abilities, Routines and Memory and files, with Initiative
-//! still marked as coming soon. The tab bodies live in sibling modules so this
-//! file stays the page frame and shared path helpers.
+//! About a member: Job, Brain, Abilities, Routines, Initiative and Memory and files. The tab
+//! bodies live in sibling modules so this file stays the page frame and shared path helpers.
 
 #[path = "about_job.rs"]
 mod job;
 #[path = "about_brain.rs"]
 mod brain;
-pub(super) use brain::{cached_options, level_name, levels, model_label, runs_on};
+pub(super) use brain::{brain_agent, cached_options, level_name, levels, model_label, runs_on};
 #[path = "about_abilities.rs"]
 mod abilities;
+#[path = "about_initiative.rs"]
+pub(super) mod initiative;
 #[path = "about_memory.rs"]
 mod memory;
 #[path = "about_routines.rs"]
@@ -230,7 +231,7 @@ pub fn page(
             AboutTab::Abilities => abilities::sections(s, t, m, phone),
             AboutTab::Memory => memory::sections(s, t, m, phone),
             AboutTab::Routines => routines::sections(s, t, m, phone, layer),
-            AboutTab::Initiative => Vec::new(),
+            AboutTab::Initiative => initiative::sections(s, t, m, phone, layer),
         }
     });
     let mut content = col()
@@ -280,7 +281,6 @@ fn tabs(s: &State, t: &Tokens) -> El {
         .border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border);
     for tab in AboutTab::ALL {
         let on = s.crew_ui.about_tab == tab;
-        let enabled = tab.enabled();
         let key = format!(
             "crew-about-tab-{}",
             tab.label().to_lowercase().replace(' ', "-")
@@ -288,14 +288,9 @@ fn tabs(s: &State, t: &Tokens) -> El {
         let mut item = row()
             .key(key)
             .role("tab")
-            .label(if enabled {
-                tab.label().to_owned()
-            } else {
-                format!("{}, coming soon", tab.label())
-            })
+            .label(tab.label())
             .checked(on)
-            .disabled(!enabled)
-            .focusable(enabled)
+            .focusable(true)
             .h(36.0)
             .px(12.0)
             .gap(4.0)
@@ -318,17 +313,8 @@ fn tabs(s: &State, t: &Tokens) -> El {
                     .fill(t.colors.foreground)
                     .a11y_hidden(),
             );
-        } else if !enabled {
-            item = item.child(
-                text("Soon")
-                    .font(sans(10.0, 500.0, 12.0))
-                    .color(t.colors.muted_foreground.alpha(0.7)),
-            );
         }
-        if enabled {
-            item = item.on_press(move |s: &mut State| s.select_about_tab(tab));
-        }
-        strip = strip.child(item);
+        strip = strip.child(item.on_press(move |s: &mut State| s.select_about_tab(tab)));
     }
     strip
 }
