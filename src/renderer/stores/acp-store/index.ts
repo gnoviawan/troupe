@@ -260,6 +260,10 @@ let listenersInitialized = false
 
 let teardown: Array<() => void> = []
 
+/** The note of a live-only recovery; Rune has the same copy. */
+const DEGRADED_RECOVERY =
+  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
+
 /**
  * Subscribe the store to all ACP backend events. Idempotent: a second call is a
  * no-op until the returned teardown runs. Returns a teardown that detaches all
@@ -291,9 +295,7 @@ async function installTransportRecovery(
               ...state.sessions,
               [recovery.sessionId]: {
                 ...session,
-                ...plainLastError(
-                  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
-                )
+                ...plainLastError(DEGRADED_RECOVERY)
               }
             }
           : state.sessions
@@ -561,8 +563,7 @@ async function installTransportRecovery(
         ]
       : shown
     // A degraded recovery put its own warning there: this one succeeded.
-    const keepsError =
-      endsWithRefusedPrompt(messages) && !current.degradedRecoverySessions[recovery.sessionId]
+    const keepsError = endsWithRefusedPrompt(messages) && session?.lastError !== DEGRADED_RECOVERY
     return {
       messages: replacing
         ? { ...current.messages, [recovery.sessionId]: messages }

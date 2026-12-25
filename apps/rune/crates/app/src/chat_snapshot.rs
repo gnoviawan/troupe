@@ -195,10 +195,6 @@ impl State {
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);
-        match held {
-            Some(held) => self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), held),
-            None => self.session.chat.acp.suppress_queue_flush.remove(session_id),
-        };
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = prior_replaying;
         }
@@ -225,6 +221,14 @@ impl State {
             session.active_turn = was_active;
             session.open_turn_id.clone_from(&open_turn_id);
         }
+        // The queue waits while the log shows a turn that runs.
+        let release = |state: &mut State| match &held {
+            Some(held) => state.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), held.clone()),
+            None => state.session.chat.acp.suppress_queue_flush.remove(session_id),
+        };
+        if !open {
+            release(self);
+        }
         if was_active && !unheard.waiting() && (completed || !open) {
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),
@@ -232,6 +236,7 @@ impl State {
                 turn_id: open_turn_id.clone(),
             }));
         }
+        release(self);
         // The queue started a newer turn meanwhile. Leave it.
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id)
             && (!session.active_turn || session.open_turn_id == open_turn_id)

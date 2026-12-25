@@ -109,6 +109,10 @@ impl World {
         Ok(Some(json!({ "receipt": "accepted" })))
     }
 
+    fn queued(&self) -> usize {
+        self.s.session.chat.acp.prompt_queues.get(CHAT).map_or(0, |queue| queue.len())
+    }
+
     fn refuse(&mut self, prompt: &Prompt) {
         let text = prompt.content.to_string();
         *self.messages.iter_mut().find(|(message, _)| text.contains(*message)).expect("one of them").1 = true;
@@ -195,8 +199,10 @@ impl World {
             Step::Miss => self.missing = true,
             Step::Snapshot => {
                 let before = self.order();
+                let queued = self.queued();
                 self.snapshot();
                 let after = self.order();
+                prop_assert!(self.running.is_none() || self.queued() == queued, "the queue waits for the turn that runs");
                 let stayed: Vec<_> = after.iter().filter(|id| before.contains(id)).collect();
                 prop_assert_eq!(stayed, before.iter().filter(|id| after.contains(id)).collect::<Vec<_>>(), "the order of this client's messages");
             }

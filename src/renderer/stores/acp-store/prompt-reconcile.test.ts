@@ -1020,6 +1020,17 @@ describe('prompt pending-reconcile (AD-6)', () => {
       expect(texts()).toEqual(['earlier', 'first', 'second'])
     })
 
+    it('keeps the error of a message refused after a degraded recovery', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await _installTransportRecoveryForTesting({ sessionId: 's1', degraded: true })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'first')).rejects.toThrow()
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(useAcpStore.getState().sessions.s1.lastError).toContain('refused')
+    })
+
     it('keeps the error of a refused message only while it is the last one', async () => {
       seedSession('s1', 'agent-1', false)
       installTransport(async () => {
