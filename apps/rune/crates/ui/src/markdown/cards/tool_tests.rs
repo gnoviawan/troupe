@@ -44,6 +44,13 @@ fn a_tables_cell_holds_a_button_that_works() {
 }
 
 #[test]
+fn a_column_of_short_numbers_leaves_its_room_to_the_others() {
+    let rt = drawn("root = Card([Text(\"Issues\"), Table([\"No.\", \"Title\", \"Updated\", \"\"], [[41, \"Cart total ignores a coupon\", \"Oct 2, 2026\", Button(\"Close\", @Set($n, 1))]])])\n$n = 0");
+    let [start, title, updated] = ["Issues", "Title", "Updated"].map(|words| rect(&rt, words)[0]);
+    assert!((title - start) * 1.5 < updated - title, "{start} {title} {updated}");
+}
+
+#[test]
 fn a_drawing_takes_the_room_its_view_box_asks_for() {
     for width in ["", ", \"100%\""] {
         let rt = drawn(&format!("root = Col([Svg([Circle(50, 25, 20), SvgText(\"Hub\", 50, 40, 5)], \"0 0 100 50\", \"A wheel\"{width}), Text(\"Under it\")])"));

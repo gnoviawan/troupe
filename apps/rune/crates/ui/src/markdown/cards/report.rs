@@ -107,6 +107,20 @@ fn cited(text: &str, sources: &[(String, String)]) -> String {
     out + rest
 }
 
+/// About how wide `words` are in a table's cell, its padding included.
+fn text_width(words: &str) -> f32 {
+    words.chars().count() as f32 * 9.0 + 16.0
+}
+
+/// About how wide a cell with `value` is, so a column of short numbers leaves its room to the
+/// others and a button at the end of a row stays in sight on a phone.
+fn cell_width(value: &Value) -> f32 {
+    match value {
+        Value::Element(_) | Value::List(_) => CELL_W,
+        value => text_width(&words(value)),
+    }
+}
+
 impl<S: 'static> Pen<'_, S> {
     /// One of a report's components.
     pub(super) fn report(&self, e: &Element, path: &str) -> Option<El> {
@@ -392,16 +406,22 @@ impl<S: 'static> Pen<'_, S> {
             Some(v) => self.value(v, &format!("{path}.{r}.{n}")).unwrap_or_else(el),
             None => el(),
         };
-        let cells = (0..rows.min(MAX_ROWS)).map(|r| (0..heads.len()).map(|n| cell(r, n)).collect()).collect();
-        self.sheet(path, heads.into_iter().map(|(name, number)| (name, CELL_W, number)).collect(), cells)
+        let shown = rows.min(MAX_ROWS);
+        let cells = (0..shown).map(|r| (0..heads.len()).map(|n| cell(r, n)).collect()).collect();
+        let heads = heads.into_iter().enumerate().map(|(n, (name, number))| {
+            let longest = (0..shown).filter_map(|r| at(r, n)).map(cell_width).fold(text_width(&name), f32::max);
+            (name, longest.min(CELL_W), number)
+        });
+        self.sheet(path, heads.collect(), cells)
     }
 
     /// A table of drawn cells that scrolls sideways when it is wider than the card. Each column
-    /// has its name, its least width, and whether it holds numbers.
+    /// has its name, its least width, and whether it holds numbers. What room is left is shared by
+    /// those widths.
     pub fn sheet(&self, path: &str, heads: Vec<(String, f32, bool)>, rows: Vec<Vec<El>>) -> El {
         let c = &self.t.colors;
         let place = |cell: El, (_, width, number): &(String, f32, bool)| {
-            let out = row().grow(1.0).flex_basis(*width).min_w(0.0).px(8.0).py(5.0).items_center().child(cell.shrink().min_w(0.0));
+            let out = row().grow(*width).flex_basis(*width).min_w(0.0).px(8.0).py(5.0).items_center().child(cell.shrink().min_w(0.0));
             if *number { out.justify_end() } else { out }
         };
         let names = heads.iter().map(|head| place(text(head.0.clone()).font(floored(TEXT_SM_SEMIBOLD)).color(c.foreground).wrap(), head).role("columnheader"));
