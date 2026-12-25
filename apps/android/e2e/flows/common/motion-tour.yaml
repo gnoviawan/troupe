@@ -36,6 +36,15 @@ appId: ${APP_ID}
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "Files"
+# A second tour finds the file that New chat was opened from.
+- extendedWaitUntil:
+    visible: "More file actions|Mention in chat"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: "Mention in chat"
+    commands:
+      - pressKey: back
 - extendedWaitUntil:
     visible: "More file actions"
     timeout: 15000
