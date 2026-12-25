@@ -8,7 +8,7 @@
 # step in `CompilationMode.Partial(Require)` starts from the same state every time.
 #
 # Inputs: BASE_APK HEAD_APK TEST_APK LEGS_DIR BASE_SHA HEAD_SHA
-# Optional: APP_ID WARMUP LEG_TIMEOUT
+# Optional: APP_ID WARMUP LEG_TIMEOUT TRACES_DIR (where slideOpenLongChat's Perfetto traces go)
 #
 # Log lines are "== leg N of 4: A|B (base|head <sha>) ==" so the ABAB ordering is readable.
 set -euo pipefail
@@ -48,10 +48,22 @@ echo "App under test: base $BASE_SHA ($(size_of "$BASE_APK") bytes, $(app_sha "$
 echo "App under test: head $HEAD_SHA ($(size_of "$HEAD_APK") bytes, $(app_sha "$HEAD_APK"))"
 echo "Harness APK: $(size_of "$TEST_APK") bytes, $(app_sha "$TEST_APK")"
 
-# One JSON per leg, written into the harness's own external media dir. Clear the old ones first
-# rather than trusting a timestamp.
+# One JSON per leg and one trace per iteration, written into the harness's own external media dir.
+# Clear the old ones first rather than trusting a timestamp.
 clear_results() {
-  adb shell "find /sdcard/Android -name '*benchmarkData.json' -exec rm -f {} \; 2>/dev/null" || true
+  adb shell "find /sdcard/Android \( -name '*benchmarkData.json' -o -name '*.perfetto-trace' \) -exec rm -f {} \; 2>/dev/null" || true
+}
+
+# The slide's frames are few, so a percentile that moves needs its trace to explain it. Only a
+# diagnostic: a trace that does not pull never fails the leg.
+pull_traces() {
+  local leg=$1 trace
+  [ -n "${TRACES_DIR:-}" ] || return 0
+  mkdir -p "$TRACES_DIR"
+  for trace in $(adb shell "find /sdcard/Android -name '*slideOpenLongChat*.perfetto-trace' 2>/dev/null" | tr -d '\r'); do
+    adb pull "$trace" "$TRACES_DIR/$leg-$(basename "$trace")" >/dev/null || echo "::warning::Leg $leg: could not pull $trace"
+  done
+  echo "Leg $leg: $(find "$TRACES_DIR" -name "$leg-*" | wc -l) traces pulled"
 }
 
 clear_results
@@ -164,6 +176,7 @@ run_leg() {
   adb pull "$remote" "$LEGS_DIR/$leg.json" >/dev/null
   adb shell rm -f "$remote" || true
   echo "Leg $leg: pulled $(basename "$remote") as $leg.json"
+  pull_traces "$leg"
   printf '%s\t%s\t%s\t%s\n' "$leg" "$side" "$sha" "$(app_sha "$apk")" >> "$LEGS_DIR/legs.tsv"
 }
 
