@@ -21,7 +21,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipe
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -95,11 +94,13 @@ class TurnEndTest {
 
     private fun capture(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/turn-end/$name.png")
 
-    /** A finger moves the list by [dp]: positive shows older rows. */
+    /** A finger moves the list by [dp] and rests before it lifts, so nothing flings: positive shows older rows. */
     private fun drag(dp: Int) {
         composeRule.onRoot().performTouchInput {
-            val from = if (dp > 0) height * 0.3f else height * 0.65f
-            swipe(Offset(centerX, from), Offset(centerX, from + dp * density), durationMillis = 600)
+            down(Offset(centerX, if (dp > 0) height * 0.3f else height * 0.65f))
+            repeat(DRAG_MOVES) { moveBy(Offset(0f, dp * density / DRAG_MOVES)) }
+            advanceEventTime(300)
+            up()
         }
         composeRule.waitForIdle()
     }
@@ -341,7 +342,7 @@ class TurnEndTest {
         assertTrue("$bottom overlaps the row at $top", bottom <= top + 1.dp)
     }
 
-    private fun scrollToTop() = repeat(14) { drag(400) }
+    private fun scrollToTop() = repeat(24) { drag(400) }
 
     private class Turn(val messages: List<WorkMessage>, val calls: List<WorkToolCall>)
 
@@ -383,6 +384,7 @@ class TurnEndTest {
 
     private companion object {
         const val START = 1_766_140_000_000L
+        const val DRAG_MOVES = 20
         const val START_LINE = "Start of this chat"
         const val REPLY = "One check failed, so I left the change out."
         val LONG_REPLY = (1..30).joinToString("\n\n") { "Paragraph $it of a long reply that fills the screen." }

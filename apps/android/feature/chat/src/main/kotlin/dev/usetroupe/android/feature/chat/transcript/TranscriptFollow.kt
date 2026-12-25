@@ -93,7 +93,8 @@ internal object TranscriptFollow {
      * or null for no such row. It is a row, so it covers none and shows only at the real top. With
      * older pages left, a list whose rows [fits] the screen offers "Load more" (v2 G3): it can never
      * reach the top by scrolling, so [shouldLoadOlder] never fires, and neither does it at the live
-     * edge. Else the page loads as the reader gets there. A chat that never outgrew the screen ([outgrown]) shows its start plainly.
+     * edge. Else the page loads as the reader gets there. A chat that never outgrew the screen
+     * ([outgrown]) needs no start line: its first message is the start.
      */
     fun olderRow(history: OlderHistory, fits: Boolean, atLiveEdge: Boolean, outgrown: Boolean): OlderRow? = when (history.phase) {
         OlderHistoryPhase.Loading -> OlderRow.Loading
