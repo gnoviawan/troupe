@@ -189,6 +189,8 @@ fn a_popover_opens_over_the_page_and_closes() {
     assert!(!says(&rt, "What a loan costs"));
     press(&mut rt, "APR");
     assert!(says(&rt, "What a loan costs"), "{:?}", texts(&rt));
+    let (words, panel) = (rect(&rt, "APR"), rect(&rt, "What a loan costs in a year."));
+    assert!(panel[1] >= words[1] + words[3] && panel[1] < words[1] + 80.0 && (panel[0] - words[0]).abs() < 40.0, "under its words: {words:?} {panel:?}");
     rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
     settle(&mut rt);
     assert!(!says(&rt, "What a loan costs"));

@@ -272,7 +272,10 @@ impl<S: 'static> Pen<'_, S> {
             let (body, _) = self.on_ground("canvas", || self.slot(e, "content", &format!("{path}.c")));
             out = out.child(body);
         }
-        self.with_layer(|layer| out.build(self.t, layer)).self_start().max_w_full()
+        // Inside a row, as whatever holds the words gives its child a key of its own, and the panel finds
+        // them by this one.
+        let words = self.with_layer(|layer| out.build(self.t, layer)).max_w_full().shrink();
+        row().self_start().min_w(0.0).max_w_full().child(words)
     }
 
     /// `Carousel`: its items on one line that scrolls.
