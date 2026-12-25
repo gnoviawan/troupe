@@ -245,11 +245,14 @@ impl CrewStore {
             return Ok((false, None));
         }
         let durability = persist(&self.path, &next)?;
-        // `next` began as a copy of `state`, so its counts are the newest.
-        self.unsaved_uses.store(false, Ordering::Release);
         self.store_state(next);
         Ok(match durability {
-            Durability::Durable => (true, None),
+            Durability::Durable => {
+                // `next` began as a copy of `state`, so its counts are the
+                // newest.
+                self.unsaved_uses.store(false, Ordering::Release);
+                (true, None)
+            }
             Durability::VisibleNotDurable(error) => (true, Some(error)),
         })
     }

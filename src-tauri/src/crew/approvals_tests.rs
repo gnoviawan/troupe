@@ -808,6 +808,20 @@ fn a_change_of_the_crew_saves_the_uses_with_it() {
 }
 
 #[test]
+fn uses_that_landed_unsynced_are_saved_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    use_rule(&store, 1).unwrap();
+    let pause = || store.set_paused_until(Some(1));
+    let refused = crate::acp::atomic_file::sync_fault::during(dir.path(), pause);
+    assert_eq!(refused.unwrap_err().code(), "CREW_WRITE_FAILED");
+    // As a crash before the rename was synced leaves it.
+    std::fs::remove_file(dir.path().join("crew.json")).unwrap();
+    store.save_rule_uses();
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 1);
+}
+
+#[test]
 fn a_use_the_ledger_cannot_hold_asks_and_does_not_count() {
     let dir = tempfile::tempdir().unwrap();
     let store = store_with_rule(dir.path());
