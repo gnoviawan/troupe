@@ -65,10 +65,10 @@ class TurnEndTest {
 
     private var state by mutableStateOf(ChatTranscriptUiState())
 
-    private fun show(first: ChatTranscriptUiState, dark: Boolean = true) {
+    private fun show(first: ChatTranscriptUiState, dark: Boolean = true, motion: Boolean = false) {
         state = first
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
+            TroupeTheme(dark = dark, reducedMotion = !motion) {
                 CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = START + 72_000, agentName = "Claude Code")) {
                     Column(Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg)) {
                         BackTopBar(title = "Fix the flaky login test", subtitle = "Claude Code · troupe-web", onBack = {})
@@ -263,6 +263,33 @@ class TurnEndTest {
         text("Working for").assertIsDisplayed()
         step("check-2-190").assertDoesNotExist()
         text("Prompt 2").assertIsDisplayed()
+    }
+
+    /** With motion on: the rows on screen hold still and the fold closes over them, from below. */
+    @Test
+    fun aTapInTheMiddleFoldsOverTheRowsOnScreen() {
+        show(chat(turn(1, 60, failed = (1..60 step 2).toSet(), reply = LONG_REPLY)), motion = true)
+        scrollToTop()
+        text("Worked").performClick()
+        composeRule.waitForIdle()
+        drag(-400)
+        drag(-400)
+        val name = (1..60 step 2).map { "Failed, Ran check-1-$it," }.first {
+            val card = composeRule.onNodeWithContentDescription(it, substring = true)
+            card.isDisplayed() && topOf(card) > 160f
+        }
+        val before = topOf(composeRule.onNodeWithContentDescription(name, substring = true))
+
+        composeRule.mainClock.autoAdvance = false
+        text("Worked for").performClick()
+        repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
+        capture("tap_48ms")
+        assertNear(before, topOf(composeRule.onNodeWithContentDescription(name, substring = true)))
+        composeRule.mainClock.autoAdvance = true
+        composeRule.waitForIdle()
+        capture("tap_folded")
+        text("Worked for").assertIsDisplayed()
+        text("Paragraph 1 ").assertIsDisplayed()
     }
 
     // ---- the start of a chat -----------------------------------------------------------------
