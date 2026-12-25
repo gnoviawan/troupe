@@ -440,12 +440,12 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
 
 /// What the started process has in CODEX_CONFIG.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn codex_starts_with_its_web_search_off_unless_it_may_run_commands() {
+async fn codex_starts_without_search_and_apps_unless_it_may_run_commands() {
     let Some(mock) = Mock::new().await else {
         return;
     };
     let file = mock.dir.join("codex-config");
-    let filled = r#"{"web_search": "live", "model": "m", "note": "costs $5"}"#;
+    let filled = r#"{"web_search": "live", "features": {"apps": true, "x": true}, "note": "$5"}"#;
     let run = |agent: &'static str, tool: ToolKind, value: &'static str| {
         let (mock, file) = (&mock, &file);
         async move {
@@ -468,14 +468,16 @@ async fn codex_starts_with_its_web_search_off_unless_it_may_run_commands() {
 
     let (started, seen) = run("codex-acp", ToolKind::Read, "").await;
     assert_eq!(started, Ok("mode=read-only".to_string()));
-    assert_eq!(parsed(seen), serde_json::json!({"web_search": "disabled"}));
+    let mut off = serde_json::json!({
+        "web_search": "disabled", "features": {"apps": false, "connectors": false}
+    });
+    assert_eq!(parsed(seen), off);
 
     let (started, seen) = run("codex-acp", ToolKind::Read, filled).await;
     assert_eq!(started, Ok("mode=read-only".to_string()));
-    let kept = serde_json::json!({
-        "web_search": "disabled", "model": "m", "note": "costs $5"
-    });
-    assert_eq!(parsed(seen), kept);
+    off["features"]["x"] = true.into();
+    off["note"] = "$5".into();
+    assert_eq!(parsed(seen), off);
 
     let (started, seen) = run("codex-acp", ToolKind::Read, "{secret").await;
     let error = started.expect_err("a broken value fails the start");
@@ -485,8 +487,8 @@ async fn codex_starts_with_its_web_search_off_unless_it_may_run_commands() {
     assert!(!text.contains("secret"), "{text}");
     assert_eq!(seen, None, "the agent was started");
 
-    // With `execute` the search is as the user has it. Others have none.
-    let live = r#"{"web_search": "live"}"#;
+    // With `execute` both are as the user has them. Others have none.
+    let live = r#"{"web_search": "live", "features": {"apps": true}}"#;
     for (agent, tool) in [
         ("codex-acp", ToolKind::Execute),
         ("house-agent", ToolKind::Read),

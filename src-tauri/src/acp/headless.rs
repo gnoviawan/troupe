@@ -14,7 +14,7 @@ use agent_client_protocol::schema::v1::ToolKind;
 use super::approval_reach::registry_id;
 use super::session::ToolAllowlist;
 
-pub(crate) mod codex_search;
+pub(crate) mod codex_config;
 
 /// How a session runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rul
         // In `read-only` its commands read the whole disk unasked, which must not
         // meet a way out, and one the user allowed for good in any session runs
         // outside the sandbox. With `execute` the step has all of that. Without
-        // it [`codex_search`] is off as well.
+        // it [`codex_config`] takes two more ways out.
         "codex-acp" if !runs && any(&[ToolKind::Other, ToolKind::Think, ToolKind::Fetch]) => Err(
             "Codex reads every file on this computer without asking, so a step that lets it fetch from the network or use other tools also has to allow running commands (full access); allow that, turn those tools off, or use another agent",
         ),
