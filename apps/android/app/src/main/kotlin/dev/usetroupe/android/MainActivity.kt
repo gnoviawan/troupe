@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -19,6 +20,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.composer.LocalDictationSettings
+import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.AboutThisPhone
@@ -84,6 +87,7 @@ class MainActivity : ComponentActivity() {
                             computers = hostsVm.picker.map { picker -> picker.hosts.map(ShellMapping::settingsComputer) },
                             workspace = c.sessions.workspace,
                             connectionReport = { ConnectionReport.build(c.hosts, c.sessions) },
+                            dictationLanguage = c.dictation.language.map { dictationLanguageName(applicationContext, it) },
                         )
                     },
                     files = viewModel { FilesViewModel(c.sessions, computerName = { shellVm.state.value.host?.name }) },
@@ -95,12 +99,14 @@ class MainActivity : ComponentActivity() {
                     // A cold start from a pairing link; a recreated activity already handled it.
                     if (savedInstanceState == null) intent?.let(::handleLink)
                 }
-                TroupeApp(
-                    vms = vms,
-                    lastChat = { c.appState.load().chatId },
-                    onOpenUrl = ::openExternal,
-                    onExit = { moveTaskToBack(true) },
-                )
+                CompositionLocalProvider(LocalDictationSettings provides c.dictation) {
+                    TroupeApp(
+                        vms = vms,
+                        lastChat = { c.appState.load().chatId },
+                        onOpenUrl = ::openExternal,
+                        onExit = { moveTaskToBack(true) },
+                    )
+                }
             }
         }
     }

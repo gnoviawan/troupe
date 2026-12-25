@@ -87,7 +87,7 @@ fun NewChatLauncherScreen(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     autoFocus: Boolean = true,
-    voice: VoiceInput = rememberVoiceInput(),
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
 ) {
     val colors = TroupeTheme.colors
     BackHandler { onEvent(LauncherEvent.Close) }
@@ -119,11 +119,7 @@ fun NewChatLauncherScreen(
                 val listening = voice.phase as? VoicePhase.Listening
                 if (listening != null) {
                     ComposerCard {
-                        VoiceWaveRow(listening)
-                        VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
-                            val words = voice.use()
-                            if (words.isNotBlank()) onEvent(LauncherEvent.DraftChanged(state.draft.insertDictation(words)))
-                        })
+                        DictationPanel(voice, listening) { words -> onEvent(LauncherEvent.DraftChanged(state.draft.insertDictation(words))) }
                     }
                 } else ComposerCard {
                     state.banner?.let { LauncherBannerView(it, onEvent) }

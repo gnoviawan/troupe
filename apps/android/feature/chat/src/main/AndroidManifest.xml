@@ -13,6 +13,10 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Voice search names the receiver that lists its languages, asked before Android 13. -->
+        <intent>
+            <action android:name="android.speech.action.WEB_SEARCH" />
+        </intent>
     </queries>
 
     <application>

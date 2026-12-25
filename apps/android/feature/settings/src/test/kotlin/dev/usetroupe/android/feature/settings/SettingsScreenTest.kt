@@ -43,6 +43,7 @@ class SettingsScreenTest {
         ),
         project = SettingsProject("p", "troupe-web", "/home/gn/work/troupe-web"),
         theme = ThemeChoice.System,
+        dictationLanguage = "Indonesian",
         version = "0.1.0",
         build = "1042",
     )
@@ -72,6 +73,8 @@ class SettingsScreenTest {
             "troupe-web",
             "Appearance",
             "System",
+            SettingsCopy.DICTATION,
+            "Indonesian",
             "Notifications",
             SettingsCopy.NOTIFY_NEEDS_YOU,
             SettingsCopy.NOTIFICATIONS_OFF,
@@ -109,6 +112,16 @@ class SettingsScreenTest {
         composeRule.onNodeWithText("Dark").performClick()
 
         assertEquals(listOf(SettingsEvent.SetTheme(ThemeChoice.Light), SettingsEvent.SetTheme(ThemeChoice.Dark)), events)
+    }
+
+    @Test
+    fun theDictationRowOpensTheLanguageSheetAndIsGoneWithoutARecognizer() {
+        var state by mutableStateOf(signedIn)
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { SettingsScreen(state) { events += it } } }
+        composeRule.onNodeWithText("Indonesian", substring = true).performScrollTo().performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenDictationLanguage), events)
+        state = signedIn.copy(dictationLanguage = null)
+        composeRule.onNodeWithText(SettingsCopy.DICTATION).assertDoesNotExist()
     }
 
     @Test

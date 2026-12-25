@@ -49,6 +49,7 @@ import dev.usetroupe.android.feature.chat.files.FileViewScreen
 import dev.usetroupe.android.feature.chat.files.HistoryScreen
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.DictationLanguageSetting
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
@@ -106,6 +107,7 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalSessionScreen
 import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
 import dev.usetroupe.android.ui.TerminalNav
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.FilesNav
@@ -445,6 +447,7 @@ fun TroupeApp(
                         Route.Settings -> {
                             val state by vms.settings.state.collectAsStateWithLifecycle()
                             SettingsScreen(state, vms.settings::onEvent)
+                            DictationLanguageSetting(state.choosingDictationLanguage, onDismiss = { vms.settings.onEvent(SettingsEvent.CloseDictationLanguage) })
                         }
                         Route.Computers -> {
                             val state by vms.hosts.picker.collectAsStateWithLifecycle()
