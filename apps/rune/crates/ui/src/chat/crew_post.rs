@@ -12,7 +12,7 @@ use crate::type_::{TEXT_TOUCH, TEXT_XS};
 pub fn glyph(post: &Post<'_>) -> &'static Icon {
     match post.kind {
         Kind::Routine => &i::CALENDAR_CLOCK,
-        Kind::HandOff if matches!(post.hand_off(), Some(HandOff::From { .. })) => &i::ARROW_DOWN_LEFT,
+        Kind::HandOff if matches!(post.hand_off(|_| false), Some(HandOff::From { .. })) => &i::ARROW_DOWN_LEFT,
         Kind::HandOff => &i::ARROW_RIGHT_LEFT,
         Kind::Group => &i::USERS,
         Kind::Idea => &i::LIGHTBULB,

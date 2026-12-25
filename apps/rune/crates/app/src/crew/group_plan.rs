@@ -161,7 +161,7 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .children(steps.iter().map(|step| step_row(p, step)).collect::<Vec<_>>())
     });
     let why = match asked.state {
-        TurnState::Failed => Some(words::failure_words(asked)),
+        TurnState::Failed => Some(p.s.failure_words(asked)),
         TurnState::Queued => Some(words::waiting_words(asked)),
         _ => None,
     };

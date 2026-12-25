@@ -2,10 +2,12 @@
 
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting};
 
-/// The word at the end of a plan card's row. `needs` says the turn waits for the user.
+/// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
+/// done the host says that only of the member's chat, which can be about something newer.
 #[must_use]
 pub fn state_word(turn: &Turn, needs: bool) -> &'static str {
     match turn.state {
+        TurnState::Done if needs => "Chat needs you",
         _ if needs => "Needs you",
         TurnState::Queued => "Waiting",
         TurnState::Running => "Writing",
@@ -41,9 +43,17 @@ pub fn waiting_words(turn: &Turn) -> String {
     }
 }
 
-/// Why a turn did not finish, in one sentence or two.
+/// "Raka needs you", at the turn that waits, with [`state_word`]'s care for one that is done.
 #[must_use]
-pub fn failure_words(turn: &Turn) -> String {
+pub fn needs_words(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    if turn.state == TurnState::Done { format!("{name}'s chat needs you") } else { format!("{name} needs you") }
+}
+
+/// Why a turn did not finish, in one sentence or two. `asking_group` is the turn's group while it is
+/// on "Ask me first": only then can its setting be what stopped the turn.
+#[must_use]
+pub fn failure_words(turn: &Turn, asking_group: Option<&str>) -> String {
     let name = &turn.member_name;
     match turn.reason.as_deref() {
         Some("member_gone") => format!("{name} isn't on the crew any more."),
@@ -62,14 +72,13 @@ pub fn failure_words(turn: &Turn) -> String {
         Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
         Some("account_move_failed") => format!("{name}'s work couldn't go on after an account change."),
         Some("cannot_ask_first") => {
-            let instead = match turn.group_id {
-                Some(_) => "set this group to \"Just do it\"".to_owned(),
-                None => format!("set {name} to \"Just do it\""),
+            // The reason does not say who has them ask: the group, their own setting, or a sub-agent
+            // that still works for another group. The host writes that into the chat.
+            let next = match asking_group {
+                Some(group) => format!("Give {name} another agent, or set {group} to \"Just do it\"."),
+                None => format!("{name}'s chat says why."),
             };
-            format!(
-                "Nothing was sent: {name} has to ask you first here, and {name}'s agent couldn't be set to do that. \
-                 Give {name} another agent, or {instead}."
-            )
+            format!("Nothing was sent: {name}'s agent couldn't be set to ask you first. {next}")
         }
         Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
         // "turn_failed", none, and what a newer host may add.

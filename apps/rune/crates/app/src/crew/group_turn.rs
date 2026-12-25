@@ -40,7 +40,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     match turn.state {
         TurnState::Running if !needs => parts.push(writing(p, turn)),
         TurnState::Queued => parts.push(note(p, words::waiting_words(turn))),
-        TurnState::Failed => parts.push(ended(p, turn, words::failure_words(turn))),
+        TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
         TurnState::Stopped => parts.push(ended(p, turn, "Stopped.".to_owned())),
         TurnState::Done if empty => parts.push(note(p, format!("{} finished without a message.", turn.member_name))),
         TurnState::Other if empty => parts.push(note(p, words::state_word(turn, false).to_owned())),
@@ -185,7 +185,7 @@ fn blocked(p: &Page, turn: &Turn) -> El {
         .border(1.0, c.border)
         .child(rune::el().size(6.0, 6.0).radius(3.0).fill(c.warning))
         .child(
-            text(format!("{} needs you", turn.member_name)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
+            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
         )
         .children(p.open_chat(turn))
 }

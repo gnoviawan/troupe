@@ -86,7 +86,7 @@ pub fn view(
             };
             content = content.child(marker);
             // What a person wrote in a group is their message here too.
-            if post.kind != Kind::Group || post.hand_off().is_some() || post.body.is_empty() {
+            if post.kind != Kind::Group || post.hand_off(|_| true).is_some() || post.body.is_empty() {
                 continue;
             }
             words = post.body.to_owned();

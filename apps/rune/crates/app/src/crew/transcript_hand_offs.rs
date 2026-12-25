@@ -105,7 +105,8 @@ impl<'a> HandedOff<'a> {
 
     /// The row that stands for a post about a group or a hand-off. None for any other post.
     pub fn marker(&self, post: &Post<'_>, id: &str, time: &str) -> Option<El> {
-        let says = post.hand_off();
+        let turn = model::crew_posts::turn_id(id);
+        let says = post.hand_off(|name| self.group(turn.as_deref(), name).is_some());
         let (words, place) = match (post.kind, says) {
             (Kind::Group, None) => {
                 // The detailed view names the kind of turn too (mockup 13).
@@ -118,7 +119,6 @@ impl<'a> HandedOff<'a> {
             }
             _ => return None,
         };
-        let turn = model::crew_posts::turn_id(id);
         let group = place.and_then(|name| self.group(turn.as_deref(), name));
         let slug = if post.kind == Kind::Group { "group" } else { "hand-off" };
         let line = self.line(id, ui::chat::crew_post::glyph(post), format!("{words} · {time}"), group);

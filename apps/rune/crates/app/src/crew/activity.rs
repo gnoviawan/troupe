@@ -5,7 +5,6 @@ use model::crew::{CrewMemberView, CrewPage};
 use model::crew_activity::{self as activity, Filter, Row, What};
 use model::crew_handoffs::{self, placed};
 use model::crew_requests::ApprovalRequest;
-use model::crew_room_words::failure_words;
 use model::crew_rooms::Turn;
 use model::crew_routines::{RoutineRun, Status, runs_cut};
 use rune::{El, col, el, icon, row, text};
@@ -319,7 +318,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
         What::Capped(_) => (String::new(), false),
         What::NotDone(turn) => {
             let group = turn.group_id.as_deref().and_then(|id| s.group_named(id));
-            let why = failure_words(turn);
+            let why = s.failure_words(turn);
             let why = placed(group.map(|group| group.name.as_str()), why.trim_end_matches('.'));
             (if action(s, entry).is_some() { format!("{why} · {when}") } else { why }, false)
         }

@@ -85,9 +85,10 @@ fn counted(line: &str, start: &str, ends: [&str; 2]) -> Option<usize> {
 
 impl<'a> Post<'a> {
     /// What the post says about hand-offs. None for one that says nothing about them, and for a
-    /// line a newer host words otherwise.
+    /// line a newer host words otherwise. `is_group` knows the groups: a limit nobody had answered
+    /// before names either a group or who was asked.
     #[must_use]
-    pub fn hand_off(&self) -> Option<HandOff<'a>> {
+    pub fn hand_off(&self, is_group: impl Fn(&str) -> bool) -> Option<HandOff<'a>> {
         let more = |line| counted(line, "The user lets you try ", [" more hand-off.", " more hand-offs."]);
         match self.kind {
             Kind::Group => more(self.body).map(|count| HandOff::More { count, group: Some(self.name) }),
@@ -107,7 +108,8 @@ impl<'a> Post<'a> {
                         names.push(name);
                     }
                 }
-                let group = (names.join(", ") != place).then_some(place);
+                let in_group = if names.is_empty() { is_group(place) } else { names.join(", ") != place };
+                let group = in_group.then_some(place);
                 let first = self.body.lines().next().unwrap_or_default();
                 Some(match counted(first, "They stopped after ", [" hand-off.", " hand-offs."]) {
                     Some(count) => HandOff::Limit { count, group },
