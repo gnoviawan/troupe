@@ -1618,6 +1618,7 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-group-new-phone", crew::group_new_phone_scene),
             ("crew-group-about", crew::group_about_scene),
             ("crew-group-about-phone", crew::group_about_phone_scene),
+            ("crew-group-about-asks", crew::group_about_asks_scene),
             ("crew-group-empty-rail", crew::group_empty_rail_scene),
             ("crew-group", crew::group_chat_scene),
             ("crew-group-phone", crew::group_chat_phone_scene),

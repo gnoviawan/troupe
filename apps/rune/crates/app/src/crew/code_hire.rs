@@ -2,7 +2,7 @@
 //! Code's share it. The host's profiles are read when the choice is opened, never at boot.
 
 use client::link::Status;
-use model::crew_asks::{Asks, setup_asks};
+use model::crew_asks::{Asks, AsksView, hire_says};
 use model::crew_profile::{Profile, profiles};
 use rune::{El, TextEdit, col, icon, row, text};
 use serde_json::{Value, json};
@@ -68,11 +68,11 @@ impl Editor {
     }
 
     /// How much a hire's agent asks: from the profile's mode and options while it runs on the
-    /// profile's agent, else from how that agent starts.
-    pub(super) fn asks(&self) -> Asks {
+    /// profile's agent, else from how that agent starts. `host` is the host's own word on it.
+    pub(super) fn asks(&self, host: Option<&AsksView>) -> Asks {
         let copy = self.profile.as_ref().filter(|p| p.agent_id == self.agent);
         let options = copy.into_iter().flat_map(|p| &p.options);
-        setup_asks(&self.agent, copy.and_then(|p| p.mode.as_deref()), options.map(|(id, value)| (id.as_str(), value.as_str())))
+        hire_says(host, &self.agent, copy.and_then(|p| p.mode.as_deref()), options.map(|(id, value)| (id.as_str(), value.as_str())))
     }
 
     /// Writes the role, unless the user has typed one.
@@ -153,7 +153,7 @@ impl State {
 
     pub(super) fn hire_profiles_reply(&mut self, result: Result<Option<Value>, WsError>) {
         self.crew_ui.profiles = match result {
-            Ok(view) => Profiles::Ready(profiles(&view.unwrap_or_default())),
+            Ok(view) => Profiles::Ready(profiles(&view.unwrap_or_default(), self.crew.asks.as_ref())),
             Err(e) if unknown_read(&e) => {
                 log::warn!("[crew] this host does not list sub-agent profiles: {}", e.code);
                 Profiles::Hidden

@@ -2,6 +2,8 @@
 //! the user and what runs next (mockup 47). The live parts are Today's own.
 
 use model::crew::CrewMemberView;
+use model::crew_asks::Level;
+use model::crew_profile::Profile;
 use model::crew_routines::{RunStatus, runs_cut};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -95,6 +97,23 @@ fn workspace_button(s: &State, t: &'static Tokens, phone: bool) -> El {
         .on_press(|s: &mut State| s.switch_workspace(model::crew::WorkspaceMode::Crew))
 }
 
+const COPIES: &str = "Copies the agent, model and options, but not what it may do without asking.";
+
+/// How many profiles run on an agent that the host cannot set to ask, so a new teammate on it
+/// would be sent nothing.
+fn cannot_ask(s: &State, profiles: &[Profile]) -> String {
+    let never = |p: &&Profile| {
+        let reach = s.crew.asks.as_ref().and_then(|asks| asks.agent(&p.agent_id));
+        reach.is_some_and(|reach| reach.level == Level::Never)
+    };
+    let mut cannot = profiles.iter().filter(never);
+    match (cannot.next(), cannot.count()) {
+        (None, _) => String::new(),
+        (Some(one), 0) => format!(" The agent of {} can't ask you first.", one.id),
+        (Some(_), more) => format!(" The agents of {} of them can't ask you first.", more + 1),
+    }
+}
+
 /// Nobody is hired: three ways to start.
 fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: bool) -> El {
     let c = &t.colors;
@@ -117,13 +136,13 @@ fn first_run(s: &State, t: &'static Tokens, pick: Start, stacked: bool, phone: b
     let (count, about) = if profiles.is_empty() {
         let about = match &s.crew_ui.profiles {
             Profiles::Ready(_) => "None on this computer yet. Settings has a page to add them.",
-            _ => "Copies the agent, model and options, but not what it may do without asking.",
+            _ => COPIES,
         };
         ("Profiles".to_owned(), about.to_owned())
     } else {
         let count = format!("{} profile{}", profiles.len(), if profiles.len() == 1 { "" } else { "s" });
         let names = model::crew_profile::names(profiles);
-        (count, format!("{names}. Copies the agent, model and options, but not what it may do without asking."))
+        (count, format!("{names}. {COPIES}{}", cannot_ask(s, profiles)))
     };
     let mut cards = vec![start_card(
         t,

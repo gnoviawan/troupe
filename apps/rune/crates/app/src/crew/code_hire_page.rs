@@ -220,7 +220,7 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .justify_center()
         .child(super::code_chat::runs_tag(s, t, &e.agent, &e.model.text, false))
         .children((apps > 0).then(|| super::code_chat::apps_tag(t, apps, false)))
-        .child(super::code_chat::asks_tag(t, e.allow, e.asks(), false));
+        .child(super::code_chat::asks_tag(t, e.allow, e.asks(s.crew.asks.as_ref()), false));
     let card = col()
         .w_full()
         .px(16.0)

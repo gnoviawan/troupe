@@ -435,6 +435,47 @@ fn a_member_whose_agent_never_asks_is_named() {
 }
 
 #[test]
+fn the_hosts_word_on_each_member_stands_under_ask_me_first() {
+    let mut rt = runtime_with(live(crew::group_about_asks_scene), DESKTOP);
+    let notes = [
+        "Raka can't work here: Raka's agent has no way to ask you first.",
+        "Mia only answers here.",
+        "Troupe can't be sure that Bima asks before everything.",
+        "It doesn't hold back a sub-agent with a mode of its own",
+    ];
+    for words in notes {
+        assert!(says(&rt, words), "{words}");
+    }
+    assert!(!present(&rt, "crew-group-asks-older") && !says(&rt, "Nina can't"));
+    tap(&mut rt, "crew-group-acts-allow");
+    assert!(notes.iter().all(|words| !says(&rt, words)), "nobody is asked to ask");
+}
+
+#[test]
+fn beside_the_conversation_stands_only_who_the_setting_does_not_do_for() {
+    let mut s = live(crew::group_about_asks_scene);
+    s.close_group_about();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-never-asks-raka-side") && present(&rt, "crew-group-only-answers-mia-side"));
+    assert!(!present(&rt, "crew-group-asks-unsure-side") && !present(&rt, "crew-group-asks-limits-side"));
+}
+
+#[test]
+fn a_host_that_makes_no_group_ask_does_not_read_as_if_it_did() {
+    let words = "This Troupe server doesn't make the members of a group ask.";
+    let mut s = about();
+    for asks in [json!(null), json!({"members": {}, "agents": {}})] {
+        let mut delta = view(&s, &json!([shop(json!({}))]));
+        delta["asks"] = asks;
+        s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta });
+        assert!(s.crew.asks.as_ref().is_none_or(|asks| !asks.holds_groups()));
+    }
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-asks-older") && says(&rt, words));
+    assert!(!present(&rt, "crew-group-asks-limits"));
+}
+
+#[test]
 fn a_view_only_device_reads_everything_and_changes_nothing() {
     let mut s = about();
     s.device_trust.list.current_device_access = Some(DeviceAccess::ViewOnly);

@@ -23,6 +23,9 @@ pub(super) fn crew(s: &mut State, groups: Value) {
                 member("leo", "Leo", "Inbox", "2.6.0.0.3"),
             ],
             "groups": groups,
+            "asks": {"members": {}, "agents": {}, "groups": {"shop-team": {
+                "nina": {"level": "first"}, "raka": {"level": "first"}, "mia": {"level": "first"}, "bima": {"level": "first"},
+            }}},
         }))
         .expect("scene crew");
 }
@@ -60,6 +63,16 @@ pub fn group_about_scene(s: &mut State) {
     crew(s, groups());
     s.crew.open_page(CrewPage::Group { id: "shop-team".into() });
     s.open_group_about("shop-team");
+}
+
+/// `--scene crew-group-about-asks`: the same page, where not everyone can ask first.
+pub fn group_about_asks_scene(s: &mut State) {
+    group_about_scene(s);
+    let asks = json!({"groups": {"shop-team": {
+        "nina": {"level": "first"}, "raka": {"level": "never"}, "mia": {"level": "first", "readOnly": true},
+        "bima": {"level": "some"},
+    }}});
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
 }
 
 /// `--scene crew-group-about-phone`: the same page, for a narrow window.

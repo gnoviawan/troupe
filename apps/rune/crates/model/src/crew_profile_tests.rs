@@ -15,7 +15,7 @@ fn reviewer() -> Value {
 }
 
 fn one(profile: Value) -> Profile {
-    profiles(&view(json!([profile]))).pop().expect("a profile")
+    profiles(&view(json!([profile])), None).pop().expect("a profile")
 }
 
 fn with(key: &str, value: Value) -> Profile {
@@ -58,6 +58,25 @@ fn only_a_mode_known_to_ask_first_is_copied() {
         let profile = with("mode", json!(mode));
         assert_eq!(profile.left_out, [format!("the {mode} mode")]);
         assert_eq!(hired(&profile, "assistant")["brain"]["mode"], Value::Null, "{mode}");
+    }
+}
+
+#[test]
+fn the_hosts_word_on_a_mode_counts_and_not_its_name() {
+    let asks = json!({"agents": {
+        "assistant": {"level": "some", "mode": "approve"},
+        "coder": {"level": "never", "mode": "ask"},
+    }});
+    let asks = AsksView::read(Some(&asks));
+    let copied = |agent: &str, mode: &str| {
+        let mut profile = reviewer();
+        profile["agentId"] = json!(agent);
+        profile["mode"] = json!(mode);
+        profiles(&view(json!([profile])), asks.as_ref()).pop().expect("a profile").mode
+    };
+    assert_eq!(copied("acp-registry:assistant", "approve").as_deref(), Some("approve"));
+    for (agent, mode) in [("assistant", "plan"), ("coder", "ask"), ("nobody-knows", "ask")] {
+        assert_eq!(copied(agent, mode), None, "{agent} {mode}");
     }
 }
 
@@ -106,9 +125,9 @@ fn a_profile_whose_agent_is_gone_is_listed_as_not_installed() {
 fn an_agents_made_up_default_and_a_broken_profile_are_left_out() {
     let mut made_up = reviewer();
     made_up["implicit"] = json!(true);
-    let list = profiles(&view(json!([made_up, {"id": "no-agent"}, reviewer()])));
+    let list = profiles(&view(json!([made_up, {"id": "no-agent"}, reviewer()])), None);
     assert_eq!(list.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["reviewer"]);
-    assert!(profiles(&json!({})).is_empty());
+    assert!(profiles(&json!({}), None).is_empty());
 }
 
 #[test]

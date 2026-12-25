@@ -1,12 +1,13 @@
 //! Hiring from a sub-agent profile: what a teammate copies from one. A copy stays a copy: later
 //! edits to the profile do not reach the teammate. A mode is copied only when it is known to ask
-//! before acting; the rest is left out and named, so the form can say so.
+//! before acting; the rest is left out and named, so the form can say so. What a mode does is the
+//! host's word (`asks.agents`), and only a host that does not say it is judged by the mode's name.
 
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::crew_asks::{Asks, mode_asks, normalized, option_asks};
+use crate::crew_asks::{Asks, AsksView, mode_asks, normalized, option_asks};
 use crate::settings::subagents::{self as rules, Object};
 
 /// One profile the hire form offers.
@@ -30,19 +31,23 @@ fn words(profile: &Object, key: &str) -> String {
     profile.get(key).and_then(Value::as_str).unwrap_or_default().trim().to_owned()
 }
 
-/// A session mode known to do nothing unasked. One nobody knows counts as acting unasked.
-fn asks_first(mode: &str) -> bool {
-    mode_asks(mode) <= Asks::First
+/// Whether a new teammate on `agent` may keep `mode`: the host has the agent ask in it. One it
+/// does not name counts as acting unasked.
+fn asks_first(asks: Option<&AsksView>, agent: &str, mode: &str) -> bool {
+    asks.map_or_else(|| mode_asks(mode) <= Asks::First, |asks| asks.asking_mode(agent, mode))
 }
 
 /// Whether a config option may be copied. One that decides when the agent asks must be known to
 /// ask.
-fn option_asks_first(id: &str, value: &str) -> bool {
+fn option_asks_first(asks: Option<&AsksView>, agent: &str, id: &str, value: &str) -> bool {
+    if normalized(id) == "mode" {
+        return asks_first(asks, agent, value);
+    }
     option_asks(id, value).is_none_or(|asks| asks <= Asks::First)
 }
 
 impl Profile {
-    fn of(view: &Object) -> Option<Profile> {
+    fn of(view: &Object, asks: Option<&AsksView>) -> Option<Profile> {
         // Every agent has a profile the host makes up. It holds nothing "Runs on" does not.
         if view.get("implicit") == Some(&json!(true)) {
             return None;
@@ -59,9 +64,9 @@ impl Profile {
             .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
             .collect();
         let (options, dropped): (BTreeMap<String, String>, BTreeMap<String, String>) =
-            all.into_iter().partition(|(key, value)| option_asks_first(key, value));
+            all.into_iter().partition(|(key, value)| option_asks_first(asks, &agent_id, key, value));
         let mode = words(view, "mode");
-        let (mode, lax) = if mode.is_empty() || asks_first(&mode) { (mode, String::new()) } else { (String::new(), mode) };
+        let (mode, lax) = if mode.is_empty() || asks_first(asks, &agent_id, &mode) { (mode, String::new()) } else { (String::new(), mode) };
         let mut left_out = Vec::new();
         if words(view, "approvals") == "allowAll" {
             left_out.push("allow everything".to_owned());
@@ -109,10 +114,11 @@ impl Profile {
     }
 }
 
-/// The profiles of a `subagent_settings_get` view, in the host's order.
+/// The profiles of a `subagent_settings_get` view, in the host's order. `asks` is the host's word
+/// on what its agents ask.
 #[must_use]
-pub fn profiles(view: &Value) -> Vec<Profile> {
-    rules::profiles_of(view).iter().filter_map(Profile::of).collect()
+pub fn profiles(view: &Value, asks: Option<&AsksView>) -> Vec<Profile> {
+    rules::profiles_of(view).iter().filter_map(|profile| Profile::of(profile, asks)).collect()
 }
 
 /// "reviewer, docs-writer, triage", then how many more.

@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use model::crew::{CrewMemberView, CrewPage, MemberChat, WorkspaceMode};
-use model::crew_asks::{Asks, member_asks};
+use model::crew_asks::{Asks, member_says};
 use rune::{El, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
@@ -89,6 +89,7 @@ pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
         Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Set to ask first"),
         Asks::SomeThings => (&i::SHIELD_ALERT, "Asks sometimes"),
         Asks::Never => (&i::ZAP, "Never asks"),
+        Asks::Cannot => (&i::SHIELD_ALERT, "Can't ask first"),
     };
     let mark = icon(mark, 14.0).color(t.colors.muted_foreground).a11y_hidden();
     tag(t, mark, words.to_owned(), phone).key("crew-asks-tag").label(words)
@@ -142,7 +143,15 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
         [m.job.as_str(), if hired { "hired just now" } else { "" }].into_iter().filter(|words| !words.is_empty()).collect();
     let apps = m.rest.get("mcpServers").and_then(Value::as_array).map_or(0, Vec::len);
     let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
-    let asks = member_asks(m);
+    let asks = member_says(s.crew.asks.as_ref(), m);
+    // The agent did not take the member's own mode back after a turn that had to ask.
+    let held = s.crew.asks.as_ref().filter(|_| allow).and_then(|asks| asks.held_back(&m.id));
+    let held = |phone: bool| {
+        held.as_ref().map(|words| {
+            let mark = icon(&i::SHIELD_ALERT, 14.0).color(c.muted_foreground).a11y_hidden();
+            tag(t, mark, words.clone(), phone).key("crew-held-tag").label(words.clone())
+        })
+    };
     let tags = (!phone).then(|| {
         row()
             .gap(8.0)
@@ -150,6 +159,7 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
             .child(member_runs(s, t, m, false))
             .children((apps > 0).then(|| apps_tag(t, apps, false)))
             .child(asks_tag(t, allow, asks, false))
+            .children(held(false))
     });
     let id = m.id.clone();
     let card = row()
@@ -182,7 +192,7 @@ pub(crate) fn member_card(s: &State, t: &'static Tokens, session: &str, phone: b
                         .truncate()
                 }))
                 .children(phone.then(|| {
-                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, asks, true))
+                    row().pt(4.0).gap(6.0).flex_wrap().child(member_runs(s, t, m, true)).child(asks_tag(t, allow, asks, true)).children(held(true))
                 })),
         )
         .children(tags)
