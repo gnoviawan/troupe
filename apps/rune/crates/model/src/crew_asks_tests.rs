@@ -105,6 +105,9 @@ fn a_group_is_only_known_where_the_host_names_it() {
     assert_eq!(new("kilo", "plan"), None, "the host may keep it, and nothing here says what it does");
     assert_eq!(new("acp-registry:opencode", "plan"), Some((Level::Never, false)));
     assert_eq!(new("claude-acp", ""), Some((Level::Some, false)));
+    let with = |id: &str, value: &str| host.in_new_group(&member(json!({"agentId": "kilo", "configOptions": {id: value}}))).is_some();
+    assert!(!with("auto_approve", "true") && with("auto_approve", "false"));
+    assert!(with("sandbox", "off"), "it may still ask");
     assert_eq!(new("my-agent", ""), None);
     let older = AsksView::read(Some(&json!({"members": {}, "agents": {}}))).expect("a view");
     assert!(!older.holds_groups());

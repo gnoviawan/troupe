@@ -55,7 +55,7 @@ pub fn option_asks(id: &str, value: &str) -> Option<Asks> {
     if id == "mode" {
         return Some(mode_asks(value));
     }
-    if !["permission", "approval", "sandbox"].iter().any(|word| id.contains(word)) {
+    if !["permission", "approv", "sandbox"].iter().any(|word| id.contains(word)) {
         return None;
     }
     let on = match normalized(value).as_str() {
@@ -203,15 +203,17 @@ impl AsksView {
     /// What a member will do in a group that asks and that the host does not have yet. None when that
     /// is not known. The host keeps a mode chosen for them that asks about everything, and only it
     /// can tell which do: here a mode known to act unasked is sure to give way to the agent's asking
-    /// one, and any other leaves it open. An agent that never asks does not with any mode.
+    /// one, and any other leaves it open. So does an option that turns every question off, such as
+    /// `auto_approve`. An agent that never asks does not with any mode.
     #[must_use]
     pub fn in_new_group(&self, member: &CrewMemberView) -> Option<&Reach> {
-        let (agent, mode, options) = brain(member);
+        let (agent, mode, mut options) = brain(member);
         let reach = self.agent(agent)?;
-        let as_option = options.filter(|(id, _)| normalized(id) == "mode").map(|(_, value)| value);
-        let open = mode.into_iter().chain(as_option).any(|mode| {
-            !mode.is_empty() && !self.asking_mode(agent, mode) && mode_asks(mode) <= Asks::Unsaid
-        });
+        let kept = |mode: &str| !mode.is_empty() && !self.asking_mode(agent, mode) && mode_asks(mode) <= Asks::Unsaid;
+        // Without a sandbox the agent may still ask.
+        let silences = |id: &str, value: &str| !normalized(id).contains("sandbox") && option_asks(id, value) == Some(Asks::Never);
+        let open = mode.is_some_and(kept)
+            || options.any(|(id, value)| if normalized(id) == "mode" { kept(value) } else { silences(id, value) });
         (reach.level == Level::Never || !open).then_some(reach)
     }
 

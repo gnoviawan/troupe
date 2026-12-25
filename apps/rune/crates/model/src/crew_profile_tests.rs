@@ -90,6 +90,7 @@ fn only_an_approval_option_known_to_ask_first_is_copied() {
         ("sandbox", "off"),
         ("skip_permissions", "true"),
         ("auto_approval", "on"),
+        ("auto_approve", "true"),
         ("permission_level", "brand-new"),
     ];
     for (id, value) in lax {
