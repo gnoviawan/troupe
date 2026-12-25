@@ -191,20 +191,25 @@ class LauncherViewModel(
      * (Home can type before it picks where), and so do the agent, model and effort picks. A
      * [draft] replaces it, as a starter does.
      */
-    fun open(projectId: String?, draft: String? = null) = target(projectId, draft?.let(::ComposerDraft))
-
-    /** Opens the launcher on [projectId] with [file] picked, as the `@` menu writes it. */
-    fun mention(projectId: String, file: FileMention) = target(projectId, ComposerDraft().pick(0, 0, file.token))
-
-    private fun target(projectId: String?, draft: ComposerDraft?) {
+    fun open(projectId: String?, draft: String? = null) {
         if (opened && local.value.projectId == projectId && draft == null) return
+        target(projectId) { kept -> draft?.let(::ComposerDraft) ?: kept }
+    }
+
+    /**
+     * Opens the launcher on [projectId] with [file] picked after what is already typed. Pills of
+     * another project stay: they carry absolute paths, so they still name the same files.
+     */
+    fun mention(projectId: String, file: FileMention) = target(projectId) { it.pickAtEnd(file.token) }
+
+    private fun target(projectId: String?, draft: (ComposerDraft) -> ComposerDraft) {
         opened = true
         local.update {
             LauncherLocal(
                 projectId = projectId,
                 agentKey = it.agentKey,
                 picks = it.picks,
-                draft = draft ?: it.draft,
+                draft = draft(it.draft),
             )
         }
     }
