@@ -164,7 +164,7 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
 }
 
 /// The members ran into the hand-off limit: let them go on.
-fn more(p: &Page, turn: &Turn) -> El {
+pub(super) fn more(p: &Page, turn: &Turn) -> El {
     let button = act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost);
     row().key("more").child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
 }
@@ -280,4 +280,14 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
         .child(text(asks.text.clone()).font(p.body(500.0)).color(c.foreground).wrap())
         .children((!asks.options.is_empty()).then_some(chips))
         .children(foot)
+        .children(asks.truncated.then(|| {
+            row()
+                .key("cut")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
+                .children(p.open_chat(turn))
+        }))
 }

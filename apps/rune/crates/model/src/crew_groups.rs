@@ -120,6 +120,12 @@ impl CrewGroupView {
         }
     }
 
+    /// Which edit of the group this is. None from a host that does not count them.
+    #[must_use]
+    pub fn revision(&self) -> Option<i64> {
+        self.rest.get("revision").and_then(Value::as_i64)
+    }
+
     /// Whether members act without asking, unless one is set to ask.
     #[must_use]
     pub fn just_do_it(&self) -> bool {

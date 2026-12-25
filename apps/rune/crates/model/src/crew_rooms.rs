@@ -125,6 +125,9 @@ pub struct Question {
     pub multi_select: bool,
     #[serde(default)]
     pub allow_free_text: bool,
+    /// The host left some of it out: a long text, a choice past the first ones.
+    #[serde(default)]
+    pub truncated: bool,
 }
 
 /// One piece of work by one member.
@@ -136,6 +139,9 @@ pub struct Turn {
     pub seq: i64,
     #[serde(default)]
     pub rev: i64,
+    /// The group it is in. None for work one member hands another in their own chats.
+    #[serde(default)]
+    pub group_id: Option<String>,
     /// The message or turn that began it all.
     #[serde(default)]
     pub request_id: String,
@@ -146,6 +152,9 @@ pub struct Turn {
     pub member_name: String,
     #[serde(default)]
     pub from_turn_id: Option<String>,
+    /// The turn of the asker's chat it was asked in.
+    #[serde(default)]
+    pub from_chat_turn_id: Option<String>,
     #[serde(default)]
     pub from_member_id: Option<String>,
     #[serde(default)]
@@ -419,6 +428,11 @@ impl Room {
         self.join(first_seq(&page));
         self.merge(page);
         self.has_more = more(value);
+    }
+
+    /// Turns that were read another way: a member's own chat has the crew's hand-offs.
+    pub fn hold(&mut self, turns: &[Turn]) {
+        self.merge(turns.iter().map(|turn| Entry::Turn(Box::new(turn.clone()))).collect());
     }
 
     /// The host may answer a command after a newer copy of its entries came over the watch.

@@ -214,6 +214,8 @@ mod crew_first_run_tests;
 #[cfg(test)]
 mod crew_groups_tests;
 #[cfg(test)]
+mod crew_handoffs_tests;
+#[cfg(test)]
 mod crew_rooms_tests;
 #[cfg(test)]
 mod crew_routine_events_tests;
@@ -1628,6 +1630,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
             ("crew-group-failed", crew::group_failed_scene),
             ("crew-group-empty", crew::group_empty_scene),
             ("crew-group-unsupported", crew::group_unsupported_scene),
+            ("crew-chat-handoff", crew::chat_hand_offs_scene),
+            ("crew-chat-handoff-phone", crew::chat_hand_offs_phone_scene),
+            ("crew-chat-handoff-detailed", crew::chat_hand_offs_detailed_scene),
+            ("crew-activity-handoffs", crew::activity_hand_offs_scene),
+            ("code-crew-groups", crew::code_groups_scene),
         ],
         min_size: Some((360.0, 400.0)),
         ..AppSpec::new("Troupe", (1280.0, 800.0), State::default, view)

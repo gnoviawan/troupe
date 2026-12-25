@@ -427,6 +427,33 @@ const TURN_END = { contains: '[DONE after' }
 const countElements = async (match) =>
   (await tree()).filter((el) => findElement([el], match)).length
 
+/** Waits until at least `atLeast` elements match. */
+async function pollCount(description, match, atLeast, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let count = 0
+  while (true) {
+    count = await countElements(match)
+    if (count >= atLeast) return
+    if (Date.now() >= deadline)
+      throw new Error(`timed out waiting for ${description}: ${count} of ${atLeast}`)
+    await sleep(150)
+  }
+}
+
+const GROUP_TURN = { keyPrefix: 'crew-group-turn-' }
+
+/** Writes to one member of the group that is open: `@` picks them, then come the words. */
+async function writeInGroup(member, words) {
+  await typeInto('crew-group-field', '@')
+  await clickKey(`crew-group-mention-member-${member}`)
+  await pollGone('the @ menu', { key: 'crew-group-mention-menu' }, 10_000)
+  await poll('the field with focus again', { key: 'crew-group-field', focused: true }, 10_000)
+  await type(words)
+  await clickKey('crew-group-send')
+}
+
+const groupAtRest = () => pollGone('the Stop button', { key: 'crew-group-stop-all' }, 60_000)
+
 // A new hire speaks first: the chat opens on the "Hired" marker and the agent's first turn, with
 // nothing typed.
 async function firstTurn(who) {
@@ -839,6 +866,110 @@ async function run() {
     const shot = await snapSettled('group-detailed')
     await clickKey('crew-mode/0')
     return shot
+  })
+
+  // The fake agent calls the hand-off tool without asking for a permission first. These steps show
+  // what the host and the app do with a hand-off, not that a real agent makes one without a card.
+  await step('see Ana hand work to Bo in the group and answer when he is done', async () => {
+    const before = await countElements(GROUP_TURN)
+    await writeInGroup('ana', '[HANDOFF:bo:say hi]')
+    await poll('the plan card', { keyPrefix: 'crew-group-plan-' }, 60_000)
+    await poll('the hand-off, done', { contains: 'E2E hand-off, Done' }, 90_000)
+    await poll("Bo's answer to Ana", { text: 'for Ana' }, 10_000)
+    // Ana's own turn, Bo's, and the one in which Ana reads what he wrote.
+    await pollCount("Ana's turn with the reply", GROUP_TURN, before + 3, 60_000)
+    await groupAtRest()
+    return await snapSettled('group-handoff')
+  })
+
+  await step('stop a circle at one hand-off and let them try once more', async () => {
+    await writeInGroup('ana', '[HANDOFF:bo:[HANDOFF:ana:again]]')
+    const more = await poll('the way on', { keyPrefix: 'crew-group-continue-' }, 120_000)
+    await poll('how many more', { text: 'Let them try 1 more time' }, 10_000)
+    await groupAtRest()
+    const limit = await snapSettled('group-limit')
+    const before = await countElements(GROUP_TURN)
+    await clickKey(more.key)
+    await pollCount('the turn that goes on', GROUP_TURN, before + 1, 60_000)
+    await pollGone('the way on', { key: more.key }, 30_000)
+    await groupAtRest()
+    return limit
+  })
+
+  await step("answer Bo's request in the group", async () => {
+    await writeInGroup('bo', '[ASK:permission] [DURATION:12] count the beans')
+    const send = await poll('the card in his turn', { keyPrefix: 'crew-approval-send-' }, 60_000)
+    const id = send.key.slice('crew-approval-send-'.length)
+    await sleep(1_000)
+    await clickKey(send.key)
+    await poll('the one-line result', { key: `crew-approval-result-${id}` }, 15_000)
+    await groupAtRest()
+    await poll('the agent got the allow', { contains: '[ANSWERED permission allow' }, 30_000)
+    return await snapSettled('group-approval')
+  })
+
+  await step("see in Bo's own chat who asked him", async () => {
+    await clickKey('crew-member-bo')
+    await waitForComposerReady()
+    const from = { keyPrefix: 'crew-marker-open-', contains: 'From Ana · Shop team' }
+    await poll('the row for what Ana asked', from, 20_000)
+    return await snapSettled('member-from-row')
+  })
+
+  await step('let Ana ask Bo from her own chat and see his reply come back', async () => {
+    await clickKey('crew-member-ana')
+    await waitForComposerReady()
+    await clickKey('crew-member-about')
+    await clickKey('crew-about-tab-abilities')
+    await poll('what the switches do', { contains: 'Ana can hand part of a job to' }, 10_000)
+    await clickKey('crew-about-teammate-bo-switch')
+    const switches = await snapSettled('about-teammates')
+    await clickKey('crew-about-back')
+    const base = await waitForComposerReady()
+    const replies = { keyPrefix: 'crew-hand-off-marker-' }
+    const before = await countElements(replies)
+    await sendComposer(base, '[HANDOFF:bo:one to one]')
+    await pollCount("the row for Bo's reply", replies, before + 1, 120_000)
+    const done = { contains: 'E2E hand-off, Done' }
+    await poll('the card under her reply', done, 30_000)
+    await pollGone("Ana's work", { keyPrefix: 'crew-working-' }, 60_000)
+    return `${switches}, ${await snapSettled('member-handoff')}`
+  })
+
+  await step('see the hand-offs on Activity and Today', async () => {
+    await clickKey('crew-nav-Activity')
+    const row = { keyPrefix: 'crew-activity-open-', contains: 'Ana handed 1 job to Bo' }
+    await poll('the hand-off row', row, 20_000)
+    await poll('the limit', { contains: 'stopped a hand-off loop in Shop team' }, 10_000)
+    const feed = await snapSettled('activity-handoffs')
+    await clickKey('crew-nav-Today')
+    const done = { keyPrefix: 'crew-today-done-', contains: 'E2E hand-off' }
+    await poll('a finished hand-off', done, 20_000)
+    return `${feed}, ${await snapSettled('today-handoffs')}`
+  })
+
+  await step('hold a hand-off while the crew is paused', async () => {
+    await clickKey('crew-pause-all-open')
+    await poll('the question', { key: 'crew-pause-all-dialog' }, 10_000)
+    await sleep(500)
+    await clickElement(
+      await poll('Pause for 24 hours', { text: 'Pause for 24 hours', role: 'button' }, 10_000)
+    )
+    await poll('the way to resume', { key: 'crew-resume-now' }, 20_000)
+    await clickKey('crew-rail-group-shop-team')
+    await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
+    const waiting = { keyPrefix: 'crew-group-row-', contains: 'E2E hand-off, Waiting' }
+    await clickKey((await poll('the hand-off that waits', waiting, 60_000)).key)
+    await poll('what it waits for', { contains: 'Waiting, the crew is paused.' }, 10_000)
+    const paused = await snapSettled('group-paused')
+    const waits = await countElements({ contains: 'E2E hand-off, Done' })
+    await clickKey('crew-nav-Today')
+    await clickKey('crew-resume-now')
+    await pollGone('the pause', { key: 'crew-resume-now' }, 20_000)
+    await clickKey('crew-rail-group-shop-team')
+    await pollCount('the hand-off that ran', { contains: 'E2E hand-off, Done' }, waits + 1, 90_000)
+    await groupAtRest()
+    return paused
   })
 
   await step("go back to Ana's Job tab", async () => {

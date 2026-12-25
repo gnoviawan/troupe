@@ -39,6 +39,8 @@ fn every_reason_has_words() {
         "crew_unavailable",
         "group_deleted",
         "not_in_group",
+        "account_move_failed",
+        "cannot_ask_first",
         "a_reason_from_next_year",
     ] {
         let words = words(reason);
@@ -46,6 +48,19 @@ fn every_reason_has_words() {
     }
     assert_eq!(words("host_stopped"), "Troupe stopped while Raka was working. Check Raka's chat before you try again.");
     assert_eq!(words("a_reason_from_next_year"), "Something went wrong while Raka was working.");
+}
+
+#[test]
+fn a_turn_that_could_not_ask_first_was_not_sent() {
+    let words = |group: Option<&str>| {
+        failure_words(&Turn { reason: Some("cannot_ask_first".into()), group_id: group.map(str::to_owned), ..turn() })
+    };
+    assert_eq!(
+        words(Some("shop")),
+        "Nothing was sent: Raka has to ask you first here, and Raka's agent couldn't be set to do that. \
+         Give Raka another agent, or set this group to \"Just do it\"."
+    );
+    assert!(words(None).ends_with("or set Raka to \"Just do it\"."));
 }
 
 #[test]

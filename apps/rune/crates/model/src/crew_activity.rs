@@ -1,7 +1,9 @@
 //! The Activity feed: what the crew asked, sent, finished and failed at over the last days, read
-//! from the approval ledger and the routine runs.
+//! from the approval ledger, the routine runs and the hand-offs.
 
+use crate::crew_handoffs::{Capped, HandOffs, Handed, failed_words};
 use crate::crew_requests::{ApprovalRequest, RequestState};
+use crate::crew_rooms::Turn;
 use crate::crew_routines::{RoutineRun, RunStatus};
 
 /// How far back the feed goes.
@@ -39,7 +41,7 @@ impl Filter {
             Filter::All => true,
             Filter::NeedsYou => matches!(row.what, What::Waiting(_)),
             Filter::Sent => matches!(row.what, What::Auto(_)),
-            Filter::Failed => matches!(row.what, What::Failed(_)),
+            Filter::Failed => matches!(row.what, What::Failed(_) | What::NotDone(_)),
         }
     }
 }
@@ -55,6 +57,12 @@ pub enum What<'a> {
     Expired(&'a ApprovalRequest),
     Failed(&'a RoutineRun),
     Done(&'a RoutineRun),
+    /// What one turn handed to others.
+    Handed(&'a Handed<'a>),
+    /// A request that reached its hand-off limit.
+    Capped(&'a Capped<'a>),
+    /// A hand-off that failed.
+    NotDone(&'a Turn),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,6 +96,7 @@ pub fn requests_cut(requests: &[ApprovalRequest], now: i64) -> bool {
 pub fn feed<'a>(
     requests: &'a [ApprovalRequest],
     runs: &'a [RoutineRun],
+    hand_offs: &'a HandOffs<'a>,
     now: i64,
     member: Option<&str>,
     owner: impl Fn(&ApprovalRequest) -> Option<&'a str>,
@@ -116,7 +125,16 @@ pub fn feed<'a>(
         };
         (run.at() >= since).then_some(Row { at: run.at(), what })
     });
-    let mut out: Vec<Row<'a>> = asked.chain(ran).collect();
+    // Who asked and who did it are both in it.
+    let has = |turn: &Turn| member.is_none_or(|id| turn.member_id == id || turn.from_member_id.as_deref() == Some(id));
+    let handed = hand_offs.handed.iter().filter(|handed| handed.turns.iter().any(|turn| has(turn)));
+    let handed = handed.map(|handed| Row { at: handed.first().created_at, what: What::Handed(handed) });
+    let capped = hand_offs.capped.iter().filter(|capped| has(capped.turn));
+    let capped = capped.map(|capped| Row { at: capped.turn.created_at, what: What::Capped(capped) });
+    let failed = hand_offs.failed.iter().filter(|turn| has(turn));
+    let failed = failed.map(|turn| Row { at: turn.finished_at.unwrap_or(turn.created_at), what: What::NotDone(turn) });
+    let handed = handed.chain(capped).chain(failed).filter(|row| row.at >= since);
+    let mut out: Vec<Row<'a>> = asked.chain(ran).chain(handed).collect();
     out.sort_by_key(|row| std::cmp::Reverse(row.at));
     out
 }
@@ -167,6 +185,9 @@ impl What<'_> {
             // One that never started or is still going after hours did not finish either.
             What::Failed(run) => format!("{} didn't finish", run.routine_name),
             What::Done(run) => format!("{name} · {}", run.routine_name),
+            What::Handed(handed) => handed.title(),
+            What::Capped(capped) => capped.title(),
+            What::NotDone(turn) => failed_words(turn),
         }
     }
 }

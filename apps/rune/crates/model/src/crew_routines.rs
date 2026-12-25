@@ -353,6 +353,8 @@ pub fn reason_words(reason: &str, member: &str) -> String {
         "member_gone" => format!("{member} isn't on the crew any more"),
         "host_stopped" | "stranded" => "Troupe stopped mid-run".to_owned(),
         "turn_failed" => format!("{member} couldn't finish it"),
+        "account_move_failed" => format!("{member} couldn't go on after an account change"),
+        "cannot_ask_first" => format!("Not sent, {member}'s agent can't ask you first"),
         "agent_not_installed" => format!("{member}'s agent isn't installed"),
         "agent_did_not_start" => format!("{member}'s agent didn't start"),
         "chat_unavailable" | "chat_did_not_open" | "chat_refused_the_turn" => {

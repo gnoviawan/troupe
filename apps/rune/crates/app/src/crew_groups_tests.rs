@@ -468,6 +468,59 @@ fn a_group_needs_two_members_to_start() {
 }
 
 #[test]
+fn a_change_another_device_was_quicker_than_goes_out_over_the_newer_group() {
+    let mut s = about();
+    frame(&mut s, &json!([shop(json!({"revision": 4}))]));
+    s.change_group("shop-team", Change::JustDoIt(true));
+    assert_eq!(calls(&s, UPSERT)[0].1["baseRevision"], 4);
+    let toasts = s.toasts.visible().len();
+    answer(&mut s, UPSERT, Err(("REVISION_CONFLICT", "the group changed")));
+    assert_eq!(calls(&s, UPSERT).len(), 1, "it waits for the group as it is now");
+    assert!(s.open_group().is_some_and(|g| g.just_do_it()), "the change stays on screen");
+    frame(&mut s, &json!([shop(json!({"revision": 5, "name": "Front shop"}))]));
+    let sent = calls(&s, UPSERT);
+    assert_eq!(sent.len(), 2);
+    assert_eq!((&sent[1].1["baseRevision"], &sent[1].1["group"]["name"]), (&json!(5), &json!("Front shop")));
+    assert_eq!(s.toasts.visible().len(), toasts, "nothing went wrong");
+}
+
+#[test]
+fn a_host_without_revisions_is_sent_none() {
+    let mut s = about();
+    s.change_group("shop-team", Change::JustDoIt(true));
+    assert!(calls(&s, UPSERT)[0].1.get("baseRevision").is_none());
+}
+
+#[test]
+fn a_brief_someone_else_changed_first_is_not_written_over_unseen() {
+    let mut s = about();
+    frame(&mut s, &json!([shop(json!({"revision": 4}))]));
+    *s.group_brief_edit() = TextEdit::new("We never roast.");
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, "crew-group-brief-save");
+    update(&mut rt, |s| {
+        answer(s, UPSERT, Err(("REVISION_CONFLICT", "the group changed")));
+        frame(s, &json!([shop(json!({"revision": 5, "brief": "We roast on Sunday."}))]));
+    });
+    assert_eq!(calls(&rt.state, UPSERT).len(), 1, "the words of the other device were not seen yet");
+    assert!(present(&rt, "crew-group-brief-changed"));
+    tap(&mut rt, "crew-group-brief-save");
+    let sent = calls(&rt.state, UPSERT);
+    assert_eq!((&sent[1].1["baseRevision"], &sent[1].1["group"]["brief"]), (&json!(5), &json!("We never roast.")));
+}
+
+#[test]
+fn a_brief_that_follows_the_host_keeps_the_keyboard() {
+    let mut rt = runtime_with(about(), DESKTOP);
+    tap(&mut rt, "crew-group-brief");
+    update(&mut rt, |s| frame(s, &json!([shop(json!({"brief": "We roast on Friday."}))])));
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    rt.frame(0.048);
+    let brief = &rt.state.crew_ui.groups.brief("shop-team").expect("the brief").edit.text;
+    assert!(brief.contains('x') && brief.replacen('x', "", 1) == "We roast on Friday.", "{brief}");
+}
+
+#[test]
 fn letting_the_lead_go_names_the_groups_they_leave() {
     let mut s = about();
     frame(&mut s, &json!([shop(json!({})), shop(json!({"id": "month-end", "name": "Month-end", "lead": "bima"}))]));

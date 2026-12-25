@@ -1,0 +1,290 @@
+//! Hand-offs outside a group's page: when the list is read, and what a member's own chat, Activity
+//! and Today show of it.
+
+use client::ws::Output;
+use model::crew::CrewPage;
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsWatchName;
+
+use crate::crew_routines_tests::{answer, calls};
+use crate::tests::{present, runtime_with, tap};
+use crate::{State, crew};
+
+const DESKTOP: (f32, f32) = (1440.0, 900.0);
+const PHONE: (f32, f32) = (390.0, 844.0);
+/// Tall enough for a whole conversation.
+const TALL: (f32, f32) = (1440.0, 1800.0);
+const READ: &str = "crew_handoffs";
+const STEPS: &str = "crew_turn_steps";
+
+fn scene(scene: fn(&mut State)) -> State {
+    let mut s = State::default();
+    scene(&mut s);
+    s.session.sync.sent.clear();
+    s
+}
+
+/// Five members, no groups, and a host that has not said yet whether it has hand-offs.
+fn on(page: CrewPage) -> State {
+    let mut s = scene(crew::group_empty_rail_scene);
+    s.crew.open_page(page);
+    s
+}
+
+/// What the host says of the groups, with the number of changes to its hand-offs.
+fn activity(s: &mut State, rev: Option<i64>) {
+    let mut state = json!({"groups": []});
+    if let Some(rev) = rev {
+        state["handoffsRev"] = json!(rev);
+    }
+    s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "groups".into(), state });
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
+}
+
+fn top(rt: &Runtime<State>, key: &str) -> f32 {
+    rt.elements().iter().find(|e| e.key.as_deref() == Some(key) && !e.exiting).unwrap_or_else(|| panic!("no element keyed {key}")).rect[1]
+}
+
+fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        change(s);
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+}
+
+fn nina() -> CrewPage {
+    CrewPage::Member { id: "nina".into() }
+}
+
+fn shop() -> CrewPage {
+    CrewPage::Group { id: "shop-team".into() }
+}
+
+#[test]
+fn the_list_is_read_where_it_shows_and_again_when_the_host_says_it_changed() {
+    for page in [CrewPage::Today, CrewPage::Activity, nina()] {
+        let mut s = on(page.clone());
+        s.crew_rooms_tick();
+        assert!(calls(&s, READ).is_empty(), "{page:?}: the host has not said that it has any");
+        activity(&mut s, Some(1));
+        s.crew_rooms_tick();
+        s.crew_rooms_tick();
+        let sent = calls(&s, READ);
+        assert_eq!(sent.len(), 1, "{page:?}");
+        assert_eq!(sent[0].1, json!({"limit": 100}));
+        answer(&mut s, READ, Ok(json!({"turns": []})));
+        activity(&mut s, Some(1));
+        s.crew_rooms_tick();
+        assert_eq!(calls(&s, READ).len(), 1, "{page:?}: nothing changed");
+        activity(&mut s, Some(2));
+        s.crew_rooms_tick();
+        assert_eq!(calls(&s, READ).len(), 2, "{page:?}");
+    }
+    let mut s = on(CrewPage::Schedule);
+    activity(&mut s, Some(1));
+    s.crew_rooms_tick();
+    assert!(calls(&s, READ).is_empty(), "Schedule shows none");
+}
+
+#[test]
+fn a_link_that_begins_asks_for_no_hand_offs() {
+    let mut s = on(CrewPage::Activity);
+    s.begin();
+    assert!(calls(&s, READ).is_empty());
+}
+
+#[test]
+fn an_older_host_is_not_asked_and_its_pages_stay_as_they_were() {
+    for page in [CrewPage::Today, CrewPage::Activity, nina()] {
+        let mut s = on(page);
+        activity(&mut s, None);
+        s.crew_rooms_tick();
+        assert!(calls(&s, READ).is_empty());
+        activity(&mut s, Some(1));
+        s.crew_rooms_tick();
+        answer(&mut s, READ, Err(("unsupported", "unknown command")));
+        activity(&mut s, Some(2));
+        s.crew_rooms_tick();
+        assert_eq!(calls(&s, READ).len(), 1, "it was asked once");
+        let rt = runtime_with(s, DESKTOP);
+        assert!(!present(&rt, "crew-activity-hand-offs-failed") && !present(&rt, "crew-today-done-hand-offs-failed"));
+    }
+}
+
+#[test]
+fn a_full_list_is_read_for_the_member_alone_too() {
+    let mut s = on(nina());
+    activity(&mut s, Some(1));
+    s.crew_rooms_tick();
+    let turns: Vec<Value> = (0..100).map(|n| json!({"id": format!("t{n}"), "cause": "handoff", "state": "done", "createdAt": n})).collect();
+    answer(&mut s, READ, Ok(json!({"turns": turns})));
+    s.crew_rooms_tick();
+    assert_eq!(calls(&s, READ)[1].1, json!({"memberId": "nina", "limit": 100}));
+}
+
+#[test]
+fn a_reply_that_handed_work_out_has_its_card_under_it() {
+    let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), TALL);
+    let card = top(&rt, "crew-hand-offs-crew-t-nina");
+    assert!(top(&rt, "crew-message-a2") < card && card < top(&rt, "crew-hand-off-marker-turn:crew-t-nina-2"));
+    for id in ["t-bima", "t-raka", "t-mia"] {
+        assert!(present(&rt, &format!("crew-group-asked-{id}")), "{id}");
+    }
+    assert!(top(&rt, "crew-message-a4") < top(&rt, "crew-hand-offs-invoice"), "work outside a group has one too");
+    tap(&mut rt, "crew-group-row-t-invoice");
+    assert!(rt.state.crew_ui.rooms.group("member:nina").expect("her hand-offs").open_rows.contains("t-invoice"));
+    update(&mut rt, |s| {
+        s.crew_rooms_tick();
+    });
+    let sent = calls(&rt.state, STEPS);
+    assert_eq!(sent.len(), 1, "only the row that is open");
+    assert_eq!(sent[0].1, json!({"turnId": "t-invoice"}));
+}
+
+#[test]
+fn detailed_says_who_was_asked_before_the_words_that_came_after() {
+    let rt = runtime_with(scene(crew::chat_hand_offs_detailed_scene), TALL);
+    assert!(says(&rt, "Asked Bima · Check the Gayo stock") && says(&rt, "hand-off 1 of 3 · answered"));
+    assert!(top(&rt, "crew-hand-offs-t-bima") < top(&rt, "crew-message-a2"));
+    assert!(says(&rt, "What does Gayo Wine cost after 20%?"), "the words of the post show too");
+}
+
+#[test]
+fn a_row_about_a_group_opens_it_while_it_exists() {
+    let rows = [
+        ("crew-marker-open-turn:crew-t-price", "From Mia · Shop team · "),
+        ("crew-marker-open-turn:crew-t-nina", "Shop team · "),
+        ("crew-marker-open-turn:crew-t-nina-2", "Nina got 3 replies · Shop team · "),
+    ];
+    for (key, words) in rows {
+        let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), TALL);
+        assert!(says(&rt, words), "{words}");
+        tap(&mut rt, key);
+        assert_eq!(rt.state.crew.crew_page, shop(), "{key}");
+    }
+    let mut s = scene(crew::chat_hand_offs_scene);
+    s.crew.groups.clear();
+    let rt = runtime_with(s, TALL);
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-t-price") && !present(&rt, "crew-marker-open-turn:crew-t-price"));
+}
+
+#[test]
+fn a_limit_outside_a_group_can_be_lifted_in_the_chat() {
+    let mut s = scene(crew::chat_hand_offs_scene);
+    activity(&mut s, Some(2));
+    s.crew_rooms_tick();
+    let cap = json!({
+        "id": "t-cap", "seq": 9, "rev": 9, "requestId": "t-invoice", "cause": "cap", "state": "done", "canContinue": true,
+        "memberId": "nina", "memberName": "Nina", "chatId": "crew-nina", "chatTurnId": "invoice", "createdAt": 1,
+    });
+    answer(&mut s, READ, Ok(json!({"turns": [cap]})));
+    s.crew_rooms_tick();
+    let mut rt = runtime_with(s, TALL);
+    assert!(says(&rt, "Let them try 3 more times"));
+    tap(&mut rt, "crew-group-continue-t-cap");
+    assert_eq!(calls(&rt.state, "crew_turn_continue")[0].1, json!({"turnId": "t-cap"}));
+}
+
+#[test]
+fn activity_lists_hand_offs_limits_and_failures() {
+    let mut rt = runtime_with(scene(crew::activity_hand_offs_scene), TALL);
+    for words in [
+        "Nina handed 3 jobs to Bima, Raka and Mia",
+        "Shop team · Weekend promo",
+        "Nina stopped a hand-off loop in Shop team after 3",
+        "The supplier's price list didn't finish",
+    ] {
+        assert!(says(&rt, words), "{words}");
+    }
+    tap(&mut rt, "crew-activity-filter/3");
+    assert!(present(&rt, "crew-activity-t-stock") && !present(&rt, "crew-activity-t-bima"));
+    tap(&mut rt, "crew-activity-filter/0");
+    tap(&mut rt, "crew-activity-open-t-bima");
+    assert_eq!(rt.state.crew.crew_page, shop());
+}
+
+#[test]
+fn done_today_has_a_request_once_all_its_hand_offs_are_done() {
+    let mut s = scene(crew::activity_hand_offs_scene);
+    s.crew.open_page(CrewPage::Today);
+    let mut rt = runtime_with(s, TALL);
+    assert!(present(&rt, "crew-today-done-t-bima") && says(&rt, "Nina handed 3 jobs to Bima, Raka and Mia"));
+    assert!(!present(&rt, "crew-today-done-t-stock"), "that one failed");
+    tap(&mut rt, "crew-today-done-t-bima");
+    assert_eq!(rt.state.crew.crew_page, shop());
+}
+
+#[test]
+fn a_question_asked_after_the_turn_was_done_shows_at_that_turn() {
+    let mut s = scene(crew::group_failed_scene);
+    let done = |id: &str, seq: i64, at: i64| {
+        json!({
+            "kind": "turn", "id": id, "seq": seq, "rev": seq + 20, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
+            "cause": "message", "state": "done", "text": "Counting.", "chatId": "crew-raka", "createdAt": at, "startedAt": at, "finishedAt": at,
+        })
+    };
+    let delta = json!({"groupId": "shop-team", "entries": [done("t-raka", 2, 5), done("t-raka-2", 9, 9)]});
+    s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
+    s.rail.live.activity.replace(json!({"sessions": {"crew-raka": {"needsYou": true}}})).expect("activity");
+    let rt = runtime_with(s, TALL);
+    assert!(present(&rt, "crew-group-open-chat-t-raka-2") && says(&rt, "Raka needs you"));
+    assert!(!present(&rt, "crew-group-open-chat-t-raka"), "the chat has one place that waits: its last turn");
+}
+
+#[test]
+fn a_question_the_host_cut_says_where_the_rest_is() {
+    let mut s = scene(crew::group_empty_scene);
+    let asks = json!({"questionId": "q9", "agentId": "assistant", "text": "Which price", "options": [], "truncated": true});
+    let turn = json!({
+        "kind": "turn", "id": "t-raka", "seq": 2, "rev": 2, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
+        "cause": "message", "state": "running", "chatId": "crew-raka", "createdAt": 1, "startedAt": 1, "question": asks,
+    });
+    let delta = json!({"groupId": "shop-team", "entries": [turn]});
+    s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
+    let rt = runtime_with(s, DESKTOP);
+    assert!(says(&rt, "Some of this question is only in Raka's chat.") && present(&rt, "crew-group-open-chat-t-raka"));
+}
+
+#[test]
+fn steps_are_read_again_when_a_turn_that_was_done_went_on() {
+    let mut s = scene(crew::group_failed_scene);
+    s.crew.detailed = true;
+    s.crew_rooms_tick();
+    for (call, _, _) in calls(&s, STEPS) {
+        s.apply(Output::Reply { call, result: Ok(Some(json!({"steps": []}))) });
+    }
+    s.session.sync.sent.clear();
+    let turn = json!({
+        "kind": "turn", "id": "t-raka", "seq": 2, "rev": 30, "requestId": "m1", "memberId": "raka", "memberName": "Raka",
+        "cause": "message", "state": "failed", "reason": "host_stopped", "chatId": "crew-raka", "createdAt": 1, "startedAt": 1, "finishedAt": 9,
+    });
+    let delta = json!({"groupId": "shop-team", "entries": [turn]});
+    s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
+    s.crew_rooms_tick();
+    let sent = calls(&s, STEPS);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].1, json!({"turnId": "t-raka"}));
+}
+
+#[test]
+fn every_scene_draws_on_a_desktop_and_a_phone() {
+    let scenes: [(fn(&mut State), &str); 4] = [
+        (crew::chat_hand_offs_scene, "crew-hand-offs-invoice"),
+        (crew::chat_hand_offs_detailed_scene, "crew-hand-offs-t-bima"),
+        (crew::activity_hand_offs_scene, "crew-activity-t-bima"),
+        (crew::code_groups_scene, "crew-rail-group-shop-team"),
+    ];
+    for (draw, key) in scenes {
+        // The rail is in the drawer on a phone.
+        for size in [DESKTOP, PHONE].into_iter().take(if key.starts_with("crew-rail") { 1 } else { 2 }) {
+            let rt = runtime_with(scene(draw), size);
+            assert!(present(&rt, key), "{key} at {size:?}");
+        }
+    }
+}

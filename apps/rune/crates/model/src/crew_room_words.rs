@@ -60,6 +60,17 @@ pub fn failure_words(turn: &Turn) -> String {
         Some("agent_did_not_start") => format!("The agent {name} runs on didn't start."),
         Some("chat_did_not_open" | "chat_unavailable") => format!("{name}'s chat didn't open."),
         Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
+        Some("account_move_failed") => format!("{name}'s work couldn't go on after an account change."),
+        Some("cannot_ask_first") => {
+            let instead = match turn.group_id {
+                Some(_) => "set this group to \"Just do it\"".to_owned(),
+                None => format!("set {name} to \"Just do it\""),
+            };
+            format!(
+                "Nothing was sent: {name} has to ask you first here, and {name}'s agent couldn't be set to do that. \
+                 Give {name} another agent, or {instead}."
+            )
+        }
         Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
         // "turn_failed", none, and what a newer host may add.
         _ => format!("Something went wrong while {name} was working."),
@@ -105,6 +116,16 @@ pub fn cause_words(turn: &Turn, leads: bool, detailed: bool) -> Option<String> {
             let asker = turn.from_member_id.as_ref().filter(|id| **id != turn.member_id).and(turn.from_member_name.as_ref());
             asker.map(|name| format!("for {name}"))
         }
+    }
+}
+
+/// "Bima", "Bima and Raka", "Bima, Raka and Mia".
+#[must_use]
+pub fn name_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
     }
 }
 

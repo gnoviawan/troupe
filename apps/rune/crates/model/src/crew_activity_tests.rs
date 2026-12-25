@@ -30,6 +30,9 @@ fn id<'a>(row: &Row<'a>) -> &'a str {
     match row.what {
         What::Waiting(r) | What::Auto(r) | What::Answered(r) | What::Expired(r) => &r.request_id,
         What::Failed(run) | What::Done(run) => &run.run_id,
+        What::Handed(handed) => &handed.first().id,
+        What::Capped(capped) => &capped.turn.id,
+        What::NotDone(turn) => &turn.id,
     }
 }
 
@@ -53,9 +56,11 @@ fn both() -> (Vec<ApprovalRequest>, Vec<RoutineRun>) {
     (requests, runs)
 }
 
+static NO_HAND_OFFS: HandOffs<'static> = HandOffs { handed: Vec::new(), capped: Vec::new(), failed: Vec::new() };
+
 fn all<'a>(requests: &'a [ApprovalRequest], runs: &'a [RoutineRun], member: Option<&str>) -> Vec<Row<'a>> {
     // The test's requests outlive the closure's borrow, so the owner is looked up by id.
-    feed(requests, runs, NOW, member, |r| {
+    feed(requests, runs, &NO_HAND_OFFS, NOW, member, |r| {
         requests.iter().find(|x| x.request_id == r.request_id).and_then(|x| x.member_id.as_deref())
     })
 }
@@ -97,7 +102,7 @@ fn a_code_chats_requests_are_not_the_crews() {
     requests.push(of_no_member("home", "pending"));
     requests.push(request("left", "gone", "pending", NOW - HOUR));
     // "home" came from a member's own chat, and "left" names one who is not on the crew now.
-    let feed = |member| feed(&requests, &[], NOW, member, |r| (r.request_id == "home").then_some("mia"));
+    let feed = |member| feed(&requests, &[], &NO_HAND_OFFS, NOW, member, |r| (r.request_id == "home").then_some("mia"));
     let rows = feed(None);
     assert_eq!(ids(&rows), ["home", "left"]);
     assert_eq!(Filter::ALL.map(|f| count(&rows, f)), [2, 2, 0, 0]);
@@ -151,4 +156,30 @@ fn a_row_says_who_did_what() {
     r.title = "Send the reply".into();
     assert_eq!(What::Expired(&r).title("Leo"), "Leo's request to send the reply ran out");
     assert_eq!(What::Done(&failed).title("Leo"), "Leo · Morning sweep");
+}
+
+#[test]
+fn hand_offs_are_rows_of_who_asked_and_of_who_did_it() {
+    let turn = |id: &str, member: &str, state: &str, cause: &str, at: i64| {
+        json!({"id": id, "seq": at, "memberId": member, "memberName": member, "fromTurnId": "t0", "fromMemberId": "nina",
+            "fromMemberName": "Nina", "cause": cause, "title": "Weekend promo", "state": state, "createdAt": at,
+            "startedAt": at, "finishedAt": at + 1})
+    };
+    let mut cap = turn("cap", "nina", "done", "cap", NOW - HOUR);
+    cap["fromMemberId"] = json!(null);
+    let turns = crate::crew_handoffs::parse(&json!({"turns": [
+        cap,
+        turn("raka", "raka", "failed", "handoff", NOW - 2 * HOUR),
+        turn("bima", "bima", "done", "handoff", NOW - 3 * HOUR),
+        turn("old", "bima", "failed", "handoff", NOW - KEEP_MS - 9),
+    ]}));
+    let hand_offs = HandOffs::of(&turns[..3], |_| None);
+    let runs = [run("done", "mia", "succeeded", NOW - 4 * HOUR)];
+    let rows = |member| feed(&[], &runs, &hand_offs, NOW, member, |_| None);
+    assert_eq!(ids(&rows(None)), ["cap", "raka", "bima", "done"], "the failed one, then the turn it is part of");
+    assert_eq!(ids(&rows(Some("bima"))), ["bima"]);
+    assert_eq!(ids(&rows(Some("nina"))), ["cap", "raka", "bima"]);
+    assert_eq!(ids(&shown(&rows(None), Filter::Failed)), ["raka"]);
+    let old = HandOffs::of(&turns[3..], |_| None);
+    assert!(feed(&[], &[], &old, NOW, None, |_| None).is_empty(), "older than the feed");
 }

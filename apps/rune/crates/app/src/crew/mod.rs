@@ -36,7 +36,8 @@ mod code_rail;
 pub use code_rail::section as code_rail_section;
 mod code_scenes;
 pub use code_scenes::{
-    code_first_chat_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene, code_menu_scene,
+    code_first_chat_scene, code_groups_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene,
+    code_menu_scene,
 };
 mod editor;
 mod face_picker;
@@ -65,6 +66,7 @@ mod group_side;
 mod group_transcript;
 mod group_turn;
 pub(crate) mod groups;
+pub(crate) mod handoffs;
 mod hire;
 pub(crate) mod idea_places;
 mod idea_scenes;
@@ -87,6 +89,7 @@ pub(crate) mod page_swap;
 mod rail;
 mod room_scenes;
 pub use room_scenes::{
+    activity_hand_offs_scene, chat_hand_offs_detailed_scene, chat_hand_offs_phone_scene, chat_hand_offs_scene,
     group_approval_scene, group_chat_phone_scene, group_chat_scene, group_detailed_scene, group_empty_scene,
     group_failed_scene, group_limit_phone_scene, group_limit_scene, group_mention_scene, group_unsupported_scene,
     group_waiting_scene,
@@ -135,6 +138,7 @@ mod today;
 mod today_ideas;
 mod today_routines;
 mod transcript;
+mod transcript_hand_offs;
 pub(crate) use transcript::{hired_words, view as member_transcript};
 mod zero;
 

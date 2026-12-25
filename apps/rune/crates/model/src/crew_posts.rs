@@ -40,6 +40,92 @@ pub struct Post<'a> {
     pub body: &'a str,
 }
 
+/// What a hand-off's post says: who asked, or what came back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HandOff<'a> {
+    /// Another member handed them work.
+    From { name: &'a str, group: Option<&'a str> },
+    /// The answers to what they handed off.
+    Replies { count: usize, group: Option<&'a str> },
+    /// The hand-off limit was reached.
+    Limit { count: usize, group: Option<&'a str> },
+    /// The person let them hand off again.
+    More { count: usize, group: Option<&'a str> },
+}
+
+impl<'a> HandOff<'a> {
+    #[must_use]
+    pub fn group(&self) -> Option<&'a str> {
+        match *self {
+            HandOff::From { group, .. }
+            | HandOff::Replies { group, .. }
+            | HandOff::Limit { group, .. }
+            | HandOff::More { group, .. } => group,
+        }
+    }
+
+    /// The row in the chat of the member called `me`: "Nina got 3 replies".
+    #[must_use]
+    pub fn words(&self, me: &str) -> String {
+        let many = |count: usize, one: &str, more: &str| if count == 1 { format!("1 {one}") } else { format!("{count} {more}") };
+        match *self {
+            HandOff::From { name, .. } => format!("From {name}"),
+            HandOff::Replies { count, .. } => format!("{me} got {}", many(count, "reply", "replies")),
+            HandOff::Limit { count, .. } => format!("Stopped after {}", many(count, "hand-off", "hand-offs")),
+            HandOff::More { count, .. } => format!("You let them try {}", many(count, "more hand-off", "more hand-offs")),
+        }
+    }
+}
+
+/// The number in a line that is exactly `start`, a number, then one of `ends`.
+fn counted(line: &str, start: &str, ends: [&str; 2]) -> Option<usize> {
+    let rest = line.strip_prefix(start)?;
+    ends.iter().find_map(|end| rest.strip_suffix(end)?.parse().ok())
+}
+
+impl<'a> Post<'a> {
+    /// What the post says about hand-offs. None for one that says nothing about them, and for a
+    /// line a newer host words otherwise.
+    #[must_use]
+    pub fn hand_off(&self) -> Option<HandOff<'a>> {
+        let more = |line| counted(line, "The user lets you try ", [" more hand-off.", " more hand-offs."]);
+        match self.kind {
+            Kind::Group => more(self.body).map(|count| HandOff::More { count, group: Some(self.name) }),
+            Kind::HandOff => {
+                if let Some(who) = self.name.strip_prefix("From ") {
+                    let (name, group) = who.split_once(" · ").map_or((who, None), |(name, group)| (name, Some(group)));
+                    return Some(HandOff::From { name, group });
+                }
+                let Some(place) = self.name.strip_prefix("Replies · ") else {
+                    return more(self.name).map(|count| HandOff::More { count, group: None });
+                };
+                let answered: Vec<&str> = self.body.lines().filter_map(|line| line.strip_prefix("- ")).collect();
+                // Outside a group the line names who answered, and so does each answer.
+                let mut names: Vec<&str> = Vec::new();
+                for name in answered.iter().filter_map(|line| line.split_once(": ")).map(|(name, _)| name) {
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                let group = (names.join(", ") != place).then_some(place);
+                let first = self.body.lines().next().unwrap_or_default();
+                Some(match counted(first, "They stopped after ", [" hand-off.", " hand-offs."]) {
+                    Some(count) => HandOff::Limit { count, group },
+                    None => HandOff::Replies { count: answered.len(), group },
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The chat's own id of the turn that the message with this id began.
+#[must_use]
+pub fn turn_id(id: &str) -> Option<String> {
+    let origin = splice_origin(id);
+    own_id(id, origin.as_ref()).strip_prefix("turn:").map(str::to_owned)
+}
+
 /// Whether the host wrote the message with this id. An edited approval and a sentence for a new
 /// routine go through the host too, but they are the person's own words.
 #[must_use]

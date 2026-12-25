@@ -16,13 +16,18 @@ use crate::State;
 
 /// A row per hand-off, or None for a turn that asked nobody.
 pub(super) fn card(p: &Page, turn: &Turn) -> Option<El> {
+    plan(p, &format!("crew-group-plan-{}", turn.id), &turn.member_name, p.reading.plan(&turn.id))
+}
+
+/// The card with what `who` handed to others.
+pub(super) fn plan<'a>(p: &Page, key: &str, who: &str, rows: impl Iterator<Item = &'a Turn>) -> Option<El> {
     let c = &p.t.colors;
-    let mut rows = p.reading.plan(&turn.id).peekable();
+    let mut rows = rows.peekable();
     rows.peek()?;
     let mut out = col()
-        .key(format!("crew-group-plan-{}", turn.id))
+        .key(key.to_owned())
         .role("list")
-        .label(format!("What {} asked for", turn.member_name))
+        .label(format!("What {who} asked for"))
         .w_full()
         .radius(10.0)
         .fill(c.card)
@@ -64,12 +69,7 @@ fn opens(p: &Page, asked: &Turn, open: bool) -> El {
         .expanded(open)
         .focusable(true)
         .hover(p.t.colors.row_hover)
-        .on_press(move |s: &mut State| {
-            let rows = &mut s.crew_ui.rooms.group_mut(&group).open_rows;
-            if !rows.remove(&id) {
-                rows.insert(id.clone());
-            }
-        })
+        .on_press(move |s: &mut State| s.crew_ui.rooms.group_mut(&group).toggle_row(&id))
 }
 
 /// What the mark before a row's word says.
@@ -160,8 +160,12 @@ fn opened(p: &Page, asked: &Turn) -> El {
             .child(text("Steps").font(p.small(400.0)).color(c.muted_foreground).pb(4.0))
             .children(steps.iter().map(|step| step_row(p, step)).collect::<Vec<_>>())
     });
-    let why = (asked.state == TurnState::Failed)
-        .then(|| text(words::failure_words(asked)).key("why").font(p.body(400.0)).color(c.muted_foreground).wrap());
+    let why = match asked.state {
+        TurnState::Failed => Some(words::failure_words(asked)),
+        TurnState::Queued => Some(words::waiting_words(asked)),
+        _ => None,
+    };
+    let why = why.map(|why| text(why).key("why").font(p.body(400.0)).color(c.muted_foreground).wrap());
     let stop = (asked.open() && !p.locked)
         .then(|| super::group_turn::act(p, asked, Act::Stop, "Stop".to_owned(), ButtonVariant::Secondary));
     col()
@@ -191,7 +195,14 @@ fn opened(p: &Page, asked: &Turn) -> El {
 /// Detailed's rows over a turn's words: its tool calls, then everything it asked of others.
 pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
     let mut rows: Vec<El> = p.room.steps(&turn.id).iter().map(|step| step_row(p, step)).collect();
-    for asked in p.reading.asked(&turn.id) {
+    rows.extend(asked_rows(p, p.reading.asked(&turn.id)));
+    (!rows.is_empty()).then(|| col().key("work").w_full().children(rows))
+}
+
+/// A work row per hand-off, with what the host turned down.
+pub(super) fn asked_rows<'a>(p: &Page, asked: impl Iterator<Item = &'a Turn>) -> Vec<El> {
+    let mut rows = Vec::new();
+    for asked in asked {
         if asked.state == TurnState::Refused {
             let mark = icon(&i::BAN, 14.0).color(p.t.colors.muted_foreground);
             rows.push(work_row(p, &asked.id, mark, words::refused_words(asked), None));
@@ -199,20 +210,27 @@ pub(super) fn work(p: &Page, turn: &Turn) -> Option<El> {
         }
         let open = p.room.open_rows.contains(&asked.id);
         let face = p.face(&asked.member_id, &asked.member_name, 16.0);
-        let said = format!("Handed to {} · \"{}\"", asked.member_name, words::title(asked));
+        let title = words::title(asked);
+        let said = if p.own {
+            format!("Asked {} · {title}", asked.member_name)
+        } else {
+            format!("Handed to {} · \"{title}\"", asked.member_name)
+        };
         rows.push(opens(p, asked, open).label(said.clone()).w_full().radius(6.0).child(work_row(p, "line", face, said, Some(meta(p, asked)))));
         rows.extend(open.then(|| opened(p, asked)));
     }
-    (!rows.is_empty()).then(|| col().key("work").w_full().children(rows))
+    rows
 }
 
-/// "hand-off 1 of 3 · 41s", or how it goes while it has no end yet.
+/// "hand-off 1 of 3 · 41s", or how it goes while it has no end yet. In the asker's own chat the
+/// answer counts, not the time it took.
 fn meta(p: &Page, asked: &Turn) -> El {
     let (_, mark) = progress(p, asked);
     if matches!(mark, Mark::Needs | Mark::Busy) || !p.room.room.open_below(&asked.id).is_empty() {
         return word(p, asked);
     }
     let ended = match asked.state {
+        TurnState::Done if p.own => Some("answered".to_owned()),
         TurnState::Done => asked.took_ms().map(words::duration),
         _ => Some(words::state_word(asked, false).to_lowercase()),
     };

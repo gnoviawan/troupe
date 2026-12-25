@@ -1,0 +1,168 @@
+//! Hand-offs in a member's own chat: the rows that say who asked and what came back, and under a
+//! reply the card with what its turn handed to others.
+
+use std::collections::BTreeMap;
+
+use model::crew::{CrewMemberView, CrewPage};
+use model::crew_groups::CrewGroupView;
+use model::crew_handoffs::by_chat_turn;
+use model::crew_posts::{HandOff, Kind, Post};
+use model::crew_rooms::{Cause, Turn, TurnState};
+use rune::{El, col, icon, row, text};
+use theme::Tokens;
+use theme::icons as i;
+use ui::type_::sans;
+
+use super::group_transcript::Page;
+use super::handoffs::own_room;
+use super::rooms::GroupRoom;
+use crate::State;
+
+/// The words under a member's name start here.
+const INDENT: f32 = 44.0;
+
+/// What the turns of one member's chat handed to others.
+pub(super) struct HandedOff<'a> {
+    s: &'a State,
+    t: &'static Tokens,
+    member: &'a CrewMemberView,
+    room: Option<&'a GroupRoom>,
+    /// Stands for the member's chat where a group's page has its group.
+    held: CrewGroupView,
+    phone: bool,
+    /// Not drawn yet, by the chat's turn id.
+    left: BTreeMap<&'a str, Vec<&'a Turn>>,
+    /// The chat turn whose reply is being read.
+    turn: Option<String>,
+}
+
+impl<'a> HandedOff<'a> {
+    pub fn of(s: &'a State, t: &'static Tokens, member: &'a CrewMemberView, phone: bool) -> Self {
+        let id = own_room(&member.id);
+        let room = s.crew_ui.rooms.group(&id);
+        let left = room.map(|room| by_chat_turn(room.room.turns(), &member.id)).unwrap_or_default();
+        let held = CrewGroupView::new(id, member.name.clone(), Vec::new());
+        Self { s, t, member, room, held, phone, left, turn: None }
+    }
+
+    /// The reply before a message is over: what its turn handed off, then the message's own turn.
+    pub fn next(&mut self, turn: Option<String>) -> Option<El> {
+        let ended = std::mem::replace(&mut self.turn, turn)?;
+        let rows = self.left.remove(ended.as_str()).unwrap_or_default();
+        self.draw(&ended, Some(&ended), &rows)
+    }
+
+    /// In Detailed, what the turn handed off before the message at `at`: like its tool calls, these
+    /// stand above the words that came after them (mockup 13).
+    pub fn before(&mut self, at: f64) -> Option<El> {
+        if !self.s.crew.detailed {
+            return None;
+        }
+        let turn = self.turn.as_deref()?;
+        let left = self.left.get_mut(turn)?;
+        let made = left.partition_point(|row| row.created_at as f64 <= at);
+        let rows: Vec<&'a Turn> = left.drain(..made).collect();
+        self.draw(&rows.first()?.id, None, &rows)
+    }
+
+    /// What goes on and belongs to no message that is here. What is done is in Activity.
+    pub fn rest(&mut self) -> Option<El> {
+        let room = self.room?;
+        let goes_on = |turn: &&Turn| turn.open() || !room.room.open_below(&turn.id).is_empty();
+        let rows: Vec<&Turn> = std::mem::take(&mut self.left).into_values().flatten().filter(goes_on).collect();
+        self.draw("rest", None, &rows)
+    }
+
+    /// These hand-offs, and the way on when the chat's `turn` is the one that hit the limit: outside
+    /// a group no other page has that.
+    fn draw(&self, id: &str, turn: Option<&str>, rows: &[&Turn]) -> Option<El> {
+        let page = Page::own(self.s, self.t, &self.held, self.room?, self.phone);
+        let key = format!("crew-hand-offs-{id}");
+        let body = if self.s.crew.detailed {
+            let rows = super::group_plan::asked_rows(&page, rows.iter().copied());
+            (!rows.is_empty()).then(|| col().key(key.clone()).w_full().children(rows))
+        } else {
+            let went = rows.iter().copied().filter(|turn| turn.state != TurnState::Refused);
+            super::group_plan::plan(&page, &key, &self.member.name, went)
+        };
+        let limit = |t: &&Turn| t.cause == Cause::Cap && t.group_id.is_none() && t.can_continue;
+        let limit = turn.and_then(|turn| page.room.room.turns().filter(limit).find(|t| t.chat_turn_id.as_deref() == Some(turn)));
+        let more = limit.map(|turn| super::group_turn::more(&page, turn));
+        (body.is_some() || more.is_some())
+            .then(|| col().key(format!("{key}-under")).w_full().pl(INDENT).gap(8.0).children(body).children(more))
+    }
+
+    /// The group a post is about, while it exists. Its turn says which one; without that it is the
+    /// only group of that name.
+    fn group(&self, turn: Option<&str>, name: &str) -> Option<&'a CrewGroupView> {
+        let known = self.room.and_then(|room| room.room.turns().find(|t| t.chat_turn_id.is_some() && t.chat_turn_id.as_deref() == turn));
+        if let Some(turn) = known {
+            return self.s.group_named(turn.group_id.as_deref()?);
+        }
+        let mut named = self.s.crew.groups.iter().filter(|group| group.name.split_whitespace().eq(name.split_whitespace()));
+        named.next().filter(|_| named.next().is_none())
+    }
+
+    /// The row that stands for a post about a group or a hand-off. None for any other post.
+    pub fn marker(&self, post: &Post<'_>, id: &str, time: &str) -> Option<El> {
+        let says = post.hand_off();
+        let (words, place) = match (post.kind, says) {
+            (Kind::Group, None) => {
+                // The detailed view names the kind of turn too (mockup 13).
+                let lead = if self.s.crew.detailed { "Group · " } else { "" };
+                (format!("{lead}{}", post.name), Some(post.name))
+            }
+            (_, Some(says)) => {
+                let words = says.words(&self.member.name);
+                (says.group().map_or_else(|| words.clone(), |group| format!("{words} · {group}")), says.group())
+            }
+            _ => return None,
+        };
+        let turn = model::crew_posts::turn_id(id);
+        let group = place.and_then(|name| self.group(turn.as_deref(), name));
+        let slug = if post.kind == Kind::Group { "group" } else { "hand-off" };
+        let line = self.line(id, ui::chat::crew_post::glyph(post), format!("{words} · {time}"), group);
+        let mut out = col().key(format!("crew-{slug}-marker-{id}")).w_full().gap(4.0).child(line);
+        // A person's words are a message of their own, and the host's word that they may go on is
+        // all in the row.
+        let told = says.is_some_and(|says| !matches!(says, HandOff::More { .. }));
+        if told && self.s.crew.detailed && !post.body.is_empty() {
+            let key = format!("crew-{slug}-marker-body-{id}");
+            out = out.child(super::transcript::post_body(self.t, key, post.body, self.phone));
+        }
+        Some(out)
+    }
+
+    /// One line that opens the group it names.
+    fn line(&self, id: &str, glyph: &'static rune::Icon, words: String, group: Option<&CrewGroupView>) -> El {
+        let c = &self.t.colors;
+        let line = row()
+            .min_h(20.0)
+            .gap(6.0)
+            .items_center()
+            .child(icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden())
+            .child(
+                text(words.clone())
+                    .font(sans(if self.phone { 13.0 } else { 12.0 }, 400.0, 16.0))
+                    .color(c.muted_foreground)
+                    .single_line()
+                    .truncate()
+                    .shrink()
+                    .min_w(0.0),
+            );
+        let Some(group) = group else { return line.w_full() };
+        let to = group.id.clone();
+        let line = line
+            .key(format!("crew-marker-open-{id}"))
+            .role("button")
+            .label(format!("{words}. Open {}", group.name))
+            .focusable(true)
+            .focus_ring(2.0, 2.0, c.focus_ring)
+            .radius(6.0)
+            .hover(c.row_hover)
+            .on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: to.clone() }));
+        // As wide as its words: the rest of the line is not the way to the group.
+        let line = if self.phone { line.min_h(44.0) } else { line };
+        row().w_full().child(line.shrink().min_w(0.0))
+    }
+}

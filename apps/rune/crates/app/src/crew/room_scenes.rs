@@ -1,8 +1,9 @@
 //! Group conversation scenes for the snapshot runner.
 
-use model::crew::CrewPage;
+use model::crew::{CrewPage, MemberChat};
 use serde_json::{Value, json};
 
+use super::handoffs::Of;
 use super::rooms::RoomCall;
 use crate::State;
 
@@ -56,7 +57,7 @@ fn show(s: &mut State, entries: &[Value], running: u32) {
 }
 
 fn steps(s: &mut State, turn: &str, steps: &Value) {
-    let call = RoomCall::Steps { group: "shop-team".into(), turn: turn.into(), open: false };
+    let call = RoomCall::Steps { group: "shop-team".into(), turn: turn.into(), rev: 0 };
     s.crew_room_reply(call, 0, Ok(Some(json!({"steps": steps}))));
 }
 
@@ -177,4 +178,97 @@ pub fn group_unsupported_scene(s: &mut State) {
     show(s, &[], 0);
     // It answers a watch it does not know with the crew.
     s.crew_room_watched("group:shop-team", &json!({"members": [], "groups": []}), false);
+}
+
+fn hand_offs(s: &mut State, rows: Vec<Value>) {
+    let rows = rows.into_iter().map(|row| serde_json::from_value(row).expect("scene turn")).collect();
+    s.crew_ui.hand_offs.fill(Of::Everyone, rows);
+}
+
+/// `--scene crew-chat-handoff`: Nina's own chat. Mia asked her something, a group turn of hers was
+/// split three ways, and what the person asked here went to Bima, who still works on it.
+pub fn chat_hand_offs_scene(s: &mut State) {
+    super::group_scenes::crew(s, super::group_scenes::groups());
+    s.crew.open_page(CrewPage::Member { id: "nina".into() });
+    s.crew.member_chat = MemberChat::Open { member_id: "nina".into(), chat_id: "crew-nina".into() };
+    s.session.chat.loaded.insert("crew-nina".into());
+    let group = format!("Group · Shop team\n\n{PROMO}");
+    let messages = [
+        ("turn:crew-t-price", "user", "From Mia · Shop team\n\nThe final price\n\nWhat does Gayo Wine cost after 20%?"),
+        ("a1", "agent", "Rp 116.000 for 150 g."),
+        ("turn:crew-t-nina", "user", group.as_str()),
+        ("a2", "agent", "On it. I split it three ways."),
+        (
+            "turn:crew-t-nina-2",
+            "user",
+            "Replies · Shop team\n\n- Bima: 14 kg roasted, about 90 bags.\n- Raka: The post is ready for Saturday 10:00.\n- Mia: Sent to 46 regulars.",
+        ),
+        ("a3", "agent", "The promo is ready: the post goes out on Saturday at 10:00, and 46 regulars know."),
+        ("turn:invoice", "user", "Did Toko Rasa pay invoice 0412?"),
+        ("a4", "agent", "Bima keeps the books, so I asked him."),
+    ];
+    let messages = messages.into_iter().enumerate().map(|(n, (id, role, words))| {
+        let blocks = json!([{"type": "text", "text": words}]);
+        let message = json!({"id": id, "role": role, "blocks": blocks, "streaming": false, "timestamp": at(n as i64)});
+        serde_json::from_value(message).expect("scene message")
+    });
+    s.session.chat.acp.messages.insert("crew-nina".into(), messages.collect());
+    let promo = |seq, id, name, title| {
+        let made = json!({"fromChatTurnId": "crew-t-nina", "createdAt": at(2) + 30_000, "startedAt": at(2) + 31_000, "finishedAt": at(3)});
+        asked(seq, id, ("t-nina", "Nina"), name, title, &made)
+    };
+    let invoice = json!({
+        "groupId": null, "requestId": "t-invoice", "fromTurnId": null, "fromChatTurnId": "invoice",
+        "createdAt": at(6) + 30_000, "startedAt": at(6) + 31_000, "state": "running", "finishedAt": null,
+    });
+    let rows = vec![
+        asked(6, "t-invoice", ("", "Nina"), "Bima", "Is invoice 0412 paid?", &invoice),
+        promo(5, "t-mia", "Mia", "Tell the regulars on WhatsApp"),
+        promo(4, "t-raka", "Raka", "Write the Instagram post"),
+        promo(3, "t-bima", "Bima", "Check the Gayo stock"),
+    ];
+    hand_offs(s, rows);
+    s.hand_offs_tick();
+}
+
+/// `--scene crew-chat-handoff-phone`: the same chat, for a narrow window.
+pub fn chat_hand_offs_phone_scene(s: &mut State) {
+    chat_hand_offs_scene(s);
+}
+
+/// `--scene crew-chat-handoff-detailed`: the same chat with the words of each post, and who was
+/// asked before the words that came after it.
+pub fn chat_hand_offs_detailed_scene(s: &mut State) {
+    chat_hand_offs_scene(s);
+    s.crew.detailed = true;
+}
+
+/// `--scene crew-activity-handoffs`: three jobs handed out, a circle that was stopped, and a
+/// hand-off that failed, among the rest.
+pub fn activity_hand_offs_scene(s: &mut State) {
+    super::schedule_scenes::activity_scene(s);
+    super::group_scenes::crew(s, super::group_scenes::groups());
+    let made = |seq: i64, id: &str, from: (&str, &str), name: &str, title: &str, request: &str, fields: &Value| {
+        let day = super::routine_scenes::today(20 + seq);
+        let at = json!({"requestId": request, "createdAt": day, "startedAt": day, "finishedAt": day});
+        with(asked(seq, id, from, name, title, &at), fields)
+    };
+    let (nina, promo) = (("t-nina", "Nina"), "Weekend promo");
+    let mut rows = vec![
+        made(1, "t-price-1", ("t-mia-0", "Mia"), "Raka", "What is the final price?", "m2", &json!({})),
+        made(2, "t-price-2", ("t-price-1", "Raka"), "Bima", "What does the sheet say?", "m2", &json!({"hop": 2})),
+        made(3, "t-price-3", ("t-price-2", "Bima"), "Raka", "Which price did you post?", "m2", &json!({"hop": 3})),
+        turn(4, "t-cap", "Nina", &json!({
+            "requestId": "m2", "cause": "cap", "hop": 3, "canContinue": true, "createdAt": super::routine_scenes::today(24),
+        })),
+        made(5, "t-stock", ("t-bima-0", "Bima"), "Leo", "The supplier's price list", "m3", &json!({
+            "groupId": "month-end", "state": "failed", "reason": "host_stopped",
+        })),
+        made(6, "t-bima", nina, "Bima", promo, "m1", &json!({})),
+        made(7, "t-raka", nina, "Raka", promo, "m1", &json!({})),
+        made(8, "t-mia", nina, "Mia", promo, "m1", &json!({})),
+    ];
+    rows.reverse();
+    hand_offs(s, rows);
+    s.crew.open_page(CrewPage::Activity);
 }

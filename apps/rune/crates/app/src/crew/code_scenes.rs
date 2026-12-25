@@ -86,6 +86,16 @@ pub fn code_home_scene(s: &mut State) {
     s.open_crew_home();
 }
 
+/// `--scene code-crew-groups`: the crew and its groups in Code's rail, with one group at work.
+pub fn code_groups_scene(s: &mut State) {
+    with_project(s);
+    super::group_scenes::crew(s, super::group_scenes::groups());
+    s.crew.mode = WorkspaceMode::Code;
+    s.crew.code_rail_collapsed = false;
+    s.crew_ui.place_loaded = true;
+    s.crew_rooms_activity(&json!({"groups": [{"groupId": "shop-team", "running": 1, "lastAt": 1}], "handoffsRev": 1}));
+}
+
 /// `--scene code-crew-hire-profile`: a hire that copies a profile, but not its lax mode.
 pub fn code_hire_profile_scene(s: &mut State) {
     with_project(s);
