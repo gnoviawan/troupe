@@ -5,6 +5,9 @@
  *   TROUPE_REPO=<checkout> TROUPE_SERVER=<binary> bun repro.ts <rune bundle dir> <port> <out dir>
  *
  * The host is a throwaway server with a scripted agent. The phone is a plain socket client.
+ *
+ * `agentsStartedForTheChat` counts the agents that a client started and then asked to reopen the
+ * chat. The new-chat page starts one of its own ahead of time, which is not counted.
  */
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
@@ -16,6 +19,7 @@ for (const k of Object.keys(process.env))
 mkdirSync(out, { recursive: true })
 process.env.TROUPE_RUNE_WEB_DIR = bundle
 process.env.GH_CONFIG_DIR = path.join(out, 'gh')
+process.env.DO_NOT_TRACK = '1'
 
 const { chromium } = await import(`${repo}/node_modules/playwright/index.mjs`)
 const { createWorld, TOKEN, AGENT, PROJECTS } = await import(`${repo}/tools/parity/world.ts`)
@@ -58,6 +62,9 @@ async function device(id: string, missOwner = false) {
   const page = await ctx.newPage()
   const sent: string[] = []
   const unanswered = new Set<string>()
+  const starts = new Set<string>()
+  const startedAgents = new Set<string>()
+  const startedForTheChat = new Set<string>()
   let opened = false
   let emptied: string | undefined
   await page.routeWebSocket(/\/ws(\?|$)/, (client: any) => {
@@ -66,15 +73,20 @@ async function device(id: string, missOwner = false) {
       try {
         const frame = JSON.parse(String(m))
         if (opened) sent.push(frame.type)
+        if (frame.type === 'spawn_agent') starts.add(frame.id)
+        const { agentId, sessionId } = frame.payload ?? {}
+        if (/^(resume|load)_session$/.test(frame.type) && sessionId === chat.sessionId && startedAgents.has(agentId)) startedForTheChat.add(agentId)
         if (opened && /^(list_agents|spawn_agent|resume_session|load_session)$/.test(frame.type)) unanswered.add(frame.id)
         if (opened && missOwner && !emptied && frame.type === 'list_agents') emptied = frame.id
       } catch {}
       host.send(m)
     })
     host.onMessage((m: string | Buffer) => {
-      if (unanswered.size)
+      if (unanswered.size || starts.size)
         try {
-          unanswered.delete(JSON.parse(String(m)).id)
+          const { id: answered, payload } = JSON.parse(String(m))
+          unanswered.delete(answered)
+          if (starts.delete(answered) && payload?.agentId) startedAgents.add(payload.agentId)
         } catch {}
       if (emptied && String(m).includes(emptied)) {
         const frame = JSON.parse(String(m))
@@ -105,6 +117,7 @@ async function device(id: string, missOwner = false) {
     page, text, press, load, count,
     open: () => {
       sent.length = 0
+      startedForTheChat.clear()
       opened = true
       return page.evaluate((h: string) => { location.hash = h }, `#/c/${chat.sessionId}`)
     },
@@ -119,7 +132,7 @@ async function device(id: string, missOwner = false) {
     },
     shot: (name: string) => page.screenshot({ path: path.join(out, `${name}.png`) }),
     asked: () => ({
-      list_agents: count('list_agents'), spawn_agent: count('spawn_agent'), resume_session: count('resume_session')
+      list_agents: count('list_agents'), resume_session: count('resume_session'), agentsStartedForTheChat: startedForTheChat.size
     })
   }
 }
@@ -188,7 +201,7 @@ try {
     }
     const after = desktop.asked()
     results.resumeClicks = {
-      clicks: 2, agentsStarted: after.spawn_agent - before.spawn_agent, resumesAsked: after.resume_session - before.resume_session,
+      clicks: 2, agentsStartedForTheChat: after.agentsStartedForTheChat - before.agentsStartedForTheChat, resumesAsked: after.resume_session - before.resume_session,
       phoneTurnRuns: (await metadata()).turnActive === true,
       stoppedCard: await desktop.stopped()
     }
@@ -205,7 +218,7 @@ try {
     if (!(await desktop.press('^Send message$'))) await desktop.page.keyboard.press('Enter')
     const answered = await until('the reply', 12_000, async () => (await desktop.text()).includes('Here is the plan for the router work.'))
     await until('that turn to end', 10_000, async () => !(await metadata()).turnActive)
-    results.goesOn = { answered, agentsStarted: desktop.asked().spawn_agent - before.spawn_agent, stoppedCard: await desktop.stopped() }
+    results.goesOn = { answered, agentsStartedForTheChat: desktop.asked().agentsStartedForTheChat - before.agentsStartedForTheChat, stoppedCard: await desktop.stopped() }
     say('3. the desktop sends the next prompt', results.goesOn)
     await desktop.shot('3-next-prompt')
   }

@@ -8,22 +8,22 @@
     "phoneTurnRuns": true,
     "stoppedCard": true,
     "runningReplyOnScreen": true,
-    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-2340234-1 is owned by live agent 47eed1f9-9409-47dc-87b7-f6d94133a882 with a                      turn in flight; stop that agent or wait for the turn to complete",
+    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-3562967-1 is owned by live agent f960d0af-fa8f-4592-9631-c3b2bfe34a79 with a                      turn in flight; stop that agent or wait for the turn to complete",
     "asked": {
       "list_agents": 0,
-      "spawn_agent": 2,
-      "resume_session": 1
+      "resume_session": 1,
+      "agentsStartedForTheChat": 1
     }
   },
   "race": {
     "phoneTurnRuns": true,
     "stoppedCard": true,
     "runningReplyOnScreen": true,
-    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-2340234-1 is owned by live agent 47eed1f9-9409-47dc-87b7-f6d94133a882 with a                      turn in flight; stop that agent or wait for the turn to complete",
+    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-3562967-1 is owned by live agent f960d0af-fa8f-4592-9631-c3b2bfe34a79 with a                      turn in flight; stop that agent or wait for the turn to complete",
     "asked": {
       "list_agents": 0,
-      "spawn_agent": 2,
-      "resume_session": 1
+      "resume_session": 1,
+      "agentsStartedForTheChat": 1
     }
   },
   "react": {
@@ -32,7 +32,7 @@
   },
   "resumeClicks": {
     "clicks": 2,
-    "agentsStarted": 2,
+    "agentsStartedForTheChat": 2,
     "resumesAsked": 2,
     "phoneTurnRuns": true,
     "stoppedCard": true
@@ -41,8 +41,8 @@
     "stoppedCard": false,
     "asked": {
       "list_agents": 0,
-      "spawn_agent": 1,
-      "resume_session": 1
+      "resume_session": 1,
+      "agentsStartedForTheChat": 1
     }
   },
   "end": {

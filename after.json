@@ -10,8 +10,8 @@
     "runningReplyOnScreen": true,
     "asked": {
       "list_agents": 1,
-      "spawn_agent": 0,
-      "resume_session": 0
+      "resume_session": 0,
+      "agentsStartedForTheChat": 0
     }
   },
   "race": {
@@ -20,8 +20,8 @@
     "runningReplyOnScreen": true,
     "asked": {
       "list_agents": 2,
-      "spawn_agent": 1,
-      "resume_session": 1
+      "resume_session": 1,
+      "agentsStartedForTheChat": 1
     }
   },
   "react": {
@@ -30,15 +30,15 @@
   },
   "goesOn": {
     "answered": true,
-    "agentsStarted": 0,
+    "agentsStartedForTheChat": 0,
     "stoppedCard": false
   },
   "idle": {
     "stoppedCard": false,
     "asked": {
       "list_agents": 1,
-      "spawn_agent": 1,
-      "resume_session": 1
+      "resume_session": 1,
+      "agentsStartedForTheChat": 0
     }
   },
   "end": {

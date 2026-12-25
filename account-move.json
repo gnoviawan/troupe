@@ -1,0 +1,216 @@
+{
+  "dev at 09cb1e17a": {
+    "chat-1": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "This chat now uses Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "nextPromptRunsOn": "old agent",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 0,
+        "said": [
+          "This chat now uses Work"
+        ]
+      }
+    },
+    "project-1": {
+      "accountPickedFor": "project",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "This project now uses Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "nextPromptRunsOn": "old agent",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 0,
+        "said": [
+          "This project now uses Work"
+        ]
+      }
+    }
+  },
+  "this PR at 51e9d22d9": {
+    "chat-0": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 0,
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 1"
+        ],
+        "nextPromptRunsOn": "new agent 1",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 0,
+        "said": [
+          "This chat now uses Work"
+        ]
+      }
+    },
+    "chat-1": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": []
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 2"
+        ],
+        "nextPromptRunsOn": "new agent 2",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 1,
+        "said": [
+          "This chat now uses Work"
+        ]
+      }
+    },
+    "chat-2": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 2,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": []
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "nextPromptRunsOn": "old agent",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 2,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      }
+    },
+    "project-0": {
+      "accountPickedFor": "project",
+      "phoneGoesOn": 0,
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 1"
+        ],
+        "nextPromptRunsOn": "new agent 1",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 0,
+        "said": [
+          "This project now uses Work"
+        ]
+      }
+    },
+    "project-1": {
+      "accountPickedFor": "project",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "This project now uses Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 3"
+        ],
+        "nextPromptRunsOn": "new agent 3",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 1,
+        "said": [
+          "This project now uses Work"
+        ]
+      }
+    }
+  },
+  "this PR at 51e9d22d9, on the server build of #3575": {
+    "chat-1": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": []
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 2"
+        ],
+        "nextPromptRunsOn": "new agent 2",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 1,
+        "said": [
+          "This chat now uses Work"
+        ]
+      }
+    },
+    "project-1": {
+      "accountPickedFor": "project",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "This project now uses Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 3"
+        ],
+        "nextPromptRunsOn": "new agent 3",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 1,
+        "said": [
+          "This project now uses Work"
+        ]
+      }
+    }
+  }
+}
