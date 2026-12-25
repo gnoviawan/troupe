@@ -157,12 +157,26 @@ fn a_crew_chat_is_not_saved_for_offline_reading_when_listed_or_read() {
 #[test]
 fn a_crew_chat_read_before_the_first_list_is_not_saved_for_offline_reading() {
     let mut s = showing_saved_alpha();
-    let read = json!({
-        "metadata": { "id": "ada", "title": "Ada", "kind": "quick", "crew": true, "lastActivityAt": 3 },
+    let mut read = json!({
+        "metadata": { "id": "ada", "title": "Ada", "kind": "quick", "lastActivityAt": 3 },
         "messages": [{ "id": "m1", "seq": 1, "role": "user", "content": "Hello" }]
     });
+    let saved = |s: &State| s.offline_chats.list_host("host-alpha").len();
+    s.history_payload_read(history("ada"), false, Ok(Some(read.clone())));
+    assert_eq!(saved(&s), 1, "an older host does not say whose chat it is");
+
+    // The start of an open may be only a page. It says so too.
+    read["metadata"]["crew"] = json!(true);
+    read["exhausted"] = json!(false);
+    s.history_payload_read(history("ada"), false, Ok(Some(read.clone())));
+    assert_eq!(saved(&s), 0);
+
+    // The list knows better: the member was let go since.
+    s.chats_listed(Ok(Some(json!([
+        { "sessionId": "ada", "projectId": "__unassigned__", "kind": "quick", "title": "Ada", "lastActivityAt": 3 }
+    ]))));
     s.history_payload_read(history("ada"), false, Ok(Some(read)));
-    assert!(s.offline_chats.list_host("host-alpha").is_empty());
+    assert_eq!(saved(&s), 1);
 }
 
 /// An older host lists a member's chat as quick. The host that knows better finds it saved.
@@ -192,6 +206,13 @@ fn a_chat_that_turns_out_to_be_a_members_leaves_every_offline_copy() {
         (ids(&s.offline_chats), disk, snapshots.get_json("host-alpha", "ada").is_some())
     };
     let as_quick = list(&mut s, "quick");
+    // A folder in the place of the file refuses the save. The next list tries again.
+    let (file, aside) = (dir.join("remote").join("offline-chats.json"), dir.join("aside.json"));
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    list(&mut s, "crew");
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::rename(&aside, &file).unwrap();
     let as_crew = list(&mut s, "crew");
     crate::remote_hosts::override_test_file(None);
     let _ = std::fs::remove_dir_all(&dir);
@@ -275,7 +296,7 @@ fn paginated_history_page_never_overwrites_cached_full_transcript() {
     s.history_payload_read(older("sess-paged"), true, Ok(Some(page2_without_flag)));
 
     // Direct defense-in-depth check on `cache_session_payload` for a paginated slice.
-    s.cache_session_payload("sess-paged", &page2_payload);
+    s.cache_session_payload("sess-paged", &page2_payload, false);
 
     let after_page = s
         .offline_chats

@@ -235,6 +235,11 @@ impl OfflineChatCache {
         self.hosts.get(host_id)?.get(chat_id).cloned()
     }
 
+    /// Whether one chat of `host_id` is cached. Does not count as a read.
+    pub fn has_chat(&self, host_id: &str, chat_id: &str) -> bool {
+        self.hosts.get(host_id).is_some_and(|chats| chats.contains_key(chat_id))
+    }
+
     /// Delete one cached chat of `host_id`. Returns `true` when it was cached.
     pub fn delete_chat(&mut self, host_id: &str, chat_id: &str) -> bool {
         let mut deleted = false;

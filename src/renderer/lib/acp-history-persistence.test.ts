@@ -54,6 +54,7 @@ vi.mock('@/lib/api', () => ({
   }
 }))
 
+import type { PersistedSessionSummary } from '@shared/types/web-protocol.types'
 import type { ToolCall } from '@/lib/acp-api'
 import { AcpTransportError } from '@/lib/acp-transport/types'
 import { persistenceApi } from '@/lib/api'
@@ -97,6 +98,7 @@ import {
   sanitizeToolCallsForPersistence,
   saveSessionPayload,
   scopeSessionIndex,
+  sessionIndexFromHost,
   sessionPayloadKey,
   setCachedSessionPayload,
   toPersistedSessionSummaries,
@@ -1681,16 +1683,35 @@ it('keeps a crew chat out of the offline chats, also one an older host listed as
   const saved = async () =>
     (await offlineChatCache.listHost('crew-offline')).map((chat) => chat.chatId)
   const old = payload('ada', [msg('assistant', 'hello')])
+  const opened: SessionPayload = { ...old, metadata: { ...old.metadata, crew: true } }
   setCachedSessionPayload('ada', old)
   expect(await saved()).toEqual(['ada'])
 
-  mockTransport.listPersistedSessions.mockResolvedValueOnce([
-    { storageKey: 'opaque', sessionId: 'ada', cwd: '/crew/ada', kind: 'crew' }
-  ])
-  await loadSessionIndex()
+  // Before the first list the payload says it.
+  setCachedSessionPayload('ada', opened)
+  expect(await saved()).toEqual([])
+  setCachedSessionPayload('ada', old)
+  mockTransport.getSessionPayloadTail.mockResolvedValueOnce(opened)
+  await loadSessionPayloadTail('ada', 50)
   expect(await saved()).toEqual([])
 
-  setCachedSessionPayload('ada', { ...old, metadata: { ...old.metadata, crew: true } })
+  const listed = (kind: 'quick' | 'crew') =>
+    [
+      { storageKey: 'opaque', sessionId: 'ada', cwd: '/crew/ada', kind }
+    ] as unknown as PersistedSessionSummary[]
+  setCachedSessionPayload('ada', old)
+  mockTransport.listPersistedSessions.mockResolvedValueOnce(listed('crew'))
+  await loadSessionIndex()
+  expect(await saved()).toEqual([])
+  // The payload of the older host still says nothing.
+  setCachedSessionPayload('ada', old)
+  expect(await saved()).toEqual([])
+
+  // Let go, then hired by a pushed list: both follow the list, not the payload.
+  sessionIndexFromHost(listed('quick'))
+  setCachedSessionPayload('ada', opened)
+  expect(await saved()).toEqual(['ada'])
+  sessionIndexFromHost(listed('crew'))
   expect(await saved()).toEqual([])
   setActiveHostId('local')
 })

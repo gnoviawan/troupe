@@ -302,19 +302,28 @@ impl State {
         }
     }
 
-    /// Drop every offline copy of one chat of `host_id`: the listed one and its snapshot.
+    /// Drop every offline copy of one chat of `host_id`: the listed one and its snapshot. The
+    /// listed one stays in memory until both left the disk, so the next chat list tries again
+    /// what failed.
     pub(crate) fn forget_offline_chat(&mut self, host_id: &str, chat_id: &str) {
-        let listed = self.offline_chats.delete_chat(host_id, chat_id);
-        #[cfg(not(target_arch = "wasm32"))]
-        if listed {
-            crate::remote_hosts::delete_offline_chat(host_id, chat_id);
-        }
+        let listed = self.offline_chats.has_chat(host_id, chat_id);
         // On web both copies are one stored row, so there is nothing to delete unless it was listed.
         if cfg!(target_arch = "wasm32") && !listed {
             return;
         }
-        if let Err(err) = self.push.chat_cache.remove(host_id, chat_id) {
-            log::warn!("[push] could not remove a chat snapshot: {err}");
+        let removed = self.push.chat_cache.remove(host_id, chat_id);
+        // Reads the whole file, so only for a chat that is in it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let removed = if listed {
+            removed.and(crate::remote_hosts::try_delete_offline_chat(host_id, chat_id))
+        } else {
+            removed
+        };
+        match removed {
+            Ok(()) => {
+                self.offline_chats.delete_chat(host_id, chat_id);
+            }
+            Err(err) => log::warn!("[push] could not remove an offline copy yet: {err}"),
         }
     }
 
