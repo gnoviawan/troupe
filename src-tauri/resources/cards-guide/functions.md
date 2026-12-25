@@ -26,7 +26,7 @@ Call a function with `@`, inside any expression. These are all there are; you ca
 - `@Find(list: any[], field: string, value: any): any` First item whose field equals value, or null
 - `@IndexOf(list: any[], item: any): number` Index of item in the list, or -1
 - `@Take(list: any[], n: number): any[]` The first n items; a negative n takes the last n
-- `@Slice(list: any[] | string, start: number, end?: number): any[] | string` Items, or characters of text, from start up to end (not included); negative counts from the end
+- `@Slice(list: any[] | string, start: number, end?: number): any[] | string` Items, or characters of text, from start up to end (not included); negative counts from the end. Only in a card made of `tool`: in one made of `report`, `Slice` is a slice of a pie
 - `@Unique(list: any[]): any[]` Distinct items in first-seen order
 - `@Reverse(list: any[]): any[]` Copy in reverse order
 - `@Range(start: number, end: number, step?: number): number[]` Numbers from start up to end (not included) by step (default 1), e.g. @Range(0, 3) is [0, 1, 2]
