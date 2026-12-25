@@ -804,13 +804,34 @@ pub(super) async fn run_command_loop(
                 });
             }
 
-            AcpCommand::CloseSession { session_id, reply } => {
+            AcpCommand::CloseSession {
+                session_id,
+                only_idle,
+                reply,
+            } => {
+                // No new turn starts until the close is answered.
+                let (state, key) = (driver_state.clone(), session_id.0.to_string());
+                let reserved = if only_idle.is_some() {
+                    // The host keeps these, not the driver.
+                    if host_plan_server.waits_for_user(&agent_id.0, &session_id.0) {
+                        let _ = reply.send(Err("it waits for an answer".to_string()));
+                        continue;
+                    }
+                    match ClosingReservation::of_idle(state, key) {
+                        Ok(reserved) => reserved,
+                        Err(work) => {
+                            let _ = reply.send(Err(work.to_string()));
+                            continue;
+                        }
+                    }
+                } else {
+                    ClosingReservation::new(state, key)
+                };
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
                 // never races the turn task's own cleanup. When another
                 // agent holds the chat, only this one's calls are cancelled.
-                // No new turn starts until the close is answered.
                 let ending = EndingSession {
                     state: driver_state.clone(),
                     persistence: persistence.clone(),
@@ -818,10 +839,8 @@ pub(super) async fn run_command_loop(
                     sinks: sinks.clone(),
                     agent_id: agent_id.clone(),
                     session_id: session_id.clone(),
-                    _reserved: ClosingReservation::new(
-                        driver_state.clone(),
-                        session_id.0.to_string(),
-                    ),
+                    left_copy: only_idle,
+                    _reserved: reserved,
                 };
                 let copy = persistence
                     .as_ref()
@@ -2116,6 +2135,7 @@ pub(super) async fn run_command_loop(
                     sinks: sinks.clone(),
                     agent_id: agent_id.clone(),
                     session_id: session_id.clone(),
+                    left_copy: None,
                     _reserved: ClosingReservation::new(
                         driver_state.clone(),
                         session_id.0.to_string(),

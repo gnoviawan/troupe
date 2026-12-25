@@ -421,6 +421,35 @@ async fn an_agent_leaving_the_chat_stops_only_its_own_runs() {
     assert_eq!(settled.state, RunState::Cancelled);
 }
 
+/// The agent closed its copy, and reopened the chat before the runs it had
+/// were stopped: a run it starts now is not one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_started_after_the_agent_left_is_not_stopped_with_its_old_ones() {
+    let Some(test) = engine_test("hang") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let (engine, caller) = (test.engine.clone(), test.caller.clone());
+    let old = engine
+        .start(caller.clone(), request("hang"))
+        .await
+        .expect("run starts");
+    let left = engine.take_left_runs(CHAT, &caller.agent);
+    assert_eq!(left, std::slice::from_ref(&old.run));
+    let new = engine
+        .start(caller.clone(), request("hang"))
+        .await
+        .expect("run starts");
+    engine.stop_left_runs(CHAT, &caller.agent, left).await;
+    let settled = wait_settled(&engine, &caller, &old.run).await;
+    assert_eq!(settled.state, RunState::Cancelled);
+    assert!(engine.ledger.lock().runs[&new.run].stop_origin.is_none());
+    let _ = engine.stop(caller.clone(), new.run.clone()).await;
+    wait_settled(&engine, &caller, &new.run).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gone_parent_agent_stops_its_runs() {
     let Some(test) = engine_test("hang") else {

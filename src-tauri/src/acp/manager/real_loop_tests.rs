@@ -43,6 +43,7 @@ def chunk(text, sid="mock-1"):
 # effort option every new process starts at <start>, also for a chat it
 # resumes; MOCK_EFFORT_FAIL=1 refuses to set it.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+closes = []
 offered = [m for m in offered.split(",") if m]
 
 effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
@@ -361,6 +362,18 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": hung, "result": {"stopReason": "cancelled"}})
             hung = None
     elif method == "session/close":
+        time.sleep(float(os.environ.get("MOCK_CLOSE_DELAY", "0")))
+        # MOCK_CLOSE_HOLD=1: the first close waits, the second is refused, and
+        # the third answers both itself and the first.
+        closes.append(rid)
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 1:
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1" and len(closes) == 2:
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock close refused"}})
+            continue
+        if os.environ.get("MOCK_CLOSE_HOLD") == "1":
+            send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))

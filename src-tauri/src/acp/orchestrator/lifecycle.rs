@@ -690,18 +690,31 @@ impl OrchestratorEngine {
     /// it started there. Its runs report to it, so nobody else can take them
     /// over; the other agent's runs and the chat's own state stay.
     pub(crate) async fn agent_left_chat(self: &Arc<Self>, root: &str, agent: &AgentId) {
-        let runs = {
-            let mut ledger = self.ledger.lock();
-            ledger.cancel_starts(|start| start.root == root && &start.parent_agent == agent);
-            let mut runs = ledger.live_runs_of_agent(agent);
-            runs.retain(|id| {
-                let entry = ledger.runs.get_mut(id).filter(|entry| entry.root == root);
-                entry
-                    .map(|entry| entry.stop_origin = Some(StopOrigin::ChatClosed))
-                    .is_some()
-            });
-            runs
-        };
+        let runs = self.take_left_runs(root, agent);
+        self.stop_left_runs(root, agent, runs).await;
+    }
+
+    /// Cancel the starts of `agent` under `root`, and mark and return its
+    /// live runs there for [`Self::stop_left_runs`].
+    pub(crate) fn take_left_runs(&self, root: &str, agent: &AgentId) -> Vec<RunId> {
+        let mut ledger = self.ledger.lock();
+        ledger.cancel_starts(|start| start.root == root && &start.parent_agent == agent);
+        let mut runs = ledger.live_runs_of_agent(agent);
+        runs.retain(|id| {
+            let entry = ledger.runs.get_mut(id).filter(|entry| entry.root == root);
+            entry
+                .map(|entry| entry.stop_origin = Some(StopOrigin::ChatClosed))
+                .is_some()
+        });
+        runs
+    }
+
+    pub(crate) async fn stop_left_runs(
+        self: &Arc<Self>,
+        root: &str,
+        agent: &AgentId,
+        runs: Vec<RunId>,
+    ) {
         if runs.is_empty() {
             return;
         }
