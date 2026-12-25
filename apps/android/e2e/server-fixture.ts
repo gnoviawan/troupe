@@ -858,7 +858,7 @@ async function main(): Promise<void> {
           case 'POST /device': {
             const animations = url.searchParams.get('animations')
             const nav = url.searchParams.get('nav')
-            if (animations !== null && !/^\d(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 9' }, 400)
+            if (animations !== null && !/^\d{1,2}(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 99' }, 400)
             if (nav !== null && !['gestures', 'buttons', 'default'].includes(nav)) {
               return json({ error: 'nav is gestures, buttons or default' }, 400)
             }
