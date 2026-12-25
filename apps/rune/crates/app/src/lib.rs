@@ -107,6 +107,8 @@ mod chat_route_tests;
 mod chat_select;
 mod chat_snapshot;
 #[cfg(test)]
+mod chat_snapshot_props_tests;
+#[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
 mod chat_steer;

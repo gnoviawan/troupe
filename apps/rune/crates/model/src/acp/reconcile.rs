@@ -10,12 +10,12 @@
 //! proves it was accepted, or its terminator ends it. An `outcome_unknown`
 //! hold is resent only on the user's check. Stop abandons the command.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 
 use super::prompt::{Dispatch, DispatchOutcome};
-use super::types::SessionStatus;
+use super::types::{ChatMessage, SessionStatus};
 use super::{Effect, State};
 
 /// `COMMAND_RESEND_DELAYS_MS`; the last delay repeats.
@@ -58,8 +58,26 @@ pub(crate) struct ReconcileBook {
     /// Per session, this client's wire turn whose `user_prompt` echo arrived
     /// (`echoedWirePromptTurns`).
     pub(crate) echoed: BTreeMap<String, String>,
+    /// Turns the host refused: it never logged their prompts, so no snapshot has them.
+    pub(crate) refused: BTreeSet<String>,
     /// A transport reconnect is in flight: a ladder tick waits for it.
     pub(crate) reconnecting: bool,
+}
+
+/// What a snapshot's log doesn't have of the prompts this client sent.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UnheardPrompts {
+    /// Their messages, each with the ids of the messages after it.
+    messages: Vec<(ChatMessage, Vec<String>)>,
+    /// The turn that still waits for the host, if it is one of them.
+    open_turn_id: Option<Option<String>>,
+}
+
+impl UnheardPrompts {
+    /// Whether one of them still waits for the host.
+    pub fn waiting(&self) -> bool {
+        self.open_turn_id.is_some()
+    }
 }
 
 impl ReconcileBook {
@@ -311,6 +329,48 @@ impl State {
         };
         for session_id in sessions {
             self.resend_prompt(&session_id, false, fx);
+        }
+    }
+
+    /// The prompts of this client that `heard` doesn't find in the snapshot that is about to
+    /// replace the transcript: the one that still waits for the host, and those it refused.
+    pub fn unheard_prompts(&self, session_id: &str, heard: impl Fn(&str) -> bool) -> UnheardPrompts {
+        let waiting = self.book.active_wire_turns.get(session_id).filter(|turn_id| !heard(turn_id));
+        let messages = self.messages.get(session_id).map(Vec::as_slice).unwrap_or_default();
+        let unheard = |message: &ChatMessage| {
+            message.id.strip_prefix("turn:").is_some_and(|turn_id| {
+                !heard(turn_id) && (waiting.is_some_and(|waiting| waiting == turn_id) || self.book.reconcile.refused.contains(turn_id))
+            })
+        };
+        let after = |at: usize| messages[at + 1..].iter().map(|message| message.id.clone()).collect();
+        UnheardPrompts {
+            messages: messages.iter().enumerate().filter(|(_, message)| unheard(message)).map(|(at, message)| (message.clone(), after(at))).collect(),
+            open_turn_id: waiting.and_then(|_| self.sessions.get(session_id)).map(|session| session.open_turn_id.clone()),
+        }
+    }
+
+    /// Puts them back into the transcript the snapshot brought: each before the first message
+    /// that came after it, else at the end. The turn that waits stays open.
+    pub fn keep_unheard_prompts(&mut self, session_id: &str, prompts: UnheardPrompts) {
+        for (mut message, after) in prompts.messages.into_iter().rev() {
+            let last = self.book.next_seq();
+            let messages = self.messages.entry(session_id.to_owned()).or_default();
+            let at = messages.iter().position(|other| after.contains(&other.id)).unwrap_or(messages.len());
+            // Between its neighbours: the timeline sorts by `seq`.
+            message.seq = Some(match messages.get(at).and_then(|next| next.seq) {
+                Some(next) => {
+                    let before = at.checked_sub(1).and_then(|at| messages[at].seq).unwrap_or(next - 1.0);
+                    next - (next - before).min(1.0) / 2.0
+                }
+                None => last,
+            });
+            messages.insert(at, message);
+        }
+        if let Some(open_turn_id) = prompts.open_turn_id
+            && let Some(session) = self.sessions.get_mut(session_id)
+        {
+            session.active_turn = true;
+            session.open_turn_id = open_turn_id;
         }
     }
 

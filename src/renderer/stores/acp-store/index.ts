@@ -150,6 +150,7 @@ import type {
   ConfigWarmState,
   MessageRole
 } from './types'
+import { withUnheardPrompts } from './unheard-prompts'
 
 export {
   agentReuseKey,
@@ -523,6 +524,13 @@ async function installTransportRecovery(
   // session may have been torn down or replaced while the snapshot was in
   // flight (captured generation no longer matches).
   if (!recoveryIsCurrent()) return
+  const loggedTurns = new Set(
+    recovery.events.flatMap((event) => {
+      const turnId = (event.payload as { turnId?: unknown }).turnId
+      const named = event.type === 'user_prompt' || event.type === 'prompt_complete'
+      return named && typeof turnId === 'string' ? [turnId] : []
+    })
+  )
   historySeqWatermarks.set(recovery.sessionId, recovery.watermark)
   rebaseSeqCounter(recovery.watermark)
   useAcpStore.setState((current) => {
@@ -549,7 +557,15 @@ async function installTransportRecovery(
       messages: replacing
         ? {
             ...current.messages,
-            [recovery.sessionId]: [...splicedMessages, ...installedMessages]
+            [recovery.sessionId]: [
+              ...splicedMessages,
+              ...withUnheardPrompts(
+                recovery.sessionId,
+                current.messages[recovery.sessionId] ?? [],
+                installedMessages,
+                loggedTurns
+              )
+            ]
           }
         : current.messages,
       toolCalls: replacing

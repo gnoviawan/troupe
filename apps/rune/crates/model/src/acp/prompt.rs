@@ -478,6 +478,9 @@ impl State {
     /// `failTurn`: a definite rejection ends the turn and shows its error,
     /// unless the agent went away, whose crash event reports it.
     pub(crate) fn fail_prompt_turn(&mut self, session_id: &str, message: String, agent_dead: bool) {
+        if let Some(turn_id) = self.book.active_wire_turns.get(session_id) {
+            self.book.reconcile.refused.insert(turn_id.clone());
+        }
         self.forget_prompt_turn(session_id);
         super::turn::finalize_streaming(self.messages.get_mut(session_id));
         if let Some(session) = self.sessions.get_mut(session_id) {

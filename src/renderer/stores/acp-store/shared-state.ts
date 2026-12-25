@@ -600,6 +600,9 @@ export const activeWirePromptTurns = new Map<SessionId, string>()
  */
 export const echoedWirePromptTurns = new Map<SessionId, string>()
 
+/** Wire `turnId`s the host refused: it never logged their prompts. */
+export const refusedPromptTurns = new Set<string>()
+
 /**
  * Queue resends for sessions whose prompt the host rejected as busy while this
  * client saw no turn running: another client's reopen holds the host's turn
@@ -644,6 +647,7 @@ export function _resetPromptReconcileForTesting(): void {
   definiteSpawnRejections.clear()
   activeWirePromptTurns.clear()
   echoedWirePromptTurns.clear()
+  refusedPromptTurns.clear()
   endedPromptTurnIds.clear()
 }
 

@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 103, tested 36, todo 721.
+Progress on rows that aren't skipped: no property 3, partial 103, tested 37, todo 720.
 
 ## Rows
 
@@ -202,7 +202,7 @@ Progress on rows that aren't skipped: no property 3, partial 103, tested 36, tod
 | `c27dd8dc6` | 2026-12-09 | #2608 | rune | in scope | todo |  |  | fix(rune): move the caret by visual line before prompt history (#2608) |
 | `8261d4181` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): flex-wrap rows that called row().wrap() |
 | `5cfb9ae53` | 2026-12-09 | #2569 | rune | in scope | todo |  |  | fix(rune): end prompt-history browse when a pill is inserted (#2569) |
-| `e0998d224` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): install /ws snapshot events and reconcile lost prompts |
+| `e0998d224` | 2026-12-09 |  | rune | in scope | tested | Whatever is lost, refused or missed, and whenever a snapshot replaces the transcript: each message the user sent shows once, in the chat or its queue, runs at most once and in its order, a turn that runs shows as running, and in the end the chat is idle and every message has run unless it was refused or waits after a refusal | `a_message_shows_once_and_runs_once` in `apps/rune/crates/app/src/chat_snapshot_props_tests.rs` | fix(rune): install /ws snapshot events and reconcile lost prompts |
 | `277582675` | 2026-12-08 | #2565 | rune | in scope | todo |  |  | fix(rune): close a table Download menu when its row or chat leaves (#2565) |
 | `34db2ead4` | 2026-12-08 |  | rune | in scope | todo |  |  | fix(rune): send a platform name from the web client |
 | `f8e3d6bbd` | 2026-12-08 | #2552 | rune | in scope | partial | timestamp parse and link/path parsing never panic on any text, and found path ranges fall on character boundaries (tested). The quoted code-only reply excerpt in rendered.rs: P1.2 | `the_timestamp_parse_never_panics` in `apps/rune/crates/model/src/settings/account_chip_props_tests.rs`, `link_parsing_never_panics_and_ranges_fall_on_characters` in `apps/rune/crates/ui/src/markdown/links_props_tests.rs` | fix(rune): no panic on non-ASCII links, paths and timestamps; quoted code-only reply saves as code (#2552) |

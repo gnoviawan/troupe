@@ -290,3 +290,70 @@ fn a_host_offline_return_resends_a_prompt_still_waiting() {
     let again = prompt_turns(&s);
     assert!(again.iter().filter(|id| *id == &turn).count() >= 2, "the host coming back did not resend {turn}: {again:?}");
 }
+
+/// The chat before the prompt, as the host's log has it.
+fn earlier() -> Vec<WsEvent> {
+    vec![
+        event(1, WsEventType::UserPrompt, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-0", "content": [{ "type": "text", "text": "ask-0" }]
+        })),
+        event(2, WsEventType::PromptComplete, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": "t-0", "stopReason": "end_turn"
+        })),
+    ]
+}
+
+#[test]
+fn a_snapshot_without_a_prompt_that_waits_keeps_its_message_and_turn() {
+    for lost in [false, true] {
+        let (mut s, host) = prompt_chat();
+        s.draft_mut(&host).edit.insert("hello");
+        s.composer_send(&host);
+        let turn = prompt_turns(&s).pop().expect("a turn id");
+        if lost {
+            let closed = WsError { code: "closed".into(), message: String::new(), details: None };
+            s.prompt_settled(CHAT.into(), turn.clone(), Err(closed));
+        }
+        s.apply(Output::Snapshot(snapshot(earlier(), 2)));
+        assert_eq!(text_of(&s), "ask-0\nhello", "lost {lost}");
+        assert!(s.session.chat.acp.sessions[CHAT].active_turn, "the prompt still waits: lost {lost}");
+
+        let refused = WsError { code: "refused".into(), message: "no".into(), details: None };
+        s.prompt_settled(CHAT.into(), turn, Err(refused));
+        assert!(text_of(&s).contains("hello"), "a refused prompt can be read and sent again: {}", text_of(&s));
+        assert!(!s.session.chat.acp.sessions[CHAT].active_turn);
+    }
+}
+
+#[test]
+fn a_prompt_that_failed_after_the_host_logged_it_shows_once() {
+    let (mut s, host) = prompt_chat();
+    s.draft_mut(&host).edit.insert("hello");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    let failed = WsError { code: "failed".into(), message: "no".into(), details: None };
+    s.prompt_settled(CHAT.into(), turn.clone(), Err(failed));
+    let mut events = earlier();
+    events.push(event(3, WsEventType::UserPrompt, json!({
+        "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "content": [{ "type": "text", "text": "hello" }]
+    })));
+    s.apply(Output::Snapshot(snapshot(events, 3)));
+    assert_eq!(text_of(&s), "ask-0\nhello");
+}
+
+#[test]
+fn an_old_turn_of_another_device_does_not_end_the_one_that_runs() {
+    let ask = |seq: u64, turn: &str| {
+        event(seq, WsEventType::UserPrompt, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "content": [{ "type": "text", "text": turn }]
+        }))
+    };
+    let (mut s, _) = prompt_chat();
+    s.apply(Output::Event(ask(1, "theirs-1")));
+    let over = event(2, WsEventType::PromptComplete, json!({
+        "agentId": "agent-1", "sessionId": CHAT, "turnId": "theirs-1", "stopReason": "end_turn"
+    }));
+    s.apply(Output::Snapshot(snapshot(vec![ask(1, "theirs-1"), over, ask(3, "theirs-2")], 3)));
+    s.flush_chat();
+    assert!(s.session.chat.acp.sessions[CHAT].active_turn, "theirs-2 still runs");
+}
