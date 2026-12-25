@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 97, tested 33, todo 730.
+Progress on rows that aren't skipped: no property 3, partial 98, tested 33, todo 729.
 
 ## Rows
 
@@ -692,7 +692,7 @@ Progress on rows that aren't skipped: no property 3, partial 97, tested 33, todo
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
-| `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
+| `ba36dc895` | 2026-09-15 | #696 | server | in scope | partial | Random starts on one state folder, on loopback, beyond it or shared by the desktop app, while the token file is missing, unsafe, broken, a link or a folder: a reachable server has a token or doesn't start, and never replaces what it finds. That every route and socket asks for the token, and Windows permissions: not covered | `a_reachable_server_has_a_token_or_does_not_start` in `src-tauri/src/web/auth/resolve_props_tests.rs` | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
 | `9a551b569` | 2026-09-01 | #687 | server | in scope | partial | A login shell is trusted only as an absolute path to an existing file named exactly like a known login shell, and the choice is SHELL when trusted, else the account database's shell when trusted, else /bin/sh (tested with real files in a temp dir, in a harness of the production code and in CI). The onboard env file's SHELL/HOME lines and the sh -lc probe fallback: not covered | `the_login_shell_is_the_first_trusted_choice` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(server): resolve login PATH under systemd for agent spawns (#687) |

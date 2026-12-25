@@ -280,7 +280,7 @@ impl State {
             config.token = Some(token.clone());
         }
         if self.first_run.auth == AuthGate::Unauthorized {
-            self.first_run.token = TextEdit::new(&token);
+            self.first_run.token.replace_text(&token);
             self.submit_token();
         }
     }

@@ -344,9 +344,7 @@ impl State {
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
         let draft = self.draft_mut(host);
-        draft.edit = field::edit_of(&ui::composer::parse_display(value));
-        let end = draft.edit.text.len();
-        draft.edit.set_caret(end);
+        field::set_doc(&mut draft.edit, &ui::composer::parse_display(value));
         self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.

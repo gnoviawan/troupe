@@ -273,7 +273,7 @@ impl State {
                         item.comment.posting = false;
                         match reply {
                             // The box is read-only while posting; text that differs anyway stays.
-                            Ok(_) if item.comment.body.text == sent => item.comment.body = TextEdit::default(),
+                            Ok(_) if item.comment.body.text == sent => item.comment.body.clear(),
                             Ok(_) => {}
                             Err(f) => item.comment.error = Some(refusal(&f)),
                         }
@@ -318,7 +318,7 @@ impl State {
                             if !picker.selected.iter().any(|s| s == name) {
                                 picker.selected.push(name.to_owned());
                             }
-                            picker.query = TextEdit::default();
+                            picker.query.clear();
                             picker.create = None;
                         }
                     }
