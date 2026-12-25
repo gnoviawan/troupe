@@ -195,7 +195,9 @@ pub(super) async fn handle_list_persisted_sessions(
     // Host-owned history (CAP-2): both desktop shared-live and the standalone
     // server serve the file-backed `SessionPersistence` index.
     match relay.persistence() {
-        Some(persistence) => ok_with_payload(id, &persistence.list_sessions()),
+        Some(persistence) => {
+            ok_with_payload(id, &crate::crew::listing::list_sessions(&persistence))
+        }
         None => WsReply::err(
             id,
             WsErrorCode::Unsupported,
@@ -246,7 +248,8 @@ pub(super) async fn handle_get_session_payload(
     match relay.persistence() {
         Some(persistence) => {
             match persistence.session_payload_async(&parsed.session_id).await {
-                Ok(payload) => {
+                Ok(mut payload) => {
+                    crate::crew::listing::mark_opened(&persistence, &mut payload);
                     tracing::debug!(
                         target: "termul::web::ws",
                         session_id = %parsed.session_id,
@@ -322,7 +325,8 @@ pub(super) async fn handle_get_session_payload_tail(
                 .session_payload_tail_async(&parsed.session_id, limit)
                 .await
             {
-                Ok(payload) => {
+                Ok(mut payload) => {
+                    crate::crew::listing::mark_opened(&persistence, &mut payload);
                     tracing::debug!(
                         target: "termul::web::ws",
                         session_id = %parsed.session_id,

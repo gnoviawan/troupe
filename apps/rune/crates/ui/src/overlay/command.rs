@@ -6,6 +6,7 @@
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::kbd;
 use crate::paint::{clipped, shadows};
@@ -169,7 +170,7 @@ impl<'a> Command<'a> {
         if let Some(h) = self.max_height {
             scroller = scroller.max_h(h);
         }
-        col().key(format!("{}-command", self.key)).w_full().fill(c.popover).radius(6.0).clip_rounded(6.0).child(band).child(scroller)
+        col().key(format!("{}-command", self.key)).w_full().fill(c.popover).radius(6.0).clip_rounded(6.0).child(band).child(scroller.thin_bar(t))
     }
 
     /// The inline palette, inside a 12 px-radius border as the gallery shows it.
@@ -195,8 +196,9 @@ impl<'a> Command<'a> {
             .fill(c.card)
             .border(1.0, c.border);
         let card = clipped(card, 16.0, col().padding(1.0).child(self.shell(t, true)));
-        let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{key}-scrim"), c.overlay.alpha(0.4)));
-        layer.push(col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card));
+        let place = col().key(format!("{key}-layer")).absolute(0.0, 0.0).w_full().h_full().padding(16.0).center().child(card);
+        layer.push(animate(place, OverlayMotion::Dialog, t));
     }
 }

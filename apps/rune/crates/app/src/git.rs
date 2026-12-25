@@ -501,8 +501,8 @@ impl State {
                     Some(error) => self.toast_error(&format!("Failed to commit: {error}"), ""),
                     None => {
                         let (summary, description, amend_on) = self.git_draft_mut(&cwd);
-                        *summary = TextEdit::default();
-                        *description = TextEdit::default();
+                        summary.clear();
+                        description.clear();
                         *amend_on = false;
                         let done = if amend { "Commit amended" } else { "Changes committed" };
                         self.git_toast(ToastKind::Success, done);

@@ -92,11 +92,7 @@ pub(super) fn run_agent(
     for session_id in &active_sessions {
         host_plan_server.unregister_session(&agent_id.0, session_id);
     }
-    for permission in leaked {
-        let _ = permission.responder.respond(RequestPermissionResponse::new(
-            RequestPermissionOutcome::Cancelled,
-        ));
-    }
+    leaked.cancel_now();
     // Issue #411: resolve leaked questions as cancelled too (the connection is
     // gone, so responding may fail silently — the point is to not hold the
     // responders forever).
@@ -385,10 +381,13 @@ pub(super) async fn handle_session_notification(
     if let agent_client_protocol::schema::v1::SessionUpdate::ConfigOptionUpdate(update) =
         &notification.update
     {
+        let mut state = state.lock();
         state
-            .lock()
             .turn_models()
             .note_options(&session_id, &update.config_options);
+        state
+            .mode_switches()
+            .note_options(&session_id, &serde_json::json!(update.config_options));
     }
     if let agent_client_protocol::schema::v1::SessionUpdate::CurrentModeUpdate(update) =
         &notification.update
@@ -863,6 +862,8 @@ pub(super) async fn drive_connection(
                     preview: guard_context.preview.clone(),
                     draft: None,
                     always_asks: None,
+                    rule_id: None,
+                    beyond_offer: false,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,
@@ -919,6 +920,20 @@ pub(super) async fn drive_connection(
                                 if decision.allowed { "allowed" } else { "refused" },
                                 decision.kind,
                                 tool_call.tool_call_id.0
+                            );
+                            // Before the agent hears it: whoever runs the
+                            // session may forbid even asking.
+                            let session_id = SessionId::new(session_string);
+                            events::fan_out(
+                                &perm_sinks,
+                                Some(session_id.0.as_str()),
+                                events::EVENT_PERMISSION_RESOLVED,
+                                &events::PermissionResolvedEvent {
+                                    agent_id: perm_agent_id.clone(),
+                                    session_id: session_id.clone(),
+                                    request_id: crew_request.request_id,
+                                    answered_by: Some("host".to_string()),
+                                },
                             );
                             decision.outcome
                         }

@@ -144,6 +144,12 @@ impl Chats {
         self.ended.extend(ended);
     }
 
+    /// The turn whose sub-agent the turn `wake` of `chat` is for.
+    fn wakes_for(&self, chat: &str, wake: &str) -> Option<String> {
+        let (id, asks_as) = self.wakes.get(chat)?;
+        (id == wake).then(|| asks_as.clone())
+    }
+
     /// Ends the work of `chat` that other work takes the place of, when
     /// nothing said that it was over.
     fn end_replaced(&mut self, chat: &str) {
@@ -261,6 +267,24 @@ impl RoomsSink {
         chats
             .wakes
             .insert(chat.to_string(), (wake.to_string(), asks_as));
+    }
+
+    /// [`Self::work_of_member`] for the turn `turn`, which is about to start
+    /// there. The first of any other work is `turn` itself.
+    pub(super) fn will_work_for(&self, chat: &str, turn: &str, origin: TurnOrigin) -> String {
+        if origin == TurnOrigin::Host && goes_on(turn) {
+            let wakes_for = self.chats.lock().wakes_for(chat, turn);
+            if let Some(began) = wakes_for.or_else(|| self.work_of_member(chat)) {
+                return began;
+            }
+        }
+        turn.to_string()
+    }
+
+    /// [`Self::work_of_member`] while that work is not over.
+    pub(super) fn open_work_of_member(&self, chat: &str) -> Option<String> {
+        self.open_root(chat)?;
+        self.work_of_member(chat)
     }
 
     /// The chat and the first turn of all work that is not over.
@@ -395,7 +419,11 @@ impl RoomsSink {
         chats
             .running
             .insert(chat.to_string(), turn.map(str::to_string));
-        let woken_for = chats.wakes.remove(chat);
+        // Another turn may get in before the wake that was announced.
+        let woken_for = turn.and_then(|id| chats.wakes_for(chat, id));
+        if woken_for.is_some() {
+            chats.wakes.remove(chat);
+        }
         if let Some(id) = turn.filter(|id| origin == TurnOrigin::Host && goes_on(id)) {
             let work = chats
                 .works
@@ -405,8 +433,8 @@ impl RoomsSink {
             work.stopping &= work.is_open();
             work.turn = id.to_string();
             work.stage = Stage::Runs;
-            if let Some((_, asks_as)) = woken_for.filter(|(wake, _)| wake == id) {
-                work.asks_as = Some(asks_as);
+            if woken_for.is_some() {
+                work.asks_as = woken_for;
             }
             return work.stopping.then(|| work.root.clone());
         }

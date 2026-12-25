@@ -16,11 +16,11 @@ use crate::acp::orchestrator::work_turn_tests::rooms;
 use crate::crew::rooms::{asks_first, chat_turn_of, test_install};
 use crate::web::WsRelaySink;
 
-const RUN: &str = "sub-0000000000aa";
-const OTHER_RUN: &str = "sub-0000000000bb";
-const REASON: &str = "could not resume after the host restart: no such session";
+pub(super) const RUN: &str = "sub-0000000000aa";
+pub(super) const OTHER_RUN: &str = "sub-0000000000bb";
+pub(super) const REASON: &str = "could not resume after the host restart: no such session";
 
-fn run() -> RunId {
+pub(super) fn run() -> RunId {
     RunId(RUN.to_string())
 }
 
@@ -38,12 +38,12 @@ fn stored(h: &WakeHarness) -> LedgerEntry {
     stored_run(h, RUN)
 }
 
-fn is_owed(h: &WakeHarness, run: &str) -> bool {
+pub(super) fn is_owed(h: &WakeHarness, run: &str) -> bool {
     stored_run(h, run).owed_wake.is_some()
 }
 
 /// A run as an older host wrote it, with no field for an owed wake.
-fn old_entry(run: &str, title: &str, state: &str) -> serde_json::Value {
+pub(super) fn old_entry(run: &str, title: &str, state: &str) -> serde_json::Value {
     let mut entry = serde_json::json!({
         "runId": run,
         "rootChatId": CHAT,
@@ -65,13 +65,16 @@ fn old_entry(run: &str, title: &str, state: &str) -> serde_json::Value {
     entry
 }
 
-fn write_ledger(h: &WakeHarness, runs: Vec<serde_json::Value>) {
+pub(super) fn write_ledger(h: &WakeHarness, runs: Vec<serde_json::Value>) {
     let file = serde_json::json!({ "schemaVersion": 1, "runs": runs });
     std::fs::write(ledger_file(h), serde_json::to_vec(&file).unwrap()).unwrap();
 }
 
 /// The host after a restart: a new engine on the same data dir and chats.
-fn restarted(h: &WakeHarness, relay: Option<Arc<WsRelaySink>>) -> Arc<OrchestratorEngine> {
+pub(super) fn restarted(
+    h: &WakeHarness,
+    relay: Option<Arc<WsRelaySink>>,
+) -> Arc<OrchestratorEngine> {
     let engine = OrchestratorEngine::new(
         Arc::clone(&h.acp),
         h._data.path().to_path_buf(),
@@ -100,7 +103,7 @@ async fn died_before_the_wake(h: &WakeHarness) {
 }
 
 /// Flush the chat until the ledger owes nothing more.
-async fn until_told(h: &WakeHarness, engine: &Arc<OrchestratorEngine>) {
+pub(super) async fn until_told(h: &WakeHarness, engine: &Arc<OrchestratorEngine>) {
     for _ in 0..300 {
         if !is_owed(h, RUN) {
             return;
@@ -393,7 +396,9 @@ fn notices_an_earlier_host_sent_go_out_together_under_their_turn_id() {
 
     let mut batches = Vec::new();
     while wake.begin_delivery(CHAT) {
-        let taken = wake.take_for_delivery(CHAT).expect("a batch");
+        let taken = wake
+            .take_for_delivery(CHAT, &ForWhom::new())
+            .expect("a batch");
         wake.clear_if_in_flight(CHAT, &taken.turn_id);
         batches.push((taken.notices.len(), taken.turn_id));
     }

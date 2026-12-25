@@ -105,19 +105,28 @@ pub(crate) mod store {
         client::device::native_file::try_save_hosts(&file, hosts).map_err(|e| e.to_string())
     }
 
-    fn read_offline_chats_file(file: &Path) -> Result<OfflineChatCache, String> {
+    /// The bytes of the file; `None` when there is no file.
+    fn read_offline_bytes(file: &Path) -> Result<Option<Vec<u8>>, String> {
         if fs::symlink_metadata(file).is_ok_and(|m| m.file_type().is_symlink()) {
             return Err(format!("refusing symlinked offline chat cache {}", file.display()));
         }
-        let data = match fs::read(file) {
-            Ok(data) => data,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(OfflineChatCache::default());
-            }
-            Err(e) => return Err(format!("could not read {}: {e}", file.display())),
+        match fs::read(file) {
+            Ok(data) => Ok(Some(data)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("could not read {}: {e}", file.display())),
+        }
+    }
+
+    fn parse_offline_chats(file: &Path, data: Option<Vec<u8>>) -> Result<OfflineChatCache, String> {
+        let Some(data) = data else {
+            return Ok(OfflineChatCache::default());
         };
         serde_json::from_slice::<OfflineChatCache>(&data)
             .map_err(|e| format!("unreadable offline chat cache {}: {e}", file.display()))
+    }
+
+    fn read_offline_chats_file(file: &Path) -> Result<OfflineChatCache, String> {
+        parse_offline_chats(file, read_offline_bytes(file)?)
     }
 
     pub fn load_offline_chats() -> OfflineChatCache {
@@ -183,18 +192,41 @@ pub(crate) mod store {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn save_offline_chats(cache: &OfflineChatCache) {
         if let Err(e) = try_save_offline_chats(cache) {
             log::warn!("[remote] {e}");
         }
     }
 
-    pub fn try_delete_offline_host(host_id: &str) -> Result<(), String> {
+    /// Save the file with what `upsert` puts into it; it answers whether it put any. A file that
+    /// cannot be read now stays as it is. One with no readable copy in it is replaced.
+    pub fn try_upsert_offline(
+        upsert: impl FnOnce(&mut OfflineChatCache) -> bool,
+    ) -> Result<(), String> {
+        let Some(file) = offline_chats_file() else {
+            return Ok(());
+        };
+        let data = read_offline_bytes(&file)?;
+        let mut disk = parse_offline_chats(&file, data).unwrap_or_else(|e| {
+            log::warn!("[remote] {e}");
+            OfflineChatCache::default()
+        });
+        if upsert(&mut disk) {
+            try_save_offline_chats(&disk)?;
+        }
+        Ok(())
+    }
+
+    /// Save the file without what `delete` takes out of it; it answers whether it took any.
+    pub fn try_delete_offline(
+        delete: impl FnOnce(&mut OfflineChatCache) -> bool,
+    ) -> Result<(), String> {
         let Some(file) = offline_chats_file() else {
             return Ok(());
         };
         let mut disk = read_offline_chats_file(&file)?;
-        if disk.delete_host(host_id) {
+        if delete(&mut disk) {
             try_save_offline_chats(&disk)?;
         }
         Ok(())
@@ -674,16 +706,27 @@ pub(crate) fn persist_offline_host_upserts(host_id: &str, chats: &[OfflineCached
     if host_id.is_empty() || host_id == LOCAL_HOST_ID || chats.is_empty() {
         return;
     }
-    let mut disk = load_offline_chats();
-    let mut changed = false;
-    for chat in chats {
-        if disk.upsert(host_id, chat.clone()) {
-            changed = true;
+    let saved = store::try_upsert_offline(|disk| {
+        let mut changed = false;
+        for chat in chats {
+            changed |= disk.upsert(host_id, chat.clone());
         }
+        changed
+    });
+    if let Err(e) = saved {
+        log::warn!("[remote] {e}");
     }
-    if changed {
-        store::save_offline_chats(&disk);
-    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_delete_offline_chats(host_id: &str, chat_ids: &[&String]) -> Result<(), String> {
+    store::try_delete_offline(|disk| {
+        let mut changed = false;
+        for chat_id in chat_ids {
+            changed |= disk.delete_chat(host_id, chat_id);
+        }
+        changed
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -691,7 +734,7 @@ pub(crate) fn try_delete_offline_host(host_id: &str) -> Result<(), String> {
     if host_id.is_empty() || host_id == LOCAL_HOST_ID {
         return Ok(());
     }
-    store::try_delete_offline_host(host_id)
+    store::try_delete_offline(|disk| disk.delete_host(host_id))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -799,12 +842,21 @@ impl State {
                 self.host_switcher.offline_reconnecting = false;
                 self.host_switcher.blocked_route_reason = None;
                 self.session.remote_host = Some(current.clone());
-                save_host(&self.remote_hosts, &current);
+                self.save_live_host(&current);
             }
             Err(e) => {
                 log::warn!("[remote] {e}");
                 self.session.remote_host = None;
             }
+        }
+    }
+
+    /// Saves what this link learned about `host`. The desktop writes the whole list, and a thread
+    /// window's copy is as old as the window: it would bring a removed computer back and drop a
+    /// new one. The main window's own link learns the same.
+    fn save_live_host(&self, host: &SavedHost) {
+        if cfg!(target_arch = "wasm32") || !matches!(self.route, crate::Route::ThreadWindow(_)) {
+            save_host(&self.remote_hosts, host);
         }
     }
 
@@ -823,21 +875,29 @@ impl State {
         let now = crate::ids::now_ms() as u64;
         if let Some(updated) = self.remote_hosts.merge_routes(&host, &changed.routes, now) {
             self.session.remote_host = Some(updated.clone());
-            save_host(&self.remote_hosts, &updated);
+            self.save_live_host(&updated);
         }
     }
 
-    /// Cache the active remote host's chat summaries so they stay readable when offline.
+    /// The active host, when its chats are cached for offline reading.
+    fn offline_host_id(&self) -> Option<String> {
+        let host = self.session.remote_host.as_ref()?;
+        (host.id != LOCAL_HOST_ID && !self.host_switcher.is_local_supervised).then(|| host.id.clone())
+    }
+
+    /// Cache the active remote host's chat summaries so they stay readable when offline. A crew
+    /// member's chat is in no chat list, so it is not saved here either, and what was saved while
+    /// an older host listed it as a quick chat goes.
     pub(crate) fn cache_listed_chats(&mut self) {
-        let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
+        let Some(host_id) = self.offline_host_id() else {
             return;
         };
-        if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
-            return;
-        }
+        let crew: Vec<String> =
+            self.session.chats.list().iter().filter(|c| c.is_crew()).map(|c| c.session_id.clone()).collect();
+        self.forget_offline_chats(&host_id, &crew);
         #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
-        for chat in self.session.chats.list() {
+        for chat in self.session.chats.list().iter().filter(|c| !c.is_crew()) {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
                 .then_some(chat.last_activity_at as u64);
             let entry = OfflineCachedChat {
@@ -866,16 +926,23 @@ impl State {
     }
 
     /// Cache one complete loaded session payload under the active remote host for offline reading.
-    /// Paginated history slices (`exhausted` present) are never full session snapshots and must
-    /// not overwrite or shrink a cached full transcript.
-    pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
-        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some() {
-            return;
-        }
-        let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
+    /// A `slice` of the history (always one with `exhausted`) is never a full session snapshot and
+    /// must not overwrite or shrink a cached full transcript. A crew member's chat is not saved,
+    /// and an older copy of it goes, as in [`Self::cache_listed_chats`].
+    pub(crate) fn cache_session_payload(
+        &mut self,
+        session_id: &str,
+        payload: &serde_json::Value,
+        slice: bool,
+    ) {
+        let Some(host_id) = self.offline_host_id() else {
             return;
         };
-        if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
+        if self.belongs_to_crew(session_id, payload.pointer("/metadata/crew")) {
+            self.forget_offline_chats(&host_id, &[session_id.to_owned()]);
+            return;
+        }
+        if slice || payload.get("exhausted").is_some_and(serde_json::Value::is_boolean) {
             return;
         }
         let now = crate::ids::now_ms() as u64;

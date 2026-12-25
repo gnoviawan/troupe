@@ -1132,7 +1132,8 @@ export function mergeSessionIndexEntries(
             continuedFrom: hostEntry.continuedFrom ?? entry.continuedFrom,
             startedBy: hostEntry.startedBy ?? entry.startedBy,
             // A newer local row that forgot `kind` must not hide a quick chat.
-            kind: entry.kind ?? hostEntry.kind,
+            // The host decides between `crew` and `quick`.
+            kind: hostEntry.kind ?? entry.kind,
             turnActive: mergeTurnActive(entry.turnActive, hostEntry.turnActive, true),
             // The host stamps `created_at` once at registration; a local
             // projection re-stamped by a reopen must not override it.
@@ -1436,6 +1437,7 @@ export function invalidateAgentOptionsCache(set: AcpSet, configId: string): void
  * `session_created` payload) — the baseline the stale-echo guards compare
  * `config_option_update`/`mode_update` snapshots against. */
 export function creationOptionDefaultsFrom(input: {
+  agentId?: AgentId
   modes?: SessionModeState | null
   models?: SessionModelState | null
   configOptions?: SessionConfigOption[] | null
@@ -1448,8 +1450,22 @@ export function creationOptionDefaultsFrom(input: {
   return {
     modeId: input.modes?.currentModeId,
     modelId: input.models?.currentModelId,
-    configValues
+    configValues,
+    agentId: input.agentId
   }
+}
+
+/** The option values the session was created with, for judging a snapshot from
+ * `agentId`. None for another agent than the one that created the session: a
+ * process the chat reopened on reports what it runs with, not a stale echo
+ * (#3503). */
+export function creationValuesFor(
+  session: Pick<AcpSession, 'creationOptionDefaults'> | undefined,
+  agentId: AgentId | undefined
+): Record<string, string> | undefined {
+  const defaults = session?.creationOptionDefaults
+  if (defaults?.agentId && agentId && defaults.agentId !== agentId) return undefined
+  return defaults?.configValues
 }
 
 function appendUnseen<T>(
@@ -1558,7 +1574,8 @@ export function addAdvertisedOptionsKeepingCurrent(
  * still-advertised value, the session's value is preserved and `onEchoPreserved`
  * fires so the caller can warn-log once per option. A non-default incoming
  * value is a genuine agent-side change and flows through — this is NOT a
- * blanket pin of local state.
+ * blanket pin of local state. `creationValuesFor` picks the creation values:
+ * an agent the chat reopened on is never taken for an echo.
  */
 export function mergeAgentConfigOptions(
   previous: SessionConfigOption[] | undefined,

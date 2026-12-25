@@ -9,6 +9,7 @@ use rune::{El, KeyEvent, Side, Tx, col, el, icon, row};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::rows::{Scale, agent_glyph, move_focus, tab_icon_data};
 use super::{SelectorAct, SelectorHooks, SelectorSpec};
 use crate::base::button::GHOST_PRESS;
@@ -135,7 +136,7 @@ pub(super) fn rail<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hook
         .label("Providers")
         .w(scale.rail_width())
         .min_h(0.0)
-        .child(list)
+        .child(list.thin_bar(t))
         .children(drawn.next().map(|add| col().w_full().items_center().py(PAD).child(add)))
 }
 

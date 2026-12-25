@@ -103,16 +103,16 @@ const LIGHT_CANVAS_DARKEN = 0.025
 
 const SCROLLBAR_ALPHA = {
   light: {
-    '--scrollbar-thumb-alpha': '0.75',
-    '--scrollbar-thumb-hover-alpha': '0.85',
-    '--scrollbar-thumb-active-alpha': '0.9',
+    '--scrollbar-thumb-alpha': '0.28',
+    '--scrollbar-thumb-hover-alpha': '0.5',
+    '--scrollbar-thumb-active-alpha': '0.65',
     '--terminal-scrollbar-alpha': '0.25',
     '--terminal-scrollbar-hover-alpha': '0.4'
   },
   dark: {
-    '--scrollbar-thumb-alpha': '0.4',
-    '--scrollbar-thumb-hover-alpha': '0.65',
-    '--scrollbar-thumb-active-alpha': '0.8',
+    '--scrollbar-thumb-alpha': '0.22',
+    '--scrollbar-thumb-hover-alpha': '0.45',
+    '--scrollbar-thumb-active-alpha': '0.6',
     '--terminal-scrollbar-alpha': '0.15',
     '--terminal-scrollbar-hover-alpha': '0.25'
   }

@@ -184,12 +184,17 @@ pub fn log_frontend_error(
     error_type: Option<String>,
     frames: Option<Vec<crate::telemetry::exception::FrontendFrame>>,
 ) -> Result<(), String> {
-    crate::telemetry::exception::record_frontend(&crate::telemetry::exception::FrontendError {
-        source: source.as_deref(),
-        error_type: error_type.as_deref(),
-        message: &message,
-        frames: frames.as_deref().unwrap_or_default(),
-    });
+    crate::telemetry::client::record_frontend(
+        &crate::telemetry::exception::FrontendError {
+            client: Some(crate::telemetry::client::ClientKind::ReactDesktop),
+            source: source.as_deref(),
+            error_type: error_type.as_deref(),
+            message: &message,
+            frames: frames.as_deref().unwrap_or_default(),
+            ..Default::default()
+        },
+        None,
+    );
     let context = sanitize_log_field(&source.unwrap_or_else(|| "renderer".to_string()));
     let message = sanitize_log_field(&message);
     let stack_part = stack
