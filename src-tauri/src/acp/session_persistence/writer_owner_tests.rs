@@ -247,6 +247,54 @@ async fn a_turn_of_a_copy_leaves_the_writer_to_the_agent_that_holds_the_chat() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// A turn of `agent-a` that waits for the registration lock to heal the writer.
+async fn heal_behind_the_lock(
+    persistence: &Arc<SessionPersistence>,
+) -> tokio::task::JoinHandle<()> {
+    let persistence = Arc::clone(persistence);
+    let heal = tokio::spawn(async move {
+        persistence
+            .heal_writer_before_turn("session-1", "agent-a")
+            .await;
+    });
+    tokio::task::yield_now().await;
+    heal
+}
+
+#[tokio::test]
+async fn a_chat_that_closes_before_the_heal_stays_closed() {
+    let root = temp_dir("heal-closed");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    let guard = persistence.inner.registration_lock.lock().await;
+    let heal = heal_behind_the_lock(&persistence).await;
+    let runtime = persistence.runtime("session-1").unwrap();
+    let _ = persistence
+        .finalize_locked("session-1", &runtime, PersistedSessionStatus::Closed)
+        .await;
+    drop(guard);
+    heal.await.unwrap();
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn an_agent_that_reopens_the_chat_before_the_heal_keeps_the_writer() {
+    let root = temp_dir("heal-reopened");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    let guard = persistence.inner.registration_lock.lock().await;
+    let heal = heal_behind_the_lock(&persistence).await;
+    persistence
+        .reopen_writer_locked("session-1", Some("agent-b"))
+        .await
+        .unwrap();
+    drop(guard);
+    heal.await.unwrap();
+    assert!(persistence.held_by_another("session-1", "agent-a"));
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn a_failed_reopen_closes_the_writer_it_installed() {
     let root = temp_dir("release-installed");

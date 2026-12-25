@@ -129,6 +129,33 @@ async fn cursor_inside_the_ring_replays_without_reading_the_log() {
     );
 }
 
+/// The disk was full while the last events came in, so only the ring has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_keeps_the_events_a_broken_writer_lost() {
+    let (relay, persistence, sid, _root) = durable_relay("broken-writer", 64).await;
+    emit_tool_calls(&relay, &sid, 2);
+    persistence.flush_session(&sid).await.unwrap();
+    let storage_key = persistence.metadata(&sid).unwrap().storage_key;
+    let log = persistence
+        .root()
+        .join(storage_key)
+        .join("tool-calls.jsonl");
+    let saved = log.with_extension("saved");
+    std::fs::rename(&log, &saved).unwrap();
+    std::fs::create_dir(&log).unwrap();
+    emit_tool_calls(&relay, &sid, 2);
+    assert!(persistence.flush_session(&sid).await.is_err());
+    std::fs::remove_dir(&log).unwrap();
+    std::fs::rename(&saved, &log).unwrap();
+
+    let (_client, _stream, snapshot, _head) = relay
+        .subscribe_snapshot(&sid, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seqs: Vec<u64> = snapshot.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 4]);
+}
+
 /// A prompt suggestion that arrived while the client was away is not
 /// replayed, from the ring or from the log (ACP RFD "Prompt Suggestions"),
 /// and its seq does not push the cursor subscribe off the ring.

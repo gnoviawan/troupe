@@ -1101,9 +1101,10 @@ impl SessionPersistence {
         self.persist_index().await
     }
 
-    /// [`Self::flush_session`] before a read. A full disk fails this flush, and a writer it broke
-    /// fails every later one, but the records already on disk stay valid. The read goes on with
-    /// those, so the chat still opens.
+    /// [`Self::flush_session`] before a read that opens a chat. A full disk fails this flush, and
+    /// a writer it broke fails every later one, but the records already on disk stay valid. The
+    /// read goes on with those. [`Self::session_payload_async`] does not use it: clients take a
+    /// full read as proof that the history is saved, and then drop old messages from memory.
     async fn flush_for_read(&self, session_id: &str) -> Result<()> {
         match self.flush_session(session_id).await {
             Err(error) if !matches!(error, SessionPersistenceError::SessionNotFound) => {
@@ -2082,14 +2083,13 @@ impl SessionPersistence {
     /// Same barrier pattern as `subscribe_snapshot`: flush the writer queue
     /// first so every already-assigned seq is on disk before reading an active
     /// session (finalized sessions short-circuit the flush). Unknown session
-    /// ids surface as [`SessionPersistenceError::SessionNotFound`]; a failed
-    /// read propagates as an error, never as a fabricated empty payload. A
-    /// failed flush does not (see [`Self::flush_for_read`]).
+    /// ids surface as [`SessionPersistenceError::SessionNotFound`]; any storage
+    /// failure propagates as an error — never a fabricated empty payload.
     pub async fn session_payload_async(
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
-        self.flush_for_read(session_id).await?;
+        self.flush_session(session_id).await?;
         let metadata = self.metadata(session_id)?;
         let records = self.replay_after_async(session_id.to_string(), 0).await?;
         let payload = crate::acp::session_payload::materialize_session_payload(&metadata, &records);

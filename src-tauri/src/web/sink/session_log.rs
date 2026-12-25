@@ -856,7 +856,9 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             let barrier = self.session_watermark(sid);
-            let _ = persistence.flush_session(sid).await;
+            // A writer that cannot flush may have lost records below the barrier
+            // too, and the ring may still hold them.
+            let flushed = persistence.flush_session(sid).await.is_ok();
             persistence
                 .last_seq(sid)
                 .map_err(|error| error.to_string())?;
@@ -900,7 +902,9 @@ impl WsRelaySink {
                 for event in state
                     .events
                     .iter()
-                    .filter(|event| event.seq > barrier && is_durable_event(&event.type_))
+                    .filter(|event| {
+                        (!flushed || event.seq > barrier) && is_durable_event(&event.type_)
+                    })
                 {
                     by_seq.entry(event.seq).or_insert_with(|| event.clone());
                 }

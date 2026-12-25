@@ -1,6 +1,6 @@
 //! A chat still opens after its writer failed, or while the disk is full: what
 //! is already on disk is valid history, and only the newest records may lag.
-//! `chat_reader::load` and `subscribe_snapshot` read the same way.
+//! Only the full read still refuses.
 
 use super::*;
 use serde_json::json;
@@ -80,59 +80,49 @@ async fn small_chat(label: &str) -> (PathBuf, Arc<SessionPersistence>, String) {
     (root, persistence, session_id)
 }
 
+/// Clients drop old messages from memory after a full read succeeds.
 #[tokio::test]
-async fn full_payload_survives_an_unhealthy_writer() {
+async fn the_full_read_refuses_while_the_history_may_be_unsaved() {
     let (root, persistence, session_id) = small_chat("full").await;
-    let healthy = persistence.session_payload_async(&session_id).await.unwrap();
-    persistence.mark_writer_unhealthy_for_test(
-        &session_id,
-        "session persistence io error: No space left on device (os error 28)",
-    );
-    let poisoned = persistence.session_payload_async(&session_id).await;
-    assert!(
-        poisoned.is_ok(),
-        "a poisoned writer must not fail the durable read: {:?}",
-        poisoned.err()
-    );
-    assert_eq!(poisoned.unwrap().messages.len(), healthy.messages.len());
+    persistence.mark_writer_unhealthy_for_test(&session_id, "disk full");
+    assert!(matches!(
+        persistence.session_payload_async(&session_id).await,
+        Err(SessionPersistenceError::PersistenceUnhealthy(_))
+    ));
     let _ = fs::remove_dir_all(root);
 }
 
 #[tokio::test]
-async fn tail_payload_survives_an_unhealthy_writer() {
+async fn a_chat_opens_while_its_writer_is_broken() {
     let (root, persistence, session_id) = small_chat("tail").await;
-    persistence.mark_writer_unhealthy_for_test(
-        &session_id,
-        "session persistence io error: No space left on device (os error 28)",
-    );
-    let tail = persistence.session_payload_tail_async(&session_id, 2).await;
-    assert!(
-        tail.is_ok(),
-        "a poisoned writer must not fail the durable tail read: {:?}",
-        tail.err()
-    );
-    assert_eq!(tail.unwrap().messages.len(), 2);
+    persistence.mark_writer_unhealthy_for_test(&session_id, "disk full");
+    let tail = persistence
+        .session_payload_tail_async(&session_id, 2)
+        .await
+        .unwrap();
+    assert_eq!(tail.messages.len(), 2);
     let _ = fs::remove_dir_all(root);
 }
 
 #[tokio::test]
-async fn before_page_survives_an_unhealthy_writer() {
+async fn older_messages_load_while_the_writer_is_broken() {
     let (root, persistence, session_id) = small_chat("before").await;
-    let full = persistence.session_payload_async(&session_id).await.unwrap();
+    let full = persistence
+        .session_payload_async(&session_id)
+        .await
+        .unwrap();
     let anchor = full.messages[full.messages.len() - 2].seq;
-    persistence.mark_writer_unhealthy_for_test(
-        &session_id,
-        "session persistence io error: No space left on device (os error 28)",
-    );
+    let healthy = persistence
+        .session_payload_before_async(&session_id, anchor, 3)
+        .await
+        .unwrap();
+    assert!(!healthy.messages.is_empty());
+    persistence.mark_writer_unhealthy_for_test(&session_id, "disk full");
     let page = persistence
         .session_payload_before_async(&session_id, anchor, 3)
-        .await;
-    assert!(
-        page.is_ok(),
-        "a poisoned writer must not fail the durable page read: {:?}",
-        page.err()
-    );
-    assert!(!page.unwrap().messages.is_empty());
+        .await
+        .unwrap();
+    assert_eq!(page.messages.len(), healthy.messages.len());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -164,11 +154,15 @@ async fn reads_still_fail_for_an_unknown_session() {
         Err(SessionPersistenceError::SessionNotFound)
     ));
     assert!(matches!(
-        persistence.session_payload_tail_async("never-registered", 10).await,
+        persistence
+            .session_payload_tail_async("never-registered", 10)
+            .await,
         Err(SessionPersistenceError::SessionNotFound)
     ));
     assert!(matches!(
-        persistence.session_payload_before_async("never-registered", 10, 10).await,
+        persistence
+            .session_payload_before_async("never-registered", 10, 10)
+            .await,
         Err(SessionPersistenceError::SessionNotFound)
     ));
     let _ = fs::remove_dir_all(root);

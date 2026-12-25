@@ -30,6 +30,15 @@ impl SessionPersistence {
         owner: Option<&str>,
     ) -> Result<WriterClaim> {
         let _guard = self.inner.registration_lock.lock().await;
+        self.reopen_writer_locked(session_id, owner).await
+    }
+
+    /// [`Self::reopen_writer_for`] with the registration lock held.
+    pub(super) async fn reopen_writer_locked(
+        &self,
+        session_id: &str,
+        owner: Option<&str>,
+    ) -> Result<WriterClaim> {
         if let Ok(runtime) = self.runtime(session_id) {
             if runtime.unhealthy.lock().is_none() {
                 let previous = runtime.owner.lock().clone();
@@ -81,15 +90,27 @@ impl SessionPersistence {
     /// stays, because it tries every later record and a retired one does not.
     /// The writer of another agent that holds the chat stays too.
     pub(crate) async fn heal_writer_before_turn(&self, session_id: &str, agent: &str) {
-        let failed = matches!(
-            self.ensure_writer_healthy(session_id),
-            Err(SessionPersistenceError::PersistenceUnhealthy(_))
-        );
-        if !failed || self.held_by_another(session_id, agent) || self.persist_index().await.is_err()
+        let failed = || {
+            matches!(
+                self.ensure_writer_healthy(session_id),
+                Err(SessionPersistenceError::PersistenceUnhealthy(_))
+            )
+        };
+        if !failed() {
+            return;
+        }
+        let installed = self.runtime(session_id).is_ok();
+        let _guard = self.inner.registration_lock.lock().await;
+        // The chat may have closed, or another agent may have reopened it, before the lock.
+        let closed = installed && self.runtime(session_id).is_err();
+        if closed
+            || !failed()
+            || self.held_by_another(session_id, agent)
+            || self.persist_index().await.is_err()
         {
             return;
         }
-        if let Err(error) = self.reopen_writer_for(session_id, Some(agent)).await {
+        if let Err(error) = self.reopen_writer_locked(session_id, Some(agent)).await {
             log::warn!(
                 "[acp-history] session {} still has no healthy writer before a turn: {error}",
                 crate::logging::redact_session_id(session_id)
@@ -174,7 +195,7 @@ impl SessionPersistence {
     /// metadata stays for read-only listing and replay. Only a writer that
     /// turned unhealthy keeps refusing host sends; a one-off finalize error
     /// does not.
-    async fn finalize_locked(
+    pub(super) async fn finalize_locked(
         &self,
         session_id: &str,
         runtime: &SessionRuntime,
