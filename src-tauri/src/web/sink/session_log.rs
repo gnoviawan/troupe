@@ -437,13 +437,21 @@ impl WsRelaySink {
                 seq,
                 type_: type_.to_string(),
                 recorded_at: now_millis(),
-                payload: event.payload.clone(),
+                payload: Value::Null,
             };
             let outcome = match persist {
-                Persist::Enqueue => persistence.enqueue_event(record.clone()),
+                Persist::Enqueue => {
+                    persistence.enqueue_event_payload(record.clone(), &event.payload)
+                }
                 _ => Err(SessionPersistenceError::SessionNotFound),
             };
             if let Err(error) = outcome {
+                // The buffers keep the raw payload: the writer normalizes it
+                // once, when it takes the record.
+                let record = PersistedEventRecord {
+                    payload: event.payload.clone(),
+                    ..record
+                };
                 // `SessionNotFound` is a buffered pre-registration record (it
                 // reaches the disk unless the buffer is full) or a deleted
                 // session; any other error drops the record.

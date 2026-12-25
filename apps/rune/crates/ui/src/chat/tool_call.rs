@@ -12,6 +12,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::background::Command;
 use super::diff;
 use crate::type_::{MONO_XS_RELAXED, TEXT_XS};
@@ -357,8 +358,9 @@ pub(crate) fn nesting_exceeds(json: &[u8], max: usize) -> bool {
     false
 }
 
-/// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points.
-fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
+/// `RESULT_BLOCK_CLASS`: monospace output in a bordered box that scrolls past 288 points. `key`
+/// names it among its card's items, which keeps each box's scroll its own.
+fn result_block(t: &Tokens, key: &str, words: &str, lang: Option<&str>) -> El {
     let c = &t.colors;
     let mut body = text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap();
     if let Some(lang) = lang {
@@ -366,6 +368,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
         body = body.spans(crate::markdown::syntax_theme(t).spans(&highlights, 0));
     }
     col()
+        .key(format!("{key}-output"))
         .w_full()
         .max_h(288.0)
         .radius(4.0)
@@ -373,6 +376,7 @@ fn result_block(t: &Tokens, words: &str, lang: Option<&str>) -> El {
         .fill(c.background.alpha(0.6))
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(col().w_full().px(8.0).py(6.0).child(body))
+        .thin_bar(t)
 }
 
 /// `formatDuration`: a settled call's elapsed time, `840ms`, `2.4s`, `75s`.
@@ -432,8 +436,8 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                     // A JSON result (an MCP tool's response) reads as indented code, not prose.
                     let pretty = if json && lang.is_none() { pretty_json(words) } else { None };
                     Some(match (lang, pretty) {
-                        (Some(_), _) => result_block(t, words, lang),
-                        (None, Some(pretty)) => result_block(t, &pretty, None),
+                        (Some(_), _) => result_block(t, key, words, lang),
+                        (None, Some(pretty)) => result_block(t, key, &pretty, None),
                         (None, None) => plain_text(t, words),
                     })
                 }
@@ -456,7 +460,7 @@ fn item<S: 'static>(t: &'static Tokens, key: &str, it: &Value, lang: Option<&str
                 row().w_full().px(8.0).py(4.0).radius(4.0).border(1.0, c.border.alpha(0.4)).child(text(label).font(TEXT_XS).color(c.muted_foreground)),
             );
             if !terminal.0.is_empty() {
-                out = out.child(result_block(t, terminal.0, None));
+                out = out.child(result_block(t, key, terminal.0, None));
             }
             Some(out)
         }
@@ -635,13 +639,13 @@ pub fn card<S: 'static>(t: &'static Tokens, key: &str, tool: &Object, shown: Sho
             detail_items.iter().enumerate().filter_map(|(n, it)| item(t, &format!("{key}-item{n}"), it, lang, json, (terminal_output, exit), media)).collect()
         } else if !result.is_empty() {
             let pretty = if json && lang.is_none() { pretty_json(&result) } else { None };
-            vec![result_block(t, pretty.as_deref().unwrap_or(&result), lang)]
+            vec![result_block(t, key, pretty.as_deref().unwrap_or(&result), lang)]
         } else {
             let words = match exit {
                 Some(code) => format!("{terminal_output}\nexit {code}"),
                 None => terminal_output.to_owned(),
             };
-            vec![result_block(t, &words, lang)]
+            vec![result_block(t, key, &words, lang)]
         };
         body = body.child(
             // No `w_full`: a full width plus the 16 pt inset ran every open result 16 pt past

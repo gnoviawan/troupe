@@ -1661,3 +1661,28 @@ fn a_tail_within_the_client_bound_is_untouched() {
     trim_to_client_bound(&mut calls);
     assert_eq!(calls, before);
 }
+
+#[test]
+fn append_block_joins_text_whatever_the_trailing_block_holds() {
+    let text = |value: Value| json!({"type": "text", "text": value, "annotations": {"a": 1}});
+    for (last, incoming, joined) in [
+        (text(json!("ab")), text(json!("cd")), json!("abcd")),
+        (text(json!("ab")), text(json!(null)), json!("ab")),
+        (text(json!(null)), text(json!("cd")), json!("cd")),
+        (text(json!(7)), text(json!("cd")), json!("cd")),
+        (json!({"type": "text"}), text(json!("cd")), json!("cd")),
+        (json!({"type": "text"}), json!({"type": "text"}), json!("")),
+    ] {
+        let mut expected = last.clone();
+        expected["text"] = joined;
+        let mut blocks = vec![last];
+        append_block(&mut blocks, &incoming);
+        assert_eq!(blocks, [expected]);
+    }
+
+    let image = json!({"type": "image", "data": "x"});
+    let mut blocks = vec![text(json!("ab"))];
+    append_block(&mut blocks, &image);
+    append_block(&mut blocks, &text(json!("cd")));
+    assert_eq!(blocks, [text(json!("ab")), image, text(json!("cd"))]);
+}
