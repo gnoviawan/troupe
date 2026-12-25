@@ -68,7 +68,8 @@ pub enum AskLevel {
     /// It asks before it changes anything, except for what the user allowed.
     First,
     /// It changes some things unasked: files, or what it judges safe. Also an
-    /// agent that says that it asks where nothing else shows that it does.
+    /// agent that says that it asks where nothing else shows that it does, and
+    /// one whose sub-agents run everything unasked after a yes to start them.
     Some,
     Never,
 }
@@ -88,8 +89,8 @@ pub struct Asks {
 impl Asks {
     /// What a chat of `agent` in `mode` does under the options of `brain`;
     /// `None` when the host cannot judge the mode. What an agent says about
-    /// itself is not enough to say that it asks first, and the name of a mode
-    /// says nothing.
+    /// itself is not enough to say that it asks first, nor is asking when its
+    /// sub-agents do not, and the name of a mode says nothing.
     fn of(agent: &str, mode: &str, brain: &MemberBrain) -> Option<Self> {
         let rating = rating(agent, mode)?;
         let reach = approval_options_reach(&brain.config_options);

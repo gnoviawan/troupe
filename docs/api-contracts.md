@@ -1987,13 +1987,13 @@ An agent may start in a mode that acts without asking. It then sends no permissi
 
 The host judges a mode by its agent, because names differ: `auto` approves everything in Goose and reviews itself in Claude. It never moves a chat from a mode it does not know to one that is known to act unasked. When it knows no asking mode and does not know the current one, it leaves the chat alone and does not say how much the member asks.
 
-A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
+A mode counts as asking, or as read-only, only when that is known for shell commands too, not just for edits. A mode called `plan` is not enough. To pick a mode the host goes by the agent's source, its recorded sessions or its own description. To say that a member asks first (`level: first`) or is `readOnly`, the agent's own description is not enough, and its sub-agents have to ask too. The host goes only by the modes agents ship with: it does not see what a user changed about them in the agent's settings.
 
 | Agent | Mode with nothing chosen | What the member does | `level` in the view |
 | --- | --- | --- | --- |
 | Codex | `read-only` | acts after a yes | `first` |
 | Goose | `approve` | acts after a yes | `first` |
-| Cline | `act` | acts after a yes | `first` |
+| Cline | `act` | acts after a yes, but its sub-agents ask about nothing | `some` |
 | Kilo | `ask` | only answers | `first`, `readOnly` |
 | nca | `plan` | only plans | `first`, `readOnly` |
 | Claude, Antigravity | `default` | acts after a yes, by the agent's own word | `some` |
@@ -2002,6 +2002,7 @@ A mode counts as asking, or as read-only, only when that is known for shell comm
 | OpenCode | none | does not run: its turns are refused | `never` |
 
 - **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
+- **Cline** asks before it starts a sub-agent. After one yes that sub-agent runs every tool unasked, commands too, and no rule or guard sees them.
 - **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 

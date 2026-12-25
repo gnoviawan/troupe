@@ -508,7 +508,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         json!({
             "antigravity-acp": { "level": "some", "mode": "default" },
             "claude-acp": { "level": "some", "mode": "default" },
-            "cline": { "level": "first", "mode": "act" },
+            "cline": { "level": "some", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask" },
             "devin": { "level": "some", "mode": "ask" },
@@ -698,7 +698,7 @@ async fn an_option_that_turns_every_question_off_stops_the_turn_too() {
     crew.set("asking-cline", cline);
     let chat = crew.open("asking-cline", &env("false")).await;
     assert_eq!(crew.turn(&chat).await.unwrap(), "act");
-    assert_eq!(crew.asks("asking-cline"), asks(AskLevel::First, "act"));
+    assert_eq!(crew.asks("asking-cline"), asks(AskLevel::Some, "act"));
 
     let id = "asking-cline-auto";
     crew.set(id, cline);
