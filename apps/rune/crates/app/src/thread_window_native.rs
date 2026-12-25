@@ -20,7 +20,7 @@ pub struct ThreadWindow {
     pub key: String,
     pub app: App<State>,
     /// Thread windows already open, so the shell does not put this one exactly over another.
-    pub others: usize,
+    pub others: Vec<WindowHandle>,
 }
 
 /// Opens the window and returns its handle. Runs on the UI thread, in a handler.
@@ -105,7 +105,7 @@ fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
         setup: Some(setup),
         ..crate::window_spec()
     };
-    let others = OPEN.with_borrow(BTreeMap::len);
+    let others = OPEN.with_borrow(|open| open.values().map(|w| w.handle.clone()).collect());
     let handle = opener(ThreadWindow { key, app: crate::app_with(spec).with_state(state), others });
     OPEN.with_borrow_mut(|open| open.insert(session.to_owned(), Open { handle, title }));
     OpenKind::Opened

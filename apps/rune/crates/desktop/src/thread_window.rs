@@ -27,8 +27,9 @@ fn open(thread: ThreadWindow) -> WindowHandle {
     let ThreadWindow { key, app, others } = thread;
     let saved = FRAME_FILE.get().and_then(|path| window::load(path));
     let opener = window::handle().and_then(|w| w.placement());
+    let taken: Vec<_> = others.iter().filter_map(|w| w.placement()).map(|p| p.position).collect();
     let mut app = app
-        .window_options(options(saved.as_ref(), opener.as_ref(), others))
+        .window_options(options(saved.as_ref(), opener.as_ref(), &taken))
         .chrome(window::chrome())
         .on_ready(|w| {
             window::keep_on_screen(w);
@@ -60,21 +61,27 @@ fn save(s: &State) {
 }
 
 /// Where the window opens: the saved frame, else the default size a step in from the main
-/// window. Each window already open moves it one more step, so none hides another.
-fn options(saved: Option<&Frame>, opener: Option<&WindowPlacement>, others: usize) -> WindowOptions {
+/// window. It steps on past the places in `taken`, so it hides no open thread window.
+fn options(saved: Option<&Frame>, opener: Option<&WindowPlacement>, taken: &[(i32, i32)]) -> WindowOptions {
     let mut options = WindowOptions::default()
         .visible(false)
         .min_size((MIN_WIDTH as f32, MIN_HEIGHT as f32));
     let scale = opener.map_or(1.0, |p| p.scale);
-    let step = |steps: usize| (f64::from(CASCADE) * scale * steps as f64).round() as i32;
+    let step = ((f64::from(CASCADE) * scale).round() as i32).max(1);
+    let free = |(mut x, mut y): (i32, i32)| {
+        // Each step leaves every place it passed behind, so this ends.
+        while taken.iter().any(|(tx, ty)| (tx - x).abs() < step / 2 && (ty - y).abs() < step / 2) {
+            (x, y) = (x + step, y + step);
+        }
+        (x, y)
+    };
     if let Some(frame) = saved {
-        let (x, y) = frame.position;
-        options = options.position((x + step(others), y + step(others))).physical_size(frame.size);
+        options = options.position(free(frame.position)).physical_size(frame.size);
     } else if let Some(main) = opener {
         let (x, y) = main.position;
         let size = |points: i32| (f64::from(points) * scale).round() as u32;
         options = options
-            .position((x + step(others + 1), y + step(others + 1)))
+            .position(free((x + step, y + step)))
             .physical_size((size(DEFAULT_WIDTH), size(DEFAULT_HEIGHT)));
     }
     options
