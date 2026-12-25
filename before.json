@@ -1,0 +1,52 @@
+{
+  "moved": {
+    "storedAgentIdIsTheStoppedAgent": true,
+    "running": 1,
+    "owningTheChat": 1
+  },
+  "running": {
+    "phoneTurnRuns": true,
+    "stoppedCard": true,
+    "runningReplyOnScreen": true,
+    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-2340234-1 is owned by live agent 47eed1f9-9409-47dc-87b7-f6d94133a882 with a                      turn in flight; stop that agent or wait for the turn to complete",
+    "asked": {
+      "list_agents": 0,
+      "spawn_agent": 2,
+      "resume_session": 1
+    }
+  },
+  "race": {
+    "phoneTurnRuns": true,
+    "stoppedCard": true,
+    "runningReplyOnScreen": true,
+    "reason": "Resume failed: AcpTransportError: ACP_SESSION_OWNED_BY_OTHER: session chat-2340234-1 is owned by live agent 47eed1f9-9409-47dc-87b7-f6d94133a882 with a                      turn in flight; stop that agent or wait for the turn to complete",
+    "asked": {
+      "list_agents": 0,
+      "spawn_agent": 2,
+      "resume_session": 1
+    }
+  },
+  "react": {
+    "stoppedCard": false,
+    "runningReplyOnScreen": true
+  },
+  "resumeClicks": {
+    "clicks": 2,
+    "agentsStarted": 2,
+    "resumesAsked": 2,
+    "phoneTurnRuns": true,
+    "stoppedCard": true
+  },
+  "idle": {
+    "stoppedCard": false,
+    "asked": {
+      "list_agents": 0,
+      "spawn_agent": 1,
+      "resume_session": 1
+    }
+  },
+  "end": {
+    "running": 10,
+    "owningTheChat": 2
+  }
+}
