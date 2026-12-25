@@ -108,19 +108,20 @@ impl DialRoute {
     }
 }
 
-/// Connects to the first address that answers. Each address gets an equal share of `limit`, so one that never
-/// answers leaves time for the others.
+/// Connects to the first address that answers. Each address gets an equal share of the time that is left, so one
+/// that never answers leaves time for the others.
 async fn dial(
     mut addrs: Vec<SocketAddr>,
     avoid: Option<IpFamily>,
     limit: Duration,
 ) -> Result<(TcpStream, IpFamily), String> {
     addrs.sort_by_key(|addr| Some(IpFamily::of(addr)) == avoid);
-    let share = limit / addrs.len().max(1) as u32;
+    let end = tokio::time::Instant::now() + limit;
     let mut failure = "ws host has no address".to_string();
-    for addr in addrs {
-        match tokio::time::timeout(share, TcpStream::connect(addr)).await {
-            Ok(Ok(tcp)) => return Ok((tcp, IpFamily::of(&addr))),
+    for (at, addr) in addrs.iter().enumerate() {
+        let left = end.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left / (addrs.len() - at) as u32, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => return Ok((tcp, IpFamily::of(addr))),
             Ok(Err(e)) => failure = format!("ws tcp connect failed: {e}"),
             Err(_) => failure = "ws tcp connect timed out".to_string(),
         }

@@ -15,7 +15,7 @@ async fn silent_address() -> (TcpListener, Vec<TcpStream>, SocketAddr) {
     let listener = socket.listen(1).unwrap();
     let addr = listener.local_addr().unwrap();
     let mut queued = Vec::new();
-    while let Ok(tcp) = tokio::time::timeout(Duration::from_millis(300), TcpStream::connect(addr)).await {
+    while let Ok(tcp) = tokio::time::timeout(Duration::from_secs(1), TcpStream::connect(addr)).await {
         queued.push(tcp.unwrap());
     }
     (listener, queued, addr)
@@ -46,6 +46,19 @@ async fn an_address_that_never_answers_leaves_time_for_the_next_one() {
     let (tcp, _) = dial(vec![silent, v4], None, Duration::from_secs(2)).await.unwrap();
 
     assert_eq!(tcp.peer_addr().unwrap(), v4);
+}
+
+#[tokio::test]
+async fn an_address_that_fails_at_once_leaves_its_time_to_the_next_one() {
+    let (_listener, _queued, silent) = silent_address().await;
+    let (closed, refused) = listening_on("127.0.0.1").await;
+    drop(closed);
+    let started = std::time::Instant::now();
+
+    let failure = dial(vec![refused, refused, refused, silent], None, Duration::from_secs(1)).await.unwrap_err();
+
+    assert_eq!(failure, "ws tcp connect timed out");
+    assert!(started.elapsed() >= Duration::from_millis(900), "{:?}", started.elapsed());
 }
 
 #[tokio::test]
