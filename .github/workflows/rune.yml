@@ -356,6 +356,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          # v1: apps/rune/Cargo.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
           shared-key: native
           save-if: false
 
@@ -395,6 +398,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          # v1: apps/rune/Cargo.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
           shared-key: native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
