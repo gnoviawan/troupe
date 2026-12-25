@@ -67,14 +67,12 @@ pub(super) fn acting(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
     let agent = s.hire_agent_name(e);
-    let host = s.crew.asks.as_ref();
-    let words = match e.asks(host) {
+    let words = match e.asks(s.crew.asks.as_ref()) {
         _ if e.allow => "Troupe answers every permission prompt with Allow, except mode switches.".to_owned(),
         Asks::Cannot => {
             format!("{agent} has no mode that asks first, so nothing would be sent to them. Pick another agent, or Just do it.")
         }
-        // It changes nothing, also after a yes.
-        _ if host.and_then(|host| host.agent(&e.agent)).is_some_and(|reach| reach.read_only) => {
+        Asks::OnlyAnswers => {
             format!("{agent} only answers while it has to ask first. It changes nothing.")
         }
         Asks::Refuses | Asks::First | Asks::Unsaid => return None,

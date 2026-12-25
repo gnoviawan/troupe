@@ -85,6 +85,7 @@ pub(super) fn asks_tag(t: &Tokens, allow: bool, asks: Asks, phone: bool) -> El {
     let (mark, words) = match asks {
         _ if allow => (&i::ZAP, "Just do it"),
         Asks::First => (&i::SHIELD_CHECK, "Ask first"),
+        Asks::OnlyAnswers => (&i::SHIELD_CHECK, "Only answers"),
         // What Troupe is set to: how the agent acts is not known.
         Asks::Refuses | Asks::Unsaid => (&i::SHIELD_CHECK, "Set to ask first"),
         Asks::SomeThings => (&i::SHIELD_ALERT, "Asks sometimes"),

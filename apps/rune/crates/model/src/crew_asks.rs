@@ -16,6 +16,8 @@ pub enum Asks {
     /// It does not ask: what it may not do is refused.
     Refuses,
     First,
+    /// It only answers or plans while it has to ask: it changes nothing, also after a yes.
+    OnlyAnswers,
     /// Nothing here says how much it asks.
     Unsaid,
     /// It does some things unasked: edits, or what it judges safe.
@@ -198,6 +200,13 @@ impl AsksView {
         Some(mode.as_ref().map_or_else(|| "Not in their own mode yet".to_owned(), |mode| format!("Still in {mode} mode")))
     }
 
+    /// What a member will do in a group that asks and that the host does not have yet. The agent
+    /// decides it: there a mode chosen for them gives way to one that asks about everything.
+    #[must_use]
+    pub fn in_new_group(&self, member: &CrewMemberView) -> Option<&Reach> {
+        self.agent(brain(member).0)
+    }
+
     /// What a member on this agent does when nobody chose a mode.
     #[must_use]
     pub fn agent(&self, agent: &str) -> Option<&Reach> {
@@ -213,8 +222,9 @@ impl AsksView {
     fn word(&self, agent: &str, reach: Option<&Reach>) -> Asks {
         let Some(reach) = reach else { return Asks::Unsaid };
         match reach.level {
-            Level::First => Asks::First,
             Level::Never => Asks::Cannot,
+            _ if reach.read_only => Asks::OnlyAnswers,
+            Level::First => Asks::First,
             // The best mode the agent has: it says that it asks, and nothing shows more.
             Level::Some if reach.mode.is_none() || self.agent(agent).is_some_and(|best| best.mode == reach.mode) => Asks::Unsaid,
             Level::Some => Asks::SomeThings,
@@ -222,24 +232,34 @@ impl AsksView {
     }
 }
 
-/// What a member who is set to ask does: the host's word, or [`member_asks`] without one.
+/// The careful names promise nothing on a host that does not set the mode before each turn.
+fn unheld(asks: Asks) -> Asks {
+    asks.max(Asks::Unsaid)
+}
+
+/// What a member who is set to ask does: the host's word, or what [`member_asks`] warns of
+/// without one.
 #[must_use]
 pub fn member_says(view: Option<&AsksView>, member: &CrewMemberView) -> Asks {
-    let Some(view) = view else { return member_asks(member) };
+    let Some(view) = view else { return unheld(member_asks(member)) };
     view.word(brain(member).0, view.members.get(&member.id))
 }
 
-/// What a new member on `agent` will do when set to ask: the host's word, or [`setup_asks`]
-/// without one. A mode the host would not have picked, and an approval option, count by name.
+/// What a new member on `agent` will do when set to ask: the host's word, or what [`setup_asks`]
+/// warns of without one. A mode the host would not have picked, and an approval option, count by name.
 pub fn hire_says<'a>(
     view: Option<&AsksView>,
     agent: &str,
     mode: Option<&str>,
     options: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Asks {
-    let Some(view) = view else { return setup_asks(agent, mode, options) };
-    let host = view.word(agent, view.agent(agent));
+    let Some(view) = view else { return unheld(setup_asks(agent, mode, options)) };
     let picked = mode.filter(|mode| !mode.is_empty() && !view.asking_mode(agent, mode));
+    let host = match view.word(agent, view.agent(agent)) {
+        // That was said of another mode than the picked one.
+        Asks::OnlyAnswers if picked.is_some() => Asks::First,
+        word => word,
+    };
     let own = |&(id, value): &(&str, &str)| !(normalized(id) == "mode" && view.asking_mode(agent, value));
     let options = options.into_iter().filter(own).filter_map(|(id, value)| option_asks(id, value));
     let named = picked.map(mode_asks).into_iter().chain(options).max();

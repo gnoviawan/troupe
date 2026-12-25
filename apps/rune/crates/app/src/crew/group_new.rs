@@ -9,7 +9,7 @@ use ui::settings::card;
 use ui::type_::sans;
 use ui::{Button, ButtonVariant, Input};
 
-use super::group_parts::{ACTS, ANSWERS, ANSWERS_NOTE, Answerers, before_acting, hop_labels, setting};
+use super::group_parts::{ACTS, ANSWERS, ANSWERS_NOTE, Answerers, before_acting, hop_labels, new_group_notes, setting};
 use super::groups::{Answers, Draft, NEW_ANSWERS, NEW_HOPS};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -240,6 +240,7 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
             touch,
         ),
     ];
+    let mut notes = Vec::new();
     if s.group_approvals_offered() {
         let acts = before_acting(t, "crew-group-new-acts", draft.just_do_it, locked, touch, |s, on| {
             if let Some(draft) = &mut s.crew_ui.groups.draft {
@@ -248,8 +249,16 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
             }
         });
         rows.push(setting(t, "crew-group-new-acts-row", ACTS, "", acts, true, touch));
+        notes = new_group_notes(s, draft);
     }
-    card(t, "crew-group-new-rules", rows)
+    let rules = card(t, "crew-group-new-rules", rows);
+    if notes.is_empty() {
+        return rules;
+    }
+    let (size, line) = if touch { (15.0, 20.0) } else { (12.0, 16.0) };
+    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|note| {
+        text(note.words).key(note.key).font(sans(size, 400.0, line)).color(t.colors.muted_foreground).wrap()
+    }))
 }
 
 fn buttons(s: &State, t: &'static Tokens, draft: &Draft, touch: bool) -> [El; 2] {

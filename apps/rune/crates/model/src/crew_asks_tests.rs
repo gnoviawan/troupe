@@ -61,7 +61,9 @@ fn the_hosts_word_on_a_member_counts() {
     assert_eq!(says("sari"), Asks::Unsaid, "the agent's own word is not a promise");
     assert_eq!(says("leo"), Asks::SomeThings);
     assert_eq!(says("mia"), Asks::Unsaid, "not known, whatever its mode is called");
-    assert_eq!(member_says(None, &on("mia", "claude-acp")), Asks::First, "a host that says nothing");
+    assert_eq!(member_says(None, &on("mia", "claude-acp")), Asks::Unsaid, "a host that sets no mode promises nothing");
+    let auto = CrewMemberView { id: "mia".into(), ..member(json!({"agentId": "claude-acp", "mode": "acceptEdits"})) };
+    assert_eq!(member_says(None, &auto), Asks::SomeThings, "but a mode known to act unasked is named");
     assert_eq!(host.held_back("leo").as_deref(), Some("Still in ask mode"));
     assert_eq!(host.held_back("mia").as_deref(), Some("Not in their own mode yet"));
     assert_eq!(host.held_back("sari"), None);
@@ -72,11 +74,12 @@ fn a_hire_reads_as_the_host_will_run_it() {
     let host = host();
     let none: [(&str, &str); 0] = [];
     let says = |agent: &str| hire_says(Some(&host), agent, None, none);
-    assert_eq!(says("acp-registry:kilo"), Asks::First);
+    assert_eq!(says("acp-registry:kilo"), Asks::OnlyAnswers);
     assert_eq!(says("opencode"), Asks::Cannot);
     assert_eq!(says("codex-acp"), Asks::Unsaid, "one it does not name");
     assert_eq!(hire_says(None, "codex-acp", None, none), Asks::SomeThings);
-    assert_eq!(hire_says(Some(&host), "kilo", Some("ask"), [("mode", "ask")]), Asks::First);
+    assert_eq!(hire_says(Some(&host), "kilo", Some("ask"), [("mode", "ask")]), Asks::OnlyAnswers);
+    assert_eq!(hire_says(Some(&host), "kilo", Some("code"), none), mode_asks("code").max(Asks::First), "another mode was picked");
     assert_eq!(hire_says(Some(&host), "kilo", None, [("skip_permissions", "true")]), Asks::Never);
     assert!(host.asking_mode("kilo", "ask") && !host.asking_mode("opencode", "build") && !host.asking_mode("kilo", "plan"));
 }
@@ -90,6 +93,10 @@ fn a_group_is_only_known_where_the_host_names_it() {
     assert_eq!((leo.level, leo.read_only), (Level::Some, true), "a level this app does not know promises nothing");
     assert_eq!(host.in_group("shop", "odd"), None);
     assert_eq!(host.in_group("other", "sari"), None);
+    let new = |agent: &str| host.in_new_group(&member(json!({"agentId": agent, "mode": "acceptEdits"}))).map(|reach| (reach.level, reach.read_only));
+    assert_eq!(new("acp-registry:opencode"), Some((Level::Never, false)));
+    assert_eq!(new("kilo"), Some((Level::First, true)));
+    assert_eq!(new("my-agent"), None);
     let older = AsksView::read(Some(&json!({"members": {}, "agents": {}}))).expect("a view");
     assert!(!older.holds_groups());
     assert_eq!(AsksView::read(None), None);

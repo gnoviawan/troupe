@@ -421,7 +421,8 @@ fn closing_the_page_closes_its_routine_dialog() {
 fn the_card_says_how_the_member_really_acts() {
     let cases = [
         ("allowAll", "plan", "Just do it"),
-        ("ask", "plan", "Ask first"),
+        // This host does not say that it holds anybody to it.
+        ("ask", "plan", "Set to ask first"),
         ("ask", "", "Set to ask first"),
         ("ask", "brand-new", "Set to ask first"),
         ("ask", "acceptEdits", "Asks sometimes"),
@@ -458,7 +459,7 @@ fn the_form_and_the_card_say_what_the_host_says_of_an_agent() {
     let mut s = copying("acp-registry:codex-acp", "Codex");
     s.crew.asks = host_asks();
     let rt = runtime_with(s, TALL);
-    assert!(says(&rt, "Codex only answers while it has to ask first. It changes nothing."));
+    assert!(says(&rt, "Codex only answers while it has to ask first. It changes nothing.") && says(&rt, "Only answers"));
 
     let card = |approvals: &str| {
         let mut s = State::default();
@@ -469,6 +470,13 @@ fn the_form_and_the_card_say_what_the_host_says_of_an_agent() {
         runtime_with(s, DESKTOP)
     };
     assert!(says(&card("ask"), "Can't ask first") && !present(&card("ask"), "crew-held-tag"));
+    for (reach, words) in [(json!({"level": "first"}), "Ask first"), (json!({"level": "first", "readOnly": true}), "Only answers")] {
+        let mut s = State::default();
+        crew::code_first_chat_scene(&mut s);
+        s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari").rest.insert("approvals".into(), json!("ask"));
+        s.crew.asks = model::crew_asks::AsksView::read(Some(&json!({"members": {"sari": reach}})));
+        assert!(says(&runtime_with(s, DESKTOP), words), "{words}");
+    }
     assert!(says(&card("allowAll"), "Just do it") && says(&card("allowAll"), "Still in ask mode"));
 }
 
