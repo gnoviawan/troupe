@@ -1,10 +1,5 @@
 package dev.usetroupe.android.feature.chat.transcript
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -41,10 +35,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.work.ChatCollapse
+import dev.usetroupe.android.feature.chat.work.DisclosureChevron
 
 private val HANDOFF_PREAMBLE = Regex("^You are taking over a conversation previously handled by .+ Summary of the prior conversation:$")
 
@@ -68,16 +63,10 @@ internal fun handoffSummaryBody(summary: String?): String? {
 @Composable
 internal fun AgentSwitchSeparator(row: TranscriptRow.AgentSwitch) {
     val colors = TroupeTheme.colors
-    val reduced = TroupeTheme.reducedMotion
     val from = row.fromName ?: "previous agent"
     val to = row.toName ?: "another agent"
     val summary = remember(row.summary) { handoffSummaryBody(row.summary) }
     var open by remember(row.key) { mutableStateOf(true) }
-    val angle by animateFloatAsState(
-        if (open) 90f else 0f,
-        animationSpec = tween(if (reduced) 0 else 250, easing = TroupeEasing.SmoothOut),
-        label = "chevron",
-    )
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Row(
             Modifier
@@ -125,16 +114,12 @@ internal fun AgentSwitchSeparator(row: TranscriptRow.AgentSwitch) {
                 )
             }
             if (summary != null) {
-                Icon(TroupeIcons.ChevronRight, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(13.dp).rotate(angle))
+                DisclosureChevron(open, tint = colors.mutedForeground)
             }
             Hairline(Modifier.weight(1f))
         }
         if (summary != null) {
-            AnimatedVisibility(
-                visible = open,
-                enter = expandVertically(tween(if (reduced) 0 else 250, easing = TroupeEasing.SmoothOut)),
-                exit = shrinkVertically(tween(if (reduced) 0 else 250, easing = TroupeEasing.SmoothOut)),
-            ) {
+            ChatCollapse(open) {
                 Box(
                     Modifier
                         .padding(top = 8.dp)

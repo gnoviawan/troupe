@@ -27,7 +27,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -50,7 +52,7 @@ object TroupeEasing {
     /** `--ease-smooth-out`: menus, popovers, accordion. */
     val SmoothOut: Easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
-    /** `--ease-drawer`: sheets, drawers, the sheet sub-view push. */
+    /** `--ease-drawer`: sheets, drawers, a pushed screen and a pushed sheet view. */
     val Drawer: Easing = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
     /** `--ease-in-out`: on-screen moves, typing dots. */
@@ -70,18 +72,16 @@ object TroupeDurations {
     const val SLOW = 400
     const val VERY_SLOW = 500
 
-    /** Generic bottom sheet and side drawer (`index.css:832-840`). */
+    /** Bottom sheets, and the push and pop of a view inside one (`index.css:832-840`). */
     const val SHEET_OPEN = 300
     const val SHEET_CLOSE = 200
-
-    /** `MobileSheet` opens on the steeper 500ms (`ui/mobile-sheet.tsx:262`). */
-    const val MOBILE_SHEET_OPEN = 500
 
     /** Drag release: snap back or leave (`ui/use-sheet-gesture.ts:6`). */
     const val SHEET_SETTLE = 200
 
-    /** Sheet sub-view push / pop (`ui/mobile-sheet.tsx:63`). */
-    const val SUBVIEW = 420
+    /** A screen pushed over another, and the way back. */
+    const val PAGE_IN = 250
+    const val PAGE_OUT = 200
 
     const val DIALOG_IN = 200
     const val DIALOG_OUT = 140
@@ -100,6 +100,14 @@ val LocalReducedMotion = staticCompositionLocalOf { false }
 
 internal fun Context.animationsRemoved(): Boolean =
     Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+
+private val NotSliding = mutableStateOf(false)
+
+/**
+ * True while the screen this is read on slides in or out. Work that can wait for the screen to land
+ * (a long transcript's first rows) waits for it, so the slide keeps its frames.
+ */
+val LocalScreenSliding = staticCompositionLocalOf<State<Boolean>> { NotSliding }
 
 /** A tween on [easing], or an instant snap under reduced motion. */
 fun <T> troupeTween(durationMs: Int, easing: Easing, reduced: Boolean): AnimationSpec<T> =

@@ -263,7 +263,7 @@ internal fun TerminalSwitch(checked: Boolean, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val x by animateDpAsState(
         if (checked) 21.dp else 3.dp,
-        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.FAST, easing = TroupeEasing.Out),
+        tween(if (TroupeTheme.reducedMotion) 0 else TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "switch-thumb",
     )
     Box(modifier.size(44.dp, 26.dp).background(if (checked) colors.switchTrackOn else colors.switchTrackOff, TroupeRadii.Full)) {

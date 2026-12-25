@@ -1,12 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -36,11 +30,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import dev.usetroupe.android.core.design.TroupeEasing
+import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
@@ -99,12 +94,13 @@ fun ChatTranscriptScreen(
         )
     }
 
+    val phase = readyOnceLanded(state.phase)
     CompositionLocalProvider(LocalMarkdownActions provides actions) {
         Box(modifier.fillMaxSize().background(colors.terminalBg)) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (state.phase != ChatPhase.Ready) {
-                        ChatPhaseScreen(state.phase, onEvent, hostName = state.hostName, newChatDraft = state.newChatDraft)
+                    if (phase != ChatPhase.Ready) {
+                        ChatPhaseScreen(phase, onEvent, hostName = state.hostName, newChatDraft = state.newChatDraft)
                     } else {
                         // The row lambda captures only what rows draw with, not the whole state: a new
                         // state (every transcript update) keeps the same lambda, so rows that did not
@@ -112,30 +108,28 @@ fun ChatTranscriptScreen(
                         val notesEnabled = state.notesEnabled
                         val filePathLinks = state.filePathLinks
                         val editEnabled = state.editEnabled
-                        TimelineStage(
-                            empty = state.rows.isEmpty() && !state.runningIndicator && state.thinking == null,
-                            hero = { ChatEmptyState(state.hero) },
-                            transcript = {
-                                TranscriptList(
-                                    state = state,
-                                    onEvent = onEvent,
-                                    row = { row ->
-                                        TranscriptRowContent(
-                                            row = row,
-                                            selecting = row.key == selectingKey,
-                                            notesEnabled = notesEnabled,
-                                            filePathLinks = filePathLinks,
-                                            editEnabled = editEnabled,
-                                            callbacks = callbacks,
-                                            agentWork = agentWork,
-                                        )
-                                    },
-                                )
-                            },
-                        )
+                        if (state.rows.isEmpty() && !state.runningIndicator && state.thinking == null) {
+                            ChatEmptyState(state.hero)
+                        } else {
+                            TranscriptList(
+                                state = state,
+                                onEvent = onEvent,
+                                row = { row ->
+                                    TranscriptRowContent(
+                                        row = row,
+                                        selecting = row.key == selectingKey,
+                                        notesEnabled = notesEnabled,
+                                        filePathLinks = filePathLinks,
+                                        editEnabled = editEnabled,
+                                        callbacks = callbacks,
+                                        agentWork = agentWork,
+                                    )
+                                },
+                            )
+                        }
                     }
                 }
-                if (state.phase.showsComposer) composer()
+                if (phase.showsComposer) composer()
             }
 
             MessageActionsSheet(
@@ -151,7 +145,8 @@ fun ChatTranscriptScreen(
                 FullscreenTable(table, onExit = { fullscreenTable = null })
             }
 
-            lightbox?.let { target ->
+            SheetHost(lightbox) { target ->
+                val motion = rememberMenuMotion(visible = true)
                 AboveHeader {
                     MediaLightbox(
                         items = target.items,
@@ -159,56 +154,46 @@ fun ChatTranscriptScreen(
                         onDismiss = { lightbox = null },
                         onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
                         onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
+                        motion = motion,
                     )
                 }
             }
 
-            val link = pendingLink
-            TroupePhoneModal(
-                visible = link != null,
-                onDismissRequest = { pendingLink = null },
-                title = "Open external link?",
-                confirmLabel = "Open",
-                onConfirm = {
-                    link?.let { onEvent(TranscriptEvent.OpenExternalLink(it)) }
-                    pendingLink = null
-                },
-                body = {
-                    Text(
-                        link.orEmpty(),
-                        style = TroupeTheme.typography.code,
-                        color = TroupeTheme.colors.mutedForeground,
-                        modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
-                    )
-                },
-            )
+            SheetHost(pendingLink) { link ->
+                TroupePhoneModal(
+                    visible = true,
+                    onDismissRequest = { pendingLink = null },
+                    title = "Open external link?",
+                    confirmLabel = "Open",
+                    onConfirm = {
+                        onEvent(TranscriptEvent.OpenExternalLink(link))
+                        pendingLink = null
+                    },
+                    body = {
+                        Text(
+                            link,
+                            style = TroupeTheme.typography.code,
+                            color = TroupeTheme.colors.mutedForeground,
+                            modifier = Modifier.heightIn(max = 160.dp).verticalScroll(rememberScrollState()),
+                        )
+                    },
+                )
+            }
         }
     }
 }
 
 /**
- * Hero and transcript swap (`chat-start-morph.tsx:143-190`): the transcript enters with opacity
- * 0 -> 1 and an 8dp rise over 320ms after 80ms on the strong ease-out.
+ * Holds back a transcript that loads while the page is still sliding in: composing its first rows
+ * takes several frames, and the slide would drop them. One that was ready before the slide shows at
+ * once, and so does every other phase.
  */
 @Composable
-private fun TimelineStage(empty: Boolean, hero: @Composable () -> Unit, transcript: @Composable () -> Unit) {
-    val reduced = TroupeTheme.reducedMotion
-    val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
-    AnimatedContent(
-        targetState = empty,
-        transitionSpec = {
-            if (reduced) {
-                fadeIn(tween(0)) togetherWith fadeOut(tween(0))
-            } else {
-                (fadeIn(tween(320, delayMillis = 80, easing = TroupeEasing.Out)) + slideInVertically(tween(320, delayMillis = 80, easing = TroupeEasing.Out)) { rise }) togetherWith
-                    fadeOut(tween(200, easing = TroupeEasing.Out))
-            }
-        },
-        label = "timeline-stage",
-        modifier = Modifier.fillMaxSize(),
-    ) { isEmpty ->
-        if (isEmpty) hero() else transcript()
-    }
+private fun readyOnceLanded(phase: ChatPhase): ChatPhase {
+    val sliding by LocalScreenSliding.current
+    var shown by remember { mutableStateOf(phase) }
+    if (phase != ChatPhase.Ready || !sliding) shown = phase
+    return shown
 }
 
 @Composable

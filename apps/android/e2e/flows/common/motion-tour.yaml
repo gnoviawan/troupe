@@ -1,0 +1,55 @@
+# Home > a chat and back (app bar, then the system button), a tab and back, New chat and back, then
+# a sheet with a pushed view and back. Starts and ends on Home.
+appId: ${APP_ID}
+---
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "More options"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "More options"
+    timeout: 30000
+- waitForAnimationToEnd
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "(?s)Skills and commands.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "(?s)Skills and commands.*"
+- waitForAnimationToEnd
+- pressKey: back
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s)Skills and commands.*"
+    timeout: 10000
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn: "Files"
+- extendedWaitUntil:
+    visible: "More file actions"
+    timeout: 15000
+- tapOn: "Chats.*"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+- tapOn: "Agent .*, change agent"
+- extendedWaitUntil:
+    visible: "Agent prompt"
+    timeout: 15000
+- waitForAnimationToEnd
+- tapOn: "Close new chat"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
+- waitForAnimationToEnd

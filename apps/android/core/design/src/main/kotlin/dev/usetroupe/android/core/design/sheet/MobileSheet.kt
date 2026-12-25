@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
@@ -29,13 +30,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.tappableElement
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -48,11 +53,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,6 +68,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChangeIgnoreConsumed
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -68,6 +77,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import dev.usetroupe.android.core.design.TroupeDurations
@@ -77,6 +87,7 @@ import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -96,14 +107,19 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * caller's layout: place it last in a full-screen Box so it covers the screen.
  *
  * - Container: at most 85% of the height, 14dp top corners, a 0.5dp top hairline, `popover` fill and
- *   the `0 -4px 16px #00000066` drop. Opens over 500ms, closes over 200ms, on the drawer ease.
+ *   the `0 -4px 16px #00000066` drop. Opens over 300ms, closes over 200ms, on the drawer ease; a
+ *   close half way through the open turns round from there.
  * - A 28dp band holds the 36x5 grab handle (tap closes); the 44dp header is a `44 | 1fr | 44` grid
  *   with Back only on pushed views (root views have no close button).
  * - Handle and header drag the sheet: 4dp slop, 1:1 follow, 0.2x upward rubber band; a release past
  *   min(64dp, 15% of the height) or faster than 0.11 dp/ms dismisses, else it settles back in 200ms.
  * - [path] is the stack of pushed views above the root. A push slides the new view in from the right
- *   while the old one moves 30% left under a 35% dim (420ms); a pop reverses it; a pushed view keeps
- *   the root view's height. System back pops one level, then closes.
+ *   while the old one moves 30% left under a 35% dim (300ms); a pop reverses it in 200ms; a pushed
+ *   view keeps the root view's height. System back pops one level, then closes.
+ * - Keyboard: opening lowers the one the screen left up, which would cover the sheet; a field in the
+ *   sheet raises it again and the sheet sits on it.
+ * - Three-button navigation: rows stop above the buttons. With gestures they run under the handle.
+ * - A sheet the screen left open (the Work sheet, under a pushed sub-agent) is simply there on return.
  * - Reduced motion: every move is instant and views swap with a 150ms fade.
  *
  * @param title the title of the view on top; it cross-fades when it changes
@@ -127,30 +143,54 @@ fun TroupeMobileSheet(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val dismiss by rememberUpdatedState(onDismissRequest)
+    val shown = overlayVisible(visible)
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
 
-    val openness = remember { Animatable(if (visible && reduced) 1f else 0f) }
-    var rendered by remember { mutableStateOf(visible) }
+    var wasOpen by rememberSaveable { mutableStateOf(false) }
+    val openness = remember { Animatable(if (shown && (reduced || wasOpen)) 1f else 0f) }
+    var rendered by remember { mutableStateOf(shown) }
     var dragPx by remember { mutableFloatStateOf(0f) }
     var heightPx by remember { mutableIntStateOf(0) }
     var settle by remember { mutableStateOf<Job?>(null) }
+    var typing by remember { mutableStateOf(false) }
+    // Only a keyboard raised from inside the sheet lifts it. One the screen left up is on its way
+    // down as the sheet rises, and following it would make the sheet overshoot.
+    var keyboardIsOurs by remember { mutableStateOf(false) }
 
-    LaunchedEffect(visible) {
-        if (visible) {
-            rendered = true
+    LaunchedEffect(shown) {
+        if (shown) {
+            // Runs before a field inside the sheet asks for focus, so that field keeps it.
+            focus.clearFocus()
+            keyboard?.hide()
+            // Asked back while a drag was carrying it out: rise from where it is.
+            if (dragPx > 0f && heightPx > 0) openness.snapTo((openness.value - dragPx / heightPx).coerceAtLeast(0f))
             dragPx = 0f
-            openness.animateTo(1f, tweenOrSnap(TroupeDurations.MOBILE_SHEET_OPEN, reduced))
+            keyboardIsOurs = typing
+            rendered = true
+            wasOpen = true
+            openness.animateTo(1f, tweenOrSnap(TroupeDurations.SHEET_OPEN, reduced))
         } else {
+            wasOpen = false
+            if (typing) focus.clearFocus()
             openness.animateTo(0f, tweenOrSnap(TroupeDurations.SHEET_CLOSE, reduced))
             rendered = false
             dragPx = 0f
         }
     }
+    ReportClosed(!rendered)
 
-    BackHandler(enabled = visible) {
+    BackHandler(enabled = shown) {
         if (path.isNotEmpty()) onBack() else onDismissRequest()
     }
 
     if (!rendered) return
+    // Closing: the state behind the sheet often resets as it leaves, so it keeps what it showed.
+    val last = remember { LastView() }
+    if (shown) {
+        last.title = title
+        last.path = path
+    }
 
     fun settleTo(targetPx: Float, then: () -> Unit = {}) {
         settle?.cancel()
@@ -217,8 +257,7 @@ fun TroupeMobileSheet(
         }
     }
 
-    BoxWithConstraints(modifier.fillMaxSize()) {
-        val maxSheetHeight = maxHeight * 0.85f
+    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
         // Scrim: `overlay` at 80%, fading with the open progress and the drag.
         Box(
             Modifier
@@ -229,37 +268,53 @@ fun TroupeMobileSheet(
                 .background(colors.overlay.copy(alpha = SCRIM_ALPHA))
                 .pointerInput(Unit) { detectTapGestures { dismiss() } },
         )
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .onSizeChanged { heightPx = it.height }
-                .graphicsLayer {
-                    translationY = (1f - openness.value) * size.height + dragPx
+        // The sheet pads the navigation bar itself, so only the keyboard's own height counts here.
+        val overKeyboard = if (keyboardIsOurs) Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)) else Modifier
+        BoxWithConstraints(Modifier.fillMaxSize().then(overKeyboard)) {
+            Column(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .onFocusChanged {
+                        typing = it.hasFocus
+                        if (it.hasFocus) keyboardIsOurs = true
+                    }
+                    .heightIn(max = maxHeight * 0.85f)
+                    .onSizeChanged { heightPx = it.height }
+                    .graphicsLayer {
+                        translationY = (1f - openness.value) * size.height + dragPx
+                    }
+                    .troupeShadow(shadows.mobileSheet, TroupeRadii.SheetShape, fill = colors.popover)
+                    .sheetTopHairline(colors.border)
+                    .clip(TroupeRadii.SheetShape),
+            ) {
+                Column(dragArea) {
+                    GrabHandle(onClose = { dismiss() })
+                    SheetHeader(title = last.title, showBack = last.path.isNotEmpty(), onBack = onBack)
                 }
-                .troupeShadow(shadows.mobileSheet, TroupeRadii.SheetShape, fill = colors.popover)
-                .sheetTopHairline(colors.border)
-                .clip(TroupeRadii.SheetShape),
-        ) {
-            Column(dragArea) {
-                GrabHandle(onClose = { dismiss() })
-                SheetHeader(title = title, showBack = path.isNotEmpty(), onBack = onBack)
+                SheetViews(
+                    path = last.path,
+                    reduced = reduced,
+                    bodyPadding = bodyPadding,
+                    bodySpacing = bodySpacing,
+                    content = content,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
             }
-            SheetViews(
-                path = path,
-                reduced = reduced,
-                bodyPadding = bodyPadding,
-                bodySpacing = bodySpacing,
-                content = content,
-                modifier = Modifier.weight(1f, fill = false),
-            )
         }
     }
 }
 
+private class LastView {
+    var title = ""
+    var path = emptyList<String>()
+}
+
 private fun tweenOrSnap(durationMs: Int, reduced: Boolean) =
     tween<Float>(if (reduced) 0 else durationMs, easing = TroupeEasing.Drawer)
+
+private fun <T> subviewTween(push: Boolean): FiniteAnimationSpec<T> =
+    tween(if (push) TroupeDurations.SHEET_OPEN else TroupeDurations.SHEET_CLOSE, easing = TroupeEasing.Drawer)
 
 /** The 0.5dp `border` top edge, following the 14dp corners. */
 private fun Modifier.sheetTopHairline(color: androidx.compose.ui.graphics.Color): Modifier = drawWithContent {
@@ -350,14 +405,16 @@ private fun SheetViews(
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomPadding = max(12.dp, navBottom)
+    // Zero with gesture navigation, the bar's height with buttons.
+    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    val bottomPadding = max(12.dp, navBottom - buttons)
     var rootHeightPx by remember { mutableIntStateOf(0) }
     val pathTransition = updateTransition(targetState = path, label = "sheet-views")
-    val slide = tween<androidx.compose.ui.unit.IntOffset>(TroupeDurations.SUBVIEW, easing = TroupeEasing.Drawer)
     pathTransition.AnimatedContent(
-        modifier = modifier,
+        modifier = modifier.padding(bottom = buttons),
         transitionSpec = {
             val push = targetState.size >= initialState.size
+            val slide = subviewTween<IntOffset>(push)
             val transform = when {
                 reduced -> fadeIn(tween(TroupeDurations.QUICK)) togetherWith fadeOut(tween(TroupeDurations.QUICK))
                 push -> slideInHorizontally(slide) { it } togetherWith
@@ -367,13 +424,13 @@ private fun SheetViews(
             }
             // The deeper view is always on top: it slides in over the root, and out over it.
             transform.targetContentZIndex = targetState.size.toFloat()
-            transform.using(SizeTransform(clip = true) { _, _ -> tween(TroupeDurations.SUBVIEW, easing = TroupeEasing.Drawer) })
+            transform.using(SizeTransform(clip = true) { _, _ -> subviewTween(push) })
         },
         contentKey = { it.joinToString("\n") },
     ) { viewPath ->
         val popping = pathTransition.targetState.size < pathTransition.currentState.size
         val dim by transition.animateFloat(
-            transitionSpec = { tween(TroupeDurations.SUBVIEW, easing = TroupeEasing.Drawer) },
+            transitionSpec = { subviewTween(push = !popping) },
             label = "subview-dim",
         ) { state ->
             when {
@@ -403,7 +460,7 @@ private fun SheetViews(
                     .padding(bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
             ) {
-                content(viewPath.lastOrNull())
+                OverlayContent { content(viewPath.lastOrNull()) }
             }
         }
     }

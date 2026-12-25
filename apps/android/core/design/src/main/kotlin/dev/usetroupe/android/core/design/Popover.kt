@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -56,7 +57,7 @@ private val CollisionPadding = 8.dp
  *
  * A tap outside closes it without reaching what lies beneath, and system back closes it before
  * the screen under it. It stays in the same window as its host, so the shell's screenshots and
- * semantics see it.
+ * semantics see it. Opens and closes with [rememberMenuMotion].
  */
 @Composable
 fun BoxScope.TroupePopover(
@@ -68,7 +69,8 @@ fun BoxScope.TroupePopover(
 ) {
     BackHandler(enabled = visible, onBack = onDismissRequest)
     val trigger = anchor.bounds
-    if (!visible || trigger == null) return
+    val motion = rememberMenuMotion(visible && trigger != null)
+    if (!motion.rendered || trigger == null) return
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
     var origin by remember { mutableStateOf(Rect.Zero) }
@@ -76,6 +78,7 @@ fun BoxScope.TroupePopover(
         Modifier
             .matchParentSize()
             .onGloballyPositioned { origin = it.boundsInRoot() }
+            .then(with(motion) { Modifier.menuFade() })
             .pointerInput(onDismissRequest) { detectTapGestures { onDismissRequest() } },
     ) {
         val cardWidth = min(width, maxWidth - CollisionPadding * 2)
@@ -90,6 +93,7 @@ fun BoxScope.TroupePopover(
             Modifier
                 .offset { offset }
                 .width(cardWidth)
+                .then(with(motion) { Modifier.menuScale(TransformOrigin(0f, 0f)) })
                 .troupeShadow(TroupeTheme.shadows.md, PopoverShape, fill = colors.popover)
                 .border(TroupeHairline.Regular, colors.border, PopoverShape)
                 // Taps inside the card stay in the card.

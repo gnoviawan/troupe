@@ -2,6 +2,8 @@ package dev.usetroupe.android.core.design
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,6 +37,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.sheet.OverlayContent
+import dev.usetroupe.android.core.design.sheet.ReportClosed
+import dev.usetroupe.android.core.design.sheet.overlayVisible
 
 /**
  * A phone confirm modal (`ui/dialog.tsx` with `phone-modal-classes.ts`): an `overlay` scrim at 90%,
@@ -60,13 +66,21 @@ fun TroupePhoneModal(
     val type = TroupeTheme.typography
     val reduced = TroupeTheme.reducedMotion
     val dismiss by rememberUpdatedState(onDismissRequest)
-    BackHandler(enabled = visible) { dismiss() }
+    val shown = overlayVisible(visible)
+    BackHandler(enabled = shown) { dismiss() }
+
+    // Starts hidden, so a modal composed already visible still plays its entrance.
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = shown
+    val transition = rememberTransition(state, label = "modal")
+    ReportClosed(!state.currentState && !state.targetState)
 
     val enterMs = if (reduced) 0 else TroupeDurations.DIALOG_IN
     val exitMs = if (reduced) 0 else TroupeDurations.DIALOG_OUT
-    Box(modifier.fillMaxSize()) {
-        AnimatedVisibility(
-            visible = visible,
+    if (!state.currentState && !state.targetState) return
+    Box(modifier.fillMaxSize().inertWhile(closing = !shown)) {
+        transition.AnimatedVisibility(
+            visible = { it },
             enter = fadeIn(tween(enterMs, easing = TroupeEasing.Out)),
             exit = fadeOut(tween(exitMs, easing = TroupeEasing.Out)),
         ) {
@@ -77,8 +91,8 @@ fun TroupePhoneModal(
                     .pointerInput(Unit) { detectTapGestures { dismiss() } },
             )
         }
-        AnimatedVisibility(
-            visible = visible,
+        transition.AnimatedVisibility(
+            visible = { it },
             enter = fadeIn(tween(enterMs, easing = TroupeEasing.Out)) +
                 scaleIn(tween(enterMs, easing = TroupeEasing.Out), initialScale = 0.95f),
             exit = fadeOut(tween(exitMs, easing = TroupeEasing.Out)) +
@@ -106,7 +120,7 @@ fun TroupePhoneModal(
                 ) {
                     Text(title, style = type.dialogTitle, color = colors.foreground, modifier = Modifier.semantics { heading() })
                     if (message != null) Text(message, style = type.body, color = colors.mutedForeground)
-                    body?.invoke(this)
+                    if (body != null) OverlayContent { body() }
                 }
                 // `flex-col-reverse`: the confirm (last in the DOM) sits on top.
                 Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {

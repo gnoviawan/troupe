@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Drives the perf gate's four legs on the one emulator the job boots: base, head, base, head.
 #
-# A leg installs one commit's app APK (the `benchmarkStaging` build of that commit), runs the four
+# A leg installs one commit's app APK (the `benchmarkStaging` build of that commit), runs the
 # `Partial` journeys on it, and pulls the benchmark JSON. The harness APK comes from the head and is
 # installed once, so both sides are driven by identical test code; only the app under test changes,
 # which is the thing being measured. Installing a fresh app per leg also means the per-leg compile
@@ -23,12 +23,12 @@ APP_ID=${APP_ID:-dev.usetroupe.android.staging}
 WARMUP=${WARMUP:-1}
 LEG_TIMEOUT=${LEG_TIMEOUT:-30m}
 
-# The four journeys, in the order the plan lists them. `Partial` is the shipped configuration: the
+# The four gated-plan journeys, then the two screen slides (informational). `Partial` is the shipped configuration: the
 # APK carries the committed baseline profile, so a profile that no longer matches the code shows up
 # here as a regression rather than going unnoticed.
 STARTUP=dev.usetroupe.android.macrobenchmark.StartupBenchmark
 CHAT=dev.usetroupe.android.macrobenchmark.ChatBenchmark
-CLASSES="$STARTUP#coldStartPartial,$CHAT#openLongChatPartial,$CHAT#scrollLongChatPartial,$CHAT#loadOlderPagesPartial"
+CLASSES="$STARTUP#coldStartPartial,$CHAT#openLongChatPartial,$CHAT#scrollLongChatPartial,$CHAT#loadOlderPagesPartial,$CHAT#slideOpenLongChatPartial,$CHAT#slideBackFromLongChatPartial"
 
 mkdir -p "$LEGS_DIR"
 

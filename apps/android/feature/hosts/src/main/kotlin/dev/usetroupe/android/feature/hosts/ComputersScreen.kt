@@ -47,6 +47,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** Copy for Settings › Computers (mockup `b-computers`). */
@@ -181,17 +182,18 @@ fun ComputersScreen(state: HostPickerUiState, onBack: () -> Unit, onEvent: (Host
             }
         }
 
-        val target = state.removeTarget
-        TroupePhoneModal(
-            visible = target != null,
-            onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
-            title = ComputersCopy.fill(ComputersCopy.REMOVE_TITLE, target?.name.orEmpty()),
-            message = state.removeError ?: ComputersCopy.fill(ComputersCopy.REMOVE_MESSAGE, target?.name.orEmpty()),
-            confirmLabel = ComputersCopy.REMOVE,
-            dismissLabel = ComputersCopy.CANCEL,
-            destructive = true,
-            onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
-        )
+        SheetHost(state.removeTarget) { target ->
+            TroupePhoneModal(
+                visible = true,
+                onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
+                title = ComputersCopy.fill(ComputersCopy.REMOVE_TITLE, target.name),
+                message = state.removeError ?: ComputersCopy.fill(ComputersCopy.REMOVE_MESSAGE, target.name),
+                confirmLabel = ComputersCopy.REMOVE,
+                dismissLabel = ComputersCopy.CANCEL,
+                destructive = true,
+                onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
+            )
+        }
     }
 }
 

@@ -87,6 +87,7 @@ import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.TroupeTypography
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.sheet.SheetGroup
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.files.FilesFailed
@@ -160,10 +161,10 @@ fun GithubHomeScreen(
             Box(Modifier.weight(1f).fillMaxWidth()) { HomeBody(state = state, onEvent = onEvent) }
             HiddenWhileTyping(tabBar)
         }
-        if (menuOpen) {
+        SheetHost(menuOpen.takeIf { it }) {
             GithubMenuSheet(canOpen = state.repo != null, onDismiss = { menuOpen = false }, onEvent = onEvent)
         }
-        state.sheet?.let { GithubFilterSheetView(sheet = it, onEvent = onEvent) }
+        SheetHost(state.sheet) { GithubFilterSheetView(sheet = it, onEvent = onEvent) }
     }
 }
 

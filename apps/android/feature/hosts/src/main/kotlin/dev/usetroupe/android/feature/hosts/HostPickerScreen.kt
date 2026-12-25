@@ -38,6 +38,7 @@ import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.hairlineTop
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 
@@ -340,23 +341,22 @@ internal fun HostRenameForm(
 /** The remove confirm (`HostSwitcher.tsx:807-817`), open while [HostPickerUiState.removeTarget] is set. */
 @Composable
 internal fun HostRemoveConfirm(state: HostPickerUiState, onEvent: (HostPickerEvent) -> Unit) {
-    val target = state.removeTarget
     val removeError = state.removeError
-    TroupePhoneModal(
-        visible = target != null,
-        onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
-        title = HostsCopy.REMOVE_TITLE,
-        message = target?.let {
-            HostsCopy.fill(HostsCopy.REMOVE_MESSAGE, mapOf("name" to it.name))
-        },
-        confirmLabel = HostsCopy.REMOVE,
-        onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
-        dismissLabel = HostsCopy.CANCEL,
-        destructive = true,
-        body = if (removeError != null) {
-            { FormError(removeError) }
-        } else {
-            null
-        },
-    )
+    SheetHost(state.removeTarget) { target ->
+        TroupePhoneModal(
+            visible = true,
+            onDismissRequest = { onEvent(HostPickerEvent.DismissRemove) },
+            title = HostsCopy.REMOVE_TITLE,
+            message = HostsCopy.fill(HostsCopy.REMOVE_MESSAGE, mapOf("name" to target.name)),
+            confirmLabel = HostsCopy.REMOVE,
+            onConfirm = { onEvent(HostPickerEvent.ConfirmRemove) },
+            dismissLabel = HostsCopy.CANCEL,
+            destructive = true,
+            body = if (removeError != null) {
+                { FormError(removeError) }
+            } else {
+                null
+            },
+        )
+    }
 }

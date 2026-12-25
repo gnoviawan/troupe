@@ -21,10 +21,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
@@ -65,6 +67,7 @@ import dev.usetroupe.android.core.design.TroupeButtonSize
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import kotlinx.coroutines.flow.first
 
 /** The hero question (`chat-start.tsx:100`, `ChatEmptyState.tsx:34`). */
 internal fun heroQuestion(hero: EmptyHero): String = when {
@@ -145,16 +148,18 @@ private val SkeletonBars = listOf(
 /**
  * The history skeleton (v2 `I5`): bars in the shapes of messages at `foreground` 7%, bottom
  * aligned like a transcript, so the header and the composer stay usable while the chat loads.
- * It fades in after 150ms over 200ms so a fast load never flashes it, and breathes unless motion
- * is reduced.
+ * It fades in 150ms after the page has landed, over 200ms, so a fast load never flashes it, and
+ * breathes unless motion is reduced.
  */
 @Composable
 internal fun HistorySkeleton(modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val reduced = TroupeTheme.reducedMotion
     val alpha = remember { Animatable(if (reduced) 1f else 0f) }
-    LaunchedEffect(Unit) {
+    val sliding = LocalScreenSliding.current
+    LaunchedEffect(sliding) {
         if (!reduced) {
+            snapshotFlow { sliding.value }.first { !it }
             kotlinx.coroutines.delay(150)
             alpha.animateTo(1f, tween(200))
         }

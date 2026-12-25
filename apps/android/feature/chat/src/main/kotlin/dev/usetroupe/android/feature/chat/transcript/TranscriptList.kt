@@ -1,20 +1,12 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,7 +24,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -60,7 +51,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -76,6 +66,8 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.TroupeDurations
+import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -367,30 +359,24 @@ private fun OutlineXsButton(label: String, onClick: () -> Unit) {
     }
 }
 
+private const val PILL_OUT_MS = 120
+
 /**
  * The jump pill (v2 G3 `.jump`): 36dp tall, 18dp radius, `popover` with the large shadow, the
  * ArrowDown 16dp then "3 new messages" at 14sp (or "Latest" with nothing unread), 10dp before the
- * glyph and 14dp after the words; the touch target is 48dp. Enters with opacity, 0.96 scale and an
- * 8dp rise on the chat spring (stiffness 520, damping 30, mass 0.8); with unread rows a ping ring
- * pulses behind it.
+ * glyph and 14dp after the words; the touch target is 48dp. It comes and goes with scrolling, so it
+ * moves little: the status rail's 150ms fade and grow, 120ms out.
  */
 @Composable
 internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = TroupeTheme.colors
     val reduced = TroupeTheme.reducedMotion
-    val rise = with(LocalDensity.current) { 8.dp.roundToPx() }
-    // CSS spring (k=520, c=30, m=0.8) as a unit-mass spring: stiffness k/m, ratio c/(2*sqrt(k*m)).
-    val springFloat = spring<Float>(dampingRatio = 0.735f, stiffness = 650f)
-    val springOffset = spring<androidx.compose.ui.unit.IntOffset>(dampingRatio = 0.735f, stiffness = 650f)
+    val open = tween<Float>(TroupeDurations.QUICK, easing = TroupeEasing.SmoothOut)
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = if (reduced) {
-            fadeIn(snap())
-        } else {
-            fadeIn(springFloat) + scaleIn(springFloat, initialScale = 0.96f) + slideInVertically(springOffset) { rise }
-        },
-        exit = if (reduced) fadeOut(snap()) else fadeOut(spring(stiffness = Spring.StiffnessMedium)) + slideOutVertically(springOffset) { rise },
+        enter = if (reduced) EnterTransition.None else fadeIn(open) + scaleIn(open, initialScale = 0.97f),
+        exit = if (reduced) ExitTransition.None else fadeOut(tween(PILL_OUT_MS, easing = TroupeEasing.SmoothOut)),
     ) {
         val interaction = remember { MutableInteractionSource() }
         val pressed by interaction.collectIsPressedAsState()
@@ -403,7 +389,6 @@ internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, mo
             contentAlignment = Alignment.Center,
         ) {
             Box(contentAlignment = Alignment.Center) {
-                if (unread > 0 && !reduced) PingRing(colors.foreground.copy(alpha = 0.2f), pill)
                 Row(
                     Modifier
                         .height(36.dp)
@@ -423,26 +408,4 @@ internal fun JumpToLatest(visible: Boolean, unread: Int, onClick: () -> Unit, mo
             }
         }
     }
-}
-
-/** A softer `animate-ping` for a wide pill: scale 1 -> 1.3 and fade out, 1s, forever. */
-@Composable
-private fun androidx.compose.foundation.layout.BoxScope.PingRing(color: Color, shape: androidx.compose.ui.graphics.Shape) {
-    val t by rememberInfiniteTransition(label = "ping").animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1000, easing = LinearEasing), RepeatMode.Restart),
-        label = "ping-phase",
-    )
-    Box(
-        Modifier
-            .matchParentSize()
-            .graphicsLayer {
-                val s = 1f + 0.3f * t
-                scaleX = s
-                scaleY = s
-                alpha = 1f - t
-            }
-            .background(color, shape),
-    )
 }

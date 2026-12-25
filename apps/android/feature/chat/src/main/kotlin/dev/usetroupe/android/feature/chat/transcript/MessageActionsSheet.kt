@@ -1,9 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -41,7 +38,6 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
@@ -56,9 +52,11 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.MenuMotion
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.feature.chat.transcript.markdown.markdownPlainText
 import kotlinx.coroutines.delay
@@ -156,17 +154,12 @@ internal fun MessageActionsSheet(
         }
     }
     BackHandler(enabled = visible, onBack = onDismiss)
-    val reduced = TroupeTheme.reducedMotion
-    val progress by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = if (reduced) snap<Float>() else tween<Float>(if (visible) 180 else 120),
-        label = "message-menu",
-    )
-    if (shown == null || progress == 0f) return
+    val motion = rememberMenuMotion(visible)
+    if (shown == null || !motion.rendered) return
     AboveHeader {
         MenuLayer(
             target = shown,
-            progress = progress,
+            motion = motion,
             onDismiss = onDismiss,
         ) {
             val actions = sheetActions(shown.row, notesEnabled, editEnabled)
@@ -231,20 +224,21 @@ private val MenuMargin = 16.dp
 @Composable
 private fun MenuLayer(
     target: MenuTarget,
-    progress: Float,
+    motion: MenuMotion,
     onDismiss: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     val colors = TroupeTheme.colors
     var origin by remember { mutableStateOf(Offset.Zero) }
     val hole = target.bounds?.translate(-origin)
-    val scrim = colors.overlay.copy(alpha = 0.8f * progress)
     val above = hole != null && hole.top > 0f
     Layout(
         modifier = Modifier
             .fillMaxSize()
+            .then(with(motion) { Modifier.menuFade() })
             .onGloballyPositioned { origin = it.positionInWindow() }
             .drawBehind {
+                val scrim = colors.overlay.copy(alpha = 0.8f)
                 if (hole == null) {
                     drawRect(scrim)
                 } else {
@@ -263,13 +257,11 @@ private fun MenuLayer(
             Column(
                 Modifier
                     .width(MenuWidth)
-                    .graphicsLayer {
-                        alpha = progress
-                        val s = 0.96f + 0.04f * progress
-                        scaleX = s
-                        scaleY = s
-                        transformOrigin = TransformOrigin(if (target.row is TranscriptRow.User) 1f else 0f, if (above) 1f else 0f)
-                    }
+                    .then(
+                        with(motion) {
+                            Modifier.menuScale(TransformOrigin(if (target.row is TranscriptRow.User) 1f else 0f, if (above) 1f else 0f))
+                        },
+                    )
                     .troupeShadow(TroupeTheme.shadows.md, MenuShape, colors.popover)
                     .border(TroupeHairline.Regular, colors.border, MenuShape)
                     .clip(MenuShape)

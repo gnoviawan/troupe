@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.sheet.SheetHost
 
 /**
  * Everything the shell draws over a tab: the sheet [ShellUiState.sheet] names, the delete confirm,
@@ -23,19 +24,20 @@ fun BoxScope.ShellOverlays(
     state: ShellUiState,
     onEvent: (ShellEvent) -> Unit,
 ) {
-    when (val sheet = state.sheet) {
-        null -> Unit
-        is ShellSheet.Projects -> ProjectsSheet(sheet = sheet, state = state, onEvent = onEvent)
-        ShellSheet.Computers -> ComputersSheet(state = state, onEvent = onEvent)
-        is ShellSheet.ChatActions -> ChatActionsSheet(
-            sheet = sheet,
-            chat = state.chats.firstOrNull { it.id == sheet.chatId },
-            onEvent = onEvent,
-        )
-        is ShellSheet.ChatMenu -> ChatMenu(sheet, onEvent)
+    SheetHost(state.sheet) { sheet ->
+        when (sheet) {
+            is ShellSheet.Projects -> ProjectsSheet(sheet = sheet, state = state, onEvent = onEvent)
+            ShellSheet.Computers -> ComputersSheet(state = state, onEvent = onEvent)
+            is ShellSheet.ChatActions -> ChatActionsSheet(
+                sheet = sheet,
+                chat = state.chats.firstOrNull { it.id == sheet.chatId },
+                onEvent = onEvent,
+            )
+            is ShellSheet.ChatMenu -> ChatMenu(sheet, onEvent)
+        }
     }
 
-    state.confirm?.let { confirm -> DeleteChatSheet(confirm, onEvent) }
+    SheetHost(state.confirm) { confirm -> DeleteChatSheet(confirm, onEvent) }
 
     ShellToastHost(state.toast, onEvent)
 

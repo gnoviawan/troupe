@@ -6,14 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -58,8 +53,6 @@ internal fun BranchSheet(sheet: BranchSheetUi, busy: GitBusy?, readOnly: Boolean
         visible = true,
         onDismissRequest = { onEvent(FilesEvent.BranchSheet(false)) },
         title = "Branch",
-        // The name and search fields bring the keyboard up: the sheet sits on it.
-        modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
         bodySpacing = 10.dp,
     ) {
         sheet.current?.let { current ->
