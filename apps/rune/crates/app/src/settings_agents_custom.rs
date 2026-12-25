@@ -3,6 +3,7 @@
 //! `model::settings::custom_agents`; this module owns the in-dialog two-step arbitrary-command
 //! confirmation, icon selection and upload, and the optimistic save.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -314,7 +315,7 @@ fn add_dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             "Paste an ACP agent config as JSON (flat or Zed agent_servers format). Env values must be $VAR placeholders."
         })
         .width(560.0)
-        .child(col().key("body-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("body-scroll").w_full().max_h(620.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(cancel_button)
         .footer(action)
         .open(s.overlays.is_open(ADD_DIALOG))
@@ -500,7 +501,7 @@ fn icon_picker(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                 .key("icon-picker-body")
                 .w_full()
                 .gap(8.0)
-                .child(col().key("icon-scroll").w_full().max_h(320.0).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }))
+                .child(col().key("icon-scroll").w_full().max_h(320.0).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
                 .child(upload_box),
         )
         .open(true)

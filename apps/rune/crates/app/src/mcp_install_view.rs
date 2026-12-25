@@ -1,6 +1,7 @@
 //! The catalog install dialogs (`McpCatalogInstallDialog.tsx`, `McpInstallForm.tsx` and
 //! `McpConsentDialog.tsx`): the form, the consent review, and the step dialogs around them.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::settings::mcp_install::{self as rules, Control, Field, Flow, Probe};
 use rune::{El, Tx, col, row, text};
@@ -233,7 +234,7 @@ pub(crate) fn install_form(s: &State, t: &'static Tokens, form: &FormKey, fields
 
 fn step(t: &'static Tokens, title: String, height: f32, body: Vec<El>, footer: Vec<El>, layer: &mut Vec<El>) {
     let content = col().key("install-body").w_full().gap(16.0).items_stretch().children(body);
-    let mut d = Dialog::new(KEY, title).width(512.0).child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }));
+    let mut d = Dialog::new(KEY, title).width(512.0).child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(content).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
     for f in footer {
         d = d.footer(f);
     }
@@ -274,7 +275,7 @@ pub fn install_dialog(s: &State, t: &'static Tokens, _phone: bool, height: f32, 
             Dialog::new(KEY, format!("{verb} {}", plan["name"].as_str().unwrap_or_default()))
                 .description("Review exactly what will run. Nothing is saved until you approve.")
                 .width(576.0)
-                .child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+                .child(col().key("install-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
                 .footer(button(t, "cancel", "Cancel", true, busy, State::install_dismiss))
                 .footer(button(t, "approve", if busy { "Installing…" } else { "Approve" }, false, busy, State::install_approve))
                 .open(true)

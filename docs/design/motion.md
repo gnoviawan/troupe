@@ -41,6 +41,8 @@ Never `ease-in` on UI (it delays the response), never `transition: all`, and nev
 | Menu, popover | 250ms, fade + `scale(0.97 → 1)`, `--ease-smooth-out` | 150ms, fade only | `index.css` popper rules, `MENU_MOTION_CLASS`, `AnimatedMenuContent` |
 | Dialog, AlertDialog | 200ms, `--ease-out` | 140ms | `index.css` |
 | Sheet | 300ms, `--ease-drawer` | 200ms | `index.css`, `ui/sheet.tsx` |
+| Side panel | 200ms, `--ease-out` | 150ms | `panel-motion.ts`; Rune `ui::motion::panel` |
+| Rail width | 200ms, `--ease-out`; at once from the keyboard | same | `rail-motion.ts`; Rune `ui::motion::panel_layout` |
 | Collapse (Rail chat list) | 200ms rows + fade + 4px lift, `--ease-out` | 150ms | `RailChatCollapse` (`RailProjectChats.tsx`) |
 | Collapse (framer) | 150ms `easeInOut`; chat 250ms smooth-out | same | `ui/collapse-expand-motion.tsx` |
 | Chevron that turns | `rotate` 150ms, `--ease-out` | same | `project-item.tsx` |

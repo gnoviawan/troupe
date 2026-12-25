@@ -10,6 +10,7 @@ use model::workspace::{Event as WorkspaceEvent, Tab};
 use serde_json::Value;
 use rune::{El, PointerPress, Tx, col, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{Menu, MenuItem};
 use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_MEDIUM};
 
@@ -167,7 +168,7 @@ pub fn assist_card(s: &State, t: &'static Tokens, id: &str) -> Option<El> {
         .fill(c.card)
         .border(1.0, c.border.alpha(0.7))
         .child(header)
-        .child(col().w_full().max_h(288.0).px(12.0).py(8.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }));
+        .child(col().w_full().max_h(288.0).px(12.0).py(8.0).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
     let commands = match &assist.status {
         AssistStatus::Done(reply) => suggested_commands(reply),
         _ => Vec::new(),

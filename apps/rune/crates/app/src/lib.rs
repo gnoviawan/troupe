@@ -74,6 +74,8 @@ mod chat_docks;
 #[cfg(test)]
 mod chat_docks_tests;
 mod chat_clips;
+#[cfg(test)]
+mod panel_motion_tests;
 mod pending_prompts;
 #[cfg(test)]
 mod pending_prompts_tests;
@@ -143,6 +145,8 @@ mod composer_connectors;
 #[cfg(test)]
 mod composer_connectors_tests;
 mod composer_drafts;
+#[cfg(test)]
+mod composer_drafts_props_tests;
 #[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
