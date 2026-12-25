@@ -57,7 +57,9 @@ const MAX_PROGRAM: usize = 64 * 1024;
 static LIBRARY: LazyLock<Arc<Library>> = LazyLock::new(|| {
     let mut library = Library::from_text(include_str!("library.json")).expect("the bundled card library parses");
     // The published list has the built-ins alone. An agent that knows the others uses them here too.
-    library.calls.extend(TOOL.calls.clone());
+    // A component keeps its name, as a call is read before one: `Slice` is a part of a pie here.
+    let calls = TOOL.calls.iter().filter(|(name, _)| !library.components.contains_key(*name));
+    library.calls.extend(calls.map(|(name, call)| (name.clone(), call.clone())));
     Arc::new(library)
 });
 
