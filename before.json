@@ -1,0 +1,21 @@
+{
+  "0. the chat, with a healthy disk": {
+    "messages": 11,
+    "savedPlanReply": false
+  },
+  "1. a prompt while the disk is full": "ws send_prompt: not_implemented: failed to flush session history: session persistence unhealthy: session persistence io error: No space left on device (os error 28)",
+  "2. the chat while the disk is full": {
+    "refused": "ws get_session_payload_tail: unsupported: failed to read session payload tail"
+  },
+  "3. the chat once there is space again": {
+    "refused": "ws get_session_payload_tail: unsupported: failed to read session payload tail"
+  },
+  "4. the next prompt, from the device that kept the chat open": "ws send_prompt: not_implemented: failed to flush session history: session persistence unhealthy: session persistence io error: No space left on device (os error 28)",
+  "5. the chat after that prompt": {
+    "refused": "ws get_session_payload_tail: unsupported: failed to read session payload tail"
+  },
+  "6. a web client opens the chat": {
+    "failedToRestore": true,
+    "planReplyOnScreen": false
+  }
+}
