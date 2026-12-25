@@ -1032,6 +1032,11 @@ describe('prompt pending-reconcile (AD-6)', () => {
       expect(texts()).toEqual(['earlier', 'first'])
       expect(useAcpStore.getState().sessions.s1.lastError).toBe(error)
 
+      await _installTransportRecoveryForTesting({ sessionId: 's1', degraded: true })
+      expect(useAcpStore.getState().sessions.s1.lastError).toContain('re-synced')
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(useAcpStore.getState().sessions.s1.lastError).toBeNull()
+
       useAcpStore.getState()._onUserPrompt({
         sessionId: 's1',
         turnId: 'theirs',

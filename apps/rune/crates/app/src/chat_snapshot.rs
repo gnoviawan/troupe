@@ -171,11 +171,16 @@ impl State {
         let ended_on_timeout = events.iter().rev().find(|event| event.kind == WsEventType::PromptComplete).and_then(|event| {
             event.payload.get("stopReason").and_then(Value::as_str)
         }) == Some("timeout");
-        let ends = || events.iter().rev().filter(|event| event.kind == WsEventType::PromptComplete);
-        let own_end = turn_id.as_deref().and_then(|id| ends().find(|event| event.payload.get("turnId").and_then(Value::as_str) == Some(id)));
+        let end_of = |id: &str| {
+            events.iter().rev().find(|event| {
+                event.kind == WsEventType::PromptComplete && event.payload.get("turnId").and_then(Value::as_str) == Some(id)
+            })
+        };
+        let own_end = turn_id.as_deref().and_then(end_of);
         let completed = own_end.is_some();
+        // A turn of another device is open under its message's id.
         let stop_reason = own_end
-            .or_else(|| ends().next())
+            .or_else(|| open_turn_id.as_deref()?.strip_prefix("turn:").and_then(end_of))
             .and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
 
         let deferred = self.session.chat.deferred.len();

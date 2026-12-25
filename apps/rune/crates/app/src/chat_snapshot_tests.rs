@@ -392,4 +392,12 @@ fn a_turn_the_snapshot_ends_takes_its_own_stop_reason() {
     let events = vec![ask(1, &turn), over(2, &turn, "max_tokens"), ask(3, "theirs"), over(4, "theirs", "end_turn")];
     s.apply(Output::Snapshot(snapshot(events, 4)));
     assert_eq!(s.session.chat.acp.turn_end_notices[CHAT]["stopReason"], json!("max_tokens"));
+
+    // The same for a turn of another device that this chat followed.
+    let (mut s, _) = prompt_chat();
+    s.apply(Output::Event(ask(1, "theirs-1")));
+    let events = vec![ask(1, "theirs-1"), over(2, "theirs-1", "max_tokens"), ask(3, "theirs-2"), over(4, "theirs-2", "end_turn")];
+    s.apply(Output::Snapshot(snapshot(events, 4)));
+    assert!(!s.session.chat.acp.sessions[CHAT].active_turn);
+    assert_eq!(s.session.chat.acp.turn_end_notices[CHAT]["stopReason"], json!("max_tokens"));
 }

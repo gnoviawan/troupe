@@ -560,6 +560,9 @@ async function installTransportRecovery(
           ...withUnheardPrompts(recovery.sessionId, shown, installedMessages, loggedTurns)
         ]
       : shown
+    // A degraded recovery put its own warning there: this one succeeded.
+    const keepsError =
+      endsWithRefusedPrompt(messages) && !current.degradedRecoverySessions[recovery.sessionId]
     return {
       messages: replacing
         ? { ...current.messages, [recovery.sessionId]: messages }
@@ -601,7 +604,7 @@ async function installTransportRecovery(
             ...current.sessions,
             [recovery.sessionId]: {
               ...recoveredSession,
-              ...(endsWithRefusedPrompt(messages) ? {} : plainLastError(null))
+              ...(keepsError ? {} : plainLastError(null))
             }
           }
         : current.sessions
