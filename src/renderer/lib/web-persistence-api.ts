@@ -39,6 +39,7 @@ import { authenticatedHostReady } from './host-context'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
+import { SharedLwwBook } from './shared-lww-book'
 import { isTauriContext } from './tauri-runtime'
 import { getWebAuthToken } from './web-auth-token'
 import { getDeviceId } from './web-client-identity'
@@ -52,6 +53,8 @@ const CURRENT_VERSION = STORED_VALUE_VERSION
 interface PendingDebounceEntry {
   timer: ReturnType<typeof setTimeout> | null
   data: unknown
+  /** The shared record the first of these writes was built from. */
+  from: unknown
   resolvers: ((result: IpcResult<void>) => void)[]
 }
 
@@ -146,6 +149,8 @@ export function createWebPersistenceApi(opts?: {
   const listeners = new Map<string, Set<SharedChangeListener>>()
   const errorListeners = new Set<PersistenceErrorListener>()
   const watchTracker = new SharedWatchTracker()
+  /** What the writes of shared/lww records are built from and laid over. */
+  const lww = new SharedLwwBook()
   /** Per host key operation chain: replies must land in request order. */
   const chains = new Map<string, Promise<unknown>>()
 
@@ -388,6 +393,9 @@ export function createWebPersistenceApi(opts?: {
     unhydrated.delete(logicalKey)
     revisions.set(logicalKey, raw === null ? 0 : revision)
     if (scopeOf(logicalKey) === 'sharedCas') casValues.set(logicalKey, raw)
+    if (scopeOf(logicalKey) === 'sharedLww') {
+      lww.read(logicalKey, raw === null ? undefined : unwrap(raw))
+    }
     watchTracker.read(
       hostKey,
       raw === null ? { exists: false } : { exists: true, data: unwrap(raw) }
@@ -405,12 +413,38 @@ export function createWebPersistenceApi(opts?: {
     }
   }
 
+  /**
+   * A shared/lww write failed: whether the host took it is unknown, or its
+   * changes are still to be stored. Reads the key, so that the next write goes
+   * over what it holds now.
+   */
+  async function rereadAfterFailure(logicalKey: string, hostKey: string): Promise<IpcResult<void>> {
+    const result = await toResult(() =>
+      socket.request<StoreReadReply>('store_read', { key: hostKey })
+    )
+    if (!result.success) return result
+    const raw = result.data?.value ?? null
+    if (lww.reread(logicalKey, raw === null ? undefined : unwrap(raw))) {
+      revisions.set(logicalKey, raw === null ? 0 : (result.data?.revision ?? 0))
+    }
+    return ok()
+  }
+
+  /** The record the page built `data` from, for a shared/lww key. */
+  function builtFrom(logicalKey: string, data: unknown): unknown {
+    return scopeOf(logicalKey) === 'sharedLww' ? lww.take(logicalKey, data) : undefined
+  }
+
   async function persist<T>(
     logicalKey: string,
     data: T,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, data, writeOpts))
+    // The debounced write this one supersedes was built from an older record.
+    const superseded = pendingDebounce.get(logicalKey)
+    const taken = builtFrom(logicalKey, data)
+    const from = superseded ? superseded.from : taken
+    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, data, from, writeOpts))
   }
 
   /** Tells every error listener about a failed write; returns `result` unchanged. */
@@ -441,9 +475,10 @@ export function createWebPersistenceApi(opts?: {
   function sendWrite<T>(
     logicalKey: string,
     data: T,
+    from: unknown,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    return attemptWrite(logicalKey, data, writeOpts).then((result) =>
+    return attemptWrite(logicalKey, data, from, writeOpts).then((result) =>
       reportFailure(logicalKey, result, writeOpts?.retrying)
     )
   }
@@ -451,18 +486,22 @@ export function createWebPersistenceApi(opts?: {
   function attemptWrite<T>(
     logicalKey: string,
     data: T,
+    from: unknown,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
     const scope = scopeOf(logicalKey)
     const wrapped: StoredValue<T> = { _version: CURRENT_VERSION, data }
     const size = storedValueBytes(data)
     if (size > STORE_VALUE_MAX_BYTES) {
-      return Promise.resolve(
-        failure(
-          'STORE_VALUE_TOO_LARGE',
-          `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
-        )
+      const refused = failure(
+        'STORE_VALUE_TOO_LARGE',
+        `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
       )
+      if (scope !== 'sharedLww') return Promise.resolve(refused)
+      return serialized(logicalKey, async () => {
+        lww.unsent(logicalKey, lww.toSend(logicalKey, from, data))
+        return refused
+      })
     }
     return serialized(logicalKey, async () => {
       await rehydrateDeviceKey(logicalKey)
@@ -474,7 +513,17 @@ export function createWebPersistenceApi(opts?: {
       const payload: Record<string, unknown> = { key: hostKey, value: wrapped }
       let intent = ''
       let kind = ''
+      let sent: unknown = data
       if (scope === 'sharedLww') {
+        const reread = lww.mustReread(logicalKey)
+          ? await rereadAfterFailure(logicalKey, hostKey)
+          : ok()
+        sent = lww.toSend(logicalKey, from, data)
+        if (!reread.success) {
+          lww.unsent(logicalKey, sent)
+          return reread
+        }
+        payload.value = { _version: CURRENT_VERSION, data: sent }
         payload.baseRevision = revisions.get(logicalKey) ?? 0
       } else if (scope === 'sharedCas') {
         const expected =
@@ -501,20 +550,22 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       if (!result.success) {
         watchTracker.sendSettled(hostKey, null)
+        if (scope === 'sharedLww') lww.failed(logicalKey, sent)
         return result
       }
       const reply = result.data
-      watchTracker.sendSettled(hostKey, {
-        exists: true,
-        data: scope === 'device' || reply?.value === undefined ? data : unwrap(reply.value)
-      })
+      const stored = scope === 'device' || reply?.value === undefined ? sent : unwrap(reply.value)
+      if (scope === 'sharedLww') lww.stored(logicalKey, stored)
+      // The page doesn't hold another device's fields yet: the watch's frame brings them.
+      const holds = scope !== 'sharedLww' || deepEqual(stored, data)
+      watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
       if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
       // What is stored is now what this page wrote, so it is known again.
       unhydrated.delete(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, reply?.value ?? wrapped)
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =
-          typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, wrapped)
+          typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, payload.value)
         if (changed) notifyShared(logicalKey, unwrap(reply.value), reply.revision ?? 0)
       }
       return ok()
@@ -557,6 +608,7 @@ export function createWebPersistenceApi(opts?: {
       watchTracker.sendSettled(hostKey, result.success ? { exists: false } : null)
       if (!result.success) return result
       if (scope !== 'device') revisions.set(logicalKey, 0)
+      lww.deleted(logicalKey)
       if (scope === 'sharedCas') casValues.set(logicalKey, null)
       return ok()
     })
@@ -587,7 +639,7 @@ export function createWebPersistenceApi(opts?: {
       entry.timer = null
     }
     pendingDebounce.delete(key)
-    const result = await sendWrite(key, entry.data)
+    const result = await sendWrite(key, entry.data, entry.from)
     entry.resolvers.forEach((resolve) => {
       resolve(result)
     })
@@ -628,6 +680,7 @@ export function createWebPersistenceApi(opts?: {
     async writeDebounced<T>(key: string, data: T): Promise<IpcResult<void>> {
       return new Promise((resolve) => {
         const existing = pendingDebounce.get(key)
+        const from = builtFrom(key, data)
         if (existing) {
           if (existing.timer) clearTimeout(existing.timer)
           existing.data = data
@@ -638,6 +691,7 @@ export function createWebPersistenceApi(opts?: {
         const entry: PendingDebounceEntry = {
           timer: null,
           data,
+          from,
           resolvers: [resolve]
         }
         pendingDebounce.set(key, entry)
@@ -659,7 +713,10 @@ export function createWebPersistenceApi(opts?: {
     },
 
     watchShared(key: string, listener: (change: PersistenceKeyChange) => void): () => void {
-      return watchTracker.watch(scopedKey(key, deviceId()), watchStoreKey, listener)
+      return watchTracker.watch(scopedKey(key, deviceId()), watchStoreKey, (change) => {
+        lww.shown(key, change.exists ? change.data : undefined)
+        listener(change)
+      })
     },
 
     onSharedChange(key: string, listener: SharedChangeListener): () => void {
