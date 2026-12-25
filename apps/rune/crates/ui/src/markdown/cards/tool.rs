@@ -5,14 +5,15 @@
 use openui_lang::{Element, Value};
 use rune::{Color, El, TextStyle, col, el, row, text};
 
-use super::draw::{Grid, Pen, cell, fence, list, string};
+use super::draw::{Grid, Pen, cell, fence, list, string, words};
 use super::fields::choices;
+use super::report::is_drawn;
 use super::{chart, paint};
 use crate::base::diff_stat_counts::tabular;
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::Hooks;
 use crate::markdown::formulas::formula;
-use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_LG, sans};
+use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_2XL, TITLE_3XL, TITLE_LG, TITLE_XL, floored, sans};
 
 /// The widest a grid's `minChildWidth` holds a cell, so one still fits a phone.
 const MAX_CELL: f32 = 280.0;
@@ -82,21 +83,6 @@ pub(super) fn aligned(e: El, align: &str) -> El {
     }
 }
 
-/// A `Table`, written row by row. A column of numbers aligns right.
-fn by_row(e: &Element) -> Grid {
-    let rows: Vec<&[Value]> = list(e, "rows")
-        .iter()
-        .map(|row| match row {
-            Value::List(cells) => cells.as_slice(),
-            _ => &[],
-        })
-        .collect();
-    let numbers = |n: usize| !rows.is_empty() && rows.iter().all(|row| matches!(row.get(n), Some(Value::Num(_))));
-    Grid {
-        columns: list(e, "columns").iter().enumerate().map(|(n, label)| (cell(label), numbers(n))).collect(),
-        rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect(),
-    }
-}
 
 impl<S: 'static> Pen<'_, S> {
     /// One of a tool's components.
@@ -121,9 +107,9 @@ impl<S: 'static> Pen<'_, S> {
                     "sm" => TEXT_SM_SEMIBOLD,
                     "lg" => TITLE_LG,
                     // Large titles are often numbers that change under a slider.
-                    "xl" => tabular(sans(20.0, 600.0, 28.0)),
-                    "2xl" => tabular(sans(28.0, 600.0, 36.0)),
-                    "3xl" => tabular(sans(36.0, 600.0, 44.0)),
+                    "xl" => tabular(TITLE_XL),
+                    "2xl" => tabular(TITLE_2XL),
+                    "3xl" => tabular(TITLE_3XL),
                     _ => TITLE,
                 };
                 self.words(string(e, "text"), font, self.ink(e, self.fore())).role("heading")
@@ -162,22 +148,22 @@ impl<S: 'static> Pen<'_, S> {
             "SegmentedControl" => self.segments(e, path),
             "Timer" => self.timer(e, path),
             "HtmlView" => self.page(e, path)?,
-            "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), TEXT_SM, self.fore())?,
+            "Math" => formula(self.t, &string(e, "tex"), on(e, "inline"), floored(TEXT_SM), self.fore())?,
             "Svg" => self.drawing(e, path),
             shape if super::shapes::is_shape(shape) => self.drawing(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
-            "Table" => self.table(&by_row(e), path)?,
+            "Table" => self.rows_table(e, path)?,
             _ => return None,
         })
     }
 
     fn words(&self, words: String, font: TextStyle, ink: Color) -> El {
-        text(words).font(font).color(ink).wrap().selectable(true)
+        text(words).font(floored(font)).color(ink).wrap().selectable(true)
     }
 
     /// The colour a component names, or `default`.
     fn ink(&self, e: &Element, default: Color) -> Color {
-        paint::ink(self.t, &string(e, "color")).unwrap_or(default)
+        self.text_ink(&string(e, "color")).unwrap_or(default)
     }
 
     fn badge(&self, e: &Element) -> El {
@@ -248,16 +234,27 @@ impl<S: 'static> Pen<'_, S> {
     }
 
     /// `Text`. Markdown in it draws as in the reply around it, at this text's size.
-    fn paragraph(&self, e: &Element, path: &str) -> El {
-        if let Some(Value::List(parts)) = e.props.get("text") {
-            let parts = parts.iter().enumerate().filter_map(|(n, v)| Some(self.value(v, &format!("{path}.{n}"))?.key(format!("{n}")).shrink()));
-            return row().min_w(0.0).flex_wrap().items_center().gap(4.0).children(parts);
+    /// `Table`, written row by row: as the reply's own tables, unless a cell holds a component to
+    /// draw. A column of numbers aligns right.
+    fn rows_table(&self, e: &Element, path: &str) -> Option<El> {
+        let rows: Vec<&[Value]> = list(e, "rows").iter().map(|row| if let Value::List(cells) = row { cells.as_slice() } else { &[] }).collect();
+        let numbers = |n: usize| !rows.is_empty() && rows.iter().all(|row| matches!(row.get(n), Some(Value::Num(_))));
+        let heads = list(e, "columns").iter().enumerate();
+        if !rows.iter().any(|row| row.iter().any(is_drawn)) {
+            let columns = heads.map(|(n, label)| (cell(label), numbers(n))).collect();
+            return self.table(&Grid { columns, rows: rows.iter().map(|row| row.iter().map(cell).collect()).collect() }, path);
         }
+        let heads: Vec<_> = heads.map(|(n, label)| (words(label), numbers(n))).collect();
+        (!heads.is_empty()).then(|| self.drawn_table(path, heads, rows.len(), |r, n| rows[r].get(n)))
+    }
+
+    fn paragraph(&self, e: &Element, path: &str) -> El {
         let size = match string(e, "size").as_str() {
             "xs" => TEXT_XS,
             "lg" => TEXT_BASE,
             _ => TEXT_SM,
         };
+        let size = floored(size);
         let mut font = match string(e, "weight").as_str() {
             "medium" => sans(size.size, 500.0, size.line_height),
             "semibold" => sans(size.size, 600.0, size.line_height),
@@ -265,6 +262,17 @@ impl<S: 'static> Pen<'_, S> {
         };
         if on(e, "tabularNums") {
             font = tabular(font);
+        }
+        if let Some(Value::List(parts)) = e.props.get("text") {
+            let ink = self.ink(e, self.fore());
+            let parts = parts.iter().enumerate().filter_map(|(n, v)| {
+                let part = match v {
+                    Value::Element(_) => self.value(v, &format!("{path}.{n}"))?,
+                    v => self.words(words(v), font, ink),
+                };
+                Some(part.key(format!("{n}")).shrink())
+            });
+            return row().min_w(0.0).flex_wrap().items_center().gap(4.0).children(parts);
         }
         let words = string(e, "text");
         let struck = on(e, "lineThrough");

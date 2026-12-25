@@ -209,7 +209,13 @@ impl DateTimeField {
 
     pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) -> El {
         let c = &t.colors;
-        let height = if self.touch { 44.0 } else { 36.0 };
+        // One that picks a day sits in a form, beside inputs.
+        let (height, edge) = match (self.touch, self.date_only.is_some()) {
+            (true, true) => (44.0, c.field_border),
+            (false, true) => (40.0, c.field_border),
+            (true, false) => (44.0, c.border.alpha(0.6)),
+            (false, false) => (36.0, c.border.alpha(0.6)),
+        };
         let font = if self.touch { TEXT_TOUCH } else { TEXT_SM };
         let calendar = theme::icons::named("Calendar").expect("bundled icon");
         let mut trigger = row()
@@ -226,7 +232,7 @@ impl DateTimeField {
             .justify_between()
             .radius(8.0)
             .fill(c.card)
-            .border(1.0, c.border.alpha(0.6))
+            .border(1.0, edge)
             .focusable(true)
             .child(
                 text(match self.date_only {

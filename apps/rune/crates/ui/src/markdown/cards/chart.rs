@@ -12,7 +12,13 @@ use super::draw::{elements, list, string, words};
 use super::plot::{self, Curve, Dot, Dots, Fill, Pie, Slice, Written};
 use super::{functions, paint, round};
 use crate::base::diff_stat_counts::tabular;
-use crate::type_::TEXT_XS;
+use crate::pointer;
+use crate::type_::{TEXT_XS, floored};
+
+/// How wide the values beside a chart's bars are.
+fn value_w() -> f32 {
+    if pointer::coarse() { 72.0 } else { 56.0 }
+}
 
 /// How many places along the axis one chart draws.
 const MAX_POINTS: usize = 120;
@@ -265,7 +271,7 @@ fn dotted(t: &'static Tokens, key: &str, across: &str, up: &str, sets: Vec<Dots>
     let name = sets.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", ");
     let keys = (sets.len() > 1).then(|| legend(t, sets.iter().map(|s| (s.name.as_str(), s.ink))));
     let plot = plot::scatter(t, key, &name, across, sets, tall(height));
-    let caption = |words: &str| (!words.is_empty()).then(|| text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).wrap());
+    let caption = |words: &str| (!words.is_empty()).then(|| text(words.to_owned()).font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap());
     Some((col().w_full().min_w(0.0).gap(8.0).children(caption(up)).children(keys).child(plot).children(caption(across).map(|c| c.self_center())), cut))
 }
 
@@ -318,7 +324,7 @@ fn draw(t: &'static Tokens, key: &str, plot: Plot) -> Option<(El, bool)> {
         }
         (Kind::Bars, many) => grouped(t, key, &name, &labels, many),
     };
-    let caption = |words: String| text(words).font(TEXT_XS).color(t.colors.muted_foreground).wrap();
+    let caption = |words: String| text(words).font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap();
     let mut out = col().w_full().min_w(0.0).gap(8.0);
     if !y.is_empty() {
         out = out.child(caption(y));
@@ -341,7 +347,7 @@ fn legend<'n>(t: &'static Tokens, series: impl Iterator<Item = (&'n str, Color)>
             .gap(6.0)
             .items_center()
             .child(el().size(8.0, 8.0).radius(2.0).fill(ink).a11y_hidden())
-            .child(text(name.to_owned()).font(TEXT_XS).color(t.colors.foreground))
+            .child(text(name.to_owned()).font(floored(TEXT_XS)).color(t.colors.foreground))
     }))
 }
 
@@ -359,8 +365,8 @@ fn stacked_rows(t: &'static Tokens, key: &str, name: &str, labels: &[String], se
         });
         let bar = row().w_frac(whole / most).min_w(0.0).gap(2.0).children(parts);
         let line = row().w_full().gap(8.0).items_center().child(row().grow(1.0).flex_basis(0.0).min_w(0.0).child(bar));
-        let total = row().w(56.0).justify_end().child(text(shown(whole)).font(tabular(TEXT_XS)).color(c.muted_foreground).single_line());
-        col().w_full().gap(4.0).child(text(label.clone()).font(TEXT_XS).color(c.foreground).wrap()).child(line.child(total))
+        let total = row().w(value_w()).justify_end().child(text(shown(whole)).font(tabular(floored(TEXT_XS))).color(c.muted_foreground).single_line());
+        col().w_full().gap(4.0).child(text(label.clone()).font(floored(TEXT_XS)).color(c.foreground).wrap()).child(line.child(total))
     }))
 }
 
@@ -389,11 +395,11 @@ fn grouped(t: &'static Tokens, key: &str, name: &str, labels: &[String], series:
                 )
                 .child(
                     row()
-                        .w(56.0)
+                        .w(value_w())
                         .justify_end()
-                        .child(text(shown(v)).font(tabular(TEXT_XS)).color(c.muted_foreground).single_line().label(format!("{}: {}", s.name, shown(v)))),
+                        .child(text(shown(v)).font(tabular(floored(TEXT_XS))).color(c.muted_foreground).single_line().label(format!("{}: {}", s.name, shown(v)))),
                 )
         });
-        col().w_full().gap(4.0).child(text(label.clone()).font(TEXT_XS).color(c.foreground).wrap()).children(bars)
+        col().w_full().gap(4.0).child(text(label.clone()).font(floored(TEXT_XS)).color(c.foreground).wrap()).children(bars)
     }))
 }

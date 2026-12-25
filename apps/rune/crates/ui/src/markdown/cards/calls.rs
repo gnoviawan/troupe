@@ -9,14 +9,15 @@ use std::sync::Arc;
 
 use openui_lang::runtime::{Effect, Runtime, SavedRead};
 use openui_lang::{Plan, Step, Value};
-use rune::{El, col, row, text};
+use rune::{El, col, icon, row, text};
+use theme::icons as i;
 
 use super::draw::Pen;
 use super::view::{CardAsk, CardRun, CardView};
 use super::{CardEdit, Page};
 use crate::base::button::{Button, ButtonSize, ButtonVariant};
 use crate::pointer;
-use crate::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS};
+use crate::type_::{MONO_XS, TEXT_SM_MEDIUM, TEXT_XS, floored};
 
 /// One call of a tool, for the statement of the program that names it.
 #[derive(Clone, Debug, PartialEq)]
@@ -264,7 +265,7 @@ impl CardView {
             self.changed();
             return Some(call);
         }
-        let _ = self.answer(call, CardReply::Failed("You did not allow it.".to_owned()));
+        let _ = self.answer(call, CardReply::Failed(DECLINED.to_owned()));
         None
     }
 
@@ -297,18 +298,22 @@ fn listed(args: &serde_json::Value) -> (String, bool) {
     }
 }
 
+/// Why a call the reader turned down did not run.
+const DECLINED: &str = "You did not allow it.";
+
 impl<S: 'static> Pen<'_, S> {
     /// Under the card: the calls that wait for the reader, those that failed, and those that run.
     pub(super) fn calls(&self) -> Option<El> {
         let c = &self.t.colors;
         let calls = self.view.calls();
-        let quiet = |words: String| text(words).font(TEXT_XS).color(c.muted_foreground).wrap().shrink();
+        let quiet = |words: String| text(words).font(floored(TEXT_XS)).color(c.muted_foreground).wrap().shrink();
         let mut rows: Vec<El> = Vec::new();
         for (statement, (call, why)) in &calls.stopped {
             let row = match why {
                 None => self.asks(call),
                 Some(why) => {
-                    let line = row().w_full().gap(8.0).items_center().child(quiet(format!("{} {}: {why}", spoken(&call.tool), if why == DECLINED { "did not run" } else { "did not finish" })));
+                    let failed = (why != DECLINED).then(|| icon(&i::ALERT_CIRCLE, 14.0).color(c.destructive).a11y_hidden());
+                    let line = row().w_full().gap(8.0).items_center().children(failed).child(quiet(format!("{} {}: {why}", spoken(&call.tool), if why == DECLINED { "did not run" } else { "did not finish" })));
                     if call.mutation { line } else { line.child(self.again(statement)) }
                 }
             };
@@ -318,7 +323,8 @@ impl<S: 'static> Pen<'_, S> {
         if written + self.page.needed.len() > 0 && !self.streaming {
             let tools: BTreeSet<String> = self.page.needed.iter().map(|call| spoken(&call.tool)).collect();
             let what = if tools.is_empty() { "Working…".to_owned() } else { format!("Reading {}…", tools.into_iter().collect::<Vec<_>>().join(", ")) };
-            rows.push(quiet(what).key("calls-running"));
+            let spinner = crate::Spinner::new().size(12.0).decorative().build(c.muted_foreground, false);
+            rows.push(row().w_full().gap(8.0).items_center().child(spinner).child(quiet(what)).key("calls-running"));
         }
         (!rows.is_empty()).then(|| col().w_full().min_w(0.0).gap(8.0).children(rows))
     }
@@ -344,14 +350,14 @@ impl<S: 'static> Pen<'_, S> {
             }
         };
         let mut body = col().role("group").label("Tool approval").w_full().min_w(0.0).gap(8.0).padding(12.0).radius(8.0).border(1.0, c.border);
-        body = body.child(text(format!("Allow {}?", spoken(&call.tool))).font(TEXT_SM_MEDIUM).color(c.foreground).wrap());
-        body = body.child(text("This card wants to use a tool that can change things.").font(TEXT_XS).color(c.muted_foreground).wrap());
+        body = body.child(text(format!("Allow {}?", spoken(&call.tool))).font(floored(TEXT_SM_MEDIUM)).color(c.foreground).wrap());
+        body = body.child(text("This card wants to use a tool that can change things.").font(floored(TEXT_XS)).color(c.muted_foreground).wrap());
         let (args, whole) = listed(&call.args);
         if !args.is_empty() {
-            body = body.child(text(args).font(MONO_XS).color(c.foreground).wrap().selectable(true));
+            body = body.child(text(args).font(floored(MONO_XS)).color(c.foreground).wrap().selectable(true));
         }
         if !whole {
-            body = body.child(text("That is too much to check here, so this card cannot run it.").font(TEXT_XS).color(c.muted_foreground).wrap());
+            body = body.child(text("That is too much to check here, so this card cannot run it.").font(floored(TEXT_XS)).color(c.muted_foreground).wrap());
         }
         let allow = whole.then(|| self.small("Allow once", ButtonVariant::Default).on_press(decides(true)));
         let buttons = row().gap(8.0).children(allow).child(self.small("Don't allow", ButtonVariant::Outline).on_press(decides(false)));

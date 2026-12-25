@@ -8,16 +8,16 @@ use openui_lang::{Element, Map, Value};
 use rune::{El, TextStyle, col, el, icon, row, text};
 
 use super::buttons::Sending;
-use super::draw::{Grid, MAX_ROWS, Pen, cell, elements, fence, list, string, tone, words};
+use super::draw::{Grid, MAX_ROWS, Pen, cell, elements, fence, list, on_line, string, tone, words};
 use super::tool::opened;
-use super::{CardEdit, Slot, chart, glyph};
+use super::{CardEdit, Slot, chart, glyph, paint};
 use crate::base::accordion::{Accordion, AccordionItem};
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::{Hooks, LinkTarget};
 use crate::overlay::dialog::Dialog;
 use crate::paint::PILL;
 use crate::settings::tone_look;
-use crate::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE, TITLE_LG, sans};
+use crate::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE, TITLE_LG, floored, sans};
 use crate::{Segmented, pointer};
 
 /// The least a cell of a table that holds components is wide.
@@ -74,7 +74,7 @@ fn by_column(e: &Element) -> Grid {
 }
 
 /// Whether a cell holds something to draw, rather than words or a tag's.
-fn is_drawn(value: &Value) -> bool {
+pub(super) fn is_drawn(value: &Value) -> bool {
     match value {
         Value::Element(e) => !matches!(e.name.as_str(), "TextContent"),
         Value::List(items) => items.iter().any(is_drawn),
@@ -105,6 +105,20 @@ fn cited(text: &str, sources: &[(String, String)]) -> String {
         }
     }
     out + rest
+}
+
+/// About how wide `words` are in a table's cell, its padding included.
+fn text_width(words: &str) -> f32 {
+    words.chars().count() as f32 * 9.0 + 16.0
+}
+
+/// About how wide a cell with `value` is, so a column of short numbers leaves its room to the
+/// others and a button at the end of a row stays in sight on a phone.
+fn cell_width(value: &Value) -> f32 {
+    match value {
+        Value::Element(_) | Value::List(_) => CELL_W,
+        value => text_width(&words(value)),
+    }
 }
 
 impl<S: 'static> Pen<'_, S> {
@@ -153,7 +167,7 @@ impl<S: 'static> Pen<'_, S> {
             // In a row of its own, so a column does not stretch it.
             "Tag" => row().min_w(0.0).child(self.tag(e)),
             "Icon" => self.standard_icon(e, 18.0).color(self.fore()).self_start(),
-            "Label" => text(string(e, "text")).font(crate::type_::TEXT_SM_MEDIUM).color(self.fore()).wrap(),
+            "Label" => text(string(e, "text")).font(floored(crate::type_::TEXT_SM_MEDIUM)).color(self.fore()).wrap(),
             "Button" => row().child(self.standard_button(e)),
             "Buttons" => {
                 let children = opened(list(e, "buttons")).into_iter().enumerate().filter_map(|(n, v)| match v {
@@ -215,17 +229,18 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let sources = self.sources.borrow();
         let lines = sources.iter().enumerate().map(|(n, (title, url))| {
-            let number = text(format!("{}", n + 1)).font(TEXT_XS_MEDIUM).color(c.muted_foreground).single_line().w(16.0);
-            let name = text(title.clone()).font(TEXT_XS).wrap().shrink();
-            let line = row().key(format!("source{n}")).role("listitem").w_full().min_w(0.0).gap(6.0).items_start().child(number);
+            let number = text(format!("{}", n + 1)).font(floored(TEXT_XS_MEDIUM)).color(c.muted_foreground).single_line().w(16.0);
+            let name = text(title.clone()).font(floored(TEXT_XS)).wrap().shrink();
+            let line = row().key(format!("source{n}")).role("listitem").w_full().min_w(0.0).gap(6.0).items_center().child(number);
             if !super::is_web(url) {
                 return line.child(name.color(c.muted_foreground));
             }
             let (open, url) = (self.hooks.on_link.clone(), url.clone());
             let link = row().role("link").label(title.clone()).help(url.clone()).min_w(0.0).shrink().radius(4.0).focusable(true).focus_ring(2.0, 1.0, c.focus_ring).child(name.color(c.primary));
+            let link = if pointer::coarse() { link.items_center().min_h(pointer::TOUCH_TARGET) } else { link };
             line.child(link.on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, LinkTarget::Url(url.clone()), tx)))
         });
-        let head = text("Sources").font(TEXT_XS_MEDIUM).color(c.foreground);
+        let head = text("Sources").font(floored(TEXT_XS_MEDIUM)).color(c.foreground);
         col().key("sources").role("list").label("Sources").w_full().min_w(0.0).gap(4.0).pt(4.0).child(head).children(lines.collect::<Vec<_>>())
     }
 
@@ -237,7 +252,7 @@ impl<S: 'static> Pen<'_, S> {
 
     /// Text that may hold inline Markdown, in one font.
     pub fn rich(&self, src: &str, path: &str, font: TextStyle, ink: rune::Color) -> El {
-        let src = self.with_sources(src);
+        let (src, font) = (self.with_sources(src), floored(font));
         if src.contains(['*', '`', '[', '\n']) {
             return self.markdown_with(src, path, &Hooks { body_font: Some(font), ..self.hooks.clone() });
         }
@@ -296,10 +311,10 @@ impl<S: 'static> Pen<'_, S> {
     fn header(&self, title: &str, under: &str, font: TextStyle) -> El {
         let mut out = col().w_full().min_w(0.0).gap(2.0);
         if !title.is_empty() {
-            out = out.child(text(title.to_owned()).font(font).color(self.fore()).wrap().selectable(true).role("heading"));
+            out = out.child(text(title.to_owned()).font(floored(font)).color(self.fore()).wrap().selectable(true).role("heading"));
         }
         if !under.is_empty() {
-            out = out.child(text(under.to_owned()).font(TEXT_SM).color(self.quiet()).wrap().selectable(true));
+            out = out.child(text(under.to_owned()).font(floored(TEXT_SM)).color(self.quiet()).wrap().selectable(true));
         }
         out
     }
@@ -308,7 +323,7 @@ impl<S: 'static> Pen<'_, S> {
         let (font, ink) = match string(e, "size").as_str() {
             "small" => (TEXT_XS, self.quiet()),
             "small-heavy" => (TEXT_XS_MEDIUM, self.fore()),
-            "large" => (sans(18.0, 400.0, 28.0), self.fore()),
+            "large" => (sans(TITLE_LG.size, 400.0, TITLE_LG.line_height), self.fore()),
             "large-heavy" => (TITLE_LG, self.fore()),
             _ => (TEXT_SM, self.fore()),
         };
@@ -317,14 +332,11 @@ impl<S: 'static> Pen<'_, S> {
 
     fn callout(&self, e: &Element, path: &str) -> El {
         let c = &self.t.colors;
-        let look = string(e, "variant");
-        let (sign, ink, edge, wash) = tone_look(self.t, tone(&look));
-        let neutral = matches!(look.as_str(), "neutral" | "");
-        let (ink, edge, wash) = if neutral { (c.muted_foreground, c.border, c.muted.alpha(0.4)) } else { (ink, edge, wash) };
+        let (sign, ink, edge, wash) = tone_look(self.t, tone(&string(e, "variant")));
         let mut words = col().grow(1.0).min_w(0.0).gap(2.0);
         let title = string(e, "title");
         if !title.is_empty() {
-            words = words.child(text(title).font(TEXT_SM_SEMIBOLD).color(c.foreground).wrap().selectable(true));
+            words = words.child(text(title).font(floored(TEXT_SM_SEMIBOLD)).color(c.foreground).wrap().selectable(true));
         }
         let description = string(e, "description");
         if !description.is_empty() {
@@ -340,18 +352,14 @@ impl<S: 'static> Pen<'_, S> {
             .border(1.0, edge)
             .fill(wash)
             .items_start()
-            .child(icon(sign, 14.0).color(ink).mt(3.0).a11y_hidden())
+            .child(on_line(icon(sign, 14.0).color(ink)).a11y_hidden())
             .child(words)
     }
 
     /// `Tag`: its icon, or a dot in the colour of what it stands for.
     pub fn tag(&self, e: &Element) -> El {
         let variant = string(e, "variant");
-        let ink = match variant.as_str() {
-            "info" => Some(self.t.colors.primary),
-            "success" | "warning" | "danger" => Some(tone_look(self.t, tone(&variant)).1),
-            _ => None,
-        };
+        let ink = Some(variant.as_str()).filter(|v| !matches!(*v, "" | "neutral")).and_then(|v| paint::ink(self.t, v));
         let drawn = inner(e, "icon").map(|i| self.standard_icon(i, 12.0).color(ink.unwrap_or(self.quiet())));
         let dot = || ink.map(|ink| el().size(6.0, 6.0).radius(PILL).fill(ink).a11y_hidden());
         self.pill(&string(e, "text"), drawn.or_else(dot))
@@ -371,7 +379,7 @@ impl<S: 'static> Pen<'_, S> {
         }
         let cells = images.into_iter().enumerate().map(|(n, m)| {
             let picture = self.image(&word_of(m, "src"), word_of(m, "alt"), Some(4.0 / 3.0), 10.0, false, &format!("{path}.{n}"));
-            let details = Some(word_of(m, "details")).filter(|d| !d.is_empty()).map(|d| text(d).font(TEXT_XS).color(self.quiet()).wrap().selectable(true));
+            let details = Some(word_of(m, "details")).filter(|d| !d.is_empty()).map(|d| text(d).font(floored(TEXT_XS)).color(self.quiet()).wrap().selectable(true));
             col().key(format!("{n}")).role("listitem").grow(1.0).flex_basis_frac(0.3).min_w(140.0).gap(4.0).child(picture).children(details)
         });
         Some(row().role("list").w_full().min_w(0.0).flex_wrap().items_start().gap(8.0).children(cells))
@@ -383,39 +391,48 @@ impl<S: 'static> Pen<'_, S> {
         if !columns.iter().any(|c| list(c, "data").iter().any(is_drawn)) {
             return self.table(&by_column(e), path);
         }
-        let heads = columns.iter().map(|c| (string(c, "label"), CELL_W, string(c, "type") == "number")).collect();
+        let heads = columns.iter().map(|c| (string(c, "label"), string(c, "type") == "number")).collect();
         let rows = columns.iter().map(|c| list(c, "data").len()).max().unwrap_or(0);
+        Some(self.drawn_table(path, heads, rows, |r, n| list(columns[n], "data").get(r)))
+    }
+
+    /// A table whose cells hold components: `at` gives the cell of a row and a column.
+    pub fn drawn_table<'v>(&self, path: &str, heads: Vec<(String, bool)>, rows: usize, at: impl Fn(usize, usize) -> Option<&'v Value>) -> El {
         if rows > MAX_ROWS {
             self.leave_out();
         }
-        let cells = (0..rows.min(MAX_ROWS)).map(|r| {
-            let cell = |(n, c): (usize, &&Element)| match list(c, "data").get(r) {
-                Some(Value::List(parts)) => row().min_w(0.0).flex_wrap().gap(6.0).items_center().children(self.children(parts, &format!("{path}.{r}.{n}"))),
-                Some(v) => self.value(v, &format!("{path}.{r}.{n}")).unwrap_or_else(el),
-                None => el(),
-            };
-            columns.iter().enumerate().map(cell).collect()
+        let cell = |r: usize, n: usize| match at(r, n) {
+            Some(Value::List(parts)) => row().min_w(0.0).flex_wrap().gap(6.0).items_center().children(self.children(parts, &format!("{path}.{r}.{n}"))),
+            Some(v) => self.value(v, &format!("{path}.{r}.{n}")).unwrap_or_else(el),
+            None => el(),
+        };
+        let shown = rows.min(MAX_ROWS);
+        let cells = (0..shown).map(|r| (0..heads.len()).map(|n| cell(r, n)).collect()).collect();
+        let heads = heads.into_iter().enumerate().map(|(n, (name, number))| {
+            let longest = (0..shown).filter_map(|r| at(r, n)).map(cell_width).fold(text_width(&name), f32::max);
+            (name, longest.min(CELL_W), number)
         });
-        Some(self.sheet(path, heads, cells.collect()))
+        self.sheet(path, heads.collect(), cells)
     }
 
     /// A table of drawn cells that scrolls sideways when it is wider than the card. Each column
-    /// has its name, its least width, and whether it holds numbers.
+    /// has its name, its least width, and whether it holds numbers. What room is left is shared by
+    /// those widths.
     pub fn sheet(&self, path: &str, heads: Vec<(String, f32, bool)>, rows: Vec<Vec<El>>) -> El {
         let c = &self.t.colors;
         let place = |cell: El, (_, width, number): &(String, f32, bool)| {
-            let out = row().grow(1.0).flex_basis(*width).min_w(0.0).px(10.0).py(6.0).items_center().child(cell.shrink().min_w(0.0));
+            let out = row().grow(*width).flex_basis(*width).min_w(0.0).px(8.0).py(5.0).items_center().child(cell.shrink().min_w(0.0));
             if *number { out.justify_end() } else { out }
         };
-        let names = heads.iter().map(|head| place(text(head.0.clone()).font(TEXT_XS_MEDIUM).color(c.muted_foreground).wrap(), head).role("columnheader"));
-        let head = row().role("row").w_full().fill(c.muted.alpha(0.4)).children(names);
+        let names = heads.iter().map(|head| place(text(head.0.clone()).font(floored(TEXT_SM_SEMIBOLD)).color(c.foreground).wrap(), head).role("columnheader"));
+        let head = row().role("row").w_full().children(names);
         let body = rows.into_iter().enumerate().map(|(n, cells)| {
             let cells = cells.into_iter().zip(&heads).enumerate().map(|(m, (cell, head))| place(cell, head).key(format!("{m}")).role("cell"));
             col().key(format!("r{n}")).child(el().w_full().h(1.0).fill(c.border).a11y_hidden()).child(row().role("row").w_full().children(cells))
         });
         let least: f32 = heads.iter().map(|h| h.1).sum();
         let table = col().role("table").grow(1.0).flex_basis(least).child(head).children(body);
-        row().key(self.keyed(path)).w_full().min_w(0.0).radius(10.0).clip_rounded(10.0).border(1.0, c.border).scroll_x().child(table)
+        row().key(self.keyed(path)).w_full().min_w(0.0).radius(6.0).clip_rounded(6.0).border(1.0, c.border.alpha(0.4)).scroll_x().child(table)
     }
 
     fn tabs(&self, e: &Element, path: &str) -> Option<El> {
@@ -462,7 +479,7 @@ impl<S: 'static> Pen<'_, S> {
         let items = elements(e, "sections", "SectionItem");
         if matches!(e.props.get("isFoldable"), Some(Value::Bool(false))) {
             let sections = items.into_iter().enumerate().map(|(n, item)| {
-                let head = text(string(item, "trigger")).font(TEXT_SM_SEMIBOLD).color(self.fore()).wrap().role("heading");
+                let head = text(string(item, "trigger")).font(floored(TEXT_SM_SEMIBOLD)).color(self.fore()).wrap().role("heading");
                 col().key(format!("{n}")).w_full().min_w(0.0).gap(8.0).child(head).child(self.column(list(item, "content"), &format!("{path}.{n}")))
             });
             return col().w_full().min_w(0.0).gap(16.0).children(sections);
@@ -483,14 +500,14 @@ impl<S: 'static> Pen<'_, S> {
     fn steps(&self, e: &Element, path: &str) -> El {
         let c = &self.t.colors;
         let steps = elements(e, "items", "StepsItem").into_iter().enumerate().map(|(n, step)| {
-            let number = row().size(20.0, 20.0).center().radius(PILL).fill(c.muted).child(text((n + 1).to_string()).font(TEXT_XS_MEDIUM).color(c.foreground));
+            let number = row().size(20.0, 20.0).center().radius(PILL).fill(c.muted).child(text((n + 1).to_string()).font(floored(TEXT_XS_MEDIUM)).color(c.foreground));
             let words = col()
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(2.0)
-                .child(text(string(step, "title")).font(TEXT_SM_SEMIBOLD).color(self.fore()).wrap().selectable(true))
+                .child(text(string(step, "title")).font(floored(TEXT_SM_SEMIBOLD)).color(self.fore()).wrap().selectable(true))
                 .child(self.rich(&string(step, "details"), &format!("{path}.{n}"), TEXT_SM, self.quiet()));
-            row().key(format!("{n}")).role("listitem").w_full().gap(10.0).items_start().child(number).child(words)
+            row().key(format!("{n}")).role("listitem").w_full().gap(10.0).items_start().child(on_line(number)).child(words)
         });
         col().role("list").w_full().gap(12.0).children(steps)
     }

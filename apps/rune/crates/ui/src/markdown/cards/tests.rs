@@ -249,6 +249,8 @@ fn the_library_lists_what_it_draws() {
 
 #[path = "standard_tests.rs"]
 mod standard;
+#[path = "design_tests.rs"]
+mod design;
 
 #[path = "tool_tests.rs"]
 mod tool;

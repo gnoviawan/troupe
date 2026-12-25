@@ -10,7 +10,7 @@ use theme::Tokens;
 use super::chart::{Series, shown};
 use super::functions;
 use crate::base::diff_stat_counts::tabular;
-use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM};
+use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, floored};
 
 /// How many points a scatter chart names one by one; the rest are drawn and counted.
 const MAX_NAMED: usize = 80;
@@ -56,13 +56,13 @@ type Marks = Box<dyn Fn([f32; 2], Shape) -> Shape>;
 /// the marks.
 fn frame(t: &'static Tokens, key: &str, name: &str, y: Scale, height: f32, marks: Marks, over: El, under: El) -> El {
     let c = &t.colors;
-    let lh = TEXT_XS.line_height;
+    let lh = floored(TEXT_XS).line_height;
     // Each label is centred on its line, so the column starts half a line above the plot.
     let mut axis = col().h(height + lh).offset(0.0, -lh / 2.0).items_end().a11y_hidden();
     let mut top = 0.0;
     for tick in y.ticks.iter().rev() {
         let at = (1.0 - y.share(*tick)) * height;
-        axis = axis.child(el().h((at - top).max(0.0))).child(text(shown(*tick)).font(tabular(TEXT_XS)).color(c.muted_foreground).single_line().h(lh));
+        axis = axis.child(el().h((at - top).max(0.0))).child(text(shown(*tick)).font(tabular(floored(TEXT_XS))).color(c.muted_foreground).single_line().h(lh));
         top = at.max(top) + lh;
     }
     let (grid, zero) = (c.border, c.muted_foreground.alpha(0.5));
@@ -95,7 +95,7 @@ fn places(t: &'static Tokens, labels: &[String], most: usize) -> El {
     let every = if labels.len() <= most { 1 } else { every };
     row().w_full().min_w(0.0).a11y_hidden().children(labels.chunks(every).map(|chunk| {
         let middle = chunk.get(every / 2).or(chunk.last()).cloned().unwrap_or_default();
-        let words = text(middle).font(TEXT_XS).color(t.colors.muted_foreground).truncate().max_w_full();
+        let words = text(middle).font(floored(TEXT_XS)).color(t.colors.muted_foreground).truncate().max_w_full();
         row().flex_basis(0.0).grow(chunk.len() as f32).min_w(0.0).px(1.0).justify_center().child(words)
     }))
 }
@@ -272,7 +272,7 @@ pub(super) fn scatter(t: &'static Tokens, key: &str, name: &str, across: &str, s
     let end = x.ticks.len() - 1;
     let under = row().w_full().justify_between().a11y_hidden().children(x.ticks.iter().enumerate().map(|(n, tick)| {
         // Every tick is as wide as nothing, so it sits on its place.
-        let words = text(shown(*tick)).font(tabular(TEXT_XS)).color(t.colors.muted_foreground).single_line();
+        let words = text(shown(*tick)).font(tabular(floored(TEXT_XS))).color(t.colors.muted_foreground).single_line();
         let place = row().w(0.0).child(words);
         if n == 0 { place } else if n == end { place.justify_end() } else { place.justify_center() }
     }));
@@ -334,9 +334,9 @@ pub(super) fn keyed_parts(t: &'static Tokens, key: &str, name: &str, slices: &[S
             Written::Share => share(s.value),
             Written::Both => format!("{} · {}", shown(s.value), share(s.value)),
         };
-        let mark = el().size(8.0, 8.0).radius(2.0).mt(4.0).fill(s.ink).a11y_hidden();
-        let words = text(s.name.clone()).font(TEXT_XS).color(c.foreground).wrap().grow(1.0).shrink().min_w(0.0);
-        row().role("listitem").w_full().min_w(0.0).gap(8.0).items_start().child(mark).child(words).child(text(value).font(tabular(TEXT_XS_MEDIUM)).color(c.muted_foreground).single_line())
+        let mark = el().size(8.0, 8.0).radius(2.0).mt((floored(TEXT_XS).line_height - 8.0) / 2.0).fill(s.ink).a11y_hidden();
+        let words = text(s.name.clone()).font(floored(TEXT_XS)).color(c.foreground).wrap().grow(1.0).shrink().min_w(0.0);
+        row().role("listitem").w_full().min_w(0.0).gap(8.0).items_start().child(mark).child(words).child(text(value).font(tabular(floored(TEXT_XS_MEDIUM))).color(c.muted_foreground).single_line())
     });
     let list = col().role("list").grow(1.0).flex_basis(160.0).min_w(0.0).gap(6.0).children(list);
     row()

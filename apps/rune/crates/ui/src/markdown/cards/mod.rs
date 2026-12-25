@@ -44,7 +44,7 @@ pub use calls::{CardCall, CardReply};
 pub use page::{CardPage, CardPageFace};
 pub use view::{CardAsk, CardEdit, CardRun, CardView, Float, Slot, Typed};
 use crate::base::shimmer_text::shimmer_text;
-use crate::type_::{TEXT_SM, TEXT_XS};
+use crate::type_::{TEXT_SM, TEXT_XS, floored};
 
 /// Whether `url` is an address a card may open or show.
 fn is_web(url: &str) -> bool {
@@ -198,7 +198,7 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     let drawn = root.and_then(|root| super::probe::with_formulas(key, || pen.element(&root, "0")));
     let card = |body: El| col().role("group").label("Card").w_full().min_w(0.0).my(8.0).gap(8.0).child(body);
     if live.parse {
-        return Some(card(drawn.unwrap_or_else(|| shimmer_text(t, "Drawing the card", TEXT_SM, false))));
+        return Some(card(drawn.unwrap_or_else(|| shimmer_text(t, "Drawing the card", floored(TEXT_SM), false))));
     }
     let problem = problems.iter().find(|p| !p.warning);
     if let Some(p) = problem {
@@ -206,7 +206,7 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     }
     let mut out = card(drawn?).children(pen.calls());
     if problem.is_some() || pen.cut() {
-        out = out.child(text("Part of this card could not be drawn.").font(TEXT_XS).color(t.colors.muted_foreground).wrap());
+        out = out.child(text("Part of this card could not be drawn.").font(floored(TEXT_XS)).color(t.colors.muted_foreground).wrap());
     }
     Some(out)
 }

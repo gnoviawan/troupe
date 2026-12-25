@@ -11,7 +11,9 @@ use super::buttons::Sending;
 use super::{CardEdit, CardHooks, CardView, Float, Page, paint};
 use crate::markdown::{Hooks, Live, render_markdown, table};
 use crate::settings::Tone;
-use crate::type_::{TEXT_SM, TEXT_XS};
+use crate::paint::readable;
+use crate::pointer;
+use crate::type_::{TEXT_SM, TEXT_XS, floored};
 
 /// How many elements one card draws, counting each use of a shared one.
 const MAX_ELEMENTS: usize = 1500;
@@ -34,6 +36,8 @@ pub(super) struct Pen<'a, S> {
     cut: Cell<bool>,
     /// The text colour on the coloured box being drawn, where the theme's own would not read.
     ink: Cell<Option<Color>>,
+    /// The colour behind what draws now.
+    ground: Cell<Color>,
     /// The form being drawn: its fields leave what they hold here, its buttons send it.
     pub sending: RefCell<Option<Rc<RefCell<Sending>>>>,
     floating: RefCell<Vec<El>>,
@@ -136,6 +140,22 @@ pub(super) fn tone(variant: &str) -> Tone {
     }
 }
 
+/// How a thing on the page that can be pressed answers the pointer.
+pub(super) fn washed(t: &Tokens, e: El) -> El {
+    e.hover(t.colors.foreground.alpha(0.03)).press(t.colors.foreground.alpha(0.05))
+}
+
+/// `mark` centred on the first line of the 14 px text beside it.
+pub(super) fn on_line(mark: El) -> El {
+    row().h(floored(TEXT_SM).line_height).items_center().child(mark)
+}
+
+/// `e`, one line of words that can be pressed: a finger reaches 44 points of it, and nothing
+/// around it moves.
+pub(super) fn reached(e: El) -> El {
+    if pointer::coarse() { e.py(10.0).my(-10.0) } else { e }
+}
+
 impl<'a, S: 'static> Pen<'a, S> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -148,7 +168,7 @@ impl<'a, S: 'static> Pen<'a, S> {
         hooks: &'a Hooks<S>,
         cards: &'a CardHooks<S>,
     ) -> Pen<'a, S> {
-        Pen { t, key, program, page, view, streaming, hooks, cards, drawn: Cell::default(), cut: Cell::default(), ink: Cell::default(), sending: RefCell::default(), floating: RefCell::default(), sources: RefCell::default() }
+        Pen { t, key, program, page, view, streaming, hooks, cards, drawn: Cell::default(), cut: Cell::default(), ink: Cell::default(), ground: Cell::new(t.colors.card), sending: RefCell::default(), floating: RefCell::default(), sources: RefCell::default() }
     }
 
     /// The colour of text here.
@@ -161,12 +181,19 @@ impl<'a, S: 'static> Pen<'a, S> {
         self.ink.get().unwrap_or(self.t.colors.muted_foreground)
     }
 
+    /// The colour `name` as text here, moved in lightness where it would not read.
+    pub fn text_ink(&self, name: &str) -> Option<Color> {
+        Some(readable(paint::ink(self.t, name)?, self.ground.get()))
+    }
+
     /// What `inside` draws on a box of the colour `name`, and that box's fill.
     pub fn on_ground<R>(&self, name: &str, inside: impl FnOnce() -> R) -> (R, Option<Color>) {
         let Some((fill, ink)) = paint::ground(self.t, name) else { return (inside(), None) };
-        let before = self.ink.replace(ink);
+        let under = self.ground.get();
+        let before = (self.ink.replace(ink), self.ground.replace(under.mix(fill.alpha(1.0), fill.a)));
         let out = inside();
-        self.ink.set(before);
+        self.ink.set(before.0);
+        self.ground.set(before.1);
         (out, Some(fill))
     }
 
@@ -253,7 +280,7 @@ impl<'a, S: 'static> Pen<'a, S> {
     pub fn value(&self, value: &Value, path: &str) -> Option<El> {
         match value {
             Value::Element(e) => self.element(e, path),
-            v => Some(words(v)).filter(|w| !w.is_empty()).map(|w| text(w).font(TEXT_SM).color(self.fore()).wrap().selectable(true)),
+            v => Some(words(v)).filter(|w| !w.is_empty()).map(|w| text(w).font(floored(TEXT_SM)).color(self.fore()).wrap().selectable(true)),
         }
     }
 
@@ -262,7 +289,7 @@ impl<'a, S: 'static> Pen<'a, S> {
         let c = &self.t.colors;
         // A long label wraps inside its card, so the ends are not full pills.
         let out = row().shrink().max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted).children(mark);
-        out.child(text(label.to_owned()).font(TEXT_XS).color(c.foreground).wrap().shrink())
+        out.child(text(label.to_owned()).font(floored(TEXT_XS)).color(c.foreground).wrap().shrink())
     }
 
     /// What names a widget's pick: the statement it was written as, which holds while the reply

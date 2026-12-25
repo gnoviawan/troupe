@@ -4,12 +4,13 @@
 use openui_lang::{Element, Value};
 use rune::{Beat, Easing, El, Sequence, SurfaceFit, Span, col, el, row, text};
 
-use super::draw::{Pen, list, string};
+use super::draw::{Pen, list, on_line, reached, string, washed};
 use super::tool::{aligned, name, nodes, number, on, space};
 use super::{CardEdit, glyph, is_web, paint};
 use crate::markdown::LinkTarget;
 use crate::overlay::floating::{Placement, Popover};
-use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG};
+use crate::paint::shadows;
+use crate::type_::{TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, floored};
 
 /// The widest a popover's panel grows, so it fits a phone.
 const POPOVER_W: f32 = 288.0;
@@ -90,14 +91,14 @@ impl<S: 'static> Pen<'_, S> {
     pub fn link(&self, e: &Element) -> El {
         let (label, url) = (string(e, "text"), string(e, "url").trim().to_owned());
         if !is_web(&url) {
-            return text(label).font(TEXT_SM).color(self.fore()).wrap().selectable(true);
+            return text(label).font(floored(TEXT_SM)).color(self.fore()).wrap().selectable(true);
         }
         let host = || url.split("://").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or(&url).to_owned();
         let label = if label.is_empty() { host() } else { label };
         let ink = self.t.colors.primary;
         let open = self.hooks.on_link.clone();
-        let words = text(label.clone()).font(TEXT_SM_MEDIUM).color(ink).wrap().shrink();
-        row()
+        let words = text(label.clone()).font(floored(TEXT_SM_MEDIUM)).color(ink).wrap().shrink();
+        let link = row()
             .role("link")
             .label(label)
             .help(url.clone())
@@ -110,11 +111,13 @@ impl<S: 'static> Pen<'_, S> {
             .focus_ring(2.0, 1.0, self.t.colors.focus_ring)
             .child(words)
             .children(glyph::glyph("arrow-up-right", 14.0).map(|g| g.color(ink).a11y_hidden()))
-            .on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, LinkTarget::Url(url.clone()), tx))
+            .on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, LinkTarget::Url(url.clone()), tx));
+        reached(link)
     }
 
     /// A line or two of inline Markdown.
     fn inline(&self, words: String, path: &str, font: rune::TextStyle, ink: rune::Color) -> El {
+        let font = floored(font);
         if words.contains(['*', '`', '[']) {
             let hooks = crate::markdown::Hooks { body_font: Some(font), ..self.hooks.clone() };
             return self.markdown_with(words, path, &hooks);
@@ -142,17 +145,17 @@ impl<S: 'static> Pen<'_, S> {
                 let shown = if custom.is_empty() { (n + 1).to_string() } else { custom };
                 let disc = row().size(20.0, 20.0).center().radius(999.0);
                 let disc = if timeline || kind != "number" { disc.fill(c.muted) } else { disc };
-                disc.child(text(shown).font(TEXT_XS_MEDIUM).color(if timeline { c.foreground } else { self.quiet() }))
+                on_line(disc.child(text(shown).font(floored(TEXT_XS_MEDIUM)).color(if timeline { c.foreground } else { self.quiet() })))
             } else if let Some(drawn) = Some(&custom).filter(|m| m.len() > 2 && glyph::known(m)).and_then(|m| glyph::glyph(m, 14.0)) {
-                row().h(20.0).items_center().child(drawn.color(self.quiet()).a11y_hidden())
+                on_line(drawn.color(self.quiet()).a11y_hidden())
             } else if !custom.is_empty() {
-                text(custom).font(TEXT_XS_MEDIUM).color(self.quiet()).wrap().pt(2.0)
+                text(custom).font(floored(TEXT_XS_MEDIUM)).color(self.quiet()).wrap().pt((floored(TEXT_SM).line_height - floored(TEXT_XS).line_height) / 2.0)
             } else if kind == "none" && !timeline {
                 el()
             } else {
-                row().h(20.0).items_center().child(el().size(5.0, 5.0).radius(999.0).fill(self.quiet()))
+                on_line(el().size(5.0, 5.0).radius(999.0).fill(self.quiet()))
             };
-            let mut side = col().items_center().gap(4.0).w(if wide { 64.0 } else { 20.0 }).child(if wide { mark.self_start() } else { mark });
+            let mut side = col().items_center().gap(4.0).w(if wide { 64.0 } else { 20.0 }).child(if wide && !timeline { mark.self_start() } else { mark });
             if timeline && n < last {
                 side = side.child(el().w(1.0).grow(1.0).fill(c.border).a11y_hidden());
             }
@@ -188,7 +191,7 @@ impl<S: 'static> Pen<'_, S> {
         let mut out = col().w_full().min_w(0.0).gap(4.0).child(self.markdown(quoted, path));
         let cite = string(e, "cite");
         if !cite.is_empty() {
-            out = out.child(text(cite).font(TEXT_XS).color(self.quiet()).wrap().pl(14.0).selectable(true));
+            out = out.child(text(cite).font(floored(TEXT_XS)).color(self.quiet()).wrap().pl(20.0).selectable(true));
         }
         out
     }
@@ -216,7 +219,7 @@ impl<S: 'static> Pen<'_, S> {
         let frame = el().key(self.keyed(path)).w_full().aspect_ratio(ratio.clamp(0.2, 5.0) as f32).radius(radius).clip_rounded(radius).fill(c.muted.alpha(0.5));
         let name = if alt.is_empty() { "Image".to_owned() } else { alt };
         let (Some(picture), Some(source)) = (ready, source) else {
-            let caption = text(name.clone()).font(TEXT_XS).color(c.muted_foreground).truncate().max_w_full();
+            let caption = text(name.clone()).font(floored(TEXT_XS)).color(c.muted_foreground).truncate().max_w_full();
             let empty = col().w_full().h_full().center().gap(6.0).padding(12.0).children(glyph::glyph("image", 20.0).map(|g| g.color(c.muted_foreground).a11y_hidden())).child(caption);
             return frame.role("image").label(name).child(empty);
         };
@@ -252,7 +255,7 @@ impl<S: 'static> Pen<'_, S> {
             self.slot(e, "trigger", &format!("{path}.t"))
         } else {
             let end = words.len();
-            text(words).font(TEXT_SM).color(self.fore()).spans(vec![Span::new(0, end).underline(self.quiet())]).wrap()
+            text(words).font(floored(TEXT_SM)).color(self.fore()).spans(vec![Span::new(0, end).underline(self.quiet())]).wrap()
         };
         let trigger = row()
             .role("button")
@@ -263,6 +266,7 @@ impl<S: 'static> Pen<'_, S> {
             .focus_ring(2.0, 2.0, c.focus_ring)
             .child(face)
             .on_press(self.float(path, !open));
+        let trigger = reached(trigger);
         let mut out = Popover::new(self.keyed(path), trigger).label(label).placement(Placement::BottomStart).width(POPOVER_W).padding(12.0).open(open).on_close(self.float(path, false));
         if open {
             let (body, _) = self.on_ground("canvas", || self.slot(e, "content", &format!("{path}.c")));
@@ -297,7 +301,7 @@ impl<S: 'static> Pen<'_, S> {
         };
         let hint = Some(string(e, "hint")).filter(|h| !h.is_empty() && !turned).unwrap_or_else(|| "Tap to flip".to_owned());
         let edit = self.edit();
-        col()
+        washed(self.t, col())
             .key(self.keyed(path))
             .role("button")
             .label(format!("{side}: {}", string(e, prop)))
@@ -308,11 +312,10 @@ impl<S: 'static> Pen<'_, S> {
             .radius(12.0)
             .fill(if turned { c.muted.alpha(0.4) } else { c.card })
             .border(1.0, c.border)
-            .hover(c.foreground.alpha(0.03))
             .focusable(true)
             .focus_ring(2.0, 2.0, c.focus_ring)
             .child(col().key(side).grow(1.0).w_full().min_w(0.0).center().child(face))
-            .child(text(hint).font(TEXT_XS).color(c.muted_foreground).wrap().self_center())
+            .child(text(hint).font(floored(TEXT_XS)).color(c.muted_foreground).wrap().self_center())
             .on_press(move |s: &mut S| edit(s, CardEdit::Open { widget: widget.clone(), item: Some(usize::from(!turned)) }))
     }
 
@@ -337,7 +340,8 @@ impl<S: 'static> Pen<'_, S> {
         let title = Some(string(e, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| "YouTube video".to_owned());
         let picture = self.image(&format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg"), title.clone(), Some(16.0 / 9.0), 12.0, false, path);
         let c = &self.t.colors;
-        let play = row().size(52.0, 52.0).center().radius(999.0).fill(c.overlay.alpha(0.7)).children(glyph::glyph("play", 22.0).map(|g| g.color(rune::Color::WHITE).a11y_hidden()));
+        let play = row().size(52.0, 52.0).center().radius(999.0).fill(c.control_fill).children(glyph::glyph("play", 22.0).map(|g| g.color(c.foreground).a11y_hidden()));
+        let play = shadows(play, &self.t.shadows.shadow_control);
         let open = self.hooks.on_link.clone();
         let url = format!("https://www.youtube.com/watch?v={id}");
         let cover = row()
@@ -352,7 +356,7 @@ impl<S: 'static> Pen<'_, S> {
             .focus_ring(2.0, 2.0, c.focus_ring)
             .child(play)
             .on_press(move |s: &mut S, tx: &mut rune::Tx| open(s, LinkTarget::Url(url.clone()), tx));
-        let caption = text(title).font(TEXT_XS).color(self.quiet()).wrap();
+        let caption = text(title).font(floored(TEXT_XS)).color(self.quiet()).wrap();
         Some(col().w_full().min_w(0.0).gap(6.0).child(el().w_full().child(picture).child(cover)).child(caption))
     }
 

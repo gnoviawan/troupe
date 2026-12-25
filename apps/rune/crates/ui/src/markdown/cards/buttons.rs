@@ -6,7 +6,7 @@ use openui_lang::{Element, Map, Plan, Step, Value};
 use rune::{El, Tx, el, icon, row};
 use theme::icons as i;
 
-use super::draw::{Pen, string};
+use super::draw::{Pen, string, washed};
 use super::report::{inner, recast, word};
 use super::tool::{on, space};
 use super::{CardEdit, CardHooks, CardRun, paint, view};
@@ -180,30 +180,23 @@ impl<S: 'static> Pen<'_, S> {
 
     pub fn icon_button(&self, e: &Element) -> Option<El> {
         let name = string(e, "icon");
-        let side = if pointer::coarse() { 44.0 } else { 32.0 };
-        let c = &self.t.colors;
         let label = Some(string(e, "label")).filter(|l| !l.is_empty()).unwrap_or_else(|| name.replace(['-', '_'], " "));
         let run = self.run_of(e, label.clone(), !self.page.tool);
-        let radius = if string(e, "shape") == "square" { 8.0 } else { 999.0 };
-        let mut out = row().role("button").label(label.clone()).help(label).size(side, side).center().radius(radius).disabled(run.is_none());
-        let ink = match string(e, "variant").as_str() {
-            "solid" => {
-                out = out.fill(c.primary_fill).hover(c.primary_fill_hover);
-                c.primary_foreground
-            }
-            "ghost" => {
-                out = out.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1));
-                self.fore()
-            }
-            _ => {
-                out = out.fill(c.card).border(1.0, c.border).hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1));
-                c.foreground
-            }
+        let c = &self.t.colors;
+        let (look, ink) = match string(e, "variant").as_str() {
+            "solid" if run.is_none() => (ButtonVariant::Default, c.disabled_foreground),
+            "solid" => (ButtonVariant::Default, c.primary_foreground),
+            "ghost" => (ButtonVariant::Ghost, self.fore()),
+            _ => (ButtonVariant::Outline, c.foreground),
         };
-        out = out.child(super::glyph::glyph(&name, 16.0)?.color(ink).a11y_hidden());
+        let size = if pointer::coarse() { ButtonSize::Touch } else { ButtonSize::IconSm };
+        let drawn = super::glyph::glyph(&name, 16.0)?.color(ink).a11y_hidden();
+        let button = Button::new(label.clone()).variant(look).size(size).disabled(run.is_none()).leading(drawn).bare();
+        let button = if string(e, "shape") == "square" { button } else { button.round() };
+        let out = button.build(self.t).help(label);
         Some(match run {
-            Some(run) => out.focusable(true).focus_ring(2.0, 2.0, c.focus_ring).on_press(self.pressing(run)),
-            None => out.opacity(0.5),
+            Some(run) => out.on_press(self.pressing(run)),
+            None => out,
         })
     }
 
@@ -212,17 +205,18 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let (body, fill) = self.on_ground(&string(e, "background"), || self.lines(e, path, 4.0));
         let radius = paint::radius(e).unwrap_or(8.0);
-        let mut out = body.role("button").min_w(0.0).padding(space(e, "padding").unwrap_or(8.0)).radius(radius);
+        let (pad, least) = if pointer::coarse() { (10.0, pointer::TOUCH_TARGET) } else { (8.0, 0.0) };
+        let mut out = body.role("button").min_w(0.0).min_h(least).padding(space(e, "padding").unwrap_or(pad)).radius(radius);
         out = match fill {
             Some(fill) => out.fill(fill),
-            None => out.hover(c.foreground.alpha(0.06)).press(c.foreground.alpha(0.1)),
+            None => washed(self.t, out),
         };
         if let Some(Value::Bool(picked)) = e.props.get("selected") {
             out = out.checked(*picked);
             if *picked {
-                let tick = el().size(16.0, 16.0).center().radius(999.0).fill(c.primary_fill).child(icon(&i::CHECK, 10.0).color(c.primary_foreground));
+                let tick = el().size(16.0, 16.0).center().radius(999.0).fill(c.foreground).child(icon(&i::CHECK, 10.0).color(c.background));
                 let corner = row().absolute(0.0, 0.0).w_full().padding(6.0).justify_end().child(tick);
-                out = out.border(1.5, c.primary).child(corner.a11y_hidden());
+                out = out.border(1.0, c.foreground.alpha(0.12)).child(corner.a11y_hidden());
             } else {
                 out = out.border(1.0, c.border);
             }

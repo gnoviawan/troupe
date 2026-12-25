@@ -31,7 +31,8 @@ pub(super) fn ink(t: &Tokens, name: &str) -> Option<Color> {
         "muted" | "faint" => c.muted_foreground,
         "canvas" => c.card,
         "border" => c.border,
-        "info" => c.primary,
+        // Blue as a name for something: `primary` is for live work and the one filled button.
+        "info" => c.project_blue,
         "success" | "warning" | "danger" => tone_look(t, tone(name)).1,
         "purple" => c.project_purple,
         "pink" => c.project_pink,
@@ -49,7 +50,7 @@ pub(super) fn ground(t: &Tokens, name: &str) -> Option<(Color, Option<Color>)> {
         "surface" => (c.muted.alpha(0.4), None),
         "surface-strong" => (c.muted, None),
         "border" => (c.border, None),
-        "info" | "success" | "warning" | "danger" | "purple" | "pink" => (ink(t, name)?.alpha(0.12), None),
+        "info" | "success" | "warning" | "danger" | "purple" | "pink" => (ink(t, name)?.alpha(0.1), None),
         name => {
             let fill = ink(t, name)?;
             // See-through enough that the page decides.
