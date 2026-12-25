@@ -248,6 +248,7 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         match command {
+            Effect::ListHostAgents { open } => self.on_history_owners(open, Ok(reply), fx),
             Effect::ListSessions { ref list, .. } => {
                 super::auth_retry::note_retry_succeeded(&command, fx);
                 match list {
@@ -334,6 +335,9 @@ impl State {
         let mut waiters = 0;
         let mut message = message;
         match command {
+            Effect::ListHostAgents { open } => {
+                return self.on_history_owners(open, Err(message), fx);
+            }
             Effect::AnswerBrowserConsent { .. } => {
                 return self.on_browser_consent_answered(command, None, fx);
             }
@@ -483,6 +487,7 @@ impl State {
     /// `killAgent` after the host confirmed: the agent, its reuse keys and
     /// warm slots go, its chats close, and its prompts and sign-in drop.
     fn on_agent_killed(&mut self, agent_id: &str) {
+        self.note_history_owner_disconnected(agent_id);
         self.forget_agent_auth(agent_id);
         self.agents.remove(agent_id);
         self.agent_status.remove(agent_id);

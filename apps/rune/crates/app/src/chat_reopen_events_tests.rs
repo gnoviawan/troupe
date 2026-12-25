@@ -10,6 +10,7 @@ use troupe_protocol::ws::{SessionSnapshotEvent, WsError, WsEvent, WsRequestType}
 use crate::State;
 use crate::chat_follows_tests::{CHAT, at, done, follows_since, hear, idle_chat, prompt, tail_reads, text_of, words};
 use crate::chat_reopen_events::{HELD_LIMIT, HELD_S};
+use crate::history_relink_tests::owner_call;
 use crate::host::Host;
 
 /// The idle chat stopped here, its agent runs on, and the open asked for the transcript.
@@ -197,6 +198,12 @@ fn asked(s: &State, wanted: WsRequestType) -> usize {
     s.session.sync.sent.iter().filter(|command| matches!(command, Command::Call { kind, .. } if *kind == wanted)).count()
 }
 
+/// The host knows no agent that owns the chat.
+fn no_owner(s: &mut State) {
+    let call = owner_call(s).expect("the open asks who owns the chat");
+    hear(s, Output::Reply { call, result: Ok(Some(json!([]))) });
+}
+
 /// Leaves for another computer, comes back and opens the chat again.
 fn there_and_back(s: &mut State) -> u64 {
     s.reset_for_host_switch();
@@ -217,10 +224,12 @@ fn a_change_of_computer_ends_an_open_that_waits_for_its_agent() {
     let config = json!({ "id": "claude", "name": "Claude", "command": "claude" });
     s.session.chat.acp.agent_configs = vec![config.as_object().cloned().expect("a config")];
     hear(&mut s, ended_turn(call, Some("claude")));
+    no_owner(&mut s);
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1);
     assert!(s.session.chat.acp.history_opening(CHAT));
     let call = there_and_back(&mut s);
     hear(&mut s, ended_turn(call, Some("claude")));
+    no_owner(&mut s);
     assert_eq!(asked(&s, WsRequestType::SpawnAgent), 1, "a new start, not the one nobody answers");
 }
 
