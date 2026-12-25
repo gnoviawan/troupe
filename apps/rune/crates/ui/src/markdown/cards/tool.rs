@@ -39,8 +39,8 @@ pub(super) fn name(value: &Value) -> &str {
     }
 }
 
-/// A container's children, with the lists `@Each` left inside them opened up.
-pub(super) fn nodes(e: &Element) -> Vec<&Value> {
+/// `values`, with the lists `@Each` left inside them opened up.
+pub(super) fn opened(values: &[Value]) -> Vec<&Value> {
     fn open<'e>(values: &'e [Value], depth: usize, out: &mut Vec<&'e Value>) {
         for value in values {
             match value {
@@ -50,8 +50,12 @@ pub(super) fn nodes(e: &Element) -> Vec<&Value> {
         }
     }
     let mut out = Vec::new();
-    open(list(e, "children"), 0, &mut out);
+    open(values, 0, &mut out);
     out
+}
+
+pub(super) fn nodes(e: &Element) -> Vec<&Value> {
+    opened(list(e, "children"))
 }
 
 /// Whether `value` takes a share of its row rather than its content's width.
@@ -135,7 +139,7 @@ impl<S: 'static> Pen<'_, S> {
             "Icon" => self.icon(e)?,
             "Image" => {
                 let ratio = number(e, "aspectRatio").unwrap_or(16.0 / 9.0);
-                self.image(&string(e, "src"), string(e, "alt"), ratio, paint::radius(e).unwrap_or(12.0), string(e, "fit") == "contain", path)
+                self.image(&string(e, "src"), string(e, "alt"), Some(ratio), paint::radius(e).unwrap_or(12.0), string(e, "fit") == "contain", path)
             }
             "Popover" => self.popover(e, path),
             "Carousel" => self.carousel(e, path),

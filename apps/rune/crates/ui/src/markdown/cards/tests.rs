@@ -30,7 +30,7 @@ fn view(s: &S, _cx: &mut Cx<S>) -> El {
     let on_link = Rc::new(|s: &mut S, link: LinkTarget, _: &mut Tx| s.links.push(link));
     let hooks = Hooks::<S> { cards: (!s.off).then_some(cards), on_link, ..Hooks::default() };
     let mut over = Vec::new();
-    for (key, _) in s.views.iter().filter(|(_, view)| view.float().is_some()) {
+    for (key, _) in s.views.iter().filter(|(_, view)| view.over().is_some()) {
         layer(t, key, &hooks, &mut over);
     }
     let page = col().key("root").w_full().h_full().child(prose(t, "reply", &s.reply, s.streaming, &hooks));
@@ -236,10 +236,13 @@ fn the_program_is_the_fences_body() {
 
 #[test]
 fn the_library_lists_what_it_draws() {
-    assert_eq!(LIBRARY.components.len(), 21);
+    assert_eq!(LIBRARY.components.len(), 86);
     assert_eq!(LIBRARY.root.as_deref(), Some("Stack"));
     assert_eq!(TOOL.components.len(), 50);
 }
+
+#[path = "standard_tests.rs"]
+mod standard;
 
 #[path = "tool_tests.rs"]
 mod tool;

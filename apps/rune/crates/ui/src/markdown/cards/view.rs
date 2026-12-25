@@ -48,6 +48,10 @@ pub struct CardView {
     /// key press until [`CardView::typed`].
     texts: BTreeMap<Slot, (TextEdit, Value)>,
     float: Option<Float>,
+    /// The program whose dialog is open over the page.
+    dialog: Option<String>,
+    /// The notices a press showed, by the `$name` that shows them, and when each hides.
+    notices: BTreeMap<String, Option<f64>>,
     /// The countdowns that run, with the clock time of their next second (None until the first
     /// [`CardView::tick`]) and what they hold.
     counts: BTreeMap<Slot, (Option<f64>, f64)>,
@@ -80,6 +84,8 @@ pub enum CardEdit {
     Write { slot: Slot, value: Value },
     /// Opened a list, a calendar or a popover, or closed the open one.
     Float(Option<Float>),
+    /// Closed whatever is over the page, as when its chat is left.
+    Away,
     /// Started a countdown at `from` seconds, or stopped it.
     Count { slot: Slot, from: Option<f64> },
     /// Pressed a button that sends the form of this name while a field of it is wrong.
@@ -94,6 +100,8 @@ pub struct CardRun {
     pub label: String,
     /// What the fields of the button's form hold, by label, which go with a message it sends.
     pub entries: Vec<(String, String)>,
+    /// Whether a message waits until every field of the form is right.
+    pub checks: bool,
 }
 
 /// What a press asks of the app.
@@ -152,8 +160,8 @@ impl CardView {
         self.counts.contains_key(slot)
     }
 
-    /// Moves this card's countdowns to `now`, in seconds of the app's clock. Whether one moved,
-    /// and when the next one does; None once none runs.
+    /// Moves this card's countdowns to `now`, in seconds of the app's clock, and hides the notices
+    /// that have been read. Whether anything changed, and when it next does; None once nothing will.
     pub fn tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let mut moved = Vec::new();
         self.counts.retain(|slot, (next, left)| {
@@ -167,15 +175,32 @@ impl CardView {
             moved.push((slot.clone(), *left));
             *left > 0.0
         });
-        let changed = !moved.is_empty();
+        let mut hidden = Vec::new();
+        self.notices.retain(|name, due| {
+            let stays = now < *due.get_or_insert(now + NOTICE);
+            if !stays {
+                hidden.push(name.clone());
+            }
+            stays
+        });
+        let changed = !moved.is_empty() || !hidden.is_empty();
         for (slot, left) in moved {
             self.apply(CardEdit::Write { slot, value: Value::Num(left) });
         }
-        (changed, self.counts.values().filter_map(|(next, _)| *next).reduce(f64::min))
+        for name in hidden {
+            self.apply(CardEdit::Write { slot: Slot::State(name), value: Value::Bool(false) });
+        }
+        let due = self.notices.values().copied().flatten();
+        (changed, self.counts.values().filter_map(|(next, _)| *next).chain(due).reduce(f64::min))
+    }
+
+    /// The program that draws what is open over the page, if anything is.
+    pub fn over(&self) -> Option<&str> {
+        self.float.as_ref().map(|float| float.program.as_str()).or(self.dialog.as_deref())
     }
 
     /// The panel that is open over the page.
-    pub fn float(&self) -> Option<&Float> {
+    pub(super) fn float(&self) -> Option<&Float> {
         self.float.as_ref()
     }
 
@@ -204,6 +229,7 @@ impl CardView {
                 }
             }
             CardEdit::Float(float) => self.float = float,
+            CardEdit::Away => (self.float, self.dialog) = (None, None),
             CardEdit::Count { slot, from: Some(left) } => drop(self.counts.insert(slot, (None, left))),
             CardEdit::Count { slot, from: None } => drop(self.counts.remove(&slot)),
             CardEdit::Tried(form) => drop(self.tried.insert(form)),
@@ -213,14 +239,23 @@ impl CardView {
 
     /// Runs a button's steps: `$state` changes here, the rest is for the app.
     pub fn run(&mut self, run: CardRun) -> Vec<CardAsk> {
-        let CardRun { program, plan, label, entries } = run;
+        let CardRun { program, plan, label, entries, .. } = run;
         let mut page = Page::open(&program, &self.state);
         let effects = page.runtime.act(&label, None, plan.as_ref());
         self.state = Arc::new(page.runtime.store().changed());
+        let (dialog, notices) = page.showing();
+        self.dialog = dialog.then_some(program);
+        self.notices.retain(|name, _| notices.contains(name));
+        for name in notices {
+            self.notices.entry(name).or_insert(None);
+        }
         self.changes += 1;
         effects.into_iter().filter_map(|effect| ask(effect, &entries)).collect()
     }
 }
+
+/// How long a notice stays, in seconds.
+const NOTICE: f64 = 3.0;
 
 /// The library's action that puts text on the clipboard.
 pub(super) const COPY: &str = "CopyToClipboard";

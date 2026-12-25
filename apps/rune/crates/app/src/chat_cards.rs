@@ -31,10 +31,10 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> Option<CardHooks<State>
     })
 }
 
-/// The list, calendar or popover a card holds open, over the window.
+/// The list, calendar, popover or dialog a card holds open, over the window.
 pub(crate) fn layer(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(card) = s.session.chat.card_held.as_ref() else { return };
-    if s.session.chat.card_views.get(&card.key).is_some_and(|view| view.float().is_some()) {
+    if s.session.chat.card_views.get(&card.key).is_some_and(|view| view.over().is_some()) {
         ui::markdown::card_layer(t, &card.key, &crate::chat_view::hooks(s, card.session.as_deref()), layer);
     }
 }
@@ -54,7 +54,7 @@ impl State {
             if let Some(before) = chat.card_held.replace(held)
                 && let Some(view) = chat.card_views.get_mut(&before.key)
             {
-                view.apply(CardEdit::Float(None));
+                view.apply(CardEdit::Away);
             }
         }
         chat.card_views.entry(key.to_owned()).or_default()
@@ -88,10 +88,10 @@ impl State {
         let mut changed = false;
         if let Some(held) = &chat.card_held
             && let Some(view) = chat.card_views.get_mut(&held.key)
-            && view.float().is_some()
+            && view.over().is_some()
             && held.session.as_ref().is_some_and(|session| !chat.drawn.borrow().contains(session))
         {
-            view.apply(CardEdit::Float(None));
+            view.apply(CardEdit::Away);
             changed = true;
         }
         let mut next: Option<f64> = None;

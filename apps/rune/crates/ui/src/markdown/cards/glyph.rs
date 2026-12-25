@@ -37,6 +37,56 @@ pub(super) fn known(name: &str) -> bool {
     SHAPES.contains_key(name) || SHAPES.contains_key(canonical(name).as_str())
 }
 
+/// The icon that stands for a category of them, for a name Lucide does not have.
+pub(super) fn of_category(category: &str) -> &'static str {
+    match canonical(category).as_str() {
+        "accessibility" => "accessibility",
+        "account" => "user",
+        "animals" => "cat",
+        "arrows" => "arrow-right",
+        "brands" => "box",
+        "buildings" => "building",
+        "charts" => "chart-line",
+        "communication" => "message-square",
+        "connectivity" => "wifi",
+        "cursors" => "mouse-pointer",
+        "design" => "palette",
+        "development" => "code",
+        "devices" => "smartphone",
+        "emoji" => "smile",
+        "files" => "file",
+        "finance" => "dollar-sign",
+        "food-beverage" => "cooking-pot",
+        "gaming" => "gamepad",
+        "home" => "house",
+        "layout" => "layout",
+        "mail" => "mail",
+        "math" => "calculator",
+        "medical" => "heart-pulse",
+        "multimedia" => "music",
+        "nature" => "tree-pine",
+        "navigation" => "map-pin",
+        "notifications" => "bell",
+        "people" => "users",
+        "photography" => "camera",
+        "science" => "microscope",
+        "seasons" => "sun",
+        "security" => "shield",
+        "shapes" => "circle",
+        "shopping" => "shopping-cart",
+        "social" => "share-2",
+        "sports" => "trophy",
+        "sustainability" => "leaf",
+        "text" => "type",
+        "time" => "clock",
+        "tools" => "wrench",
+        "transportation" => "car",
+        "travel" => "plane",
+        "weather" => "cloud",
+        _ => "circle-dot",
+    }
+}
+
 /// The icon `name` in the text's colour, or None for an empty name.
 pub(super) fn glyph(name: &str, size: f32) -> Option<El> {
     thread_local! {

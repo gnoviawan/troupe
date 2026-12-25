@@ -1,7 +1,7 @@
 use super::*;
 
 fn series(name: &str, values: &[f32]) -> Series {
-    Series { name: name.into(), values: values.to_vec(), ink: Color::BLACK }
+    Series { name: name.into(), values: values.to_vec(), ink: Color::BLACK, group: 0 }
 }
 
 #[test]
@@ -28,6 +28,22 @@ fn a_missing_value_is_a_gap_in_its_own_series_only() {
     let found = layers(&[series("a", &[f32::NAN, 2.0]), series("b", &[3.0, 3.0])], 2, true);
     assert!(found[0][0].1.is_nan(), "{found:?}");
     assert_eq!((found[0][1], &found[1][..]), ((0.0, 2.0), &[(0.0, 3.0), (2.0, 5.0)][..]));
+}
+
+#[test]
+fn each_group_of_a_place_stacks_from_zero() {
+    let other = Series { group: 1, ..series("c", &[7.0]) };
+    assert_eq!(layers(&[series("a", &[2.0]), series("b", &[3.0]), other], 1, true), [[(0.0, 2.0)], [(2.0, 5.0)], [(0.0, 7.0)]]);
+}
+
+#[test]
+fn a_curve_meets_every_value() {
+    let points = [[0.0, 0.0], [10.0, 8.0]];
+    assert_eq!(Curve::Straight.through(&points), points);
+    assert_eq!(Curve::Steps.through(&points), [[0.0, 0.0], [5.0, 0.0], [5.0, 8.0], [10.0, 8.0]]);
+    let smooth = Curve::Smooth.through(&points);
+    assert_eq!((smooth.first(), smooth.last(), smooth[4]), (Some(&[0.0, 0.0]), Some(&[10.0, 8.0]), [5.0, 4.0]));
+    assert!(smooth.windows(2).all(|p| p[0][1] <= p[1][1]), "never past the values: {smooth:?}");
 }
 
 #[test]
