@@ -334,10 +334,12 @@ function VirtualizedTimeline({
         if (loaded()?.[0]?.id !== head) requestAnimationFrame(() => requestOlderRef.current())
       })
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each of these can bring the first row on screen
+  // A page Try again brought can fold into the rows already there and change only this.
+  const headId = useAcpStore((s) => s.messages[sessionId]?.[0]?.id)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of these can bring the first row on screen or a page before it
   useEffect(() => {
     requestOlderRef.current()
-  }, [startIndex, groupedItems.length, sessionId, viewportEl, pinned])
+  }, [startIndex, groupedItems.length, headId, sessionId, viewportEl, pinned])
 
   // When the reader returns to the live edge, drop the per-session backfill
   // allowance so the next coalesced flush trims the window back to the live

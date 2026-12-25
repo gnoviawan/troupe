@@ -199,14 +199,33 @@ impl State {
         if head.is_some_and(|head| self.book.at_oldest.get(&session_id) == Some(&head.id)) {
             return;
         }
-        if !self.book.loading_older.insert(session_id.clone()) {
+        if self.book.loading_older.contains(&session_id) {
             return;
         }
         self.book.older_error.remove(&session_id);
+        self.read_older(session_id, count, fx);
+    }
+
+    /// Asks for the page before the window's head and remembers that head.
+    fn read_older(&mut self, session_id: String, count: usize, fx: &mut Vec<Effect>) {
+        self.book.loading_older.insert(session_id.clone());
+        match self.messages.get(&session_id).and_then(|list| list.first()) {
+            Some(head) => self.book.older_from.insert(session_id.clone(), head.id.clone()),
+            None => self.book.older_from.remove(&session_id),
+        };
         fx.push(Effect::ReadSessionPayload {
             session_id,
             read: PayloadRead::Older { count },
         });
+    }
+
+    /// `payload` is one page, cut to end at a head the window has since trimmed away: the rows
+    /// from there to the head it has now are in neither. A whole transcript (no `exhausted`)
+    /// holds any head.
+    fn page_missed_head(&self, session_id: &str, payload: &Value) -> bool {
+        let head = self.messages.get(session_id).and_then(|list| list.first());
+        payload.get("exhausted").is_some_and(Value::is_boolean)
+            && head.zip(self.book.older_from.get(session_id)).is_some_and(|(head, from)| head.id != *from)
     }
 
     /// The payload read answered. A failed read keeps the current view: the
@@ -224,6 +243,9 @@ impl State {
             return;
         };
         self.book.older_error.remove(&session_id);
+        if self.page_missed_head(&session_id, &payload) {
+            return self.read_older(session_id, count, fx);
+        }
         let head = self.messages.get(&session_id).and_then(|list| list.first());
         if head.is_some_and(|head| !payload_reaches_head(&payload, head)) {
             return fx.push(Effect::ReloadSessionPayload {
@@ -251,6 +273,9 @@ impl State {
         match outcome {
             Ok(payload) => {
                 let payload = payload.unwrap_or(cached);
+                if self.page_missed_head(&session_id, &payload) {
+                    return self.read_older(session_id, count, fx);
+                }
                 self.page_older(&session_id, count, &payload, fx);
             }
             Err(_) => {

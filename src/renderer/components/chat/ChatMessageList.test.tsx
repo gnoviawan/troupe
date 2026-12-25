@@ -1006,18 +1006,15 @@ describe('ChatMessageList older history', () => {
     expect(load).toHaveBeenCalledTimes(1)
   })
 
-  it('goes on filling the viewport once Try again brings a page', async () => {
+  it('goes on filling once Try again brings a page, even one folded into the rows shown', async () => {
     noteDurableHistory('session-1')
-    const { load, show } = showRows(248, 'failed')
+    const { load } = showRows(248, 'failed')
     const retry = await screen.findByRole('button', { name: 'Try again' })
-    load.mockImplementation(async () => {
+    load.mockImplementationOnce(async () => {
       useAcpStore.setState({ messages: { 'session-1': [{ id: 'user-0' }, ...window] as never } })
       return 'loaded'
     })
     fireEvent.click(retry)
-    await act(async () => {})
-    expect(load).toHaveBeenCalledTimes(2)
-    show([{ ...userItem, key: 'user-0' } as TimelineItem, ...items])
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
   })
 })

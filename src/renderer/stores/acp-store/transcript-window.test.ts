@@ -167,6 +167,7 @@ import {
   MAX_LIVE_WINDOW_MESSAGES,
   useAcpStore
 } from '@/stores/acp-store'
+import { dropSessionBookkeeping } from './slices/transcript'
 import { deferred, FRESH, flushTurnEnd, seedSession } from './testkit'
 
 describe('acp-store transcript eviction (WebView memory)', () => {
@@ -692,6 +693,66 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     expect(useAcpStore.getState().messages[sid].some((message) => message.id === 'h-agent')).toBe(
       false
     )
+  })
+
+  it('(c0e) a page cut to a head trimmed meanwhile is read again from the new head', async () => {
+    const sid = 's-moved-head'
+    seedSession(sid, 'agent-1', false)
+    const all = buildMessages(8)
+    useAcpStore.setState({ messages: { [sid]: all.slice(4) } })
+    const { loadSessionPayloadBefore } = await import('@/lib/acp-history-persistence')
+    vi.mocked(loadSessionPayloadBefore).mockClear()
+    const page = (messages: ChatMessage[]) => ({
+      metadata: { ...fakeMetadata(sid, messages.length), lastSeq: all[7].seq },
+      messages,
+      exhausted: false
+    })
+    vi.mocked(loadSessionPayloadBefore)
+      .mockImplementationOnce(async () => {
+        useAcpStore.setState({ messages: { [sid]: all.slice(6) } })
+        return page(all.slice(2, 5))
+      })
+      .mockResolvedValueOnce(page(all.slice(4, 7)))
+    await expect(useAcpStore.getState().loadOlderMessages(sid, 2)).resolves.toBe('loaded')
+    expect(loadSessionPayloadBefore).toHaveBeenLastCalledWith(sid, all[6].seq, 2)
+    expect(useAcpStore.getState().messages[sid].map((m) => m.id)).toEqual(['m4', 'm5', 'm6', 'm7'])
+  })
+
+  it('(c0f) a prompt found past a hidden-only page gives the next page its cursor', async () => {
+    const sid = 's-hidden-prompt'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    useAcpStore.setState({ messages: { [sid]: live } })
+    const { loadSessionPayload, loadSessionPayloadBefore } = await import(
+      '@/lib/acp-history-persistence'
+    )
+    vi.mocked(loadSessionPayload).mockClear()
+    const at = (id: string, role: 'user' | 'agent', seq: number, text?: string): ChatMessage => ({
+      id,
+      role,
+      blocks: text ? [{ type: 'text', text }] : [],
+      streaming: false,
+      timestamp: seq,
+      seq
+    })
+    const hidden = [at('h-user', 'user', 3), at('h-agent', 'agent', 4, 'greeting')]
+    const prompt = at('turn:t2', 'user', 2, 'earlier')
+    const page = (messages: ChatMessage[]) => ({
+      metadata: fakeMetadata(sid, messages.length),
+      messages,
+      exhausted: false
+    })
+    vi.mocked(loadSessionPayloadBefore)
+      .mockResolvedValueOnce(page([...hidden, live[0]]))
+      .mockResolvedValueOnce(page([prompt, hidden[0]]))
+      .mockResolvedValueOnce(page([at('m-first', 'agent', 1, 'first'), prompt]))
+    await useAcpStore.getState().loadOlderMessages(sid, 2)
+    expect(useAcpStore.getState().messages[sid][0].id).toBe('turn:t2')
+    // A close that keeps the transcript for an open tab keeps that position.
+    dropSessionBookkeeping(sid, { keepLiveSwitchLinks: true })
+    await useAcpStore.getState().loadOlderMessages(sid, 2)
+    expect(loadSessionPayloadBefore).toHaveBeenLastCalledWith(sid, 2, 2)
+    expect(loadSessionPayload).not.toHaveBeenCalled()
   })
 
   it('(c0b) a failed page read stays failed and does not read the full payload', async () => {

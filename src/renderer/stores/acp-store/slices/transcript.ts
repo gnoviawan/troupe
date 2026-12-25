@@ -58,6 +58,7 @@ import {
   writeOptionsCacheFromSession
 } from '../helpers'
 import {
+  forgetDurableHistory,
   forgetHistoryHead,
   hostHeadSeq,
   isHistoryHeadLoaded,
@@ -890,6 +891,7 @@ export function dropSessionTranscriptState(
   sessionId: SessionId
 ): SessionTranscriptState {
   dropSessionBookkeeping(sessionId)
+  forgetDurableHistory(sessionId)
   for (const call of state.toolCalls[sessionId] ?? []) {
     clampedToolCallIds.delete(clampLogKey(call.toolCallId))
   }
@@ -1138,6 +1140,79 @@ function planPatch(
   return { plans: change.plans }
 }
 
+/**
+ * The payload an older page is cut from, and the window head it ends at. Null
+ * when it could not be read: a disk or server failure must not surface as an
+ * unhandled rejection, so the reader keeps the view and can scroll up again.
+ */
+async function readOlderPayload(
+  get: () => AcpState,
+  sessionId: SessionId,
+  count: number
+): Promise<{ payload: SessionPayload; head: ChatMessage } | null> {
+  const cursorHead = get().messages[sessionId]?.[0]
+  const cursor = cursorHead ? pageCursor(sessionId, cursorHead) : undefined
+  const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
+  let payload: SessionPayload | null = null
+  let hostPage: SessionPayload | null = null
+  // A stamped head that is not a switch splice asks for one older page.
+  // The page includes the anchor, so the slice below still finds it.
+  // A host with no page route returns null and the full read runs.
+  if (cursor !== undefined && !spliced) {
+    try {
+      hostPage = await loadSessionPayloadBefore(sessionId, cursor, count)
+      payload = hostPage
+      if (payload) {
+        void logFrontendError({
+          level: 'info',
+          source: 'acp.loadOlderMessages',
+          message: `Read ${payload.messages.length} transcript rows before seq ${cursor} for session ${sessionId.slice(0, 8)}…`
+        })
+      }
+    } catch (e: unknown) {
+      console.warn('[acp] loadOlderMessages: page read failed', e)
+      void logFrontendError({
+        level: 'warn',
+        source: 'acp.loadOlderMessages',
+        message: `Earlier page for session ${sessionId.slice(0, 8)}… failed; the reader can try again`
+      })
+      return null
+    }
+  }
+  if (!payload) {
+    payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
+      console.warn('[acp] loadOlderMessages: payload read failed', e)
+      return null
+    })
+  }
+  if (!payload) return null
+  // A live flush can trim the head this page was cut to end at. The rows from
+  // there to the new head are then in neither, so ask again from the new head.
+  const pageMissedHead = (): boolean => {
+    const now = get().messages[sessionId]?.[0]
+    return payload === hostPage && now !== undefined && now.id !== cursorHead?.id
+  }
+  if (pageMissedHead()) return readOlderPayload(get, sessionId, count)
+  const headAtRead = get().messages[sessionId]?.[0]
+  if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
+    try {
+      payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
+    } catch {
+      void logFrontendError({
+        level: 'warn',
+        source: 'acp.loadOlderMessages',
+        message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
+      })
+      return null
+    }
+  }
+  // Re-read current state after the async gap — new chunks may have arrived.
+  const head = get().messages[sessionId]?.[0]
+  if (!head) return null
+  if (pageMissedHead()) return readOlderPayload(get, sessionId, count)
+  return { payload, head }
+}
+
 export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSliceState> = (
   set,
   get
@@ -1174,59 +1249,9 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
     }
     const run = (async (): Promise<LoadOlderResult> => {
       try {
-        // Best-effort read: a disk/server failure must not surface as an
-        // unhandled promise rejection in the UI — the reader keeps the current
-        // view and can retry by scrolling up again.
-        const cursorHead = get().messages[sessionId]?.[0]
-        const cursor = cursorHead ? pageCursor(sessionId, cursorHead) : undefined
-        const spliced = cursorHead ? spliceOrigin(cursorHead.id) !== null : false
-        let payload: SessionPayload | null = null
-        // A stamped head that is not a switch splice asks for one older page.
-        // The page includes the anchor, so the slice below still finds it.
-        // A host with no page route returns null and the full read runs.
-        if (cursor !== undefined && !spliced) {
-          try {
-            payload = await loadSessionPayloadBefore(sessionId, cursor, count)
-            if (payload) {
-              void logFrontendError({
-                level: 'info',
-                source: 'acp.loadOlderMessages',
-                message: `Read ${payload.messages.length} transcript rows before seq ${cursor} for session ${sessionId.slice(0, 8)}…`
-              })
-            }
-          } catch (e: unknown) {
-            console.warn('[acp] loadOlderMessages: page read failed', e)
-            void logFrontendError({
-              level: 'warn',
-              source: 'acp.loadOlderMessages',
-              message: `Earlier page for session ${sessionId.slice(0, 8)}… failed; the reader can try again`
-            })
-            return 'failed'
-          }
-        }
-        if (!payload) {
-          payload = await loadSessionPayload(sessionId).catch((e: unknown) => {
-            console.warn('[acp] loadOlderMessages: payload read failed', e)
-            return null
-          })
-        }
-        if (!payload) return 'failed'
-        const headAtRead = get().messages[sessionId]?.[0]
-        if (headAtRead && !payloadReachesHead(payload, headAtRead)) {
-          try {
-            payload = (await reloadSessionPayloadFromHost(sessionId)) ?? payload
-          } catch {
-            void logFrontendError({
-              level: 'warn',
-              source: 'acp.loadOlderMessages',
-              message: `Host re-read for session ${sessionId.slice(0, 8)}… failed; scroll-back waits for the next scroll-up instead of paging from a stale copy`
-            })
-            return 'failed'
-          }
-        }
-        // Re-read current state after the async gap — new chunks may have arrived.
-        const head = get().messages[sessionId]?.[0]
-        if (!head) return 'failed'
+        const read = await readOlderPayload(get, sessionId, count)
+        if (!read) return 'failed'
+        const { payload, head } = read
         const origin = spliceOrigin(head.id)
         let older: ChatMessage[] | null
         // Payload ids, kept only when the head anchored on its renderer seq. Only
@@ -1281,13 +1306,14 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
               count
             )
           : older
+        if (page === null) return 'failed'
         // Hidden-only rows are not the chat head while the host still has
         // older stored messages (`exhausted: false`).
-        if (page.length === 0 && payload?.exhausted === false && !origin) {
+        if (page.length === 0 && payload.exhausted === false && !origin) {
           page = await visiblePagePastHidden(sessionId, head, count, payload)
         }
         if (page.length === 0) {
-          if (payload?.exhausted === false && !origin) return 'loaded'
+          if (payload.exhausted === false && !origin) return 'loaded'
           // Nothing older anywhere: this head is the start of the chat.
           noteHistoryHead(sessionId, head.id)
           return 'head'
@@ -1339,7 +1365,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           // prepended so the next coalesced flush keeps them (no load→trim thrash
           // while a turn streams and the reader is scrolled up).
           backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
-          if (!origin && !crossedSeam) noteDurableHistory(sessionId, deduped[0])
+          if (!spliceOrigin(deduped[0].id)) noteDurableHistory(sessionId, deduped[0])
           return {
             messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
           }

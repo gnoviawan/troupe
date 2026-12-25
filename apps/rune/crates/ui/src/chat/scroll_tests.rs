@@ -184,7 +184,7 @@ fn opening_a_chat_at_its_end_loads_nothing_older() {
 }
 
 /// `c1` opened from the host's newest 50 messages, the ones `role` and `text` give.
-fn opened_from_tail(role: fn(usize) -> &'static str, text: fn(usize) -> String) -> Runtime<S> {
+fn opened_from_tail(role: fn(usize) -> &'static str, text: impl Fn(usize) -> String) -> Runtime<S> {
     let mut s = S::default();
     let step = |acp: &mut acp::State, event| acp::step(acp, event, &mut acp::Env { now: 0.0, ids: &mut NoIds, server_history: true });
     let open = serde_json::from_value(json!({ "openHistorySession": ["c1"] })).unwrap();
@@ -222,6 +222,26 @@ fn a_cut_history_too_short_to_scroll_pages_older_messages_in() {
     let shows_prompt = rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("The prompt of the long turn"));
     assert!(shows_prompt, "the reader sees the prompt without scrolling");
     assert_eq!(older_loads(&rt), 2, "still short, so it asks again until the start of the chat");
+}
+
+#[test]
+fn a_cut_history_loads_by_itself_only_while_nothing_scrolls() {
+    let mut seen = [false; 2];
+    // The final reply grows until its end pushes the first row partly, then fully, off screen.
+    for lines in (2..=24).step_by(2) {
+        let reply = (0..lines).map(|n| format!("Line {n} of the reply.")).collect::<Vec<_>>().join("\n\n");
+        let mut rt = opened_from_tail(
+            |n| if n % 2 == 0 { "thought" } else { "agent" },
+            |n| if n == 49 { reply.clone() } else { format!("Step {n}.") },
+        );
+        let loads = older_loads(&rt);
+        rt.wheel(400.0, 300.0, 300.0);
+        settle(&mut rt);
+        let scrolls = rt.scroll_at_bottom("chat-scroll-c1") == Some(false);
+        assert_eq!(loads, usize::from(!scrolls), "{lines} lines, scrolls: {scrolls}");
+        seen[usize::from(scrolls)] = true;
+    }
+    assert_eq!(seen, [true, true], "the replies cover both sides of a full viewport");
 }
 
 #[test]

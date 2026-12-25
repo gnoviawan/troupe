@@ -58,6 +58,10 @@ export function hasUnloadedHistory(
 
 export function forgetHistoryHead(sessionId: SessionId): void {
   heads.delete(sessionId)
+}
+
+/** The window itself is gone, not only the session: a kept transcript still pages. */
+export function forgetDurableHistory(sessionId: SessionId): void {
   durable.delete(sessionId)
 }
 

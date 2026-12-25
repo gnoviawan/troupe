@@ -449,6 +449,9 @@ pub struct Book {
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
+    /// Per session, the window head its `loadOlderMessages` asked for the page before.
+    #[serde(skip)]
+    pub(crate) older_from: BTreeMap<String, String>,
     /// Sessions whose last older-page read failed. The chat offers Try again.
     #[serde(skip)]
     pub(crate) older_error: BTreeSet<String>,
