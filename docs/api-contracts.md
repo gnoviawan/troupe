@@ -2109,10 +2109,10 @@ A list of allowed tools needs more than a member does: nobody reads the request,
 
 | Agent | Mode of a headless session | Tools of a step it runs with |
 | --- | --- | --- |
-| Claude, Antigravity | `default` | any |
-| Codex | `read-only` | any, but `other` and `fetch` only together with `execute`. It runs commands that read unasked, over the whole disk, also with an empty list. What a user allowed with "Don't ask again for commands that start with…" counts here too, and runs outside the sandbox |
+| Claude, Antigravity | `default`: it asks by the agent's own word | any |
+| Codex | `read-only` | any, but `other` and `fetch` only together with `execute`. It runs commands that read unasked, over the whole disk, also with an empty list. The user's own Codex settings count too, see below |
 | Cline | `act` | any but `other`. Its sub-agents ask about nothing, and it reports the start of one as `think` or `other` |
-| Cursor, Devin | `ask`: it only answers | any but `edit` and `execute` |
+| Cursor, Devin | `ask`: it only answers, by the agent's own word | any but `edit` and `execute` |
 | Kilo | `ask`: it edits nothing | only with `execute`, and not with `edit`. It reads, searches, fetches and runs commands that only read unasked, whatever the list says |
 | nca | `plan`: it only answers | any but `edit` and `execute` |
 | OpenCode | the one it starts in, which asks about nothing | only with `execute`, which is full access |
@@ -2121,6 +2121,12 @@ A list of allowed tools needs more than a member does: nobody reads the request,
 | Another agent | the best mode whose name says that it asks (`plan`, in which it only answers, when there is no other) | any; in `plan` and `dontAsk`, any but `edit` and `execute`; none when no name says that it asks |
 
 The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`, which names the tools to turn off; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
+
+Codex settings that count in every step, whatever its list says, also with no tools:
+
+- **Commands allowed for good** ("Don't ask again for commands that start with…", `rules/*.rules` in the Codex home). They run unasked, outside the sandbox and with network access, so one such as `curl` can send files out.
+- **MCP servers in the user's `config.toml`.** They load beside those of the step, so an empty `mcp_servers` does not mean that there are none. A tool that its server marks as read-only (`readOnlyHint`) runs unasked.
+- **The project's own `.codex` folder**, with its rules and servers. codex-acp trusts a folder for the session unless a trust level is recorded for it.
 
 Codex has a web search of its own that is on by default and never asks. Without `execute` the host starts codex-acp with `"web_search": "disabled"` in the JSON of `CODEX_CONFIG`, and keeps the rest of that value. It counts above the user's and the project's Codex config, but not above a managed config of the old kind (`managed_config.toml`). A value that is not a JSON object fails the step before the agent starts. With `execute` the search is as the user has it. That goes for `fetch` too, which Codex gets only together with `execute`. Only headless sessions start this way.
 
