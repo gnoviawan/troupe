@@ -53,7 +53,7 @@
       }
     }
   },
-  "this PR at 4f23f325c": {
+  "this PR at 1710e7b82": {
     "chat-0": {
       "accountPickedFor": "chat",
       "phoneGoesOn": 0,
@@ -65,6 +65,7 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 0,
+        "closesOfTheChat": 1,
         "said": [
           "This chat now uses Work"
         ]
@@ -89,6 +90,7 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 1,
+        "closesOfTheChat": 2,
         "said": [
           "This chat now uses Work"
         ]
@@ -113,6 +115,7 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 2,
+        "closesOfTheChat": 2,
         "said": [
           "Could not restart this chat on Work"
         ]
@@ -129,6 +132,7 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 0,
+        "closesOfTheChat": 1,
         "said": [
           "This project now uses Work"
         ]
@@ -155,6 +159,7 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 1,
+        "closesOfTheChat": 2,
         "said": [
           "This project now uses Work"
         ]
@@ -181,6 +186,63 @@
         "answered": true,
         "stoppedCard": false,
         "refusals": 1,
+        "closesOfTheChat": 2,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      }
+    },
+    "chat-2-late-close-twice": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 2,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "nextPromptRunsOn": "old agent",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 2,
+        "closesOfTheChat": 2,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      }
+    }
+  },
+  "this PR at 4f23f325c, one commit earlier": {
+    "chat-2-late-close-twice": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 2,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 3"
+        ],
+        "nextPromptRunsOn": "new agent 3",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 2,
+        "closesOfTheChat": 3,
         "said": [
           "Could not restart this chat on Work"
         ]

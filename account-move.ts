@@ -10,6 +10,7 @@
  * OWN_ACCOUNT=1 gives the chat an account of its own before the desktop opens it.
  * SLOW_KILL=<ms> holds the answer to each `kill_agent` back, as an agent that takes long to exit does.
  * SLOW_CLOSE=<ms> holds the answer to the first close of the chat back. The desktop waits 20 seconds for it.
+ * SLOW_CLOSES=<n> does so for the first n closes.
  *
  * At the end the desktop sends a prompt. The agent that gets it is the one the chat runs on.
  *
@@ -20,8 +21,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const [bundle, port, out, mode, times] = [process.argv[2], Number(process.argv[3]), process.argv[4], process.argv[5], Number(process.argv[6])]
-const { TROUPE_REPO: repo = '', TROUPE_SERVER: binary = '', SLOW_KILL: slowKill = '0', SLOW_CLOSE: slowClose = '0', OWN_ACCOUNT: ownAccount = '' } = process.env
-const file = `${mode}-${times}${Number(slowClose) ? '-late-close' : ''}`
+const { TROUPE_REPO: repo = '', TROUPE_SERVER: binary = '', SLOW_KILL: slowKill = '0', SLOW_CLOSE: slowClose = '0', SLOW_CLOSES: slowCloses = '1', OWN_ACCOUNT: ownAccount = '' } = process.env
+const file = `${mode}-${times}${Number(slowClose) ? '-late-close' : ''}${Number(slowCloses) > 1 ? '-twice' : ''}`
 for (const k of Object.keys(process.env))
   if (/^(TROUPE|TERMUL|GH_|GITHUB_|CLAUDE|ANTHROPIC|OPENAI|MODAL)/.test(k)) delete process.env[k]
 mkdirSync(out, { recursive: true })
@@ -105,7 +106,8 @@ try {
   let phoneTurn: Promise<void> | undefined
   const closes = new Set<string>()
   const slow = new Map<string, number>()
-  let closesHeldBack = Number(slowClose) ? 1 : 0
+  let closesHeldBack = Number(slowClose) ? Number(slowCloses) : 0
+  let closesSent = 0
   const refused: string[] = []
   const asks = new Map<string, string>()
   let promptedAgent: string | undefined
@@ -119,7 +121,7 @@ try {
         say(`   desktop -> ${frame.type}`, { chat: p.sessionId && (p.sessionId === chat ? 'the chat' : 'the other chat'), agent: p.agentId && nameOf(p.agentId) })
       if (/^(close_session|kill_agent)$/.test(frame?.type)) asks.set(frame.id, frame.type)
       if (frame?.type === 'send_prompt' && p.sessionId === chat) promptedAgent = nameOf(p.agentId)
-      if (frame?.type === 'close_session' && p.sessionId === chat) closes.add(frame.id)
+      if (frame?.type === 'close_session' && p.sessionId === chat) { closes.add(frame.id); closesSent++ }
       if (frame?.type === 'kill_agent' && Number(slowKill)) slow.set(frame.id, Number(slowKill))
       if (frame?.type === 'close_session' && p.sessionId === chat && closesHeldBack-- > 0) slow.set(frame.id, Number(slowClose))
       // The new agent asks for the chat only when the phone's turn runs, as on a slow line.
@@ -206,7 +208,7 @@ try {
     say('the turn of the phone ends')
   }
   if (times) await stopTurn()
-  if (times === 2 && (await until('the second refusal', 12_000, async () => refused.length > seen))) {
+  if (times === 2 && (await until('the second refusal', 12_000 + Number(slowClose), async () => refused.length > seen))) {
     await until('the second turn on the desktop', 10_000, async () => (await text()).split(HOLD_REPLY).length > 2)
     await stopTurn()
   }
@@ -217,7 +219,7 @@ try {
   await page.waitForTimeout(300)
   if (!(await press('^Send message$'))) await page.keyboard.press('Enter')
   const answered = await until('the reply', 12_000, async () => (await text()).includes('Here is the plan for the router work.'))
-  results.end = { agentsThatHoldTheChat: held, nextPromptRunsOn: promptedAgent ?? 'nobody', answered, stoppedCard: /This chat stopped/.test(await text()), refusals: refused.length, said }
+  results.end = { agentsThatHoldTheChat: held, nextPromptRunsOn: promptedAgent ?? 'nobody', answered, stoppedCard: /This chat stopped/.test(await text()), refusals: refused.length, closesOfTheChat: closesSent, said }
   say('at the end', results.end)
   await page.screenshot({ path: path.join(out, `${file}-2-end.png`) })
   clearInterval(listen)
