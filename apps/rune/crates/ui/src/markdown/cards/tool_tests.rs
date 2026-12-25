@@ -142,7 +142,7 @@ fn a_card_reads_as_the_list_its_names_come_from() {
 
 #[test]
 fn a_component_not_drawn_yet_is_left_out_and_said_so() {
-    let rt = drawn("root = Row([HtmlView(\"<b>x</b>\"), Text(\"Kept\")])");
+    let rt = drawn("root = Row([SearchImage(\"cats\"), Text(\"Kept\")])");
     assert!(says(&rt, "Kept") && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
 }
 
@@ -236,6 +236,26 @@ fn a_formula_draws_in_a_card_and_an_empty_one_is_left_out() {
 }
 
 #[test]
+fn a_page_gets_a_place_as_tall_as_it_is_and_waits_for_the_reply_to_end() {
+    let place = |rt: &Runtime<S>| rt.elements().iter().find(|e| e.label.as_deref() == Some("Game")).map(|e| e.rect[3]);
+    let program = |height: &str| format!("$n = 500\nroot = Col([HtmlView(\"<b>x</b>\", {height}, \"Game\", {{level: $n}})])");
+    assert_eq!(place(&drawn(&program("null"))), Some(502.0), "as tall as it measured, and its border");
+    assert_eq!(place(&drawn(&program("120"))), Some(120.0), "as tall as it says");
+    let named = drawn(&program("120")).elements().into_iter().any(|e| e.key.is_some_and(|key| key.ends_with("-page")));
+    assert!(named, "the app finds its place by its key");
+    let rt = open(S { reply: fence(&program("null")), streaming: true, ..S::default() }, 760.0);
+    assert!(place(&rt).is_none() && says(&rt, "Preparing"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_pages_policy_comes_before_the_agents_markup() {
+    let page = CardPage { key: String::new(), html: "<p>mine</p>".to_owned(), title: String::new(), height: None, data: Vec::new() };
+    let document = page.document(true);
+    let (policy, mine) = (document.find("default-src 'none'").expect("a policy"), document.find("<p>mine</p>").expect("the markup"));
+    assert!(policy < document.find("<script>").expect("the helper") && policy < mine);
+}
+
+#[test]
 fn a_drawing_places_its_labels_in_its_own_units() {
     let rt = drawn(
         "root = Svg([Rect(0, 0, 200, 100, \"surface\"), G([Circle(20, 20, 10, \"#f00\")], \"translate(10 0)\"), Path(\"M0 0 L10 10\", null, \"info\"), SvgText(\"left\", 0, 50), SvgText(\"middle\", 100, 50, 12, null, \"middle\")], \"0 0 200 100\", \"Two labels\", 400)",
@@ -297,4 +317,14 @@ fn a_pie_of_huge_values_still_has_shares() {
 fn a_huge_drawing_is_cut_off() {
     let rt = drawn("root = Svg(@Each(@Range(1, 1500), \"n\", Circle(n, n, 1)), \"0 0 10 10\")");
     assert!(is_card(&rt) && says(&rt, BROKEN_NOTE));
+}
+
+#[test]
+fn a_page_asks_nothing_of_the_network_but_the_script_cdns() {
+    let page = CardPage { key: "k".into(), html: "<b>x</b>".into(), title: "Game".into(), height: None, data: Vec::new() };
+    let document = page.document(false);
+    let policy = document.split("content=\"").nth(1).and_then(|rest| rest.split('"').next()).expect("a policy");
+    let hosts: std::collections::BTreeSet<&str> = policy.split([' ', ';']).filter(|word| word.starts_with("http")).collect();
+    assert_eq!(hosts.into_iter().collect::<Vec<_>>(), ["https://cdn.jsdelivr.net", "https://cdnjs.cloudflare.com", "https://esm.sh", "https://unpkg.com"]);
+    assert!(policy.contains("img-src data: blob:;"), "{policy}");
 }

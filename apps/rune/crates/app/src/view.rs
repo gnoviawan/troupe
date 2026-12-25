@@ -188,6 +188,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::consent_host::corner(s, t, phone, window, true, layer);
         // The update toast draws here too, so its Install has its confirm here as well.
         crate::updater_toast::confirm(s, t, layer);
+        s.sync_card_pages(cx, true);
         toaster(s, t, phone, layer);
         return root.child(banded(screen, caption));
     }
@@ -205,6 +206,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::link_open::menu(s, t, layer);
         // The thread's composer and other fields have the text field menu too.
         ui::overlay::text_menu::build::<State>(t, layer);
+        s.sync_card_pages(cx, overlay_open(layer));
         toaster(s, t, phone, layer);
         // Its breadcrumb row is the window's titlebar, so no band goes above it.
         return root.child(screen);
@@ -213,10 +215,12 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         crate::settings_view::build(s, t, phone, window, caption.titlebar, layer);
         // Settings opens here, and About's Install asks first.
         crate::updater_toast::confirm(s, t, layer);
+        s.sync_card_pages(cx, true);
         return root.child(banded(screen, caption));
     }
     if let Route::NotFound(path) = &s.route {
         crate::consent_host::corner(s, t, phone, window, true, layer);
+        s.sync_card_pages(cx, true);
         return root.child(banded(not_found(t, path), caption));
     }
     let glass = !phone && glass_rail(s);
@@ -280,6 +284,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     // modal the frame built (the phone drawer). Floating panels don't.
     let overlay = overlay_open(layer);
     s.sync_canvas_slots(cx, phone, overlay);
+    s.sync_card_pages(cx, overlay);
     s.sync_browser_panes(cx, phone);
     // Above every overlay, under the toasts (`ComuConsentCardHost`, z-60).
     crate::consent_host::corner(s, t, phone, window, overlay, layer);

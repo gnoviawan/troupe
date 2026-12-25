@@ -30,6 +30,8 @@ enum Query {
     Card(String),
     /// The formulas the card of this key drew before they were ready.
     Formulas(String),
+    /// How a card's page stands. Asking again also keeps it running.
+    Page(super::CardPage),
     /// A clip's face holds an element, which has no digest: a subtree that asked for one
     /// builds on every commit, as it did before it was cached.
     Clip,
@@ -101,6 +103,10 @@ fn note_answer(color: Option<model::notes::NoteColor>) -> u64 {
     hash_of(&color.map(|c| std::mem::discriminant(&c)))
 }
 
+fn page_answer(face: super::CardPageFace) -> u64 {
+    hash_of(&format!("{face:?}"))
+}
+
 fn diagram_answer(view: &model::diagram_view::PanZoom) -> u64 {
     hash_of(&format!("{view:?}"))
 }
@@ -157,6 +163,12 @@ pub(crate) fn recording<S: 'static>(hooks: &Hooks<S>) -> Hooks<S> {
             record(|| Query::Card(key.to_owned()), hash_of(&shown));
             shown
         });
+        let page = cards.page.clone();
+        cards.page = Rc::new(move |asked: &super::CardPage| {
+            let face = page(asked);
+            record(|| Query::Page(asked.clone()), page_answer(face));
+            face
+        });
     }
     if let Some(clips) = out.chat_media.as_mut().and_then(|media| media.clips.as_mut()) {
         let face = clips.face.clone();
@@ -187,6 +199,7 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
         Query::Note(id) => hooks.chips.as_ref().map(|chips| note_answer((chips.note_color)(id.as_str()))),
         Query::Diagram(key) => hooks.diagrams.as_ref().map(|diagrams| diagram_answer(&(diagrams.view)(key.as_str()))),
         Query::Card(key) => hooks.cards.as_ref().map(|cards| hash_of(&(cards.view)(key.as_str()))),
+        Query::Page(page) => hooks.cards.as_ref().map(|cards| page_answer((cards.page)(page))),
         Query::Formulas(key) => Some(rune_kit::math::version(key)),
         Query::Clip => None,
     }
