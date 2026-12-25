@@ -196,10 +196,10 @@ impl State {
         };
         let answers = config.clone().normalized();
         let w = &mut self.first_run.wizard;
-        w.port = TextEdit::new(number_text(answers.port));
-        w.sessions_dir = TextEdit::new(&answers.sessions_dir);
-        w.projects_file = TextEdit::new(&answers.projects_file);
-        w.interval = TextEdit::new(number_text(answers.update_interval_secs));
+        w.port.replace_text(number_text(answers.port));
+        w.sessions_dir.replace_text(&answers.sessions_dir);
+        w.projects_file.replace_text(&answers.projects_file);
+        w.interval.replace_text(number_text(answers.update_interval_secs));
         w.errors.clear();
         w.form_error = None;
         w.submitting = false;

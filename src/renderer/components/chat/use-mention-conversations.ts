@@ -23,8 +23,11 @@ export function projectConversations({
   if (!projectId) return []
   // Scope BEFORE chaining: folding over the whole index would let a
   // cross-project `continuedFrom` edge hide a source that still belongs to
-  // this project's list (and chain the exclusion past the scope).
-  const scoped = sessionIndex.filter((e) => e.projectId === projectId && e.discovered !== true)
+  // this project's list (and chain the exclusion past the scope). An open crew
+  // chat has the unassigned project here, and a quick chat must not offer it.
+  const scoped = sessionIndex.filter(
+    (e) => e.projectId === projectId && e.discovered !== true && e.kind !== 'crew'
+  )
   // A switched conversation is mentionable once — the folded terminal row
   // opens the merged transcript (CAP-8 / spec-in-chat-agent-switch). The
   // exclusion covers every chain member: a composer open on a pre-switch

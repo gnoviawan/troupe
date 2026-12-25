@@ -25,7 +25,7 @@ import type { FilePathResolutionContext } from '@/lib/file-path-links'
 import type { NoteSourceState, ThreadNote } from '@/lib/thread-notes/note-model'
 import { cn } from '@/lib/utils'
 import { useAcpStore } from '@/stores/acp-store'
-import { isHistoryHeadLoaded } from '@/stores/acp-store/history-head'
+import { hasUnloadedHistory, isHistoryHeadLoaded } from '@/stores/acp-store/history-head'
 import { useThreadNotes } from '@/stores/thread-notes-store'
 import { useToolCallRevealStore } from '@/stores/tool-call-reveal-store'
 import { useNoteSources } from '../notes/note-sources'
@@ -220,11 +220,13 @@ function VirtualizedTimeline({
   // measurement (onChange) and after a render that changed the rows. The
   // first size goes unreported: the scroller reads its own state on mount.
   const reportedSizeRef = useRef<number | null>(null)
+  const requestOlderRef = useRef<() => void>(() => {})
   function reportSize(total: number): void {
     const previous = reportedSizeRef.current
     if (previous === total) return
     reportedSizeRef.current = total
     if (previous !== null) notifyContentResize()
+    requestOlderRef.current()
   }
   useLayoutEffect(() => {
     reportSize(virtualizer.getTotalSize())
@@ -291,36 +293,60 @@ function VirtualizedTimeline({
     if (index >= 0) virtualizer.scrollToIndex(index, { align: 'center' })
   }, [revealTarget, virtualizer])
 
-  // Reverse-infinite-scroll: lazy-load older messages ONLY on genuine reader
-  // intent — the viewport must be scrollable and the reader must have scrolled
-  // up off the live edge (not pinned). Without this gate, the first paint (and
-  // any session short enough to fit the viewport) has startIndex === 0 and would
-  // fire loadOlderMessages with no intent; each prepend changes groupedItems.length
-  // and re-runs the effect, cascading until the whole transcript is back in the
-  // live window and undoing the bound. The store guards concurrent loads and is
-  // idempotent at the history head; this local flag avoids spamming on rapid
-  // range notifications. `anchorTo: 'end'` keeps the reader's position across
-  // the prepend.
+  // Reverse infinite scroll: page older messages in once the first row shows,
+  // for a reader who scrolled up to it, and for a cut history too short to
+  // scroll. The newest messages of one long turn fold into a row or two, so
+  // waiting for the scroll would leave everything before them out of reach.
+  // A first paint that fills the viewport, and a chat that starts at its head,
+  // ask for nothing, so opening a chat never pulls the whole transcript back
+  // into the live window. The store guards concurrent loads; the local flag
+  // avoids spamming on rapid range notifications. `anchorTo: 'end'` keeps the
+  // reader's position across the prepend.
   const loadingOlderRef = useRef(false)
+  // The first message a page before it failed for: Try again moves it, and filling resumes.
+  const failedFillRef = useRef<string | null>(null)
   const startIndex = virtualizer.range?.startIndex
-  useEffect(() => {
-    if (startIndex === undefined || startIndex > 0) return
+  requestOlderRef.current = () => {
+    const first = virtualizer.range?.startIndex
+    if (first === undefined || first > 0) return
     if (groupedItems.length === 0 || loadingOlderRef.current) return
-    if (viewportEl === null || pinned) return
-    if (viewportEl.scrollHeight <= viewportEl.clientHeight) return
-    if (isHistoryHeadLoaded(sessionId, useAcpStore.getState().messages[sessionId])) return
+    if (viewportEl === null || viewportEl.clientHeight === 0) return
+    const loaded = () => useAcpStore.getState().messages[sessionId]
+    const head = loaded()?.[0]?.id
+    if (virtualizer.getTotalSize() > viewportEl.clientHeight) {
+      if (pinned || isHistoryHeadLoaded(sessionId, loaded())) return
+    } else if (failedFillRef.current === head || !hasUnloadedHistory(sessionId, loaded())) {
+      return
+    }
     loadingOlderRef.current = true
     onOlderPhase('loading')
     void useAcpStore
       .getState()
       .loadOlderMessages(sessionId, 50)
       .then((result) => {
+        failedFillRef.current = result === 'failed' ? (head ?? null) : null
         onOlderPhase(result === 'failed' ? 'error' : 'idle')
       })
       .finally(() => {
         loadingOlderRef.current = false
+        // The page may still leave the viewport unfilled. Look again once it is drawn,
+        // unless it moved nothing.
+        if (loaded()?.[0]?.id !== head) requestAnimationFrame(() => requestOlderRef.current())
       })
-  }, [startIndex, groupedItems.length, sessionId, viewportEl, pinned, onOlderPhase])
+  }
+  // A page Try again brought can fold into the rows already there and change only this.
+  const headId = useAcpStore((s) => s.messages[sessionId]?.[0]?.id)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each of these can bring the first row on screen or a page before it
+  useEffect(() => {
+    requestOlderRef.current()
+  }, [startIndex, groupedItems.length, headId, sessionId, viewportEl, pinned])
+  // A viewport that grows past the rows shows no new row, so none of the above changes.
+  useEffect(() => {
+    if (!viewportEl) return
+    const observer = new ResizeObserver(() => requestOlderRef.current())
+    observer.observe(viewportEl)
+    return () => observer.disconnect()
+  }, [viewportEl])
 
   // When the reader returns to the live edge, drop the per-session backfill
   // allowance so the next coalesced flush trims the window back to the live

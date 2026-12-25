@@ -41,6 +41,7 @@ CORS is not access control. It only lets the landing site read responses in a br
 `src/catalog.json` is the allowlist. It maps each event name to its allowed property keys, and each key to one type:
 
 - `"string"`: at most 512 characters.
+- `"slug"`: 1 to 40 characters from lowercase `a-z`, `0-9`, `_` and `-`. It cannot hold an email, a dotted hostname, a path or a URL. The landing site's `utm_source` and `utm_campaign` use it.
 - `"semver"`: a release version like `0.7.0` or `1.0.0-rc.2`. Build metadata and free-form prerelease tags are rejected.
 - `"hex64"`: 64 lowercase hex characters, such as the Connect owner hash.
 - `"integer"`, `"number"`, `"boolean"`.
@@ -48,6 +49,8 @@ CORS is not access control. It only lets the landing site read responses in a br
 - `"exception_list"`: a PostHog `$exception_list` of 1 to 4 exceptions. Each has a `type` and `value`, an optional `mechanism` (`handled`, `synthetic`) and an optional `raw` stack trace of 1 to 50 frames. A frame has `platform` `custom`, `native` or `web:javascript`, `lang` `rust` or `javascript`, a `function`, and optional `filename`, `lineno`, `colno`, `resolved`, `in_app`, `instruction_addr` (a lower-case hex address such as `0x5939a3fc13b5`) and `chunk_id` (`assets/<name>.js`). PostHog looks a `native` frame up by its address and a `web:javascript` frame up by its chunk ID in the uploaded debug symbols; a `custom` frame is shown as sent. Any other key at any level is `invalid_property`, every string is capped at 512 characters, and a list over 64 KiB of JSON is `property_too_large`.
 - `"debug_images"`: a PostHog `$debug_images` list with exactly one entry, the program that crashed. The entry has `debug_id` (a GUID, lower case for ELF and upper case for Mach-O), `image_addr` (hex) and `image_size` (bytes), and nothing else. A path, a second image or any other key is `invalid_property`.
 - `{ "list": [...] }`: a comma-separated string whose every item is one of the listed values. An empty string is an empty list.
+
+`version`, `os` and `surface` on the health events (`$exception`, `agent_failed`, `writer_unhealthy`, `update_failed`, `app_started`, `chat_opens_daily`) describe the program that failed or was measured, with the types of `daily_ping`. A host leaves out the ones it does not know.
 
 Properties are optional. Any event, key or `$` property missing from the catalog is rejected. The host telemetry module generates this file from its Rust event catalog.
 

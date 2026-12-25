@@ -12,7 +12,7 @@ use super::functions;
 use crate::base::diff_stat_counts::tabular;
 use crate::type_::{TEXT_XS, TEXT_XS_MEDIUM, floored};
 
-/// How many points a scatter chart names one by one; more are drawn unnamed.
+/// How many points a scatter chart names one by one; the rest are drawn and counted.
 const MAX_NAMED: usize = 80;
 
 /// An axis: its ends, on whole steps, and the steps between them.
@@ -30,8 +30,11 @@ impl Scale {
         if zero || lo > hi {
             (lo, hi) = (lo.min(0.0), hi.max(0.0));
         }
-        if hi - lo <= f32::EPSILON * hi.abs().max(1.0) {
-            (lo, hi) = if zero && lo >= 0.0 { (0.0, hi.max(1.0)) } else { (lo - 1.0, hi + 1.0) };
+        // Steps too small for the numbers beside them would all be the same number.
+        let most = lo.abs().max(hi.abs());
+        if hi - lo <= f32::EPSILON.max(most * 1e-6) {
+            let room = (most * 1e-3).max(1.0);
+            (lo, hi) = if zero && lo >= 0.0 { (0.0, hi.max(1.0)) } else { (lo - room, hi + room) };
         }
         let raw = (hi - lo) / 4.0;
         let power = 10f32.powf(raw.log10().floor());
@@ -106,19 +109,23 @@ fn bands(labels: &[String], series: &[Series]) -> El {
     }))
 }
 
-/// Where each series starts and ends at each place: from zero, or on the one before.
+/// Where each series starts and ends at each place: from zero, or on the one before. A missing
+/// value has no end, and what is on it stands where it would have.
 fn layers(series: &[Series], places: usize, stacked: bool) -> Vec<Vec<(f32, f32)>> {
     // What falls under zero stacks downwards from it.
     let groups = series.iter().map(|s| s.group + 1).max().unwrap_or(1);
     let mut ends = vec![vec![(0.0f32, 0.0f32); places]; groups];
     let layer = |s: &Series| {
         let at = |(n, end): (usize, &mut (f32, f32))| {
-            let v = s.values.get(n).copied().filter(|v| v.is_finite()).unwrap_or(if stacked { 0.0 } else { f32::NAN });
+            let v = s.values.get(n).copied().filter(|v| v.is_finite()).unwrap_or(f32::NAN);
             if !stacked {
                 return (0.0, v);
             }
             let side = if v < 0.0 { &mut end.1 } else { &mut end.0 };
             let from = *side;
+            if v.is_nan() {
+                return (from, v);
+            }
             *side += v;
             (from, *side)
         };
@@ -140,7 +147,7 @@ pub(super) fn stacked_bars(t: &'static Tokens, key: &str, name: &str, labels: &[
         for (layer, (ink, group)) in layers.iter().zip(&inks) {
             // The bars of one place sit side by side around its middle.
             let aside = (*group as f32 - (groups - 1.0) / 2.0) * (bar + 2.0) - bar / 2.0;
-            for (n, (from, to)) in layer.iter().enumerate().filter(|(_, (from, to))| from != to) {
+            for (n, (from, to)) in layer.iter().enumerate().filter(|(_, (from, to))| to.is_finite() && from != to) {
                 let (a, b) = ((1.0 - scale.share(*from)) * h, (1.0 - scale.share(*to)) * h);
                 // A line of the page between one part and the next.
                 let (top, tall) = (a.min(b), ((a - b).abs() - 2.0).max(1.0));
@@ -250,7 +257,9 @@ pub(super) fn scatter(t: &'static Tokens, key: &str, name: &str, across: &str, s
         let line = row().w_full().h(0.0).child(el().w_frac(x.share(px))).child(row().w(0.0).h(0.0).child(spot));
         col().absolute(0.0, 0.0).w_full().h_full().child(el().h_frac(1.0 - y.share(py))).child(line)
     });
-    let over = el().role("list").children(named);
+    let more = all().count().saturating_sub(MAX_NAMED);
+    let rest = (more > 0).then(|| el().absolute(0.0, 0.0).size(1.0, 1.0).role("listitem").label(format!("{more} more points")));
+    let over = el().role("list").children(named).children(rest);
     let page = t.colors.card;
     let points: Vec<([f32; 2], f32, Color)> = sets.iter().flat_map(|s| s.at.iter().map(|p| ([x.share(p.at[0]), 1.0 - y.share(p.at[1])], radius(p.size), s.ink))).collect();
     let marks: Marks = Box::new(move |[w, h], shape| {
@@ -314,9 +323,9 @@ pub(super) fn ring(centre: f32, inner: f32, outer: f32, from: f32, to: f32) -> P
 /// `picture` beside a list that names every part of it and its value.
 pub(super) fn keyed_parts(t: &'static Tokens, key: &str, name: &str, slices: &[Slice], written: Written, picture: El) -> El {
     let c = &t.colors;
-    let total: f32 = slices.iter().map(|s| s.value).sum();
+    let total: f64 = slices.iter().map(|s| f64::from(s.value)).sum();
     let share = move |v: f32| {
-        let percent = f64::from(v / total) * 100.0;
+        let percent = f64::from(v) / total * 100.0;
         functions::format(percent, "percent", Some(if percent < 10.0 { 1.0 } else { 0.0 }), None).unwrap_or_default()
     };
     let list = slices.iter().map(|s| {
@@ -346,8 +355,8 @@ pub(super) fn keyed_parts(t: &'static Tokens, key: &str, name: &str, slices: &[S
 /// A pie or donut, whole or half.
 pub(super) fn pie(t: &'static Tokens, key: &str, name: &str, slices: Vec<Slice>, Pie { donut, half }: Pie, written: Written) -> El {
     const SIDE: f32 = 160.0;
-    let total: f32 = slices.iter().map(|s| s.value).sum();
-    let parts: Vec<(f32, Color)> = slices.iter().map(|s| (s.value / total, s.ink)).collect();
+    let total: f64 = slices.iter().map(|s| f64::from(s.value)).sum();
+    let parts: Vec<(f32, Color)> = slices.iter().map(|s| ((f64::from(s.value) / total) as f32, s.ink)).collect();
     let picture = canvas_with(move |[w, _], _| {
         let (r, inner) = (w / 2.0, if donut { w * 0.31 } else { 0.0 });
         // Half a pie is a quarter turn to either side of the top.

@@ -121,7 +121,7 @@ pub(super) fn option_flyout<S: 'static>(
             .key(format!("{}-sheet", menu.key))
             .role("dialog")
             .label(menu.label.to_owned())
-            .w_full()
+            .pin(Some(0.0), None, Some(0.0), Some(0.0))
             .pt(12.0)
             .fill(c.popover)
             .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
@@ -142,15 +142,8 @@ pub(super) fn option_flyout<S: 'static>(
         let dismiss = move |s: &mut S| close(s, SelectorAct::ToggleFlyout(None), &mut Tx::default());
         let sheet = crate::overlay::modal(sheet, true, dismiss);
         layer.push(crate::overlay::scrim_animated(t, format!("{}-scrim", menu.key), c.overlay.alpha(0.8)));
-        layer.push(
-            col()
-                .key(format!("{}-layer", menu.key))
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .justify_end()
-                .child(sheet),
-        );
+        let slide = crate::overlay::OverlayMotion::Sheet { edge: rune::Edge::Bottom };
+        layer.push(crate::overlay::animate(sheet, slide, t));
         return;
     }
     // A non-modal popover (Radix `Popover`) hung from the row inside the panel's modal: a

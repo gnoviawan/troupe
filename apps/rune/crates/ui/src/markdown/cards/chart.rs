@@ -190,9 +190,13 @@ pub(super) fn rows(t: &'static Tokens, key: &str, e: &Element) -> Option<(El, bo
         .collect();
     let first = data.first()?;
     let given = string(e, "x");
-    let x = if given.is_empty() { first.iter().find(|(_, v)| matches!(v, Value::Str(_))).or(first.iter().next())?.0.clone() } else { given };
+    // Names go along the axis before numbers written as text.
+    let named = |numbers: bool| first.iter().find(|(_, v)| matches!(v, Value::Str(_)) && (numbers || !number(v).is_finite()));
+    let x = if given.is_empty() { named(false).or_else(|| named(true)).or_else(|| first.iter().next())?.0.clone() } else { given };
     let mut names: Vec<String> = list(e, "series").iter().map(words).collect();
     let reads = |k: &str, numbers: bool| data.iter().any(|row| row.get(k).is_some_and(|v| if numbers { matches!(v, Value::Num(_)) } else { number(v).is_finite() }));
+    // Text that reads as a number, such as a year beside the sales, is a series of its own accord
+    // only when nothing else is.
     for numbers in [true, false] {
         if names.is_empty() {
             names = first.keys().filter(|k| **k != x && reads(k, numbers)).cloned().collect();
@@ -233,7 +237,7 @@ fn pie(t: &'static Tokens, key: &str, name: &str, parts: Vec<(String, f32)>, sha
     if parts.len() > inks.len() {
         parts.sort_by(|a, b| b.1.total_cmp(&a.1));
         let rest = parts.split_off(inks.len() - 1);
-        parts.push((format!("Other ({})", rest.len()), rest.iter().map(|(_, v)| v).sum()));
+        parts.push((format!("Other ({})", rest.len()), rest.iter().map(|(_, v)| f64::from(*v)).sum::<f64>().min(f32::MAX.into()) as f32));
     }
     let slices = parts.into_iter().zip(inks).map(|((name, value), ink)| Slice { name, value, ink }).collect();
     let written = match format {

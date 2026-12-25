@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 
 use client::http::{HttpError, HttpRequest, Method};
-use model::privacy::{Answers, Change, Choice, Field, Known, LastWords, ROUTE, StepOutcome, UNSAVED_REFUSAL_KEY, View};
+use model::privacy::{ACQUISITION_OPTIONS, AcquisitionSource, Answers, Change, Choice, Field, Known, LastWords, ROUTE, StepOutcome, UNSAVED_REFUSAL_KEY, View};
 use model::settings::policy::Failure;
 use model::setup::{self, Decision, PRIVACY_STEP};
 use serde_json::{Value, json};
@@ -74,6 +74,9 @@ pub enum StepFailure {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StepUi {
     pub edited: Option<Answers>,
+    /// The option picked in [`ACQUISITION_OPTIONS`].
+    pub heard_from: Option<usize>,
+    pub heard_from_open: bool,
     pub saving: bool,
     pub failure: Option<StepFailure>,
 }
@@ -143,6 +146,16 @@ impl PrivacyUi {
             return Answers::ALL_OFF;
         }
         self.step.edited.unwrap_or_else(|| self.view.as_ref().map_or(Answers::ALL_OFF, View::answers))
+    }
+
+    /// The question shows, and its answer is sent, only while usage stats may be sent.
+    #[must_use]
+    pub fn asks_acquisition(&self) -> bool {
+        !self.step_locked() && self.step_answers().usage
+    }
+
+    fn step_acquisition(&self) -> Option<AcquisitionSource> {
+        self.step.heard_from.filter(|_| self.asks_acquisition()).and_then(|picked| ACQUISITION_OPTIONS[picked].0)
     }
 
     /// Notes a save that reached the host. Returns what a late one granted over a newer refusal.
@@ -297,9 +310,11 @@ impl State {
         let late = p.stalled.iter().position(|out| out.seq == seq).map(|i| p.stalled.remove(i));
         let mut again = false;
         let mut refusal_saved = false;
+        let mut stale_grant = false;
         let mut undone = Vec::new();
         let outcome = reply.map(|view| {
             let Some(request) = answered.or(late) else { return };
+            stale_grant = request.change.is_some_and(|change| change.ignored_in(&view));
             if seq > p.applied {
                 p.applied = seq;
                 p.elsewhere += u64::from(view.moved_elsewhere(p.view.as_ref(), request.change.as_ref()));
@@ -322,6 +337,11 @@ impl State {
         {
             undone = p.saved(&change, asked, true);
         }
+        let outcome = if stale_grant {
+            Err(Failure::new("TELEMETRY_STALE_GRANT", "The host kept a refusal newer than this answer."))
+        } else {
+            outcome
+        };
         if answered.is_some() {
             p.out = None;
         }
@@ -524,9 +544,11 @@ impl State {
     }
 
     pub(crate) fn privacy_step_save(&mut self) {
-        let answers = self.session.privacy.step_answers();
-        self.session.privacy.step.saving = true;
-        self.privacy_ask(Some(answers.change()), Purpose::Step(answers));
+        let p = &mut self.session.privacy;
+        let answers = p.step_answers();
+        let change = Change { heard_from: p.step_acquisition(), ..answers.change() };
+        p.step.saving = true;
+        self.privacy_ask(Some(change), Purpose::Step(answers));
     }
 
     pub(crate) fn privacy_step_next(&mut self) {

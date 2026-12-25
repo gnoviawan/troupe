@@ -174,6 +174,61 @@ fn a_queued_install_save_waits_for_its_own_write_before_toasting() {
     );
 }
 
+/// The earlier write's reply is lost, and the host already holds the list with the installed agent
+/// (another device saved the same one): no write goes out, and the install still ends.
+#[test]
+fn a_queued_install_save_the_host_already_holds_ends_the_install() {
+    let (mut s, host) = with_install_required();
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.write_shared(crate::sync::Shared::AcpAgents, json!([]));
+    let earlier_write = agents_writes(&s).last().unwrap().0;
+    s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+    let install_call = install_calls(&s)[0].0;
+    s.apply(Output::Reply {
+        call: install_call,
+        result: Ok(Some(json!({ "command": "/data/acp-registry-binaries/agy-test/agy", "args": ["--acp"] }))),
+    });
+    let queued = s.session.sync.queued[&crate::sync::Shared::AcpAgents].clone();
+    let closed = WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: earlier_write, result: Err(closed) });
+
+    let read = *s.session.sync.pending.iter()
+        .find(|(_, p)| matches!(p, crate::sync::Pending::ReadShared(crate::sync::Shared::AcpAgents)))
+        .expect("the list is read back").0;
+    let writes = agents_writes(&s).len();
+    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 7, "value": model::persistence::stored(queued) }))) });
+    assert_eq!(agents_writes(&s).len(), writes, "the host has it");
+    assert_eq!(s.session.sync.revisions[&crate::sync::Shared::AcpAgents], 7);
+    assert!(s.session.composer.selector.setup_save.is_none(), "the install ended");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"));
+}
+
+/// The read after the lost write is refused: the install ends with an error instead of waiting.
+#[test]
+fn a_queued_install_save_fails_when_the_saved_list_cannot_be_read() {
+    let (mut s, host) = with_install_required();
+    let mut tx = rune::Tx::default();
+    s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+    s.write_shared(crate::sync::Shared::AcpAgents, json!([]));
+    let earlier_write = agents_writes(&s).last().unwrap().0;
+    s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+    let install_call = install_calls(&s)[0].0;
+    s.apply(Output::Reply {
+        call: install_call,
+        result: Ok(Some(json!({ "command": "/data/acp-registry-binaries/agy-test/agy", "args": ["--acp"] }))),
+    });
+    let closed = WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: earlier_write, result: Err(closed) });
+    let read = *s.session.sync.pending.iter()
+        .find(|(_, p)| matches!(p, crate::sync::Pending::ReadShared(crate::sync::Shared::AcpAgents)))
+        .expect("the list is read back").0;
+    let refused = WsError { code: "STORE".into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: read, result: Err(refused) });
+    assert!(s.session.composer.selector.setup_save.is_none(), "the install ended");
+    assert!(s.toasts.visible().iter().any(|t| t.title.starts_with("Failed to install Agy Test")));
+}
+
 #[test]
 fn a_queued_install_save_toasts_when_earlier_write_fails_and_queued_write_lands() {
     let (mut s, host) = with_install_required();

@@ -181,6 +181,34 @@ describe('syncPendingPrompts: approvals', () => {
   })
 })
 
+describe('an approval the host closes while its answer is on its way', () => {
+  it.each([
+    [
+      'by an event',
+      () => useAcpStore.getState()._onPermissionResolved({ requestId: 'perm-1' } as never)
+    ],
+    ['by the next list', () => sync(SID, [])]
+  ])('stays gone when the answer is lost: closed %s', async (_, close) => {
+    useAcpStore.getState()._onPermissionRequest(request('perm-1'))
+    let lose: (error: Error) => void = () => {}
+    respondPermissionMock.mockImplementation(
+      () => new Promise<void>((_resolve, reject) => (lose = reject))
+    )
+    const answering = useAcpStore.getState().respondPermission('perm-1', 'allow')
+    close()
+    lose(new Error('closed'))
+    await answering
+    expect(pendingIds()).toEqual([])
+  })
+
+  it('comes back when the host still waits for it', async () => {
+    useAcpStore.getState()._onPermissionRequest(request('perm-1'))
+    respondPermissionMock.mockRejectedValue(new Error('closed'))
+    await expect(useAcpStore.getState().respondPermission('perm-1', 'allow')).rejects.toThrow()
+    expect(pendingIds()).toEqual(['perm-1'])
+  })
+})
+
 describe('syncPendingPrompts: questions and elicitations', () => {
   it('restores an elicitation the reopen dropped as history', () => {
     // Reopen mid-elicitation: the payload watermark (210) covers the request

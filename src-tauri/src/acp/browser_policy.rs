@@ -30,7 +30,7 @@ mod wire;
 use std::sync::{Arc, OnceLock};
 
 pub use model::{
-    ActionClass, AppPolicy, AppPolicyOp, AppPreapproval, Preapproval, ProfileMode, ProjectPolicy,
+    validate_project_id, ActionClass, AppPolicy, AppPolicyOp, AppPreapproval, Preapproval, ProfileMode, ProjectPolicy,
     ProjectPolicyOp, ProjectPreapproval,
 };
 pub use origin::{CanonicalOrigin, OriginError, OriginPattern, OwnedPorts, ReservedKind};

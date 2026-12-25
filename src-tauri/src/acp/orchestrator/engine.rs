@@ -26,6 +26,7 @@ use crate::acp::orchestrator::wake::WakeRegistry;
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspace, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{self, AgentRegistry};
+use crate::crew::child_asking::ask_first;
 use crate::web::{EventSink, WsRelaySink};
 
 /// How long `start` may take end to end; every step below it has its own
@@ -134,6 +135,21 @@ impl OrchestratorEngine {
             return None;
         }
         entry.session().cloned()
+    }
+
+    /// Whether `session` is that of a run that asks first in its work.
+    pub(crate) fn child_asks_first(&self, session: &str) -> bool {
+        let work: Vec<WorkTurn> = {
+            let ledger = self.ledger.lock();
+            let runs = ledger.runs.values();
+            let of_session = runs.filter(|entry| {
+                let id = entry.session_id.as_ref();
+                id.is_some_and(|id| id.0 == session)
+            });
+            of_session.map(|entry| entry.work.clone()).collect()
+        };
+        // Looked up without the lock: it reads the store of the groups.
+        work.iter().any(|work| work.asking().is_some())
     }
 
     /// The caller session's workspace root, from the caller agent's
@@ -342,6 +358,10 @@ impl OrchestratorEngine {
         requested: Option<RunId>,
     ) -> Result<Reservation, StartError> {
         let mut ledger = self.ledger.lock();
+        let parent = checks.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(StartError::CallerStopped);
+        }
         let max = checks.settings.max_running;
         if ledger.occupied_of_root(&checks.root) >= max as usize {
             return Err(StartError::Capacity { max });
@@ -370,6 +390,7 @@ impl OrchestratorEngine {
             Starting {
                 root: checks.root.clone(),
                 parent_agent: checks.parent_agent.clone(),
+                parent_run: checks.parent_run.clone(),
                 cancel: cancel.clone(),
             },
         );
@@ -540,7 +561,7 @@ impl OrchestratorEngine {
             dispatch_id: run.dispatch_id(),
             depth,
             auto_approve: profile.approvals == SubagentApprovals::AllowAll,
-            work,
+            work: work.clone(),
         };
         let inherited = self
             .manager
@@ -587,6 +608,10 @@ impl OrchestratorEngine {
         .await;
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
+        }
+        if work.asking().is_some() {
+            let asks = ask_first(&self.manager, &child_agent, &session);
+            asks.await.map_err(StartError::SpawnFailed)?;
         }
 
         // Announce: from here on, failures settle through the card path,
@@ -843,7 +868,7 @@ impl crate::acp::manager::ParentActivitySource for OrchestratorEngine {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod engine_tests;
+pub(super) mod engine_tests;
 
 #[cfg(test)]
 pub(crate) use engine_tests::engine_with_installed;

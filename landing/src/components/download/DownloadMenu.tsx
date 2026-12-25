@@ -2,6 +2,7 @@ import type { ComponentProps, ReactElement, ReactNode } from 'react';
 import { Menu, MenuContent, MenuGroup, MenuGroupLabel, MenuItem, MenuSeparator, MenuTrigger } from '@ui-sdk/react/menu';
 
 import { ArrowUpRightIcon } from '@/components/ui/Icons';
+import { trackDownload } from '@/lib/site-telemetry';
 import { cn } from '@/lib/utils';
 import { useDownload, type ChannelId } from './DownloadContext';
 
@@ -62,7 +63,7 @@ function Group({ children }: { children: ReactNode }) {
  * `fromLink`: the page was opened from a shared link for this channel.
  */
 function Channel({ value, fromLink = false }: { value: ChannelId; fromLink?: boolean }) {
-  const { getChannel } = useDownload();
+  const { platform, getChannel } = useDownload();
   const channel = getChannel(value);
   if (!channel) return null;
 
@@ -70,7 +71,10 @@ function Channel({ value, fromLink = false }: { value: ChannelId; fromLink?: boo
     <MenuItem
       value={value}
       label={`${channel.title} ${channel.versionLabel}`}
-      onSelect={() => go(channel.target.url)}
+      onSelect={() => {
+        trackDownload(platform.os, value);
+        go(channel.target.url);
+      }}
       className="flex cursor-default items-start gap-3 rounded-lg p-2 outline-none transition-colors duration-150 ease-(--ease-out) data-highlighted:bg-foreground/6"
     >
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
@@ -110,7 +114,10 @@ function Footer() {
             <MenuItem
               value="intel"
               label="Intel Mac? Get x64"
-              onSelect={() => go(intelUrl)}
+              onSelect={() => {
+                trackDownload('mac', 'stable');
+                go(intelUrl);
+              }}
               className="rounded-md px-1 py-1 text-foreground outline-none transition-colors duration-150 ease-(--ease-out) data-highlighted:bg-foreground/6"
             >
               · Intel Mac? Get x64

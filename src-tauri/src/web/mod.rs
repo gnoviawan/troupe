@@ -442,6 +442,9 @@ pub async fn serve(
         log::error!("[troupe-server] ACP kill_all failed during shutdown: {e}");
         cleanup_errors.push(e);
     }
+    if let Some(crew) = crate::crew::installed() {
+        crew.save_rule_uses();
+    }
     if let Err(e) = acp.shutdown_persistence().await {
         let e: Box<dyn std::error::Error + Send + Sync> = e.into();
         log::error!("[troupe-server] ACP persistence shutdown failed: {e}");

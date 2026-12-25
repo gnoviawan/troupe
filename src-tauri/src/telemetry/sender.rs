@@ -8,6 +8,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::catalog::{EventSpec, TelemetryEvent, Tier};
+use super::program::Program;
 use super::state::InstallId;
 
 pub const DEFAULT_ENDPOINT: &str = "https://t.usetroupe.dev/batch";
@@ -19,7 +20,7 @@ pub const BATCH_MAX: usize = 50;
 /// Under the ingest Worker's 256 KB body cap, with room for the envelope.
 pub const BATCH_MAX_BYTES: usize = 192 * 1024;
 pub const PER_NAME_PER_MINUTE: u32 = 30;
-pub const PER_RUN: u32 = 1_000;
+pub const PER_NAME_PER_RUN: u32 = 1_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Queued {
@@ -27,12 +28,13 @@ pub struct Queued {
     pub timestamp: DateTime<Utc>,
     pub distinct_id: String,
     pub event: TelemetryEvent,
+    pub program: Program,
 }
 
 impl Queued {
     pub fn new(event: TelemetryEvent, install_id: InstallId, now: DateTime<Utc>) -> Self {
         let distinct_id = match event.tier() {
-            Tier::Anonymous => Uuid::new_v4().to_string(),
+            Tier::Anonymous | Tier::Website => Uuid::new_v4().to_string(),
             Tier::Usage | Tier::Errors => install_id.to_wire(),
         };
         Self {
@@ -40,22 +42,26 @@ impl Queued {
             timestamp: now,
             distinct_id,
             event,
+            program: Program::default(),
         }
     }
 
     /// False for an event recorded under an install ID that was reset since.
     /// The ping carries no install ID, so a reset never makes it stale.
     pub fn is_current(&self, install_id: InstallId) -> bool {
-        self.event.tier() == Tier::Anonymous || self.distinct_id == install_id.to_wire()
+        matches!(self.event.tier(), Tier::Anonymous | Tier::Website)
+            || self.distinct_id == install_id.to_wire()
     }
 
     pub fn to_wire(&self) -> Value {
+        let mut properties = self.event.properties();
+        self.program.add_to(&mut properties, self.event.spec());
         json!({
             "event": self.event.name(),
             "uuid": self.uuid.to_string(),
             "distinct_id": self.distinct_id,
             "timestamp": self.timestamp.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "properties": self.event.properties(),
+            "properties": properties,
         })
     }
 }
@@ -181,28 +187,34 @@ impl Transport {
 
 #[derive(Debug, Default)]
 pub struct Limiter {
-    per_name: HashMap<&'static str, (u64, u32)>,
-    total: u32,
+    per_name: HashMap<&'static str, Admitted>,
+}
+
+#[derive(Debug, Default)]
+struct Admitted {
+    minute: u64,
+    in_minute: u32,
+    in_run: u32,
 }
 
 impl Limiter {
+    /// Counts each name on its own, so an event that is sent often cannot use
+    /// up the room of error reports.
     pub fn admit(&mut self, spec: &EventSpec, now_secs: u64) -> bool {
         if spec.milestone {
             return true;
         }
-        if self.total >= PER_RUN {
-            return false;
-        }
         let minute = now_secs / 60;
-        let slot = self.per_name.entry(spec.name).or_insert((minute, 0));
-        if slot.0 != minute {
-            *slot = (minute, 0);
+        let admitted = self.per_name.entry(spec.name).or_default();
+        if admitted.minute != minute {
+            admitted.minute = minute;
+            admitted.in_minute = 0;
         }
-        if slot.1 >= PER_NAME_PER_MINUTE {
+        if admitted.in_minute >= PER_NAME_PER_MINUTE || admitted.in_run >= PER_NAME_PER_RUN {
             return false;
         }
-        slot.1 += 1;
-        self.total += 1;
+        admitted.in_minute += 1;
+        admitted.in_run += 1;
         true
     }
 }
