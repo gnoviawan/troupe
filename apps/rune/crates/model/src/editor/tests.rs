@@ -295,3 +295,30 @@ fn a_reload_changes_the_version_even_though_the_revision_restarts() {
     assert_eq!(docs.docs[PATH].editor.revision(), before.1);
     assert_ne!(docs.docs[PATH].version(), before);
 }
+
+/// A tab closed while its file loaded and opened again has two reads on the wire.
+#[test]
+fn a_second_read_never_replaces_the_buffer_of_an_open_file() {
+    let mut docs = Docs::default();
+    let read = || Read { content: "disk".into(), modified_at: 1.0, content_hash: Some(sha256_hex("disk")) };
+    let loaded = |result| Event::Loaded { path: "/p/a".into(), result };
+    step(&mut docs, Event::Open { path: "/p/a".into(), draft: None }, 0.0);
+    step(&mut docs, loaded(Ok(read())), 0.0);
+    docs.docs.get_mut("/p/a").expect("open").editor.reset("typed", 0.0);
+    step(&mut docs, loaded(Ok(read())), 0.0);
+    step(&mut docs, loaded(Err(("READ_ERROR".into(), "gone".into()))), 0.0);
+    assert_eq!(docs.docs["/p/a"].editor.text(), "typed");
+    assert_eq!(docs.docs["/p/a"].load, Load::Ready);
+}
+
+#[test]
+fn a_file_renamed_while_it_loads_is_read_at_its_new_path() {
+    let mut docs = Docs::default();
+    step(&mut docs, Event::Open { path: "/p/a".into(), draft: None }, 0.0);
+    let fx = step(&mut docs, Event::Rename { from: "/p/a".into(), to: "/p/b".into() }, 0.0);
+    assert_eq!(fx, [Effect::Read { path: "/p/b".into() }]);
+    let read = Read { content: "disk".into(), modified_at: 1.0, content_hash: Some(sha256_hex("disk")) };
+    step(&mut docs, Event::Loaded { path: "/p/b".into(), result: Ok(read) }, 0.0);
+    let fx = step(&mut docs, Event::Rename { from: "/p/b".into(), to: "/p/c".into() }, 0.0);
+    assert_eq!(fx, [], "an open file keeps its buffer");
+}

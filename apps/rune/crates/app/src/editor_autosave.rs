@@ -144,6 +144,9 @@ impl State {
     /// for the user's Reload or Overwrite; any other failure toasts once and retries.
     pub(crate) fn auto_save_failed(&mut self, path: &str) -> bool {
         if !self.session.editor_host.auto.writing.remove(path) {
+            // The user asked for this save too, while auto save's write was on the wire. It
+            // toasts as theirs, and auto save still has the text to write.
+            self.retry_auto_save(path);
             return false;
         }
         let Some(doc) = self.session.editors.docs.docs.get(path) else {
@@ -155,13 +158,21 @@ impl State {
         if self.session.editor_host.auto.failed.insert(path.to_owned()) {
             self.toasts.push(self.now, ToastKind::Error, "Auto save failed", Some(file_name(path)));
         }
-        if self.auto_save_on() {
-            let at = self.now + self.auto_save_delay();
-            if let Some(entry) = self.session.editor_host.auto.timers.get_mut(path) {
-                entry.1 = Some(at);
-            }
-        }
+        self.retry_auto_save(path);
         true
+    }
+
+    /// Starts the timer of a file whose save failed, unless one runs or the user must choose
+    /// between the disk and the buffer first.
+    fn retry_auto_save(&mut self, path: &str) {
+        let waits = self.session.editors.docs.docs.get(path).is_some_and(|doc| doc.is_dirty() && !doc.external_conflict);
+        if !waits || !self.auto_save_on() {
+            return;
+        }
+        let at = self.now + self.auto_save_delay();
+        if let Some(entry) = self.session.editor_host.auto.timers.get_mut(path) {
+            entry.1.get_or_insert(at);
+        }
     }
 }
 

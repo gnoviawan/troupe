@@ -287,6 +287,11 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
+            // The read of a tab that was closed and opened again answers too. The file is
+            // open by then, and may hold edits.
+            if doc.load == Load::Ready {
+                return vec![log(Level::Info, format!("editor ignored a second read of {}", name(&path)))];
+            }
             match result {
                 Ok(read) => load(doc, read),
                 Err((code, message)) => {
@@ -381,11 +386,14 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             Vec::new()
         }
         Event::Rename { from, to } => {
-            if let Some(mut doc) = docs.docs.remove(&from) {
-                doc.path.clone_from(&to);
-                docs.docs.insert(to, doc);
-            }
-            Vec::new()
+            let Some(mut doc) = docs.docs.remove(&from) else {
+                return Vec::new();
+            };
+            doc.path.clone_from(&to);
+            // Its read answers for the old path, where no file is open any more.
+            let loading = doc.load == Load::Loading;
+            docs.docs.insert(to.clone(), doc);
+            if loading { vec![Effect::Read { path: to }] } else { Vec::new() }
         }
     }
 }

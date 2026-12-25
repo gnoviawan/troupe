@@ -216,6 +216,12 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const fileState = await loadEditorFile(path)
 
+    // Another open of this file finished first, and it may hold edits by now.
+    if (get().openFiles.has(path)) {
+      set({ activeFilePath: path })
+      return
+    }
+
     const newFiles = new Map(get().openFiles)
 
     // Check tab limit - close oldest inactive non-dirty tab

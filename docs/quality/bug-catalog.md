@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 100, tested 35, todo 725.
+Progress on rows that aren't skipped: no property 3, partial 102, tested 35, todo 723.
 
 ## Rows
 
@@ -132,7 +132,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 35, tod
 | `e80928c49` | 2026-12-11 | #2750 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selected agent follow-ups (#2750) |
 | `74d07e961` | 2026-12-11 | #2752 | rune | in scope | todo |  |  | fix(rune): close remaining git parity gaps from #2697 (#2752) |
 | `5ad61ebb4` | 2026-12-11 | #2753 | rune | in scope | todo |  |  | fix(rune): worktree reconciler, terminal clear marks, phone snapshot rename focus (#2700) (#2753) |
-| `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | todo |  |  | fix(rune): discarding during a rename never writes the held save (#2743) |
+| `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | partial | Random typing, saves, closes, folder renames and answers of a simulated host: typed text stays in the buffer until it is on its way to the disk, saved text gets there, and discarded text is never written, also when a rename held its save. Bulk close and closes in another project: not covered by it | `typed_text_is_never_lost_and_discarded_text_is_never_written` in `apps/rune/crates/app/src/editor_host_props_tests.rs` | fix(rune): discarding during a rename never writes the held save (#2743) |
 | `688173d9c` | 2026-12-11 | #2745 | rune | in scope | partial | Rune's refused option values, saved by read, merge and write for two agents against a host store that answers in random order, fails or loses replies: a write never drops, invents or repeats a stored pair, a failed read sends no write, one save call per agent is on the wire, every refusal is hidden at once and stored once a save works. The panel reading the record again when its agent or option list changes: example tests only | `refusals_survive_failed_saves_and_never_replace_the_stored_record` in `apps/rune/crates/app/src/composer_selector_rejected_props_tests.rs` | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
@@ -151,7 +151,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 35, tod
 | `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | partial | the offline reader reads every block and skips handoff markers (tested). Durable rename and archive, push cache: P1.3 | `offline_transcripts_read_every_block_and_skip_handoff_markers` in `apps/rune/crates/model/src/remote_cache_props_tests.rs` | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
 | `ffd61bcc2` | 2026-12-11 | #2702 | rune | in scope | todo |  |  | fix(rune): git unstage-all race, stash actions, and worktree-aware changes panel (#2702) |
 | `5983995f3` | 2026-12-11 | #2705 | rune | in scope | todo |  |  | fix(rune): terminal Ctrl+V, phone key bar paste and focus, and the terminal limit message (#2705) |
-| `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | todo |  |  | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
+| `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | partial | With auto save on, in the same property as c1d3c2b87: nothing stays unsaved once the host answers and time passes. Overwrite and Reload after a refused save: not covered by it | `typed_text_is_never_lost_and_discarded_text_is_never_written` in `apps/rune/crates/app/src/editor_host_props_tests.rs` | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
 | `e9908f2b1` | 2026-12-11 | #2701 | rune | in scope | todo |  |  | fix(rune): remember the selected agent so terminal AI help and Generate message work (#2701) |
 | `62b68f8e3` | 2026-12-10 | #2708 | rune | in scope | todo |  |  | fix(rune): lift the desktop socket's 16 MiB frame limit (#2708) |
 | `bcdd5c47f` | 2026-12-10 | #2690 | rune | in scope | todo |  |  | fix(rune): selection bar acts on a chat outside the active pane (#2690) |

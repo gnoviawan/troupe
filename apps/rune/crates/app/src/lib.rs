@@ -213,6 +213,8 @@ mod editor_diagrams;
 mod editor_diagrams_tests;
 mod editor_host;
 #[cfg(test)]
+mod editor_host_props_tests;
+#[cfg(test)]
 mod editor_host_tests;
 mod editor_images;
 mod editor_tab_limit;
