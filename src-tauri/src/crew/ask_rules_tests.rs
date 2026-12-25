@@ -26,6 +26,7 @@ use crate::acp::manager::{
 };
 use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
 use crate::acp::work_turn::WorkTurn;
+use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
 
 pub(super) const MODES: &str = "default;default,acceptEdits,bypassPermissions";
@@ -82,7 +83,12 @@ impl Crew {
         let config = self.host.mock_agent_config(&vars);
         let resolve = move |_: &str| Some(config.clone());
         let chat = open_member_chat(&self.host.acp, &self.store, id, &resolve).await;
-        SessionId(chat.expect("the member chat opens"))
+        let chat = SessionId(chat.expect("the member chat opens"));
+        // What a real spawn saves. The host forgets the launch of a chat some
+        // time after its agent is gone, and a reopen then reads this.
+        let recipe = self.host.acp.launch_recipe(&chat).unwrap();
+        AgentRegistry::open(self.host.state().join(FILE_NAME)).record(&recipe.launch.config);
+        chat
     }
 
     /// The groups, without which every chat counts as one of unknown work.
