@@ -1,4 +1,4 @@
-import type { TelemetryStepOutcome } from '@shared/types/telemetry.types'
+import type { AcquisitionSource, TelemetryStepOutcome } from '@shared/types/telemetry.types'
 import { useState } from 'react'
 import { ArrowLeft } from '@/components/icons'
 import {
@@ -8,9 +8,11 @@ import {
   PrivacyDocsLink,
   TelemetryOffRow
 } from '@/components/settings/privacy/PrivacyParts'
-import { PRIVACY_COPY as C } from '@/components/settings/privacy/privacy-copy'
+import { ACQUISITION_OPTIONS, PRIVACY_COPY as C } from '@/components/settings/privacy/privacy-copy'
 import { SettingsCard } from '@/components/settings/SettingsGroup'
 import { SettingsNotice } from '@/components/settings/SettingsNotice'
+import { SettingsRow, settingsDescriptionId } from '@/components/settings/SettingsRow'
+import { SettingsSelect } from '@/components/settings/SettingsSelect'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useTelemetryConsent } from '@/hooks/use-telemetry-consent'
@@ -24,6 +26,7 @@ import {
 import { useTelemetryConsentStore } from '@/stores/telemetry-consent-store'
 import { StepFrame, TOUCH_TARGET_CLASS } from './OnboardingFrame'
 
+const HEARD_FROM_ID = 'onboarding-heard-from'
 const ALL_OFF: PrivacyAnswers = { usage: false, errors: false }
 
 type SaveFailure = 'failed' | 'view-only' | null
@@ -42,6 +45,7 @@ export function PrivacyStep({
   const { view, error: readError, reload } = useTelemetryConsent()
   const [edited, setEdited] = useState<PrivacyAnswers | null>(null)
   const answers = edited ?? (view ? recordedAnswers(view) : ALL_OFF)
+  const [heardFrom, setHeardFrom] = useState<AcquisitionSource | 'none' | ''>('')
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<SaveFailure>(null)
 
@@ -53,7 +57,10 @@ export function PrivacyStep({
 
   const save = async (): Promise<void> => {
     setSaving(true)
-    const result = await useTelemetryConsentStore.getState().change(answersChange(answers))
+    const result = await useTelemetryConsentStore.getState().change({
+      ...answersChange(answers),
+      ...(answers.usage && heardFrom && heardFrom !== 'none' ? { heard_from: heardFrom } : {})
+    })
     setSaving(false)
     if (result.success) {
       unsavedOnboardingAnswers.clear()
@@ -166,6 +173,24 @@ export function PrivacyStep({
         onChange={setEdited}
         disabled={locked}
       />
+      {answers.usage && !locked && (
+        <SettingsCard>
+          <SettingsRow
+            htmlFor={HEARD_FROM_ID}
+            label={C['acquisition.label']}
+            description={C['acquisition.description']}
+          >
+            <SettingsSelect
+              id={HEARD_FROM_ID}
+              aria-describedby={settingsDescriptionId(HEARD_FROM_ID)}
+              options={ACQUISITION_OPTIONS}
+              placeholder={C['acquisition.placeholder']}
+              value={heardFrom}
+              onValueChange={(value) => setHeardFrom(value as AcquisitionSource | 'none')}
+            />
+          </SettingsRow>
+        </SettingsCard>
+      )}
       <p className="text-xs leading-relaxed text-muted-foreground">
         {C['onboarding.ping']} {C['anonymous.description']} <PrivacyDocsLink source="onboarding" />
       </p>

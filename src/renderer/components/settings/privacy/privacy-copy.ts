@@ -1,9 +1,11 @@
+import type { AcquisitionSource } from '@shared/types/telemetry.types'
+
 export const NEVER_IN_PING_OR_USAGE =
   'The anonymous ping and usage stats never contain your code, prompts, file paths or project names.'
 export const PING =
   'Version, OS, processor type, release channel and app type, once a day, with a new random ID each time, so pings cannot be linked.'
 export const ERROR_REPORTS =
-  'Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first, but text it does not recognise, such as a name, a key or part of a file, can still get through.'
+  'Crashes, app errors, agent failures and failed saves or updates. A report carries the install ID, so it can be linked to your usage stats. It also carries an error message and a stack trace. Troupe replaces your home folder, paths, emails and tokens first.'
 export const OFF_SWITCHES = 'DO_NOT_TRACK=1, TROUPE_TELEMETRY=off or a CI run turns everything off.'
 
 export const PRIVACY_COPY = {
@@ -19,6 +21,9 @@ export const PRIVACY_COPY = {
   'onboarding.title': 'Help make Troupe better',
   'onboarding.body':
     'Choose what this computer shares with the Troupe team. You can change it any time in Settings, Privacy.',
+  'acquisition.label': 'How did you hear about Troupe?',
+  'acquisition.description': 'Optional. Sent once with your usage stats.',
+  'acquisition.placeholder': 'Choose one',
   'onboarding.ping': 'Troupe also sends an anonymous ping.',
   'notice.title': 'Troupe now shares usage stats',
   'notice.body':
@@ -33,7 +38,7 @@ export const PRIVACY_COPY = {
   'anonymous.description': PING,
   'usage.label': 'Usage stats',
   'usage.description':
-    'Which features, agents and models you use, how many turns and tokens, how long the app takes to start, and the days you use it. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
+    'Which features, agents and models you use, how many turns and tokens, how long the app and your chats take to open, the days you use it, and where you heard about Troupe if you answer that question during setup. Tied to the install ID below. If this computer is linked to Troupe Connect, one event ties that ID to a keyed hash of your account.',
   'errors.label': 'Error reports',
   'errors.description': ERROR_REPORTS,
   'install.title': 'This install',
@@ -55,6 +60,18 @@ export const PRIVACY_COPY = {
   'error.continueUnsaved': 'Continue without saving',
   viewOnly: 'View only on this device. The host owner changes what this host shares.'
 } as const
+
+export const ACQUISITION_OPTIONS: readonly { value: AcquisitionSource | 'none'; label: string }[] =
+  [
+    { value: 'github', label: 'GitHub' },
+    { value: 'x', label: 'X or Twitter' },
+    { value: 'youtube', label: 'YouTube' },
+    { value: 'friend', label: 'A friend' },
+    { value: 'search', label: 'Search' },
+    { value: 'newsletter', label: 'A newsletter' },
+    { value: 'other', label: 'Other' },
+    { value: 'none', label: 'Prefer not to say' }
+  ]
 
 export type PrivacyCopyKey = keyof typeof PRIVACY_COPY
 

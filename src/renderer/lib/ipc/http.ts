@@ -63,6 +63,7 @@ import {
   SESSION_EXCHANGE_TIMEOUT_MS,
   waitForDeviceHandshake
 } from '../device-session'
+import { pageLoadType } from '../page-load'
 import { isTauriContext } from '../tauri-runtime'
 import { flagRemotePolicyOff, getWebAuthGateState } from '../web-auth-gate'
 import { authHeader } from '../web-auth-token'
@@ -81,6 +82,20 @@ export function serverBase(): string {
   if (remoteBase) return remoteBase
   if (typeof window === 'undefined' || !window.location) return ''
   return window.location.origin
+}
+
+/**
+ * How long ago the host behind `serverBase()` served this page, which then has that host's
+ * version. Null for a page from elsewhere: another saved host's, or Connect's web app, which
+ * reaches a host by a relay path of its own origin. Also null after Back or in a restored tab:
+ * the browser then shows its stored copy, which can be from before an update.
+ */
+export function servedPageAgeMs(): number | null {
+  const base = serverBase()
+  if (!base || base !== globalThis.location?.origin) return null
+  if (pageLoadType() === 'back_forward') return null
+  // Not `performance.now()`, which can stop while the computer sleeps.
+  return Math.max(0, Date.now() - performance.timeOrigin)
 }
 
 /**
