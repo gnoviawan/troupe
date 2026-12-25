@@ -459,7 +459,7 @@ impl State {
         let Some(session) = event.sid.as_deref() else { return };
         match to_event(&event) {
             Some(Ok(e)) => {
-                self.session.chat.motion.note();
+                self.session.chat.motion.event(session, event.seq);
                 // Only these carry a plan (ACP `plan`, plan tools); a streamed chunk can't.
                 let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
                 let before = if plan { self.plan_fold(session) } else { None };
