@@ -63,11 +63,25 @@ pub(crate) struct Restart {
     pub notice: Option<String>,
     /// The turn's cancel went out.
     pub cancel_sent: bool,
+    /// The agent the chat leaves. Another device can go on with the chat there meanwhile.
+    pub left: Option<String>,
+    /// The chat came back on that agent once and moves again.
+    pub came_back: bool,
 }
 
 impl Restart {
     fn new(phase: Phase, announce: Option<Option<String>>) -> Self {
-        Self { phase, announce, holds: Vec::new(), again: false, own_checked: false, notice: None, cancel_sent: false }
+        Self {
+            phase,
+            announce,
+            holds: Vec::new(),
+            again: false,
+            own_checked: false,
+            notice: None,
+            cancel_sent: false,
+            left: None,
+            came_back: false,
+        }
     }
 }
 
@@ -645,7 +659,7 @@ impl State {
         wake
     }
 
-    fn finish_restart(&mut self, session: &str, ok: bool) {
+    fn finish_restart(&mut self, session: &str, mut ok: bool) {
         if ok
             && let Some(r) = self.session.composer.account_chips.restarts.get_mut(session)
             && r.again
@@ -656,6 +670,24 @@ impl State {
             // The next wait stops whatever turn holds the chat then.
             r.cancel_sent = false;
             return;
+        }
+        // Another device sent a prompt to the agent the chat was leaving, and the reopen attached
+        // to that turn: the chat still runs the old Account. It moves once more after the turn.
+        let agent = self.session.chat.acp.sessions.get(session).map(|s| s.agent_id.clone());
+        if ok
+            && let Some(r) = self.session.composer.account_chips.restarts.get_mut(session)
+            && r.left.is_some()
+            && r.left == agent
+        {
+            if !r.came_back {
+                log::info!("[composer.accounts] a chat came back on the agent it was leaving; restarting it after that turn");
+                r.came_back = true;
+                r.phase = Phase::WaitIdle;
+                r.cancel_sent = false;
+                return;
+            }
+            log::warn!("[composer.accounts] a chat came back on the agent it was leaving again; it stays there");
+            ok = false;
         }
         // A chat that runs its own Account but came back on the Project's agent (its
         // override showed while this restart ran) restarts once more onto its own.
@@ -795,6 +827,9 @@ impl State {
                     return None;
                 }
                 log::info!("[composer.accounts] restarting a chat on its account (shared agent={shared})");
+                if let Some(r) = self.session.composer.account_chips.restarts.get_mut(session) {
+                    r.left = Some(agent.clone());
+                }
                 // Release the old process first so the reopen cannot adopt it; a shared one
                 // keeps running and only this chat's session closes.
                 self.acp_step(Event::CloseSession(session.to_owned()));
