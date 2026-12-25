@@ -44,7 +44,7 @@ import {
   closedWhileAnswering,
   forgetAnswering,
   noteAnswering,
-  notePermissionClosed
+  noteRequestClosed
 } from '../pending-permission-sync'
 import { isAdapterPlanLimit, rejectedRateLimit, withRateLimit } from '../rate-limit'
 import { sessionAgentConfigId } from '../session-agent-config'
@@ -1405,7 +1405,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
 
   _onBrowserTicketClosed: (e) => {
     if (typeof e.requestId !== 'string') return
-    notePermissionClosed(e.requestId)
+    noteRequestClosed('permissions', e.requestId)
     useComuControlStore.getState().removePendingConsent(e.requestId)
     set((s) => {
       if (!s.pendingBrowserConsents[e.requestId]) return s

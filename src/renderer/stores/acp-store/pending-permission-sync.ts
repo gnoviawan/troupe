@@ -29,29 +29,36 @@ const answering: Record<PendingPromptKind, Set<string>> = {
   mcpInstalls: new Set()
 }
 
-/** Approvals and consents the host closed while their answer was on its way. */
+/** Requests the host closed while their answer was on its way. */
 const closedMeanwhile = new Set<string>()
-/** The session of each agent approval whose answer is on its way. */
-const answeringSession = new Map<string, SessionId>()
+/**
+ * The session of each request whose answer is on its way. Browser and Computer
+ * Use requests have none here: the host's lists never have them.
+ */
+const answeringSession: Record<PendingPromptKind, Map<string, SessionId>> = {
+  permissions: new Map(),
+  questions: new Map(),
+  elicitations: new Map(),
+  mcpInstalls: new Map()
+}
 
 export function noteAnswering(kind: PendingPromptKind, id: string, sessionId?: SessionId): void {
   answering[kind].add(id)
-  if (kind === 'permissions' && sessionId !== undefined) answeringSession.set(id, sessionId)
+  if (sessionId !== undefined) answeringSession[kind].set(id, sessionId)
 }
 
 export function forgetAnswering(kind: PendingPromptKind, id: string): void {
   answering[kind].delete(id)
-  if (kind !== 'permissions') return
+  answeringSession[kind].delete(id)
   closedMeanwhile.delete(id)
-  answeringSession.delete(id)
 }
 
-/** The host no longer waits for an approval or consent: an answer that fails leaves it gone. */
-export function notePermissionClosed(id: string): void {
-  if (answering.permissions.has(id)) closedMeanwhile.add(id)
+/** The host no longer waits for a request: an answer that fails leaves it gone. */
+export function noteRequestClosed(kind: PendingPromptKind, id: string): void {
+  if (answering[kind].has(id)) closedMeanwhile.add(id)
 }
 
-/** Whether the host closed this approval or consent while its answer was on its way. */
+/** Whether the host closed this request while its answer was on its way. */
 export function closedWhileAnswering(id: string): boolean {
   return closedMeanwhile.has(id)
 }
@@ -107,7 +114,11 @@ function syncKind<T>(
   idOf: (request: T) => string,
   install: (request: T) => void
 ): void {
-  dropUnlisted(set, sessionId, kind, new Set(requests.map(idOf)))
+  const listed = new Set(requests.map(idOf))
+  dropUnlisted(set, sessionId, kind, listed)
+  for (const [id, session] of answeringSession[kind]) {
+    if (session === sessionId && !listed.has(id)) noteRequestClosed(kind, id)
+  }
   for (const request of requests) {
     if (answering[kind].has(idOf(request))) continue
     // No event seq: the host list is current, so the history watermark must
@@ -123,12 +134,6 @@ export function syncPendingPrompts(
   prompts: PendingPrompts
 ): void {
   if (prompts.permissions) {
-    const listed = new Set(prompts.permissions.map((request) => request.requestId))
-    // The list has agent approvals only: a missing browser or Computer Use
-    // request says nothing, and those carry no session here.
-    for (const [id, session] of answeringSession) {
-      if (session === sessionId && !listed.has(id)) notePermissionClosed(id)
-    }
     syncKind(
       set,
       sessionId,

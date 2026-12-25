@@ -347,34 +347,35 @@ impl State {
             .collect()
     }
 
-    /// Question ids whose answer is still on its way (`noteAnswering`).
-    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.session.sync
-            .pending
-            .values()
-            .filter_map(|pending| match pending {
-                Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Question { pending, .. } => Some(pending.question_id.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
+    /// Question ids whose answer is still on its way, with their chat (`noteAnswering`).
+    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        self.answers_in_flight(|answer| matches!(answer, model::acp::answer::Answer::Question { .. }))
     }
 
-    /// Elicitation request ids whose answer is still on its way (`noteAnswering`).
-    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.session.sync
-            .pending
-            .values()
-            .filter_map(|pending| match pending {
-                Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Elicitation { pending, .. } => Some(pending.request_id.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
+    /// Elicitation request ids whose answer is still on its way, with their chat (`noteAnswering`).
+    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        self.answers_in_flight(|answer| matches!(answer, model::acp::answer::Answer::Elicitation { .. }))
+    }
+
+    fn answers_in_flight(&self, of: impl Fn(&model::acp::answer::Answer) -> bool) -> std::collections::BTreeMap<String, String> {
+        let answers = self.session.sync.pending.values().filter_map(|pending| match pending {
+            Pending::Answer(answer) if of(answer) => Some(answer.request()),
+            _ => None,
+        });
+        answers.map(|(id, chat)| (id.to_owned(), chat.to_owned())).collect()
+    }
+
+    /// The host's list for `session_id` was read: an answer still out for a request it leaves out
+    /// must not bring that back.
+    pub(crate) fn note_unlisted_closed(
+        &mut self,
+        session_id: &str,
+        answering: &std::collections::BTreeMap<String, String>,
+        listed: &std::collections::BTreeSet<String>,
+    ) {
+        for (id, _) in answering.iter().filter(|(id, chat)| *chat == session_id && !listed.contains(*id)) {
+            self.session.chat.acp.note_request_closed(id);
+        }
     }
 
     /// Takes the link and asks for everything the shell shows.

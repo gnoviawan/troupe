@@ -80,7 +80,7 @@ import {
   closedWhileAnswering,
   forgetAnswering,
   noteAnswering,
-  notePermissionClosed
+  noteRequestClosed
 } from '../pending-permission-sync'
 import { withoutRejectedRateLimit } from '../rate-limit'
 import {
@@ -1356,12 +1356,12 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingQuestions }
     })
     // A resubscribe racing the answer must not restore the question.
-    noteAnswering('questions', questionId)
+    noteAnswering('questions', questionId, pending.sessionId)
     try {
       await acpApi.answerQuestion(pending.agentId, questionId, values)
     } catch (err) {
       // Already answered elsewhere: nothing left to retry (see respondPermission).
-      if (isAlreadyResolved(err)) return
+      if (isAlreadyResolved(err) || closedWhileAnswering(questionId)) return
       // Restore the entry so the user can retry.
       set((s) => ({ pendingQuestions: { ...s.pendingQuestions, [questionId]: pending } }))
       throw err
@@ -1429,10 +1429,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       return { pendingElicitations }
     })
     // A resubscribe racing the answer must not restore the panel.
-    noteAnswering('elicitations', requestId)
+    noteAnswering('elicitations', requestId, pending.sessionId)
     try {
       await acpApi.respondElicitation(pending.agentId, requestId, action, content)
     } catch (error) {
+      if (closedWhileAnswering(requestId)) return
       set((s) => ({ pendingElicitations: { ...s.pendingElicitations, [requestId]: pending } }))
       void logFrontendError({
         level: 'warn',
@@ -1530,7 +1531,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   },
 
   _onPermissionResolved: (e) => {
-    notePermissionClosed(e.requestId)
+    noteRequestClosed('permissions', e.requestId)
     set((s) => {
       if (!s.pendingPermissions[e.requestId]) return {}
       const pendingPermissions = { ...s.pendingPermissions }
@@ -1540,6 +1541,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   },
 
   _onQuestionCancelled: (e) => {
+    noteRequestClosed('questions', e.questionId)
     set((s) => {
       if (!s.pendingQuestions[e.questionId]) return {}
       const pendingQuestions = { ...s.pendingQuestions }

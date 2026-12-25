@@ -40,7 +40,7 @@ impl State {
         let resolved = e.code == "already_resolved";
         let is_permission = matches!(&answer, Answer::Permission { .. });
         // The host closed the request while the answer was out: there is nothing to try again.
-        let closed = matches!(&answer, Answer::Permission { pending, .. } if self.session.chat.acp.closed_consents.contains(&pending.request_id));
+        let closed = self.session.chat.acp.closed_consents.iter().any(|id| id == answer.request().0);
         let title = match &answer {
             Answer::Permission { .. } => Some("Could not send the permission response. Try again."),
             Answer::Question { .. } => Some("Could not send your answer. Try again."),

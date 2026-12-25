@@ -306,6 +306,56 @@ describe('syncPendingPrompts: questions and elicitations', () => {
   })
 })
 
+describe('a question or form the host closes while its answer is on its way', () => {
+  const lost = (mock: typeof answerQuestionMock) => {
+    let lose: (error: Error) => void = () => {}
+    mock.mockImplementation(() => new Promise<void>((_resolve, reject) => (lose = reject)))
+    return () => lose(new Error('closed'))
+  }
+
+  it.each([
+    [
+      'by an event',
+      () => useAcpStore.getState()._onQuestionCancelled({ questionId: 'q-1' } as never)
+    ],
+    ['by the next list', () => syncPrompts(SID, { questions: [] })]
+  ])('leaves the question gone when the answer is lost: closed %s', async (_, close) => {
+    useAcpStore.getState()._onQuestionRequest(question('q-1'))
+    const lose = lost(answerQuestionMock)
+    const answering = useAcpStore.getState().answerQuestion('q-1', ['main'])
+    close()
+    lose()
+    await answering
+    expect(questionIds()).toEqual([])
+  })
+
+  it('leaves the form gone when the next list no longer has it', async () => {
+    useAcpStore.getState()._onElicitationRequest(elicitation('el-1'))
+    const lose = lost(respondElicitationMock)
+    const answering = useAcpStore.getState().respondElicitation('el-1', 'decline')
+    syncPrompts(SID, { elicitations: [] })
+    lose()
+    await answering
+    expect(elicitationIds()).toEqual([])
+  })
+
+  it('brings both back when the lists of another session leave them out', async () => {
+    useAcpStore.getState()._onQuestionRequest(question('q-1'))
+    useAcpStore.getState()._onElicitationRequest(elicitation('el-1'))
+    const loseAnswer = lost(answerQuestionMock)
+    const loseForm = lost(respondElicitationMock)
+    const answers = [
+      useAcpStore.getState().answerQuestion('q-1', ['main']),
+      useAcpStore.getState().respondElicitation('el-1', 'decline')
+    ]
+    syncPrompts('sess-2', { questions: [], elicitations: [] })
+    loseAnswer()
+    loseForm()
+    await Promise.allSettled(answers)
+    expect([questionIds(), elicitationIds()]).toEqual([['q-1'], ['el-1']])
+  })
+})
+
 describe('syncPendingPrompts: mcp install cards', () => {
   it('keeps a resolved card with its next steps when the host no longer lists it', () => {
     useAcpStore.getState()._onMcpInstallRequest(installCard('mcp-1'))

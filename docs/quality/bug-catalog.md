@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 103, tested 35, todo 722.
+Progress on rows that aren't skipped: no property 3, partial 103, tested 36, todo 721.
 
 ## Rows
 
@@ -187,7 +187,7 @@ Progress on rows that aren't skipped: no property 3, partial 103, tested 35, tod
 | `3eedec470` | 2026-12-09 | #2635 | parity | needs review | todo |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
 | `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | partial | a project-prefs write keeps every plain env var, never stores a secret raw, and sends only newly typed secrets to the keychain (tested). The keychain write order on the app side: P1.3 | `a_prefs_write_keeps_plain_vars_and_never_stores_a_secret` in `apps/rune/crates/model/src/prefs_props_tests.rs` | fix(rune): keep project env vars on a project-prefs write (#2584) |
 | `42b8fc949` | 2026-12-09 | #2617 | rune | in scope | todo |  |  | fix(rune): keep a symlinked client file during parallel tests (#2617) |
-| `48f144e93` | 2026-12-09 | #2615 | rune | in scope | todo |  |  | fix(rune): restore pending questions and elicitations (#2615) |
+| `48f144e93` | 2026-12-09 | #2615 | rune | in scope | tested | Questions and forms, in the same property as d51c61330: after a resubscribe each one the host still waits for shows, whatever was missed, refused or lost, and none that was answered, withdrawn or left the host's list comes back | `a_card_shows_while_the_host_waits_for_its_answer` in `apps/rune/crates/app/src/consent_props_tests.rs` | fix(rune): restore pending questions and elicitations (#2615) |
 | `ee4d59dd5` | 2026-12-09 | #2616 | rune | in scope | todo |  |  | fix(rune): pass the resolved shell into a new terminal (#2616) |
 | `1cfd42cc5` | 2026-12-09 | #2595 | parity,rune | in scope | todo |  |  | fix(parity,rune): integrated shell for the parity server; linear terminal path scan (#2595) |
 | `1590a174d` | 2026-12-09 | #2593 | rune | in scope | todo |  |  | fix(rune): fields of their own height centre their line (#2593) |
