@@ -13,7 +13,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::host_error::{DEFINITE_SPAWN_REJECTION, HostError, SIGNED_OUT};
-use super::reuse_key::{agent_reuse_key, detached_reuse_key, parse_reuse_key};
+use super::reuse_key::{ParsedReuseKey, agent_reuse_key, detached_reuse_key, parse_reuse_key};
 use super::spawn_env::{find_stored_agent_config, resolve_agent_spawn_env, resolve_spawn_project};
 use super::types::{Object, SessionStatus};
 use super::{Effect, State};
@@ -145,14 +145,24 @@ impl State {
     /// to a detached key, so the next launch starts a process with the new key.
     pub fn detach_for_new_credentials(&mut self, config_id: &str, cwd: &str) {
         let cwd = crate::js_trim(cwd);
+        self.detach_agents(|key, _| key.config_id == config_id && key.cwd == cwd);
+    }
+
+    /// A chat leaves this agent for another Account: no later launch picks the agent. One that
+    /// another client started has no recorded launch that would show its old Account.
+    pub fn detach_agent(&mut self, agent_id: &str) {
+        self.detach_agents(|_, agent| agent.as_str() == Some(agent_id));
+    }
+
+    fn detach_agents(&mut self, wanted: impl Fn(&ParsedReuseKey<'_>, &Value) -> bool) {
         let keys: Vec<String> = self
             .config_to_live_agent
-            .keys()
-            .filter(|key| {
+            .iter()
+            .filter(|(key, agent)| {
                 let parsed = parse_reuse_key(key);
-                parsed.detached_agent_id.is_none() && parsed.config_id == config_id && parsed.cwd == cwd
+                parsed.detached_agent_id.is_none() && wanted(&parsed, *agent)
             })
-            .cloned()
+            .map(|(key, _)| key.clone())
             .collect();
         for key in keys {
             let Some(agent) = self.config_to_live_agent.shift_remove(&key) else { continue };

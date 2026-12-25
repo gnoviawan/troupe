@@ -830,6 +830,7 @@ impl State {
                 if let Some(r) = self.session.composer.account_chips.restarts.get_mut(session) {
                     r.left = Some(agent.clone());
                 }
+                self.session.chat.acp.detach_agent(&agent);
                 // Release the old process first so the reopen cannot adopt it; a shared one
                 // keeps running and only this chat's session closes.
                 self.acp_step(Event::CloseSession(session.to_owned()));

@@ -491,6 +491,45 @@ fn a_chat_that_comes_back_on_its_old_agent_twice_did_not_move() {
 }
 
 #[test]
+fn a_chat_leaves_the_phones_agent_before_that_agent_is_gone() {
+    let mut rt = claude_chat();
+    let launcher = Host::Launcher("p-a".into());
+    rt.update_if(|s, _| {
+        s.acp_step(model::acp::Event::CloseSession(CHAT.into()));
+        true
+    });
+    settle(&mut rt);
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    // The chat opens on the agent that the phone started.
+    rt.update_if(|s, _| {
+        s.reopen_chat(CHAT);
+        s.session.composer.picked = Some(CLAUDE.into());
+        s.draft_mut(&launcher);
+        true
+    });
+    settle(&mut rt);
+    let payload = json!({
+        "metadata": { "id": CHAT, "agentId": "phone-agent", "agentConfigId": CLAUDE, "cwd": "/work", "projectId": "p-a",
+            "title": "Chat", "status": "closed", "createdAt": 5, "lastSeq": 2 },
+        "messages": [], "toolCalls": [], "switches": [],
+    });
+    answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload);
+    let owners = json!([{ "id": "phone-agent", "configId": CLAUDE, "ownsSession": [CHAT], "capabilities": { "loadSession": true } }]);
+    answer(&mut rt, WsRequestType::ListAgents, owners);
+    answer(&mut rt, WsRequestType::LoadSession, json!({}));
+    settle(&mut rt);
+    assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "phone-agent");
+
+    choose(&mut rt, &launcher, "work");
+    answer(&mut rt, WsRequestType::SetProjectClaudeAccount, json!({ "applied": true }));
+    assert_eq!(calls(&rt.state, WsRequestType::KillAgent).last().map(|(_, p)| p["agentId"].clone()), Some(json!("phone-agent")));
+    // The host closed the chat, but has not said yet that the agent is gone.
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    reopen(&mut rt, "agent-2");
+    assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "agent-2");
+}
+
+#[test]
 fn a_double_click_sends_one_pick() {
     let mut rt = claude_chat();
     let chat = Host::Chat(CHAT.into());
