@@ -43,7 +43,7 @@ class SettingsViewModelTest {
         workspace: HostWorkspace? = null,
         computers: List<SettingsComputer> = emptyList(),
         report: () -> String = { "" },
-    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), report)
+    ) = SettingsViewModel(settings, hosts, appearance, about, flowOf(computers), MutableStateFlow(workspace), connectionReport = report)
 
     @Test
     fun theStateCarriesTheAccountTheComputersTheProjectAndTheBuild() = runTest(main.dispatcher) {
@@ -77,6 +77,25 @@ class SettingsViewModelTest {
             assertEquals(mode, appearance.mode.value)
             assertEquals(choice, vm.state.value.theme)
         }
+    }
+
+    @Test
+    fun theDictationLanguageFollowsItsSettingAndTheSheetOpensAndCloses() = runTest(main.dispatcher) {
+        val language = MutableStateFlow("English")
+        val vm = SettingsViewModel(
+            InMemoryConnectionSettings(), FakeHostsPort(), InMemoryAppearanceSettings(), about,
+            connectionReport = { "" }, dictationLanguage = language,
+        )
+        runCurrent()
+        assertEquals("English", vm.state.value.dictationLanguage)
+        language.value = "Indonesian"
+        vm.onEvent(SettingsEvent.OpenDictationLanguage)
+        runCurrent()
+        assertEquals("Indonesian", vm.state.value.dictationLanguage)
+        assertTrue(vm.state.value.choosingDictationLanguage)
+        vm.onEvent(SettingsEvent.CloseDictationLanguage)
+        runCurrent()
+        assertFalse(vm.state.value.choosingDictationLanguage)
     }
 
     @Test

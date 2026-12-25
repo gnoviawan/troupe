@@ -1,0 +1,111 @@
+# Q5: screen and sheet motion, for the eye. The suite removes animations; this flow turns them on
+# (server-fixture `/device`) and puts everything back at the end. It proves that each way back lands
+# where it should; how it moves is judged on the recordings (Q5-*.mp4 in the logs artifact) and on
+# the frames held half way through a back swipe (swipe-*.png). The slow recordings play everything
+# five times slower, so a frame strip shows each step even at the emulator's frame rate.
+appId: ${APP_ID}
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=1&nav=buttons
+- runFlow: common/workspace.yaml
+# Ends a turn that an earlier flow left running in the chat.
+- runFlow: common/open-seeded-chat.yaml
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 30000
+
+# Real speed, three-button navigation.
+- startRecording: Q5-real
+- runFlow: common/motion-tour.yaml
+- stopRecording
+
+# More agents lists more than fits: its rows stop above the three buttons. Home and New chat share
+# the picked agent, so the Send below gets the fake agent's reply.
+- runFlow: common/home-agent.yaml
+- tapOn: "(?s).+\\. Fake Longrun"
+- waitForAnimationToEnd
+- tapOn: "More agents.*"
+- waitForAnimationToEnd
+- takeScreenshot: sheet-over-buttons
+- pressKey: back
+- waitForAnimationToEnd
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "More agents.*"
+    timeout: 5000
+
+# Five times slower. A back during the push and a sheet dismissed while it opens turn round.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=5
+- startRecording: Q5-slow
+- runFlow: common/motion-tour.yaml
+- tapOn:
+    text: "(?s).*Seeded chat from the fixture, .*"
+    waitToSettleTimeoutMs: 10
+    retryTapIfNoChange: false
+- pressKey: back
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
+- waitForAnimationToEnd
+# Send turns New chat into its chat in place.
+- runFlow: common/open-new-chat.yaml
+- waitForAnimationToEnd
+- inputText: "[REPLY:40] Q5 send"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Q5 send.*"
+    timeout: 60000
+- waitForAnimationToEnd
+- stopRecording
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 15000
+
+# Gesture navigation: the page follows the finger from either edge.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=1&nav=gestures
+- runFlow: common/workspace.yaml
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: Q5 send
+- tapOn: "(?s).*Seeded chat from the fixture, .*"
+- extendedWaitUntil:
+    visible: "More options"
+    timeout: 30000
+- waitForAnimationToEnd
+- startRecording: Q5-swipe
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /swipe?edge=left&to=50&end=cancel&shot=motion/swipe-left-half
+- waitForAnimationToEnd
+- assertVisible: "More options"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /swipe?edge=right&to=50&end=cancel&shot=motion/swipe-right-half
+- waitForAnimationToEnd
+- assertVisible: "More options"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /swipe?edge=left&to=60&end=release&shot=motion/swipe-left-release
+- extendedWaitUntil:
+    visible: "(?s).*switch computer.*"
+    timeout: 10000
+- stopRecording
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=0&nav=default
+- runFlow: common/workspace.yaml

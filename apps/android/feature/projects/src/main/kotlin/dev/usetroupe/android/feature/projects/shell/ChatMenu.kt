@@ -8,7 +8,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
@@ -42,6 +42,7 @@ import dev.usetroupe.android.core.design.TroupeButton
 import dev.usetroupe.android.core.design.TroupeButtonVariant
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 
@@ -98,32 +99,36 @@ private val RowShape = RoundedCornerShape(10.dp)
  * glyph; the destructive row is last after a 0.5dp separator. A tap outside or back closes it.
  */
 @Composable
-fun BoxScope.ChatMenu(menu: ShellSheet.ChatMenu, onEvent: (ShellEvent) -> Unit) {
+fun ChatMenu(menu: ShellSheet.ChatMenu, onEvent: (ShellEvent) -> Unit) {
     val colors = TroupeTheme.colors
+    val motion = rememberMenuMotion(visible = true)
     LowerKeyboard()
     BackHandler { onEvent(ShellEvent.CloseSheet) }
     Box(
         Modifier
             .fillMaxSize()
+            .then(with(motion) { Modifier.menuFade() })
             .pointerInput(Unit) { detectTapGestures { onEvent(ShellEvent.CloseSheet) } },
-    )
-    Column(
-        Modifier
-            .align(Alignment.TopEnd)
-            .statusBarsPadding()
-            .padding(top = 52.dp, end = 10.dp)
-            .width(240.dp)
-            .testTag("chat-menu")
-            .troupeShadow(TroupeTheme.shadows.xl, MenuShape, fill = colors.popover)
-            .pointerInput(Unit) { detectTapGestures { } }
-            .padding(4.dp),
     ) {
-        chatMenuItems(menu).forEach { item ->
-            if (item.destructive) {
-                Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(0.5.dp).background(colors.border))
-            }
-            MenuRow(item) {
-                onEvent(item.event ?: ShellEvent.RequestDeleteChat(menu.chatId))
+        Column(
+            Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 52.dp, end = 10.dp)
+                .width(240.dp)
+                .then(with(motion) { Modifier.menuScale(TransformOrigin(1f, 0f)) })
+                .testTag("chat-menu")
+                .troupeShadow(TroupeTheme.shadows.xl, MenuShape, fill = colors.popover)
+                .pointerInput(Unit) { detectTapGestures { } }
+                .padding(4.dp),
+        ) {
+            chatMenuItems(menu).forEach { item ->
+                if (item.destructive) {
+                    Box(Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxWidth().height(0.5.dp).background(colors.border))
+                }
+                MenuRow(item) {
+                    onEvent(item.event ?: ShellEvent.RequestDeleteChat(menu.chatId))
+                }
             }
         }
     }
@@ -168,7 +173,6 @@ fun deleteConfirmCopy(hostName: String?): DeleteConfirmCopy = DeleteConfirmCopy(
 @Composable
 fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
     val colors = TroupeTheme.colors
-    LowerKeyboard()
     TroupeMobileSheet(
         visible = true,
         onDismissRequest = { onEvent(ShellEvent.CancelDeleteChat) },
@@ -197,9 +201,8 @@ fun DeleteChatSheet(confirm: ShellConfirm, onEvent: (ShellEvent) -> Unit) {
 }
 
 /**
- * Takes focus off the composer and lowers the keyboard when the menu or the confirm opens. The
- * sheet sits at the bottom of the edge-to-edge window, so a raised keyboard would hide it under a
- * dimmed screen with no way to answer.
+ * Takes focus off the composer and lowers the keyboard when the menu opens. Sheets do this
+ * themselves.
  */
 @Composable
 private fun LowerKeyboard() {

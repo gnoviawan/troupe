@@ -11,17 +11,12 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
@@ -53,6 +48,7 @@ import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ProjectChip
 import dev.usetroupe.android.feature.projects.shell.ShellCardShape
@@ -120,7 +116,7 @@ fun TerminalsScreen(
             }
             tabBar()
         }
-        state.newTerminal?.let { NewTerminalSheet(sheet = it, onEvent = onEvent) }
+        SheetHost(state.newTerminal) { NewTerminalSheet(sheet = it, onEvent = onEvent) }
         TerminalToast(state.toast) { onEvent(TerminalListEvent.ToastShown) }
     }
 }
@@ -311,8 +307,6 @@ private fun NewTerminalSheet(sheet: NewTerminalUi, onEvent: (TerminalListEvent) 
         visible = true,
         onDismissRequest = { onEvent(TerminalListEvent.NewDismiss) },
         title = TerminalLabels.NEW_TERMINAL,
-        // The name field brings the keyboard up: the sheet sits on it (the sheet pads the nav bar itself).
-        modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
         bodySpacing = 8.dp,
     ) {
         SheetLabel("Run")

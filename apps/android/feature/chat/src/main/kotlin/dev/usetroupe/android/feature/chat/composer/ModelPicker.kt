@@ -102,7 +102,7 @@ private val PillText: TextStyle
     @Composable get() = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
 
 @Composable
-private fun ChipFrame(
+internal fun ChipFrame(
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,

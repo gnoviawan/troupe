@@ -71,7 +71,7 @@ internal sealed interface ComposerCardEvent {
  *
  * The menu takes only the height left once the card is placed, so on a short screen with the
  * keyboard up it shrinks and scrolls instead of sliding under the keyboard. While dictating, the
- * card is the waveform and its toolbar (chat spec v2 H1); a refused microphone puts a banner
+ * card is the [DictationPanel] (chat spec v2 H1); a refused microphone puts a banner
  * above it (H3).
  *
  * @param above over the menu: a chat's decision cards and queue
@@ -82,9 +82,9 @@ internal sealed interface ComposerCardEvent {
 internal fun Composer(
     state: ComposerCardState,
     onEvent: (ComposerCardEvent) -> Unit,
+    voice: VoiceInput,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
-    voice: VoiceInput = rememberVoiceInput(),
     focusRequester: FocusRequester = remember { FocusRequester() },
     above: @Composable ColumnScope.() -> Unit = {},
     dock: @Composable () -> Unit = {},
@@ -101,11 +101,7 @@ internal fun Composer(
             ComposerCard {
                 val listening = voice.phase as? VoicePhase.Listening
                 if (listening != null) {
-                    VoiceWaveRow(listening)
-                    VoiceToolbar(listening, onCancel = voice::cancel, onUse = {
-                        val words = voice.use()
-                        if (words.isNotBlank()) onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words)))
-                    })
+                    DictationPanel(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
                     return@ComposerCard
                 }
                 band()
@@ -228,7 +224,6 @@ private fun ComposerToolbar(
     onPicker: (ModelPickerEvent) -> Unit,
     trailing: @Composable () -> Unit,
 ) {
-    val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -238,19 +233,12 @@ private fun ComposerToolbar(
             icon = TroupeIcons.Plus,
             contentDescription = "Add to chat",
             modifier = Modifier.testTag("composer-add"),
-            onClick = {
-                // A tap first closes the keyboard (`ComposerAddSheet.tsx:166`).
-                focus.clearFocus()
-                onAdd()
-            },
+            onClick = onAdd,
         )
         // The pill takes what it needs and truncates only when the row runs out; the space after
         // it is the toolbar's spacer, so the trailing button stays pinned to the end.
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            ModelPill(picker, onClick = {
-                focus.clearFocus()
-                onPicker(ModelPickerEvent.Open)
-            }, modifier = Modifier.testTag("agent-picker"))
+            ModelPill(picker, onClick = { onPicker(ModelPickerEvent.Open) }, modifier = Modifier.testTag("agent-picker"))
         }
         trailing()
     }

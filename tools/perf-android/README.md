@@ -111,7 +111,7 @@ iteration's P90 came out at either about 140 ms or about 340 ms.
 | `compare.test.ts` | `bun test`: two fixed result files, the failing row, the A-against-A ratio and spread. |
 | `__fixtures__/base.json` | A healthy pair of numbers. |
 | `__fixtures__/head-open-regression.json` | The same run with every open-chat frame 19 % slower. |
-| `run-legs.sh` | Installs each side's APK, runs the four journeys, pulls the JSONs (ABAB). |
+| `run-legs.sh` | Installs each side's APK, runs the journeys, pulls the JSONs (ABAB). |
 | `gradle-with-retry.sh` | One Gradle command, retried once: a Maven 429 on a cold cache is a flake. |
 
 ## Limits

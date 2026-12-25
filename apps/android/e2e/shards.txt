@@ -68,5 +68,8 @@ switch-busy 9 120
 # shard 5 (Q2)
 composer-tokens 5 120
 
+# shard 7 (Q5)
+motion 7 240
+
 # shard 8 (Q1)
 one-composer 8 120

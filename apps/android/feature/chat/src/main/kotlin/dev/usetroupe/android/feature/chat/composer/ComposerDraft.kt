@@ -137,10 +137,13 @@ data class ComposerDraft(
     /** [insert] at the selection, replacing it, with the caret after it. */
     fun insert(insert: String): ComposerDraft = replace(minOf(selectionStart, selectionEnd), maxOf(selectionStart, selectionEnd), insert)
 
-    /** Dictated [words] at the selection, spaced from the word before (chat spec v2 H2). */
+    /** Dictated [words] at the selection, spaced from the word before and the word or pill after (chat spec v2 H2). */
     fun insertDictation(words: String): ComposerDraft {
-        val start = selectionStart.coerceIn(0, text.length)
-        return insert(if (start > 0 && !text[start - 1].isWhitespace()) " $words" else words)
+        val start = minOf(selectionStart, selectionEnd).coerceIn(0, text.length)
+        val end = maxOf(selectionStart, selectionEnd).coerceIn(start, text.length)
+        val before = if (start > 0 && !text[start - 1].isWhitespace()) " " else ""
+        val touches = tokens.any { it.start == end } || text.getOrNull(end)?.isLetterOrDigit() == true
+        return insert(before + words + if (touches) " " else "")
     }
 
     /** [extra] after the draft on a new line (the queue's Edit). */

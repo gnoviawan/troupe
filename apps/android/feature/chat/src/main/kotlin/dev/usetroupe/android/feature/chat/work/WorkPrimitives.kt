@@ -62,13 +62,13 @@ import dev.usetroupe.android.core.design.TroupeTheme
 /** `CHAT_ROW_MIN_H` / `CHAT_HIT_MIN_H` on a coarse pointer (`chat-layout.ts:44,59`). */
 internal val ChatRowMinHeight: Dp = 44.dp
 
-/** `CHEVRON_TRANSITION`: 250ms on the smooth-out curve, both ways (`chat-motion.ts:29-32`). */
+/** A chevron turns in 150ms on the strong ease-out, both ways (`docs/design/motion.md`). */
 @Composable
 internal fun chevronAngle(open: Boolean, openAngle: Float = 90f): Float {
     val reduced = TroupeTheme.reducedMotion
     val angle by animateFloatAsState(
         targetValue = if (open) openAngle else 0f,
-        animationSpec = if (reduced) snap() else tween(TroupeDurations.FAST, easing = TroupeEasing.SmoothOut),
+        animationSpec = if (reduced) snap() else tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "chevron",
     )
     return angle

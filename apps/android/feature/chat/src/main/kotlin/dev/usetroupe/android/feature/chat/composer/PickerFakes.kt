@@ -4,6 +4,14 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /** States for the new chat and agent picker screenshots, modelled on `c-new-chat` and `c-agent-picker`. */
 object PickerFakes {
+    /** An Indonesian phone with an English keyboard, and the Indonesian pack not downloaded. */
+    val dictationLanguages = VoiceLanguages(
+        current = "id-ID",
+        spoken = listOf("id-ID", "en-US"),
+        others = listOf("nl-NL", "en-GB", "ja-JP", "jv-ID", "ms-MY", "su-ID"),
+        downloadable = listOf("id-ID"),
+    )
+
     private val claudeLogo = AgentLogoSpec(templateId = "claude-acp")
     private val geminiLogo = AgentLogoSpec(templateId = "gemini")
 

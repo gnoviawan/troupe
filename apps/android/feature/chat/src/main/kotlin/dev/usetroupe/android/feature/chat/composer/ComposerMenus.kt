@@ -38,7 +38,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -183,16 +182,12 @@ private fun FailureNote(failure: AssistFailure, failed: String, tooOld: String, 
 /** `@` in a chat with no project says so; before the chat starts it also offers a project. */
 @Composable
 private fun NoProjectNote(canPick: Boolean, onPick: () -> Unit) {
-    val focus = LocalFocusManager.current
     val text = "No project folder to search"
     if (!canPick) {
         MenuNote(text, Modifier.padding(horizontal = 16.dp, vertical = 14.dp))
         return
     }
-    MenuNoteWithAction(text, "Pick a project", onClick = {
-        focus.clearFocus()
-        onPick()
-    }, Modifier.testTag("mention-no-project"))
+    MenuNoteWithAction(text, "Pick a project", onClick = onPick, Modifier.testTag("mention-no-project"))
 }
 
 @Composable

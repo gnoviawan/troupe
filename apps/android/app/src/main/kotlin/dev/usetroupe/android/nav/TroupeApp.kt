@@ -36,7 +36,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -52,6 +51,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
 import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
+import dev.usetroupe.android.feature.chat.composer.DictationLanguageSetting
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
@@ -109,6 +109,7 @@ import dev.usetroupe.android.feature.projects.terminal.TerminalSessionScreen
 import dev.usetroupe.android.feature.projects.terminal.TerminalsScreen
 import dev.usetroupe.android.ui.TerminalNav
 import dev.usetroupe.android.ui.TerminalViewModel
+import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.feature.settings.SettingsScreen
 import dev.usetroupe.android.ui.ChatNav
 import dev.usetroupe.android.ui.FilesNav
@@ -387,9 +388,15 @@ fun TroupeApp(
         tabs = tabs.copy(current = Tab.Chats)
     }
     Box(Modifier.fillMaxSize()) {
+        val motion = rememberNavMotion()
         NavDisplay(
             backStack = visible,
+            entryDecorators = rememberScreenDecorators(),
+            transitionSpec = motion.change,
+            popTransitionSpec = motion.change,
+            predictivePopTransitionSpec = motion.swipeBack,
             onBack = {
+                motion.onBack()
                 if (gate == Gate.Shell) {
                     tabs.back()?.let { tabs = it } ?: onExit()
                 } else if (outer.size > 1) {
@@ -399,7 +406,7 @@ fun TroupeApp(
                 }
             },
             entryProvider = { route ->
-                NavEntry(route) {
+                routeEntry(route) {
                     when (route) {
                         Route.Loading -> BootLoadingScreen()
                         Route.SignIn -> {
@@ -438,6 +445,7 @@ fun TroupeApp(
                         Route.Settings -> {
                             val state by vms.settings.state.collectAsStateWithLifecycle()
                             SettingsScreen(state, vms.settings::onEvent)
+                            DictationLanguageSetting(state.choosingDictationLanguage, onDismiss = { vms.settings.onEvent(SettingsEvent.CloseDictationLanguage) })
                         }
                         Route.Computers -> {
                             val state by vms.hosts.picker.collectAsStateWithLifecycle()

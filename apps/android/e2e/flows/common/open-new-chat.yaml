@@ -7,10 +7,15 @@ appId: ${APP_ID}
     visible: "Start a task in alpha-app.*"
     timeout: 15000
 - tapOn: "Files"
+# A second visit finds the file still open.
 - extendedWaitUntil:
-    visible: "README.md, file.*"
+    visible: "README.md, file.*|Mention in chat"
     timeout: 30000
-- tapOn: "README.md, file.*"
+- runFlow:
+    when:
+      visible: "README.md, file.*"
+    commands:
+      - tapOn: "README.md, file.*"
 - extendedWaitUntil:
     visible: "Mention in chat"
     timeout: 15000

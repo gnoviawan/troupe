@@ -9,19 +9,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +50,7 @@ import dev.usetroupe.android.core.design.TroupePopover
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.popoverAnchor
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.ShellCardShape
 import dev.usetroupe.android.feature.projects.shell.ShellHairline
@@ -199,7 +195,7 @@ fun SnapshotsScreen(
                 Text(text = "Delete", style = TroupeTheme.typography.row, color = colors.destructive)
             }
         }
-        state.saveDraft?.let { SaveSheet(draft = it, busy = state.busy, onEvent = onEvent) }
+        SheetHost(state.saveDraft) { SaveSheet(draft = it, busy = state.busy, onEvent = onEvent) }
         TerminalToast(state.toast) { onEvent(SnapshotsEvent.ToastShown) }
     }
 }
@@ -351,8 +347,6 @@ private fun SaveSheet(draft: String, busy: Boolean, onEvent: (SnapshotsEvent) ->
         visible = true,
         onDismissRequest = { onEvent(SnapshotsEvent.CancelSave) },
         title = "Save snapshot",
-        // The field brings the keyboard up: the sheet sits on it (the sheet pads the nav bar itself).
-        modifier = Modifier.windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets.navigationBars)),
         bodySpacing = 10.dp,
     ) {
         TerminalTextField(

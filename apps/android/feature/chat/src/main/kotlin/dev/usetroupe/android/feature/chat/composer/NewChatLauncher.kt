@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -80,7 +79,7 @@ fun NewChatLauncherScreen(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     autoFocus: Boolean = true,
-    voice: VoiceInput = rememberVoiceInput(),
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
 ) {
     val colors = TroupeTheme.colors
     BackHandler { onEvent(LauncherEvent.Close) }
@@ -124,7 +123,7 @@ fun HomeComposer(
     placeholder: String,
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
-    voice: VoiceInput = rememberVoiceInput(),
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
 ) {
     Composer(
         state = state.card(inputLabel = "Start a task", placeholder = if (state.enabled) placeholder else state.placeholder),
@@ -380,7 +379,6 @@ fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mod
 private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val project = state.projectName ?: "Quick chat"
     val enabled = state.projects.isNotEmpty() || state.workspace != null
-    val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -391,11 +389,7 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
             project = project,
             detail = contextDetail(state.workspace),
             enabled = enabled,
-            // The sheet sits at the bottom of the screen, so the keyboard would cover it.
-            onClick = {
-                focus.clearFocus()
-                onEvent(LauncherEvent.OpenProjects)
-            },
+            onClick = { onEvent(LauncherEvent.OpenProjects) },
             modifier = Modifier.weight(1f, fill = false),
         )
         (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }

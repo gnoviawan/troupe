@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
@@ -345,12 +346,14 @@ class AppRoutesScreenshotTest {
         app.vms.shell.onEvent(ShellEvent.StartFromStarter(""))
         composeRule.waitForIdle()
         val newChat = composerStates("new-chat", ::type)
+        val newChatTop = inputTop()
         app.vms.shell.onEvent(ShellEvent.SelectChat("c2"))
         composeRule.waitForIdle()
         val chat = composerStates("chat") { app.vms.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft(it))) }
 
         assertEquals("Home's card is the chat's card", chat, home)
         assertEquals("New chat's card is the chat's card", chat, newChat)
+        assertEquals("Send turns New chat into its chat without moving the composer", newChatTop, inputTop())
     }
 
     /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */
@@ -372,13 +375,15 @@ class AppRoutesScreenshotTest {
         type("")
         composeRule.waitForIdle()
         val tags = listOf("composer-input", "composer-add", "agent-picker", "composer-mic", "composer-send")
-        // The field's tag is on a box the card merges, so only the unmerged tree has it.
-        val top = composeRule.onNodeWithTag("composer-input", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        val top = inputTop()
         return tags.associateWith { tag ->
             val at = composeRule.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
             listOf(at.left, at.top - top, at.right, at.bottom - top).map { it.value.roundToInt() }
         }
     }
+
+    /** The field's tag is on a box the card merges, so only the unmerged tree has it. */
+    private fun inputTop(): Dp = composeRule.onNodeWithTag("composer-input", useUnmergedTree = true).getUnclippedBoundsInRoot().top
 
     /** The mic shows only on a phone with a speech recognizer; Robolectric has none. */
     private fun phoneWithSpeech() {

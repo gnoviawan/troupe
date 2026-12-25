@@ -69,6 +69,17 @@ class ComposerDraftTest {
     }
 
     @Test
+    fun `dictation beside a pill keeps it whole and spaced`() {
+        assertEquals("run [/review] tolong| now", shown(draft(caret = 11).insertDictation("tolong")))
+        val before = draft(caret = 4).insertDictation("tolong")
+        assertEquals("run tolong |[/review] now", shown(before))
+        assertEquals("run tolong \uE004review\uE005 now", before.displayText())
+        // Dictating over a selection that cuts a pill replaces it whole.
+        val selected = draft(caret = 12).withText("run /review now", 6, 15)
+        assertEquals("run tolong|", shown(selected.insertDictation("tolong")))
+    }
+
+    @Test
     fun `the caret never rests inside a pill`() {
         // The arrow keys step over it, a tap goes to the nearer edge.
         assertEquals("run [/review|] now", shown(draft(caret = 4).withText("run /review now", 5)))

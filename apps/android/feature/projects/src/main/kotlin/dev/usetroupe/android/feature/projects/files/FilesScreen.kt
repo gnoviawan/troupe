@@ -55,6 +55,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.TroupeTouch
 import dev.usetroupe.android.core.design.keycap
 import dev.usetroupe.android.core.design.sheet.SheetGroup
+import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.projects.shell.MetaDot
@@ -112,11 +113,10 @@ fun FilesScreen(
             }
             HiddenWhileTyping(tabBar)
         }
-        if (menuOpen) {
+        SheetHost(menuOpen.takeIf { it }) {
             FilesMenuSheet(readOnly = state.readOnly, onDismiss = { menuOpen = false }, onEvent = onEvent)
         }
-        val actions = tree.actions
-        if (actions != null && tree.confirmDelete == null) {
+        SheetHost(tree.actions.takeIf { tree.confirmDelete == null }) { actions ->
             FileActionsSheet(
                 row = actions,
                 copied = tree.copiedPath == actions.path,
@@ -124,10 +124,10 @@ fun FilesScreen(
                 onEvent = onEvent,
             )
         }
-        state.changes.branchSheet?.let { sheet ->
+        SheetHost(state.changes.branchSheet) { sheet ->
             BranchSheet(sheet = sheet, busy = state.changes.busy, readOnly = state.readOnly, onEvent = onEvent)
         }
-        tree.confirmDelete?.let { DeleteConfirm(row = it, onEvent = onEvent) }
+        SheetHost(tree.confirmDelete) { DeleteConfirm(row = it, onEvent = onEvent) }
     }
 }
 
