@@ -76,8 +76,10 @@ import {
   dropRecordKey,
   extractTermulPlanFenceJson,
   finalizeStreaming,
+  isPersistedTwin,
   isResumeFailureError,
   lastErrorFromPersistedTurn,
+  lastOwnUserPrompt,
   lastOwnUserPromptBlocks,
   mergeSessionIndexEntries,
   normalizeUserMessages,
@@ -132,6 +134,7 @@ import {
   invalidateSessionReopen,
   isCurrentSessionReopen,
   liveSwitchSources,
+  nextSeq,
   noteHistoryWatermark,
   noteLiveTurnReplayFloor,
   persistSession,
@@ -382,6 +385,23 @@ let sessionIndexAppliedGeneration = 0
 /** Sessions with an in-flight `retryCrashedSession` (re-launch + replay + re-send).
  * Dedupes concurrent Retry clicks so only one reopen+send runs per session. */
 const inFlightCrashedRetries = new Set<SessionId>()
+
+/**
+ * The reopened chat's transcript with `failed`, the prompt a Retry sends again,
+ * as its last prompt. A full disk can keep it out of the saved history, whose
+ * last prompt is then older work: it goes back in at the end. `null` when the
+ * chat went on after it.
+ */
+function withFailedPromptLast(
+  history: ChatMessage[],
+  failed: ChatMessage | null
+): ChatMessage[] | null {
+  if (!failed) return history
+  const last = lastOwnUserPrompt(history)
+  if (last && (last.id === failed.id || isPersistedTwin(last, failed, false))) return history
+  if (history.some((message) => message.id === failed.id)) return null
+  return [...history, { ...failed, seq: nextSeq() }]
+}
 
 /** In-flight `deleteHistorySession` calls per session. `retryFailedLaunch`
  * refuses a session with any: a retry started before the durable delete
@@ -2057,6 +2077,8 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     try {
       const session = get().sessions[sessionId]
       if (!session) throw new Error(`unknown session ${sessionId}`)
+      // Read before the reopen installs the saved history, which can lack it.
+      const failedPrompt = lastOwnUserPrompt(get().messages[sessionId] ?? [])
       // A turn error retired this chat's agent, but the process still runs
       // and owns the session, so a web reopen would adopt it again. Release
       // it first. Stop the process, or close only this session when other
@@ -2110,7 +2132,13 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
       if (!reopened || reopened.status === 'closed') return
       if (options?.resend === false) return
       // Re-send the last user prompt to produce a fresh assistant turn (retry).
-      const lastUserBlocks = lastOwnUserPromptBlocks(get().messages[sessionId] ?? [])
+      const history = get().messages[sessionId] ?? []
+      const transcript = withFailedPromptLast(history, failedPrompt)
+      if (!transcript) return
+      if (transcript !== history) {
+        set((s) => ({ messages: { ...s.messages, [sessionId]: transcript } }))
+      }
+      const lastUserBlocks = lastOwnUserPromptBlocks(transcript)
       if (!lastUserBlocks || lastUserBlocks.length === 0) return
       // Rebuild the wire like a fresh send: the stored display text carries
       // pill tokens, so mentioned files get their `resource_link` and mentioned

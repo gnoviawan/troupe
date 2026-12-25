@@ -91,6 +91,7 @@ import {
   _resetLiveSwitchSourcesForTesting,
   _resetSessionIndexLoadGenerationForTesting,
   agentReuseKey,
+  type ChatMessage,
   useAcpStore
 } from '@/stores/acp-store'
 import { FRESH } from './testkit'
@@ -447,6 +448,57 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
       expect.any(String),
       expect.anything()
     )
+  })
+
+  function userMessage(id: string, text: string, seq: number): ChatMessage {
+    return {
+      id,
+      role: 'user',
+      blocks: [{ type: 'text', text }],
+      streaming: false,
+      timestamp: seq,
+      seq
+    }
+  }
+
+  function shownPrompts(): unknown[] {
+    return useAcpStore.getState().messages[SESSION].map((message) => message.blocks[0].text)
+  }
+
+  it('Retry sends the prompt that failed when a full disk kept it out of the history', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
+    _setAcpTransportForTests(transport)
+    useAcpStore.setState((s) => ({
+      messages: {
+        [SESSION]: [...s.messages[SESSION], userMessage('turn:t2', 'and now this', 2)]
+      }
+    }))
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(1)
+    expect(transport.sendPrompt).toHaveBeenCalledWith(
+      FRESH_AGENT,
+      SESSION,
+      'and now this',
+      expect.any(String),
+      expect.anything()
+    )
+    expect(shownPrompts()).toEqual(['do the thing', 'and now this'])
+  })
+
+  it('Retry sends nothing when the chat went on after the failed prompt', async () => {
+    const record = persistedRecord('active') as { messages: ChatMessage[] }
+    record.messages.push(userMessage('turn:phone', 'from the phone', 2))
+    const transport = fakeWebTransport([], { [SESSION]: record })
+    _setAcpTransportForTests(transport)
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(shownPrompts()).toEqual(['do the thing', 'from the phone'])
   })
 
   it('Retry releases only this chat when another chat still runs on the retired agent', async () => {

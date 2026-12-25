@@ -313,6 +313,44 @@ fn a_retry_sends_the_wire_its_client_built_for_the_last_prompt() {
     assert_eq!((blocks, display), (hello.clone(), Some(hello)));
 }
 
+fn prompt(id: &str, text: &str) -> super::types::ChatMessage {
+    let blocks = json!([{ "type": "text", "text": text }]);
+    serde_json::from_value(json!({ "id": id, "role": "user", "blocks": blocks, "streaming": false, "timestamp": 1.0 })).expect("a prompt")
+}
+
+fn shown(s: &State) -> Vec<(&str, &str)> {
+    s.messages["s1"].iter().map(|m| (m.id.as_str(), m.blocks[0]["text"].as_str().unwrap_or_default())).collect()
+}
+
+#[test]
+fn a_retry_sends_the_prompt_that_failed_when_a_full_disk_kept_it_out_of_the_history() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
+    s.messages.get_mut("s1").expect("the chat").push(prompt("turn:t1", "and now this"));
+    let failed = vec![json!({ "type": "text", "text": "and now this" })];
+    let wire = vec![json!({ "type": "text", "text": "and now this (a.rs)" })];
+    let retry = super::RetryWire { display: failed.clone(), wire: wire.clone() };
+    run(&mut s, Event::RetryCrashedSession("s1".into(), Some(retry)));
+    // The chat reopens with its saved history, which ends on the older prompt.
+    s.messages.insert("s1".into(), vec![prompt("turn:t0", "hello")]);
+
+    let (turn_id, blocks, display) = dispatched(&finish_retry(&mut s)).expect("the resend");
+    assert_eq!((blocks, display), (wire, Some(failed)));
+    assert_eq!(shown(&s), [("turn:t0", "hello"), (format!("turn:{turn_id}").as_str(), "and now this")]);
+}
+
+#[test]
+fn a_retry_sends_nothing_when_the_chat_went_on_after_the_failed_prompt() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
+    run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    s.messages.get_mut("s1").expect("the chat").push(prompt("turn:p1", "from the phone"));
+
+    let fx = finish_retry(&mut s);
+    assert!(dispatched(&fx).is_none(), "{fx:?}");
+    assert_eq!(toast(&fx), Some("Could not retry. Try again."));
+    assert_eq!(shown(&s), [("turn:t0", "hello"), ("turn:p1", "from the phone")]);
+    assert!(!s.suppress_queue_flush.contains_key("s1"), "the queue goes on");
+}
+
 #[test]
 fn a_display_override_is_recorded_so_that_reading_it_back_restores_the_typed_text() {
     let typed = "\\[Context 1] (selected from the conversation): keep";
