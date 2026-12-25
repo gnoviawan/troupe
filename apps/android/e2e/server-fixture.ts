@@ -33,6 +33,8 @@
  *   POST /swipe?edge=left|right&to=50&end=release|cancel&shot=F/N   a back swipe that stops with the
  *                          finger down at `to` percent of the width, saves the screen there as
  *                          <F>/<N>.png, then lets go or goes back to the edge
+ *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
+ *                          closer together than a flow can send them
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
  *                          restarts the server first, since it trusts a signed-in answer for 60 s
@@ -734,11 +736,16 @@ async function setDevice(animations: string | null, nav: string | null): Promise
   await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
 }
 
-async function backSwipe(edge: 'left' | 'right', to: number, cancel: boolean, shot: string): Promise<void> {
+async function screenSize(): Promise<[width: number, height: number]> {
   const { stdout } = await run('adb', ['shell', 'wm', 'size'])
   const [, width, height] = /(\d+)x(\d+)/.exec(stdout)!.map(Number)
-  const x = (percent: number) => Math.round((width! - 1) * (edge === 'left' ? percent : 100 - percent) * 0.01)
-  const y = Math.round(height! * 0.45)
+  return [width!, height!]
+}
+
+async function backSwipe(edge: 'left' | 'right', to: number, cancel: boolean, shot: string): Promise<void> {
+  const [width, height] = await screenSize()
+  const x = (percent: number) => Math.round((width - 1) * (edge === 'left' ? percent : 100 - percent) * 0.01)
+  const y = Math.round(height * 0.45)
   const path = Array.from({ length: 6 }, (_, step) => (to * (step + 1)) / 6)
   const motion = (action: string, percent: number) => `input motionevent ${action} ${x(percent)} ${y}`
   const out = `/data/local/tmp/swipe.png`
@@ -851,7 +858,7 @@ async function main(): Promise<void> {
           case 'POST /device': {
             const animations = url.searchParams.get('animations')
             const nav = url.searchParams.get('nav')
-            if (animations !== null && !/^\d(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 9' }, 400)
+            if (animations !== null && !/^\d{1,2}(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 99' }, 400)
             if (nav !== null && !['gestures', 'buttons', 'default'].includes(nav)) {
               return json({ error: 'nav is gestures, buttons or default' }, 400)
             }
@@ -868,6 +875,13 @@ async function main(): Promise<void> {
             }
             await backSwipe(edge, to, url.searchParams.get('end') === 'cancel', shot)
             return json({ edge, to, shot })
+          }
+          case 'POST /tap-back': {
+            const [width, height] = await screenSize()
+            const at = (name: string, size: number) => Math.round((size * Number(url.searchParams.get(name) ?? 50)) / 100)
+            const [x, y] = [at('x', width), at('y', height)]
+            await run('adb', ['shell', `input tap ${x} ${y}; sleep 0.4; input keyevent BACK`])
+            return json({ x, y })
           }
           case 'POST /github/mode': {
             const mode = url.searchParams.get('mode') ?? ''

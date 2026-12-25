@@ -37,18 +37,17 @@ appId: ${APP_ID}
     notVisible: "More agents.*"
     timeout: 5000
 
-# Five times slower. A back during the push and a sheet dismissed while it opens turn round.
+# Five times slower. A back during the push turns round.
 - runScript:
     file: scripts/control.js
     env:
       PATH_AND_QUERY: /device?animations=5
 - startRecording: Q5-slow
 - runFlow: common/motion-tour.yaml
-- tapOn:
-    text: "(?s).*Seeded chat from the fixture, .*"
-    waitToSettleTimeoutMs: 10
-    retryTapIfNoChange: false
-- pressKey: back
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /tap-back?x=50&y=28
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 15000
@@ -96,13 +95,20 @@ appId: ${APP_ID}
       PATH_AND_QUERY: /swipe?edge=right&to=50&end=cancel&shot=motion/swipe-right-half
 - waitForAnimationToEnd
 - assertVisible: "More options"
+# The way out after the release, slowly. The recorder drops its last frames, so a tab follows.
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /swipe?edge=left&to=60&end=release&shot=motion/swipe-left-release
+      PATH_AND_QUERY: /device?animations=20
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /swipe?edge=left&to=40&end=release&shot=motion/swipe-left-release
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
+- waitForAnimationToEnd
+- tapOn: "Files"
 - stopRecording
 - runScript:
     file: scripts/control.js
