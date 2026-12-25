@@ -886,7 +886,7 @@ impl State {
     /// [`Self::cache_listed_chats`].
     pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
         if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some()
-            || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
+            || self.belongs_to_crew(session_id, payload.pointer("/metadata/crew"))
         {
             return;
         }

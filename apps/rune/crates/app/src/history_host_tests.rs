@@ -154,6 +154,17 @@ fn a_crew_chat_is_not_saved_for_offline_reading_when_listed_or_read() {
     assert_eq!(saved, ["q1"]);
 }
 
+#[test]
+fn a_crew_chat_read_before_the_first_list_is_not_saved_for_offline_reading() {
+    let mut s = showing_saved_alpha();
+    let read = json!({
+        "metadata": { "id": "ada", "title": "Ada", "kind": "quick", "crew": true, "lastActivityAt": 3 },
+        "messages": [{ "id": "m1", "seq": 1, "role": "user", "content": "Hello" }]
+    });
+    s.history_payload_read(history("ada"), false, Ok(Some(read)));
+    assert!(s.offline_chats.list_host("host-alpha").is_empty());
+}
+
 /// An older host lists a member's chat as quick. The host that knows better finds it saved.
 #[test]
 fn a_chat_that_turns_out_to_be_a_members_leaves_every_offline_copy() {

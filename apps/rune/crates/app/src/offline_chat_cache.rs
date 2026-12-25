@@ -235,6 +235,15 @@ pub fn default_chat_cache() -> Arc<dyn ChatCacheStore> {
 }
 
 impl State {
+    /// Whether `session_id` is a crew member's chat. Its row in the chat list says so; before
+    /// the first list, `opened` does: the `crew` field the host sent when the chat was opened.
+    pub(crate) fn belongs_to_crew(&self, session_id: &str, opened: Option<&serde_json::Value>) -> bool {
+        match self.session.chats.get(session_id) {
+            Some(listed) => listed.is_crew(),
+            None => opened.and_then(serde_json::Value::as_bool).unwrap_or(false),
+        }
+    }
+
     /// Persist a session snapshot to the per-host offline chat cache when `Effect::PersistSession`
     /// fires. A crew member's chat is not saved, as in [`Self::cache_listed_chats`].
     pub(crate) fn persist_offline_cached_chat(&self, session_id: &str) {
@@ -245,7 +254,7 @@ impl State {
             return;
         };
         let listed = self.session.chats.get(session_id);
-        if listed.is_some_and(Chat::is_crew) {
+        if self.belongs_to_crew(session_id, session.rest.get("crew")) {
             return;
         }
         let project_id = listed
