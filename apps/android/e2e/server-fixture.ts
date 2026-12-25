@@ -33,7 +33,7 @@
  *   POST /swipe?edge=left|right&to=50&end=release|cancel&shot=F/N   a back swipe that stops with the
  *                          finger down at `to` percent of the width, saves the screen there as
  *                          <F>/<N>.png, then lets go or goes back to the edge
- *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key right after it,
+ *   POST /tap-back?x=50&y=28   a tap at that percent of the screen and the back key 0.4 s after it,
  *                          closer together than a flow can send them
  *   POST /github/mode?mode=connected|signed_out|cli_missing   what the server's `gh` reports:
  *                          signed in as gn, signed out, or not installed. Leaving `connected`
@@ -880,7 +880,7 @@ async function main(): Promise<void> {
             const [width, height] = await screenSize()
             const at = (name: string, size: number) => Math.round((size * Number(url.searchParams.get(name) ?? 50)) / 100)
             const [x, y] = [at('x', width), at('y', height)]
-            await run('adb', ['shell', `input tap ${x} ${y}; input keyevent BACK`])
+            await run('adb', ['shell', `input tap ${x} ${y}; sleep 0.4; input keyevent BACK`])
             return json({ x, y })
           }
           case 'POST /github/mode': {

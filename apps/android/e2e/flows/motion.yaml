@@ -113,11 +113,11 @@ appId: ${APP_ID}
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /device?animations=5
+      PATH_AND_QUERY: /device?animations=20
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /swipe?edge=left&to=60&end=release&shot=motion/swipe-left-release
+      PATH_AND_QUERY: /swipe?edge=left&to=40&end=release&shot=motion/swipe-left-release
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
