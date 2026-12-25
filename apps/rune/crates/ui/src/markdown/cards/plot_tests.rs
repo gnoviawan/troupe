@@ -11,13 +11,23 @@ fn an_axis_ends_on_whole_steps() {
     assert_eq!(Scale::over([0.0].into_iter(), true).ticks, [0.0, 0.25, 0.5, 0.75, 1.0], "all zero still has an axis");
     let near = Scale::over([1000.0, 1010.0].into_iter(), false);
     assert_eq!((near.lo, near.hi), (1000.0, 1010.0), "points need no zero");
+    let one = Scale::over([1.8e9].into_iter(), false);
+    assert!(one.lo < 1.8e9 && one.hi > 1.8e9 && one.ticks.windows(2).all(|t| t[0] < t[1]), "one large number still has an axis: {one:?}");
 }
 
 #[test]
 fn stacked_values_stand_on_each_other_and_losses_hang_from_zero() {
     let all = [series("a", &[2.0, -1.0]), series("b", &[3.0, -4.0]), series("c", &[f32::NAN, 5.0])];
     let found = layers(&all, 2, true);
-    assert_eq!(found, [[(0.0, 2.0), (0.0, -1.0)], [(2.0, 5.0), (-1.0, -5.0)], [(5.0, 5.0), (0.0, 5.0)]]);
+    assert_eq!(found[..2], [[(0.0, 2.0), (0.0, -1.0)], [(2.0, 5.0), (-1.0, -5.0)]]);
+    assert_eq!(found[2][1], (0.0, 5.0));
+}
+
+#[test]
+fn a_missing_value_is_a_gap_in_its_own_series_only() {
+    let found = layers(&[series("a", &[f32::NAN, 2.0]), series("b", &[3.0, 3.0])], 2, true);
+    assert!(found[0][0].1.is_nan(), "{found:?}");
+    assert_eq!((found[0][1], &found[1][..]), ((0.0, 2.0), &[(0.0, 3.0), (2.0, 5.0)][..]));
 }
 
 #[test]
