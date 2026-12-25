@@ -54,8 +54,14 @@ fn is_web(url: &str) -> bool {
 /// The longest program drawn as a card, in bytes. A longer one stays code.
 const MAX_PROGRAM: usize = 64 * 1024;
 
-static LIBRARY: LazyLock<Arc<Library>> =
-    LazyLock::new(|| Arc::new(Library::from_text(include_str!("library.json")).expect("the bundled card library parses")));
+static LIBRARY: LazyLock<Arc<Library>> = LazyLock::new(|| {
+    let mut library = Library::from_text(include_str!("library.json")).expect("the bundled card library parses");
+    // The published list has the built-ins alone. An agent that knows the others uses them here too.
+    // A component keeps its name, as a call is read before one: `Slice` is a part of a pie here.
+    let calls = TOOL.calls.iter().filter(|(name, _)| !library.components.contains_key(*name));
+    library.calls.extend(calls.map(|(name, call)| (name.clone(), call.clone())));
+    Arc::new(library)
+});
 
 /// The published Intelligent UI library's names and params, as far as they are drawn here.
 static TOOL: LazyLock<Arc<Library>> =
@@ -166,7 +172,9 @@ impl<S> Clone for CardHooks<S> {
 fn program(src: &str) -> Option<&str> {
     let (opener, body) = src.split_once('\n')?;
     let (open, info) = fences::parse_fence(opener)?;
-    if !info.split_whitespace().next()?.eq_ignore_ascii_case("openui") {
+    let language = info.split_whitespace().next()?;
+    // The second is what the language's own documents write.
+    if !["openui", "openui-lang"].iter().any(|name| language.eq_ignore_ascii_case(name)) {
         return None;
     }
     let last = body.trim_end_matches(['\r', '\n']).rfind('\n').map_or(0, |at| at + 1);
@@ -219,6 +227,8 @@ pub fn layer<S: 'static>(t: &'static Tokens, key: &str, hooks: &Hooks<S>, layer:
     layer.append(&mut pen.floating());
 }
 
+#[cfg(test)]
+mod guide_tests;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
