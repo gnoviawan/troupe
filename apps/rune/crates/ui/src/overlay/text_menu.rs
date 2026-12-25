@@ -140,7 +140,9 @@ fn command(letter: char) -> KeyEvent {
 /// the Edit command as if typed, so its own key, change and paste hooks see it (`runAction`
 /// re-focuses the saved element and runs `execCommand` there).
 fn run<S: 'static>(tx: &mut Tx, action: Action) {
-    let Some(req) = OPEN.with(|o| o.borrow_mut().take()) else {
+    // Another window may have opened its menu since this row was drawn.
+    let window = tx.window_key().unwrap_or_default().to_owned();
+    let Some(req) = OPEN.with(|o| o.borrow_mut().take_if(|r| r.window == window)) else {
         return;
     };
     let Some(field) = req.field else {

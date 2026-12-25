@@ -1161,6 +1161,10 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     ui::window::enter(tx.window_key());
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.thread_window_ended() {
+        return false;
+    }
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);

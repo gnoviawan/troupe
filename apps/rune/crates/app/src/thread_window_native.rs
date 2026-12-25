@@ -4,7 +4,7 @@
 //! the action is not offered.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use model::remote_cache::LOCAL_HOST_ID;
@@ -28,6 +28,25 @@ pub type Opener = fn(ThreadWindow) -> WindowHandle;
 
 static OPENER: OnceLock<Opener> = OnceLock::new();
 
+/// A chat of one computer: two computers can hold the same session id.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct ChatKey {
+    host: String,
+    session: String,
+}
+
+impl ChatKey {
+    fn new(s: &State, session: &str) -> Self {
+        Self { host: s.host_switcher.active_host_id.clone(), session: session.to_owned() }
+    }
+
+    /// The chat of the thread window `s` is; none in the main window.
+    fn of_window(s: &State) -> Option<Self> {
+        let Route::ThreadWindow(session) = &s.route else { return None };
+        Some(Self::new(s, session))
+    }
+}
+
 struct Open {
     handle: WindowHandle,
     /// The title the window has.
@@ -35,10 +54,11 @@ struct Open {
 }
 
 thread_local! {
-    /// The thread windows by session.
-    static OPEN: RefCell<BTreeMap<String, Open>> = const { RefCell::new(BTreeMap::new()) };
+    static OPEN: RefCell<BTreeMap<ChatKey, Open>> = const { RefCell::new(BTreeMap::new()) };
     /// The chat of the thread window in front.
-    static WATCHED: RefCell<Option<String>> = const { RefCell::new(None) };
+    static WATCHED: RefCell<Option<ChatKey>> = const { RefCell::new(None) };
+    /// The thread windows of a removed computer, until they close ([`State::thread_window_ended`]).
+    static ENDED: RefCell<BTreeSet<ChatKey>> = const { RefCell::new(BTreeSet::new()) };
 }
 
 /// Sets how the shell opens a thread window; call before the app runs.
@@ -50,9 +70,9 @@ pub(super) fn supported() -> bool {
     OPENER.get().is_some()
 }
 
-/// The chat the user looks at in its own window. The main window posts no notice for it.
-pub(crate) fn watched() -> Option<String> {
-    WATCHED.with_borrow(Option::clone)
+/// The chat of `host` the user looks at in its own window. The main window posts no notice for it.
+pub(crate) fn watched(host: &str) -> Option<String> {
+    WATCHED.with_borrow(|w| w.as_ref().filter(|w| w.host == host).map(|w| w.session.clone()))
 }
 
 /// Closes every thread window: they end with the main one where its close ends the app.
@@ -60,9 +80,12 @@ pub fn close_all() {
     OPEN.with_borrow(|open| open.values().for_each(|w| w.handle.close()));
 }
 
-pub(super) fn close(session: &str) {
+/// Ends the thread windows of a computer the user removed.
+pub(crate) fn end_host(host: &str) {
     OPEN.with_borrow(|open| {
-        if let Some(window) = open.get(session) {
+        for (key, window) in open.iter().filter(|(key, _)| key.host == host) {
+            log::info!("[thread-window] its computer was removed; closing");
+            ENDED.with_borrow_mut(|ended| ended.insert(key.clone()));
             window.handle.close();
         }
     });
@@ -77,6 +100,7 @@ pub(super) fn open(s: &State, session: &str) -> OpenKind {
 }
 
 fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
+    let chat = ChatKey::new(s, session);
     let front = OPEN.with_borrow_mut(|open| {
         // A window whose creation failed never ran its close hook.
         open.retain(|_, w| {
@@ -85,7 +109,7 @@ fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
             }
             !w.handle.is_closed()
         });
-        open.get(session).map(|w| w.handle.clone())
+        open.get(&chat).map(|w| w.handle.clone())
     });
     if let Some(handle) = front {
         handle.open();
@@ -97,7 +121,7 @@ fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
         return OpenKind::Failed;
     };
     let title = super::labels(s, session).1;
-    let key = window_name(session);
+    let key = format!("{}@{}", window_name(session), chat.host);
     let spec = AppSpec {
         title: title.clone().into(),
         size: (DEFAULT_WIDTH as f32, DEFAULT_HEIGHT as f32),
@@ -107,7 +131,7 @@ fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
     };
     let others = OPEN.with_borrow(|open| open.values().map(|w| w.handle.clone()).collect());
     let handle = opener(ThreadWindow { key, app: crate::app_with(spec).with_state(state), others });
-    OPEN.with_borrow_mut(|open| open.insert(session.to_owned(), Open { handle, title }));
+    OPEN.with_borrow_mut(|open| open.insert(chat, Open { handle, title }));
     OpenKind::Opened
 }
 
@@ -161,39 +185,48 @@ pub(crate) fn reload(state: &mut State, session: &str, wake: Waker) {
 impl State {
     /// This thread window's native window; none in the main window.
     pub fn thread_window_handle(&self) -> Option<WindowHandle> {
-        let Route::ThreadWindow(session) = &self.route else { return None };
-        OPEN.with_borrow(|open| open.get(session).map(|w| w.handle.clone()))
+        let chat = ChatKey::of_window(self)?;
+        OPEN.with_borrow(|open| open.get(&chat).map(|w| w.handle.clone()))
     }
 
     /// The shell's close hook of a thread window.
     pub fn thread_window_closed(&mut self) {
-        let Route::ThreadWindow(session) = &self.route else { return };
-        OPEN.with_borrow_mut(|open| open.remove(session));
-        WATCHED.with_borrow_mut(|watched| {
-            watched.take_if(|w| w == session);
-        });
+        let Some(chat) = ChatKey::of_window(self) else { return };
+        OPEN.with_borrow_mut(|open| open.remove(&chat));
+        ENDED.with_borrow_mut(|ended| ended.remove(&chat));
+        self.thread_window_blurred();
         log::info!("[thread-window] closed");
+    }
+
+    /// Whether this thread window's computer was removed. The native window closes a little
+    /// later; until then it must not write that computer's chats back to the disk.
+    pub(crate) fn thread_window_ended(&self) -> bool {
+        ChatKey::of_window(self).is_some_and(|chat| ENDED.with_borrow(|ended| ended.contains(&chat)))
+    }
+
+    /// The user left this window. The main window may look before this one's next poll.
+    pub(crate) fn thread_window_blurred(&self) {
+        let Some(chat) = ChatKey::of_window(self) else { return };
+        WATCHED.with_borrow_mut(|watched| {
+            watched.take_if(|w| *w == chat);
+        });
     }
 
     /// Each poll of a thread window: whether the user looks at it, and its title after a rename.
     pub(crate) fn thread_window_tick(&mut self, tx: &mut Tx) {
-        let Route::ThreadWindow(session) = &self.route else { return };
-        let front = self.notify.focused && self.notify.visible;
-        WATCHED.with_borrow_mut(|watched| {
-            if front {
-                if watched.as_ref() != Some(session) {
-                    *watched = Some(session.clone());
-                }
-            } else {
-                watched.take_if(|w| w == session);
-            }
-        });
+        let Some(chat) = ChatKey::of_window(self) else { return };
+        let session = &chat.session;
+        if self.notify.focused && self.notify.visible {
+            WATCHED.set(Some(chat.clone()));
+        } else {
+            self.thread_window_blurred();
+        }
         if self.session.chats.get(session).is_none() {
             return;
         }
         let title = super::labels(self, session).1;
         OPEN.with_borrow_mut(|open| {
-            if let Some(window) = open.get_mut(session)
+            if let Some(window) = open.get_mut(&chat)
                 && window.title != title
             {
                 tx.set_title(title.clone());

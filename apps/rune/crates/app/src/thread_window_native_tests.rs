@@ -72,12 +72,11 @@ fn only_a_thread_window_in_front_counts_as_watched() {
     (popped.notify.focused, popped.notify.visible) = (true, true);
     let mut rt = Runtime::new(popped, |_: &State, _: &mut rune::Cx<State>| rune::el(), (400.0, 400.0), Env::default());
     rt.update(|s, tx| s.thread_window_tick(tx));
-    assert_eq!(watched().as_deref(), Some("s1"));
-    rt.update(|s, tx| {
-        s.notify.focused = false;
-        s.thread_window_tick(tx);
-    });
-    assert_eq!(watched(), None);
+    assert_eq!(watched(&rt.state.host_switcher.active_host_id).as_deref(), Some("s1"));
+    assert_eq!(watched("another-host"), None, "the same id on another computer is another chat");
+    // Focus leaves: the main window can look before this window polls again.
+    rt.update(|s, tx| crate::notify::on_focus(s, false, tx));
+    assert_eq!(watched(&rt.state.host_switcher.active_host_id), None);
 }
 
 #[test]
@@ -108,4 +107,36 @@ fn shortcuts_of_the_shell_do_nothing_but_zoom_works() {
         crate::keys::on_key(s, &KeyEvent { key: Key::Command('1'), mods: Mods { cmd: true, ctrl: true, ..Mods::default() } }, tx);
     });
     assert_eq!(rt.state.route, Route::ThreadWindow("s1".into()));
+}
+
+fn on_host(host: &str) -> State {
+    let mut s = main_state();
+    s.host_switcher.active_host_id = host.into();
+    s
+}
+
+#[test]
+fn the_same_session_id_on_two_computers_is_two_windows() {
+    OPENED.set(0);
+    let (a, b) = (on_host("host-a"), on_host("host-b"));
+    assert_eq!(open_with(opener, &a, "s1"), OpenKind::Opened);
+    assert_eq!(open_with(opener, &b, "s1"), OpenKind::Opened);
+    assert_eq!(open_with(opener, &a, "s1"), OpenKind::Focused);
+    assert_eq!(OPENED.get(), 2);
+}
+
+#[test]
+fn removing_a_computer_ends_its_windows_and_no_other() {
+    let (a, b) = (on_host("host-a"), on_host("host-b"));
+    open_with(opener, &a, "s1");
+    open_with(opener, &b, "s1");
+    let mut popped = state_for(&a, "s1").expect("a state");
+    let other = state_for(&b, "s1").expect("a state");
+    end_host("host-a");
+    assert!(popped.thread_window_ended(), "it applies nothing more, so it writes nothing back");
+    assert!(!other.thread_window_ended());
+    assert!(!a.thread_window_ended(), "the main window goes on");
+    popped.thread_window_closed();
+    assert_eq!(open_with(opener, &a, "s1"), OpenKind::Opened, "paired again, the chat opens again");
+    assert!(!popped.thread_window_ended());
 }

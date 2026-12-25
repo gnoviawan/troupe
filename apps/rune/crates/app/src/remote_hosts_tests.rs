@@ -303,3 +303,25 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
         super::WebBaseUrlResolution::Url("http://192.168.1.20:8080".into())
     );
 }
+
+/// A thread window's list is from when it opened; the main window may have removed a computer since.
+#[test]
+fn a_thread_window_leaves_the_saved_computers_to_the_main_window() {
+    let _lock = STORE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let root = std::env::temp_dir().join(format!("troupe-popout-hosts-{}", std::process::id()));
+    crate::remote_hosts::store::override_file(Some(root.join("remote").join("client.json")));
+    let reply = client::ws::AuthenticatedReply { host: Some(auth_host()), routes: Some(vec![lan()]), ..Default::default() };
+    let now = crate::ids::now_ms() as u64;
+
+    let mut popped = State::default();
+    popped.route = crate::Route::ThreadWindow("s1".into());
+    popped.remote_authenticated(&reply);
+    assert!(popped.session.remote_host.is_some(), "the link knows its computer");
+    assert!(crate::remote_hosts::load().get("host-1", now).is_none(), "and writes none");
+
+    let mut main = State::default();
+    main.remote_authenticated(&reply);
+    assert!(crate::remote_hosts::load().get("host-1", now).is_some());
+    crate::remote_hosts::store::override_file(None);
+    let _ = std::fs::remove_dir_all(root);
+}

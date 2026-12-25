@@ -799,12 +799,21 @@ impl State {
                 self.host_switcher.offline_reconnecting = false;
                 self.host_switcher.blocked_route_reason = None;
                 self.session.remote_host = Some(current.clone());
-                save_host(&self.remote_hosts, &current);
+                self.save_live_host(&current);
             }
             Err(e) => {
                 log::warn!("[remote] {e}");
                 self.session.remote_host = None;
             }
+        }
+    }
+
+    /// Saves what this link learned about `host`. The desktop writes the whole list, and a thread
+    /// window's copy is as old as the window: it would bring a removed computer back and drop a
+    /// new one. The main window's own link learns the same.
+    fn save_live_host(&self, host: &SavedHost) {
+        if cfg!(target_arch = "wasm32") || !matches!(self.route, crate::Route::ThreadWindow(_)) {
+            save_host(&self.remote_hosts, host);
         }
     }
 
@@ -823,7 +832,7 @@ impl State {
         let now = crate::ids::now_ms() as u64;
         if let Some(updated) = self.remote_hosts.merge_routes(&host, &changed.routes, now) {
             self.session.remote_host = Some(updated.clone());
-            save_host(&self.remote_hosts, &updated);
+            self.save_live_host(&updated);
         }
     }
 

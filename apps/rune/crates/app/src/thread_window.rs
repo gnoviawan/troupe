@@ -384,18 +384,21 @@ fn chat_panel(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> O
 impl State {
     /// Closes this thread window. The main window is left alone.
     pub(crate) fn close_thread_window(&mut self) {
-        let Route::ThreadWindow(session) = &self.route else { return };
+        if !matches!(self.route, Route::ThreadWindow(_)) {
+            return;
+        }
         CLOSED.with(|cell| cell.set(true));
         log::info!("[thread-window] close");
         #[cfg(target_arch = "wasm32")]
         {
-            let _ = session;
             if let Some(window) = web_sys::window() {
                 let _ = window.close();
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        native::close(session);
+        if let Some(window) = self.thread_window_handle() {
+            window.close();
+        }
     }
 
     /// A shortcut in a thread window: zoom, and Close Tab closes the window. The rest open or

@@ -205,3 +205,19 @@ fn a_menu_open_in_one_window_is_not_open_in_another() {
     assert!(super::is_open(), "and does not close the other's");
     crate::window::enter(None);
 }
+
+#[test]
+fn a_row_left_from_before_another_window_opened_its_menu_does_nothing() {
+    let (mut rt, _) = runtime("hello world");
+    right_click(&mut rt, "field");
+    let key = item(&rt, "Select All").key.expect("keyed row");
+    let (x, y) = rt.find(&key).expect("row on screen");
+    super::OPEN.with(|o| o.borrow_mut().as_mut().expect("a request").window = "chat".into());
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    assert_eq!(rt.state.field.range(), (11, 11), "the row did not act");
+    crate::window::enter(Some("chat"));
+    assert!(super::is_open(), "the other window keeps its menu");
+    super::close();
+    crate::window::enter(None);
+}

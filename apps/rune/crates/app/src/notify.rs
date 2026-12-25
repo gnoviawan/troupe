@@ -65,6 +65,10 @@ impl Default for NotifyUi {
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
     s.notify.focused = focused;
+    #[cfg(not(target_arch = "wasm32"))]
+    if !focused {
+        s.thread_window_blurred();
+    }
 }
 
 impl State {
@@ -155,7 +159,7 @@ impl State {
             Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
             // The user looks at a chat in its own window: this one is not in front then.
             #[cfg(not(target_arch = "wasm32"))]
-            _ => crate::thread_window::native::watched(),
+            _ => crate::thread_window::native::watched(&self.host_switcher.active_host_id),
             #[cfg(target_arch = "wasm32")]
             _ => None,
         };
