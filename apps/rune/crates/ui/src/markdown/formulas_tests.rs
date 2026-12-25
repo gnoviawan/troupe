@@ -58,7 +58,7 @@ fn a_formula_shows_its_source_until_its_picture_is_ready() {
     rt.frame(0.1);
     let pictured = |rt: &Runtime<S>| rt.elements().iter().any(|e| e.label.as_deref() == Some(r"\frac{a}{b}"));
     // A picture's text is its label.
-    let written = |rt: &Runtime<S>| rt.elements().iter().any(|e| e.role != "img" && e.text.as_deref().is_some_and(|t| t.contains(r"\frac")));
+    let written = |rt: &Runtime<S>| rt.elements().iter().any(|e| e.label.is_none() && e.text.as_deref().is_some_and(|t| t.contains(r"\frac")));
     assert!(written(&rt) != pictured(&rt));
     let late = Instant::now() + Duration::from_secs(30);
     while !pictured(&rt) {
