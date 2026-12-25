@@ -22,31 +22,20 @@ appId: ${APP_ID}
 - runFlow: common/motion-tour.yaml
 - stopRecording
 
-# More agents lists more than fits: its rows stop above the three buttons. New chat keeps the
-# fake agent, so the Send below gets its reply.
-- tapOn: "Agent .*, change agent"
-- extendedWaitUntil:
-    visible: "Agent prompt"
-    timeout: 10000
-- tapOn:
-    text: "Agent .*, change agent"
-    below: "Agent prompt"
+# More agents lists more than fits: its rows stop above the three buttons. Home and New chat share
+# the picked agent, so the Send below gets the fake agent's reply.
+- runFlow: common/home-agent.yaml
+- tapOn: "(?s).+\\. Fake Longrun"
+- waitForAnimationToEnd
 - tapOn: "More agents.*"
 - waitForAnimationToEnd
 - takeScreenshot: sheet-over-buttons
 - pressKey: back
-- scrollUntilVisible:
-    element: "Fake Longrun"
-    timeout: 15000
-- tapOn: "Fake Longrun"
+- waitForAnimationToEnd
 - pressKey: back
 - extendedWaitUntil:
-    notVisible: "Model"
+    notVisible: "More agents.*"
     timeout: 5000
-- tapOn: "Close new chat"
-- extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
-    timeout: 10000
 
 # Five times slower. A back during the push and a sheet dismissed while it opens turn round.
 - runScript:
@@ -65,13 +54,10 @@ appId: ${APP_ID}
     timeout: 15000
 - waitForAnimationToEnd
 # Send turns New chat into its chat in place.
-- tapOn: "Agent Fake Longrun, change agent"
-- extendedWaitUntil:
-    visible: "Agent prompt"
-    timeout: 15000
+- runFlow: common/open-new-chat.yaml
 - waitForAnimationToEnd
 - inputText: "[REPLY:40] Q5 send"
-- tapOn: "Start agent chat"
+- tapOn: "Start chat"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*Q5 send.*"
     timeout: 60000

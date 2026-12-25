@@ -97,7 +97,7 @@ class DecisionsScreenshotTest {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) { ComposerScreen(ComposerFakes.viewOnly, onEvent = { events += it }) }
         }
-        composeRule.onNodeWithTag("composer-input").assertDoesNotExist()
+        composeRule.onNodeWithTag("composer-input", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("composer-stop").assertDoesNotExist()
         composeRule.onNodeWithText("Ask to make changes").performClick()
         assertEquals(listOf<ComposerEvent>(ComposerEvent.AskToMakeChanges), events)

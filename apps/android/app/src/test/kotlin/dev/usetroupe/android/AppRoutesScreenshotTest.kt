@@ -1,16 +1,28 @@
 package dev.usetroupe.android
 
+import android.content.ComponentName
+import android.content.IntentFilter
+import android.speech.RecognitionService
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
+import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
@@ -19,7 +31,11 @@ import dev.usetroupe.android.fakes.FakeWorkspace
 import dev.usetroupe.android.fakes.FakeWorkspaceApi
 import dev.usetroupe.android.fakes.Fixtures
 import dev.usetroupe.android.fakes.WorkFixtures
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.ComposerEvent
+import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.hosts.ComputersCopy
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.nav.AppViewModels
@@ -36,16 +52,21 @@ import dev.usetroupe.android.ui.LauncherViewModel
 import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import dev.usetroupe.android.feature.chat.work.WorkEvent
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -298,7 +319,79 @@ class AppRoutesScreenshotTest {
     fun launcherOverChat() {
         val (hosts, sessions) = connected()
         val app = App(hosts, sessions, LastPlace(hostId = Fixtures.HOST_A, chatId = "c1"))
-        show(app, "09_launcher_quick_chat_dark") { app.vms.shell.newChat(null) }
+        show(app, "09_launcher_quick_chat_dark") {
+            app.vms.shell.onEvent(ShellEvent.SetFilter(ChatFilter.Quick))
+            composeRule.waitForIdle()
+            app.vms.shell.onEvent(ShellEvent.StartFromStarter(""))
+        }
+    }
+
+    /**
+     * Home, New chat and a chat draw one composer: the same tagged controls at the same places in
+     * the card. A screen that goes back to a toolbar of its own fails here.
+     */
+    @Test
+    fun oneComposerOnHomeNewChatAndChat() {
+        phoneWithSpeech()
+        val (hosts, sessions) = connected()
+        val ws = sessions.workspace.value as FakeWorkspace
+        ws.live("c2")
+        ws.files.skillList = listOf(AgentSkill("release-notes", "Write the release notes", "project", "/src/troupe-web/.agents/skills/release-notes/SKILL.md"))
+        listOf("c1", "c2").forEach { ws.liveControls[it] = MutableStateFlow(Fixtures.controls.copy(modes = null)) }
+        val app = App(hosts, sessions)
+        show(app, "02_home_composer_dark")
+        fun type(text: String) = app.vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft(text)))
+
+        val home = composerStates("home", ::type)
+        app.vms.shell.onEvent(ShellEvent.StartFromStarter(""))
+        composeRule.waitForIdle()
+        val newChat = composerStates("new-chat", ::type)
+        val newChatTop = inputTop()
+        app.vms.shell.onEvent(ShellEvent.SelectChat("c2"))
+        composeRule.waitForIdle()
+        val chat = composerStates("chat") { app.vms.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft(it))) }
+
+        assertEquals("Home's card is the chat's card", chat, home)
+        assertEquals("New chat's card is the chat's card", chat, newChat)
+        assertEquals("Send turns New chat into its chat without moving the composer", newChatTop, inputTop())
+    }
+
+    /** Captures idle, typing, the `/` menu and a picked skill, and returns each control's left, top, right and bottom, from the input down. */
+    private fun composerStates(screen: String, type: (String) -> Unit): Map<String, List<Int>> {
+        listOf("idle" to "", "typing" to "Fix the flaky login test", "slash" to "/").forEach { (name, text) ->
+            type(text)
+            composeRule.waitForIdle()
+            if (name == "slash") composeRule.onNodeWithTag("slash-menu").assertIsDisplayed()
+            composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/one_composer/$name-$screen.png")
+        }
+        type("Write it with /release")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("/release-notes, ", substring = true).performClick()
+        composeRule.waitForIdle()
+        val shown = composeRule.onNode(hasSetTextAction() and hasAnyAncestor(hasTestTag("composer-input")), useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertEquals("$screen draws the pill, with a no-break space for its glyph", "Write it with \u00A0release-notes ", shown)
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/one_composer/picked-$screen.png")
+        type("")
+        composeRule.waitForIdle()
+        val tags = listOf("composer-input", "composer-add", "agent-picker", "composer-mic", "composer-send")
+        val top = inputTop()
+        return tags.associateWith { tag ->
+            val at = composeRule.onNodeWithTag(tag, useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
+            listOf(at.left, at.top - top, at.right, at.bottom - top).map { it.value.roundToInt() }
+        }
+    }
+
+    /** The field's tag is on a box the card merges, so only the unmerged tree has it. */
+    private fun inputTop(): Dp = composeRule.onNodeWithTag("composer-input", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+
+    /** The mic shows only on a phone with a speech recognizer; Robolectric has none. */
+    private fun phoneWithSpeech() {
+        val recognizer = ComponentName("dev.usetroupe.test", "Recognizer")
+        shadowOf(RuntimeEnvironment.getApplication().packageManager).apply {
+            addServiceIfNotPresent(recognizer)
+            addIntentFilterForService(recognizer, IntentFilter(RecognitionService.SERVICE_INTERFACE))
+        }
     }
 
     @Test

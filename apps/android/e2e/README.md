@@ -177,7 +177,8 @@ Selector notes:
   "Computer <name>, <status>, switch computer" (the ready marker, matched as
   `(?s).*switch computer.*`), "Search chats", "Settings" (the avatar), the chips "All" and
   "<project>, <n> chats", the tabs "Chats", "Terminal", "Files" and "GitHub", and the
-  composer's "Start a task", "Agent <name>, change agent" and "Start chat". A chat row
+  composer's "Start a task", its agent pill ("<model>. <effort>. <agent>", or "Default model.
+  <agent>" while the model is not known) and "Start chat". A chat row
   reads "<title>, <status>, <project>, <time>": a tap opens it, a long press
   (`longPressOn`) opens its actions. A long press on a project chip opens the Projects
   sheet. In a chat: "Back", "More options" (the chat's actions), "Message",

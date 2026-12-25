@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,17 +65,10 @@ import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.core.design.troupeShadow
 
-/** The agent chip's spoken label, the same as Home's chip; the E2E flows match on it. */
-fun agentChipDescription(agentName: String): String = "Agent $agentName, change agent"
-
-/** The model chip's label before the chat starts and its models are known. */
-const val DEFAULT_MODEL_LABEL = "Default model"
-
 /**
  * New chat (`c-new-chat`): a 56dp bar with close and `New chat`; the project's recent chats (the
- * hero when there are none); then, above the keyboard, the composer card (banner, input, `+`, the
- * agent and model chips, Send) and the context row (project and workspace, branch). System back
- * closes it, innermost sheet first.
+ * hero when there are none); then, above the keyboard, the context row (project and workspace,
+ * branch) on the shared [Composer]. System back closes it, innermost sheet first.
  *
  * @param autoFocus focus the prompt on open so the keyboard comes up (`AgentLauncher.tsx:2012-2013`)
  */
@@ -104,47 +96,67 @@ fun NewChatLauncherScreen(
             } else {
                 RecentChats(state, onEvent, Modifier.weight(1f))
             }
-            Column(Modifier.fillMaxWidth().widthIn(max = 680.dp).padding(composerRootPadding(DockGutter, top = 6.dp))) {
-                state.menu?.let { menu ->
-                    InlineMenuPanel(
-                        menu,
-                        state.assist,
-                        onAssist = { onEvent(LauncherEvent.Assist(it)) },
-                        onPicker = { onEvent(LauncherEvent.Picker(it)) },
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                }
-                if (state.menu == null) ContextStrip(state, onEvent)
-                if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow)
-                val listening = voice.phase as? VoicePhase.Listening
-                if (listening != null) {
-                    ComposerCard {
-                        DictationPanel(voice, listening) { words -> onEvent(LauncherEvent.DraftChanged(state.draft.insertDictation(words))) }
-                    }
-                } else ComposerCard {
-                    state.banner?.let { LauncherBannerView(it, onEvent) }
-                    AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled) { onEvent(LauncherEvent.Assist(it)) }
-                    ComposerInput(
-                        draft = state.draft,
-                        placeholder = state.placeholder,
-                        enabled = state.enabled,
-                        sending = state.launching,
-                        contentDescription = "Agent prompt",
-                        editor = editor,
-                        focusRequester = focus,
-                        onDraftChange = { onEvent(LauncherEvent.DraftChanged(it)) },
-                        onSubmitShortcut = { if (state.canLaunch) onEvent(LauncherEvent.Launch) },
-                    )
-                    LauncherToolbar(state, onEvent, voice)
-                }
-            }
+            Composer(
+                state = state.card(inputLabel = "Agent prompt"),
+                onEvent = { it.toLauncher()?.let(onEvent) },
+                modifier = Modifier.widthIn(max = 680.dp).padding(composerRootPadding(ChatGutter, top = 6.dp)),
+                editor = editor,
+                voice = voice,
+                focusRequester = focus,
+                dock = { if (state.menu == null) ContextStrip(state, onEvent) },
+                band = { state.banner?.let { LauncherBannerView(it, onEvent) } },
+            )
         }
         LauncherOverlays(state, onEvent)
     }
 }
 
-/** The dock's side gutter (`.dock`: 10dp), or the side safe area when it is wider. */
-private val DockGutter = 10.dp
+/**
+ * The composer card for Home: New chat's state and events on Home's own ground, with no context
+ * strip because Home's filter chips already say where the chat goes. Home places it (keyboard,
+ * tab bar) and draws [LauncherOverlays] over the whole screen.
+ */
+@Composable
+fun HomeComposer(
+    state: LauncherUiState,
+    onEvent: (LauncherEvent) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    editor: ComposerEditor = PlainTextComposerEditor,
+    voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
+) {
+    Composer(
+        state = state.card(inputLabel = "Start a task", placeholder = if (state.enabled) placeholder else state.placeholder),
+        onEvent = { it.toLauncher()?.let(onEvent) },
+        modifier = modifier,
+        editor = editor,
+        voice = voice,
+        band = { state.banner?.let { LauncherBannerView(it, onEvent) } },
+    )
+}
+
+private fun LauncherUiState.card(inputLabel: String, placeholder: String = this.placeholder) = ComposerCardState(
+    draft = draft,
+    picker = picker,
+    assist = assist,
+    menu = menu,
+    placeholder = placeholder,
+    inputLabel = inputLabel,
+    sendMode = if (canLaunch) SendMode.Send else SendMode.SendDisabled,
+    sendLabel = "Start chat",
+    enabled = enabled,
+    sending = launching,
+)
+
+/** Null for Stop: no turn runs before the chat starts. */
+private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {
+    is ComposerCardEvent.DraftChanged -> LauncherEvent.DraftChanged(draft)
+    ComposerCardEvent.Submit -> LauncherEvent.Launch
+    ComposerCardEvent.Stop -> null
+    ComposerCardEvent.OpenAdd -> LauncherEvent.OpenAddSheet
+    is ComposerCardEvent.Assist -> LauncherEvent.Assist(event)
+    is ComposerCardEvent.Picker -> LauncherEvent.Picker(event)
+}
 
 /** `.ab`: 56dp, 8dp sides; the 44dp close in `secondary-foreground`, then the 16/22 medium title. */
 @Composable
@@ -298,62 +310,6 @@ private fun RecentRow(chat: LauncherRecentChat, onClick: () -> Unit) {
 }
 
 /**
- * The launcher's toolbar (`.cmp .tools`): `+`, the agent chip (logo, name), the model chip
- * (name), a spacer, then Send. Both chips open the agent and model sheet; the chips shrink and
- * truncate before Send moves.
- */
-@Composable
-private fun LauncherToolbar(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit, voice: VoiceInput) {
-    val focus = LocalFocusManager.current
-    val picker = state.picker
-    val open = {
-        focus.clearFocus()
-        onEvent(LauncherEvent.Picker(ModelPickerEvent.Open))
-    }
-    Row(
-        Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, bottom = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolbarIconButton(
-            icon = TroupeIcons.Plus,
-            contentDescription = "Add to chat",
-            modifier = Modifier.testTag("composer-add"),
-            enabled = state.enabled,
-            onClick = {
-                focus.clearFocus()
-                onEvent(LauncherEvent.OpenAddSheet)
-            },
-        )
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            PickerChip(
-                label = picker.agentName,
-                description = agentChipDescription(picker.agentName),
-                onClick = open,
-                logo = picker.logo,
-                showLogo = true,
-                enabled = picker.enabled,
-                modifier = Modifier.weight(1f, fill = false).testTag("agent-picker"),
-            )
-            PickerChip(
-                label = picker.label,
-                description = "Model ${picker.label}, change model",
-                onClick = open,
-                enabled = picker.enabled,
-                pending = picker.pending,
-                modifier = Modifier.weight(1f, fill = false).testTag("model-picker"),
-            )
-        }
-        if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
-        SendButton(
-            mode = if (state.canLaunch) SendMode.Send else SendMode.SendDisabled,
-            label = "Start agent chat",
-            onClick = { onEvent(LauncherEvent.Launch) },
-        )
-    }
-}
-
-/**
  * A launcher status banner: `border`/60 under it, padding 12 / 20, a 15 medium title over a 15
  * muted body; 36dp buttons (filled or outline) beside it, or under it for sign-in.
  */
@@ -423,7 +379,6 @@ fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mod
 private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val project = state.projectName ?: "Quick chat"
     val enabled = state.projects.isNotEmpty() || state.workspace != null
-    val focus = LocalFocusManager.current
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 2.dp).testTag("launcher-strip"),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -434,11 +389,7 @@ private fun ContextStrip(state: LauncherUiState, onEvent: (LauncherEvent) -> Uni
             project = project,
             detail = contextDetail(state.workspace),
             enabled = enabled,
-            // The sheet sits at the bottom of the screen, so the keyboard would cover it.
-            onClick = {
-                focus.clearFocus()
-                onEvent(LauncherEvent.OpenProjects)
-            },
+            onClick = { onEvent(LauncherEvent.OpenProjects) },
             modifier = Modifier.weight(1f, fill = false),
         )
         (contextBranch(state.workspace) ?: state.branch)?.let { StripChip(TroupeIcons.GitBranch, it, "Branch $it") }
@@ -529,21 +480,17 @@ private fun workspaceIcon(mode: WorkspaceMode): ImageVector = when (mode) {
  * workspace modes when the project is a repository), and the agent and model sheet.
  */
 @Composable
-private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
+fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
     val close = { onEvent(LauncherEvent.CloseSheet) }
-    val onAssist: (AssistEvent) -> Unit = { onEvent(LauncherEvent.Assist(it)) }
-    val pick = rememberAttachmentPickers(onAssist)
-    AddToChatSheet(
-        visible = state.sheet == LauncherSheet.Add,
+    ComposerSheets(
+        addOpen = state.sheet == LauncherSheet.Add,
         enabled = state.enabled,
+        draft = state.draft,
         assist = state.assist,
-        attached = state.draft.attachments.mapTo(HashSet()) { it.id },
-        onDismiss = close,
-        onPick = { source ->
-            close()
-            pick(source)
-        },
-        onAssist = onAssist,
+        picker = state.picker,
+        onClose = close,
+        onAssist = { onEvent(LauncherEvent.Assist(it)) },
+        onPicker = { onEvent(LauncherEvent.Picker(it)) },
     )
     val ws = state.workspace
     TroupeMobileSheet(
@@ -560,6 +507,13 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
             )
         } else {
             SheetGroup(label = if (ws != null) "Project" else null) {
+                SheetRow(
+                    title = "Quick chat",
+                    subtitle = "No project folder",
+                    icon = TroupeIcons.MessageSquare,
+                    selected = state.projectId == null,
+                    onClick = { onEvent(LauncherEvent.PickProject(null)) },
+                )
                 state.projects.forEach { project ->
                     val current = project.id == state.projectId
                     SheetRow(
@@ -587,5 +541,4 @@ private fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) ->
             }
         }
     }
-    ModelSheet(state.picker, onEvent = { onEvent(LauncherEvent.Picker(it)) })
 }

@@ -26,9 +26,10 @@ class ComposerAssistTest {
     }
 
     @Test
-    fun `no folder to search means no at menu, and a view-only composer opens none`() {
+    fun `no folder to search still opens the at menu to say so, and a view-only composer opens none`() {
         val quick = typed("see @log").let { it.copy(assist = it.assist.copy(canMention = false)) }
-        assertNull(quick.menu)
+        assertEquals(FileSearch.NoProject, (quick.menu as InlineMenu.Mention).search)
+        assertNull("Back closes it", quick.reduce(ComposerEvent.Assist(AssistEvent.DismissMenu)).menu)
         assertNull(typed("/").copy(enabled = false).menu)
     }
 
@@ -104,7 +105,7 @@ class ComposerAssistTest {
 
     @Test
     fun `a skills failure still opens the menu with the agent's commands`() {
-        val state = typed("/").let { it.copy(assist = it.assist.copy(skills = emptyList(), skillsError = "HTTP 500")) }
+        val state = typed("/").let { it.copy(assist = it.assist.copy(skills = emptyList(), skillsFailure = AssistFailure.Failed)) }
         assertEquals(listOf("Commands", "Model", "Effort", "Mode"), slash(state).sections.map { it.heading })
     }
 

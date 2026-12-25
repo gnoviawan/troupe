@@ -36,6 +36,15 @@ appId: ${APP_ID}
     timeout: 15000
 - waitForAnimationToEnd
 - tapOn: "Files"
+# A second tour finds the file that New chat was opened from.
+- extendedWaitUntil:
+    visible: "More file actions|Mention in chat"
+    timeout: 15000
+- runFlow:
+    when:
+      visible: "Mention in chat"
+    commands:
+      - pressKey: back
 - extendedWaitUntil:
     visible: "More file actions"
     timeout: 15000
@@ -43,13 +52,12 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 10000
-- tapOn: "Agent .*, change agent"
-- extendedWaitUntil:
-    visible: "Agent prompt"
-    timeout: 15000
+# New chat rises over a file, and closing it lands on Home.
+- runFlow: open-new-chat.yaml
 - waitForAnimationToEnd
 - tapOn: "Close new chat"
 - extendedWaitUntil:
     visible: "(?s).*switch computer.*"
     timeout: 15000
 - waitForAnimationToEnd
+- tapOn: "All"

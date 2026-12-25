@@ -110,6 +110,20 @@ class SpeechEngineTest {
     }
 
     @Test
+    fun aRecognizerThatDoesNotReportDownloadsIsAskedWithoutAListener() {
+        val states = mutableListOf<DownloadState>()
+        var unheard = 0
+        val listener = downloadListener(states::add) { unheard++ }
+        listener.onError(SpeechRecognizer.ERROR_CANNOT_LISTEN_TO_DOWNLOAD_EVENTS)
+        assertEquals(1, unheard)
+        assertEquals(emptyList<DownloadState>(), states)
+        listener.onProgress(40)
+        listener.onError(SpeechRecognizer.ERROR_NETWORK)
+        assertEquals(listOf(DownloadState.Running(40), DownloadState.Failed), states)
+        assertEquals(1, unheard)
+    }
+
+    @Test
     fun supportIsReadFromTheRecognizerAndSilenceMeansUnknown() {
         installRecognizer()
         val answers = mutableListOf<SpeechSupport?>()

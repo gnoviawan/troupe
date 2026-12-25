@@ -153,11 +153,4 @@ object ShellSamples {
 
     /** Terminal, Files or GitHub before its unit lands: the same shell state as Home. */
     fun stubTab(): ShellUiState = home()
-
-    /** Home's one-line composer aimed at the state's target, with Claude Code picked. */
-    fun composer(state: ShellUiState): QuickComposerUi = QuickComposerUi(
-        placeholder = state.composerTarget.placeholder,
-        agentName = "Claude Code",
-        agentLogo = claude,
-    )
 }

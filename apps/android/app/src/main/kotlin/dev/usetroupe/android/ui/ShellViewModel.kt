@@ -176,11 +176,6 @@ class ShellViewModel(
         onScreen.value = chatId
     }
 
-    /** New chat on [projectId] (a quick chat when null): Home's + and agent chip, or a send it cannot make. */
-    fun newChat(projectId: String?) {
-        _nav.tryEmit(ShellNav.NewChat(projectId))
-    }
-
     /** Re-reads the clock so Home's relative times (`now`, `5m`) move on; Home calls it when it shows. */
     fun tick() {
         ticks.value += 1

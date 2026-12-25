@@ -1,11 +1,15 @@
 package dev.usetroupe.android.feature.projects.shell
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Rule
@@ -41,8 +45,8 @@ class ShellScreenshotTest {
             HomeScreen(
                 state = state,
                 onEvent = {},
-                composer = ShellSamples.composer(state),
-                onComposer = {},
+                // The app fills this slot with the shared composer; `AppRoutesScreenshotTest` captures it.
+                composer = { modifier -> Box(modifier.fillMaxWidth().height(100.dp).background(TroupeTheme.colors.card)) },
                 accountInitials = "GN",
                 tabBar = { TroupeTabBar(current = Tab.Chats, attentionCount = state.attentionCount, onSelect = {}) },
             )

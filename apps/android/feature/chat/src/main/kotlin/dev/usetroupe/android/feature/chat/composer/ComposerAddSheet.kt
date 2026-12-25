@@ -90,7 +90,7 @@ internal fun AddToChatSheet(
         } else {
             RecentPhotoRow(recent, attached = attached, enabled = enabled)
             SectionLabel("Add")
-            AddTiles(enabled = enabled, canMention = assist.canMention, onPick = onPick, onMention = { onAssist(AssistEvent.StartMention) })
+            AddTiles(enabled = enabled, canMention = assist.canMention || assist.canPickProject, onPick = onPick, onMention = { onAssist(AssistEvent.StartMention) })
             SectionLabel("Context")
             Box(Modifier.padding(horizontal = 16.dp)) {
                 SheetGroup {
@@ -113,7 +113,7 @@ private const val SKILLS_ROUTE = "skills"
 
 /** The Context row's value: how many skills, or nothing when there are none or they failed to load. */
 private fun skillsValue(assist: ComposerAssist): String? = when {
-    assist.skillsError != null -> "Couldn't load"
+    assist.skillsFailure == AssistFailure.Failed -> "Couldn't load"
     assist.skills.isEmpty() -> null
     assist.skills.size == 1 -> "1 skill"
     else -> "${assist.skills.size} skills"
@@ -133,10 +133,10 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun SkillsAndCommands(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     CommandSearchField(assist.local.sheetQuery, onChange = { onAssist(AssistEvent.SheetQuery(it)) })
-    assist.skillsError?.let { SkillsError(it, Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) }
     val items = assist.sheetItems
     if (items.isEmpty()) {
-        MenuNote(slashEmptyText(assist, assist.local.sheetQuery), Modifier.padding(horizontal = 20.dp, vertical = 14.dp))
+        slashEmptyText(assist, assist.local.sheetQuery)?.let { MenuNote(it, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) }
+        SkillsNote(assist, onAssist)
         return
     }
     listOf("Skills" to items.filterIsInstance<SlashItem.Skill>(), "Commands" to items.filterIsInstance<SlashItem.Command>())
@@ -155,6 +155,7 @@ private fun SkillsAndCommands(assist: ComposerAssist, enabled: Boolean, onAssist
                 }
             }
         }
+    SkillsNote(assist, onAssist)
 }
 
 private val PhotoShape = RoundedCornerShape(12.dp)
@@ -246,9 +247,10 @@ private fun RecentPhotoTile(photo: RecentPhoto, index: Int, picked: Boolean, ena
     }
 }
 
-/** What an empty Commands list says. */
-internal fun slashEmptyText(assist: ComposerAssist, filter: String): String = when {
+/** What an empty Commands list says; null when [SkillsNote] already says all there is to say. */
+internal fun slashEmptyText(assist: ComposerAssist, filter: String): String? = when {
     filter.isNotBlank() -> "No commands or skills match “$filter”"
+    assist.beforeSession && assist.skillsFailure != null -> null
     assist.beforeSession -> "No skills on this computer. The agent's commands show once the chat starts."
     else -> "This agent has not listed any commands yet."
 }

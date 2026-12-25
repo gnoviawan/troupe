@@ -28,6 +28,9 @@ object WorkspaceCodes {
     /** The write guard refused this peer (`fs_api.rs:253-414`, `git_api.rs:187-224`). */
     const val FORBIDDEN = "FORBIDDEN"
 
+    /** A host older than this app refused to bridge the route (`src-tauri/src/web/router/http_bridge.rs:39`). */
+    const val ROUTE_REFUSED = "HTTP_INVOKE_ROUTE_REFUSED"
+
     /** No answer reached the phone (socket closed, timed out, or not connected). */
     const val UNREACHABLE = "UNREACHABLE"
 

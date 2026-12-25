@@ -32,6 +32,7 @@ import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.domain.StopResult
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
@@ -135,7 +136,21 @@ interface HostWorkspace {
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
-    suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks? = null): NewChatResult
+    /** [effort] is the agent's thought-level option id and the picked value. */
+    suspend fun newChat(
+        project: Project?,
+        entry: ComposerAgentEntry,
+        draft: String,
+        modelId: String?,
+        blocks: PromptBlocks? = null,
+        effort: Pair<String, JsonPrimitive>? = null,
+    ): NewChatResult
+
+    /**
+     * The model and options [chatId] last ran with, read from its history without opening it.
+     * [controls] has them only for a chat this phone opened; null when the host kept none.
+     */
+    suspend fun storedControls(chatId: SessionId): SessionControls? = null
 
     suspend fun reopen(chat: ChatSummary): ReopenResult
 
@@ -253,7 +268,12 @@ class DomainWorkspace(
         draft: String,
         modelId: String?,
         blocks: PromptBlocks?,
-    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks)
+        effort: Pair<String, JsonPrimitive>?,
+    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks, configOption = effort)
+
+    // Not seeded into the picker: held controls win over a page, so a stale one would stick.
+    override suspend fun storedControls(chatId: SessionId): SessionControls? =
+        link.pageTail(chatId, limit = 1)?.let { SessionControls(models = it.models, modes = it.modes, configOptions = it.configOptions.orEmpty()) }
 
     override suspend fun reopen(chat: ChatSummary): ReopenResult = domain.actions.openChat(chat)
 

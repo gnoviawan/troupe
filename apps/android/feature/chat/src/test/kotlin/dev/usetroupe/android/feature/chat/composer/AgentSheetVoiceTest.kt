@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.onNodeWithText
@@ -122,6 +123,28 @@ class AgentSheetVoiceTest {
         tap("voice-use")
         assertEquals(listOf<ComposerEvent>(ComposerEvent.DraftChanged(ComposerDraft("Now run the tests"))), events)
         assertTrue(events.none { it == ComposerEvent.Send })
+    }
+
+    @Test
+    fun newChatDictatesInTheSamePanel() = launcherDictates { voice, onEvent ->
+        NewChatLauncherScreen(spoken, onEvent, autoFocus = false, voice = voice)
+    }
+
+    @Test
+    fun homeDictatesInTheSamePanel() = launcherDictates { voice, onEvent ->
+        HomeComposer(spoken, onEvent, placeholder = "Start a task", voice = voice)
+    }
+
+    private val spoken = PickerFakes.newChat.copy(draft = ComposerDraft("Now"))
+
+    private fun launcherDictates(screen: @Composable (VoiceInput, (LauncherEvent) -> Unit) -> Unit) {
+        val asked = mutableListOf<LauncherEvent>()
+        val voice = StaticVoiceInput(VoicePhase.Listening(text = "run the tests"), PickerFakes.dictationLanguages)
+        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { screen(voice) { asked += it } } }
+        composeRule.onNodeWithText("run the tests", useUnmergedTree = true).assertExists()
+        composeRule.onAllNodesWithText("ID", useUnmergedTree = true).assertCountEquals(1)
+        tap("voice-use")
+        assertEquals(listOf<LauncherEvent>(LauncherEvent.DraftChanged(ComposerDraft("Now run the tests"))), asked)
     }
 
     /** A recognizer the test can watch: the calls it got, in order. */

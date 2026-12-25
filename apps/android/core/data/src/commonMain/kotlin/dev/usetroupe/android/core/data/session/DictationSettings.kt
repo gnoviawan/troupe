@@ -4,10 +4,12 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 
 /** The language the user dictates in. Not secret, not synced. */
 interface DictationSettings {
@@ -37,7 +39,8 @@ class DataStoreDictationSettings private constructor(
 
     override suspend fun setLanguage(tag: String) {
         current.value = tag
-        dataStore.edit { it[KEY_DICTATION_LANGUAGE] = tag }
+        // The screen that asked can close before the write is done.
+        withContext(NonCancellable) { dataStore.edit { it[KEY_DICTATION_LANGUAGE] = tag } }
     }
 
     companion object {

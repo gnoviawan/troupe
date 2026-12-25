@@ -2,10 +2,12 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
@@ -27,7 +29,7 @@ class PickerScreenshotTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
+    private fun capture(name: String, dark: Boolean, content: @Composable BoxScope.() -> Unit) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
                 Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
@@ -85,6 +87,17 @@ class PickerScreenshotTest {
 
     @Test fun h1Partial() = composer("h1-partial", PickerFakes.idle, voice = listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"))
 
+    @Test fun h1PartialNewChat() = capture("h1-partial-new-chat", dark = true) {
+        NewChatLauncherScreen(PickerFakes.newChat, onEvent = {}, autoFocus = false, voice = partial)
+    }
+
+    @Test fun h1PartialHome() = capture("h1-partial-home", dark = true) {
+        HomeComposer(PickerFakes.newChat, onEvent = {}, placeholder = "Start a task", voice = partial, modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp))
+    }
+
+    private val partial
+        get() = StaticVoiceInput(listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"), PickerFakes.dictationLanguages)
+
     @Test fun h1PartialLight() =
         composer("h1-partial-light", PickerFakes.idle, dark = false, voice = listening.copy(text = "Perbaiki footer di halaman login,", partial = "lalu jalankan"))
 
@@ -102,6 +115,8 @@ class PickerScreenshotTest {
     @Test fun voiceOffline() = problem("voice-offline", VoiceProblem.Offline)
 
     @Test fun voiceBusy() = problem("voice-busy", VoiceProblem.Busy)
+
+    @Test fun voiceNotAllowed() = problem("voice-not-allowed", VoiceProblem.NotAllowed)
 
     private fun problem(name: String, problem: VoiceProblem, text: String = "Perbaiki footer di halaman login") =
         composer(name, PickerFakes.idle, voice = listening.copy(text = text, problem = problem))

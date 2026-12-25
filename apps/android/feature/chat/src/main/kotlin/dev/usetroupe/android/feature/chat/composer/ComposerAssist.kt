@@ -26,7 +26,17 @@ sealed interface FileSearch {
     data class Done(val query: String, val files: List<FileMention>) : FileSearch
 
     @Immutable
-    data class Failed(val query: String, val message: String) : FileSearch
+    data class Failed(val query: String, val failure: AssistFailure) : FileSearch
+
+    /** A quick chat: there is no project folder to search. */
+    data object NoProject : FileSearch
+}
+
+/** Why a menu's host read failed. The host's own words go to the log, never to the screen. */
+enum class AssistFailure {
+    /** An older host refuses the route, so asking again cannot help. */
+    HostTooOld,
+    Failed,
 }
 
 /** The sheet's search text, a dismissed menu and the attach refusal: what this device keeps. */
@@ -49,10 +59,12 @@ data class ComposerAssist(
     val projectName: String? = null,
     /** False when there is no folder to search (a quick chat with no project). */
     val canMention: Boolean = false,
+    /** The chat has not started, so a project can still be picked for it. */
+    val canPickProject: Boolean = false,
     val commands: List<AvailableCommand> = emptyList(),
     val skills: List<AgentSkill> = emptyList(),
-    /** Why `GET /skills` failed; the `/` menu and the sheet say so instead of listing no skills. */
-    val skillsError: String? = null,
+    /** Set when `GET /skills` failed; the `/` menu and the sheet say so under the commands. */
+    val skillsFailure: AssistFailure? = null,
     /** No chat session yet (new chat): the agent has listed no commands, so only skills show. */
     val beforeSession: Boolean = false,
     val files: FileSearch = FileSearch.Idle,
@@ -68,10 +80,8 @@ data class ComposerAssist(
     fun inlineMenu(draft: ComposerDraft, picker: ModelPickerState): InlineMenu? {
         val caret = draft.caret ?: return null
         val text = draft.triggerText
-        if (canMention) {
-            findMentionTrigger(text, caret)?.let { trigger ->
-                return if (trigger.start == local.dismissedAt) null else InlineMenu.Mention(trigger, searchFor(trigger.query))
-            }
+        findMentionTrigger(text, caret)?.let { trigger ->
+            return if (trigger.start == local.dismissedAt) null else InlineMenu.Mention(trigger, searchFor(trigger.query))
         }
         val slash = findSlashTrigger(text, caret) ?: return null
         if (slash.start == local.dismissedAt) return null
@@ -128,6 +138,7 @@ data class ComposerAssist(
 
     /** The search state for [query]: an answer for an older query still reads as loading. */
     private fun searchFor(query: String): FileSearch = when {
+        !canMention -> FileSearch.NoProject
         query.isEmpty() -> FileSearch.Idle
         files is FileSearch.Done && files.query == query -> files
         files is FileSearch.Failed && files.query == query -> files
@@ -217,6 +228,13 @@ sealed interface AssistEvent {
     /** Back over an open menu. */
     data object DismissMenu : AssistEvent
 
+    /** "Pick a project" in the `@` menu of a chat that has none. */
+    data object PickProject : AssistEvent
+
+    /** Ask the host again after a failed read; the view model runs it. */
+    data object RetrySkills : AssistEvent
+    data object RetrySearch : AssistEvent
+
     /** The pick goes into the draft, so the sheet it came from closes. */
     val closesSheet: Boolean get() = this is PickSlash || this is StartMention
 }
@@ -249,10 +267,11 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     }
     AssistEvent.DismissMenu -> {
         val at = draft.caret?.let { caret ->
-            findMentionTrigger(draft.triggerText, caret)?.takeIf { canMention }?.start ?: findSlashTrigger(draft.triggerText, caret)?.start
+            findMentionTrigger(draft.triggerText, caret)?.start ?: findSlashTrigger(draft.triggerText, caret)?.start
         } ?: local.dismissedAt
         AssistResult(draft, local.copy(dismissedAt = at))
     }
+    AssistEvent.PickProject, AssistEvent.RetrySkills, AssistEvent.RetrySearch -> AssistResult(draft, local)
 }
 
 /**

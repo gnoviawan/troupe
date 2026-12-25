@@ -13,7 +13,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import dev.usetroupe.android.feature.chat.composer.DEFAULT_MODEL_LABEL
+import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -23,13 +23,13 @@ import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.composer.LauncherUiState
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.reduce
-import dev.usetroupe.android.feature.projects.shell.ComposerTarget
-import dev.usetroupe.android.feature.projects.shell.QuickComposerUi
 import dev.usetroupe.android.feature.projects.shell.RowStatus
 import dev.usetroupe.android.feature.projects.shell.rowTime
+import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.SessionPort
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
@@ -41,14 +41,19 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.dropWhile
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonPrimitive
 
 /** Where the launcher goes next. */
 sealed interface LauncherNav {
@@ -59,9 +64,6 @@ sealed interface LauncherNav {
 
     /** A recent chat was tapped: show it in place of the launcher. */
     data class OpenChat(val chatId: String) : LauncherNav
-
-    /** Send failed; the launcher's banner says why, so Home's composer hands over to it. */
-    data object Failed : LauncherNav
 }
 
 private data class LauncherLocal(
@@ -70,7 +72,9 @@ private data class LauncherLocal(
     val draft: ComposerDraft = ComposerDraft(),
     val sheet: LauncherSheet? = null,
     val agentKey: String? = null,
+    /** The picks for the next chat; null keeps what the agent's last chat ran with. */
     val modelId: String? = null,
+    val effort: String? = null,
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
@@ -85,11 +89,33 @@ private data class LauncherData(
     val chats: List<ChatSummary> = emptyList(),
 )
 
+/** The controls of [configId]'s newest chat on [host]. Two computers can share an agent's id. */
+private data class LastUsed(val host: HostWorkspace, val configId: String, val controls: SessionControls)
+
+private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
+
+/**
+ * The last chat's model and effort with this launcher's picks over them. Its mode and switches stay
+ * behind: a new chat starts on the agent's own mode, so Bypass is never carried over unseen.
+ */
+private fun SessionControls.beforeStart(modelId: String?, effort: String?): SessionControls {
+    val model = modelId?.takeIf { id -> modelChoices.any { it.first == id } }
+    val effortId = thoughtLevelOption?.id
+    return SessionControls(
+        models = models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
+        configOptions = listOfNotNull(modelOption, thoughtLevelOption).map { option ->
+            val pick = if (option.id == effortId) effort else model
+            if (pick == null) option else option.copy(currentValue = JsonPrimitive(pick))
+        },
+    )
+}
+
 /**
  * The new-chat launcher: pick a project and an agent, type, Send. Nothing is created until
  * Send ([LauncherEvent.Launch]); then W2 `newChat` spawns (or reuses) the agent, creates the
  * session and sends the draft as its first prompt. Never an empty chat first. Above the
- * composer it lists the target's latest chats from the chat index the shell reads too.
+ * composer it lists the target's latest chats from the chat index the shell reads too. Home's
+ * composer runs on the same state.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LauncherViewModel(
@@ -122,25 +148,54 @@ class LauncherViewModel(
         ws to projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
     }.distinctUntilChanged().mapLatest { (ws, path) ->
         if (ws == null || path == null) null else (ws.files.commitContext(path) as? WorkspaceResult.Ok)?.value?.branch
-    }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    private val where: Flow<Pair<String?, String?>> = combine(computerName, branch) { c, b -> c to b }
+    /**
+     * What the picked agent's newest chat on this host runs with. The host lists an agent's models
+     * only with a session, so this is what lets the pill name the model and effort before Send.
+     */
+    private val lastUsed: Flow<LastUsed?> = combine(sessions.workspace, data, local.map { it.agentKey }.distinctUntilChanged()) { ws, d, key ->
+        val configId = selectedEntry(d.entries, key)?.configId
+        Triple(ws, configId, configId?.let { id -> d.chats.filter { it.agentConfigId == id }.maxByOrNull { it.lastAt }?.id })
+    }.distinctUntilChanged().transformLatest<_, LastUsed?> { (ws, configId, chatId) ->
+        if (ws == null || configId == null || chatId == null) {
+            emit(null)
+            return@transformLatest
+        }
+        // The phone keeps the controls of a chat it closed, and they no longer follow the host, so
+        // they only fill in until the stored ones arrive.
+        val held = ws.controls(chatId)
+        val first = held.value
+        if (first.known) emit(LastUsed(ws, configId, first))
+        val stored = ws.storedControls(chatId)?.takeIf { it.known }
+        if (stored != null || !first.known) emit(stored?.let { LastUsed(ws, configId, it) })
+        emitAll(held.dropWhile { it == first }.filter { it.known }.map { LastUsed(ws, configId, it) })
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    private val hostFacts = combine(computerName, branch, lastUsed) { computer, branch, last -> Triple(computer, branch, last) }
 
     private val menus = combine(assistSource.skills, assistSource.files) { skills, files -> skills to files }
 
-    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, where) { d, l, ws, (skills, files), (computer, branch) ->
-        stateOf(d, l, connected = ws != null, skills = skills, files = files).copy(computerName = computer, branch = branch)
+    val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), (computer, branch, last) ->
+        stateOf(d, l, connected = ws != null, skills = skills, files = files, last = last?.takeIf { it.host === ws }).copy(computerName = computer, branch = branch)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**
      * Opens the launcher on [projectId], or a quick chat when null. The draft follows a new target
-     * (Home's composer types before it picks where); [draft] replaces it, as a starter does.
+     * (Home can type before it picks where), and so do the agent, model and effort picks. A
+     * [draft] replaces it, as a starter does.
      */
     fun open(projectId: String?, draft: String? = null) {
         if (opened && local.value.projectId == projectId && draft == null) return
         opened = true
         local.update {
-            LauncherLocal(projectId = projectId, agentKey = it.agentKey, draft = draft?.let(::ComposerDraft) ?: it.draft)
+            LauncherLocal(
+                projectId = projectId,
+                agentKey = it.agentKey,
+                modelId = it.modelId,
+                effort = it.effort,
+                draft = draft?.let(::ComposerDraft) ?: it.draft,
+            )
         }
     }
 
@@ -160,21 +215,21 @@ class LauncherViewModel(
             )
         }
         when (event) {
+            is LauncherEvent.Assist -> assistSource.onEvent(event.event)
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
             is LauncherEvent.PickProject -> local.update { it.copy(projectId = event.projectId, error = null) }
             is LauncherEvent.Picker -> when (val e = event.event) {
-                is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, modelId = null, error = null) }
+                is ModelPickerEvent.PickAgent -> local.update { it.copy(agentKey = e.agentId, modelId = null, effort = null, error = null) }
                 is ModelPickerEvent.SelectModel -> local.update { it.copy(modelId = e.modelId) }
+                // Effort is the one option the picker offers before a chat starts.
+                is ModelPickerEvent.SetOption -> local.update { it.copy(effort = e.value) }
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {
                 when (val composed = current.draft.prompt(current.assist.skills)) {
                     ComposeResult.Empty -> Unit
-                    is ComposeResult.MissingSkill -> {
-                        local.update { it.copy(error = composed.message) }
-                        _nav.tryEmit(LauncherNav.Failed)
-                    }
-                    is ComposeResult.Ready -> launch(composed.prompt)
+                    is ComposeResult.MissingSkill -> local.update { it.copy(error = composed.message) }
+                    is ComposeResult.Ready -> launch(composed.prompt, current.picker)
                 }
             }
             is LauncherEvent.BannerActionTapped -> if (event.label == "Retry") viewModelScope.launch { sessions.workspace.value?.refresh() }
@@ -183,46 +238,49 @@ class LauncherViewModel(
         }
     }
 
-    private fun launch(prompt: OutgoingPrompt) {
+    /** Starts the chat on exactly what the pill shows ([picker]). */
+    private fun launch(prompt: OutgoingPrompt, picker: ModelPickerState) {
         val ws = sessions.workspace.value ?: return
         val l = local.value
         val entry = selectedEntry(ws.agentEntries.value, l.agentKey) ?: return
         val project = l.projectId?.let { id -> ws.projects.value.projects.firstOrNull { it.id.value == id } }
+        val modelId = (picker.models as? ModelListState.Loaded)?.currentModelId
+        val effort = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull()?.let { it.id to JsonPrimitive(it.value) }
         local.update { it.copy(launching = true, error = null) }
         viewModelScope.launch {
-            when (val result = ws.newChat(project, entry, prompt.text, l.modelId, prompt.blocks)) {
+            when (val result = ws.newChat(project, entry, prompt.text, modelId, prompt.blocks, effort)) {
                 is NewChatResult.Started -> {
                     local.update { it.copy(launching = false, draft = ComposerDraft()) }
                     _nav.emit(LauncherNav.Started(result.chatId.value))
                 }
-                is NewChatResult.Failed -> {
+                is NewChatResult.Failed ->
                     local.update { it.copy(launching = false, error = result.message ?: "The agent did not start.") }
-                    _nav.emit(LauncherNav.Failed)
-                }
             }
         }
     }
 
-    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: SkillsLoad, files: FileSearch): LauncherUiState {
+    private fun stateOf(d: LauncherData, l: LauncherLocal, connected: Boolean, skills: SkillsLoad, files: FileSearch, last: LastUsed?): LauncherUiState {
         val projects = d.projects
         val entries = d.entries
         val entry = selectedEntry(entries, l.agentKey)
         val project = l.projectId?.let { id -> projects.projects.firstOrNull { it.id.value == id } }
+        val controls = last?.takeIf { it.configId == entry?.configId }?.controls?.beforeStart(l.modelId, l.effort) ?: SessionControls()
         val picker = ChatMapping.picker(
             agentKey = entry?.configId.orEmpty(),
             agentName = entry?.name ?: "Agent",
-            controls = SessionControls(),
+            controls = controls,
             entries = entries,
             enabled = connected,
             emptyChat = true,
-        ).copy(
-            // The host lists models only for a running session; the chat starts on the default.
-            label = DEFAULT_MODEL_LABEL,
-            models = ModelListState.UntilStart,
-            sheetOpen = l.pickerOpen,
-            path = l.pickerPath,
-            query = l.pickerQuery,
-        )
+        ).let { known ->
+            known.copy(
+                // No chat on this agent yet: it starts on its default model.
+                models = if (known.models is ModelListState.Loaded) known.models else ModelListState.UntilStart,
+                sheetOpen = l.pickerOpen,
+                path = l.pickerPath,
+                query = l.pickerQuery,
+            )
+        }
         val banner = l.error?.let { LauncherBanner.setupFailed(entry?.name ?: "Agent", "Could not start", it) }
             ?: ChatMapping.banner(entry)
         return LauncherUiState(
@@ -242,7 +300,8 @@ class LauncherViewModel(
                 projectName = project?.name,
                 canMention = project?.path != null,
                 skills = skills.skills,
-                skillsError = skills.error,
+                canPickProject = true,
+                skillsFailure = skills.failure,
                 beforeSession = true,
                 files = files,
                 local = l.assist,
@@ -251,20 +310,6 @@ class LauncherViewModel(
     }
 
     companion object {
-        /**
-         * Home's one-line composer over the launcher's state. Send stays on with text, so a send
-         * the launcher cannot make (agent not ready) opens New chat, where the banner says why.
-         */
-        fun quick(state: LauncherUiState, target: ComposerTarget): QuickComposerUi = QuickComposerUi(
-            text = state.draft.text,
-            placeholder = if (state.enabled) target.placeholder else state.placeholder,
-            agentName = state.picker.agentName,
-            agentLogo = state.picker.agents.firstOrNull { it.id == state.picker.agentId }?.logo,
-            enabled = state.enabled,
-            canSend = state.enabled && !state.draft.isBlank && !state.launching,
-            sending = state.launching,
-        )
-
         /** How many recent chats New chat lists. */
         const val RECENT_LIMIT = 3
 

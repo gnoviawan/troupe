@@ -51,6 +51,13 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.data.host.StoredRoute
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ConfigOptionCategory
+import dev.usetroupe.android.core.model.ConfigSelectEntry
+import dev.usetroupe.android.core.model.SessionConfigOption
+import dev.usetroupe.android.core.model.SessionMode
+import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.model.SessionModel
+import dev.usetroupe.android.core.model.SessionModelState
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.PersistedSessionStatus
 import dev.usetroupe.android.core.model.ProjectId
@@ -140,6 +147,22 @@ object Fixtures {
         config = StoredAgentConfig(id = "acp-registry:claude-acp", name = "Claude Code", command = "npx"),
         status = AgentStatus.Ready,
         stored = true,
+    )
+
+    /** A session on Sonnet with High effort and Bypass permissions, as a chat's history page carries it. */
+    val controls = SessionControls(
+        models = SessionModelState("sonnet", listOf(SessionModel("sonnet", "Sonnet 5.5"), SessionModel("opus", "Opus 5.5"))),
+        modes = SessionModeState("bypassPermissions", listOf(SessionMode("default", "Ask first"), SessionMode("bypassPermissions", "Bypass permissions"))),
+        configOptions = listOf(
+            SessionConfigOption(
+                id = "thought_level",
+                name = "Thinking",
+                category = ConfigOptionCategory("thought_level"),
+                type = SessionConfigOption.TYPE_SELECT,
+                currentValue = JsonPrimitive("high"),
+                options = listOf(ConfigSelectEntry.Option("low", "Low"), ConfigSelectEntry.Option("high", "High")),
+            ),
+        ),
     )
 
     /** A second Ready agent, for switching a chat. */
@@ -507,7 +530,21 @@ class FakeWorkspace(
 
     override fun prompt(chatId: SessionId): StateFlow<PromptState> = prompts.getOrPut(chatId.value) { MutableStateFlow(PromptState()) }
 
-    override fun controls(chatId: SessionId): StateFlow<SessionControls> = MutableStateFlow(SessionControls())
+    /** Live controls of the chats this phone opened, by chat id. */
+    val liveControls = mutableMapOf<String, MutableStateFlow<SessionControls>>()
+
+    override fun controls(chatId: SessionId): StateFlow<SessionControls> = liveControls.getOrPut(chatId.value) { MutableStateFlow(SessionControls()) }
+
+    /** What the host kept with each chat's history, by chat id. */
+    val historyControls = mutableMapOf<String, SessionControls>()
+
+    /** Holds the answer to a [storedControls] read back. */
+    var beforeStoredControls: suspend () -> Unit = {}
+
+    override suspend fun storedControls(chatId: SessionId): SessionControls? {
+        beforeStoredControls()
+        return historyControls[chatId.value]
+    }
 
     override fun agentFor(chatId: SessionId): AgentId? = agents[chatId.value]
 
@@ -609,9 +646,20 @@ class FakeWorkspace(
     /** The blocks each [newChat] carried, in [newChats]'s order. */
     val newChatBlocks = mutableListOf<PromptBlocks?>()
 
-    override suspend fun newChat(project: Project?, entry: ComposerAgentEntry, draft: String, modelId: String?, blocks: PromptBlocks?): NewChatResult {
+    /** The (model id, effort) each [newChat] asked for, in [newChats]'s order. */
+    val newChatPicks = mutableListOf<Pair<String?, Pair<String, JsonPrimitive>?>>()
+
+    override suspend fun newChat(
+        project: Project?,
+        entry: ComposerAgentEntry,
+        draft: String,
+        modelId: String?,
+        blocks: PromptBlocks?,
+        effort: Pair<String, JsonPrimitive>?,
+    ): NewChatResult {
         newChats += project to draft
         newChatBlocks += blocks
+        newChatPicks += modelId to effort
         return newChatResult
     }
 
