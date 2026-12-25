@@ -35,19 +35,22 @@ const world = await createWorld({ port, root: path.join(disk, 'world'), binary }
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome' })
 const { ws, chat } = world
 const PLAN_REPLY = 'Here is the plan for the router work.'
+const LOST_PROMPT = 'A long prompt that no longer fits.'
 
 const until = async (ms: number, test: () => Promise<boolean>) => {
   for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(120)) if (await test()) return true
   return false
 }
-const read = async () => {
+const ask = async (command: string, args: object) => {
   try {
-    const tail = (await ws.request('get_session_payload_tail', { sessionId: chat.sessionId, limit: 200 })) as { messages: unknown[] }
-    return { messages: tail.messages.length, savedPlanReply: JSON.stringify(tail.messages).includes(PLAN_REPLY) }
+    const { messages } = (await ws.request(command, { sessionId: chat.sessionId, ...args })) as { messages: unknown[] }
+    const has = (text: string) => JSON.stringify(messages).includes(text)
+    return { messages: messages.length, promptSentWhileFull: has(LOST_PROMPT), planReply: has(PLAN_REPLY) }
   } catch (error) {
     return { refused: (error as Error).message }
   }
 }
+const read = async () => ({ tail: await ask('get_session_payload_tail', { limit: 200 }), full: await ask('get_session_payload', {}) })
 const filler = path.join(disk, 'filler')
 const fill = () => {
   const file = openSync(filler, 'w')
@@ -63,19 +66,21 @@ try {
 
   fill()
   const turnId = commandId('turn')
-  const text = `A long prompt that no longer fits. ${'x'.repeat(100_000)}`
+  const text = `${LOST_PROMPT} ${'x'.repeat(100_000)}`
   const sent = ws.request('send_prompt', { ...chat, text, turnId }, { commandId: turnId, timeoutMs: 15_000 })
   say('1. a prompt while the disk is full', await sent.then(() => 'answered', (error: Error) => error.message.slice(0, 200)))
   say('2. the chat while the disk is full', await read())
 
   rmSync(filler)
-  await Bun.sleep(1_000)
-  say('3. the chat once there is space again', await read())
+  const freed = Date.now()
+  const healed = await until(10_000, async () => !('refused' in (await ask('get_session_payload', {}))))
+  say('3. a full read works again, without a new prompt', healed ? `after ${((Date.now() - freed) / 1000).toFixed(1)} s` : 'not within 10 s')
+  say('4. the chat once there is space again', await read())
 
   const planTurn = commandId('turn')
   const plan = ws.request('send_prompt', { ...chat, text: 'matrix plan', turnId: planTurn }, { commandId: planTurn, timeoutMs: 15_000 })
-  say('4. the next prompt, from the device that kept the chat open', await plan.then(() => 'answered', (error: Error) => error.message.slice(0, 200)))
-  say('5. the chat after that prompt', await read())
+  say('5. the next prompt, from the device that kept the chat open', await plan.then(() => 'answered', (error: Error) => error.message.slice(0, 200)))
+  say('6. the chat after that prompt', await read())
 
   const ctx = await browser.newContext({
     viewport: { width: 1180, height: 760 }, deviceScaleFactor: 1.5, colorScheme: 'dark', reducedMotion: 'reduce', serviceWorkers: 'block'
@@ -94,7 +99,7 @@ try {
   await page.waitForTimeout(1_000)
   await page.screenshot({ path: path.join(out, 'opened.png') })
   const shown = await screen()
-  say('6. a web client opens the chat', { failedToRestore: /Failed to restore chat/.test(shown), planReplyOnScreen: shown.includes(PLAN_REPLY) })
+  say('7. a web client opens the chat', { failedToRestore: /Failed to restore chat/.test(shown), planReplyOnScreen: shown.includes(PLAN_REPLY) })
 } finally {
   await Bun.write(path.join(out, 'result.json'), JSON.stringify(results, null, 2))
   await browser.close()

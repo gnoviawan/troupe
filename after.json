@@ -1,23 +1,54 @@
 {
   "0. the chat, with a healthy disk": {
-    "messages": 11,
-    "savedPlanReply": false
+    "tail": {
+      "messages": 11,
+      "promptSentWhileFull": false,
+      "planReply": false
+    },
+    "full": {
+      "messages": 11,
+      "promptSentWhileFull": false,
+      "planReply": false
+    }
   },
   "1. a prompt while the disk is full": "ws send_prompt: not_implemented: failed to flush session history: session persistence unhealthy: session persistence io error: No space left on device (os error 28)",
   "2. the chat while the disk is full": {
-    "messages": 11,
-    "savedPlanReply": false
+    "tail": {
+      "messages": 11,
+      "promptSentWhileFull": false,
+      "planReply": false
+    },
+    "full": {
+      "refused": "ws get_session_payload: unsupported: failed to read session payload"
+    }
   },
-  "3. the chat once there is space again": {
-    "messages": 11,
-    "savedPlanReply": false
+  "3. a full read works again, without a new prompt": "after 2.1 s",
+  "4. the chat once there is space again": {
+    "tail": {
+      "messages": 13,
+      "promptSentWhileFull": true,
+      "planReply": false
+    },
+    "full": {
+      "messages": 13,
+      "promptSentWhileFull": true,
+      "planReply": false
+    }
   },
-  "4. the next prompt, from the device that kept the chat open": "answered",
-  "5. the chat after that prompt": {
-    "messages": 13,
-    "savedPlanReply": true
+  "5. the next prompt, from the device that kept the chat open": "answered",
+  "6. the chat after that prompt": {
+    "tail": {
+      "messages": 15,
+      "promptSentWhileFull": true,
+      "planReply": true
+    },
+    "full": {
+      "messages": 15,
+      "promptSentWhileFull": true,
+      "planReply": true
+    }
   },
-  "6. a web client opens the chat": {
+  "7. a web client opens the chat": {
     "failedToRestore": false,
     "planReplyOnScreen": true
   }
