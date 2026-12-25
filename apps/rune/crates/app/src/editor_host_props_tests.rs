@@ -300,8 +300,9 @@ impl World {
                 continue;
             }
             let kept = self.text(*file).is_some_and(|text| text.contains(*letter));
-            let sent = self.wire.iter().any(|request| matches!(request, Request::Write { content, .. } if content.contains(*letter)));
-            let stored = self.disk.values().any(|text| text.contains(*letter));
+            let own = |path: &str, text: &str| Self::file_of(path) == *file && text.contains(*letter);
+            let sent = self.wire.iter().any(|request| matches!(request, Request::Write { path, content, .. } if own(path, content)));
+            let stored = self.disk.iter().any(|(path, text)| own(path, text));
             prop_assert!(kept || sent || stored, "{letter} of {} is lost", NAMES[*file]);
         }
         Ok(())

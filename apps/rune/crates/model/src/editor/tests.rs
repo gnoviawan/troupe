@@ -312,6 +312,27 @@ fn a_second_read_never_replaces_the_buffer_of_an_open_file() {
 }
 
 #[test]
+fn a_second_read_updates_an_open_file_without_edits() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("older", 1.0));
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("newer", 2.0)) }, 0.0);
+    assert_eq!(docs.docs[PATH].editor.text(), "newer");
+    assert_eq!(docs.docs[PATH].hash, Some(sha256_hex("newer")));
+}
+
+#[test]
+fn another_try_after_a_failed_overwrite_still_overwrites() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("disk", 1.0));
+    type_text(&mut docs, "!");
+    let write = [Effect::Write { path: PATH.into(), content: "disk!".into(), expected: None }];
+    assert_eq!(step(&mut docs, Event::Overwrite { path: PATH.into() }, 0.0), write);
+    let failed = Err(("WRITE_ERROR".into(), "disk full".into()));
+    step(&mut docs, Event::Written { path: PATH.into(), content: "disk!".into(), result: failed }, 0.0);
+    assert_eq!(step(&mut docs, Event::Save { path: PATH.into() }, 0.0), write);
+}
+
+#[test]
 fn a_file_renamed_while_it_loads_is_read_at_its_new_path() {
     let mut docs = Docs::default();
     step(&mut docs, Event::Open { path: "/p/a".into(), draft: None }, 0.0);

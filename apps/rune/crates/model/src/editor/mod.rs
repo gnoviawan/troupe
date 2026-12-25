@@ -287,10 +287,10 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
-            // The read of a tab that was closed and opened again answers too. The file is
-            // open by then, and may hold edits.
+            // A tab closed while it loaded and opened again has two reads on the wire. The
+            // later answer is news of an open file, which may hold edits by now.
             if doc.load == Load::Ready {
-                return vec![log(Level::Info, format!("editor ignored a second read of {}", name(&path)))];
+                return step(docs, Event::Refreshed { path, result }, now);
             }
             match result {
                 Ok(read) => load(doc, read),
@@ -497,10 +497,13 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
         }
         return vec![Effect::Saved { path, clean: true, wrote: false }];
     }
+    // The same for a file with edits: another try after a failure keeps the user's choice.
+    if overwrite {
+        doc.hash = None;
+    }
     let content = doc.disk_text();
     doc.saving = Some(content.clone());
-    let expected = if overwrite { None } else { doc.hash.clone() };
-    vec![Effect::Write { path, content, expected }]
+    vec![Effect::Write { path, content, expected: doc.hash.clone() }]
 }
 
 #[cfg(test)]

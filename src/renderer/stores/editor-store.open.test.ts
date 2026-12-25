@@ -48,4 +48,16 @@ describe('opening a file twice before it loads', () => {
     expect(file).toMatchObject({ content: 'typed', isDirty: true })
     expect(useEditorStore.getState().activeFilePath).toBe(path)
   })
+
+  it('takes the second read when nothing was typed', async () => {
+    const { openFile } = useEditorStore.getState()
+    const first = openFile(path)
+    const second = openFile(path)
+    answers[0]({ success: false, error: 'binary', code: 'BINARY_FILE' } as ReadResult)
+    await first
+    answers[1](disk('text now'))
+    await second
+
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({ content: 'text now' })
+  })
 })
