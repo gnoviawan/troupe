@@ -120,7 +120,7 @@ for line in sys.stdin:
             asking = None
 "#;
 
-const CHAT: &str = "chat-1";
+pub(in crate::acp::orchestrator) const CHAT: &str = "chat-1";
 
 #[derive(Default)]
 struct EventLog(Mutex<Vec<crate::web::sink::AcpEvent>>);
@@ -135,14 +135,14 @@ fn find_python() -> Option<&'static str> {
     crate::acp::manager::real_loop_tests::find_python()
 }
 
-struct EngineTest {
-    engine: Arc<OrchestratorEngine>,
-    caller: crate::acp::orchestrator::CallerRef,
+pub(in crate::acp::orchestrator) struct EngineTest {
+    pub(in crate::acp::orchestrator) engine: Arc<OrchestratorEngine>,
+    pub(in crate::acp::orchestrator) caller: crate::acp::orchestrator::CallerRef,
     _data: tempfile::TempDir,
     _cwd: tempfile::TempDir,
 }
 
-fn engine_test(task_mode: &str) -> Option<EngineTest> {
+pub(in crate::acp::orchestrator) fn engine_test(task_mode: &str) -> Option<EngineTest> {
     let _ = task_mode;
     let python = find_python()?;
     Some(engine_with_child(python))
@@ -192,7 +192,7 @@ fn engine_with_child(command: &str) -> EngineTest {
     }
 }
 
-fn request(task: &str) -> StartRequest {
+pub(in crate::acp::orchestrator) fn request(task: &str) -> StartRequest {
     StartRequest {
         agent: "mock-sub".to_string(),
         task: task.to_string(),
@@ -202,7 +202,7 @@ fn request(task: &str) -> StartRequest {
     }
 }
 
-async fn wait_settled(
+pub(in crate::acp::orchestrator) async fn wait_settled(
     engine: &Arc<OrchestratorEngine>,
     caller: &crate::acp::orchestrator::CallerRef,
     run: &RunId,
@@ -483,7 +483,7 @@ async fn stop_from_ui_answers_only_this_engines_runs() {
     );
 }
 
-fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
+pub(in crate::acp::orchestrator) fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
     let run = RunId::mint();
     let entry = ChildRun {
         run: run.clone(),
@@ -531,7 +531,7 @@ fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
 }
 
 /// An engine for the tests that never spawn the child: no python needed.
-fn refusal_engine() -> EngineTest {
+pub(in crate::acp::orchestrator) fn refusal_engine() -> EngineTest {
     engine_with_child("troupe-test-no-such-agent")
 }
 
@@ -710,6 +710,7 @@ fn seeded_start(engine: &OrchestratorEngine, parent: &str) -> tokio_util::sync::
         crate::acp::orchestrator::run::Starting {
             root: CHAT.to_string(),
             parent_agent: AgentId(parent.to_string()),
+            parent_run: None,
             cancel: cancel.clone(),
         },
     );
@@ -829,6 +830,7 @@ async fn stopping_a_run_that_is_still_starting_cancels_the_start() {
             crate::acp::orchestrator::run::Starting {
                 root: CHAT.to_string(),
                 parent_agent: AgentId("agent-parent".to_string()),
+                parent_run: None,
                 cancel: cancel.clone(),
             },
         );

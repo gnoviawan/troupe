@@ -614,7 +614,8 @@ pub(super) fn strip<S: 'static>(
                         .focus_group()
                         .w_full()
                         .children(list_rows),
-                ),
+                )
+                .thin_bar(t),
         );
     }
     strip

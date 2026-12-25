@@ -136,7 +136,8 @@ impl State {
         let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
         // Pages and full tails carry only a slice of the session (never a full snapshot);
         // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
-        // A tail shorter than its limit is the whole conversation.
+        // A tail shorter than its limit is the whole conversation. A slice still says whether
+        // the chat is a crew member's, whose copies go.
         let tail = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. });
         let cut = |payload: &Value| {
             payload
@@ -144,12 +145,11 @@ impl State {
                 .and_then(Value::as_array)
                 .is_some_and(|messages| messages.len() >= HISTORY_TAIL_MESSAGES)
         };
-        if !page
-            && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
-                (&effect, &outcome)
-            && !(tail && cut(payload))
+        if let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
+            (&effect, &outcome)
         {
-            self.cache_session_payload(session_id, payload);
+            let slice = page || (tail && cut(payload));
+            self.cache_session_payload(session_id, payload, slice);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
         // A tail the model set aside for a whole read installs nothing yet: follow once

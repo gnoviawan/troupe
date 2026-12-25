@@ -102,6 +102,19 @@ fn cancel_keeps_session_active_until_finish() {
 }
 
 #[test]
+fn a_turn_ends_only_itself() {
+    let mut state = DriverState::new();
+    let old = state.try_begin_turn("sess-1").expect("turn starts").number;
+    // A forced close, then the next turn.
+    let _ = state.finish_turn("sess-1");
+    let next = state.try_begin_turn("sess-1").expect("turn starts").number;
+    assert!(state.finish_own_turn("sess-1", old).is_none());
+    assert!(state.is_turn_active("sess-1"));
+    assert!(state.finish_own_turn("sess-1", next).is_some());
+    assert!(!state.is_turn_active("sess-1"));
+}
+
+#[test]
 fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
     let mut state = DriverState::new();
     state.set_session_root("temp".to_string(), PathBuf::from("/tmp/ws"));
@@ -119,6 +132,24 @@ fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
     assert!(disposed.elicitations.is_empty());
     assert!(!state.is_ephemeral("temp"));
     assert!(state.session_root("temp").is_none());
+}
+
+#[test]
+fn a_crew_call_is_judged_by_the_folder_of_its_chat() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = DriverState::new();
+    state.set_session_root("chat".into(), root.clone());
+    let call = serde_json::from_value(json!({ "toolCallId": "call" })).unwrap();
+    for (file, own) in [("notes.md", true), ("../notes.md", false)] {
+        state.note_crew_notification(&json!({ "sessionId": "chat", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "call", "kind": "edit", "title": "Edit",
+            "status": "pending", "rawInput": {}, "locations": [{ "path": root.join(file) }],
+        }}));
+        let context = state.crew_tool_details("chat", &call).3;
+        assert_eq!(context.in_own_folder, own, "{file}");
+    }
 }
 
 #[test]
@@ -419,7 +450,7 @@ fn activity_reports_turns_and_stamps_the_clock() {
 #[test]
 fn reopens_and_running_terminals_are_evidence() {
     let mut state = DriverState::new();
-    assert!(state.try_begin_reopen_reservation("sess-1"));
+    assert_eq!(state.try_begin_reopen_reservation("sess-1"), Ok(()));
     assert_eq!(state.activity(0).reopens_in_flight, 1);
     assert!(state.activity(0).has_evidence());
     state.finish_reopen_reservation("sess-1");

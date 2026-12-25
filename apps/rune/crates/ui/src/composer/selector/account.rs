@@ -8,6 +8,7 @@ use rune::{El, Key, KeyEvent, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::list::scroller;
 use super::rows::{ROW_PX, Scale, divider, move_focus};
 use super::{SelectorAct, SelectorHooks};
@@ -171,7 +172,7 @@ pub(super) fn account_list<S: 'static>(t: &'static Tokens, key: &str, view: &Acc
         .shrink()
         .min_h(0.0)
         .child(header)
-        .child(list)
+        .child(list.thin_bar(t))
         .child(divider(t))
         .child(row().w_full().px(4.0).pb(4.0).child(nav(manage_key, manage)))
         .on_key(move |s: &mut S, k: &KeyEvent, tx: &mut Tx| {

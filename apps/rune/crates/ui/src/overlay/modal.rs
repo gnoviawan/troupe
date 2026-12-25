@@ -7,7 +7,7 @@
 use rune::{El, col, row, text};
 use theme::Tokens;
 
-use super::{Close, OverlayMotion, animate, centred_layer, scrim_animated, window_height};
+use super::{Close, centred_layer, scrim_animated, window_height};
 use crate::paint::{clipped, shadows};
 use crate::type_::sans;
 
@@ -117,8 +117,8 @@ impl Modal {
             );
         }
         let card = clipped(card, 8.0, content);
-        let card = close.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        let card = close.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(centred_layer(format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
     }
 }

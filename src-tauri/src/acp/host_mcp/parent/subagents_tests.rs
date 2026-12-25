@@ -28,6 +28,7 @@ fn every_start_refusal_has_its_contract_code() {
             "workspace_failed",
         ),
         (StartError::SpawnFailed("s".into()), "spawn_failed"),
+        (StartError::CallerStopped, "stopped"),
     ];
     for (error, code) in cases {
         let reply = start_refusal(&error);

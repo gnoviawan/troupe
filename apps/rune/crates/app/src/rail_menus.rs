@@ -763,9 +763,12 @@ fn colour_picker(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         .modal_surface(true, |s: &mut State| s.close(COLOUR));
     let panel = ui::paint::shadows(panel, &t.shadows.elevation_lg);
     match s.rail.at {
-        Some(at) => at_point(COLOUR, at, panel, layer),
+        Some(at) => at_point(COLOUR, at, ui::overlay::grow(panel, ui::overlay::Placement::BottomStart, t), layer),
         // Opened from the project row's "More actions" dropdown: under that button.
-        None => at_anchor(PROJECT_MENU_TRIGGER, ui::overlay::Placement::BottomEnd, 4.0, panel, layer),
+        None => {
+            let below = ui::overlay::Placement::BottomEnd;
+            at_anchor(PROJECT_MENU_TRIGGER, below, 4.0, ui::overlay::grow(panel, below, t), layer);
+        }
     }
 }
 

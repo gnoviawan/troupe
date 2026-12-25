@@ -1,0 +1,225 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+//! A close or a delete against an agent in this process that answers late, or
+//! never. The clock is paused, so no test waits for real.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use agent_client_protocol::schema::v1::DeleteSessionRequest;
+use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, Responder, UntypedMessage};
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+use tokio::sync::mpsc;
+use tokio::time::Instant;
+
+use super::*;
+use crate::acp::host_mcp::parent::HostPlanServer;
+use crate::web::sink::AcpEvent;
+
+const CHAT: &str = "sess-1";
+
+/// The requests the agent got and has not answered.
+type Asked = mpsc::UnboundedReceiver<Responder<Value>>;
+
+fn chat_id() -> SessionId {
+    SessionId(CHAT.to_string())
+}
+
+#[derive(Default)]
+struct Closed(Mutex<usize>);
+
+impl EventSink for Closed {
+    fn emit(&self, event: &AcpEvent) {
+        if event.type_ == events::EVENT_SESSION_CLOSED {
+            *self.0.lock() += 1;
+        }
+    }
+}
+
+struct Chat {
+    state: Arc<Mutex<DriverState>>,
+    plan_server: Arc<HostPlanServer>,
+    closed: Arc<Closed>,
+}
+
+impl Chat {
+    fn open() -> Self {
+        let state = Arc::new(Mutex::new(DriverState::new()));
+        state.lock().set_session_root(CHAT.to_string(), "/".into());
+        Self {
+            state,
+            plan_server: HostPlanServer::start(vec![], None),
+            closed: Arc::default(),
+        }
+    }
+
+    fn ending(&self) -> EndingSession {
+        EndingSession {
+            state: self.state.clone(),
+            persistence: None,
+            plan_server: self.plan_server.clone(),
+            sinks: vec![self.closed.clone()],
+            agent_id: AgentId("agent-1".to_string()),
+            session_id: chat_id(),
+            _reserved: ClosingReservation::new(self.state.clone(), CHAT.to_string()),
+        }
+    }
+
+    async fn close(&self, cx: &ConnectionTo<Agent>) -> Result<(), String> {
+        let waiter = self.state.lock().wait_turn_idle(CHAT);
+        let request = async {
+            let request = CloseSessionRequest::new(&chat_id());
+            cx.send_request(request).block_task().await
+        };
+        self.ending().close(waiter, request).await
+    }
+
+    async fn delete(&self, cx: &ConnectionTo<Agent>) -> Result<(), String> {
+        let request = cx.send_request(DeleteSessionRequest::new(&chat_id()));
+        self.ending().delete(request.block_task()).await
+    }
+
+    fn is_open(&self) -> bool {
+        self.state.lock().session_root(CHAT).is_some()
+    }
+
+    fn closed_events(&self) -> usize {
+        *self.closed.0.lock()
+    }
+
+    fn starts_a_turn(&self) -> bool {
+        self.state.lock().try_begin_turn(CHAT).is_some()
+    }
+}
+
+/// Run `test` on a connection to an agent that hands every request over
+/// instead of answering it.
+async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
+    let (asked_tx, asked) = mpsc::unbounded_channel();
+    let (agent_channel, client_channel) = Channel::duplex();
+    let agent = Agent.builder().on_receive_request(
+        async move |_request: UntypedMessage,
+                    responder: Responder<Value>,
+                    _cx: ConnectionTo<Client>| {
+            let _ = asked_tx.send(responder);
+            Ok(())
+        },
+        agent_client_protocol::on_receive_request!(),
+    );
+    let run = async {
+        let agent = tokio::task::spawn_local(async move {
+            let _ = agent.connect_to(agent_channel).await;
+        });
+        let ran = Client
+            .builder()
+            .connect_with(client_channel, async |cx: ConnectionTo<Agent>| {
+                test(&cx, asked).await;
+                Ok(())
+            })
+            .await;
+        agent.abort();
+        ran.expect("the connection holds");
+    };
+    tokio::task::LocalSet::new().run_until(run).await;
+}
+
+/// Answer what the agent still owes, and let the answer arrive.
+async fn answer_late(asked: &mut Asked) {
+    let owed = asked.try_recv().expect("the agent was asked");
+    let _ = owed.respond(json!({}));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_close_without_an_answer_drops_the_chat_after_30_seconds() {
+    with_agent(async |cx, mut asked| {
+        let chat = Chat::open();
+        let began = Instant::now();
+        let error = chat.close(cx).await.expect_err("not a clean close");
+        assert_eq!(error, "the agent did not answer session/close within 30s");
+        assert_eq!(began.elapsed().as_secs(), 30);
+        assert!(!chat.is_open());
+        assert_eq!(chat.closed_events(), 1);
+
+        // The chat is open again, and works, when the old answer comes.
+        chat.state
+            .lock()
+            .set_session_root(CHAT.to_string(), "/".into());
+        assert!(chat.starts_a_turn(), "the chat is free again");
+        answer_late(&mut asked).await;
+        assert!(chat.is_open());
+        assert!(chat.state.lock().is_turn_active(CHAT));
+        assert_eq!(chat.closed_events(), 1);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_delete_without_an_answer_fails_after_30_seconds_and_keeps_the_chat() {
+    with_agent(async |cx, mut asked| {
+        let chat = Chat::open();
+        let began = Instant::now();
+        let error = chat.delete(cx).await.expect_err("not deleted");
+        assert_eq!(error, "the agent did not answer session/delete within 30s");
+        assert_eq!(began.elapsed().as_secs(), 30);
+        assert!(chat.is_open());
+        assert!(chat.starts_a_turn(), "the chat is free again");
+        answer_late(&mut asked).await;
+        assert!(chat.is_open());
+        assert!(chat.state.lock().is_turn_active(CHAT));
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_just_before_the_limit_counts() {
+    with_agent(async |cx, mut asked| {
+        let answers = tokio::task::spawn_local(async move {
+            for _ in 0..2 {
+                let owed = asked.recv().await.expect("the agent was asked");
+                tokio::time::sleep(Duration::from_secs(29)).await;
+                let _ = owed.respond(json!({}));
+            }
+        });
+        let chat = Chat::open();
+        assert_eq!(chat.close(cx).await, Ok(()));
+        assert!(!chat.is_open());
+        assert_eq!(chat.closed_events(), 1);
+
+        let chat = Chat::open();
+        assert_eq!(chat.delete(cx).await, Ok(()));
+        assert!(!chat.is_open());
+        answers.await.expect("both answered");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_close_the_agent_refuses_keeps_the_chat() {
+    with_agent(async |cx, mut asked| {
+        tokio::task::spawn_local(async move {
+            let owed = asked.recv().await.expect("the agent was asked");
+            let _ = owed.respond_with_internal_error("busy");
+        });
+        let chat = Chat::open();
+        assert!(chat.close(cx).await.is_err());
+        assert!(chat.is_open());
+        assert_eq!(chat.closed_events(), 0);
+        assert!(chat.starts_a_turn(), "the chat is free again");
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_close_whose_turn_does_not_end_drops_the_chat_without_asking_the_agent() {
+    with_agent(async |cx, mut asked| {
+        let chat = Chat::open();
+        assert!(chat.starts_a_turn());
+        assert!(chat.close(cx).await.is_err());
+        assert!(!chat.is_open());
+        assert!(!chat.state.lock().is_turn_active(CHAT));
+        assert_eq!(chat.closed_events(), 1);
+        assert!(asked.try_recv().is_err());
+    })
+    .await;
+}
