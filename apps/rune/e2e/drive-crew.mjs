@@ -440,6 +440,22 @@ async function pollCount(description, match, atLeast, timeoutMs) {
   }
 }
 
+/**
+ * Waits for an element that stays where it is. While a list slides to its end, the driver aims at
+ * where a row is drawn, but the press goes by where the row will be: it lands beside it, unnoticed.
+ */
+async function pollStill(description, match, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let last = await poll(description, match, timeoutMs)
+  while (Date.now() < deadline) {
+    await sleep(500)
+    const now = await poll(description, match, 10_000)
+    if (now.key === last.key && String(now.rect) === String(last.rect)) return now
+    last = now
+  }
+  throw new Error(`timed out waiting for ${description} to hold still`)
+}
+
 const GROUP_TURN = { keyPrefix: 'crew-group-turn-' }
 
 /** Writes to one member of the group that is open: `@` picks them, then come the words. */
@@ -959,7 +975,9 @@ async function run() {
     await clickKey('crew-rail-group-shop-team')
     await writeInGroup('ana', '[HANDOFF:bo:when we are back]')
     const waiting = { keyPrefix: 'crew-group-row-', contains: 'E2E hand-off, Waiting' }
-    await clickKey((await poll('the hand-off that waits', waiting, 60_000)).key)
+    await poll('the hand-off that waits', waiting, 60_000)
+    await pollGone("Ana's work", { contains: 'Ana is writing' }, 60_000)
+    await clickKey((await pollStill('its row', waiting, 20_000)).key)
     await poll('what it waits for', { contains: 'Waiting, the crew is paused.' }, 10_000)
     const paused = await snapSettled('group-paused')
     const waits = await countElements({ contains: 'E2E hand-off, Done' })
