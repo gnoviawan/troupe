@@ -535,8 +535,10 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    // Someone stopped it: the updates go with the next turn.
-                    if !is_busy && !matches!(error, PromptTurnError::Stopped) {
+                    // Someone stopped it: the updates go with the next turn. A
+                    // busy chat may run no turn that ends and flushes: it is
+                    // also busy while a close waits for the agent.
+                    if !matches!(error, PromptTurnError::Stopped) {
                         self.schedule_retry(root);
                     }
                     return;

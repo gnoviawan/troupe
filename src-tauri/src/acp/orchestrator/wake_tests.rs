@@ -858,6 +858,28 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
     assert_eq!(wake.arm_retry(CHAT).map(|d| d.as_secs()), Some(5));
 }
 
+/// A chat that is being closed refuses the wake as busy. When that close
+/// fails, no turn ends and no event says the chat is free again.
+#[tokio::test(start_paused = true)]
+async fn a_wake_refused_as_busy_without_a_turn_goes_out_on_the_retry() {
+    let h = WakeHarness::with_turns(vec![FakeTurn::Refuse]);
+    let run = h.seed_run(
+        "Linter",
+        "Gemini",
+        Some("zero lint errors"),
+        WakeHarness::shared_workspace(),
+    );
+    h.engine.finish(&run, RunEnd::Completed).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(h.recorded_wakes().await.is_empty(), "the chat refused it");
+    assert_eq!(h.engine.wake.pending_count(CHAT), 1);
+
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    let wakes = h.wait_for_wakes(1).await;
+    assert_eq!(wakes.len(), 1);
+    assert!(wakes[0].1.contains("zero lint errors"));
+}
+
 fn child_caller(run: &RunId) -> CallerRef {
     CallerRef {
         agent: AgentId(format!("agent-child-{}", run.as_str())),

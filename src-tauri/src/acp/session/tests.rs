@@ -419,7 +419,7 @@ fn activity_reports_turns_and_stamps_the_clock() {
 #[test]
 fn reopens_and_running_terminals_are_evidence() {
     let mut state = DriverState::new();
-    assert!(state.try_begin_reopen_reservation("sess-1"));
+    assert_eq!(state.try_begin_reopen_reservation("sess-1"), Ok(()));
     assert_eq!(state.activity(0).reopens_in_flight, 1);
     assert!(state.activity(0).has_evidence());
     state.finish_reopen_reservation("sess-1");

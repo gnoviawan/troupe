@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
-use crate::acp::session::ClosingReservation;
+use crate::acp::session::{ClosingReservation, ReopenRefused};
 use crate::crew::MemberId;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -448,16 +448,18 @@ fn a_closing_session_starts_no_turn_and_no_reopen() {
         let turn = driver.try_begin_turn(session).is_some();
         let _ = driver.finish_turn(session);
         let reopen = driver.try_begin_reopen_reservation(session);
-        if reopen {
+        if reopen.is_ok() {
             driver.finish_reopen_reservation(session);
         }
         (turn, reopen)
     };
     let (close, delete) = (closing(), closing());
-    assert_eq!(starts("sess-1"), (false, false));
-    assert_eq!(starts("sess-2"), (true, true));
+    // Not "a turn is active": no turn ends to say the chat is free again.
+    let refused = (false, Err(ReopenRefused::Closing));
+    assert_eq!(starts("sess-1"), refused);
+    assert_eq!(starts("sess-2"), (true, Ok(())));
     drop(close);
-    assert_eq!(starts("sess-1"), (false, false), "the delete still runs");
+    assert_eq!(starts("sess-1"), refused, "the delete still runs");
     drop(delete);
-    assert_eq!(starts("sess-1"), (true, true));
+    assert_eq!(starts("sess-1"), (true, Ok(())));
 }

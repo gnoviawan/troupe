@@ -13,8 +13,8 @@ use crate::crew::rooms::WorkFor;
 pub(crate) type ForWhom = HashMap<String, WorkFor>;
 
 /// First delay of the retry that re-attempts a wake the root chat could not
-/// take (no live agent owns it, or the prompt was refused for a reason other
-/// than a running turn); it doubles up to [`MAX_RETRY_DELAY`].
+/// take (no live agent owns it, or the prompt was refused); it doubles up to
+/// [`MAX_RETRY_DELAY`].
 const FIRST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Retries before a chat waits for its next prompt to flush (about 40 min).

@@ -45,7 +45,9 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
-pub(crate) use drained::{cancel_permissions, ClosingReservation, DrainedPermissions};
+pub(crate) use drained::{
+    cancel_permissions, ClosingReservation, DrainedPermissions, ReopenRefused,
+};
 pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
@@ -296,7 +298,7 @@ impl Drop for ReplayWindowGuard {
 /// lifetime. Ref-counted: overlapping reopens of one session keep the
 /// reservation until the last guard drops.
 /// Admission is refused while a prompt turn is active for the session
-/// (`try_new` returns `None`): the caller must fail the reopen instead of
+/// (`try_new` returns the refusal): the caller must fail the reopen instead of
 /// racing history replay against a live turn.
 ///
 /// NEVER drop this guard while holding the `DriverState` lock on the same
@@ -309,13 +311,14 @@ pub(crate) struct ReopenReservation {
 
 impl ReopenReservation {
     /// Reserve `session_id` for an in-flight reopen (or add a reference to an
-    /// existing reservation). Returns `None` — no reservation — when a prompt
-    /// turn is active for the session.
-    pub(crate) fn try_new(state: Arc<Mutex<DriverState>>, session_id: String) -> Option<Self> {
-        if !state.lock().try_begin_reopen_reservation(&session_id) {
-            return None;
-        }
-        Some(Self { state, session_id })
+    /// existing reservation). Reserves nothing when a prompt turn is active for
+    /// the session or it is being closed.
+    pub(crate) fn try_new(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, ReopenRefused> {
+        state.lock().try_begin_reopen_reservation(&session_id)?;
+        Ok(Self { state, session_id })
     }
 }
 
@@ -810,23 +813,29 @@ impl DriverState {
     /// reopen (or add a reference to an existing reservation). While
     /// reserved, `try_begin_turn` rejects new prompt turns for the session,
     /// so the replay window — opened later, immediately before the ACP
-    /// request is sent — can never collide with a live turn. Returns `false`
-    /// — without reserving — when a prompt turn is already active: reopen and
+    /// request is sent — can never collide with a live turn. Refuses — without
+    /// reserving — when a prompt turn is already active: reopen and
     /// turn admission are mutually exclusive so a live turn's updates can
     /// never be misclassified as replayed history and dropped. A closing
     /// session is refused too: its cleanup would forget what the reopen set.
     /// Prefer [`ReopenReservation`] so the reservation is released on every
     /// outcome.
-    pub(crate) fn try_begin_reopen_reservation(&mut self, session_id: &str) -> bool {
-        if self.active_turns.contains_key(session_id) || self.closing.contains_key(session_id) {
-            return false;
+    pub(crate) fn try_begin_reopen_reservation(
+        &mut self,
+        session_id: &str,
+    ) -> Result<(), ReopenRefused> {
+        if self.active_turns.contains_key(session_id) {
+            return Err(ReopenRefused::TurnActive);
+        }
+        if self.closing.contains_key(session_id) {
+            return Err(ReopenRefused::Closing);
         }
         self.last_active.touch();
         *self
             .reopen_reservations
             .entry(session_id.to_string())
             .or_default() += 1;
-        true
+        Ok(())
     }
 
     /// Release one reference to a session's reopen reservation; the last
