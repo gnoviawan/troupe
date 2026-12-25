@@ -69,6 +69,7 @@ mod canvas_web;
 mod cards_tests;
 mod chat;
 mod chat_chips;
+mod chat_cards;
 mod chat_diagrams;
 mod chat_docks;
 #[cfg(test)]

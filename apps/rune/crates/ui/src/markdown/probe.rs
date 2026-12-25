@@ -1,6 +1,6 @@
 //! A subtree drawn through [`Hooks`], built once and reused while nothing it showed changed
 //! ([`cached`]). The hooks answer from app state the caller cannot hash (the picture cache, link
-//! previews, Copied ticks, skills, note colours, diagram views), so each answer a build got is
+//! previews, Copied ticks, skills, note colours, diagram and card views), so each answer a build got is
 //! recorded with the subtree, and a later commit reuses the subtree only while the caller's
 //! inputs hold and the hooks still give every recorded answer. A picture that lands, a preview
 //! that resolves or a Copied tick that starts or ends builds it again.
@@ -27,6 +27,7 @@ enum Query {
     Skill(String),
     Note(String),
     Diagram(String),
+    Card(String),
     /// A clip's face holds an element, which has no digest: a subtree that asked for one
     /// builds on every commit, as it did before it was cached.
     Clip,
@@ -147,6 +148,14 @@ pub(crate) fn recording<S: 'static>(hooks: &Hooks<S>) -> Hooks<S> {
             shown
         });
     }
+    if let Some(cards) = out.cards.as_mut() {
+        let view = cards.view.clone();
+        cards.view = Rc::new(move |key: &str| {
+            let shown = view(key);
+            record(|| Query::Card(key.to_owned()), hash_of(&shown));
+            shown
+        });
+    }
     if let Some(clips) = out.chat_media.as_mut().and_then(|media| media.clips.as_mut()) {
         let face = clips.face.clone();
         clips.face = Rc::new(move |clip: &model::chat_media::ChatClip, message: &str| {
@@ -166,6 +175,7 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
         Query::Skill(name) => hooks.chips.as_ref().map(|chips| hash_of(&(chips.skill_file)(name.as_str()))),
         Query::Note(id) => hooks.chips.as_ref().map(|chips| note_answer((chips.note_color)(id.as_str()))),
         Query::Diagram(key) => hooks.diagrams.as_ref().map(|diagrams| diagram_answer(&(diagrams.view)(key.as_str()))),
+        Query::Card(key) => hooks.cards.as_ref().map(|cards| hash_of(&(cards.view)(key.as_str()))),
         Query::Clip => None,
     }
 }
@@ -188,6 +198,7 @@ fn hooks_inputs<S>(hooks: &Hooks<S>) -> u64 {
         hooks.link_chips.is_some(),
         hooks.chips.is_some(),
         hooks.diagrams.is_some(),
+        hooks.cards.is_some(),
     ];
     hash_of(&(media, set, &*hooks.scope))
 }
