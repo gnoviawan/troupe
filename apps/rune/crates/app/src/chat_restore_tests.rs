@@ -312,6 +312,25 @@ fn a_send_into_a_stopped_chat_resumes_it_and_queues_the_prompt() {
     assert!(rt.state.draft(&host).is_none_or(|d| d.edit.text.is_empty()), "the draft went");
 }
 
+/// #3570: the prompt used to go to the dead agent, which refused it as unknown.
+#[test]
+fn a_send_into_a_crashed_chat_resumes_it_and_queues_the_prompt() {
+    let mut rt = stopped_chat();
+    let host = Host::Chat("chat-1".into());
+    set(&mut rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        acp.agent_status.insert("agent-1".into(), json!("error"));
+        acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Error;
+        // The restore a crash itself starts is over; only the send counts.
+        s.session.chat.requested.insert("chat-1".into());
+    });
+    type_into(&mut rt, "hello");
+    assert!(!rt.state.session.chat.acp.history_opening("chat-1"), "typing alone starts nothing");
+    set(&mut rt, |s| s.composer_send(&host));
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "the send reopens the chat");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(1), "the prompt waits for the agent");
+}
+
 #[test]
 fn a_failed_automatic_resume_brings_back_resume_chat_and_says_the_message_is_queued() {
     let mut rt = stopped_chat();

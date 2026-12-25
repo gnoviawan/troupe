@@ -34,6 +34,8 @@ interface UseIdleStopAutoResumeArgs {
   session: AcpSession | null | undefined
   hasHistoryEntry: boolean
   hasDiscoveredReopenContext: boolean
+  /** The chat's agent crashed or was retired: a prompt cannot reach it. */
+  isAgentGone: boolean
   isOpeningHistory: boolean
   isRestoringChat: boolean
   isLaunchingSession: boolean
@@ -60,7 +62,8 @@ interface IdleStopAutoResume {
   autoResumeActive: boolean
   /**
    * Start the automatic resume (first keystroke into an empty draft, or a
-   * send). One automatic attempt per stop; never on view alone.
+   * send). One automatic attempt per stop; never on view alone. A crashed
+   * chat keeps its error notice and resumes on a send only (#3570).
    */
   startAutoResume: () => void
 }
@@ -84,6 +87,7 @@ export function useIdleStopAutoResume({
   session,
   hasHistoryEntry,
   hasDiscoveredReopenContext,
+  isAgentGone,
   isOpeningHistory,
   isRestoringChat,
   isLaunchingSession,
@@ -116,6 +120,14 @@ export function useIdleStopAutoResume({
     lastError !== CODEX_CLI_SIGNED_OUT_MESSAGE &&
     !isResumeFailureError(lastError) &&
     !autoResumeFailed
+  // A failed launch has its own Retry, which relaunches it.
+  const isCrashed =
+    status === 'error' &&
+    isAgentGone &&
+    !session?.launchConfigId &&
+    hasHistoryEntry &&
+    !hasDiscoveredReopenContext &&
+    !isLaunchingSession
   // A failed attempt keeps the bypass only for the tail of its own restore
   // mark (the store holds it ≥400 ms); a manual Resume chat after that shows
   // the normal preload.
@@ -167,7 +179,7 @@ export function useIdleStopAutoResume({
   ])
 
   const startAutoResume = useCallback(() => {
-    if (!isResumableStop) return
+    if (!isResumableStop && !isCrashed) return
     // One automatic attempt per stop.
     if (attemptRef.current?.sessionId === sessionId) return
     const token = ++nextTokenRef.current
@@ -196,7 +208,7 @@ export function useIdleStopAutoResume({
     // A rejection already lands in `lastError` (store) and keeps any queued
     // prompt queued; the effect above derives the failure.
     void openHistorySession(sessionId).then(settle, settle)
-  }, [isResumableStop, isOpeningHistory, openHistorySession, sessionId, commit])
+  }, [isResumableStop, isCrashed, isOpeningHistory, openHistorySession, sessionId, commit])
 
   return { isResumableStop, autoResumeActive, startAutoResume }
 }

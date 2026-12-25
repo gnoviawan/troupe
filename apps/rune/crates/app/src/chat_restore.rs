@@ -332,6 +332,20 @@ impl State {
             && !model::acp::queries::is_resume_failure_error(error)
     }
 
+    /// `isCrashed`: the chat's agent crashed or was retired, so a prompt cannot reach it. A
+    /// failed launch has its own Retry, which relaunches it.
+    fn crashed_stop(&self, session_id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        let Some(session) = acp.sessions.get(session_id) else { return false };
+        session.status == SessionStatus::Error
+            && acp.agent_status.get(&session.agent_id).and_then(serde_json::Value::as_str) == Some("error")
+            && model::acp::launch_failed::launch_config_id(session).is_none()
+            && self.session.chat.loaded.contains(session_id)
+            && self.in_history(session_id) == Some(true)
+            && !self.session.chats.get(session_id).is_some_and(|c| c.discovered)
+            && !acp.launching_session_ids.contains_key(session_id)
+    }
+
     /// `hasHistoryEntry`: whether the host's chat list holds the chat. Before that list has
     /// loaded, a row the app indexed itself counts, and absence proves nothing (`None`).
     pub(crate) fn in_history(&self, session_id: &str) -> Option<bool> {
@@ -371,10 +385,11 @@ impl State {
     /// `startAutoResume`: the first keystroke or a send into a resumable stopped chat reopens
     /// it; a send meanwhile queues until the agent is back. One attempt per stop: while it
     /// runs a second start joins it, and once it fails the recorded resume error ends the
-    /// resumable stop.
+    /// resumable stop. A crashed chat keeps its error notice, so only a send resumes it (#3570):
+    /// its draft is never noted as one that resumes on a keystroke.
     pub(crate) fn start_auto_resume(&mut self, session_id: &str) {
         let pending = self.session.chat.restore.opens.values().any(|why| matches!(why, Why::AutoResume(id) if id == session_id));
-        if pending || !self.resumable_stop(session_id) {
+        if pending || !(self.resumable_stop(session_id) || self.crashed_stop(session_id)) {
             return;
         }
         // An open already in flight (a rail click) takes this request as one more waiter, so

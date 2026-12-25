@@ -86,6 +86,27 @@ fn a_closed_session_is_persisted_before_its_transcript_is_freed() {
     assert!(!state.tool_calls.contains_key("s1"));
 }
 
+/// #3570: an open tab showed only the error, without the chat's messages.
+#[test]
+fn a_crashed_chat_keeps_its_transcript_while_a_tab_shows_it() {
+    let message =
+        json!({ "id": "u1", "role": "user", "blocks": [], "streaming": false, "timestamp": 1 });
+    let mut state = state(
+        json!({ "s1": session("s1", json!({ "status": "error" })) }),
+        json!({ "s1": [message] }),
+        json!({}),
+    );
+    let close = json!({ "_onSessionClosed": { "agentId": "agent-1", "sessionId": "s1" } });
+    state.book.open_chat_tabs.insert("s1".into());
+    let effects = apply(&mut state, close.clone());
+    assert_eq!(persist_then_drop(&effects, "s1").1, None, "{effects:?}");
+    assert_eq!(state.messages["s1"].len(), 1);
+
+    state.book.open_chat_tabs.clear();
+    let effects = apply(&mut state, close);
+    assert!(persist_then_drop(&effects, "s1").1.is_some(), "no tab shows it");
+}
+
 #[test]
 fn a_disconnect_persists_an_empty_chat_before_freeing_it() {
     let mut state = state(

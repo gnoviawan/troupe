@@ -426,17 +426,20 @@ export function isAgentChatTabOpen(sessionId: SessionId): boolean {
 }
 
 /**
- * Evict the in-memory transcript of a closed session that no tab shows any
- * more (#436 memory bound). A live session — or one resumed since its close —
- * keeps its transcript, and so does an `'error'` session (as
- * `_onAgentDisconnected` does). The session was persisted when it closed.
+ * Evict the in-memory transcript of a stopped session that no tab shows any
+ * more (#436 memory bound): a closed one, or one whose agent crashed. A live
+ * session, or one resumed since its close, keeps its transcript, and so does a
+ * failed launch, which exists nowhere else. The session was persisted when it
+ * stopped.
  */
 export function evictClosedSessionTranscript(
   get: () => AcpState,
   set: (fn: (s: AcpState) => Partial<AcpState>) => void,
   sessionId: SessionId
 ): void {
-  if (get().sessions[sessionId]?.status !== 'closed') return
+  const session = get().sessions[sessionId]
+  const crashed = session?.status === 'error' && !session.launchConfigId
+  if (session?.status !== 'closed' && !crashed) return
   if (isAgentChatTabOpen(sessionId)) return
   set((s) => dropSessionTranscriptState(s, sessionId))
 }
@@ -2866,10 +2869,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     // live window is already bounded; it is evicted when the last tab closes.
     // Bookkeeping (prompt reconcile, wire turns, watermarks…) always goes;
     // live-switch links stay with the kept transcript.
-    // An errored session (status kept by the close) evicts as before: the
-    // tab-close eviction only handles 'closed' sessions.
-    const closedSession = get().sessions[e.sessionId]
-    if (closedSession && closedSession.status !== 'error' && isAgentChatTabOpen(e.sessionId)) {
+    // A crashed chat keeps it too (#3570): emptied, it showed only the error,
+    // and its next prompt counted as its first and renamed it.
+    if (get().sessions[e.sessionId] && isAgentChatTabOpen(e.sessionId)) {
       dropSessionBookkeeping(e.sessionId, { keepLiveSwitchLinks: true })
     } else {
       set((s) => dropSessionTranscriptState(s, e.sessionId))

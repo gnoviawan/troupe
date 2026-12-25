@@ -39998,7 +39998,7 @@
  },
  {
   "store": "acp",
-  "name": "session_closed_in_error_drops_the_transcript_an_open_tab_shows",
+  "name": "session_closed_in_error_keeps_the_transcript_an_open_tab_shows",
   "context": {
    "openChatTabs": [
     "s1"
@@ -40216,13 +40216,64 @@
       }
      },
      "messages": {
+      "s1": [
+       {
+        "id": "u1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1,
+        "seq": 1
+       }
+      ],
       "s9": []
      },
-     "toolCalls": {},
-     "plans": {},
-     "commands": {},
-     "commandsSeq": {},
-     "sessionUsage": {},
+     "toolCalls": {
+      "s1": [
+       {
+        "toolCallId": "tc-1",
+        "title": "Read",
+        "status": "completed",
+        "seq": 2
+       }
+      ]
+     },
+     "plans": {
+      "s1": [
+       {
+        "content": "step",
+        "status": "pending",
+        "priority": "medium"
+       }
+      ]
+     },
+     "commands": {
+      "s1": [
+       {
+        "name": "help",
+        "description": "Help"
+       }
+      ]
+     },
+     "commandsSeq": {
+      "s1": {
+       "logEpoch": "e1",
+       "seq": 3
+      }
+     },
+     "sessionUsage": {
+      "s1": {
+       "used": 10,
+       "size": 100,
+       "baselineUsed": 0,
+       "source": "acp"
+      }
+     },
      "sessionIndex": [],
      "pendingPermissions": {
       "perm-s9": {
@@ -40254,7 +40305,9 @@
      "preparedSessions": {
       "prep-b": "s9"
      },
-     "agentSwitches": {},
+     "agentSwitches": {
+      "s1": []
+     },
      "agents": {},
      "pendingSignIn": {},
      "autoOpenBrowserUrl": {},
