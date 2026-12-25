@@ -8,45 +8,66 @@ top of its content box, so a single-line field given a fixed height taller
 than its line (a 32 pt field with a 16 pt line) showed its text 0 pt under
 the top edge and 16 pt over the bottom, and apps padded every field by hand.
 
-Measurement::place now gives a single-line field's spare height half above
-and half below the line, through its insets, which the caret, selection, hit
-testing and paint already read. A field whose line fills its box, and a
+NodeGeom::inset now gives a single-line field's spare height half above and
+half below the line. The caret, selection, hit testing and paint all read a
+node's insets there, so they follow. A field whose line fills its box, and a
 multi-line field (a textarea fills from the top), keep their insets.
 
 Upstream issue: drafted in Troupe's apps/rune/patches/README.md, not filed.
 ---
- crates/rune/src/runtime.rs                    |  2 +
- crates/rune/src/runtime/anchor/layout.rs      | 17 +++++++
+ .../rune-runtime/src/runtime/anchor/layout.rs |  4 +-
+ .../runtime/commit/remount/boundary/solve.rs  |  4 +-
+ crates/rune-runtime/src/runtime/types/geom.rs | 22 ++++++++-
  .../src/runtime/single_line_centre_tests.rs   | 45 +++++++++++++++++++
- 3 files changed, 64 insertions(+)
+ crates/rune/tests/runtime_misc.rs             |  1 +
+ 5 files changed, 73 insertions(+), 3 deletions(-)
  create mode 100644 crates/rune/src/runtime/single_line_centre_tests.rs
 
-diff --git a/crates/rune/src/runtime.rs b/crates/rune/src/runtime.rs
-index 681416e..1c8c4dd 100644
---- a/crates/rune/src/runtime.rs
-+++ b/crates/rune/src/runtime.rs
-@@ -302,6 +302,8 @@ mod grid_tracks_tests;
- #[cfg(test)]
- mod truncate_tests;
- #[cfg(test)]
-+mod single_line_centre_tests;
-+#[cfg(test)]
- mod clip_x_tests;
- #[cfg(test)]
- mod truncate_fade_tests;
-diff --git a/crates/rune/src/runtime/anchor/layout.rs b/crates/rune/src/runtime/anchor/layout.rs
-index ee184f6..dab1709 100644
---- a/crates/rune/src/runtime/anchor/layout.rs
-+++ b/crates/rune/src/runtime/anchor/layout.rs
-@@ -239,6 +239,22 @@ pub(in crate::runtime) fn resolved_placement(
-     (side, align)
+diff --git a/crates/rune-runtime/src/runtime/anchor/layout.rs b/crates/rune-runtime/src/runtime/anchor/layout.rs
+index 715557e..edb4856 100644
+--- a/crates/rune-runtime/src/runtime/anchor/layout.rs
++++ b/crates/rune-runtime/src/runtime/anchor/layout.rs
+@@ -461,7 +461,9 @@ impl Measurement<'_> {
+             let [ex, ey] = [px + expected.x, py + expected.y];
+             debug_assert!(types::rect_bits_eq(cg.local_tree(tree, i), MRect::new(expected.x, expected.y, expected.w, expected.h)), "clean slot local mismatch at node {i}");
+             debug_assert_eq!(cg.target_tree(tree, i).map(f32::to_bits), [ex, ey, ex + expected.w, ey + expected.h].map(f32::to_bits), "clean slot target mismatch at node {i}");
+-            debug_assert_eq!(cg.inset(n).map(f32::to_bits), expected.inset.map(f32::to_bits), "clean slot inset mismatch at node {i}");
++            let mut inset = expected.inset;
++            types::geom::centre_single_line(n, &mut inset, expected.h);
++            debug_assert_eq!(cg.inset(n).map(f32::to_bits), inset.map(f32::to_bits), "clean slot inset mismatch at node {i}");
+         }
+     }
+ 
+diff --git a/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs b/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
+index ba6986e..3de4927 100644
+--- a/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
++++ b/crates/rune-runtime/src/runtime/commit/remount/boundary/solve.rs
+@@ -338,9 +338,11 @@ fn place_interior_subtree(
+                     [ex, ey, ex + expected.w, ey + expected.h].map(f32::to_bits),
+                     "remount interior clean slot target mismatch at node {i}"
+                 );
++                let mut inset = expected.inset;
++                types::geom::centre_single_line(n, &mut inset, expected.h);
+                 debug_assert_eq!(
+                     cg.inset(n).map(f32::to_bits),
+-                    expected.inset.map(f32::to_bits),
++                    inset.map(f32::to_bits),
+                     "remount interior clean slot inset mismatch at node {i}"
+                 );
+             }
+diff --git a/crates/rune-runtime/src/runtime/types/geom.rs b/crates/rune-runtime/src/runtime/types/geom.rs
+index 905bfe8..394fd01 100644
+--- a/crates/rune-runtime/src/runtime/types/geom.rs
++++ b/crates/rune-runtime/src/runtime/types/geom.rs
+@@ -17,6 +17,22 @@ fn lookup_hidden_box(hidden: &[(NodeId, BoxLayout)], id: NodeId) -> BoxLayout {
+         .map_or(BoxLayout::ZERO, |i| hidden[i].1)
  }
  
 +/// A single-line text field taller than its line centres the line in its content box, as a web
-+/// `<input>` does: the spare height goes half above the line and half below it. The caret,
-+/// selection, hit testing and paint all read the line's top from `inset[1]`, so they follow.
-+/// A field whose line fills its box, or a multi-line one, keeps its insets.
-+fn centre_single_line(n: &Node, inset: &mut [f32; 4], h: f32) {
++/// `<input>` does: the spare height goes half above the line and half below it. A field whose
++/// line fills its box, or a multi-line one, keeps its insets.
++#[doc(hidden)]
++pub fn centre_single_line(n: &Node, inset: &mut [f32; 4], h: f32) {
 +    let (Some(input), Some(text)) = (n.input.as_deref(), n.text_spec()) else { return };
 +    if !input.single_line {
 +        return;
@@ -58,17 +79,25 @@ index ee184f6..dab1709 100644
 +    }
 +}
 +
- impl Measurement<'_> {
-     fn anchor_window_bounds(&self, backdrop: bool) -> [f32; 4] {
-         if backdrop {
-@@ -291,6 +307,7 @@ impl Measurement<'_> {
-             if nodes[i].flow() == Flow::Rtl {
-                 l.inset.swap(0, 2);
-             }
-+            centre_single_line(&nodes[i], &mut l.inset, l.h);
-             nodes[i].local = MRect::new(l.x, l.y, l.w, l.h);
-             let (px, py) = nodes[i].parent().map_or((0.0, 0.0), |p| (nodes[p].target[0], nodes[p].target[1]));
-             let mut x = px + l.x;
+ /// Bitwise equality for two parent-space rects (0 ULP, distinguishes `-0.0` / `NaN` bits).
+ #[inline(always)]
+ #[doc(hidden)]
+@@ -136,10 +152,14 @@ impl<'a> NodeGeom<'a> {
+         {
+             return self.inset_cold(n, gf);
+         }
+-        let mut ins = self.raw_box(n).inset;
++        let b = self.raw_box(n);
++        let mut ins = b.inset;
+         if n.flow() == Flow::Rtl {
+             ins.swap(0, 2);
+         }
++        if n.input.is_some() {
++            centre_single_line(n, &mut ins, b.h);
++        }
+         ins
+     }
+ 
 diff --git a/crates/rune/src/runtime/single_line_centre_tests.rs b/crates/rune/src/runtime/single_line_centre_tests.rs
 new file mode 100644
 index 0000000..0d83803
@@ -120,6 +149,18 @@ index 0000000..0d83803
 +    let (r, c) = laid(false, Some(64.0));
 +    assert_eq!(c[1], r[1], "a textarea fills from the top: {r:?} {c:?}");
 +}
+diff --git a/crates/rune/tests/runtime_misc.rs b/crates/rune/tests/runtime_misc.rs
+index 7456035..3abcd25 100644
+--- a/crates/rune/tests/runtime_misc.rs
++++ b/crates/rune/tests/runtime_misc.rs
+@@ -58,6 +58,7 @@ pub mod runtime {
+     mod select_all_tests;
+     mod selection_api_tests;
+     mod selection_enabled_tests;
++    mod single_line_centre_tests;
+     mod size_tests;
+     mod timer_wake_tests;
+     mod trailing_space_tests;
 -- 
 2.43.0
 

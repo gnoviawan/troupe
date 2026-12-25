@@ -769,6 +769,8 @@ fn well_known_sid(
     Ok(buffer)
 }
 
+#[cfg(all(test, unix))]
+mod resolve_props_tests;
 #[cfg(test)]
 mod tests;
 

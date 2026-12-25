@@ -19,8 +19,7 @@
 //!
 //! React's corner host sits at z-60, above the dialogs, and takes presses while one is open,
 //! which keeps its focus, typing and Escape. Rune's modal stack makes everything outside the top
-//! modal inert but for the overlays anchored inside it, so the stack hangs from the corner point
-//! every modal surface carries ([`ui::overlay::corner`]).
+//! modal inert, so the stack is exempt from it ([`ui::overlay::corner`]).
 
 use std::collections::BTreeSet;
 
