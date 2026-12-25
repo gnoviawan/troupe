@@ -172,7 +172,8 @@ impl<S: 'static> Pen<'_, S> {
     pub fn labelled(&self, field: &Field, key: &str, control: El) -> El {
         let mut out = col().w_full().min_w(0.0).gap(6.0);
         if !field.label.is_empty() {
-            out = out.child(label_for(self.t, field.label.clone(), false, key.to_owned()).color(self.fore()).wrap());
+            let name = label_for(self.t, field.label.clone(), false, key.to_owned()).color(self.fore()).wrap();
+            out = out.child(if pointer::coarse() { name.font(TEXT_TOUCH_MEDIUM) } else { name });
         }
         out = out.child(control);
         if let Some(why) = &field.problem {
