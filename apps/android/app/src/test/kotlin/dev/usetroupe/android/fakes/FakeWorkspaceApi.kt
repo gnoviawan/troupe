@@ -137,8 +137,13 @@ class FakeWorkspaceApi(
     /** Set: `/skills` fails with it. */
     var skillsFailure: WorkspaceResult.Failed? = null
 
-    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> =
-        skillsFailure ?: WorkspaceResult.Ok(skillList)
+    /** Holds the answer to a [skills] read back. */
+    var beforeSkills: suspend () -> Unit = {}
+
+    override suspend fun skills(projectRoot: String?): WorkspaceResult<List<AgentSkill>> {
+        beforeSkills()
+        return skillsFailure ?: WorkspaceResult.Ok(skillList)
+    }
 
     override suspend fun searchText(root: String, query: String) = WorkspaceResult.Ok(
         TextResults(

@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.workspace.FsEntry
 import dev.usetroupe.android.core.data.workspace.GitCommit
 import dev.usetroupe.android.core.data.workspace.GitCommitDetail
@@ -89,8 +90,8 @@ sealed interface FilesNav {
     /** Leave the screen on top (the viewer after Discard, a search hit already open). */
     data object Back : FilesNav
 
-    /** A new chat in the project with `@path ` in its draft. */
-    data class Mention(val projectId: String, val draft: String) : FilesNav
+    /** A new chat in the project with [file] picked. */
+    data class Mention(val projectId: String, val file: FileMention) : FilesNav
 
     data class Copy(val text: String) : FilesNav
 
@@ -287,7 +288,7 @@ class FilesViewModel(
                 updateTree { it.copy(copiedPath = event.row.path) }
                 _nav.tryEmit(FilesNav.Copy(rel))
             }
-            is FilesEvent.Mention -> mention(event.path)
+            is FilesEvent.Mention -> mention(event.row.path, event.row.isDirectory)
             is FilesEvent.AskDelete -> updateTree { it.copy(actions = null, confirmDelete = event.row) }
             is FilesEvent.Delete -> delete(event.row)
             is FilesEvent.StartCreate -> updateTree { it.copy(creating = event.kind) }
@@ -432,10 +433,12 @@ class FilesViewModel(
         refreshGit()
     }
 
-    private fun mention(path: String) {
+    private fun mention(path: String, isDirectory: Boolean = false) {
         val checkout = model.value.checkout ?: return
         updateTree { it.copy(actions = null) }
-        _nav.tryEmit(FilesNav.Mention(checkout.projectId, "@${FilesMapping.relative(checkout.root, path)} "))
+        // A folder is told from a file by its trailing slash ([FileMention.isFolder]).
+        val full = if (isDirectory) "$path/" else path
+        _nav.tryEmit(FilesNav.Mention(checkout.projectId, FileMention(FilesMapping.relative(checkout.root, full), full)))
     }
 
     // ---- changes -----------------------------------------------------------------------------

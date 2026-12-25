@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.isPromptSentinel
@@ -28,6 +29,7 @@ import dev.usetroupe.android.feature.chat.composer.LauncherSheet
 import dev.usetroupe.android.feature.chat.composer.SlashRow
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -198,7 +200,51 @@ class ComposerMenusViewModelTest {
         advanceTimeBy(500)
         runCurrent()
         assertNull(vm.state.value.sheet)
-        assertTrue((vm.state.value.menu as InlineMenu.Mention).search is FileSearch.Done)
+        val found = (vm.state.value.menu as InlineMenu.Mention).search as FileSearch.Done
+        assertEquals("in the picked project's folder", listOf("/src/troupe-web/docs/guide.md"), found.files.map { it.absPath })
+    }
+
+    @Test
+    fun anotherProjectNeverListsThisOnesSkills() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { files.skillList = listOf(skill) }
+        val vm = LauncherViewModel(FakeSessions(ws))
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open("p-web")
+        runCurrent()
+        assertEquals(listOf(skill), vm.state.value.assist.skills)
+
+        val answer = CompletableDeferred<Unit>()
+        val billing = AgentSkill("invoices", "write an invoice", "project", "/src/billing-api/.agents/skills/invoices/SKILL.md")
+        ws.files.beforeSkills = { answer.await() }
+        ws.files.skillList = listOf(billing)
+        vm.onEvent(LauncherEvent.PickProject("p-api"))
+        runCurrent()
+        assertEquals("while the new project's are read", emptyList<AgentSkill>(), vm.state.value.assist.skills)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(billing), vm.state.value.assist.skills)
+    }
+
+    /** "Mention in chat" in the Files tab. */
+    @Test
+    fun aFileMentionedFromFilesIsAPillAndSendsItsLink() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = LauncherViewModel(FakeSessions(ws))
+        backgroundScope.launch { vm.state.collect {} }
+        val guide = FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md")
+        vm.mention("p-web", guide)
+        runCurrent()
+        val draft = vm.state.value.draft
+        assertEquals("guide.md ", draft.text)
+        assertEquals(guide.token, draft.tokens.single().token)
+
+        vm.onEvent(LauncherEvent.DraftChanged(draft.withText("guide.md is out of date")))
+        runCurrent()
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        val wire = ws.newChatBlocks.single()!!.wire
+        assertEquals(ContentBlock.Text("(guide.md) is out of date"), wire.first())
+        assertEquals("file:///src/troupe-web/docs/guide.md", (wire.last() as ContentBlock.ResourceLink).uri)
     }
 
     private val command = "\uE004review\uE005"

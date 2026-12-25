@@ -68,7 +68,7 @@ internal fun FileActionsSheet(row: FileRowUi, copied: Boolean, readOnly: Boolean
             SheetRow(
                 title = "Mention in chat",
                 icon = TroupeIcons.AtSign,
-                onClick = { onEvent(FilesEvent.Mention(row.path)) },
+                onClick = { onEvent(FilesEvent.Mention(row)) },
             )
             SheetRow(
                 title = "Copy path",
