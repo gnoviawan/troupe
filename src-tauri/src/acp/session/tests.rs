@@ -102,6 +102,19 @@ fn cancel_keeps_session_active_until_finish() {
 }
 
 #[test]
+fn a_turn_ends_only_itself() {
+    let mut state = DriverState::new();
+    let old = state.try_begin_turn("sess-1").expect("turn starts").number;
+    // A forced close, then the next turn.
+    let _ = state.finish_turn("sess-1");
+    let next = state.try_begin_turn("sess-1").expect("turn starts").number;
+    assert!(state.finish_own_turn("sess-1", old).is_none());
+    assert!(state.is_turn_active("sess-1"));
+    assert!(state.finish_own_turn("sess-1", next).is_some());
+    assert!(!state.is_turn_active("sess-1"));
+}
+
+#[test]
 fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
     let mut state = DriverState::new();
     state.set_session_root("temp".to_string(), PathBuf::from("/tmp/ws"));

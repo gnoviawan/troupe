@@ -362,14 +362,15 @@ impl OrchestratorEngine {
     /// Re-attempt delivery later: the root chat could not take the wake for a
     /// reason no flush trigger reports (no live owner yet, a refused prompt).
     fn schedule_retry(self: &Arc<Self>, root: String) {
-        let Some(delay) = self.wake.arm_retry(&root) else {
+        let Some(retry) = self.wake.arm_retry(&root) else {
             return;
         };
         let engine = Arc::clone(self);
         self.handle.spawn(async move {
-            tokio::time::sleep(delay).await;
-            engine.wake.disarm_retry(&root);
-            engine.spawn_try_deliver(root);
+            tokio::time::sleep(retry.delay).await;
+            if engine.wake.disarm_retry(&root, retry.id) {
+                engine.spawn_try_deliver(root);
+            }
         });
     }
 
@@ -535,10 +536,13 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    // Someone stopped it: the updates go with the next turn. A
-                    // busy chat may run no turn that ends and flushes: it is
-                    // also busy while a close waits for the agent.
-                    if !matches!(error, PromptTurnError::Stopped) {
+                    // Someone stopped it: the updates go with the next turn,
+                    // not on the timer of an earlier refusal. A busy chat may
+                    // run no turn that ends and flushes: it is also busy while
+                    // a close waits for the agent.
+                    if matches!(error, PromptTurnError::Stopped) {
+                        self.wake.cancel_retry(&root);
+                    } else {
                         self.schedule_retry(root);
                     }
                     return;
