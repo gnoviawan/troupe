@@ -123,6 +123,17 @@ fn a_link_to_a_doc_that_does_not_exist_counts_as_what_it_leads_to() {
         );
     }
     assert!(!elsewhere.path().join("new.figcraft").exists());
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let unnamed = std::ffi::OsStr::from_bytes(b"new-\xff.figcraft");
+        let doc = dir.path().join("unnamed");
+        std::os::unix::fs::symlink(unnamed, &doc).unwrap();
+        assert_eq!(
+            refused_code(&doc.to_string_lossy(), "a", &registry),
+            CODE_PATH_VALIDATION_FAILED
+        );
+    }
     let inside = link("inside", "new.figcraft");
     assert_eq!(
         resolve_doc_path(&inside, "a", Some(&registry)),

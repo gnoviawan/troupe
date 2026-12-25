@@ -286,12 +286,13 @@ fn replace_atomic(
         }
         let mut file = options.open(&temp)?;
         fill(&mut file)?;
+        // Exact bits (and non-unix attributes) after the umask-narrowed create,
+        // on the open file: its name could lead elsewhere by now.
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
         file.sync_all()?;
         drop(file);
-        // Exact bits (and non-unix attributes) after the umask-narrowed create.
-        if let Some(permissions) = permissions {
-            fs::set_permissions(&temp, permissions)?;
-        }
         fs::rename(&temp, path)
     })();
     if result.is_err() {

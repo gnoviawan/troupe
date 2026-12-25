@@ -46,5 +46,9 @@ pub fn resolve_doc_path(
             resolved.display()
         )));
     }
-    Ok(strip_verbatim_prefix(&resolved.to_string_lossy()).into_owned())
+    // The key is a string, and a changed name would be another file.
+    let Some(key) = resolved.to_str() else {
+        return Err(failed("doc path is not valid UTF-8".to_string()));
+    };
+    Ok(strip_verbatim_prefix(key).into_owned())
 }
