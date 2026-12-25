@@ -156,12 +156,14 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
-    if crate::keys_route::project_digit(s, key) {
+    // A thread window hides the workspace: its projects and browser tabs take no key.
+    let workspace = !matches!(s.route, crate::Route::ThreadWindow(_));
+    if workspace && crate::keys_route::project_digit(s, key) {
         return true;
     }
     // Cmd/Ctrl+L focuses the address bar when the active tab is a browser tab
     // (`BrowserControls`). A chat selection keeps the key on every other tab.
-    if s.browser_address_key(key, tx) {
+    if workspace && s.browser_address_key(key, tx) {
         return true;
     }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
@@ -255,6 +257,9 @@ impl State {
         log::info!("[keys] shortcut {id}");
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
+        }
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return self.thread_window_shortcut(id, tx);
         }
         if self.ssh_workspace_shortcut(id) {
             return Dispatch::Handled;

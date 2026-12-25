@@ -295,7 +295,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
-    if start {
+    // Decoration: a native thread window goes without it (it has no compositor to paint it).
+    let glow = cfg!(target_arch = "wasm32") || !matches!(s.route, crate::Route::ThreadWindow(_));
+    if start && glow {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     if let Some(banner) = crate::chat_notices::pending_restart_banner(s, t, session_id, phone) {

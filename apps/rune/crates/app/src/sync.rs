@@ -1608,6 +1608,7 @@ impl State {
                     self.kill_terminal_process(&terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
+                ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),
                 ui::workspace::Request::StopBrowserAgent { session_id } => {
                     self.stop_browser_agent(session_id)
                 }
@@ -1691,6 +1692,10 @@ impl State {
     }
 
     fn write_workspace_record(&mut self, project_id: String, mut record: persistence::Record) {
+        // The layout belongs to the main window; a thread window would race its writes.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         if self.session.sync.unwritable.contains(&project_id) {
             return;
         }
