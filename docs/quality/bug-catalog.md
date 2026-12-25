@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 100, tested 34, todo 726.
+Progress on rows that aren't skipped: no property 3, partial 100, tested 35, todo 725.
 
 ## Rows
 
@@ -172,7 +172,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `5dadfd292` | 2026-12-09 | #2673 | rune | in scope | todo |  |  | fix(rune): scope device keys to the id the host gave a signed device (#2673) |
 | `527a6b717` | 2026-12-09 | #2670 | rune | in scope | todo |  |  | fix(rune): open the phone drawer without focusing its chat search (#2670) |
 | `f19ff59df` | 2026-12-09 | #2664 | - | in scope | partial | wire: a plain delete keeps the old shape; a delete from an older client is plain (tested). Host keeps a non-empty chat: P1.5 | `crates/troupe-protocol/src/ws/compat_tests.rs` | fix: discard an empty new chat only if it is still empty (#2664) |
-| `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | todo |  |  | fix(rune): keep chat pictures within a memory budget (#2666) |
+| `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | tested | Random frames, reads and refusals over pictures in the text, in files and on the web, with a random budget: each picture is read once and again only after it went, the longest unused go first and only as many as must, never one on screen, and a picture's bytes go with it | `the_store_keeps_what_was_used_last_within_its_budget` in `apps/rune/crates/app/src/chat_images_props_tests.rs` | fix(rune): keep chat pictures within a memory budget (#2666) |
 | `5d9c10144` | 2026-12-09 | #2669 | rune | in scope | todo |  |  | fix(rune): show the server time limits as read-only on the phone (#2669) |
 | `2d7fa0314` | 2026-12-09 | #2654 | rune | in scope | todo |  |  | fix(rune): launch failure toasts match React; Check for Updates only with an updater (#2654) |
 | `19b366c44` | 2026-12-09 | #2653 | chat | needs review | todo |  |  | fix(chat): format tool JSON results only once a card opens; null-safe result reads (#2653) |
