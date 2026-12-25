@@ -13,6 +13,7 @@ setup() {
   export TERMUL_INSTALL_APPLICATIONS_DIR="$TERMUL_TEST_TMP_DIR/Applications"
   export TERMUL_INSTALL_BIN_DIR="$HOME/.local/bin"
   export TERMUL_INSTALL_DESKTOP_DIR="$HOME/.local/share/applications"
+  unset XDG_DATA_HOME
   mkdir -p "$HOME" "$TERMUL_INSTALL_APPLICATIONS_DIR"
   : >"$TERMUL_TEST_LOG"
 }
@@ -451,10 +452,102 @@ printf '%s\\n' 'https://github.com/gnoviawan/troupe/releases/tag/v1.2.3'
 Type=Application
 Name=Troupe
 Exec=$TERMUL_INSTALL_BIN_DIR/troupe
+Icon=troupe
+StartupWMClass=troupe
 Terminal=false
 Categories=Development;Utility;" ]
   [[ "$output" == *"Installed Troupe to $TERMUL_INSTALL_BIN_DIR/troupe"* ]]
   [[ "$output" == *"Warning: $TERMUL_INSTALL_BIN_DIR is not in PATH. Add it to run troupe from your shell."* ]]
+}
+
+# An AppImage stand-in that answers --appimage-extract the way the real
+# runtime does: it unpacks the matching files into ./squashfs-root.
+write_fake_appimage() {
+  local path="$1"
+  local icon_name="$2"
+
+  cat >"$path" <<STUB
+#!/usr/bin/env bash
+[[ "\$1" == --appimage-extract ]] || exit 1
+for size in 32x32 128x128 256x256@2; do
+  mkdir -p "squashfs-root/usr/share/icons/hicolor/\$size/apps"
+  printf 'png %s' "\$size" >"squashfs-root/usr/share/icons/hicolor/\$size/apps/${icon_name}.png"
+done
+STUB
+}
+
+# install_linux with a fake AppImage payload and SHA256SUMS that match it.
+install_linux_with_fake_appimage() {
+  local version="$1"
+  local asset_name="$2"
+  local icon_name="$3"
+  local payload="$TERMUL_TEST_TMP_DIR/payload"
+  local sums="$TERMUL_TEST_TMP_DIR/SHA256SUMS.txt"
+
+  write_fake_appimage "$payload" "$icon_name"
+  printf '%s  %s\n' "$(sha256sum "$payload" | cut -d' ' -f1)" "$asset_name" >"$sums"
+  stub_common_tools
+  stub_cmd curl "
+printf 'curl %s\\n' \"\$*\" >>\"\$TERMUL_TEST_LOG\"
+out=''
+prev=''
+for arg in \"\$@\"; do
+  if [[ \"\$prev\" == '-o' ]]; then
+    out=\"\$arg\"
+    break
+  fi
+  prev=\"\$arg\"
+done
+/bin/cp '$payload' \"\$out\"
+"
+  load_install
+
+  run --separate-stderr install_linux "$version" "x86_64" "$sums"
+}
+
+@test "install_linux installs the icons the AppImage bundles into the user icon theme" {
+  install_linux_with_fake_appimage "v1.2.3" "Troupe_1.2.3_amd64.AppImage" "troupe"
+
+  [ "$status" -eq 0 ]
+  local icons="$HOME/.local/share/icons/hicolor"
+  [ "$(cat "$icons/32x32/apps/troupe.png")" = "png 32x32" ]
+  [ "$(cat "$icons/128x128/apps/troupe.png")" = "png 128x128" ]
+  [ "$(cat "$icons/256x256@2/apps/troupe.png")" = "png 256x256@2" ]
+  [[ "$stderr" != *"generic icon"* ]]
+  grep -Fxq "Icon=troupe" "$TERMUL_INSTALL_DESKTOP_DIR/troupe.desktop"
+  grep -Fxq "StartupWMClass=troupe" "$TERMUL_INSTALL_DESKTOP_DIR/troupe.desktop"
+}
+
+@test "install_linux puts the icons under XDG_DATA_HOME when it is set" {
+  export XDG_DATA_HOME="$TERMUL_TEST_TMP_DIR/xdg-data"
+  install_linux_with_fake_appimage "v1.2.3" "Troupe_1.2.3_amd64.AppImage" "troupe"
+
+  [ "$status" -eq 0 ]
+  [ -f "$XDG_DATA_HOME/icons/hicolor/128x128/apps/troupe.png" ]
+  [ ! -e "$HOME/.local/share/icons" ]
+}
+
+@test "install_linux names the icon and window class termul-manager for a pre-rename release" {
+  install_linux_with_fake_appimage "v0.4.60" "Termul.Manager_0.4.60_amd64.AppImage" "termul-manager"
+
+  [ "$status" -eq 0 ]
+  [ -f "$HOME/.local/share/icons/hicolor/128x128/apps/termul-manager.png" ]
+  grep -Fxq "Icon=termul-manager" "$TERMUL_INSTALL_DESKTOP_DIR/troupe.desktop"
+  grep -Fxq "StartupWMClass=termul-manager" "$TERMUL_INSTALL_DESKTOP_DIR/troupe.desktop"
+}
+
+@test "install_linux still installs when the icons cannot be extracted, and warns" {
+  stub_common_tools
+  stub_curl_release_flow "linux appimage payload"
+  load_install
+
+  run --separate-stderr install_linux "v1.2.3" "x86_64" "$fixture_sums"
+
+  [ "$status" -eq 0 ]
+  [ -x "$TERMUL_INSTALL_BIN_DIR/troupe" ]
+  [ -f "$TERMUL_INSTALL_DESKTOP_DIR/troupe.desktop" ]
+  [ ! -e "$HOME/.local/share/icons" ]
+  [[ "$stderr" == *"Warning: could not install the troupe icon from the AppImage; the app menu and dock will show a generic icon."* ]]
 }
 
 @test "install_linux keeps the termul-manager names as links to troupe and a hidden desktop entry" {
@@ -471,6 +564,8 @@ Categories=Development;Utility;" ]
 Type=Application
 Name=Troupe
 Exec=$TERMUL_INSTALL_BIN_DIR/troupe
+Icon=troupe
+StartupWMClass=troupe
 Terminal=false
 NoDisplay=true
 Categories=Development;Utility;" ]
