@@ -196,7 +196,7 @@ impl<S: 'static> Pen<'_, S> {
         } else if let Some((outline, filled)) = outline(e) {
             let named = |prop: &str| e.props.contains_key(prop) && !matches!(e.props.get(prop), Some(Value::Null));
             let fill = match named("fill") {
-                true => ink("fill"),
+                true => paint::filling(self.t, &string(e, "fill")).map(faded),
                 false => (filled && !named("stroke")).then(|| faded(self.fore())),
             };
             let line = match named("stroke") {
@@ -310,6 +310,9 @@ fn shapes(marks: Vec<Mark>, view: ViewBox) -> El {
 
 /// A label at its place, as large and as far turned as the groups around it say. One that leans
 /// or is mirrored stays upright letters.
+///
+/// The web build at Rune 6e57ad7 was seen to draw quarter turns only: at 30 or 45 degrees the
+/// words stay level, still at their place.
 fn placed(label: Label, fit: Transform) -> El {
     /// Where the letters stand, from the top of their line, in font sizes.
     const BASELINE: f32 = 0.965;

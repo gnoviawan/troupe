@@ -92,3 +92,16 @@ fn every_named_colour_reads_as_words_in_every_theme() {
         }
     }
 }
+
+#[test]
+fn a_shape_filled_with_surface_is_a_tint_its_label_reads_on() {
+    use super::super::paint;
+    use crate::paint::contrast;
+    for t in theme::all() {
+        let filled = |name| paint::filling(t, name).expect("a colour");
+        assert!(filled("surface").a <= 0.4, "{}", t.name);
+        let ratio = contrast(t.colors.foreground, filled("surface-strong"));
+        assert!(ratio >= 4.5, "{}: {ratio}", t.name);
+        assert_eq!(filled("info"), paint::ink(t, "info").expect("a colour"), "the others keep their own");
+    }
+}

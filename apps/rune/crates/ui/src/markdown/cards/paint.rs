@@ -59,6 +59,15 @@ pub(super) fn ground(t: &Tokens, name: &str) -> Option<(Color, Option<Color>)> {
     })
 }
 
+/// `name` inside a drawn shape: "surface" is a tint there, as behind anything else, since a label
+/// may lie on it. As the colour of the label itself it is text.
+pub(super) fn filling(t: &Tokens, name: &str) -> Option<Color> {
+    match name {
+        "surface" | "surface-strong" => ground(t, name).map(|(tint, _)| tint),
+        name => ink(t, name),
+    }
+}
+
 /// Black or white, whichever has the greater contrast on `fill`.
 pub(super) fn legible(fill: Color) -> Color {
     let l = fill.luminance();
