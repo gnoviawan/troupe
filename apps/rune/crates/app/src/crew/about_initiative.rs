@@ -462,10 +462,9 @@ impl Draw<'_> {
             .child(row().key("crew-initiative-days").role("group").label("Days").w_full().gap(6.0).flex_wrap().children(days))
             .child(times);
         if away.is_some() && !device.is_empty() {
-            let (id, mut here) = (self.m.id.clone(), hours.clone());
-            here.timezone = device;
+            let id = self.m.id.clone();
             let button = self.button("crew-initiative-zone-here".to_owned(), "Use this device's time zone", move |s| {
-                s.set_initiative(&id, Setting::Hours(here.clone()));
+                s.move_look_hours(&id, device.clone());
             });
             out = out.child(button.self_start());
         }

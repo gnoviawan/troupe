@@ -85,8 +85,10 @@ pub(crate) struct HoursEdit {
     pub member: String,
     pub from: TextEdit,
     pub to: TextEdit,
-    /// The times the fields started from: the host's, or what went to it last.
+    /// What the fields hold while nobody types: the host's times, or what went to it last.
     opened: (String, String),
+    /// The host's times that what was typed is over.
+    over: (String, String),
     focused: bool,
     /// What is typed is no time, and stays until it is one.
     wrong: bool,
@@ -95,7 +97,7 @@ pub(crate) struct HoursEdit {
 impl HoursEdit {
     fn new(member: &str, hours: &Hours) -> HoursEdit {
         let (from, to) = (TextEdit::new(&hours.from), TextEdit::new(&hours.to));
-        HoursEdit { member: member.to_owned(), from, to, opened: times(hours), focused: false, wrong: false }
+        HoursEdit { member: member.to_owned(), from, to, opened: times(hours), over: times(hours), focused: false, wrong: false }
     }
 
     /// Something was typed that did not go to the host.
@@ -103,9 +105,32 @@ impl HoursEdit {
         self.from.text != self.opened.0 || self.to.text != self.opened.1
     }
 
-    /// Show these times, with nothing typed over them.
+    /// Change the words in place: a field that is built anew loses the keyboard.
+    fn put(&mut self, (from, to): &(String, String)) {
+        for (field, words) in [(&mut self.from, from), (&mut self.to, to)] {
+            if field.text != *words {
+                field.replace_text(words.as_str());
+            }
+        }
+        self.wrong = false;
+    }
+
+    /// Show the host's times, with nothing typed over them.
     fn show(&mut self, hours: &Hours) {
-        *self = HoursEdit { focused: self.focused, ..HoursEdit::new(&self.member, hours) };
+        self.opened = times(hours);
+        self.over = times(hours);
+        self.put(&times(hours));
+    }
+
+    /// These times are on their way to the host.
+    fn sent(&mut self, hours: &Hours) {
+        self.opened = times(hours);
+        self.put(&times(hours));
+    }
+
+    /// What was sent did not get there, so what the fields hold is typed over the host's again.
+    fn unsent(&mut self) {
+        self.opened = self.over.clone();
     }
 }
 
@@ -135,6 +160,10 @@ impl SettingsUi {
 
     pub fn fail(&mut self, member: &str, spot: Spot, why: impl Into<String>) {
         self.errors.insert((member.to_owned(), spot), why.into());
+    }
+
+    fn hours_of(&mut self, member: &str) -> Option<&mut HoursEdit> {
+        self.hours.as_mut().filter(|edit| edit.member == member)
     }
 
     fn forgive(&mut self, member: &str, spot: Spot) {
@@ -303,7 +332,11 @@ impl State {
         }
     }
 
+    /// Turn a day over. Times that are typed go first, or stop it when they cannot.
     pub(crate) fn toggle_look_day(&mut self, member: &str, day: &str) {
+        if !self.save_hours() {
+            return;
+        }
         let Some(shown) = self.member_initiative(member) else { return };
         match shown.hours.toggled(day) {
             Some(hours) => self.set_initiative(member, Setting::Hours(hours)),
@@ -311,12 +344,21 @@ impl State {
         }
     }
 
+    pub(crate) fn move_look_hours(&mut self, member: &str, timezone: String) {
+        if self.save_hours()
+            && let Some(shown) = self.member_initiative(member)
+        {
+            self.set_initiative(member, Setting::Hours(Hours { timezone, ..shown.hours }));
+        }
+    }
+
     /// Save the times that are typed, once nobody types in them. Times nobody typed over send
-    /// nothing, and times typed over older ones give way to what the host has now.
-    pub(crate) fn save_hours(&mut self) {
-        let Some(edit) = &self.crew_ui.initiative.settings.hours else { return };
+    /// nothing, and times typed over older ones give way to what the host has now. False when
+    /// what was typed cannot be saved.
+    pub(crate) fn save_hours(&mut self) -> bool {
+        let Some(edit) = &self.crew_ui.initiative.settings.hours else { return true };
         let member = edit.member.clone();
-        let Some(host) = self.member_initiative(&member).map(|shown| shown.hours) else { return };
+        let Some(host) = self.member_initiative(&member).map(|shown| shown.hours) else { return true };
         let read = |edit: &TextEdit| parse_time(&edit.text).map(|(hour, minute)| format!("{hour:02}:{minute:02}"));
         let opened = edit.opened.clone();
         let picked = match (read(&edit.from), read(&edit.to)) {
@@ -327,30 +369,36 @@ impl State {
         };
         let spot = Spot::Field(Field::Hours);
         let ui = &mut self.crew_ui.initiative.settings;
-        let Some(edit) = &mut ui.hours else { return };
+        let Some(edit) = &mut ui.hours else { return true };
         let (from, to) = match picked {
             Ok(picked) => picked,
             Err(why) => {
                 edit.wrong = true;
                 ui.fail(&member, spot, why);
-                return;
+                return false;
             }
         };
         let now = times(&host);
         if (&from, &to) == (&opened.0, &opened.1) {
-            edit.show(&host);
+            if now == opened {
+                edit.put(&opened);
+            } else {
+                edit.show(&host);
+            }
             if ui.error(&member, &spot) != Some(CHANGED) {
                 ui.forgive(&member, spot);
             }
         } else if now != opened && (&from, &to) != (&now.0, &now.1) {
             edit.show(&host);
-            self.settings_failed(&member, &[Field::Hours], CHANGED);
+            self.not_saved(&member, vec![spot], CHANGED);
+            return false;
         } else {
             let hours = Hours { from, to, ..host };
-            edit.show(&hours);
+            edit.sent(&hours);
             self.set_initiative(&member, Setting::Hours(hours));
             self.refresh_hours();
         }
+        true
     }
 
     /// The times on screen follow the host's, unless something else is typed over them. Times the
@@ -367,16 +415,17 @@ impl State {
         let lost = typed && (edit.from.text != host.from || edit.to.text != host.to);
         edit.show(&host);
         if lost {
-            self.settings_failed(&member, &[Field::Hours], CHANGED);
+            self.not_saved(&member, vec![Spot::Field(Field::Hours)], CHANGED);
         }
     }
 
-    /// Say at its fields that a change was not saved, and in a toast when no page shows them now.
-    fn settings_failed(&mut self, member: &str, fields: &[Field], why: &str) {
+    /// Say where it was made that a change was not saved, and in a toast when no page shows that
+    /// now.
+    fn not_saved(&mut self, member: &str, spots: Vec<Spot>, why: &str) {
         let settings = self.in_crew() && self.crew.crew_page == CrewPage::Settings;
-        let settings = settings && self.crew_apps.page == SettingsPage::Initiative && fields.contains(&Field::Level);
-        for field in fields {
-            self.crew_ui.initiative.settings.fail(member, Spot::Field(*field), why);
+        let settings = settings && self.crew_apps.page == SettingsPage::Initiative && spots.contains(&Spot::Field(Field::Level));
+        for spot in spots {
+            self.crew_ui.initiative.settings.fail(member, spot, why);
         }
         if !settings && self.initiative_tab_member().as_deref() != Some(member) {
             let title = format!("Could not save how {} looks around", self.crew_name(member));
@@ -468,6 +517,12 @@ impl State {
                 request.lost && ui.list.member(member).is_some_and(|m| setting.is_in(m))
             });
             if landed && let Some((setting, _)) = queue.sent.take() {
+                if let Setting::Hours(hours) = &setting
+                    && let Some(edit) = settings.hours.as_mut().filter(|edit| edit.member == *member)
+                {
+                    edit.over = times(hours);
+                    edit.unsent();
+                }
                 done.push((member.clone(), Spot::Field(setting.field())));
             }
         }
@@ -517,6 +572,11 @@ impl State {
                 if let Some(now) = answered::<MemberInitiative>(value.as_ref(), "member") {
                     ui.list.set_member(now);
                 }
+                if let Setting::Hours(hours) = &setting
+                    && let Some(edit) = ui.settings.hours_of(member)
+                {
+                    edit.over = times(hours);
+                }
                 self.send_setting(member);
                 self.refresh_hours();
                 return;
@@ -532,13 +592,13 @@ impl State {
         if closed {
             request.lost = true;
             queue.sent = Some((setting, request));
-            // The times that were typed are not saved, so they count as typed again.
-            let edit = ui.settings.hours.as_mut().filter(|edit| edit.member == member);
-            if let (Some(edit), Some(host)) = (edit, ui.list.member(member)) {
-                edit.opened = times(&host.hours);
-            }
         }
-        self.settings_failed(member, &fields, &words(&error, &name));
+        if fields.contains(&Field::Hours)
+            && let Some(edit) = ui.settings.hours_of(member).filter(|edit| closed || edit.typed())
+        {
+            edit.unsent();
+        }
+        self.not_saved(member, fields.into_iter().map(Spot::Field).collect(), &words(&error, &name));
         if conflict {
             self.read_initiative();
         }
@@ -562,7 +622,12 @@ impl State {
         };
         let Some(member) = ui.list.look(id).map(|look| look.member_id.clone()) else { return };
         match error.code.as_str() {
-            "not_found" => ui.list.remove_look(id),
+            "not_found" => {
+                ui.list.remove_look(id);
+                if on.is_none() {
+                    return;
+                }
+            }
             "REVISION_CONFLICT" => self.read_initiative(),
             CLOSED => {
                 request.lost = true;
@@ -571,13 +636,13 @@ impl State {
             _ => {}
         }
         let why = words(&error, &self.crew_name(&member));
-        self.crew_ui.initiative.settings.fail(&member, Spot::Look(id.to_owned()), why);
+        self.not_saved(&member, vec![Spot::Look(id.to_owned())], &why);
     }
 
     fn topic_reply(&mut self, member: String, topic: String, result: Result<Option<Value>, WsError>) {
         let name = self.crew_name(&member);
         let ui = &mut self.crew_ui.initiative;
-        let key = (member, topic);
+        let key = (member.clone(), topic.clone());
         let Some(mut request) = ui.settings.topics.remove(&key).filter(|request| !request.lost) else { return };
         match result {
             Ok(value) => {
@@ -586,11 +651,11 @@ impl State {
                 }
             }
             Err(error) => {
-                ui.settings.fail(&key.0, Spot::Topic(key.1.clone()), words(&error, &name));
                 if error.code == CLOSED {
                     request.lost = true;
                     ui.settings.topics.insert(key, request);
                 }
+                self.not_saved(&member, vec![Spot::Topic(topic)], &words(&error, &name));
             }
         }
     }

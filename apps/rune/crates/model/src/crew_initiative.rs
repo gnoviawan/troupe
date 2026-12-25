@@ -352,8 +352,10 @@ impl Initiative {
     }
 
     /// Put a member's settings and looks a command answered with in the list, ahead of the watch.
+    /// The watch may have brought a newer one by then, which stays.
     pub fn set_member(&mut self, member: MemberInitiative) {
         match self.members.iter_mut().find(|old| old.member_id == member.member_id) {
+            Some(old) if old.revision > member.revision => {}
             Some(old) => *old = member,
             None => self.members.push(member),
         }
@@ -363,6 +365,7 @@ impl Initiative {
     pub fn set_look(&mut self, look: CrewLook) {
         let Some(member) = self.members.iter_mut().find(|m| m.member_id == look.member_id) else { return };
         match member.looks.iter_mut().find(|old| old.id == look.id) {
+            Some(old) if old.revision > look.revision => {}
             Some(old) => *old = look,
             None => member.looks.push(look),
         }

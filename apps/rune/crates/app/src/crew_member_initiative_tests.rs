@@ -5,7 +5,7 @@ use client::ws::{Command, Output};
 use model::crew::CrewPage;
 use model::crew_initiative::Level;
 use model::crew_initiative_settings::{Field, Setting};
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsWatchName};
 
@@ -352,6 +352,131 @@ fn hours_a_lost_link_kept_from_the_host_stay_to_be_tried_again() {
     frame(&mut s, &[member("leo", &later())]);
     assert_eq!(from_time(&s), "10:00");
     assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+}
+
+#[test]
+fn saving_and_another_device_leave_the_keyboard_in_the_times() {
+    let press = |rt: &mut Runtime<State>, key: Key| {
+        rt.key(KeyEvent { key, mods: Mods::default() });
+        rt.frame(0.016);
+    };
+    let types = |rt: &Runtime<State>| rt.elements().iter().any(|e| e.key.as_deref() == Some(FROM) && e.focused);
+    let mut s = looking();
+    s.toggle_hours("leo");
+    let mut rt = runtime_with(s, DESKTOP);
+    tap(&mut rt, FROM);
+    press(&mut rt, Key::End);
+    for _ in 0.."08:00".len() {
+        press(&mut rt, Key::Backspace);
+    }
+    press(&mut rt, Key::Text("9:30".into()));
+    press(&mut rt, Key::Enter);
+    assert_eq!(sent(&rt.state, SET)[0]["hours"]["from"], "09:30");
+    assert_eq!(from_time(&rt.state), "09:30");
+    assert!(types(&rt), "Enter saves and stays");
+    let mut elsewhere = later();
+    elsewhere["revision"] = json!(5);
+    rt.update(|s, _| {
+        let mut hours = member("leo", &json!({}))["hours"].clone();
+        hours["from"] = json!("09:30");
+        saved(s, 4, &json!({"level": "suggest", "looks": [look("a")], "hours": hours}));
+        frame(s, &[member("leo", &elsewhere)]);
+    });
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(from_time(&rt.state), "10:00");
+    assert!(types(&rt), "another device changes the words and not the focus");
+    press(&mut rt, Key::Backspace);
+    assert_eq!(from_time(&rt.state), "10:0");
+}
+
+#[test]
+fn hours_lost_twice_never_go_over_another_devices() {
+    let typing = || {
+        let mut s = looking();
+        s.toggle_hours("leo");
+        s.crew_about_tick(Some(FROM));
+        type_from(&mut s, "09:30");
+        s.save_hours();
+        s
+    };
+    let gives_way = |mut s: State| {
+        let before = sent(&s, SET).len();
+        s.crew_about_tick(None);
+        assert_eq!(sent(&s, SET).len(), before);
+        assert_eq!(from_time(&s), "10:00");
+        assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+    };
+    // The other device was first, and then the answer was lost.
+    let mut s = typing();
+    frame(&mut s, &[member("leo", &later())]);
+    answer(&mut s, SET, Err((CLOSED, "")));
+    gives_way(s);
+    // The second loss is of a change with no hours in it.
+    let mut s = typing();
+    answer(&mut s, SET, Err((CLOSED, "")));
+    frame(&mut s, &[member("leo", &later())]);
+    s.set_initiative("leo", Setting::StopAt(70));
+    answer(&mut s, SET, Err((CLOSED, "")));
+    gives_way(s);
+}
+
+#[test]
+fn hours_typed_while_the_host_refuses_older_ones_still_go() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    s.save_hours();
+    type_from(&mut s, "10:30");
+    answer(&mut s, SET, Err(("CREW_INITIATIVE_FAILED", "The disk is full")));
+    assert_eq!(from_time(&s), "10:30");
+    s.crew_about_tick(None);
+    let sent = sent(&s, SET);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["hours"]["from"], "10:30");
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)), None);
+}
+
+#[test]
+fn an_answer_older_than_the_view_is_ignored() {
+    let mut s = looking();
+    s.set_initiative("leo", Setting::StopAt(70));
+    frame(&mut s, &[member("leo", &json!({"revision": 5, "stopAtPercent": 60}))]);
+    saved(&mut s, 4, &json!({"stopAtPercent": 70}));
+    assert_eq!(s.member_initiative("leo").expect("Leo").stop_at_percent, 60);
+}
+
+#[test]
+fn a_day_goes_after_the_times_that_are_typed() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "soon");
+    s.toggle_look_day("leo", "sat");
+    assert!(sent(&s, SET).is_empty(), "the times are wrong");
+    type_from(&mut s, "09:30");
+    s.toggle_look_day("leo", "sat");
+    assert_eq!(sent(&s, SET)[0]["hours"]["from"], "09:30");
+    let shown = s.member_initiative("leo").expect("Leo").hours;
+    assert_eq!((shown.from.as_str(), shown.has("sat")), ("09:30", false));
+}
+
+#[test]
+fn a_look_and_a_kind_that_fail_after_the_tab_was_left_say_so_in_a_toast() {
+    type Change = fn(&mut State);
+    let cases: [(Change, &str); 3] = [
+        (|s| s.switch_look("a", false), SAVE),
+        (|s| s.delete_look("a"), "crew_look_delete"),
+        (|s| s.allow_topic("leo", "newsletters"), "crew_topic_unmute"),
+    ];
+    for (change, kind) in cases {
+        let mut s = on_tab(&json!({"level": "suggest", "looks": [look("a")], "mutedTopics": ["newsletters"]}));
+        change(&mut s);
+        s.select_about_tab(AboutTab::Job);
+        answer(&mut s, kind, Err(("CREW_INITIATIVE_FAILED", "The disk is full")));
+        assert_eq!(s.toasts.visible().len(), 1, "{kind}");
+    }
 }
 
 #[test]
