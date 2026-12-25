@@ -30,7 +30,6 @@ export const NOT_SURFACES: Record<string, string> = {
   'components/ResizeEdges.tsx': 'the window resize edges, not an overlay',
   'lib/smooth-wheel.ts': 'a scroll helper',
   'components/setup/RestartingScreen.tsx': 'a full-screen gate, counted as a screen',
-  'components/AiPromptDialog.tsx': 'no production importer',
   'components/chat/ChatInputBar.tsx': 'a `[role="dialog"]` selector in a string, not a modal',
   'components/chat/composer/use-composer-fold.ts':
     'a `[role="dialog"]` selector in a string, not a modal',
