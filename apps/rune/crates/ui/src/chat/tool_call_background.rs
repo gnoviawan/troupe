@@ -10,6 +10,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::background::Command;
 use super::tool_call::{Actions, Shown, readable_output};
 use crate::type_::{MONO_XS, TEXT_XS, mono, sans};
@@ -61,7 +62,7 @@ fn lines(t: &Tokens, key: &str, printed: &str) -> El {
         let ink = if n == 0 && line.starts_with("$ ") { c.muted_foreground } else { c.foreground };
         out = out.child(text(if line.is_empty() { " " } else { line }.to_owned()).font(font).color(ink).wrap());
     }
-    col().w_full().max_h(OUTPUT_MAX_H).scroll(rune::ScrollSpec { stick_bottom: false }).child(out)
+    col().w_full().max_h(OUTPUT_MAX_H).scroll(rune::ScrollSpec { stick_bottom: false }).child(out).thin_bar(t)
 }
 
 /// The card for `tool` left running as `bg`, keyed `key`.

@@ -14,6 +14,7 @@ use rune::{El, Icon, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::subagent_panel::{PanelSpec, format_tokens, missing_task, nav_keys, outcome, prompt_turn, steps};
 use super::agents_tray;
 use super::agents_tray_parts::{STOP_HOVER, STOP_PRESS};
@@ -354,7 +355,8 @@ pub fn detail<S: 'static>(t: &'static Tokens, state: &S, d: DetailSpec, hooks: H
         .min_h(0.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(work)
-        .transition(swap);
+        .transition(swap)
+        .thin_bar(t);
 
     let foot = footer(t, p.session, footer_words(p.tool, st), close);
     let (session, prev, next, total) = (p.session.to_owned(), p.prev, p.next, p.total);

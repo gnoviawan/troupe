@@ -46,6 +46,7 @@ pub struct SessionClosedEvent {
 /// `creationOptionDefaultsFrom`: the option values a session was created
 /// with, the baseline the stale-echo guards compare against.
 pub(super) fn creation_option_defaults(
+    agent_id: &str,
     modes: Option<&Value>,
     models: Option<&Value>,
     config_options: &[Value],
@@ -73,7 +74,26 @@ pub(super) fn creation_option_defaults(
         defaults.insert("modelId".into(), id.clone());
     }
     defaults.insert("configValues".into(), Value::Object(config_values));
+    if !agent_id.is_empty() {
+        defaults.insert("agentId".into(), json!(agent_id));
+    }
     Value::Object(defaults)
+}
+
+/// `creationValuesFor`: the option values the session was created with, for
+/// judging a snapshot from `agent_id`. None for another agent than the one
+/// that created the session: a process the chat reopened on reports what it
+/// runs with, not a stale echo (#3503).
+pub(super) fn creation_values_for<'a>(session: &'a Session, agent_id: &str) -> Option<&'a Value> {
+    let defaults = session.rest.get("creationOptionDefaults")?;
+    let creator = defaults
+        .get("agentId")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !creator.is_empty() && !agent_id.is_empty() && creator != agent_id {
+        return None;
+    }
+    defaults.get("configValues")
 }
 
 /// `appendUnseen`: `current` with each item enriched from its namesake in
@@ -354,6 +374,7 @@ impl State {
                 .is_none_or(Value::is_null)
             {
                 let defaults = creation_option_defaults(
+                    &event.agent_id,
                     event.modes.as_ref(),
                     event.models.as_ref(),
                     event.config_options.as_deref().unwrap_or_default(),
@@ -364,6 +385,7 @@ impl State {
             }
         } else {
             let defaults = creation_option_defaults(
+                &event.agent_id,
                 event.modes.as_ref(),
                 event.models.as_ref(),
                 event.config_options.as_deref().unwrap_or_default(),
