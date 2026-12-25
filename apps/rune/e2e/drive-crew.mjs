@@ -875,7 +875,7 @@ async function run() {
     await writeInGroup('ana', '[HANDOFF:bo:say hi]')
     await poll('the plan card', { keyPrefix: 'crew-group-plan-' }, 60_000)
     await poll('the hand-off, done', { contains: 'E2E hand-off, Done' }, 90_000)
-    await poll("Bo's answer to Ana", { text: 'for Ana' }, 10_000)
+    await poll("Bo's answer to Ana", { text: '· for Ana' }, 10_000)
     // Ana's own turn, Bo's, and the one in which Ana reads what he wrote.
     await pollCount("Ana's turn with the reply", GROUP_TURN, before + 3, 60_000)
     await groupAtRest()
