@@ -3,6 +3,7 @@
 //! phone breakpoint it is the phone variant: a 48 px header, stacked cards with their actions
 //! always shown, and dialogs whose buttons stack full width with the confirm on top.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::snapshots::Snapshot;
 use rune::{El, Tx, col, icon, row, text, text_input};
@@ -104,7 +105,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool, caption: f32) -> El {
                 .min_h(0.0)
                 .fill(c.terminal_bg)
                 .child(col().w_full().padding(if phone { 8.0 } else { 24.0 }).items_center().child(cards))
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         )
 }
 

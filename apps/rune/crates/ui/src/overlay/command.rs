@@ -6,6 +6,7 @@
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::kbd;
 use crate::paint::{clipped, shadows};
@@ -169,7 +170,7 @@ impl<'a> Command<'a> {
         if let Some(h) = self.max_height {
             scroller = scroller.max_h(h);
         }
-        col().key(format!("{}-command", self.key)).w_full().fill(c.popover).radius(6.0).clip_rounded(6.0).child(band).child(scroller)
+        col().key(format!("{}-command", self.key)).w_full().fill(c.popover).radius(6.0).clip_rounded(6.0).child(band).child(scroller.thin_bar(t))
     }
 
     /// The inline palette, inside a 12 px-radius border as the gallery shows it.

@@ -12,6 +12,7 @@
 use rune::{Drag, Edge, El, Phase, Tx, col, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::{Close, OverlayMotion, animate, scrim_animated};
 use crate::paint::shadows;
 use crate::type_::sans;
@@ -304,6 +305,7 @@ impl MobileSheet {
             body.px(12.0).pt(4.0).pb(pad_bottom).gap(8.0).scroll(rune::ScrollSpec { stick_bottom: false })
         };
         let body = body.children(self.body);
+        let body = if self.fill_body { body } else { body.thin_bar(t) };
         let mut sheet = col()
             .key(format!("{}-sheet", self.key))
             .role("dialog")

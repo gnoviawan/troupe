@@ -7,6 +7,7 @@ use model::remote_access::copy;
 use model::remote_cache::LOCAL_HOST_ID;
 use rune::{Color, El, Key, KeyEvent, Tx, col, icon, row, text, text_input};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, ModalSurface, Placement, at_anchor};
 use ui::paint::shadows;
 use ui::type_::{TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
@@ -233,7 +234,8 @@ fn build_popover(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>
                 .w_full()
                 .max_h(360.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(scroll_content),
+                .child(scroll_content)
+                .thin_bar(t),
         )
         .child(footer(t, phone));
 
