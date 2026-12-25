@@ -332,6 +332,26 @@ fn a_failed_layout_read_is_read_again_before_any_save() {
     assert!(s.session.terms.layouts.contains_key("p-a"), "the layout is known now, so saves can run");
 }
 
+#[test]
+fn a_layout_being_read_again_is_asked_for_after_the_link_was_replaced() {
+    let mut s = crate::tests::showing_alpha();
+    s.session.host = Some(crate::host::Host::quiet());
+    s.apply(crate::tests::read_reply(8, serde_json::Value::Null));
+    let err = troupe_protocol::ws::WsError { code: "closed".into(), message: String::new(), details: None };
+    s.apply(client::ws::Output::Reply { call: 9, result: Err(err) });
+    s.now = s.terminal_layout_tick().expect("a read again is due");
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 1, "it is on the wire");
+
+    s.connect(crate::host::Host::quiet());
+    s.apply(client::ws::Output::Status(client::link::Status::Live));
+    let due = s.terminal_layout_tick().expect("due again");
+    assert!(due < s.now + 60.0, "soon, not at the end of time: {due}");
+    s.now = due;
+    s.terminal_layout_tick();
+    assert_eq!(layout_calls(&s).len(), 2);
+}
+
 fn spawn_calls(s: &crate::State) -> Vec<(u64, serde_json::Value)> {
     s.session.terms
         .sent

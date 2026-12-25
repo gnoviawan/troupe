@@ -40,6 +40,8 @@ fn a_setting_changed_after_the_link_was_replaced_is_saved() {
     assert_eq!(calls(&s, WsRequestType::StoreWrite, key).len(), 1, "the second change waits for the first");
 
     s.connect(Host::quiet());
+    let read = calls(&s, WsRequestType::StoreRead, key).last().expect("the host is asked whether the lost write landed").0;
+    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": 4, "value": model::persistence::stored(json!(["a"])) }))) });
     let writes = calls(&s, WsRequestType::StoreWrite, key);
     assert_eq!(writes.last().expect("a write").1, json!(["a", "b"]), "the change that waited goes to the new link");
     s.apply(Output::Reply { call: writes.last().expect("a write").0, result: Ok(Some(json!({ "revision": 5 }))) });
@@ -78,17 +80,63 @@ fn project_settings_the_replaced_link_lost_are_saved_again() {
 }
 
 #[test]
-fn the_other_store_calls_an_owner_waits_on_are_settled_too() {
-    let waited_on = [
-        Pending::WriteNotes("chat-1".into()),
-        Pending::WriteWorkspace("p-a".into()),
-        Pending::RereadPrefs,
-        Pending::RereadTerminalLayout("p-a".into()),
-    ];
-    for pending in waited_on {
-        let mut s = on_a_link();
-        let call = s.next_ws_call_id(pending.clone());
-        s.connect(Host::quiet());
-        assert!(!s.session.sync.pending.contains_key(&call), "{pending:?}");
-    }
+fn a_note_save_the_replaced_link_lost_is_reported() {
+    let mut s = on_a_link();
+    s.next_ws_call_id(Pending::WriteNotes("chat-1".into()));
+    s.connect(Host::quiet());
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Failed to save notes"));
+}
+
+#[test]
+fn a_workspace_the_replaced_link_lost_is_saved_again() {
+    let mut s = crate::tests::showing_alpha();
+    s.apply(crate::tests::read_reply(8, Value::Null));
+    s.apply(crate::tests::read_reply(9, Value::Null));
+    s.session.host = Some(Host::quiet());
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    s.persist_workspace();
+    let key = model::persistence::key("p-a");
+    let writes = calls(&s, WsRequestType::StoreWrite, &key).len();
+    assert!(writes > 0, "the new tab is on the wire");
+    s.session.workspace.revision += 1;
+    s.persist_workspace();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite, &key).len(), writes, "the same record is not sent twice");
+
+    s.connect(Host::quiet());
+    s.session.workspace.revision += 1;
+    s.persist_workspace();
+    assert_eq!(calls(&s, WsRequestType::StoreWrite, &key).len(), writes + 1, "the lost one goes again");
+}
+
+/// The socket dropped, then Reconnect: the read that asks whether the write landed was on the
+/// old link. The palette is closed, so nothing else reads its pins.
+#[test]
+fn a_replaced_link_asks_again_whether_a_lost_write_landed() {
+    let mut s = on_a_link();
+    s.mark_shared_read(Shared::PinnedCommands, 3);
+    s.write_shared(Shared::PinnedCommands, json!(["a"]));
+    let key = "settings/pinned-commands";
+    let write = calls(&s, WsRequestType::StoreWrite, key)[0].0;
+    let closed = troupe_protocol::ws::WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: write, result: Err(closed) });
+    assert_eq!(calls(&s, WsRequestType::StoreRead, key).len(), 1);
+
+    s.connect(Host::quiet());
+    assert_eq!(calls(&s, WsRequestType::StoreRead, key).len(), 2, "asked on the new link");
+}
+
+/// The host refuses the read that asks whether a lost write landed: the change still goes out.
+#[test]
+fn a_change_goes_out_when_the_read_after_a_lost_write_is_refused() {
+    let mut s = on_a_link();
+    s.mark_shared_read(Shared::PinnedCommands, 3);
+    s.write_shared(Shared::PinnedCommands, json!(["a"]));
+    s.connect(Host::quiet());
+    let key = "settings/pinned-commands";
+    let read = calls(&s, WsRequestType::StoreRead, key).last().expect("a read").0;
+    let refused = troupe_protocol::ws::WsError { code: "STORE".into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call: read, result: Err(refused) });
+    let writes = calls(&s, WsRequestType::StoreWrite, key);
+    assert_eq!(writes.len(), 2, "sent again");
+    assert_eq!(writes[1].1, json!(["a"]));
 }

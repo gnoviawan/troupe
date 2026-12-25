@@ -259,12 +259,17 @@ pub struct Sync {
     /// A registry list that came before the device's selection and prefs.
     held: Option<ProjectList>,
     /// The revision of each shared key this client last read or wrote.
-    revisions: HashMap<Shared, u64>,
+    pub(crate) revisions: HashMap<Shared, u64>,
     /// Shared keys with a write on the wire: one at a time per key, as the web client
-    /// serializes them, so each write goes over the revision the one before it made.
-    writing: HashSet<Shared>,
+    /// serializes them, so each write goes over the revision the one before it made. With the
+    /// value it sends.
+    pub(crate) writing: HashMap<Shared, Value>,
     /// The newest value written while its key had a write on the wire; it goes next.
-    queued: HashMap<Shared, Value>,
+    pub(crate) queued: HashMap<Shared, Value>,
+    /// Keys whose write lost its reply: read before the next write (`sync_lost_write`).
+    pub(crate) lost_writes: HashSet<Shared>,
+    /// What each shared key held when this client and the host last agreed on it.
+    pub(crate) agreed: HashMap<Shared, Value>,
     /// The newest write to each shared key not read yet, held until a read lands
     /// (`sync_unread`).
     pub(crate) unread: HashMap<Shared, crate::sync_unread::Unread>,
@@ -391,6 +396,9 @@ impl State {
         if let Some(old) = &self.session.host {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
+        if self.session.host.is_some() {
+            self.session.sync.pending.retain(|_, pending| !matches!(pending, Pending::ReadShared(_)));
+        }
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
         self.reset_host_probe();
@@ -398,6 +406,7 @@ impl State {
         self.begin();
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
+        self.reread_lost_writes();
         self.ask_history_reads_again(open_reads);
         self.link_previews_tick();
     }
@@ -415,7 +424,6 @@ impl State {
                     | Pending::WriteNotes(_)
                     | Pending::WriteShared(_)
                     | Pending::WritePrefs { .. }
-                    | Pending::RereadPrefs
                     | Pending::WriteWorkspace(_)
                     | Pending::WriteTerminalLayout(_)
                     | Pending::RefreshTerminalLayout(_)
@@ -532,7 +540,7 @@ impl State {
             return self.custom_icon_watched(scope, state);
         }
         let shared = Shared::PinnedCommands;
-        if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
+        if scope != shared.host_key() || self.session.sync.writing.contains_key(&shared) {
             return;
         }
         if state.get("exists").and_then(Value::as_bool) != Some(true) {
@@ -1133,15 +1141,32 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.session.sync.revisions.insert(shared, revision);
                     if shared == Shared::AcpAuthMethods {
                         self.session.sync.auth_methods_reading = false;
                         self.session.sync.auth_methods_gave_up = false;
                     }
-                    self.shared_read_settled(shared, stored_value(reply));
+                    let value = stored_value(reply);
+                    if let Some(own) = self.own_change_over_read(shared, revision, value.as_ref()) {
+                        self.shared_loaded(shared, Some(own));
+                        return;
+                    }
+                    self.session.sync.revisions.insert(shared, revision);
+                    if let Some(value) = &value {
+                        self.session.sync.agreed.insert(shared, value.clone());
+                    }
+                    self.shared_read_settled(shared, value);
                 }
                 Err(e) => {
                     log::warn!("[app] reading {} failed: {}", shared.host_key(), e.code);
+                    if self.lost_write_unread(shared, &e.code) {
+                        self.session.sync.auth_methods_reading &= shared != Shared::AcpAuthMethods;
+                        return;
+                    }
+                    if shared == Shared::AppSettings && self.shared_read(shared) {
+                        // Read before (the link was replaced since): what the screen shows
+                        // stands. The defaults would go out with the next change.
+                        return;
+                    }
                     self.shared_read_failed(shared, &e.code);
                     match shared {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
@@ -1166,8 +1191,7 @@ impl State {
                     {
                         self.session.sync.revisions.insert(shared, revision);
                     }
-                    self.session.sync.writing.remove(&shared);
-                    if let Some(next) = self.session.sync.queued.remove(&shared) {
+                    if let Some(next) = self.waiting_after_write(shared, merged_value(reply.as_ref())) {
                         self.write_shared(shared, next);
                     } else {
                         if shared == Shared::AcpAgents {
@@ -1184,8 +1208,14 @@ impl State {
                     }
                 }
                 Err(e) => {
-                    self.session.sync.writing.remove(&shared);
-                    let has_queued = if let Some(next) = self.session.sync.queued.remove(&shared) {
+                    let held = self.hold_lost_write(shared, &e.code);
+                    if !held {
+                        self.session.sync.writing.remove(&shared);
+                    }
+                    let has_queued = if held {
+                        // The newest value goes out once the read answers.
+                        true
+                    } else if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
                         true
                     } else {
@@ -1203,7 +1233,7 @@ impl State {
                             self.selector_agents_saved(Err(e.message.clone()));
                         }
                         self.agents_saved(Err(e.message.clone()));
-                    } else if shared != Shared::AcpAuthMethods {
+                    } else if shared != Shared::AcpAuthMethods && !held {
                         self.toast_error("Failed to save the setting", &e.message);
                     }
                 }
@@ -1215,8 +1245,12 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.session.sync.revisions.insert(Shared::AcpAgents, revision);
-                    self.agents_loaded(stored_value(reply));
+                    let value = stored_value(reply);
+                    let own = self.own_change_over_read(Shared::AcpAgents, revision, value.as_ref());
+                    if own.is_none() {
+                        self.session.sync.revisions.insert(Shared::AcpAgents, revision);
+                    }
+                    self.agents_loaded(own.or(value));
                 }
                 Err(e) => {
                     log::warn!("[app] reading the agent configs failed: {}", e.code);
@@ -1782,7 +1816,7 @@ impl State {
     /// Whether this client has read (or written) a shared key, so it may write it.
     /// A write of the shared key is on the wire.
     pub(crate) fn shared_writing(&self, shared: Shared) -> bool {
-        self.session.sync.writing.contains(&shared)
+        self.session.sync.writing.contains_key(&shared)
     }
 
     pub(crate) fn shared_read(&self, shared: Shared) -> bool {
@@ -1791,7 +1825,7 @@ impl State {
 
     /// The key has a write on the wire.
     pub(crate) fn shared_write_in_flight(&self, shared: Shared) -> bool {
-        self.session.sync.writing.contains(&shared)
+        self.session.sync.writing.contains_key(&shared)
     }
 
     /// A test state past its boot reads: `shared` counts as read at `revision`, the way the
@@ -1839,11 +1873,11 @@ impl State {
             }
             return;
         };
-        if self.session.sync.writing.contains(&shared) {
+        if self.session.sync.writing.contains_key(&shared) {
             self.session.sync.queued.insert(shared, data);
             return;
         }
-        self.session.sync.writing.insert(shared);
+        self.session.sync.writing.insert(shared, data.clone());
         self.call(
             WsRequestType::StoreWrite,
             json!({ "key": shared.host_key(), "value": persistence::stored(data), "baseRevision": base }),

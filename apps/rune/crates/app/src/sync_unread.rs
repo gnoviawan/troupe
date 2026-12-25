@@ -93,11 +93,11 @@ impl State {
     }
 
     /// Whether a read of the key is on the wire.
-    fn shared_read_in_flight(&self, shared: Shared) -> bool {
+    pub(crate) fn shared_read_in_flight(&self, shared: Shared) -> bool {
         self.session.sync.pending.values().any(|p| matches!(p, Pending::ReadShared(s) if *s == shared))
     }
 
-    fn request_shared_read(&mut self, shared: Shared) {
+    pub(crate) fn request_shared_read(&mut self, shared: Shared) {
         self.call(WsRequestType::StoreRead, json!({ "key": shared.host_key() }), Pending::ReadShared(shared));
     }
 

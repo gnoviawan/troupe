@@ -564,6 +564,9 @@ mod sync_legacy;
 mod sync_legacy_tests;
 #[cfg(test)]
 mod sync_replaced_tests;
+mod sync_lost_write;
+#[cfg(test)]
+mod sync_lost_write_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
