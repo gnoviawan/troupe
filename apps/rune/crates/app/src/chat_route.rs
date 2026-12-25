@@ -153,6 +153,16 @@ impl State {
         self.session.chat_route.shown = self.route.clone();
     }
 
+    /// The page opened on a chat's link: the user's open of that chat. A reload and a browser tab
+    /// that came back open the same URL without a press.
+    pub(crate) fn chat_route_linked(&mut self, load: &str) {
+        if load == "navigate"
+            && let Some(id) = self.session.chat_route.pending.clone()
+        {
+            self.chat_open_asked(&id);
+        }
+    }
+
     /// The URL's hash now: the browser's on the web (`isChatRouteCurrent` reads the live
     /// hash), the in-memory route on native builds.
     pub(crate) fn url_hash(&self) -> String {
@@ -286,8 +296,8 @@ impl State {
         if let Some(id) = self.session.chat_route.pending.clone()
             && self.session.chats.is_loaded
         {
-            // A quick chat shows in the quick chat view and needs no project.
-            let quick = self.session.chats.get(&id).is_some_and(model::chats::Chat::is_quick);
+            // A quick or crew chat shows in the quick chat view and needs no project.
+            let quick = self.session.chats.get(&id).is_some_and(|c| c.is_quick() || c.is_crew());
             if quick || self.session.workspace.ready {
                 self.session.chat_route.pending = None;
                 if self.routed_chat().as_deref() != Some(id.as_str()) {
@@ -300,7 +310,7 @@ impl State {
                         self.session.chat_route.quick = quick_chat(self);
                     } else {
                         self.session.chat_route.quiet = Some(id.clone());
-                        self.open_chat(&id);
+                        self.show_chat(&id);
                         if self.session.chat.open_when_shown.is_none() {
                             self.session.chat_route.quiet = None;
                         }
@@ -339,6 +349,8 @@ impl State {
         }
     }
 }
+
+pub(crate) use web::load_type;
 
 /// A route for the logs, without the path or id it names.
 fn route_kind(route: &Route, chat: bool) -> &'static str {
@@ -395,6 +407,16 @@ mod web {
         }
     }
 
+    /// How the browser came to this page (`PerformanceNavigationTiming.type`): `navigate`,
+    /// `reload` or `back_forward`.
+    pub fn load_type() -> Option<String> {
+        let get = |from: &JsValue, name: &str| js_sys::Reflect::get(from, &JsValue::from_str(name)).ok();
+        let performance = get(&js_sys::global(), "performance")?;
+        let entries: js_sys::Function = get(&performance, "getEntriesByType")?.dyn_into().ok()?;
+        let entries = entries.call1(&performance, &JsValue::from_str("navigation")).ok()?;
+        get(&js_sys::Array::from(&entries).get(0), "type")?.as_string()
+    }
+
     pub fn write(write: &Write) {
         let Some(window) = web_sys::window() else { return };
         let Ok(history) = window.history() else { return };
@@ -428,6 +450,10 @@ mod web {
     pub fn install(_incoming: Rc<RefCell<VecDeque<Arrival>>>, _wake: Option<rune::Waker>) {}
 
     pub fn write(_write: &model::chat_route::Write) {}
+
+    pub fn load_type() -> Option<String> {
+        None
+    }
 
     /// No browser: the in-memory route is the URL.
     pub fn hash() -> Option<String> {

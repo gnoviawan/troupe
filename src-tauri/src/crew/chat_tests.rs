@@ -53,7 +53,7 @@ async fn a_member_chat_opens_once_in_the_home_folder_and_is_reused() {
     );
 
     let metadata = host.persistence.metadata(&first).unwrap();
-    assert_eq!(metadata.kind, SessionKind::Quick, "chat lists show it");
+    assert_eq!(metadata.kind, SessionKind::Quick, "older hosts can read it");
     assert_eq!(metadata.quick_chat_id, None, "it has no quick-chat folder");
     assert_eq!(
         metadata.project_id.as_deref(),

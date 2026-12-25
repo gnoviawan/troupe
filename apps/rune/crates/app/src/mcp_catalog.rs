@@ -3,6 +3,7 @@
 //! 50, the catalog's source card with its sync switch, polled while it syncs, and two or three
 //! cards per row by width (one on a phone). The rules and words are `model::settings::mcp_catalog`.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use client::http::{HttpError, HttpRequest, Method};
 use model::settings::mcp_catalog::{self as rules, Block, More, Page, Row, Search};
@@ -515,7 +516,7 @@ pub fn browser(s: &State, t: &'static Tokens, phone: bool) -> El {
                     }
                     grid = grid.child(line);
                 }
-                content.push(col().key("mcp-catalog-scroll").w_full().max_h(GRID_MAX_HEIGHT).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }));
+                content.push(col().key("mcp-catalog-scroll").w_full().max_h(GRID_MAX_HEIGHT).child(grid).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
                 if results.next_cursor.is_some() {
                     let more = match &catalog.search {
                         Search::Ready { more, .. } => *more,

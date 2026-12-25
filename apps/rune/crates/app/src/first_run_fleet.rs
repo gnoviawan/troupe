@@ -9,6 +9,7 @@ use model::remote_access::{Status, computer_order, copy, fill};
 use model::setup::AuthGate;
 use rune::{El, ScrollSpec, TextStyle, col, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{Menu, MenuItem, Placement};
 use ui::settings::{Tone, toned_notice};
 use ui::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM, TITLE_LG, sans};
@@ -500,7 +501,7 @@ pub(crate) fn home(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
                 .min_h(0.0)
                 .items_center()
                 .child(body)
-                .scroll(ScrollSpec { stick_bottom: false }),
+                .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t),
         ),
     )
 }

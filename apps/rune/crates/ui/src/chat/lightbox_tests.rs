@@ -277,6 +277,6 @@ fn a11y_find<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_jso
 #[test]
 fn the_picture_stays_in_the_accessibility_tree() {
     let rt = open(1);
-    let tree = rt.accessibility_json();
+    let tree: serde_json::Value = serde_json::from_str(&rt.accessibility_json().to_string()).expect("the tree is JSON");
     assert!(a11y_find(&tree, "image-lightbox-image-0").is_some(), "a screen reader reaches the picture: {tree}");
 }

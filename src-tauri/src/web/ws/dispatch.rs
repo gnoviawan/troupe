@@ -39,6 +39,10 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
         "crew_rule_set_enabled" if request.payload["enabled"].as_bool() == Some(true) => {
             approve_capability_refusal(&request.id, env)
         }
+        // An offer that is refused makes no rule.
+        "crew_rule_offer_answer" if !super::crew_offers::keeps_asking(&request.payload) => {
+            approve_capability_refusal(&request.id, env)
+        }
         _ => None,
     }
 }
@@ -464,6 +468,9 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "crew_rule_from_request" => {
             super::crew_approvals::handle_crew_approvals(id, &req.type_, &req.payload, env).await
         }
+        "crew_rule_offers" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_rule_offer_answer" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
+        "crew_done_alone" => super::crew_offers::handle_crew_offers(id, &req.type_, &req.payload, env),
         "crew_routines" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
         }
@@ -493,6 +500,27 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         }
         "crew_routine_ask" => {
             super::crew_routines::handle_crew_routines(id, &req.type_, &req.payload, env).await
+        }
+        "crew_initiative" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_initiative_set" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_save" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_look_delete" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_start" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_idea_answer" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
+        }
+        "crew_topic_unmute" => {
+            super::crew_initiative::handle_crew_initiative(id, &req.type_, &req.payload, env).await
         }
         "crew_app_checks" => {
             super::crew_app_checks::handle_crew_app_checks(id, &req.type_, &req.payload).await

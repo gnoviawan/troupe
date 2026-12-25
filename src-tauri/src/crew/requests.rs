@@ -74,6 +74,15 @@ pub struct ApprovalRequest {
     /// The `crew_always_asks` id of the guard that sent this to the user.
     #[serde(default)]
     pub always_asks: Option<String>,
+    /// The rule that allowed it. `None` for one the member's own setting
+    /// allowed, and in entries of older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_id: Option<String>,
+    /// No rule from an offer covers this call, and a yes to it counts toward
+    /// none: the host does not recognise it as harmless (`super::harmless`),
+    /// or its arguments decide what the tool does. Clients do not get it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub beyond_offer: bool,
     pub state: RequestState,
     pub answer: Option<RequestAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -95,6 +104,7 @@ impl ApprovalRequest {
         let mut view = serde_json::to_value(self).unwrap_or(Value::Null);
         let draft = self.draft.as_ref().filter(|_| self.state == RequestState::Pending);
         view["draft"] = json!(draft.map(DraftText::as_str));
+        if let Some(fields) = view.as_object_mut() { fields.remove("beyondOffer"); }
         view
     }
 
@@ -104,7 +114,7 @@ impl ApprovalRequest {
         (answer.follow_up == Some(FollowUp::Queued)).then(|| answer.at.saturating_add(MAX_EDIT_AGE_MS))
     }
 
-    fn resolved_at(&self) -> u64 {
+    pub(super) fn resolved_at(&self) -> u64 {
         self.resolved_at.unwrap_or_else(|| self.answer.as_ref().map_or(self.created_at, |answer| answer.at))
     }
 
@@ -123,7 +133,14 @@ struct Ledger {
     /// send it, unless it may hold a secret: then it stays in memory only.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty", serialize_with = "without_secrets")]
     edits: BTreeMap<String, String>,
+    /// Each rule offer a person answered, by its id, with the time of the
+    /// newest yes it was made from. Older yeses make no offer again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    offers: BTreeMap<String, u64>,
 }
+
+/// Most answered offers that are kept, the newest ones.
+const MAX_ANSWERED_OFFERS: usize = 500;
 
 fn without_secrets<S: Serializer>(edits: &BTreeMap<String, String>, serializer: S) -> Result<S::Ok, S::Error> {
     serializer.collect_map(edits.iter().filter(|(_, text)| !contains_secret(text)))
@@ -163,7 +180,7 @@ fn push(ledger: &mut Ledger, mut request: ApprovalRequest) {
 }
 
 fn empty() -> Ledger {
-    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new() }
+    Ledger { version: LEDGER_VERSION, requests: vec![], edits: BTreeMap::new(), offers: BTreeMap::new() }
 }
 
 /// Load the ledger. It is history only, so it never blocks delivery: a file
@@ -252,6 +269,10 @@ fn prune(ledger: &mut Ledger) {
         resolved <= 500 && (resolved <= 50 || r.resolved_at() >= cutoff)
     });
     ledger.requests.reverse();
+    while ledger.offers.len() > MAX_ANSWERED_OFFERS {
+        let Some(oldest) = ledger.offers.iter().min_by_key(|(_, at)| **at).map(|(id, _)| id.clone()) else { break };
+        ledger.offers.remove(&oldest);
+    }
     let Ledger { requests, edits, .. } = ledger;
     edits.retain(|id, _| requests.iter().any(|r| r.request_id == *id && r.edit_deadline().is_some()));
 }
@@ -339,10 +360,35 @@ impl RequestStore {
         result
     }
 
+    /// Whether [`Self::expire`] has anything to do for one of `ids`.
+    pub fn holds_open(&self, ids: &[String]) -> bool {
+        self.ledger.lock().requests.iter()
+            .any(|r| matches!(r.state, RequestState::Pending | RequestState::AutoAllowed) && ids.contains(&r.request_id))
+    }
+
+    /// Run `f` while the ledger file is busy, as on a slow disk.
+    #[cfg(test)]
+    pub(crate) fn while_writing<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _writer = self.writer.lock();
+        f()
+    }
+
     /// The turn the request `id` was raised for. `None` when it is not here.
     pub fn turn_of(&self, id: &str) -> Option<Option<String>> {
         let ledger = self.ledger.lock();
         ledger.requests.iter().find(|r| r.request_id == id).map(|r| r.turn_id.clone())
+    }
+
+    /// Reads the entries, oldest first, and the answered offers.
+    pub(super) fn read<T>(&self, read: impl FnOnce(&[ApprovalRequest], &BTreeMap<String, u64>) -> T) -> T {
+        let ledger = self.ledger.lock();
+        read(&ledger.requests, &ledger.offers)
+    }
+
+    /// Notes that a person answered these offers: their ids, each with the
+    /// time of its newest yes.
+    pub(super) fn answer_offers(&self, answered: BTreeMap<String, u64>) -> Result<(), CrewError> {
+        self.change(|ledger| { ledger.offers.extend(answered); Ok(()) })
     }
 
     pub fn is_expired(&self, id: &str) -> bool {
@@ -396,9 +442,10 @@ impl RequestStore {
         }
     }
 
-    /// Whether a group's or a routine's turn has to wait for an edit of chat
-    /// `session`: the edit belongs to the work the chat just did, and a queue
-    /// that is woken by each free chat would always be there first.
+    /// Whether a turn the crew starts, for a group, a routine or an idea, has
+    /// to wait for an edit of chat `session`: the edit belongs to the work the
+    /// chat just did, and a queue that is woken by each free chat would always
+    /// be there first.
     pub(super) fn edit_goes_first(&self, session: &str) -> bool {
         self.sending.lock().get(session).copied().unwrap_or(false)
     }

@@ -155,7 +155,7 @@ impl AutomationStore {
         let mut stmt = db.prepare(&format!(
             "SELECT q.*, a.project_id AS scope_key, a.name AS automation_name
              FROM ({SELECT_RUN}) q JOIN automation a ON a.id = q.automation_id
-             WHERE substr(a.project_id, 1, :prefix_length) = :prefix
+             WHERE substr(a.project_id, 1, :prefix_length) = :prefix AND a.purpose = 'routine'
                AND (:scope IS NULL OR a.project_id = :scope)
                AND (:automation IS NULL OR a.id = :automation)
                AND (:before IS NULL OR q.started_at < :before
@@ -468,7 +468,7 @@ fn automation_reads(db: &Connection, id: &RunId) -> StoreResult<()> {
     .map(|_| ())
 }
 
-fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
+pub(super) fn get_run(db: &Connection, id: &RunId) -> StoreResult<Option<Run>> {
     db.query_row(
         &format!("{SELECT_RUN} WHERE r.id = ?1"),
         params![id.as_str()],

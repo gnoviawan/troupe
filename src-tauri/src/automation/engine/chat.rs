@@ -12,8 +12,12 @@ use tokio_util::sync::CancellationToken;
 
 use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
+use crate::acp::config::AgentConfig;
 use crate::automation::events::arrived_text;
-use crate::automation::model::{AutomationChanged, Node, NodeId, NodeKind, Run, RunId, Template};
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
+use crate::automation::model::{
+    AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
+};
 use crate::automation::scope::Scope;
 use crate::crew::model::MemberId;
 
@@ -32,6 +36,24 @@ pub trait MemberChats: Send + Sync {
     /// Whether the host may start no turn for the member now.
     fn paused(&self, member: &MemberId) -> bool;
 
+    /// Whose look it is; `None` when no such member is on the crew.
+    fn looker(&self, member: &MemberId) -> Option<Looker>;
+
+    /// What the member keeps about its work. Reads files: call it where
+    /// blocking is fine.
+    fn notes(&self, member: &MemberId) -> Notes;
+
+    /// What `agent_id` starts from; `None` when it is not installed here.
+    fn agent(&self, agent_id: &str) -> Option<AgentConfig>;
+
+    /// How full the plan is that `agent` runs on; `None` when it cannot be
+    /// read.
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>>;
+
+    /// Whether the chat that is the home chat of `hire` when this is called
+    /// holds the turn `turn_id`: never [`StartOutcome::Sent`].
+    fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome>;
+
     /// Starts one turn in the member's home chat, opening the chat first
     /// when needed, and waits for the turn to end. `started` gets the chat
     /// once the member's agent took the turn. `cancel` stops the wait and
@@ -45,12 +67,29 @@ pub trait MemberChats: Send + Sync {
     ) -> BoxFuture<'_, Result<RoutineTurn, RoutinePostError>>;
 }
 
+/// The member a look thinks for.
+#[derive(Debug, Clone)]
+pub struct Looker {
+    pub hire: Hire,
+    pub name: String,
+    pub agent_id: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Notes {
+    /// The start of ROLE.md.
+    pub role: String,
+    /// The end of MEMORY.md.
+    pub memory: String,
+}
+
 /// Called with the chat id as soon as a turn runs in it.
 pub type TurnStarted = Box<dyn FnOnce(&str) + Send>;
 
 #[derive(Debug, Clone)]
 pub struct RoutinePost {
     pub run_id: RunId,
+    pub routine_id: AutomationId,
     pub routine_name: String,
     pub text: String,
     /// How long the turn may take once it started.
@@ -129,6 +168,7 @@ pub(super) async fn run(
     };
     let post = RoutinePost {
         run_id: run.id.clone(),
+        routine_id: run.automation_id.clone(),
         routine_name,
         text,
         timeout: Duration::from_millis(timeout_ms),

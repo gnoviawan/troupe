@@ -159,6 +159,11 @@ impl OrchestratorEngine {
                     graph.requeue(&effect.task_id);
                 }
             }
+            Err(StartError::CallerStopped) => {
+                let at_ms = now_millis();
+                let outcome = TaskRunOutcome::Cancelled { at_ms };
+                self.note_task_graph_settle(root, &run, outcome);
+            }
             Err(
                 StartError::Disabled
                 | StartError::UnknownAgent { .. }

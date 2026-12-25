@@ -2,6 +2,7 @@
 //! "Edit as JSON" on Edit, "Use the form" back, and Save from the JSON. The rules are
 //! `model::settings::mcp_json`.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use model::acp::Event;
 use model::settings::mcp::{self as rules, Object};
@@ -168,7 +169,7 @@ pub fn json_dialog(t: &'static Tokens, d: &ServerDialog, view: &JsonView, height
     Dialog::new("mcp-server-dialog", if adding { "Add MCP servers" } else { "Edit MCP server" })
         .description(if adding { "Paste a Claude Desktop \"mcpServers\" config or a single server object." } else { "Edit this server as JSON. Unknown fields are dropped on save." })
         .width(576.0)
-        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(col().key("mcp-form-scroll").w_full().max_h((height * 0.9 - DIALOG_CHROME).max(160.0)).child(body).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
         .footer(form)
         .footer(cancel)
         .footer(save)

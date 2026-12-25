@@ -250,6 +250,46 @@ fn a_tail_opens_the_chat_without_the_whole_payload() {
     assert_eq!((ids[0], ids[HISTORY_TAIL_MESSAGES - 1]), ("m0", "m49"));
 }
 
+#[test]
+fn only_a_full_tail_leaves_older_messages_to_page_in() {
+    let opened = |messages: usize| {
+        let mut state = State::default();
+        let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+        read(&mut state, tail, Ok(Some(payload(messages))));
+        state
+    };
+    assert!(opened(HISTORY_TAIL_MESSAGES).history_cut("s1"), "a full tail may start mid-chat");
+    let mut whole = opened(HISTORY_TAIL_MESSAGES - 1);
+    assert!(!whole.history_cut("s1"), "a shorter tail is the whole chat");
+    assert_eq!(probes(&apply(&mut whole, json!({ "loadOlderMessages": ["s1", 50] }))), 0, "and scrolling up in it reads nothing");
+    assert!(!chat(3).history_cut("s1"), "a chat that only ran live has nothing older");
+}
+
+#[test]
+fn a_page_that_starts_on_a_prompt_gives_the_next_page_its_cursor() {
+    let mut state = State::default();
+    let tail = payload_read(apply(&mut state, json!({ "openHistorySession": ["s1"] })));
+    let mut page = payload(HISTORY_TAIL_MESSAGES);
+    for (index, message) in page["messages"].as_array_mut().expect("messages").iter_mut().enumerate() {
+        message["seq"] = json!(100 + index);
+    }
+    page["messages"][0]["id"] = json!("turn:t9");
+    let anchor = page["messages"][0].clone();
+    read(&mut state, tail, Ok(Some(page)));
+    assert_eq!(state.older_cursor("s1"), Some(100.0), "the tail's own prompt row");
+
+    let older = payload_read(apply(&mut state, json!({ "loadOlderMessages": ["s1", 50] })));
+    let prompt = json!({ "id": "turn:t8", "role": "user", "blocks": [{ "type": "text", "text": "ask" }], "streaming": false, "timestamp": 1, "seq": 90 });
+    read(&mut state, older, Ok(Some(json!({ "metadata": { "id": "s1", "lastSeq": 100 }, "messages": [prompt, anchor], "exhausted": false }))));
+    assert_eq!(state.messages["s1"][0].id, "turn:t8");
+    assert_eq!(state.older_cursor("s1"), Some(90.0), "the page's prompt row");
+
+    assert_eq!(chat(0).older_cursor("s1"), None);
+    let mut live = chat(1);
+    live.messages.get_mut("s1").expect("the chat")[0] = serde_json::from_value(json!({ "id": "turn:live", "role": "user", "blocks": [], "streaming": false, "timestamp": 1, "seq": 3 })).expect("a message");
+    assert_eq!(live.older_cursor("s1"), None, "a live prompt's seq is a renderer counter");
+}
+
 /// A full tail whose window opens on the reply to a prompt before it, and later holds a
 /// hidden turn (an empty prompt). Its tool calls span the whole session.
 fn cut_tail() -> Value {

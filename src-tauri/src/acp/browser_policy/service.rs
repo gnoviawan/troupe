@@ -9,6 +9,8 @@ use serde_json::Value;
 
 use crate::web::{fan_out, EventSink};
 
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+
 use super::model::{validate_project_id, AppPolicy, AppPolicyOp, ProjectPolicy, ProjectPolicyOp};
 use super::origin::OwnedPorts;
 use super::profile::{AgentProfileControl, ProfileClearError};
@@ -173,8 +175,12 @@ impl BrowserPolicyService {
     }
 
     /// Current project policy, for the engine's authorization checks. It
-    /// leaves out entries for origins that are reserved at this moment.
+    /// leaves out entries for origins that are reserved at this moment. A chat
+    /// with no project runs on the defaults, with nothing allowed in advance.
     pub async fn project_policy(&self, project_id: &str) -> Result<ProjectPolicy, PolicyRefusal> {
+        if project_id == UNASSIGNED_PROJECT_ID {
+            return Ok(ProjectPolicy::default());
+        }
         let policy = self.files.read_project(project_id).await?;
         Ok(policy.without_reserved(&(self.owned_ports)()))
     }
