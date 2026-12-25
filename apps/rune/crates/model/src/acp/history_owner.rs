@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use super::ensure::{Caller, EnsureOptions, Holder};
 use super::history::OpenId;
+use super::host_error::HostError;
 use super::reuse_key::agent_reuse_key;
 use super::spawn_env::resolve_spawn_project;
 use super::window::PayloadRead;
@@ -62,7 +63,6 @@ impl State {
         if let Some(session) = self.sessions.get_mut(&session_id) {
             session.replaying = Some(None);
         }
-        self.supersede_restart(&session_id);
         fx.push(Effect::info(
             SOURCE,
             format!("Another agent runs a turn in session {session_id}; opening it again"),
@@ -99,6 +99,10 @@ impl State {
                         open.session_id
                     ),
                 ));
+                // The stored agent is not the one that runs the turn.
+                if open.turn_owner.is_some() {
+                    return self.fail_open(id, &HostError::new(reason, None), fx);
+                }
                 return self.finish_history_owner_lookup(id, false, false, fx);
             }
         };
@@ -112,21 +116,12 @@ impl State {
                     .as_str()
                     .is_some_and(|id| !open.disconnected.contains(id))
         };
-        let owner = summaries
-            .iter()
-            .filter(owns)
-            .find(|entry| {
-                open.turn_owner
-                    .as_deref()
-                    .is_some_and(|named| entry["id"].as_str() == Some(named))
-            })
-            .or_else(|| {
-                summaries
-                    .iter()
-                    .filter(owns)
-                    .find(|entry| entry["configId"].as_str() == Some(&config_id))
-            })
-            .or_else(|| summaries.iter().find(owns));
+        // The agent the host named comes first, then one on the chat's own config.
+        let owner = summaries.iter().filter(owns).min_by_key(|entry| {
+            let named =
+                open.turn_owner.is_some() && entry["id"].as_str() == open.turn_owner.as_deref();
+            (!named, entry["configId"].as_str() != Some(&config_id))
+        });
         let Some(owner) = owner else {
             return self.finish_history_owner_lookup(id, true, false, fx);
         };

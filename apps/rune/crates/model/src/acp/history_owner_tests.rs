@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 use super::history::OpenId;
 use super::reuse_key::agent_reuse_key;
+use super::types::SessionStatus;
 use super::{step, Effect, Env, Event, OpenHistoryRequest, State};
 use crate::Ids;
 
@@ -310,6 +311,23 @@ fn the_agent_the_host_names_wins_over_another_that_lists_the_chat() {
     copy["id"] = json!("copy");
     let fx = listed(&mut state, id, json!([copy, host]));
     assert_attached(&state, &fx);
+}
+
+#[test]
+fn a_lookup_that_fails_after_a_refusal_never_attaches_to_the_stored_agent() {
+    let (mut state, id) = opening(false);
+    let fx = listed(&mut state, id, json!([]));
+    let resume = finish_spawn_and_expect_resume(&mut state, fx);
+    let fx = refused(&mut state, resume);
+    read_history(&mut state, fx, true);
+    state.agents.insert("old".into(), json!({ "id": "old" }));
+    state.agent_status.insert("old".into(), json!("connected"));
+    let fx = run(
+        &mut state,
+        Event::AgentCommandFailed(Effect::ListHostAgents { open: id }, "offline".into(), None),
+    );
+    assert!(rejected(&fx), "{fx:?}");
+    assert_ne!(state.sessions["s1"].status, SessionStatus::Active);
 }
 
 #[test]

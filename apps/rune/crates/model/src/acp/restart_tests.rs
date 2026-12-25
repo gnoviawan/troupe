@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 use super::agent_commands::Killer;
 use super::window::PayloadRead;
 use super::types::SessionStatus;
-use super::{Effect, Env, Event, State, reload_confirm_text, step};
+use super::{Effect, Env, Event, OpenHistoryOptions, OpenHistoryRequest, State, reload_confirm_text, step};
 use crate::Ids;
 
 struct Counter(u32);
@@ -196,7 +196,7 @@ fn a_failed_retry_says_so_and_sends_nothing() {
 
 #[test]
 fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
-    for still_running in [true, false] {
+    for (still_running, pressed_late) in [(true, false), (false, false), (true, true), (false, true)] {
         let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
         s.agent_configs.push(serde_json::from_value(json!({ "id": "config", "name": "Agent", "command": "agent", "args": [] })).expect("a config"));
         let take = |fx: Vec<Effect>, wanted: fn(&Effect) -> bool| fx.into_iter().find(wanted).expect("the next call of the open");
@@ -208,13 +208,19 @@ fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
                 "toolCalls": []
             })
         };
-        let fx = run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+        let retry = || Event::RetryCrashedSession("s1".into(), None);
+        let forced = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
+        let open = Event::OpenHistorySession(OpenHistoryRequest("s1".into(), Some(forced), 7));
+        let fx = run(&mut s, if pressed_late { open } else { retry() });
         let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload(false)))));
         let started = json!({ "agentId": "fresh", "capabilities": { "sessionCapabilities": { "resume": {} } } });
         let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::SpawnAgent { .. })), started));
         let resume = take(fx, |e| matches!(e, Effect::ResumeSession { .. }));
         let refusal = "ACP_SESSION_OWNED_BY_OTHER: session s1 is owned by live agent phone with a turn in flight";
         let fx = run(&mut s, Event::AgentCommandFailed(resume, refusal.into(), Some("session_owned_by_other".into())));
+        if pressed_late {
+            run(&mut s, retry());
+        }
         let fx = run(&mut s, Event::SessionPayloadRead(take(fx, read), Ok(Some(payload(still_running)))));
         let owners = json!([{ "id": "phone", "configId": "config", "ownsSession": ["s1"] }]);
         let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::ListHostAgents { .. })), owners));
@@ -227,6 +233,29 @@ fn a_retry_of_a_chat_another_device_runs_opens_it_there_and_sends_nothing() {
         assert!(!s.is_retrying_crashed("s1"));
         assert!(!s.suppress_queue_flush.contains_key("s1"), "the queue goes on");
     }
+}
+
+#[test]
+fn a_retry_that_ends_on_a_running_turn_sends_nothing() {
+    let mut s = state(json!({ "s1": session("s1", "agent-1", json!({ "status": "closed", "lastError": "Error: crashed" })) }));
+    s.agent_configs.push(serde_json::from_value(json!({ "id": "config", "name": "Agent", "command": "agent", "args": [] })).expect("a config"));
+    let take = |fx: Vec<Effect>, wanted: fn(&Effect) -> bool| fx.into_iter().find(wanted).expect("the next call of the open");
+    let fx = run(&mut s, Event::RetryCrashedSession("s1".into(), None));
+    let payload = json!({
+        "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": "config", "cwd": "/work", "lastSeq": 1 },
+        "messages": [{ "id": "m1", "role": "user", "seq": 1, "timestamp": 1, "streaming": false, "blocks": [{ "type": "text", "text": "hello" }] }],
+        "toolCalls": []
+    });
+    let read = take(fx, |e| matches!(e, Effect::ReadSessionPayload { .. }));
+    let fx = run(&mut s, Event::SessionPayloadRead(read, Ok(Some(payload))));
+    let started = json!({ "agentId": "fresh", "capabilities": { "sessionCapabilities": { "resume": {} } } });
+    let fx = run(&mut s, Event::AgentCommandDone(take(fx, |e| matches!(e, Effect::SpawnAgent { .. })), started));
+    let resume = take(fx, |e| matches!(e, Effect::ResumeSession { .. }));
+    let fx = run(&mut s, Event::AgentCommandFailed(resume, "ACP_REOPEN_TURN_ACTIVE: a turn is running".into(), None));
+
+    assert!(s.sessions["s1"].active_turn);
+    assert!(dispatched(&fx).is_none(), "{fx:?}");
+    assert_eq!(toast(&fx), Some("Could not retry. Try again."));
 }
 
 #[test]

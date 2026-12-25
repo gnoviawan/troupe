@@ -42,7 +42,7 @@ struct Restart {
     started: f64,
     /// A Retry's wire for the last prompt, built by the client.
     wire: Option<RetryWire>,
-    /// The chat opened on another agent, which runs a turn in it, and not on a new process.
+    /// Another device ran a turn in the chat while it opened.
     superseded: bool,
 }
 
@@ -201,8 +201,7 @@ impl State {
         book.seq
     }
 
-    /// Another agent runs a turn in a restarting chat, so the last prompt may be another
-    /// device's: nothing is sent again.
+    /// The last prompt of a restarting chat may be another device's: nothing is sent again.
     pub(super) fn supersede_restart(&mut self, session_id: &str) {
         if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
             run.superseded = true;

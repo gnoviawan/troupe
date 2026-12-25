@@ -306,6 +306,13 @@ impl State {
             book.by_session.remove(&open.session_id);
             book.flush.push(open.session_id.clone());
         }
+        // Another device runs a turn here, or did during the open: the last prompt may be its own,
+        // so a Retry must not send that again.
+        let taken = open.turn_owner.is_some()
+            || self
+                .sessions
+                .get(&open.session_id)
+                .is_some_and(|session| session.active_turn);
         for waiter in open.waiters {
             match (waiter, &error) {
                 (OpenWaiter::Action(request), None) => fx.push(Effect::ActionResolved {
@@ -321,7 +328,12 @@ impl State {
                     self.on_create_failed(create, error.clone(), fx);
                 }
                 (OpenWaiter::Redirect(open), error) => self.on_redirect_opened(open, error, fx),
-                (OpenWaiter::Restart(restart), error) => self.book.restarts.done.push((restart, error.clone())),
+                (OpenWaiter::Restart(restart), error) => {
+                    if taken {
+                        self.supersede_restart(&open.session_id);
+                    }
+                    self.book.restarts.done.push((restart, error.clone()));
+                }
             }
         }
     }
@@ -352,7 +364,7 @@ impl State {
     }
 
     /// `withSessionResumeError`, then the open fails with the same error.
-    fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
+    pub(super) fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
         let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
             return;
         };
@@ -594,6 +606,9 @@ impl State {
         }
         session.replaying = Some(match strategy {
             Strategy::Load => Some(Replaying::Pending),
+            // The host answers for the owner and replays nothing. What arrives meanwhile belongs to
+            // a new turn, and waits for the end of the open.
+            Strategy::Resume if held => None,
             Strategy::Resume => Some(Replaying::Streaming),
             Strategy::Local => None,
         });
