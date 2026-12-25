@@ -216,10 +216,14 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const fileState = await loadEditorFile(path)
 
-    // Another open of this file finished first. Its edits, or a save on the way,
-    // are newer than this read.
+    // Another open of this file finished first. Its edits, a save on the way, or
+    // a save that landed since are newer than this read.
     const opened = get().openFiles.get(path)
-    if (opened && (fileNeedsAttention(opened) || opened.operationStatus !== 'idle')) {
+    const older =
+      opened?.kind === 'text' &&
+      fileState.kind === 'text' &&
+      fileState.lastModified < opened.lastModified
+    if (opened && (older || fileNeedsAttention(opened) || opened.operationStatus !== 'idle')) {
       set({ activeFilePath: path })
       return
     }

@@ -339,6 +339,8 @@ fn run(auto_save: bool, steps: &[Step]) -> Result<(), TestCaseError> {
         prop_assert!(!auto_save || doc.is_none_or(|doc| !doc.is_dirty()), "auto save left {path} unsaved");
         prop_assert!(doc.is_none() || !world.leaving.contains(&file), "{path} is saved, but its tab is still open");
         let disk = &world.disk[&path];
+        let clean = doc.filter(|doc| !doc.is_dirty() && doc.draft_conflict.is_none());
+        prop_assert!(clean.is_none_or(|doc| doc.editor.text() == *disk), "{path} looks saved, but isn't");
         for (letter, (of, fate)) in &world.letters {
             if *of == file && *fate == Fate::Asked && !world.refused.contains(&file) {
                 prop_assert!(disk.contains(*letter), "{letter} was saved, but {path} holds {disk}");

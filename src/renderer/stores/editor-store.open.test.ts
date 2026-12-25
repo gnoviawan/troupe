@@ -49,6 +49,22 @@ describe('opening a file twice before it loads', () => {
     expect(useEditorStore.getState().activeFilePath).toBe(path)
   })
 
+  it('keeps a save that landed before the second read arrived', async () => {
+    vi.mocked(filesystemApi.writeFile).mockResolvedValue({ success: true, data: undefined })
+    const { openFile, updateContent, saveFile } = useEditorStore.getState()
+    const first = openFile(path)
+    const second = openFile(path)
+    answers[0](disk('disk'))
+    await first
+    updateContent(path, 'saved')
+    expect(await saveFile(path)).toBe(true)
+    answers[1](disk('disk'))
+    await second
+
+    const file = useEditorStore.getState().openFiles.get(path)
+    expect(file).toMatchObject({ content: 'saved', isDirty: false })
+  })
+
   it('takes the second read when nothing was typed', async () => {
     const { openFile } = useEditorStore.getState()
     const first = openFile(path)
