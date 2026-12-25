@@ -810,6 +810,11 @@ pub(super) async fn run_command_loop(
                 // No new turn starts until the close is answered.
                 let (state, key) = (driver_state.clone(), session_id.0.to_string());
                 let reserved = if only_idle.is_some() {
+                    // The host keeps these, not the driver.
+                    if host_plan_server.waits_for_user(&agent_id.0, &session_id.0) {
+                        let _ = reply.send(Err("it waits for an answer".to_string()));
+                        continue;
+                    }
                     match ClosingReservation::of_idle(state, key) {
                         Ok(reserved) => reserved,
                         Err(work) => {
@@ -921,9 +926,10 @@ pub(super) async fn run_command_loop(
                     let (mut was_ephemeral, mut cleared_commands) = (false, None);
                     if result.is_ok() {
                         // While the session is still reserved, so a reopen on
-                        // this agent cannot record a new recipe first.
-                        if let Some(recipes) = &only_idle {
-                            recipes.drop_copy(&session_id, &req_agent_id);
+                        // this agent cannot record a new recipe or start a
+                        // subagent first.
+                        if let Some(copy) = &only_idle {
+                            copy.closed(&session_id, &req_agent_id);
                         }
                         // Forget the workspace root, resolve any pending
                         // tickets for the now-closed session, and evict

@@ -72,6 +72,16 @@ impl SubagentRecords {
         self.tracked.get(&key(root, call))
     }
 
+    /// Whether a subagent of chat `root` works. Only sources that report its
+    /// state count: elsewhere a cancelled turn can leave `Running` behind.
+    pub(crate) fn working_in(&self, root: &str) -> bool {
+        self.tracked.iter().any(|((chat, _), tracked)| {
+            chat == root
+                && matches!(tracked, Tracked::Dispatch(entry)
+                    if entry.record.caps.live_progress && entry.record.state.is_working())
+        })
+    }
+
     pub(crate) fn agent(&self) -> AgentFamily {
         self.agent
     }

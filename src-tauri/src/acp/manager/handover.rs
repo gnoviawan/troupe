@@ -7,8 +7,9 @@ use std::time::Duration;
 use futures::future::join_all;
 use tokio::time::{timeout_at, Instant};
 
-use super::launch::ChatRecipes;
+use super::launch::LeftCopy;
 use super::*;
+use crate::acp::orchestrator::RunId;
 
 /// How long a reopen waits for the old agents, all of them and every question
 /// to them included. The reopen itself already succeeded and holds the chat's
@@ -125,27 +126,30 @@ impl AcpManager {
     }
 
     /// Ask `old` to close its copy, which it refuses while it works on it.
-    fn start_idle_close(
-        &self,
-        old: &AgentId,
-        session_id: &SessionId,
-    ) -> Result<oneshot::Receiver<Result<(), String>>, String> {
+    fn start_idle_close(&self, old: &AgentId, session_id: &SessionId) -> Result<Closing, String> {
         gate_close_session(&self.capabilities(old)?)?;
+        let runs = LeftRuns::default();
         let (reply, closing) = oneshot::channel();
         let command = AcpCommand::CloseSession {
             session_id: session_id.clone(),
-            only_idle: Some(ChatRecipes {
+            only_idle: Some(LeftCopy {
+                agents: Arc::clone(&self.agents),
                 current: Arc::clone(&self.recipes),
                 earlier: Arc::clone(&self.earlier_recipes),
+                runs: Arc::clone(&runs),
             }),
             reply,
         };
         self.command_tx(old)?
             .send(command)
             .map_err(|_| "agent thread is no longer running".to_string())?;
-        Ok(closing)
+        Ok((closing, runs))
     }
 }
+
+/// The runs the closing agent had under the chat, filled by its driver.
+type LeftRuns = Arc<Mutex<Vec<RunId>>>;
+type Closing = (oneshot::Receiver<Result<(), String>>, LeftRuns);
 
 /// The agents a chat left, and how long its reopen still waits for them.
 pub(super) struct LeftCopies {
@@ -155,11 +159,7 @@ pub(super) struct LeftCopies {
 
 /// Wait for the close and stop what `old` started under the chat. Returns
 /// whether the copy closed.
-async fn settle_close(
-    closing: oneshot::Receiver<Result<(), String>>,
-    session_id: SessionId,
-    old: AgentId,
-) -> bool {
+async fn settle_close((closing, runs): Closing, session_id: SessionId, old: AgentId) -> bool {
     let chat = crate::logging::redact_session_id(&session_id.0);
     match closing.await {
         Ok(Ok(())) => log::info!("[acp] agent {old} closed its copy of chat {chat}"),
@@ -173,7 +173,8 @@ async fn settle_close(
         }
     }
     if let Some(engine) = crate::acp::orchestrator::installed() {
-        engine.agent_left_chat(&session_id.0, &old).await;
+        let runs = std::mem::take(&mut *runs.lock());
+        engine.stop_left_runs(&session_id.0, &old, runs).await;
     }
     true
 }

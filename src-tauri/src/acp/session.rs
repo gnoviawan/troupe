@@ -708,7 +708,7 @@ impl DriverState {
         // Not the commands it left in the background: the chat that reopened
         // elsewhere already records them as stopped.
         let activity = self.activity(0);
-        if activity.running_subagents > 0 {
+        if activity.running_subagents > 0 || self.subagent_records.working_in(session_id) {
             return Some("its subagents still run");
         }
         if activity.unprompted_sessions > 0 {

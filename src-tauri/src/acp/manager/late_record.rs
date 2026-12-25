@@ -11,13 +11,18 @@ use parking_lot::Mutex;
 use serde_json::Value;
 
 use super::AcpManager;
-use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
+use crate::acp::session_persistence::{
+    PersistedSessionStatus, SessionPersistence, SessionPersistenceError,
+};
 use crate::logging::redact_session_id;
 use crate::web::sink::{record_host_event, HostRecordError, HostRecordFanout};
 use crate::web::EventSink;
 
 struct LateRecord {
     session_id: String,
+    /// The log it is for: a chat deleted and imported again under the same id
+    /// has another one.
+    log_epoch: Option<String>,
     type_: &'static str,
     payload: Value,
 }
@@ -77,9 +82,22 @@ impl LateRecords {
 async fn write(record: LateRecord, sinks: &[Arc<dyn EventSink>], persistence: &SessionPersistence) {
     let LateRecord {
         session_id,
+        log_epoch,
         type_,
         payload,
     } = record;
+    let Ok(before) = persistence.metadata(&session_id) else {
+        log::info!("[acp] dropped {type_} of a deleted session");
+        return;
+    };
+    if before.log_epoch != log_epoch {
+        log::info!("[acp] dropped {type_} of a session whose log was replaced");
+        return;
+    }
+    let status = match before.status {
+        PersistedSessionStatus::Active => PersistedSessionStatus::Closed,
+        ended => ended,
+    };
     let written = match persistence.reopen_writer_for(&session_id, None).await {
         Ok(claim) => {
             let written = record_host_event(
@@ -90,7 +108,9 @@ async fn write(record: LateRecord, sinks: &[Arc<dyn EventSink>], persistence: &S
                 HostRecordFanout::AllSinks,
             );
             // Leaves a writer an agent claimed in the meantime.
-            persistence.release_claim(&session_id, None, claim).await;
+            persistence
+                .release_claim_as(&session_id, None, claim, status)
+                .await;
             written.map(|_| ()).map_err(|error| error.to_string())
         }
         Err(error) => Err(error.to_string()),
@@ -133,7 +153,11 @@ impl AcpManager {
         // it got may take records already, or be closing again. This one waits
         // behind it, and whoever writes that one writes this one too.
         if waiting.of_session.contains_key(session_id) {
-            if let Some(record) = late_record(session_id, type_, payload) {
+            let epoch = self
+                .persistence
+                .as_ref()
+                .and_then(|p| p.log_epoch(session_id));
+            if let Some(record) = late_record(session_id, epoch, type_, payload) {
                 waiting.push(record);
                 return;
             }
@@ -157,10 +181,11 @@ impl AcpManager {
             .persistence
             .clone()
             .filter(|persistence| no_writer && persistence.metadata(session_id).is_ok());
+        let epoch = saved.as_ref().and_then(|p| p.log_epoch(session_id));
         if let (Some(persistence), Ok(runtime), Some(record)) = (
             saved,
             tokio::runtime::Handle::try_current(),
-            late_record(session_id, type_, payload),
+            late_record(session_id, epoch, type_, payload),
         ) {
             waiting.push(record);
             let (records, sinks) = (Arc::clone(&self.late_records), self.sinks.clone());
@@ -174,11 +199,13 @@ impl AcpManager {
 
 fn late_record<P: serde::Serialize>(
     session_id: &str,
+    log_epoch: Option<String>,
     type_: &'static str,
     payload: &P,
 ) -> Option<LateRecord> {
     Some(LateRecord {
         session_id: session_id.to_string(),
+        log_epoch,
         type_,
         payload: serde_json::to_value(payload).ok()?,
     })

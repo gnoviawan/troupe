@@ -7,11 +7,12 @@ use std::sync::Arc;
 use agent_client_protocol::schema::v1::McpServer;
 use parking_lot::Mutex;
 
-use super::AcpManager;
+use super::{AcpManager, AgentEntry};
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
 use crate::acp::claude_agent::ClaudeLaunchAuth;
 use crate::acp::codex_agent::CodexLaunchAuth;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
+use crate::acp::orchestrator::RunId;
 
 /// The spawn inputs of one agent, before the host added credentials.
 #[derive(Debug, Clone)]
@@ -38,21 +39,35 @@ pub struct LaunchRecipe {
 /// The recipes of agents that hold a chat which reopened elsewhere.
 pub(super) type EarlierRecipes = Arc<Mutex<HashMap<SessionId, Vec<LaunchRecipe>>>>;
 
-/// Every launch recipe of the chats, for the driver that closes a copy.
-#[derive(Debug, Clone)]
-pub(super) struct ChatRecipes {
+/// What the host keeps about a copy, for the driver that closes it.
+#[derive(Clone)]
+pub(super) struct LeftCopy {
+    pub(super) agents: Arc<Mutex<HashMap<AgentId, AgentEntry>>>,
     pub(super) current: Arc<Mutex<HashMap<SessionId, LaunchRecipe>>>,
     pub(super) earlier: EarlierRecipes,
+    /// The runs the agent had started under the chat when the copy closed.
+    pub(super) runs: Arc<Mutex<Vec<RunId>>>,
 }
 
-impl ChatRecipes {
-    /// `agent_id` closed its copy of the chat: its recipe is not used again,
-    /// also when it became the chat's own because the newer agent stopped.
-    pub(super) fn drop_copy(&self, session_id: &SessionId, agent_id: &AgentId) {
+impl LeftCopy {
+    /// `agent_id` closed its copy of the chat. Called while the driver still
+    /// holds the session, so nothing a later reopen there starts is taken.
+    pub(super) fn closed(&self, session_id: &SessionId, agent_id: &AgentId) {
+        self.drop_recipe(session_id, agent_id);
+        if let Some(engine) = crate::acp::orchestrator::installed() {
+            *self.runs.lock() = engine.take_left_runs(&session_id.0, agent_id);
+        }
+    }
+
+    /// Its recipe is not used again, also when it became the chat's own
+    /// because the newer agent stopped. The next one is of a live agent.
+    fn drop_recipe(&self, session_id: &SessionId, agent_id: &AgentId) {
+        // The lock order of `forget_recipes_without_agent`.
+        let agents = self.agents.lock();
         let mut current = self.current.lock();
         let mut earlier = self.earlier.lock();
         let mut kept = earlier.remove(session_id).unwrap_or_default();
-        kept.retain(|recipe| recipe.agent_id != *agent_id);
+        kept.retain(|recipe| recipe.agent_id != *agent_id && agents.contains_key(&recipe.agent_id));
         if current
             .get(session_id)
             .is_some_and(|recipe| recipe.agent_id == *agent_id)

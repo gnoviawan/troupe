@@ -340,7 +340,7 @@ enum AcpCommand {
         session_id: SessionId,
         /// Refuse the close when the agent works on the session, instead of
         /// ending that work. A refusal changes nothing.
-        only_idle: Option<launch::ChatRecipes>,
+        only_idle: Option<launch::LeftCopy>,
         reply: oneshot::Sender<Result<(), String>>,
     },
     DisposeEphemeralSession {
