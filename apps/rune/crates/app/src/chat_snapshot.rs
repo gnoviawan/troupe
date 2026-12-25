@@ -171,11 +171,12 @@ impl State {
         let ended_on_timeout = events.iter().rev().find(|event| event.kind == WsEventType::PromptComplete).and_then(|event| {
             event.payload.get("stopReason").and_then(Value::as_str)
         }) == Some("timeout");
-        let completed = events.iter().any(|event| {
-            event.kind == WsEventType::PromptComplete
-                && turn_id.is_some()
-                && event.payload.get("turnId").and_then(Value::as_str) == turn_id.as_deref()
-        });
+        let ends = || events.iter().rev().filter(|event| event.kind == WsEventType::PromptComplete);
+        let own_end = turn_id.as_deref().and_then(|id| ends().find(|event| event.payload.get("turnId").and_then(Value::as_str) == Some(id)));
+        let completed = own_end.is_some();
+        let stop_reason = own_end
+            .or_else(|| ends().next())
+            .and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
 
         let deferred = self.session.chat.deferred.len();
         // An old turn's end must not send a queued prompt into the middle of the fold.
@@ -220,11 +221,6 @@ impl State {
             session.open_turn_id.clone_from(&open_turn_id);
         }
         if was_active && !unheard.waiting() && (completed || !open) {
-            let stop_reason = events
-                .iter()
-                .rev()
-                .find(|event| event.kind == WsEventType::PromptComplete)
-                .and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),
                 stop_reason,

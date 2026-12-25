@@ -357,3 +357,39 @@ fn an_old_turn_of_another_device_does_not_end_the_one_that_runs() {
     s.flush_chat();
     assert!(s.session.chat.acp.sessions[CHAT].active_turn, "theirs-2 still runs");
 }
+
+fn over(seq: u64, turn: &str, reason: &str) -> WsEvent {
+    event(seq, WsEventType::PromptComplete, json!({ "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "stopReason": reason }))
+}
+
+#[test]
+fn a_refused_prompt_that_stays_last_keeps_its_error() {
+    let (mut s, host) = prompt_chat();
+    s.draft_mut(&host).edit.insert("hello");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    let refused = WsError { code: "refused".into(), message: "no".into(), details: None };
+    s.prompt_settled(CHAT.into(), turn, Err(refused));
+    let error = s.session.chat.acp.sessions[CHAT].last_error.clone();
+    assert!(matches!(&error, Some(Some(_))), "{error:?}");
+    let mut events = earlier();
+    events[1] = over(2, "t-0", "max_tokens");
+    s.apply(Output::Snapshot(snapshot(events, 2)));
+    assert_eq!(s.session.chat.acp.sessions[CHAT].last_error, error);
+}
+
+#[test]
+fn a_turn_the_snapshot_ends_takes_its_own_stop_reason() {
+    let (mut s, host) = prompt_chat();
+    s.draft_mut(&host).edit.insert("hello");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    let ask = |seq: u64, turn: &str| {
+        event(seq, WsEventType::UserPrompt, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "content": [{ "type": "text", "text": turn }]
+        }))
+    };
+    let events = vec![ask(1, &turn), over(2, &turn, "max_tokens"), ask(3, "theirs"), over(4, "theirs", "end_turn")];
+    s.apply(Output::Snapshot(snapshot(events, 4)));
+    assert_eq!(s.session.chat.acp.turn_end_notices[CHAT]["stopReason"], json!("max_tokens"));
+}

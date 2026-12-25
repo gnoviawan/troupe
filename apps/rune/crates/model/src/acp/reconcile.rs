@@ -64,6 +64,9 @@ pub(crate) struct ReconcileBook {
     pub(crate) reconnecting: bool,
 }
 
+/// `last_error`, `last_error_code` and `last_error_data` of a session.
+type ChatError = (Option<Option<String>>, Option<Option<f64>>, Option<Option<Value>>);
+
 /// What a snapshot's log doesn't have of the prompts this client sent.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UnheardPrompts {
@@ -71,6 +74,8 @@ pub struct UnheardPrompts {
     messages: Vec<(ChatMessage, Vec<String>)>,
     /// The turn that still waits for the host, if it is one of them.
     open_turn_id: Option<Option<String>>,
+    /// The chat's error, with its code and data.
+    error: Option<ChatError>,
 }
 
 impl UnheardPrompts {
@@ -346,11 +351,13 @@ impl State {
         UnheardPrompts {
             messages: messages.iter().enumerate().filter(|(_, message)| unheard(message)).map(|(at, message)| (message.clone(), after(at))).collect(),
             open_turn_id: waiting.and_then(|_| self.sessions.get(session_id)).map(|session| session.open_turn_id.clone()),
+            error: self.sessions.get(session_id).map(|session| (session.last_error.clone(), session.last_error_code.clone(), session.last_error_data.clone())),
         }
     }
 
     /// Puts them back into the transcript the snapshot brought: each before the first message
-    /// that came after it, else at the end. The turn that waits stays open.
+    /// that came after it, else at the end. The turn that waits stays open. A refused prompt that is
+    /// still the last message keeps its error, and with it Retry.
     pub fn keep_unheard_prompts(&mut self, session_id: &str, prompts: UnheardPrompts) {
         for (mut message, after) in prompts.messages.into_iter().rev() {
             let last = self.book.next_seq();
@@ -365,6 +372,16 @@ impl State {
                 None => last,
             });
             messages.insert(at, message);
+        }
+        let last = self.messages.get(session_id).and_then(|messages| messages.last());
+        let last_refused = last.and_then(|message| message.id.strip_prefix("turn:")).is_some_and(|turn_id| self.book.reconcile.refused.contains(turn_id));
+        if last_refused
+            && let Some((error, code, data)) = prompts.error
+            && let Some(session) = self.sessions.get_mut(session_id)
+        {
+            session.last_error = error;
+            session.last_error_code = code;
+            session.last_error_data = data;
         }
         if let Some(open_turn_id) = prompts.open_turn_id
             && let Some(session) = self.sessions.get_mut(session_id)

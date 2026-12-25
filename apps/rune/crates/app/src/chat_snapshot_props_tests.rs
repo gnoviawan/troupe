@@ -209,7 +209,11 @@ impl World {
         if matches!(step, Step::Snapshot) && self.running.is_some() {
             prop_assert!(self.s.session.chat.acp.sessions[CHAT].active_turn, "the turn in the log still runs");
         }
-        self.collect()
+        self.collect()?;
+        if matches!(step, Step::Snapshot) && self.wire.iter().any(|prompt| !self.taken.contains(&prompt.turn)) {
+            prop_assert!(self.s.session.chat.acp.sessions[CHAT].active_turn, "a prompt is on its way");
+        }
+        Ok(())
     }
 
     fn collect(&mut self) -> Result<(), TestCaseError> {

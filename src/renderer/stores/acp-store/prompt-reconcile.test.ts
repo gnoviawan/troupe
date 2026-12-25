@@ -1020,6 +1020,28 @@ describe('prompt pending-reconcile (AD-6)', () => {
       expect(texts()).toEqual(['earlier', 'first', 'second'])
     })
 
+    it('keeps the error of a refused message only while it is the last one', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'first')).rejects.toThrow()
+      const error = useAcpStore.getState().sessions.s1.lastError
+      expect(error).toContain('refused')
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(texts()).toEqual(['earlier', 'first'])
+      expect(useAcpStore.getState().sessions.s1.lastError).toBe(error)
+
+      useAcpStore.getState()._onUserPrompt({
+        sessionId: 's1',
+        turnId: 'theirs',
+        content: [{ type: 'text', text: 'later' }]
+      } as never)
+      await recover([...logged('t-0', 1, 'earlier'), ...logged('theirs', 3, 'later')])
+      expect(texts()).toEqual(['earlier', 'first', 'later'])
+      expect(useAcpStore.getState().sessions.s1.lastError).toBeNull()
+    })
+
     it('drops a message of another device that the log no longer has', async () => {
       seedSession('s1', 'agent-1', false)
       useAcpStore.getState()._onUserPrompt({

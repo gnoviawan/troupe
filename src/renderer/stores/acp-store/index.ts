@@ -150,7 +150,7 @@ import type {
   ConfigWarmState,
   MessageRole
 } from './types'
-import { withUnheardPrompts } from './unheard-prompts'
+import { endsWithRefusedPrompt, withUnheardPrompts } from './unheard-prompts'
 
 export {
   agentReuseKey,
@@ -553,20 +553,16 @@ async function installTransportRecovery(
       session && recoveredModels
         ? alignSessionModelProjection({ ...session, models: recoveredModels })
         : session
+    const shown = current.messages[recovery.sessionId] ?? []
+    const messages = replacing
+      ? [
+          ...splicedMessages,
+          ...withUnheardPrompts(recovery.sessionId, shown, installedMessages, loggedTurns)
+        ]
+      : shown
     return {
       messages: replacing
-        ? {
-            ...current.messages,
-            [recovery.sessionId]: [
-              ...splicedMessages,
-              ...withUnheardPrompts(
-                recovery.sessionId,
-                current.messages[recovery.sessionId] ?? [],
-                installedMessages,
-                loggedTurns
-              )
-            ]
-          }
+        ? { ...current.messages, [recovery.sessionId]: messages }
         : current.messages,
       toolCalls: replacing
         ? {
@@ -603,7 +599,10 @@ async function installTransportRecovery(
       sessions: recoveredSession
         ? {
             ...current.sessions,
-            [recovery.sessionId]: { ...recoveredSession, ...plainLastError(null) }
+            [recovery.sessionId]: {
+              ...recoveredSession,
+              ...(endsWithRefusedPrompt(messages) ? {} : plainLastError(null))
+            }
           }
         : current.sessions
     }

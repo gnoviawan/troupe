@@ -44,3 +44,9 @@ export function withUnheardPrompts(
   }
   return out
 }
+
+/** Whether the chat's last message is a refused one: its error and Retry still apply. */
+export function endsWithRefusedPrompt(messages: readonly ChatMessage[]): boolean {
+  const id = messages.at(-1)?.id
+  return !!id?.startsWith(TURN) && refusedPromptTurns.has(id.slice(TURN.length))
+}
