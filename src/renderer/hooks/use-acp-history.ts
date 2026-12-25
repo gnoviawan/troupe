@@ -1,6 +1,6 @@
 import type { PersistedSessionSummary } from '@shared/types/web-protocol.types'
 import { useEffect, useRef } from 'react'
-import { fromPersistedSessionSummary, runHistoryWipeMigration } from '@/lib/acp-history-persistence'
+import { runHistoryWipeMigration, sessionIndexFromHost } from '@/lib/acp-history-persistence'
 import { getAcpTransport } from '@/lib/acp-transport'
 import { logFrontendError } from '@/lib/log-api'
 import { isTauriContext } from '@/lib/tauri-runtime'
@@ -66,15 +66,13 @@ export function useAcpHistory(
           // subscribe, a reconnect, a missed delta) is a cue to read it again.
           if (refetchOnly) return refetch('useAcpHistory.chatHistoryState')
           if (!Array.isArray(summaries)) return
-          void applySessionIndexSnapshot(summaries.map(fromPersistedSessionSummary)).catch(
-            (err) => {
-              void logFrontendError({
-                level: 'warn',
-                source: 'useAcpHistory.chatHistoryState',
-                message: `ACP history index install failed: ${String(err)}`
-              })
-            }
-          )
+          void applySessionIndexSnapshot(sessionIndexFromHost(summaries)).catch((err) => {
+            void logFrontendError({
+              level: 'warn',
+              source: 'useAcpHistory.chatHistoryState',
+              message: `ACP history index install failed: ${String(err)}`
+            })
+          })
         },
         onDelta: () => refetch('useAcpHistory.chatHistoryChanged')
       }
