@@ -39,7 +39,7 @@ import { authenticatedHostReady } from './host-context'
 import { logFrontendError } from './log-api'
 import { STORE_VALUE_MAX_BYTES, STORED_VALUE_VERSION, storedValueBytes } from './persistence-trim'
 import { deepEqual, isRecord, SharedWatchTracker } from './shared-key-watch'
-import { SharedLwwBook } from './shared-lww-book'
+import { type LwwWrite, SharedLwwBook } from './shared-lww-book'
 import { isTauriContext } from './tauri-runtime'
 import { getWebAuthToken } from './web-auth-token'
 import { getDeviceId } from './web-client-identity'
@@ -52,11 +52,7 @@ const CURRENT_VERSION = STORED_VALUE_VERSION
 
 interface PendingDebounceEntry {
   timer: ReturnType<typeof setTimeout> | null
-  data: unknown
-  /** The newest value the page asked to store; `data` can hold older changes as well. */
-  asked: unknown
-  /** The shared record the changes in `data` count from. */
-  from: unknown
+  write: LwwWrite
   resolvers: ((result: IpcResult<void>) => void)[]
 }
 
@@ -432,13 +428,12 @@ export function createWebPersistenceApi(opts?: {
     return ok()
   }
 
-  /** `data` as it goes over a debounced write of the key, and the shared record it is built from. */
-  function overPending<T>(logicalKey: string, data: T): { from: unknown; data: T } {
-    if (scopeOf(logicalKey) !== 'sharedLww') return { from: undefined, data }
+  /** The write of `data`, which also takes over a debounced write of the key. */
+  function overPending(logicalKey: string, data: unknown): LwwWrite {
+    if (scopeOf(logicalKey) !== 'sharedLww') return { from: undefined, data, asked: data }
     const waiting = pendingDebounce.get(logicalKey)
-    if (!waiting) return { from: lww.take(logicalKey, data), data }
-    const next = lww.takeOver(logicalKey, waiting.asked, waiting.from, data)
-    return { from: next.from, data: next.data as T }
+    if (!waiting) return { from: lww.take(logicalKey, data), data, asked: data }
+    return lww.takeOver(logicalKey, waiting.write, data)
   }
 
   async function persist<T>(
@@ -447,9 +442,7 @@ export function createWebPersistenceApi(opts?: {
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
     const next = overPending(logicalKey, data)
-    return flushOrSupersede(logicalKey, () =>
-      sendWrite(logicalKey, next.data, next.from, writeOpts)
-    )
+    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, next, writeOpts))
   }
 
   /** Tells every error listener about a failed write; returns `result` unchanged. */
@@ -477,32 +470,31 @@ export function createWebPersistenceApi(opts?: {
     return result
   }
 
-  function sendWrite<T>(
+  function sendWrite(
     logicalKey: string,
-    data: T,
-    from: unknown,
+    write: LwwWrite,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    return attemptWrite(logicalKey, data, from, writeOpts).then((result) =>
+    return attemptWrite(logicalKey, write, writeOpts).then((result) =>
       reportFailure(logicalKey, result, writeOpts?.retrying)
     )
   }
 
-  function attemptWrite<T>(
+  function attemptWrite(
     logicalKey: string,
-    data: T,
-    from: unknown,
+    write: LwwWrite,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
+    const { data, from } = write
     const scope = scopeOf(logicalKey)
-    const wrapped: StoredValue<T> = { _version: CURRENT_VERSION, data }
+    const wrapped: StoredValue<unknown> = { _version: CURRENT_VERSION, data }
     const size = storedValueBytes(data)
     if (size > STORE_VALUE_MAX_BYTES) {
       const refused = failure(
         'STORE_VALUE_TOO_LARGE',
         `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
       )
-      lww.refused(logicalKey, from, data)
+      lww.refused(logicalKey, write)
       return Promise.resolve(refused)
     }
     return serialized(logicalKey, async () => {
@@ -552,7 +544,7 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       if (!result.success) {
         watchTracker.sendSettled(hostKey, null)
-        if (result.code === 'STORE_VALUE_TOO_LARGE') lww.refused(logicalKey, from, data)
+        if (result.code === 'STORE_VALUE_TOO_LARGE') lww.refused(logicalKey, write)
         else if (scope === 'sharedLww') lww.failed(logicalKey, sent)
         return result
       }
@@ -560,7 +552,7 @@ export function createWebPersistenceApi(opts?: {
       const stored = scope === 'device' || reply?.value === undefined ? sent : unwrap(reply.value)
       if (scope === 'sharedLww') lww.stored(logicalKey, stored)
       // The page doesn't hold another device's fields yet: the watch's frame brings them.
-      const holds = scope !== 'sharedLww' || deepEqual(stored, data)
+      const holds = scope !== 'sharedLww' || deepEqual(stored, write.asked)
       watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
       if (typeof reply?.revision === 'number') revisions.set(logicalKey, reply.revision)
       // What is stored is now what this page wrote, so it is known again.
@@ -642,7 +634,7 @@ export function createWebPersistenceApi(opts?: {
       entry.timer = null
     }
     pendingDebounce.delete(key)
-    const result = await sendWrite(key, entry.data, entry.from)
+    const result = await sendWrite(key, entry.write)
     entry.resolvers.forEach((resolve) => {
       resolve(result)
     })
@@ -686,18 +678,14 @@ export function createWebPersistenceApi(opts?: {
         const next = overPending(key, data)
         if (existing) {
           if (existing.timer) clearTimeout(existing.timer)
-          existing.data = next.data
-          existing.asked = data
-          existing.from = next.from
+          existing.write = next
           existing.resolvers.push(resolve)
           existing.timer = setTimeout(() => void flushEntry(key, existing), DEBOUNCE_MS)
           return
         }
         const entry: PendingDebounceEntry = {
           timer: null,
-          data: next.data,
-          asked: data,
-          from: next.from,
+          write: next,
           resolvers: [resolve]
         }
         pendingDebounce.set(key, entry)

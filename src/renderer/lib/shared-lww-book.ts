@@ -48,6 +48,16 @@ function uncontested(held: Record<string, unknown>, now: unknown, sent: unknown)
   return out
 }
 
+/** A write of a record on its way to the host. */
+export interface LwwWrite {
+  /** The record its changes count from. */
+  from: unknown
+  /** What it stores: `asked`, and older changes the page no longer shows. */
+  data: unknown
+  /** What the page asked to store last. */
+  asked: unknown
+}
+
 export class SharedLwwBook {
   /** The record the page's next write is built from: last read, written or shown. */
   private readonly page = new Map<string, unknown>()
@@ -76,26 +86,24 @@ export class SharedLwwBook {
   }
 
   /**
-   * The page asks to store `data` while its debounced write of `waiting`, built
-   * from `from`, has not gone out. Returns what to store instead of both.
+   * The page asks to store `data` while its debounced write `waiting` has not
+   * gone out. Returns the one write that stores the changes of both.
    */
-  takeOver(
-    key: string,
-    waiting: unknown,
-    from: unknown,
-    data: unknown
-  ): { from: unknown; data: unknown } {
+  takeOver(key: string, waiting: LwwWrite, data: unknown): LwwWrite {
     const shown = this.take(key, data)
-    // Built on the waiting record: its changes and these count from `from`.
-    if (shown === waiting) return { from, data }
-    // Another device's change was shown in between: each counts from its own.
-    const over = merge(shown, merge(from, shown, waiting), data)
-    return { from: shown, data: over ?? data }
+    if (shown === waiting.asked) {
+      // Built on what the page asked for last; the write may hold older changes as well.
+      const both = merge(waiting.asked, waiting.data, data) ?? data
+      return { from: waiting.from, data: both, asked: data }
+    }
+    // Another device's change was shown in between: each counts from its own record.
+    const both = merge(shown, merge(waiting.from, shown, waiting.data), data) ?? data
+    return { from: shown, data: both, asked: data }
   }
 
-  /** `data`, built from `from`, will never be stored: the next write doesn't build on it. */
-  refused(key: string, from: unknown, data: unknown): void {
-    if (this.page.get(key) === data) this.set(this.page, key, from)
+  /** The host never stores this write: the next one doesn't build on it. */
+  refused(key: string, write: LwwWrite): void {
+    if (this.page.get(key) === write.asked) this.set(this.page, key, write.from)
   }
 
   /** The last write failed, so the key must be read before the next one. */

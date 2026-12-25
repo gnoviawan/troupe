@@ -286,9 +286,29 @@ describe('shared/lww writes', () => {
     await settle()
     frames.show()
     void api.writeDebounced(KEY, { a: 0, b: 1, c: 0 })
+    // The page never showed c: 1 again; the change still waits.
+    void api.writeDebounced(KEY, { a: 0, b: 2, c: 0 })
     void api.flushPendingWrites()
     await settle()
-    expect(host.record).toEqual({ a: 0, b: 1, c: 1 })
+    expect(host.record).toEqual({ a: 0, b: 2, c: 1 })
+  })
+
+  it('counts from the shown record after a debounced write with older changes is refused', async () => {
+    host.set('a', 0)
+    host.set('big', '')
+    const api = createApi()
+    const frames = watched()
+    api.watchShared(KEY, () => undefined)
+    await readFirst(api)
+    const refused = api.writeDebounced(KEY, { a: 0, big: 'x'.repeat(STORE_VALUE_MAX_BYTES) })
+    host.set('theirs', 5)
+    frames.show()
+    void api.writeDebounced(KEY, { a: 1, big: '', theirs: 5 })
+    void api.flushPendingWrites()
+    expect(await refused).toMatchObject({ code: 'STORE_VALUE_TOO_LARGE' })
+    void api.write(KEY, { a: 1, big: '', theirs: 5 })
+    await settle()
+    expect(host.record).toEqual({ a: 1, big: '', theirs: 5 })
   })
 
   it('counts the changes of debounced writes from before the first of them', async () => {
@@ -338,7 +358,7 @@ describe('shared/lww writes', () => {
   })
 
   it('keeps the newest change of each field whatever is lost', async () => {
-    for (let seed = 1; seed <= 2000; seed++) {
+    for (let seed = 1; seed <= 3000; seed++) {
       await randomRun(seed)
     }
   }, 60_000)
@@ -359,23 +379,32 @@ async function randomRun(seed: number): Promise<void> {
   const below = random(seed)
   host = new Host()
   const defaults: Fields = { a: 0, b: 0, theirs: 0 }
-  for (const field of Object.keys(defaults)) if (below(4) > 0) host.set(field, 0)
+  // A frame without a field makes the page show its default, which its next write can't tell
+  // from a choice. Only a field that was never stored has that, so a watched record has them all.
+  const watching = below(2) === 0
+  for (const field of Object.keys(defaults)) if (watching || below(4) > 0) host.set(field, 0)
+  const frames = watching ? watched() : null
   const api = createApi()
+  let page: Fields = {}
+  api.watchShared(KEY, (change) => {
+    page = { ...defaults, ...(change.exists ? (change.data as Fields) : {}) }
+  })
   await readFirst(api)
-  // The page fills in the fields the host lacks, and nothing tells it of other devices.
-  const page: Fields = { ...defaults, ...host.record }
+  // The page fills in the fields the host lacks.
+  page = { ...defaults, ...host.record }
   const expected: Fields = {}
   const contested: Record<string, number> = {}
   let theirs: unknown
   const steps: string[] = []
   const change = (field: string): void => {
-    page[field] = steps.length + 1
+    page = { ...page, [field]: steps.length + 1 }
     // Until this page hears of another device's change to the field, the host keeps that.
     if ((contested[field] ?? 0) <= host.told) expected[field] = page[field]
-    void api.write(KEY, { ...page })
+    if (below(2)) void api.write(KEY, page)
+    else void api.writeDebounced(KEY, page)
   }
   for (let i = below(25); i >= 0; i--) {
-    const step = below(12)
+    const step = below(14)
     const field = below(2) ? 'a' : 'b'
     if (step < 5) {
       steps.push(`change ${field}`)
@@ -392,6 +421,12 @@ async function randomRun(seed: number): Promise<void> {
     } else if (step < 10) {
       steps.push('answer')
       host.answer()
+    } else if (step === 12) {
+      steps.push('frame')
+      if (host.record) frames?.show()
+    } else if (step === 13) {
+      steps.push('flush')
+      void api.flushPendingWrites()
     } else {
       const carriedOut = below(2)
       steps.push(`drop ${carriedOut}`)
@@ -399,12 +434,14 @@ async function randomRun(seed: number): Promise<void> {
     }
     await idle()
   }
+  void api.flushPendingWrites()
   await settle()
   // A failed write is stored with the next one.
   steps.push('change c')
   change('c')
+  void api.flushPendingWrites()
   await settle()
-  const about = `seed ${seed}: ${steps.join(', ')}`
+  const about = `seed ${seed}${watching ? ' watching' : ''}: ${steps.join(', ')}`
   expect(host.record, about).toMatchObject(expected)
   if (theirs !== undefined) expect(host.record?.theirs, about).toBe(theirs)
 }
