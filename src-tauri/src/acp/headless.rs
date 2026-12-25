@@ -4,7 +4,10 @@
 //! asks. How much a crew member asks is another question
 //! ([`super::approval_reach`]): there a person reads each request.
 //!
-//! [`rule`] is the one place that says what an agent may do headless.
+//! [`rule`] has the agents with a rule of their own. What the others may do
+//! comes from the rating of their modes in [`super::approval_reach`]: that
+//! GitHub Copilot does not run, as it has no mode that asks, and which agents
+//! only answer there.
 
 use agent_client_protocol::schema::v1::ToolKind;
 
@@ -14,9 +17,10 @@ use super::session::ToolAllowlist;
 /// How a session runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rule {
-    /// In a mode that asks about everything. With `has_to_act` a mode in which
-    /// the agent only answers will not do.
-    Asks { has_to_act: bool },
+    /// In a mode that asks about everything. `acts` names what the work does
+    /// that takes more than an answer; then a mode in which the agent only
+    /// answers will not do.
+    Asks { acts: Option<&'static str> },
     /// In the mode the agent starts in, which asks about nothing: whoever
     /// allowed `execute` allowed everything a command can do.
     Unasked,
@@ -26,6 +30,8 @@ pub(crate) enum Rule {
 /// why it does not run.
 pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rule, &'static str> {
     let any = |kinds: &[ToolKind]| kinds.iter().any(|kind| tools.allows(*kind));
+    let edits = any(&[ToolKind::Edit, ToolKind::Delete, ToolKind::Move]);
+    let runs = any(&[ToolKind::Execute]);
     match registry_id(config_id.unwrap_or_default()) {
         // Its sub-agents ask about nothing. It asks before it starts one, but
         // as `think`, or as `other` for one the user configured.
@@ -37,17 +43,17 @@ pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rul
         "goose" => Err(
             "Goose does not say which kind of tool it asks about, and skips the question for tools that were always allowed in an earlier chat; use another agent",
         ),
-        "opencode" if any(&[ToolKind::Execute]) => Ok(Rule::Unasked),
+        "opencode" if runs => Ok(Rule::Unasked),
         "opencode" => Err(
             "OpenCode runs commands without asking in every mode, so it runs only in a step that allows running commands (full access); allow that, or use another agent",
         ),
         _ => Ok(Rule::Asks {
-            has_to_act: any(&[
-                ToolKind::Edit,
-                ToolKind::Delete,
-                ToolKind::Move,
-                ToolKind::Execute,
-            ]),
+            acts: match (edits, runs) {
+                (true, true) => Some("editing files and running commands"),
+                (true, false) => Some("editing files"),
+                (false, true) => Some("running commands"),
+                (false, false) => None,
+            },
         }),
     }
 }

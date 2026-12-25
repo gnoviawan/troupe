@@ -7,11 +7,13 @@ const FILES: [ToolKind; 3] = [ToolKind::Edit, ToolKind::Delete, ToolKind::Move];
 /// not run.
 #[test]
 fn each_agent_runs_only_where_the_list_of_tools_holds() {
-    let asks = |has_to_act| Ok(Rule::Asks { has_to_act });
+    let asks = |acts| Ok(Rule::Asks { acts });
+    let (edits, runs) = (asks(Some("editing files")), asks(Some("running commands")));
+    let both = asks(Some("editing files and running commands"));
     let (none, execute): (&[ToolKind], &[ToolKind]) = (&[], &[ToolKind::Execute]);
-    let rows: [(&str, &[ToolKind], Result<Rule, &str>); 14] = [
-        ("acp-registry:cline", none, asks(false)),
-        ("acp-registry:cline", execute, asks(true)),
+    let rows: [(&str, &[ToolKind], Result<Rule, &str>); 15] = [
+        ("acp-registry:cline", none, asks(None)),
+        ("acp-registry:cline", execute, runs),
         ("acp-registry:cline", &OTHER, Err("sub-agents")),
         ("cline", &[ToolKind::Think], Err("sub-agents")),
         ("acp-registry:goose", none, Err("Goose")),
@@ -20,10 +22,15 @@ fn each_agent_runs_only_where_the_list_of_tools_holds() {
         ("acp-registry:opencode", &FILES, Err("full access")),
         ("acp-registry:opencode", &OTHER, Err("full access")),
         ("acp-registry:opencode", execute, Ok(Rule::Unasked)),
-        ("acp-registry:claude-acp", none, asks(false)),
-        ("acp-registry:claude-acp", &OTHER, asks(false)),
-        ("acp-registry:claude-acp", &FILES, asks(true)),
-        ("house-agent", &[ToolKind::Read], asks(false)),
+        ("acp-registry:claude-acp", none, asks(None)),
+        ("acp-registry:claude-acp", &OTHER, asks(None)),
+        ("acp-registry:claude-acp", &FILES, edits),
+        (
+            "acp-registry:claude-acp",
+            &[ToolKind::Edit, ToolKind::Execute],
+            both,
+        ),
+        ("house-agent", &[ToolKind::Read], asks(None)),
     ];
     for (agent, kinds, wanted) in rows {
         let allowed = ToolAllowlist::new(kinds.iter().copied());
@@ -33,5 +40,5 @@ fn each_agent_runs_only_where_the_list_of_tools_holds() {
         }
     }
     let nothing = ToolAllowlist::default();
-    assert_eq!(rule(None, &nothing), asks(false));
+    assert_eq!(rule(None, &nothing), asks(None));
 }

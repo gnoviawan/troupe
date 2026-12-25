@@ -84,9 +84,12 @@ pub enum OneShotError {
     ModelUnavailable(String),
     /// The agent may use tools without asking, and could not be made to ask.
     CannotAsk(String),
-    /// In the mode that asks, named here, the agent only answers, but its work
-    /// has it act.
-    OnlyAnswers(String),
+    /// In the mode that asks the agent only answers, but its work has it act.
+    OnlyAnswers {
+        mode: String,
+        /// What the work does, such as "editing files".
+        acts: &'static str,
+    },
     /// The turn outlived its wall-clock budget and was cancelled.
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
@@ -107,9 +110,9 @@ impl fmt::Display for OneShotError {
                 f,
                 "the agent did not get the work, because it may use tools without asking: {why}"
             ),
-            Self::OnlyAnswers(mode) => write!(
+            Self::OnlyAnswers { mode, acts } => write!(
                 f,
-                "the agent did not get the work, because it only answers in its {mode} mode, the one that asks, and this work may edit files or run commands; use another agent"
+                "the agent did not get the work, because it only answers in its {mode} mode, the one that asks; turn off {acts} for this step, or use another agent"
             ),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
@@ -367,13 +370,14 @@ async fn make_it_ask(
     session_id: &SessionId,
     rule: Rule,
 ) -> Result<(), OneShotError> {
-    let Rule::Asks { has_to_act } = rule else {
+    let Rule::Asks { acts } = rule else {
         return Ok(());
     };
-    let error = match ask_about_all(manager, agent_id, session_id).await {
-        Err(why) => OneShotError::CannotAsk(why),
-        Ok(Some(mode)) if has_to_act => OneShotError::OnlyAnswers(mode),
-        Ok(_) => return Ok(()),
+    let only_answers = ask_about_all(manager, agent_id, session_id).await;
+    let error = match (only_answers, acts) {
+        (Err(why), _) => OneShotError::CannotAsk(why),
+        (Ok(Some(mode)), Some(acts)) => OneShotError::OnlyAnswers { mode, acts },
+        (Ok(_), _) => return Ok(()),
     };
     log::warn!("[acp-oneshot] agent {agent_id} gets no prompt: {error}");
     Err(error)

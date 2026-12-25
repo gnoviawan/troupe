@@ -9,7 +9,7 @@ use agent_client_protocol::schema::v1::ToolKind;
 use std::path::PathBuf;
 
 const MOCK_AGENT: &str = r#"
-import json, os, sys
+import json, os, sys, time
 
 def send(obj):
     sys.stdout.write(json.dumps(obj) + "\n")
@@ -53,6 +53,7 @@ with open(os.environ["MOCK_PID_FILE"], "w") as f:
     f.write(str(os.getpid()))
 
 model, prompts, cancels, hung, session_mode = "fast", 0, 0, None, (modes + [None])[0]
+switch_takes = 0
 for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
@@ -78,6 +79,7 @@ for line in sys.stdin:
                                    "availableModes": [{"id": m, "name": m} for m in modes]}
             send({"jsonrpc": "2.0", "id": rid, "result": result})
     elif method == "session/set_mode":
+        time.sleep(switch_takes)
         session_mode = os.environ.get("MOCK_MODE_AFTER", msg["params"]["modeId"])
         if os.environ.get("MOCK_MODE_AFTER"):
             update({"sessionUpdate": "current_mode_update", "currentModeId": session_mode})
@@ -118,6 +120,9 @@ for line in sys.stdin:
             send(done)
         elif text == "mode":
             chunk(f"mode={session_mode}")
+            send(done)
+        elif text == "slow":
+            switch_takes = 2
             send(done)
         elif text == "loosen":
             session_mode = "bypassPermissions"
@@ -434,9 +439,13 @@ async fn work_that_acts_does_not_go_to_a_mode_that_only_answers() {
         ("house-agent", "yolo,plan", "plan"),
     ] {
         let env = [("MOCK_MODES", modes)];
-        for tool in [ToolKind::Edit, ToolKind::Execute] {
+        for (tool, acts) in [
+            (ToolKind::Edit, "editing files"),
+            (ToolKind::Execute, "running commands"),
+        ] {
             let started = mock.mode_on(agent, &[tool], &env).await;
-            let wanted = Err(OneShotError::OnlyAnswers(mode.to_string()));
+            let mode = mode.to_string();
+            let wanted = Err(OneShotError::OnlyAnswers { mode, acts });
             assert_eq!(started, wanted, "{agent} {tool:?}");
         }
         let started = mock.mode_on(agent, &[ToolKind::Read], &env).await;
@@ -446,6 +455,37 @@ async fn work_that_acts_does_not_go_to_a_mode_that_only_answers() {
     let tools = [ToolKind::Edit, ToolKind::Execute];
     let started = mock.mode_on("cline", &tools, &env).await;
     assert_eq!(started, Ok("mode=act".to_string()));
+}
+
+/// The budget of a prompt is for all of it, not for the turn alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_check_counts_toward_the_time_limit_of_the_prompt() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let request = mock.request(None, &[("MOCK_MODES", "default,plan")]);
+    let mut session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    // From now on a switch takes two seconds.
+    reply(&mut session, "slow").await;
+
+    let budget = Duration::from_secs(3);
+    let began = Instant::now();
+    let error = session.prompt("hang", budget).await.unwrap_err();
+    assert_eq!(error, OneShotError::Timeout(budget));
+    let took = began.elapsed();
+    assert!(took < Duration::from_millis(4500), "{took:?}");
+
+    // Too short for the check: the agent gets no prompt.
+    let budget = Duration::from_millis(200);
+    let error = session.prompt("mode", budget).await.unwrap_err();
+    assert_eq!(error, OneShotError::Timeout(budget));
+    assert_eq!(
+        reply(&mut session, "state").await,
+        "model=fast prompts=3 cancels=1"
+    );
+    session.dispose().await;
 }
 
 /// The agent may leave its mode, or turn an option on, during a turn.

@@ -2003,6 +2003,7 @@ A mode counts as asking, or as read-only, only when that is known for shell comm
 
 - **OpenCode** runs shell commands unasked in `build`, in `plan`, which refuses edits only, and in modes a user made, unless the user's OpenCode settings say otherwise. So every mode of it counts as never asking.
 - **Cline** asks before it starts a sub-agent. After one yes that sub-agent runs every tool unasked, commands too, and no rule or guard sees them.
+- **`first` means: except for what the user allowed.** Goose and Codex save an "always allow" and do not ask about it again in later chats either.
 - **`plan` of Claude, Cursor, Antigravity and GitHub Copilot** is not claimed: nothing shows that commands ask there. A member with no mode chosen leaves it for the mode above.
 - **An agent that is not in the table** gets a mode whose name says that it asks, or keeps its own. The view does not say that such a member asks.
 
@@ -2118,7 +2119,7 @@ A list of allowed tools needs more than a member does: nobody reads the request,
 | GitHub Copilot | none | none |
 | Another agent | the best mode whose name says that it asks (`plan`, in which it only answers, when there is no other) | any; in `plan` and `dontAsk`, any but `edit` and `execute`; none when no name says that it asks |
 
-The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
+The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`, which names the tools to turn off; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
 
 ### Crew approvals (B9)
 

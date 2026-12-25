@@ -709,7 +709,7 @@ async fn a_step_that_acts_fails_on_an_agent_that_only_answers() {
     assert_eq!(
         steps["edits"],
         ok(Some(
-            "agent_failed: the agent did not get the work, because it only answers in its plan mode, the one that asks, and this work may edit files or run commands; use another agent"
+            "agent_failed: the agent did not get the work, because it only answers in its plan mode, the one that asks; turn off editing files for this step, or use another agent"
         ))
     );
     assert_eq!(mock.prompts().len(), 1);
