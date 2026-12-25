@@ -37028,7 +37028,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -37145,7 +37146,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -37165,7 +37167,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -37361,7 +37364,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -37495,7 +37499,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -37515,7 +37520,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -37627,7 +37633,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -37923,7 +37930,8 @@
         "configValues": {
          "effort": "low",
          "speed": "fast"
-        }
+        },
+        "agentId": "agent-1"
        }
       }
      },
@@ -38080,7 +38088,8 @@
         "configValues": {
          "effort": "low",
          "speed": "fast"
-        }
+        },
+        "agentId": "agent-1"
        }
       }
      },
@@ -177749,7 +177758,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -178049,7 +178059,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -178393,7 +178404,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -178733,7 +178745,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -179078,7 +179091,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -179400,7 +179414,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modeId": "code",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -179508,7 +179523,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modeId": "code",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -179674,7 +179690,8 @@
        ],
        "creationOptionDefaults": {
         "modeId": "code",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -179955,7 +179972,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180034,7 +180052,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180124,7 +180143,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180268,7 +180288,8 @@
         }
        ],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180548,7 +180569,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180634,7 +180656,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -180798,7 +180821,8 @@
         }
        ],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -181110,7 +181134,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -181717,7 +181742,8 @@
         "modelId": "m1",
         "configValues": {
          "effort": "low"
-        }
+        },
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -189673,7 +189699,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -189807,7 +189834,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -189938,7 +189966,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -190771,7 +190800,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -190917,7 +190947,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -191368,7 +191399,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -191461,7 +191493,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -197410,7 +197443,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -197503,7 +197537,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -197596,7 +197631,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -197866,7 +197902,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -197959,7 +197996,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -198601,7 +198639,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -198872,7 +198911,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -198965,7 +199005,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -199232,7 +199273,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -199325,7 +199367,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -199592,7 +199635,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -199685,7 +199729,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -199952,7 +199997,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -200045,7 +200091,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -200312,7 +200359,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -200405,7 +200453,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -200672,7 +200721,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -201008,7 +201058,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -201101,7 +201152,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -201194,7 +201246,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -201949,7 +202002,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -202042,7 +202096,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -202318,7 +202373,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -202852,7 +202908,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -202945,7 +203002,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -203478,7 +203536,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -203571,7 +203630,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -203840,7 +203900,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -203933,7 +203994,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -204328,7 +204390,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -204599,7 +204662,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -204872,7 +204936,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -204965,7 +205030,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -205241,7 +205307,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -205334,7 +205401,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -206007,7 +206075,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -206275,7 +206344,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -206368,7 +206438,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -206624,7 +206695,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -209120,7 +209192,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -209788,7 +209861,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -210430,7 +210504,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -211189,7 +211264,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -211387,7 +211463,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -211417,7 +211494,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -211677,7 +211755,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -211794,7 +211873,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -211911,7 +211991,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -212182,7 +212263,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -212385,7 +212467,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -212415,7 +212498,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -212676,7 +212760,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -213024,7 +213109,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -213713,7 +213799,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -214048,7 +214135,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -214517,7 +214605,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000003000,
@@ -215555,7 +215644,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -216336,7 +216426,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -216462,7 +216553,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -216726,7 +216818,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -216852,7 +216945,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -217121,7 +217215,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -217324,7 +217419,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -217354,7 +217450,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -217477,7 +217574,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -217753,7 +217851,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -217892,7 +217991,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -218467,7 +218567,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -218652,7 +218753,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -218682,7 +218784,8 @@
        "configOptions": [],
        "creationOptionDefaults": {
         "modelId": "m1",
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "createdAt": 1700000002000,
@@ -230292,7 +230395,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -232261,7 +232365,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -233070,7 +233175,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -233325,7 +233431,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -233720,7 +233827,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -233831,7 +233939,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -240322,7 +240431,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -240805,7 +240915,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -241035,7 +241146,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -241264,7 +241376,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -242067,7 +242180,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -243218,7 +243332,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -243653,7 +243768,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -244019,7 +244135,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -244426,7 +244543,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -244834,7 +244952,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -247700,7 +247819,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -248136,7 +248256,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -248310,7 +248431,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -248477,7 +248599,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -248833,7 +248956,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -249010,7 +249134,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "createdAt": 1700000001000,
@@ -249170,7 +249295,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -249562,7 +249688,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": "Could not deliver the handoff prompt: prompt refused",
        "lastErrorCode": null,
@@ -250049,7 +250176,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -250532,7 +250660,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -251823,7 +251952,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-1"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -252974,7 +253104,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -253625,7 +253756,8 @@
         "modeId": "chat",
         "configValues": {
          "thought_level": "low"
-        }
+        },
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -254134,7 +254266,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -254621,7 +254754,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -255126,7 +255260,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -255778,7 +255913,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,
@@ -256772,7 +256908,8 @@
        "models": null,
        "configOptions": [],
        "creationOptionDefaults": {
-        "configValues": {}
+        "configValues": {},
+        "agentId": "agent-9"
        },
        "lastError": null,
        "lastErrorCode": null,

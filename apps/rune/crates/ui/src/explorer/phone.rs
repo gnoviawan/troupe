@@ -3,6 +3,7 @@
 //! folder's rows. A folder row goes into the folder, a file row opens the file, and each row's
 //! ⋯ opens its actions (the app's bottom sheet: Rename, Duplicate, Delete).
 
+use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use model::explorer::{Entry, Event, Inline, Kind, Listing, parent_of};
 use rune::{El, Key, ScrollSpec, Tx, col, el, icon, row, text, text_input};
@@ -162,7 +163,7 @@ pub fn files_sheet<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static To
         .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
         .child(header)
         .child(toolbar)
-        .child(col().key("phone-files-body").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).pt(4.0).child(body))
+        .child(col().key("phone-files-body").w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }).pt(4.0).child(body).thin_bar(t))
         .child(row().key("phone-files-corner").absolute(0.0, 6.0).w_full().pr(4.0).justify_end().child(x_button));
     layer.push(scrim("phone-files-scrim".into(), c.overlay.alpha(0.8)));
     layer.push(row().key("phone-files-layer").absolute(0.0, 0.0).w_full().h_full().justify_end().child(close.surface(panel)));

@@ -123,6 +123,7 @@ use model::acp;
 use rune::{El, GrowthSpec, ScrollSpec, col, el, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use crate::markdown::Hooks;
 use crate::type_::TEXT_SM;
 pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
@@ -1018,7 +1019,8 @@ pub fn transcript_on<S: 'static>(
                     }
                     changed
                 })
-                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list)),
+                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
+                .thin_bar(t),
         )
         .child(fade(true))
         .child(fade(false));

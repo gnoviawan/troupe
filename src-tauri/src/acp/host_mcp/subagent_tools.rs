@@ -226,7 +226,7 @@ It runs in the background. When it finishes, Troupe sends its result to this cha
 message, even after your turn ends. Do not poll it or wait on it unless you need the result \
 before you can go on; end your turn when no other work is left. Send follow-ups with \
 subagent_send. Errors: disabled, unknown_agent, agent_not_allowed, capacity, depth, \
-invalid_input, workspace_failed, spawn_failed.";
+invalid_input, workspace_failed, spawn_failed, stopped (you were told to stop).";
 
 pub const SEND_DESCRIPTION: &str = "Send a follow-up message to a subagent this chat started. \
 While the run is working, the message is queued as the session's next prompt and delivered \
@@ -255,7 +255,8 @@ is cut, with resultTruncated true; subagent_wait on that run returns the whole r
 interrupted means the host restarted while it worked; Troupe resumes it on its own and its result \
 arrives as usual.";
 
-pub const STOP_DESCRIPTION: &str = "Stop a running subagent. Returns JSON {outcome: \"sent\"} \
+pub const STOP_DESCRIPTION: &str = "Stop a running subagent and every subagent \
+below it. Returns JSON {outcome: \"sent\"} \
 or {outcome: \"already_ended\"} when it had already finished. Its partial work stays in its \
 workspace, and you can resume it later with subagent_send.";
 

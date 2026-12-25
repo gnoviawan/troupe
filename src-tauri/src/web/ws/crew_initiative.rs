@@ -210,7 +210,7 @@ fn read(payload: &Value, service: &AutomationService, crew: &CrewStore) -> Resul
         .as_deref()
         .map(|id| on_crew(crew, id))
         .transpose()?;
-    let view = view(service, &crew.state(), member.as_ref()).map_err(refusal)?;
+    let view = view(service, crew, member.as_ref()).map_err(refusal)?;
     Ok(json!(view))
 }
 
