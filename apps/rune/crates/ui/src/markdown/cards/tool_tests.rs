@@ -221,7 +221,7 @@ fn every_kind_of_chart_draws_what_its_rows_hold() {
 
 #[test]
 fn a_pie_with_many_slices_counts_the_small_ones_together() {
-    let rt = drawn("root = Chart(\"pie\", @Each(@Range(1, 9), \"n\", {name: \"P\" + n, share: n}), \"name\", [\"share\"], \"number\")");
+    let rt = drawn("root = Chart(\"pie\", @Each(@Range(1, 10), \"n\", {name: \"P\" + n, share: n}), \"name\", [\"share\"], \"number\")");
     assert!(says(&rt, "P9") && says(&rt, "Other (4)") && !says(&rt, "P4"), "{:?}", texts(&rt));
 }
 
