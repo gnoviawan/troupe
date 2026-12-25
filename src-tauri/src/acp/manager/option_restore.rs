@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::acp::approval_reach::is_approval_option;
+use crate::acp::approval_reach::{is_approval_option, is_mode_id};
 
 /// One option's switch. The chat is open already, so a wedged agent must not
 /// hold the reopen's answer for longer.
@@ -85,6 +85,10 @@ impl AcpManager {
                 }
             }
             restored += 1;
+            if is_model(option) && !runs_with(option, &reported) {
+                log::info!("[acp] agent {agent_id} kept another model than the saved one of chat {chat}; its option values stay the agent's");
+                break;
+            }
         }
         if restored == 0 {
             return;
@@ -142,6 +146,7 @@ fn value_to_set(saved: &Value, reported: &Value) -> Option<(String, Value)> {
     let now = find(reported, id)?;
     let decides_asking = text(saved, "category") == Some("mode")
         || text(now, "category") == Some("mode")
+        || is_mode_id(id)
         || is_approval_option(id);
     (!decides_asking && now.get("currentValue") != Some(value) && offers(now, value))
         .then(|| (id.to_string(), value.clone()))

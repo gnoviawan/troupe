@@ -686,7 +686,7 @@ async fn a_resume_loaded_from_disk_survives_reopen_and_a_reap() {
 }
 
 /// Poll `found` until it returns a value.
-async fn eventually<T, F, Fut>(what: &str, found: F) -> T
+pub(crate) async fn eventually<T, F, Fut>(what: &str, found: F) -> T
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,

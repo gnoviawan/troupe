@@ -1,8 +1,9 @@
+use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use serde_json::{json, Value};
 
 use super::value_to_set;
 use crate::acp::claude_limit::real_loop_tests::{
-    actions, has_config_dir_chunk, texts, Host, OpenChat,
+    actions, eventually, has_config_dir_chunk, texts, Host, OpenChat,
 };
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::ConfigOptionValue;
@@ -111,14 +112,69 @@ async fn a_chat_the_host_moves_to_another_account_continues_at_its_effort() {
         .iter()
         .rposition(|(kind, _)| kind == "user_prompt")
         .unwrap();
-    let last_options = records[..notice]
-        .iter()
-        .rfind(|(kind, _)| kind == "config_options_update")
-        .map(|(_, payload)| payload["configOptions"][0]["currentValue"].clone());
-    assert_eq!(last_options, Some(json!("high")), "set before the notice");
     let new = host.acp.list_agents()[0].clone();
     assert_ne!(new, old);
+    let last_options = records[..notice]
+        .iter()
+        .rfind(|(kind, payload)| {
+            kind == "config_options_update" && payload["agentId"] == json!(new.0)
+        })
+        .map(|(_, payload)| payload["configOptions"][0]["currentValue"].clone());
+    assert_eq!(last_options, Some(json!("high")), "set before the notice");
     assert_eq!(effort_in_use(&host, &new, &chat).await, "effort=high");
+    let _ = host.acp.kill(&new).await;
+}
+
+/// A prompt right after the agent opened the chat, while it still takes the
+/// saved effort, must not run before that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_during_the_restore_waits_for_it() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat_with(&[EFFORT]).await;
+    set_effort(&host, &old, &chat, "high").await;
+    host.acp.reap_agent(&old).await.unwrap();
+    let new = host
+        .spawn_agent(&[EFFORT, ("MOCK_EFFORT_DELAY", "2")])
+        .await;
+
+    let (acp, agent, session, cwd) = (host.acp.clone(), new.clone(), chat.clone(), host.cwd());
+    let reopen = tokio::spawn(async move {
+        acp.resume_session(&agent, session, cwd, Vec::new(), None)
+            .await
+    });
+    eventually("the agent has the chat", || async {
+        (host.acp.owns_session(&new, chat.clone()).await == Ok(true)).then_some(())
+    })
+    .await;
+    let started = eventually("the prompt is accepted", || async {
+        let text = TextContent::new("ok");
+        let content = vec![ContentBlock::Text(text)];
+        let prompt = host
+            .acp
+            .start_prompt(&new, chat.clone(), content, None, None);
+        match prompt.await {
+            Ok(started) => Some(started),
+            Err(error) => {
+                assert!(error.contains("ACP_TURN_IN_PROGRESS"), "{error}");
+                None
+            }
+        }
+    })
+    .await;
+    let records = host.log_until(&chat, |_| true).await;
+    let restored = records.iter().any(|(kind, payload)| {
+        kind == "config_options_update"
+            && payload["agentId"] == json!(new.0)
+            && payload["configOptions"][0]["currentValue"] == "high"
+    });
+    assert!(restored, "accepted only once the effort is back");
+    host.acp.wait_prompt(started).await.unwrap();
+    reopen.await.unwrap().unwrap();
     let _ = host.acp.kill(&new).await;
 }
 
@@ -138,6 +194,10 @@ fn only_an_offered_value_that_does_not_decide_when_the_agent_asks_is_set() {
     assert_eq!(set(effort("b"), option("other", "", json!("a"))), None);
     let mode = |value: &str| option("mode", "mode", json!(value));
     assert_eq!(set(mode("b"), mode("a")), None);
+    for id in ["mode", "Mode"] {
+        let bare = |value: &str| option(id, "", json!(value));
+        assert_eq!(set(bare("b"), bare("a")), None, "{id} with no category");
+    }
     let approve = |value: bool| option("auto_approve", "", json!(value));
     assert_eq!(set(approve(true), approve(false)), None);
     let fast = |value: bool| option("fast", "", json!(value));

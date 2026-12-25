@@ -118,6 +118,7 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": rid,
                   "error": {"code": -32603, "message": "mock effort refused"}})
         else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
             effort = msg["params"]["value"]
             send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/set_mode", "session/set_config_option"):
