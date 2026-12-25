@@ -418,6 +418,30 @@ fn a_choice_made_before_the_chat_opened_does_not_come_back_either() {
     }
 }
 
+/// Its first turn was refused, and the mode it opened with is still only the
+/// one that was chosen for the member.
+#[test]
+fn a_chat_refused_as_it_opened_still_goes_back_to_its_start_mode() {
+    let just_opened = Modes {
+        began: some("build"),
+        ..modes("opencode", "plan", &["build", "plan"])
+    };
+    let refused = decide(&just_opened, Some("plan"), None, ASK, true);
+    assert_eq!(refused, Err(NoAskingMode));
+    let memory = just_opened.as_opened();
+    assert_eq!(memory.owed(None), some("build"));
+    assert_eq!(memory.owed(Some("plan")), None);
+
+    let later = modes("opencode", "plan", &["build", "plan"]);
+    let without = decide(&later, None, Some(&memory), JUST_DO_IT, false).unwrap();
+    assert_eq!(without.mode, some("build"));
+
+    let with = decide(&later, Some("plan"), Some(&memory), JUST_DO_IT, false).unwrap();
+    assert_eq!(with.mode, some("plan"));
+    let removed = decide(&later, None, Some(&with.after), JUST_DO_IT, false).unwrap();
+    assert_eq!(removed.mode, some("build"));
+}
+
 /// The host remembers what it is about to do, so a switch that is cut off, by
 /// a Stop or a timeout, does not cost the way back, whether the agent switched
 /// or not.

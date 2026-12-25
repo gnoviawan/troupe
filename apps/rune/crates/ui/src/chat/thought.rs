@@ -13,6 +13,7 @@ use rune::{El, ScrollSpec, TextStyle, Transition, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::Ctx;
 use super::timeline::message_text;
 use crate::markdown;
@@ -185,7 +186,7 @@ pub(super) fn group<S: 'static>(ctx: &Ctx<S>, s: &S, run: &[usize], live_tail: b
     if !expanded {
         scroller = scroller.max_h(BOX_MAX_H);
     }
-    let mut boxed = el().w_full().min_w(0.0).child(scroller);
+    let mut boxed = el().w_full().min_w(0.0).child(scroller.thin_bar(t));
     if streaming && !expanded && overflows && reader.is_thought_away(&key) {
         boxed = boxed.child(jump_button::<S>(t, &key, scroll_key));
     }

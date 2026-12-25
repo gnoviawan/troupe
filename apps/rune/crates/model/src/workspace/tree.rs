@@ -262,11 +262,29 @@ fn collapse(node: &PaneNode) -> Option<PaneNode> {
                 })
                 .collect();
             let total = sum(&valid, 0.0);
+            // Unwrapping a single-child split can expose one of this direction,
+            // which the flatten above could not see: its children join this
+            // level (#2004).
+            let mut children = Vec::new();
+            let mut sizes = Vec::new();
+            for ((node, _), size) in surviving.into_iter().zip(&valid) {
+                let size = (size / total) * 100.0;
+                match node {
+                    PaneNode::Split(inner) if inner.direction == flattened.direction => {
+                        sizes.extend(inner.sizes.iter().map(|part| (size * part) / 100.0));
+                        children.extend(inner.children);
+                    }
+                    other => {
+                        children.push(other);
+                        sizes.push(size);
+                    }
+                }
+            }
             Some(PaneNode::Split(Split {
                 id: flattened.id,
                 direction: flattened.direction,
-                children: surviving.into_iter().map(|(node, _)| node).collect(),
-                sizes: valid.iter().map(|size| (size / total) * 100.0).collect(),
+                children,
+                sizes,
             }))
         }
     }

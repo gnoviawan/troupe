@@ -13,6 +13,7 @@ use rune_kit::syntax::{self, Highlight};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use crate::type_::{MONO_XS, MONO_XS_RELAXED, TEXT_XS};
 
 const MAX_LCS_CELLS: usize = 2_000_000;
@@ -452,7 +453,7 @@ pub fn edit_block<S: 'static>(
                 .focusable(true)
                 .on_press(move |s: &mut S| on_expand(s))
         } else {
-            col().key(format!("{}-rows", b.key)).w_full().max_h(192.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body)
+            col().key(format!("{}-rows", b.key)).w_full().max_h(192.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(body).thin_bar(t)
         };
         block = block.child(el().w_full().h(1.0).fill(c.border.alpha(0.4))).child(body);
     }
@@ -485,5 +486,5 @@ pub fn preview(t: &'static Tokens, path: &str, old_text: Option<&str>, new_text:
         .border(1.0, c.border.alpha(0.5))
         .fill(c.background.alpha(0.5))
         .child(head)
-        .child(col().w_full().max_h(192.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().padding(8.0).children(rows(t, &lines, &colours))))
+        .child(col().w_full().max_h(192.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(col().w_full().padding(8.0).children(rows(t, &lines, &colours))).thin_bar(t))
 }

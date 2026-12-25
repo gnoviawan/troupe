@@ -32,6 +32,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::sync::oneshot;
 use tracing::{debug, warn};
+use troupe_protocol::ws::PromptOrigin;
 
 use super::starting_turns::StartingTurn;
 use crate::acp::events::{self, AcpErrorDetail};
@@ -237,6 +238,18 @@ pub async fn accept_prompt_turn(
     relay: &Arc<WsRelaySink>,
     request: PromptTurnRequest,
 ) -> Result<PromptAdmission, PromptTurnError> {
+    accept_turn_for(acp, relay, request, None).await
+}
+
+/// [`accept_prompt_turn`] for a turn whose record says what the host sent it
+/// for. Only the crew passes `sent_for`: nothing a client sends, its turn id
+/// included, can make its own turn look like one of these.
+pub(crate) async fn accept_turn_for(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    request: PromptTurnRequest,
+    sent_for: Option<PromptOrigin>,
+) -> Result<PromptAdmission, PromptTurnError> {
     let PromptTurnRequest {
         agent_id,
         session_id,
@@ -360,6 +373,7 @@ pub async fn accept_prompt_turn(
             record_content,
             turn_id,
             origin,
+            sent_for,
         )
         .await;
         let refused = outcome.as_ref().err().cloned();
@@ -404,6 +418,7 @@ async fn start_claimed_prompt(
     record_content: Vec<ContentBlock>,
     turn_id: Option<String>,
     origin: TurnOrigin,
+    sent_for: Option<PromptOrigin>,
 ) -> Result<RunningPrompt, PromptTurnError> {
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -427,12 +442,15 @@ async fn start_claimed_prompt(
     // moment the driver accepts (never before, never after a chunk of its
     // turn). Ephemeral sessions have no durable history, so no record.
     let on_accept: Option<PromptAcceptHook> = (!ephemeral).then(|| {
-        let payload = json!({
+        let mut payload = json!({
             "agentId": agent_id.clone(),
             "sessionId": session_id.clone(),
             "turnId": turn_id.clone(),
             "content": record_content,
         });
+        if let Some(sent_for) = sent_for {
+            payload["origin"] = json!(sent_for);
+        }
         let relay = Arc::clone(relay);
         let sinks = acp.sinks().to_vec();
         let sid = session_id.0.clone();

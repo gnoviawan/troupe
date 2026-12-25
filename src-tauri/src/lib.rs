@@ -2020,6 +2020,7 @@ pub fn run() {
                 &crew_store,
                 tauri::async_runtime::handle().inner(),
             );
+            crew::rule_uses::save_regularly(&crew_store, tauri::async_runtime::handle().inner());
             // `mcp_tool` nodes call the host's one MCP server list.
             let mcp_store = handle.state::<remote::SharedLiveData>().store.clone();
             crate::acp::host_mcp::mcp_install::install_live(Arc::clone(&mcp_store));
@@ -2751,6 +2752,9 @@ pub fn run() {
                         automation_engine.stop().await;
                     }
                     acp_manager.kill_all().await;
+                    if let Some(crew) = crew::installed() {
+                        crew.save_rule_uses();
+                    }
                     if let Err(error) = acp_manager.shutdown_persistence().await {
                         log::error!("[acp-history] persistence shutdown failed at exit: {error}");
                     }

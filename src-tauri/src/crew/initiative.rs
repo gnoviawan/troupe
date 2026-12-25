@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::post::{host_agent, start, StartError, Turn};
@@ -226,6 +227,10 @@ pub async fn start_idea(
             record: text,
             turn_id: idea.turn_id(),
             origin: TurnOrigin::User,
+            sent_for: Some(PromptOrigin {
+                kind: PromptOriginKind::Idea,
+                id: idea.id.clone(),
+            }),
             max_wait: host.busy_wait,
         };
         let member = &idea.hire.member;
