@@ -398,8 +398,13 @@ impl State {
         if let Some(old) = &self.session.host {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
+        let mut project_loading = false;
         if self.session.host.is_some() {
-            self.session.sync.pending.retain(|_, pending| !matches!(pending, Pending::ReadShared(_)));
+            let lost = |pending: &Pending| {
+                matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
+            };
+            self.session.sync.pending.retain(|_, pending| !lost(pending));
+            project_loading = self.session.sync.reading.take().is_some();
         }
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
@@ -409,6 +414,10 @@ impl State {
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
         self.reread_lost_writes();
+        if project_loading {
+            // Its record was being read on the old link.
+            self.show_active_project();
+        }
         self.ask_history_reads_again(open_reads);
         self.link_previews_tick();
     }

@@ -283,6 +283,62 @@ fn a_record_written_after_a_lost_save_has_every_field() {
     assert!(after[writes.len()].1.as_object().expect("a record").contains_key("acpTurnTimeoutSecs"));
 }
 
+/// The user set a value and set it back while Reconnect read the settings.
+#[test]
+fn a_setting_set_back_during_a_read_is_saved() {
+    let mut s = on_a_link();
+    let key = "settings/app";
+    let mut record = model::settings::defaults();
+    let before = record["terminalFontSize"].clone();
+    answer_last_read(&mut s, key, 3, &Value::Object(record.clone()));
+    s.connect(Host::quiet());
+    s.set_setting("terminalFontSize", json!(20));
+    s.set_setting("terminalFontSize", before.clone());
+    record.insert("terminalFontSize".into(), json!(22));
+    answer_last_read(&mut s, key, 4, &Value::Object(record.clone()));
+    assert_eq!(s.settings.get("terminalFontSize"), &before);
+    let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").0;
+    let value = model::persistence::stored(Value::Object(record));
+    s.apply(Output::Reply { call: write, result: Ok(Some(json!({ "revision": 4, "value": value, "merged": true }))) });
+    let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").1.clone();
+    assert_eq!(write["terminalFontSize"], before);
+}
+
+/// Another device removed the field that a lost save had changed.
+#[test]
+fn a_field_removed_during_a_lost_save_stays_removed() {
+    let mut s = on_a_link();
+    let key = "acp/auth-methods";
+    s.request_read_for_test(Shared::AcpAuthMethods);
+    answer_last_read(&mut s, key, 3, &json!({ "gone": "x" }));
+    s.write_shared(Shared::AcpAuthMethods, json!({ "gone": "y", "a": "1" }));
+    let write = calls(&s, WsRequestType::StoreWrite, key)[0].0;
+    lose(&mut s, write);
+    answer_last_read(&mut s, key, 5, &json!({}));
+    assert_eq!(calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").1, json!({ "a": "1" }));
+}
+
+#[test]
+fn a_project_that_was_loading_loads_on_the_new_link() {
+    for terminals in [false, true] {
+        let mut s = crate::tests::showing_alpha();
+        s.session.host = Some(Host::quiet());
+        if terminals {
+            s.apply(crate::tests::read_reply(8, Value::Null));
+        }
+        let key = model::persistence::key("p-a");
+        let before = calls(&s, WsRequestType::StoreRead, &key).len();
+        assert_eq!(s.session.workspace.project(), None, "still loading");
+        s.connect(Host::quiet());
+        let reads = calls(&s, WsRequestType::StoreRead, &key);
+        assert_eq!(reads.len(), before + 1, "terminals {terminals}");
+        s.apply(crate::tests::read_reply(reads.last().expect("a read").0, Value::Null));
+        let read = calls(&s, WsRequestType::StoreRead, "terminals/p-a").last().expect("its terminals").0;
+        s.apply(crate::tests::read_reply(read, Value::Null));
+        assert_eq!(s.session.workspace.project(), Some("p-a"));
+    }
+}
+
 fn lose(s: &mut State, call: u64) {
     let closed = troupe_protocol::ws::WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
     s.apply(Output::Reply { call, result: Err(closed) });

@@ -21,12 +21,15 @@ use crate::State;
 use crate::sync::{CLOSED, Shared};
 
 /// `sent` with each field that changed on the host since `agreed`: by `sent` itself, or by
-/// another device, whose value then stands.
-fn uncontested(agreed: &Value, theirs: &Value, sent: &Value) -> Option<Value> {
+/// another device, whose value or removal then stands. A field another device changed and set
+/// back looks untouched, so `sent` wins there.
+fn uncontested(agreed: &Value, theirs: &Value, sent: &Value, filled: &BTreeSet<String>) -> Option<Value> {
     let mut out = sent.as_object()?.clone();
     for (field, held) in theirs.as_object()?.iter().filter(|(field, held)| agreed.get(*field) != Some(*held)) {
         out.insert(field.clone(), held.clone());
     }
+    let removed = |field: &String| agreed.get(field).is_some() && theirs.get(field).is_none() && !filled.contains(field);
+    out.retain(|field, _| !removed(field));
     Some(Value::Object(out))
 }
 
@@ -78,11 +81,16 @@ impl State {
         if !sync.lost_writes.remove(&shared) {
             // The values on their way take what another device changed, so the screen (and the
             // time limits it sends to the host) and the next write don't go back on it.
-            let agreed = sync.agreed.get(&shared);
-            for value in sync.writing.get_mut(&shared).into_iter().chain(sync.queued.get_mut(&shared)) {
-                if let Some(merged) = agreed.zip(read).and_then(|(agreed, read)| merge(agreed, read, value, &filled)) {
-                    *value = merged;
+            if let (Some(agreed), Some(read), Some(sent)) = (sync.agreed.get(&shared), read, sync.writing.get_mut(&shared))
+                && let Some(merged) = merge(agreed, read, sent, &filled)
+            {
+                // The waiting value counts from the one sent: it may take a field back.
+                if let Some(waiting) = sync.queued.get_mut(&shared)
+                    && let Some(over) = merge(sent, &merged, waiting, &filled)
+                {
+                    *waiting = over;
                 }
+                *sent = merged;
             }
             return sync.queued.get(&shared).or_else(|| sync.writing.get(&shared)).cloned();
         }
@@ -92,7 +100,7 @@ impl State {
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
         let merged = sync.agreed.get(&shared).zip(read).and_then(|(agreed, read)| {
-            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent)?, &filled)?;
+            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent, &filled)?, &filled)?;
             queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest, &filled))
         });
         let by_field = merged.is_some();
