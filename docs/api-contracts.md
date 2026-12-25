@@ -1598,7 +1598,8 @@ service). A replayed refusal keeps the code and message but not `err.details`.
 `watch {watch:"crew", scope:"initiative"}` sends the `InitiativeView` of all members
 as its initial state and as each replacement delta. Deltas follow a change by about
 500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
-none, so use its `until`.
+none, so use its `until`. While the host can read no member, the watch is refused with
+`CREW_INITIATIVE_FAILED`; ask again. `crew_initiative` without a `memberId` then fails too.
 
 ### Edits from two devices
 
