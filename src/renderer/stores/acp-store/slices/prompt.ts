@@ -852,7 +852,7 @@ function rejectOlderChat(get: () => AcpState, sessionId: SessionId): Promise<nev
   const entry = state.sessionIndex.find((item) => item.id === sessionId)
   const projectId = session?.projectId ?? entry?.projectId
   const kind = session?.kind ?? entry?.kind
-  if (projectId === '__unassigned__' && kind !== 'quick') {
+  if (projectId === '__unassigned__' && kind === undefined) {
     return Promise.reject(new Error('This older chat is read-only'))
   }
   return null

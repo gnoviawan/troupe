@@ -1,7 +1,7 @@
 # Troupe's Rune workspace: the new Rust UI lives under `crates/`. It is its own
 # Cargo workspace, a member of nothing else, and it pins one Rune `dev` rev —
-# recorded in `rune.pin` — that `scripts/rune/check-pin.mjs` keeps equal to the
-# `rune` dependency and every `[patch.crates-io]` entry below.
+# recorded in `rune.pin` — that `scripts/rune/check-pin.mjs` keeps equal to every
+# Rune dependency below and in the member crates.
 [workspace]
 resolver = "3"
 members = ["crates/app", "crates/automation", "crates/canvas", "crates/client", "crates/desktop", "crates/dev", "crates/editor", "crates/flow", "crates/gallery", "crates/hello", "crates/model", "crates/probe", "crates/term", "crates/theme", "crates/ui", "crates/web"]
@@ -12,20 +12,23 @@ edition = "2024"
 license = "MIT"
 
 [workspace.dependencies]
-rune = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
+rune = { git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 # `rune::machine` without the UI stack, for crates that must not link a renderer
 # (the client transport). Bump the rev with the `rune` pin above.
-rune-core = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
+rune-core = { git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 # The lexers rune-kit's syntax module wraps, used bare by the editor crate, which links no UI.
-rune-highlights = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a", default-features = false }
+rune-highlights = { git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a", default-features = false }
+# Rune's own GPU crate, under the name egui-wgpu and Troupe's shaders use for it: its API is
+# wgpu's, and `EffectSite` and `Frame` hand out its types. Bump the rev with the `rune` pin above.
+wgpu = { package = "rune-gpu", git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
 serde_json = "1"
 # Pinned to the wasm-bindgen in Rune's own Cargo.lock at the rev above;
 # web-build.sh wants the CLI at this workspace's resolved version.
 wasm-bindgen = "=0.2.129"
 
-# The web bundle builds at opt-level s (scripts/rune/web-bundle.sh). The crates that cover glyphs
-# and paths for the browser's CPU canvas stay at 3, where their loops run fastest. Native release
+# The web bundle builds at opt-level s (scripts/rune/web-bundle.sh). The crates that shape text and
+# cover glyphs and paths for the browser's CPU canvas stay at 3, where their loops run fastest. Native release
 # builds are at 3 already, so these change only the web bundle.
 [profile.release.package.rune-text]
 opt-level = 3
@@ -33,20 +36,48 @@ opt-level = 3
 [profile.release.package.rune-paint]
 opt-level = 3
 
-[profile.release.package.zeno]
+[profile.release.package.rune-text-raster]
+opt-level = 3
+
+[profile.release.package.rune-shape]
+opt-level = 3
+
+[profile.release.package.rune-cpu-boot]
 opt-level = 3
 
 # The crates that lay out, shape and paint what the tests draw. Unoptimized, they take most of the
-# test run: with this list `cargo test --workspace --all-features` runs its tests in 128 s and not
-# 496 s on 4 cores, and a cold build takes 2 minutes longer. `package."*"` runs them in 81 s but
-# makes a cold build 11 minutes longer. This workspace's own crates stay at 0.
+# test run. This workspace's own crates stay at 0, and so do Rune's OS bindings.
 [profile.dev.package.rune]
+opt-level = 1
+
+[profile.dev.package.rune-a11y]
+opt-level = 1
+
+[profile.dev.package.rune-alloc]
+opt-level = 1
+
+[profile.dev.package.rune-codecs]
 opt-level = 1
 
 [profile.dev.package.rune-core]
 opt-level = 1
 
+[profile.dev.package.rune-cpu-boot]
+opt-level = 1
+
+[profile.dev.package.rune-deflate]
+opt-level = 1
+
 [profile.dev.package.rune-edit]
+opt-level = 1
+
+[profile.dev.package.rune-el]
+opt-level = 1
+
+[profile.dev.package.rune-font]
+opt-level = 1
+
+[profile.dev.package.rune-gpu]
 opt-level = 1
 
 [profile.dev.package.rune-headless]
@@ -55,7 +86,16 @@ opt-level = 1
 [profile.dev.package.rune-highlights]
 opt-level = 1
 
+[profile.dev.package.rune-hunspell]
+opt-level = 1
+
 [profile.dev.package.rune-image]
+opt-level = 1
+
+[profile.dev.package.rune-jpeg]
+opt-level = 1
+
+[profile.dev.package.rune-json]
 opt-level = 1
 
 [profile.dev.package.rune-justify]
@@ -65,6 +105,12 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.rune-kit-core]
+opt-level = 1
+
+[profile.dev.package.rune-layout]
+opt-level = 1
+
+[profile.dev.package.rune-markdown]
 opt-level = 1
 
 [profile.dev.package.rune-mermaid]
@@ -79,25 +125,61 @@ opt-level = 1
 [profile.dev.package.rune-preview]
 opt-level = 1
 
-[profile.dev.package.rune-render]
+[profile.dev.package.rune-render-core]
 opt-level = 1
 
-[profile.dev.package.rune-resvg]
+[profile.dev.package.rune-render-fx]
 opt-level = 1
 
-[profile.dev.package.rune-taffy]
+[profile.dev.package.rune-runtime]
+opt-level = 1
+
+[profile.dev.package.rune-runtime-a11y]
+opt-level = 1
+
+[profile.dev.package.rune-runtime-paint]
+opt-level = 1
+
+[profile.dev.package.rune-shape]
+opt-level = 1
+
+[profile.dev.package.rune-shell]
+opt-level = 1
+
+[profile.dev.package.rune-spell]
+opt-level = 1
+
+[profile.dev.package.rune-svg]
 opt-level = 1
 
 [profile.dev.package.rune-text]
 opt-level = 1
 
-[profile.dev.package.rune-usvg]
+[profile.dev.package.rune-text-fonts]
 opt-level = 1
 
-[profile.dev.package.parley]
+[profile.dev.package.rune-text-raster]
 opt-level = 1
 
-[profile.dev.package.parley_engine]
+[profile.dev.package.rune-text-types]
+opt-level = 1
+
+[profile.dev.package.rune-time]
+opt-level = 1
+
+[profile.dev.package.rune-unicode]
+opt-level = 1
+
+[profile.dev.package.rune-vector]
+opt-level = 1
+
+[profile.dev.package.rune-webp]
+opt-level = 1
+
+[profile.dev.package.rune-wgsl]
+opt-level = 1
+
+[profile.dev.package.rune-wgsl-gpu]
 opt-level = 1
 
 [profile.dev.package.fontique]
@@ -110,9 +192,6 @@ opt-level = 1
 opt-level = 1
 
 [profile.dev.package.read-fonts]
-opt-level = 1
-
-[profile.dev.package.zeno]
 opt-level = 1
 
 [profile.dev.package.tiny-skia]
@@ -184,28 +263,16 @@ opt-level = 1
 [profile.dev.package.unicode-bidi]
 opt-level = 1
 
-# The crates Rune patches in its own workspace (Rune's AGENTS.md, `vendor/`): a
-# dependency's `[patch]` never reaches the workspace that depends on it, so apps
-# that build Rune patch the same five crates against the pinned rev (Rune takes its
-# AccessKit adapters and tiny-skia-path as renamed path dependencies). Bump the rev
-# with the `rune` pin above.
 [patch.crates-io]
-wgpu = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-winit = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-naga = { git = "https://github.com/anomalyco/rune.git", rev = "a87b9ea0019e962026148e7c13fd2cd8b6b77c7a" }
-
 # FigCraft's egui fork (`crates/canvas`), the same rev and crates the figcraft workspace patches
-# at the tag `canvas/figcraft.pin` names. Its winit patch is not repeated: Rune's wins here, and
-# figcraft-ui-egui links no winit. Bump these with that tag.
+# at the tag `canvas/figcraft.pin` names. Its winit patch is not repeated: figcraft-ui-egui links
+# no winit. Bump these with that tag.
 ecolor = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 emath = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 epaint = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
 egui = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }
-# egui-wgpu is that rev's crate, vendored with one change: Rune's Metal backend has no
-# `Queue::write_buffer_with`, which egui-wgpu's renderer used for every canvas paint (#2644).
+# egui-wgpu is that rev's renderer, vendored so that it draws on `rune-gpu`.
 # See `vendor/egui-wgpu/README.md`; re-vendor it when the rev above moves.
 egui-wgpu = { path = "vendor/egui-wgpu" }
 egui_extras = { git = "https://github.com/storytold/egui.git", rev = "6d518fc799681571963842f95b55a6b68431b15a" }

@@ -27,6 +27,11 @@ describe('projectConversations', () => {
     expect(rows.map((row) => row.sessionId)).toEqual(['dst'])
   })
 
+  it('never offers a crew member chat, also while it is open here', () => {
+    const rows = conversations([entry('ada', { kind: 'crew' }), entry('other')])
+    expect(rows.map((row) => row.sessionId)).toEqual(['other'])
+  })
+
   it('hides the merged conversation from a composer open on its pre-switch source', () => {
     const rows = conversations(
       [
