@@ -378,11 +378,13 @@ impl State {
         self.session.chat.previews.borrow_mut().requeue_inflight();
         // The old link's client holds its ledger: replacing it drops the commands still
         // waiting on it, and their replies never come. (Reads are asked again by `begin`,
-        // except the ones a chat's open waits on.)
+        // except the ones a chat's open waits on and the ones in `store_calls_waited_on`.)
         let (orphaned, open_reads): (Vec<CallId>, Vec<CallId>) = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-            (std::mem::take(&mut self.session.sync.ledgered).into_iter().collect(), self.history_open_reads())
+            let mut orphaned: Vec<CallId> = std::mem::take(&mut self.session.sync.ledgered).into_iter().collect();
+            orphaned.extend(self.store_calls_waited_on());
+            (orphaned, self.history_open_reads())
         } else {
             Default::default()
         };
@@ -400,7 +402,30 @@ impl State {
         self.link_previews_tick();
     }
 
-    /// Settle the commands the replaced link took with it as `closed`, the code a lost reply
+    /// The plain store calls whose owner sends nothing more until their reply: a draft, a note
+    /// record, a terminal layout, or a settings, prefs or workspace record. Without a reply,
+    /// what the user changes later is never saved.
+    fn store_calls_waited_on(&self) -> Vec<CallId> {
+        let waited_on = |pending: &Pending| {
+            matches!(
+                pending,
+                Pending::ReadDraft(..)
+                    | Pending::WriteDraft(_)
+                    | Pending::ReadNotes(_)
+                    | Pending::WriteNotes(_)
+                    | Pending::WriteShared(_)
+                    | Pending::WritePrefs { .. }
+                    | Pending::RereadPrefs
+                    | Pending::WriteWorkspace(_)
+                    | Pending::WriteTerminalLayout(_)
+                    | Pending::RefreshTerminalLayout(_)
+                    | Pending::RereadTerminalLayout(_)
+            )
+        };
+        self.session.sync.pending.iter().filter(|(_, pending)| waited_on(pending)).map(|(call, _)| *call).collect()
+    }
+
+    /// Settle the calls the replaced link took with it as `closed`, the code a lost reply
     /// carries: each owner runs its lost-reply path (a prompt or steer that may have landed is
     /// held as outcome-uncertain) instead of waiting forever. Runs after `begin`, so any retry
     /// goes to the new link.
@@ -412,7 +437,7 @@ impl State {
         if orphaned.is_empty() {
             return;
         }
-        log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
+        log::warn!("[app] the link was replaced with {} call(s) unanswered; settling them as closed", orphaned.len());
         for call in orphaned {
             self.reply(
                 call,

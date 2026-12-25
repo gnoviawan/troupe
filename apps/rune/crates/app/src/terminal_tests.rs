@@ -151,6 +151,27 @@ fn terminal_names_are_saved_in_the_projects_terminal_layout() {
 }
 
 #[test]
+fn a_terminal_layout_is_still_saved_after_the_link_was_replaced() {
+    for lost_write in [false, true] {
+        let mut s = alpha_with_layout(serde_json::Value::Null);
+        s.session.host = Some(crate::host::Host::quiet());
+        spawned(&mut s, 41, "pty-1");
+        if lost_write {
+            save(&mut s, serde_json::Value::Null).expect("a write is out");
+        } else {
+            s.now = s.terminal_layout_tick().expect("a debounced save");
+            s.terminal_layout_tick();
+        }
+        let before = layout_calls(&s).len();
+        s.connect(crate::host::Host::quiet());
+        s.apply(client::ws::Output::Status(client::link::Status::Live));
+        s.now = s.terminal_layout_tick().expect("the save is tried again");
+        s.terminal_layout_tick();
+        assert_eq!(layout_calls(&s).len(), before + 1, "lost_write {lost_write}");
+    }
+}
+
+#[test]
 fn an_entry_react_added_after_runes_read_survives_runes_write() {
     let mut s = alpha_with_layout(serde_json::Value::Null);
     spawned(&mut s, 41, "pty-1");

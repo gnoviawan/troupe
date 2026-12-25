@@ -562,6 +562,8 @@ mod sync;
 mod sync_legacy;
 #[cfg(test)]
 mod sync_legacy_tests;
+#[cfg(test)]
+mod sync_replaced_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
