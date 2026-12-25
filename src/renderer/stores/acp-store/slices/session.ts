@@ -2026,7 +2026,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
           set((s) => ({ openingHistoryIds: dropRecordKey(s.openingHistoryIds, id) }))
           // Sends typed while the open was in flight were queued by
           // runPromptTurn — dispatch the first one now that agentId repointed.
-          flushNextQueuedPrompt(set, id)
+          // Still 'error': the open failed before that, so the chat names its
+          // dead agent and the prompt waits for the next open.
+          if (get().sessions[id]?.status !== 'error') flushNextQueuedPrompt(set, id)
         }
       }
     })()

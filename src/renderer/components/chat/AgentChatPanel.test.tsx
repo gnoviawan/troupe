@@ -494,7 +494,8 @@ import { AgentChatPanel } from './AgentChatPanel'
 import { ComposerWorktreeLabel } from './composer/ComposerFoot'
 import {
   AUTO_RESUME_FAILED_QUEUED_TOAST,
-  AUTO_RESUME_FAILED_REASON
+  AUTO_RESUME_FAILED_REASON,
+  CRASH_RESUME_FAILED_QUEUED_TOAST
 } from './use-idle-stop-auto-resume'
 
 /** The chat pane root: the `@container` the subagent surface wraps. */
@@ -891,6 +892,34 @@ describe('AgentChatPanel idle-stopped chat seamless resume', () => {
       expect(mockOpen.mock.invocationCallOrder[0]).toBeLessThan(
         mockSendPrompt.mock.invocationCallOrder[0]
       )
+    })
+
+    it('says the message is still queued when the open fails, and the next send tries again', async () => {
+      let rejectOpen!: (error: Error) => void
+      const { rerender } = render(<AgentChatPanel sessionId="s1" isVisible />)
+      mockOpen.mockClear()
+      mockOpen.mockReturnValueOnce(
+        new Promise<void>((_, reject) => {
+          rejectOpen = reject
+        })
+      )
+      act(() => {
+        lastComposerProps()?.onSend?.('continue')
+      })
+      publishOpening(rerender)
+      promptQueueRef.current = [{ id: 'q1' }]
+      openingRef.current = {}
+      restoringRef.current = {}
+      await act(async () => {
+        rejectOpen(new Error('history unreadable'))
+      })
+      rerender(<AgentChatPanel sessionId="s1" isVisible />)
+      expect(toastErrorSpy).toHaveBeenCalledTimes(1)
+      expect(toastErrorSpy).toHaveBeenCalledWith(CRASH_RESUME_FAILED_QUEUED_TOAST)
+      act(() => {
+        lastComposerProps()?.onSend?.('again')
+      })
+      expect(mockOpen).toHaveBeenCalledTimes(2)
     })
 
     it('keeps its error notice and does not resume on a keystroke', () => {

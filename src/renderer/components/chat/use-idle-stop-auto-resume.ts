@@ -10,6 +10,10 @@ import { isResumeFailureError } from '@/stores/acp-store/helpers'
 export const AUTO_RESUME_FAILED_QUEUED_TOAST =
   'Could not resume this chat. Your message is still queued — use Resume chat.'
 
+/** The same for a crashed chat, which has no Resume chat button. */
+export const CRASH_RESUME_FAILED_QUEUED_TOAST =
+  'Could not reopen this chat. Your message is still queued and goes out once the chat reopens.'
+
 /**
  * Reason recorded (as `Resume failed: <reason>`) when the automatic resume
  * settles without reconnecting and the store wrote no resume error itself.
@@ -162,7 +166,11 @@ export function useIdleStopAutoResume({
           storeRecorded ? 'resume error' : 'no live agent'
         }; ${queuedCount} queued); manual Resume chat offered`
       })
-      if (queuedCount > 0) toast.error(AUTO_RESUME_FAILED_QUEUED_TOAST)
+      if (queuedCount > 0) {
+        toast.error(
+          status === 'error' ? CRASH_RESUME_FAILED_QUEUED_TOAST : AUTO_RESUME_FAILED_QUEUED_TOAST
+        )
+      }
       return
     }
     if (live.restoreTail && !isRestoringChat) commit({ ...live, restoreTail: false })
@@ -180,8 +188,10 @@ export function useIdleStopAutoResume({
 
   const startAutoResume = useCallback(() => {
     if (!isResumableStop && !isCrashed) return
-    // One automatic attempt per stop.
-    if (attemptRef.current?.sessionId === sessionId) return
+    // One automatic attempt per stop. Only a send resumes a crashed chat, so
+    // the next one tries again: without an open it would go to the dead agent.
+    const last = attemptRef.current
+    if (last?.sessionId === sessionId && !(isCrashed && last.phase === 'failed')) return
     const token = ++nextTokenRef.current
     if (isOpeningHistory) {
       // An open is already in flight (e.g. a sidebar click): track it instead

@@ -24,6 +24,8 @@ pub const NOT_FINISHED: &str = "The chat did not finish opening.";
 pub const TOO_LONG: &str = "Restoring this chat is taking longer than expected.";
 /// The toast of a press whose open of a stopped chat failed (`useChatCardActions`).
 pub const OPEN_FAILED: &str = "Could not open that chat. Try again.";
+/// `CRASH_RESUME_FAILED_QUEUED_TOAST`.
+pub const CRASH_RESUME_FAILED_QUEUED: &str = "Could not reopen this chat. Your message is still queued and goes out once the chat reopens.";
 /// `AUTO_RESUME_FAILED_QUEUED_TOAST`.
 pub const AUTO_RESUME_FAILED_QUEUED: &str = "Could not resume this chat. Your message is still queued — use Resume chat.";
 
@@ -403,6 +405,15 @@ impl State {
     /// dock and its Resume chat come back; a message left queued says so.
     fn auto_resume_settled(&mut self, session_id: &str, rejected: Option<String>) {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
+        if session.status == SessionStatus::Error {
+            // A crashed chat keeps its error notice; its next send tries again.
+            let queued = self.session.chat.acp.prompt_queues.get(session_id).map_or(0, Vec::len);
+            log::warn!("[chat] reopening a crashed chat failed; {queued} queued");
+            if queued > 0 {
+                self.toasts.push(self.now, ui::overlay::ToastKind::Error, CRASH_RESUME_FAILED_QUEUED, None);
+            }
+            return;
+        }
         if session.status != SessionStatus::Closed {
             return;
         }
