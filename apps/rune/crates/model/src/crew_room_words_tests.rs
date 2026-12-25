@@ -20,11 +20,14 @@ fn every_state_has_a_word() {
     assert_eq!(word(TurnState::Stopped), "Stopped");
     assert!(!word(TurnState::Refused).is_empty() && !word(TurnState::Other).is_empty());
     assert_eq!(state_word(&Turn { state: TurnState::Running, ..turn() }, true), "Needs you");
+    let done = Turn { state: TurnState::Done, ..turn() };
+    assert_eq!((state_word(&done, true), needs_words(&done).as_str()), ("Chat needs you", "Raka's chat needs you"));
+    assert_eq!(needs_words(&Turn { state: TurnState::Running, ..turn() }), "Raka needs you");
 }
 
 #[test]
 fn every_reason_has_words() {
-    let words = |reason: &str| failure_words(&Turn { reason: Some(reason.into()), ..turn() });
+    let words = |reason: &str| failure_words(&Turn { reason: Some(reason.into()), ..turn() }, None);
     for reason in [
         "member_gone",
         "waited_too_long",
@@ -52,15 +55,15 @@ fn every_reason_has_words() {
 
 #[test]
 fn a_turn_that_could_not_ask_first_was_not_sent() {
-    let words = |group: Option<&str>| {
-        failure_words(&Turn { reason: Some("cannot_ask_first".into()), group_id: group.map(str::to_owned), ..turn() })
-    };
+    let refused = |group: Option<&str>| Turn { reason: Some("cannot_ask_first".into()), group_id: group.map(str::to_owned), ..turn() };
     assert_eq!(
-        words(Some("shop")),
-        "Nothing was sent: Raka has to ask you first here, and Raka's agent couldn't be set to do that. \
-         Give Raka another agent, or set this group to \"Just do it\"."
+        failure_words(&refused(Some("shop")), Some("Shop team")),
+        "Nothing was sent: Raka's agent couldn't be set to ask you first. Give Raka another agent, or set Shop team to \
+         \"Just do it\"."
     );
-    assert!(words(None).ends_with("or set Raka to \"Just do it\"."));
+    let why = "Nothing was sent: Raka's agent couldn't be set to ask you first. Raka's chat says why.";
+    assert_eq!(failure_words(&refused(Some("shop")), None), why, "the group is on Just do it: Raka's own setting asks");
+    assert_eq!(failure_words(&refused(None), None), why, "outside a group: maybe work for one that asks");
 }
 
 #[test]

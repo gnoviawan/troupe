@@ -673,7 +673,8 @@ impl State {
 
     /// The turn's chat waits for something only that chat can show. A member can also ask once
     /// their turn is done, when a sub-agent reported and they went on. The host says that only of
-    /// the chat, so it stands by the last turn of that chat.
+    /// the chat, so it stands by the last turn of that chat. It can also be about something the person
+    /// asked there since, so the words for a turn that is done name the chat.
     pub(super) fn turn_blocked(&self, turn: &Turn) -> bool {
         let Some(chat) = turn.chat_id.as_deref().filter(|chat| self.chat_needs_you(chat, false)) else { return false };
         match turn.state {

@@ -8,7 +8,8 @@ use model::crew::CrewPage;
 use model::crew_groups::CrewGroupView;
 use model::crew_handoffs::{self, HandOffs, LISTED};
 use model::crew_requests::unknown_command;
-use model::crew_rooms::Turn;
+use model::crew_room_words as words;
+use model::crew_rooms::{Cause, Turn};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
 
@@ -47,6 +48,8 @@ pub(crate) enum Of {
 struct List {
     /// Newest first.
     rows: Vec<Turn>,
+    /// The host had no more than these.
+    whole: bool,
     reading: bool,
     /// The host's number of changes when this was asked for.
     read_at: Option<i64>,
@@ -101,13 +104,33 @@ impl HandOffsUi {
 
     /// Every hand-off of the crew is here.
     pub(super) fn complete(&self) -> bool {
-        self.loaded(&Of::Everyone).is_some() && self.rows(&Of::Everyone).len() < LISTED
+        self.whole(&Of::Everyone)
+    }
+
+    fn whole(&self, of: &Of) -> bool {
+        self.lists.get(of).is_some_and(|list| list.whole && list.read_at.is_some())
+    }
+
+    /// The host no longer has a hand-off that a member's chat holds: a list that would have it and
+    /// was not cut has not. The turns of a deleted group go like that.
+    fn gone(&self, member: &str, turn: &Turn) -> bool {
+        let has = |of: &Of| self.rows(of).iter().any(|row| row.id == turn.id);
+        if !matches!(turn.cause, Cause::Handoff | Cause::Cap) {
+            return false;
+        }
+        if self.complete() {
+            return !has(&Of::Everyone);
+        }
+        let own = Of::Member(member.to_owned());
+        let theirs = turn.member_id == member || turn.from_member_id.as_deref() == Some(member);
+        theirs && self.whole(&own) && self.loaded(&own) >= self.loaded(&Of::Everyone) && !has(&own)
     }
 
     /// The hand-offs a scene shows.
     pub fn fill(&mut self, of: Of, rows: Vec<Turn>) {
         self.rev = Some(1);
-        self.lists.insert(of, List { rows, read_at: Some(1), ..List::default() });
+        let whole = rows.len() < LISTED;
+        self.lists.insert(of, List { rows, whole, read_at: Some(1), ..List::default() });
     }
 }
 
@@ -178,6 +201,7 @@ impl State {
             for of in &of {
                 room.room.hold(self.crew_ui.hand_offs.rows(of));
             }
+            room.room.drop_turns(|turn| self.crew_ui.hand_offs.gone(&id, turn));
             self.crew_ui.hand_offs.held.insert(id, now);
             changed = true;
         }
@@ -191,6 +215,7 @@ impl State {
         match result {
             Ok(value) => {
                 list.rows = value.as_ref().map(crew_handoffs::parse).unwrap_or_default();
+                list.whole = value.as_ref().is_some_and(crew_handoffs::whole);
                 list.read_at = Some(rev);
                 list.tries = 0;
             }
@@ -216,6 +241,12 @@ impl State {
 
     pub(super) fn group_named(&self, id: &str) -> Option<&CrewGroupView> {
         self.crew.groups.iter().find(|group| group.id == id)
+    }
+
+    /// Why a turn did not finish, with the setting of its group where that can be the reason.
+    pub(super) fn failure_words(&self, turn: &Turn) -> String {
+        let group = turn.group_id.as_deref().and_then(|id| self.group_named(id)).filter(|group| !group.just_do_it());
+        words::failure_words(turn, group.map(|group| group.name.as_str()))
     }
 
     /// The crew's hand-offs as Activity shows them.

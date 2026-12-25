@@ -129,6 +129,40 @@ fn a_full_list_is_read_for_the_member_alone_too() {
 }
 
 #[test]
+fn a_hand_off_the_host_no_longer_has_leaves_the_chat() {
+    let read_again = |turns: Vec<Value>| {
+        let mut s = scene(crew::chat_hand_offs_scene);
+        activity(&mut s, Some(2));
+        s.crew_rooms_tick();
+        answer(&mut s, READ, Ok(json!({"turns": turns})));
+        s.crew_rooms_tick();
+        present(&runtime_with(s, TALL), "crew-group-asked-t-bima")
+    };
+    assert!(!read_again(Vec::new()), "its group was deleted");
+    let others = (0..100).map(|n| json!({"id": format!("t{n}"), "cause": "handoff", "state": "done", "createdAt": n})).collect();
+    assert!(read_again(others), "a list that was cut says nothing about the older ones");
+}
+
+#[test]
+fn a_turn_that_could_not_ask_names_the_groups_setting_only_while_that_asks() {
+    let refused = |approvals: &str| {
+        let mut s = scene(crew::group_failed_scene);
+        s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group").approvals = Some(approvals.into());
+        let turn = json!({
+            "kind": "turn", "id": "t-raka", "seq": 2, "rev": 30, "groupId": "shop-team", "requestId": "m1", "memberId": "raka",
+            "memberName": "Raka", "cause": "message", "state": "failed", "reason": "cannot_ask_first", "createdAt": 1,
+        });
+        let delta = json!({"groupId": "shop-team", "entries": [turn]});
+        s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
+        runtime_with(s, TALL)
+    };
+    let asks = refused("ask");
+    assert!(says(&asks, "Nothing was sent") && says(&asks, "or set Shop team to \"Just do it\"."));
+    let own = refused("allowAll");
+    assert!(says(&own, "Raka's chat says why.") && !says(&own, "to \"Just do it\""), "the group does not have Raka ask");
+}
+
+#[test]
 fn a_reply_that_handed_work_out_has_its_card_under_it() {
     let mut rt = runtime_with(scene(crew::chat_hand_offs_scene), TALL);
     let card = top(&rt, "crew-hand-offs-crew-t-nina");
@@ -233,7 +267,7 @@ fn a_question_asked_after_the_turn_was_done_shows_at_that_turn() {
     s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
     s.rail.live.activity.replace(json!({"sessions": {"crew-raka": {"needsYou": true}}})).expect("activity");
     let rt = runtime_with(s, TALL);
-    assert!(present(&rt, "crew-group-open-chat-t-raka-2") && says(&rt, "Raka needs you"));
+    assert!(present(&rt, "crew-group-open-chat-t-raka-2") && says(&rt, "Raka's chat needs you"));
     assert!(!present(&rt, "crew-group-open-chat-t-raka"), "the chat has one place that waits: its last turn");
 }
 

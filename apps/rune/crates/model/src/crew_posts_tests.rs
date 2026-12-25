@@ -65,7 +65,7 @@ fn a_chat_that_went_on_after_a_limit_says_so() {
 }
 
 fn says(text: &str) -> Option<HandOff<'_>> {
-    read(TURN, text).expect("a post").hand_off()
+    read(TURN, text).expect("a post").hand_off(|name| name == "Shop team")
 }
 
 #[test]
@@ -80,6 +80,7 @@ fn a_hand_offs_post_says_who_asked_and_what_came_back() {
         ("Replies · Raka, Bima\n\n- Raka: Stock\n- Bima: Copy\n- Raka: Price", HandOff::Replies { count: 3, group: None }, "Nina got 3 replies"),
         ("Replies · Shop team\n\nThey stopped after 3 hand-offs.\n\n- Raka: Stock", HandOff::Limit { count: 3, group }, "Stopped after 3 hand-offs"),
         ("Replies · Shop team\n\nThey stopped after 1 hand-off.", HandOff::Limit { count: 1, group }, "Stopped after 1 hand-off"),
+        ("Replies · Raka, Bima\n\nThey stopped after 3 hand-offs.", HandOff::Limit { count: 3, group: None }, "Stopped after 3 hand-offs"),
         ("Group · Shop team\n\nThe user lets you try 3 more hand-offs.", HandOff::More { count: 3, group }, "You let them try 3 more hand-offs"),
         ("The user lets you try 1 more hand-off.", HandOff::More { count: 1, group: None }, "You let them try 1 more hand-off"),
     ] {

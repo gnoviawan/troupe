@@ -435,6 +435,14 @@ impl Room {
         self.merge(turns.iter().map(|turn| Entry::Turn(Box::new(turn.clone()))).collect());
     }
 
+    /// Leave out the turns the host no longer has.
+    pub fn drop_turns(&mut self, gone: impl Fn(&Turn) -> bool) {
+        self.entries.retain(|_, entry| match entry {
+            Entry::Turn(turn) => !gone(turn),
+            Entry::Message(_) => true,
+        });
+    }
+
     /// The host may answer a command after a newer copy of its entries came over the watch.
     fn merge(&mut self, entries: Vec<Entry>) {
         for entry in entries {

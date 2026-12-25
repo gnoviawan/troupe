@@ -19,6 +19,12 @@ pub fn parse(value: &Value) -> Vec<Turn> {
     rows.into_iter().flatten().filter_map(|row| Turn::deserialize(row).ok()).collect()
 }
 
+/// Whether a `crew_handoffs` reply has every hand-off it was asked for.
+#[must_use]
+pub fn whole(value: &Value) -> bool {
+    value.get("turns").and_then(Value::as_array).is_some_and(|rows| rows.len() < LISTED)
+}
+
 /// `handoffsRev` of a `groups` frame: another number once a hand-off was stored or changed. None
 /// from a host that has no hand-offs.
 #[must_use]
