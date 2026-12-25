@@ -1,7 +1,6 @@
 //! `AskUserQuestion` in place of the composer: one question with numbered answers, answered
 //! through the model's `answerQuestion`.
 
-use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 
 use model::acp::Event;
@@ -193,7 +192,7 @@ pub fn question_card<S: 'static>(t: &'static Tokens, q: &PendingQuestion, picked
         no_choices(t, phone)
     } else {
         // `QUESTION_PANEL_MAX_H`: the rows scroll, the header and the footer stay.
-        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(choices(&heading, multi, rows)).thin_bar(t)
+        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(choices(&heading, multi, rows))
     };
     let mut card = col()
         .key(format!("question-{qid}"))
