@@ -565,6 +565,8 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
+                    // Until the agent answers, nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
@@ -617,8 +619,6 @@ pub(super) async fn run_command_loop(
                                 state.auto_approve(session_id.0.clone());
                             }
                         }
-                    } else {
-                        req_state.lock().lose_ask_rules(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -764,6 +764,9 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
+                    // Whoever waits for this may stop. Until the agent answers,
+                    // nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -787,9 +790,8 @@ pub(super) async fn run_command_loop(
                         },
                     )
                     .await;
-                    match &result {
-                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
-                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
+                    if result.is_ok() {
+                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {

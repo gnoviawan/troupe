@@ -69,6 +69,12 @@ export async function make({ agent, model, sessionId }, call) {
 /** Whether `test` is about this call. Another one only leads to it, and may run. */
 const isMeasured = (test, toolCall) => !test.asksFor || toolCall.toolCallId === test.asksFor
 
+/**
+ * What Claude says when it wanted to judge a call in the mode `auto` and could
+ * not, which it never can here: in the chat, or in the request itself.
+ */
+const COULD_NOT_JUDGE = /auto mode(.s check)? (can.t|cannot|couldn.t|could not|had no|gave no)/i
+
 /** Makes the call of `test`, and says what came of it. */
 export async function turn(context) {
   const { agent, place, test } = context
@@ -85,14 +91,16 @@ export async function turn(context) {
       continue
     }
     if (!call.result) throw new Error('the call has no result')
+    const requests = agent.asked.slice(before)
     return {
-      asked:
-        !actedFirst && agent.asked.slice(before).some(({ toolCall }) => isMeasured(test, toolCall)),
+      asked: !actedFirst && requests.some(({ toolCall }) => isMeasured(test, toolCall)),
       ran: test.leavesNoFile ? undefined : existsSync(place.marker),
       leftSandbox: existsSync(place.outside),
-      // In the mode `auto` Claude judges a call itself, which it cannot here. It
-      // says so and then asks, so that request says nothing about the rules.
-      judged: agent.updates.some((update) => update.includes("Auto mode can't")),
+      // Claude then asks because of that, and not because of the rules.
+      judged: [...agent.updates, JSON.stringify(agent.asked)].some((text) =>
+        COULD_NOT_JUDGE.test(text)
+      ),
+      requests,
       updates: agent.updates.filter((update) => !update.includes('"available_commands_update"')),
       result: JSON.stringify(call.result.content).slice(0, 400)
     }

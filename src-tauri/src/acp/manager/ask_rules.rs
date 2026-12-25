@@ -35,7 +35,7 @@ use crate::acp::session::ToolAllowlist;
 /// or remove work. An MCP server the user set up is not known by name, so the
 /// rule covers all of them; the host answers its own tools itself. The CI job
 /// fails when Claude offers a tool that nobody has judged.
-const ASK: [&str; 15] = [
+const ASK: [&str; 16] = [
     "Bash",
     "PowerShell",
     "Monitor",
@@ -48,6 +48,7 @@ const ASK: [&str; 15] = [
     "ClaudeDesign",
     "SendMessage",
     "SendUserFile",
+    "SendFeedback",
     "ShareOnboardingGuide",
     "ExitWorktree",
     "mcp__*",

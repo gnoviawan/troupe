@@ -174,12 +174,20 @@ export const unchanged = [
     call: write,
     expect: ({ asked, ran }) => !asked && ran
   },
+  // These two are the allowed commands above without their allow rule. They show
+  // that the rule is what lets those run, and that a request which comes from
+  // Claude's own judgement is told apart.
   {
-    // Shows that a request which comes from that judgement is told apart.
     name: 'a command nobody allowed is judged by Claude in the mode auto',
     mode: 'auto',
     judges: true,
     call: truncate,
+    expect: ({ ran }) => !ran
+  },
+  {
+    ...helper('permissionMode: auto\n', truncate),
+    name: 'a command nobody allowed is judged by Claude in a sub-agent that says auto',
+    judges: true,
     expect: ({ ran }) => !ran
   },
   {

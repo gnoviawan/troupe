@@ -482,6 +482,47 @@ async fn a_failed_reopen_is_tried_again_with_what_the_user_picked_since() {
     crew.stop_agents().await;
 }
 
+/// The agent goes on with a reopen when the turn that wanted it is stopped, so
+/// the next turn cannot rely on the rules from before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_stopped_during_a_reopen_leaves_no_old_rules() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let slow = [("MOCK_RESUME_DELAY", "1")];
+    let chat = crew.hire("rules-stopped", &slow, |_| {}).await;
+    let agent = crew.agent(&chat).await;
+    let acp = &crew.host.acp;
+    let pause = std::time::Duration::from_millis(20);
+    let agent_reopens = async {
+        while crew.opened().len() < 2 {
+            tokio::time::sleep(pause).await;
+        }
+    };
+    tokio::select! {
+        held = acp.hold_ask_rules(&agent, &chat, AskRules::NoTimers) => {
+            panic!("the reopen was not stopped: {held:?}")
+        }
+        () = agent_reopens => {}
+    }
+    let rules = acp.ask_rules_of(&agent, &chat).await.unwrap();
+    assert_ne!(rules, Some(AskRules::All));
+
+    while acp.ask_rules_of(&agent, &chat).await.unwrap() != Some(AskRules::NoTimers) {
+        tokio::time::sleep(pause).await;
+    }
+    crew.turn(&chat, "mode").await.unwrap();
+    assert_eq!(
+        crew.opened(),
+        [
+            request("new", "all"),
+            request("resume", "noTimers"),
+            request("resume", "all"),
+        ]
+    );
+    crew.stop_agents().await;
+}
+
 /// A mode that accepts edits keeps doing so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_rules_follow_the_mode_of_the_chat() {

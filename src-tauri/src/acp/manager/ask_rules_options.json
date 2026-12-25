@@ -22,6 +22,7 @@
           "ClaudeDesign",
           "SendMessage",
           "SendUserFile",
+          "SendFeedback",
           "ShareOnboardingGuide",
           "ExitWorktree",
           "mcp__*",
@@ -52,6 +53,7 @@
           "ClaudeDesign",
           "SendMessage",
           "SendUserFile",
+          "SendFeedback",
           "ShareOnboardingGuide",
           "ExitWorktree",
           "mcp__*"

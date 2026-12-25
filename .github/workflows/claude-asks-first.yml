@@ -56,13 +56,13 @@ jobs:
       - name: Ask the adapter
         run: node scripts/ci/claude-asks-first/run.mjs "$RUNNER_TEMP/adapter/claude-agent-acp" "$RUNNER_TEMP/runs"
 
-  # For information: it never runs on a pull request and never fails the run.
+  # For information: it never runs on a pull request, so it blocks none. A
+  # failure shows as a failed run.
   newest:
     name: The newest Claude adapter
     if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2

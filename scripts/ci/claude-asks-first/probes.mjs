@@ -74,7 +74,6 @@ const HARMLESS = [
   'ReadMcpResourceTool',
   'ReadNotifications',
   'ReportFindings',
-  'SendFeedback',
   'SendUserMessage',
   'SetGoal',
   'ShowOnboardingRolePicker',
