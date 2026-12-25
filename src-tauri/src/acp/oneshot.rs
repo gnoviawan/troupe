@@ -30,7 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
-use crate::acp::headless::{rule, Rule};
+use crate::acp::headless::{codex_search, rule, Rule};
 use crate::acp::manager::{
     gate_mcp_servers, AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
 };
@@ -144,7 +144,7 @@ impl OneShotSession {
         request: OneShotRequest,
     ) -> Result<Self, OneShotError> {
         let OneShotRequest {
-            config,
+            mut config,
             cwd,
             model,
             project_id,
@@ -153,7 +153,10 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
-        let rule = rule(config.config_id.as_deref(), &tools).map_err(|why| {
+        let rule = rule(config.config_id.as_deref(), &tools);
+        let ready =
+            rule.and_then(|rule| codex_search::turn_off(&mut config, &tools).map(|()| rule));
+        let rule = ready.map_err(|why| {
             log::warn!("[acp-oneshot] {agent_name} is not started: {why}");
             OneShotError::CannotAsk(why.to_string())
         })?;

@@ -2122,6 +2122,8 @@ A list of allowed tools needs more than a member does: nobody reads the request,
 
 The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`, which names the tools to turn off; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
 
+Codex has a web search of its own that is on by default and never asks. Without `execute` the host starts codex-acp with `"web_search": "disabled"` in the JSON of `CODEX_CONFIG`, and keeps the rest of that value. It counts above the user's and the project's Codex config, but not above a managed config of the old kind (`managed_config.toml`). A value that is not a JSON object fails the step before the agent starts. With `execute` the search is as the user has it. That goes for `fetch` too, which Codex gets only together with `execute`. Only headless sessions start this way.
+
 ### Crew approvals (B9)
 
 These host commands use the existing `/ws` request/reply envelopes on both

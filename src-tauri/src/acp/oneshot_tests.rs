@@ -51,6 +51,9 @@ def options():
 
 with open(os.environ["MOCK_PID_FILE"], "w") as f:
     f.write(str(os.getpid()))
+if os.environ.get("MOCK_CONFIG_FILE"):
+    with open(os.environ["MOCK_CONFIG_FILE"], "w") as f:
+        f.write(json.dumps(os.environ.get("CODEX_CONFIG")))
 
 model, prompts, cancels, hung, session_mode = "fast", 0, 0, None, (modes + [None])[0]
 switch_takes = 0
@@ -433,6 +436,65 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
     let started = mock.mode_on("kilo", &tools, &modes).await;
     let (mode, acts) = ("ask".to_string(), "editing files");
     assert_eq!(started, Err(OneShotError::OnlyAnswers { mode, acts }));
+}
+
+/// What the started process has in CODEX_CONFIG.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn codex_starts_with_its_web_search_off_unless_it_may_run_commands() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let file = mock.dir.join("codex-config");
+    let filled = r#"{"web_search": "live", "model": "m", "note": "costs $5"}"#;
+    let run = |agent: &'static str, tool: ToolKind, value: &'static str| {
+        let (mock, file) = (&mock, &file);
+        async move {
+            let _ = std::fs::remove_file(file);
+            let env = [
+                ("MOCK_MODES", "read-only,agent"),
+                ("MOCK_CONFIG_FILE", file.to_str().unwrap()),
+                ("CODEX_CONFIG", value),
+            ];
+            let started = mock.mode_on(agent, &[tool], &env).await;
+            let seen: Option<String> = std::fs::read_to_string(file)
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).unwrap());
+            (started, seen)
+        }
+    };
+    let parsed = |text: Option<String>| -> serde_json::Value {
+        serde_json::from_str(&text.expect("the agent has a config")).unwrap()
+    };
+
+    let (started, seen) = run("codex-acp", ToolKind::Read, "").await;
+    assert_eq!(started, Ok("mode=read-only".to_string()));
+    assert_eq!(parsed(seen), serde_json::json!({"web_search": "disabled"}));
+
+    let (started, seen) = run("codex-acp", ToolKind::Read, filled).await;
+    assert_eq!(started, Ok("mode=read-only".to_string()));
+    let kept = serde_json::json!({
+        "web_search": "disabled", "model": "m", "note": "costs $5"
+    });
+    assert_eq!(parsed(seen), kept);
+
+    let (started, seen) = run("codex-acp", ToolKind::Read, "{secret").await;
+    let error = started.expect_err("a broken value fails the start");
+    assert!(matches!(&error, OneShotError::CannotAsk(_)), "{error:?}");
+    let text = error.to_string();
+    assert!(text.contains("CODEX_CONFIG is not a JSON object"), "{text}");
+    assert!(!text.contains("secret"), "{text}");
+    assert_eq!(seen, None, "the agent was started");
+
+    // With `execute` the search is as the user has it. Others have none.
+    let live = r#"{"web_search": "live"}"#;
+    for (agent, tool) in [
+        ("codex-acp", ToolKind::Execute),
+        ("house-agent", ToolKind::Read),
+    ] {
+        let (started, seen) = run(agent, tool, live).await;
+        assert_eq!(started, Ok("mode=read-only".to_string()), "{agent}");
+        assert_eq!(seen.as_deref(), Some(live), "{agent}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
