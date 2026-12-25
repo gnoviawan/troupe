@@ -1,9 +1,9 @@
 name: Nightly
 
 # Builds dev HEAD every night at 00:00 GMT+7 (17:00 UTC) and on manual
-# dispatch. It also runs the full Rust test suite on Linux, macOS, and
-# Windows. Pull requests run that suite on Linux only. The test job does
-# not block publish.
+# dispatch. The scheduled run also runs the full Rust test suite on Linux,
+# macOS, and Windows. Pull requests run that suite on Linux only. The test job
+# does not block publish.
 #
 # Stable releases are X.Y.0 and nightlies are X.Y.N, where N counts the dev
 # commits since the newest stable tag. The build is published as a prerelease
@@ -425,7 +425,10 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: true
+          # Never saved. One nightly's caches are about 14 GB against the repository's
+          # 10 GB cap, so saving them evicted the caches every PR restores, and
+          # the next nightly rarely found its own.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -751,7 +754,10 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: false
+          # Never saved. One nightly's caches are about 14 GB against the repository's
+          # 10 GB cap, so saving them evicted the caches every PR restores, and
+          # the next nightly rarely found its own.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -930,10 +936,11 @@ jobs:
   # then fails the CodeQL check.
   cargo-test:
     name: Cargo test (${{ matrix.name }})
-    # It tests dev, not the dispatched ref, so a dry run skips it.
-    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    # Scheduled runs only. It always tests dev and blocks nothing, so a dispatch
+    # would repeat the schedule's run of about 2.5 hours of cold builds.
+    if: github.event_name == 'schedule'
     concurrency:
-      group: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('nightly-dry-{0}-cargo-test-{1}', github.run_id, matrix.name) || format('nightly-build-cargo-test-{0}', matrix.name) }}
+      group: nightly-build-cargo-test-${{ matrix.name }}
       cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     # The repo's Actions cache runs over its 10 GB cap, so this job's Rust
@@ -996,7 +1003,10 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: true
+          # Never saved. One nightly's caches are about 14 GB against the repository's
+          # 10 GB cap, so saving them evicted the caches every PR restores, and
+          # the next nightly rarely found its own.
+          save-if: false
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
