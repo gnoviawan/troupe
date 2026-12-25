@@ -78,6 +78,7 @@ vi.mock('@/lib/api', async (importActual) => {
   }
 })
 
+import { toast } from 'sonner'
 import type { AcpTransport } from '@/lib/acp-transport'
 import { _resetAcpTransportForTests, _setAcpTransportForTests } from '@/lib/acp-transport'
 import { describeProviderFailure } from '@/lib/agents/acp-spawn-errors'
@@ -94,6 +95,7 @@ import {
   type ChatMessage,
   useAcpStore
 } from '@/stores/acp-store'
+import { chatsContinuedElsewhere } from './shared-state'
 import { FRESH } from './testkit'
 
 const CONFIG_ID = 'acp-registry:claude-acp'
@@ -357,6 +359,7 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
     _resetSessionIndexLoadGenerationForTesting()
     _resetHistorySeqWatermarksForTesting()
     _resetLiveSwitchSourcesForTesting()
+    chatsContinuedElsewhere.clear()
     useAcpStore.setState(FRESH)
     seedLiveTurn()
     useAcpStore.setState({ configToLiveAgent: { [agentReuseKey(CONFIG_ID, '/w')]: OWNER } })
@@ -465,14 +468,25 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
     return useAcpStore.getState().messages[SESSION].map((message) => message.blocks[0].text)
   }
 
+  /** The chat shows one more prompt of its own. */
+  function showPrompt(text: string, id = `turn:${text}`): void {
+    useAcpStore.setState((s) => ({
+      messages: { [SESSION]: [...s.messages[SESSION], userMessage(id, text, 2)] }
+    }))
+  }
+
+  /** The saved history when it holds these prompts. */
+  function savedPrompts(texts: string[]): Record<string, unknown> {
+    const messages = texts.map((text, at) =>
+      userMessage(text === 'do the thing' ? 'm1' : `turn:${text}`, text, at + 1)
+    )
+    return { ...persistedRecord('active'), messages }
+  }
+
   it('Retry sends the prompt that failed when a full disk kept it out of the history', async () => {
     const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
     _setAcpTransportForTests(transport)
-    useAcpStore.setState((s) => ({
-      messages: {
-        [SESSION]: [...s.messages[SESSION], userMessage('turn:t2', 'and now this', 2)]
-      }
-    }))
+    showPrompt('and now this')
 
     retireOnAuthRequired()
     await useAcpStore.getState().retryCrashedSession(SESSION)
@@ -488,17 +502,98 @@ describe('acp-store: a turn error that leaves the agent unusable retires it from
     expect(shownPrompts()).toEqual(['do the thing', 'and now this'])
   })
 
-  it('Retry sends nothing when the chat went on after the failed prompt', async () => {
-    const record = persistedRecord('active') as { messages: ChatMessage[] }
-    record.messages.push(userMessage('turn:phone', 'from the phone', 2))
-    const transport = fakeWebTransport([], { [SESSION]: record })
+  it.each([
+    ['is saved', ['do the thing', 'and now this', 'from the phone']],
+    ['was never saved', ['do the thing', 'from the phone']],
+    ['is older than the tail the chat reopens with', ['from the phone']]
+  ])('Retry sends nothing when another device went on and the failed prompt %s', async (_, saved) => {
+    const transport = fakeWebTransport([], { [SESSION]: savedPrompts(saved) })
     _setAcpTransportForTests(transport)
+    showPrompt('and now this')
 
     retireOnAuthRequired()
     await useAcpStore.getState().retryCrashedSession(SESSION)
 
     expect(transport.sendPrompt).not.toHaveBeenCalled()
-    expect(shownPrompts()).toEqual(['do the thing', 'from the phone'])
+    expect(shownPrompts()).toEqual(saved)
+    expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('Retry does not run a prompt again that another device sent while the chat was stopped', async () => {
+    const transport = fakeWebTransport([], {
+      [SESSION]: savedPrompts(['do the thing', 'from the phone'])
+    })
+    _setAcpTransportForTests(transport)
+    const store = useAcpStore.getState()
+
+    store._onAgentCrashed({ agentId: OWNER, sessionId: SESSION, message: 'boom' })
+    store._onUserPrompt({
+      agentId: FRESH_AGENT,
+      sessionId: SESSION,
+      turnId: 'from the phone',
+      content: [{ type: 'text', text: 'from the phone' }]
+    })
+    await store.retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(useAcpStore.getState().sessions[SESSION].status).toBe('active')
+    expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('Retry sends a repeated prompt under its own bubble when only the first one is saved', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: savedPrompts(['do the thing']) })
+    _setAcpTransportForTests(transport)
+    showPrompt('do the thing', 'turn:again')
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(1)
+    expect(shownPrompts()).toEqual(['do the thing', 'do the thing'])
+  })
+
+  it('Retry sends the failed prompt when its long turn fills the whole saved tail', async () => {
+    const reply: ChatMessage = { ...userMessage('a9', 'step nine', 9), role: 'agent' }
+    const transport = fakeWebTransport([], {
+      [SESSION]: { ...persistedRecord('active'), messages: [{ ...reply, id: 'seq-9' }] }
+    })
+    _setAcpTransportForTests(transport)
+    useAcpStore.setState((s) => ({ messages: { [SESSION]: [...s.messages[SESSION], reply] } }))
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(transport.sendPrompt).toHaveBeenCalledTimes(1)
+    expect(shownPrompts()).toEqual(['step nine', 'do the thing'])
+  })
+
+  it('Retry sends nothing when the chat opens on a turn that another device runs', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: persistedRecord('active') })
+    transport.loadSession.mockRejectedValue(new Error('ACP_REOPEN_TURN_ACTIVE: a turn is running'))
+    _setAcpTransportForTests(transport)
+
+    retireOnAuthRequired()
+    await useAcpStore.getState().retryCrashedSession(SESSION)
+
+    expect(useAcpStore.getState().sessions[SESSION].activeTurn).toBe(true)
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenLastCalledWith('Could not retry. Try again.')
+  })
+
+  it('Retry keeps the failed prompt on screen when the chat cannot open', async () => {
+    const transport = fakeWebTransport([], { [SESSION]: savedPrompts(['do the thing']) })
+    transport.spawnAgent.mockRejectedValue(new Error('spawn failed'))
+    _setAcpTransportForTests(transport)
+    showPrompt('and now this')
+
+    retireOnAuthRequired()
+    await useAcpStore
+      .getState()
+      .retryCrashedSession(SESSION)
+      .catch(() => undefined)
+
+    expect(transport.sendPrompt).not.toHaveBeenCalled()
+    expect(shownPrompts()).toEqual(['do the thing', 'and now this'])
   })
 
   it('Retry releases only this chat when another chat still runs on the retired agent', async () => {

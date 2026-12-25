@@ -77,6 +77,7 @@ import {
   MAX_COMMIT_MESSAGE_RESPONSE_CHARS,
   MAX_TERMINAL_ASSIST_RESPONSE_CHARS,
   nextSeq,
+  noteLastPrompt,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
@@ -1460,6 +1461,13 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
         hostSeq: eventSeq,
         ...(guarded.guard ? { readOnlyGuard: guarded.guard } : {}),
         ...(subagentUpdate ? { subagentUpdate } : {})
+      }
+      if (!session.replaying) {
+        const stopped =
+          session.status === 'error' ||
+          session.status === 'closed' ||
+          s.agentStatus[session.agentId] === 'error'
+        noteLastPrompt(e.sessionId, !duplicate && stopped)
       }
       if (duplicate) return {}
       return {

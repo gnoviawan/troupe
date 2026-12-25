@@ -284,9 +284,10 @@ Each PR stays under 50 files, adds its vectors, and is green on its own.
      transcript and shows `Resume failed: …`; the host's
      `ACP_REOPEN_TURN_ACTIVE` attaches instead; `ACP_SESSION_OWNED_BY_OTHER`,
      from an agent that took the chat after the lookup, starts the open over
-     once, on the agent it names. A Retry that starts over, or that ends on a
-     running turn, sends nothing again, since the last prompt may be another
-     device's. A resume that misses the session falls back to one load. The
+     once, on the agent it names. A Retry sends the prompt that failed, and puts
+     it back when the saved history lacks it (`restore_failed_prompt`). It sends
+     nothing when another device went on with the chat. A resume that misses the
+     session falls back to one load. The
      replay window closes on
      `endReplay`, which the app sends back as `replayEnd` after the queued
      events, and a titled chat in the index is persisted then.

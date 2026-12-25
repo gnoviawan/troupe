@@ -9,7 +9,7 @@
 //! prompt again without a second bubble. While a restart runs, a close the old process
 //! announces keeps the transcript (`reloadInFlight`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 
@@ -43,8 +43,8 @@ struct Restart {
     started: f64,
     /// A Retry's wire for the last prompt, built by the client.
     wire: Option<RetryWire>,
-    /// The prompt a Retry sends again, as the chat showed it when the Retry began.
-    failed: Option<ChatMessage>,
+    /// What the chat showed when a Retry began: its last own prompt is the one to send again.
+    shown: Vec<ChatMessage>,
     /// Another device ran a turn in the chat while it opened.
     superseded: bool,
 }
@@ -62,8 +62,22 @@ pub struct RetryWire {
 pub(crate) struct RestartBook {
     seq: u64,
     runs: BTreeMap<String, Restart>,
+    /// Chats whose last prompt came from another device while they were stopped here.
+    continued: BTreeSet<String>,
     /// Reopens that finished during the step, handled once it ends.
     pub(crate) done: Vec<(u64, Option<HostError>)>,
+}
+
+impl RestartBook {
+    /// A prompt landed in the chat. One that lands while the chat is stopped here is another
+    /// device's: the last prompt is then not the one that failed (`chatsContinuedElsewhere`).
+    pub(super) fn note_prompt(&mut self, session_id: &str, while_stopped: bool) {
+        if while_stopped {
+            self.continued.insert(session_id.to_owned());
+        } else {
+            self.continued.remove(session_id);
+        }
+    }
 }
 
 /// `stoppedWorkText`: what a reload stops, as its confirm says it.
@@ -200,7 +214,7 @@ impl State {
     fn begin_restart(&mut self, session_id: &str, kind: Kind, env: &Env<'_>) -> u64 {
         let book = &mut self.book.restarts;
         book.seq += 1;
-        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, failed: None, superseded: false });
+        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, shown: Vec::new(), superseded: false });
         book.seq
     }
 
@@ -212,27 +226,33 @@ impl State {
     }
 
     fn set_retry_prompt(&mut self, session_id: &str, wire: Option<RetryWire>) {
-        let failed = self.messages.get(session_id).and_then(|messages| last_own_user_prompt(messages)).cloned();
+        let shown = self.messages.get(session_id).cloned().unwrap_or_default();
         if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
             run.wire = wire;
-            run.failed = failed;
+            run.shown = shown;
         }
     }
 
-    /// Makes `failed` the last prompt of the reopened chat. A full disk can keep it out of the
-    /// saved history, whose last prompt is then older work: it goes back in at the end. False when
-    /// the chat went on after it.
-    fn restore_failed_prompt(&mut self, session_id: &str, failed: Option<ChatMessage>) -> bool {
-        let Some(mut failed) = failed else {
+    /// `withFailedPromptLast`: the prompt that failed, the last one the chat showed, is its last
+    /// one again. A full disk can keep it out of the saved history, which then ends on older work:
+    /// it goes back in at the end. False when the history ends on something the chat never showed:
+    /// the chat went on elsewhere.
+    fn restore_failed_prompt(&mut self, session_id: &str, shown: &[ChatMessage]) -> bool {
+        let Some(failed) = last_own_user_prompt(shown) else {
             return true;
         };
         let messages = self.messages.entry(session_id.to_owned()).or_default();
-        if last_own_user_prompt(messages).is_some_and(|last| last.id == failed.id || is_persisted_twin(last, &failed, false)) {
-            return true;
+        // A long turn leaves no prompt in the tail that the chat reopens with.
+        if let Some(end) = last_own_user_prompt(messages).or(messages.last()) {
+            let same_id = shown.iter().rfind(|message| message.id == end.id);
+            let known = same_id.or_else(|| shown.iter().rfind(|message| is_persisted_twin(end, message, false)));
+            match known {
+                None => return false,
+                Some(known) if known.id == failed.id => return true,
+                Some(_) => {}
+            }
         }
-        if messages.iter().any(|message| message.id == failed.id) {
-            return false;
-        }
+        let mut failed = failed.clone();
         failed.seq = Some(self.book.next_seq());
         failed.host_seq = None;
         messages.push(failed);
@@ -340,7 +360,10 @@ impl State {
                     None => {}
                 },
                 Kind::Retry => {
-                    let went_on = run.superseded || (reopened && !self.restore_failed_prompt(&session_id, run.failed));
+                    let continued = run.superseded || self.book.restarts.continued.contains(&session_id);
+                    // Also when the reopen failed: the prompt must not leave the screen.
+                    let went_on = continued
+                        || (self.sessions.contains_key(&session_id) && !self.restore_failed_prompt(&session_id, &run.shown));
                     if error.is_some() || went_on {
                         fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
                     }

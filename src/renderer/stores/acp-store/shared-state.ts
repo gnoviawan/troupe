@@ -581,6 +581,19 @@ export const sessionReopenGenerations = new Map<SessionId, number>()
 export const handoffOnlyTurnIds = new Set<string>()
 
 /**
+ * Chats whose last prompt came from another device while they were stopped
+ * here. That prompt is not the one that failed, so a Retry sends nothing. The
+ * chat's next prompt decides again.
+ */
+export const chatsContinuedElsewhere = new Set<SessionId>()
+
+/** A prompt landed in the chat. While the chat is stopped here, it is another device's. */
+export function noteLastPrompt(sessionId: SessionId, whileStopped: boolean): void {
+  if (whileStopped) chatsContinuedElsewhere.add(sessionId)
+  else chatsContinuedElsewhere.delete(sessionId)
+}
+
+/**
  * Wire `turnId` of the turn THIS client dispatched and has not yet closed, per
  * session. A terminator citing a different turn id is a stale one (a replay of
  * an earlier turn) and must not end the current turn.

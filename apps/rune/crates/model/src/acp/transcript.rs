@@ -464,6 +464,11 @@ impl State {
             && !session.turn_busy()
             && session.replaying().is_none()
             && session.status != SessionStatus::Closed;
+        if session.replaying().is_none() {
+            let stopped = matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
+                || self.agent_status.get(&session.agent_id).and_then(Value::as_str) == Some("error");
+            self.book.restarts.note_prompt(&session_id, !duplicate && stopped);
+        }
         let mut message = ChatMessage {
             id: turn_message_id.clone().unwrap_or_else(|| env.new_id("msg")),
             role: Role::User,
