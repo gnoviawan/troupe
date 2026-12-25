@@ -211,7 +211,8 @@ private fun StoppedNotice() {
 
 /**
  * "Working for 1m 12s", "Worked for 1m 40s · 1 step failed", or folded "Worked for 4m 10s" over the
- * turn's summary, with the turn's `+a −b` (or "no changes") in a lane on the right.
+ * turn's summary, with the turn's `+a −b` (or "no changes") in a lane on the right. The time always
+ * shows whole ([TurnHeaderLines]).
  */
 @Composable
 private fun TurnHeader(
@@ -237,30 +238,32 @@ private fun TurnHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground, icon = TroupeIcons.ChevronRight)
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        val changed = summary != null && (summary.added > 0 || summary.removed > 0)
+        TurnHeaderLines(
+            failures = if (item.active) 0 else failures,
+            trailingOptional = !changed,
+            time = {
                 ThinkingLabel(
                     text = label,
                     shimmer = item.active,
                     style = TroupeTheme.typography.row.copy(fontWeight = if (folded) FontWeight.Medium else FontWeight.Normal),
                     settledColor = if (folded) colors.foreground else colors.mutedForeground,
-                    modifier = Modifier.weight(1f, fill = false),
                 )
-                if (failures > 0 && !item.active) {
-                    Text("·", style = TroupeTheme.typography.row, color = colors.mutedForeground)
-                    Box(Modifier.size(6.dp).background(colors.destructive, TroupeRadii.Full))
-                    Text(failedStepsLabel(failures), style = TroupeTheme.typography.row.copy(fontWeight = FontWeight.Medium), color = colors.destructive, maxLines = 1)
+            },
+            summary = {
+                if (folded && summary != null) {
+                    Text(summary.label, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            if (folded && summary != null) {
-                Text(summary.label, style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        if (summary != null && (summary.added > 0 || summary.removed > 0)) {
-            DiffStat(summary.added, summary.removed)
-        } else if (!item.active) {
-            Text("no changes", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
-        }
+            },
+            trailing = {
+                if (summary != null && changed) {
+                    DiffStat(summary.added, summary.removed)
+                } else if (!item.active) {
+                    Text("no changes", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
+                }
+            },
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

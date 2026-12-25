@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
@@ -20,7 +21,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -29,6 +32,7 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerFakes
 import dev.usetroupe.android.feature.chat.work.BackTopBar
+import dev.usetroupe.android.feature.chat.work.LineStat
 import dev.usetroupe.android.feature.chat.work.LocalWorkEnvironment
 import dev.usetroupe.android.feature.chat.work.MessageRole
 import dev.usetroupe.android.feature.chat.work.TimelineItem
@@ -44,6 +48,7 @@ import dev.usetroupe.android.feature.chat.work.workTranscriptRows
 import kotlin.math.abs
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -265,6 +270,46 @@ class TurnEndTest {
         text("Prompt 2").assertIsDisplayed()
     }
 
+    /** A turn over an hour with 20 failed steps, as the folded row and as the row under the title bar. */
+    private fun keepsItsWholeTime(name: String, diff: LineStat?, check: () -> Unit) {
+        show(chat(turn(1, 40, failed = (1..40 step 2).toSet(), reply = REPLY, lastsMs = 6_012_000, diff = diff)))
+        capture("${name}_folded")
+        assertWholeTime()
+        check()
+
+        text("Worked for").performClick()
+        composeRule.waitForIdle()
+        scrollToTop()
+        drag(-400)
+        drag(-400)
+        capture("${name}_sticky")
+        assertUnderTheTitleBar(text("Worked for 1h 40m"))
+        assertWholeTime()
+        check()
+    }
+
+    private fun assertWholeTime() {
+        val time = composeRule.onNodeWithText("Worked for 1h 40m 12s", useUnmergedTree = true)
+        time.assertIsDisplayed()
+        val layouts = mutableListOf<TextLayoutResult>()
+        time.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        assertFalse("the time is cut", layouts.single().isLineEllipsized(0))
+    }
+
+    private fun words(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true)
+
+    @Test
+    fun aLongTimeDropsNoChangesFirst() = keepsItsWholeTime("long-time", diff = null) {
+        words("20 steps failed").assertIsDisplayed()
+        words("no changes").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun aLongTimeKeepsTheCountsAndShortensTheFailures() = keepsItsWholeTime("long-time-diff", diff = LineStat(204, 31)) {
+        words("+204 −31").assertIsDisplayed()
+        words("20 steps failed").assertIsNotDisplayed()
+    }
+
     /** With motion on: the rows on screen hold still and the fold closes over them, from below. */
     @Test
     fun aTapInTheMiddleFoldsOverTheRowsOnScreen() {
@@ -373,19 +418,23 @@ class TurnEndTest {
 
     private class Turn(val messages: List<WorkMessage>, val calls: List<WorkToolCall>)
 
-    /** Turn [n]: a prompt, [steps] commands "check-n-i" (the [failed] ones fail), then [reply] when it ended with one. */
-    private fun turn(n: Int, steps: Int, failed: Set<Int> = emptySet(), reply: String? = null): Turn {
+    /**
+     * Turn [n]: a prompt, [steps] commands "check-n-i" (the [failed] ones fail), then [reply] when it ended with one, after
+     * [lastsMs]. With a [diff], its last step is an edit with those counts.
+     */
+    private fun turn(n: Int, steps: Int, failed: Set<Int> = emptySet(), reply: String? = null, lastsMs: Long = 70_000, diff: LineStat? = null): Turn {
         val at = START + (n - 1) * 100_000L
         val seq = n * 1_000L
         val messages = listOfNotNull(
             WorkMessage.text("u$n", MessageRole.User, "Prompt $n", at, seq),
-            reply?.let { WorkMessage.text("a$n", MessageRole.Agent, it, at + 70_000, seq + 900) },
+            reply?.let { WorkMessage.text("a$n", MessageRole.Agent, it, at + lastsMs, seq + 900) },
         )
         val calls = (1..steps).map { i ->
             WorkToolCall(
                 toolCallId = "c$n-$i",
                 title = "check-$n-$i",
-                kind = ToolKind.Execute,
+                kind = if (diff != null && i == steps) ToolKind.Edit else ToolKind.Execute,
+                diffStat = diff.takeIf { i == steps },
                 status = if (i in failed) ToolCallStatus.Failed else ToolCallStatus.Completed,
                 rawInput = buildJsonObject { put("command", JsonPrimitive("check-$n-$i")) },
                 terminalOutput = if (i in failed) "error: check $i exited with code 1" else "",

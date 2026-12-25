@@ -252,6 +252,9 @@ fun failedSteps(items: List<TimelineItem>): Int = items.count { item ->
 /** "1 step failed" / "2 steps failed". */
 fun failedStepsLabel(count: Int): String = "$count ${if (count == 1) "step" else "steps"} failed"
 
+/** [failedStepsLabel] where the row is too narrow for it: "20 failed". */
+fun failedShortLabel(count: Int): String = "$count failed"
+
 /** What "Ask <agent> to fix" sends: the step, the end of its output, and the ask. */
 fun askToFixText(line: FailedLine): String = buildString {
     append("This step failed: ").append(line.line.sentence.text).append('.')

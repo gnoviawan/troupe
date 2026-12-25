@@ -105,6 +105,7 @@ class StepLinesTest {
         assertEquals("1m 48s", formatStepDuration(108_400))
         assertEquals("1 step failed", failedStepsLabel(1))
         assertEquals("2 steps failed", failedStepsLabel(2))
+        assertEquals("20 failed", failedShortLabel(20))
     }
 
     @Test
