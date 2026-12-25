@@ -173,6 +173,74 @@ fn a_new_turn_stays_until_a_list_can_have_it() {
     assert!(!there(&s), "its group was deleted, and the highest number left is lower");
 }
 
+/// Nina's chat holds the turn.
+fn holds(s: &State, turn: &str) -> bool {
+    s.crew_ui.rooms.group("member:nina").expect("her hand-offs").room.turn(turn).is_some()
+}
+
+/// The answer to the read number `n` of a test.
+fn answer_read(s: &mut State, n: usize, turns: Vec<Value>) {
+    let call = calls(s, READ)[n].0;
+    s.apply(Output::Reply { call, result: Ok(Some(json!({"turns": turns}))) });
+}
+
+fn asked(id: &str, at: i64) -> Value {
+    json!({
+        "id": id, "rev": 9, "memberId": "bima", "memberName": "Bima", "fromMemberId": "nina", "cause": "handoff", "state": "done",
+        "createdAt": at,
+    })
+}
+
+#[test]
+fn an_old_list_of_her_own_does_not_drop_what_was_made_since() {
+    let mut s = on(nina());
+    read_again(&mut s, 1, others(1_000));
+    answer_read(&mut s, 1, Vec::new());
+    s.crew_rooms_tick();
+    activity(&mut s, Some(2));
+    s.crew_rooms_tick();
+    answer_read(&mut s, 2, others(1_000).into_iter().skip(1).chain([asked("t-late", 1_200)]).collect());
+    s.crew_rooms_tick();
+    assert!(holds(&s, "t-late"));
+    activity(&mut s, Some(3));
+    s.crew_rooms_tick();
+    let everyone = calls(&s, READ).iter().rposition(|call| call.1.get("memberId").is_none()).expect("the crew's list");
+    answer_read(&mut s, everyone, others(5_000));
+    s.crew_rooms_tick();
+    assert!(holds(&s, "t-late"), "her list is from before it, and the crew's does not go back that far any more");
+}
+
+#[test]
+fn of_two_lists_the_one_asked_for_later_knows_more() {
+    let mut s = on(nina());
+    read_again(&mut s, 1, others(1_000));
+    answer_read(&mut s, 1, vec![asked("t-late", 1_200)]);
+    s.crew_rooms_tick();
+    activity(&mut s, Some(2));
+    s.crew_rooms_tick();
+    let sent = calls(&s, READ);
+    assert!(sent.len() == 4 && sent[2].1.get("memberId").is_none(), "the crew's list, then her own");
+    answer_read(&mut s, 3, vec![asked("t-late", 1_200)]);
+    s.crew_rooms_tick();
+    answer_read(&mut s, 2, others(1_000));
+    s.crew_rooms_tick();
+    assert!(holds(&s, "t-late"), "the crew's was asked for first and came last");
+}
+
+#[test]
+fn a_new_turn_of_a_deleted_group_does_not_stay() {
+    let mut s = scene(crew::chat_hand_offs_scene);
+    s.session.status = client::link::Status::Live;
+    s.turn_act("member:nina", "t-bima", crew::rooms::Act::Retry);
+    let mut turn = asked("t-new", i64::MAX / 2);
+    turn["kind"] = json!("turn");
+    turn["groupId"] = json!("shop-team");
+    answer(&mut s, "crew_turn_retry", Ok(json!({"turn": turn})));
+    assert!(holds(&s, "t-new"));
+    read_again(&mut s, 2, Vec::new());
+    assert!(!holds(&s, "t-new"), "no list ever had it, and none ever will");
+}
+
 #[test]
 fn a_deleted_group_has_the_list_read_again() {
     let mut s = on(nina());
