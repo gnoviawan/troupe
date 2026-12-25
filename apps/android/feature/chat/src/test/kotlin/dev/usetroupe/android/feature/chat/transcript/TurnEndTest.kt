@@ -69,7 +69,7 @@ class TurnEndTest {
         state = first
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = !motion) {
-                CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = START + 72_000, agentName = "Claude Code")) {
+                CompositionLocalProvider(LocalWorkEnvironment provides WorkEnvironment(nowMs = NOW, agentName = "Claude Code")) {
                     Column(Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg)) {
                         BackTopBar(title = "Fix the flaky login test", subtitle = "Claude Code · troupe-web", onBack = {})
                         Box(Modifier.weight(1f)) {
@@ -411,6 +411,8 @@ class TurnEndTest {
 
     private companion object {
         const val START = 1_766_140_000_000L
+        /** After the start of every turn a test shows, so each live one has a time to read. */
+        const val NOW = START + 272_000L
         const val DRAG_MOVES = 20
         const val START_LINE = "Start of this chat"
         const val REPLY = "One check failed, so I left the change out."
