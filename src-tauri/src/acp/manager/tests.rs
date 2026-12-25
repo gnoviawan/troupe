@@ -2098,8 +2098,9 @@ async fn reopen_reservation_blocks_turns_without_suppressing_updates() {
     let state = Arc::new(Mutex::new(DriverState::new()));
     // Turn-before-reopen ordering: admission is refused while a turn lives.
     let handles = state.lock().try_begin_turn("sess-1").expect("turn starts");
-    assert!(
-        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).is_none(),
+    assert_eq!(
+        ReopenReservation::try_new(state.clone(), "sess-1".to_string()).err(),
+        Some(crate::acp::session::ReopenRefused::TurnActive),
         "reopen reservation must be rejected while a turn is active"
     );
     let _ = state.lock().finish_turn("sess-1");

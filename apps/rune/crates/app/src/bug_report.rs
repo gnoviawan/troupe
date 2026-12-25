@@ -11,6 +11,7 @@
 //! redacted with the host's own rules (`model::bug_report::redact`) before they reach the
 //! report, and nothing is sent without the user.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use std::path::Path;
 
@@ -848,7 +849,7 @@ fn crash_prompt(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
                         .wrap()
                         .w_full(),
                 )
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         )
         .footer(dismiss)
         .footer(report)
@@ -977,7 +978,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
                 )
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         );
     }
     if let Some(problem) = b.field_error {

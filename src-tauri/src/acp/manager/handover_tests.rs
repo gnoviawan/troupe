@@ -191,7 +191,7 @@ async fn a_copy_that_closes_late_is_not_launched_from_again() {
         .acp
         .resume_session(&old, chat.clone(), host.cwd(), Vec::new(), None)
         .await;
-    assert!(back.unwrap_err().contains("is closing on this agent"));
+    assert!(back.unwrap_err().contains("ACP_SESSION_CLOSING"));
 
     eventually("the old agent's copy closed", || async {
         (holders(&host, &chat).await == [new.clone()]).then_some(())

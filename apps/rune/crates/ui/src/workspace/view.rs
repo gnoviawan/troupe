@@ -206,8 +206,9 @@ pub fn view<S: 'static>(
 }
 
 thread_local! {
-    /// What each swap slot showed on its last build: see [`swapped`].
-    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, String>> =
+    /// What each swap slot showed on its last build, and the commit it last changed in: see
+    /// [`swapped`].
+    static SHOWN: std::cell::RefCell<std::collections::HashMap<&'static str, (String, u64)>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
@@ -238,8 +239,19 @@ fn shown(tree: &model::workspace::ProjectWorkspace, fullscreen: Option<&Leaf>) -
 
 /// Whether what `slot` shows now differs from its last build, remembering it. A view that swaps
 /// its body whole (a tab or panel switch) lands that one commit at once with `instant_changes`.
+///
+/// Rune can build the view more than once for one commit (a focus move or a layout read makes it
+/// build again) and only the last build goes to the screen, so every build of the commit that
+/// changed answers true.
 pub fn swapped(slot: &'static str, now: String) -> bool {
-    SHOWN.with(|shown| shown.borrow_mut().insert(slot, now.clone()).is_none_or(|before| before != now))
+    let commit = rune::commit_generation();
+    SHOWN.with_borrow_mut(|shown| match shown.get(slot) {
+        Some((before, changed)) if *before == now => *changed == commit,
+        _ => {
+            shown.insert(slot, (now, commit));
+            true
+        }
+    })
 }
 
 /// The leaf at `node`'s top-right corner: the last child of a row, the first of a column.
