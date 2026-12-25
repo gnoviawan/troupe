@@ -1,5 +1,5 @@
 # U02: the shell. The app opens on Home (the Chats tab): the computer chip, search, the
-# avatar, the project chips, one chat list across projects, the one-line composer and the tab
+# avatar, the project chips, one chat list across projects, the composer and the tab
 # bar (Chats, Terminal, Files, GitHub). A chat opens full screen under its own top bar.
 # Pass screenshots:
 # - shell-home; tab-terminal (the Terminal tab, U07b, with its New terminal button),
@@ -32,37 +32,9 @@ appId: ${APP_ID}
     env:
       PATH_AND_QUERY: /chats/create?prompt=%5BASK%3Apermission%5D%20U02%20needs%20you
 
-# Home's composer starts a chat on the launcher's agent, and the first ready agent is a
-# registry one. So New chat (the agent chip) picks the fake agent first; Home's composer keeps
-# the pick.
-- extendedWaitUntil:
-    visible: "Agent .*, change agent"
-    timeout: 30000
-- runFlow:
-    when:
-      notVisible: "Agent Fake Longrun, change agent"
-    commands:
-      - tapOn: "Agent .*, change agent"
-      - extendedWaitUntil:
-          visible: "Agent prompt"
-          timeout: 10000
-      # New chat's agent chip opens the agent sheet, which lists every agent on the host.
-      - tapOn:
-          text: "Agent .*, change agent"
-          below: "Agent prompt"
-      - scrollUntilVisible:
-          element: "Fake Longrun"
-          timeout: 15000
-      - tapOn: "Fake Longrun"
-      - pressKey: back
-      - extendedWaitUntil:
-          notVisible: "Model"
-          timeout: 5000
-      - pressKey: back
-      - extendedWaitUntil:
-          visible: "(?s).*switch computer.*"
-          timeout: 10000
-- assertVisible: "Agent Fake Longrun, change agent"
+# Home's composer starts a chat on the agent its pill names, and the first ready agent is a
+# registry one, so the pill's sheet picks the fake agent first.
+- runFlow: common/home-agent.yaml
 - takeScreenshot: composer-agent
 
 - startRecording: U02-review
@@ -161,7 +133,7 @@ appId: ${APP_ID}
 - assertVisible: "(?s).*Seeded chat from the fixture, .*"
 - takeScreenshot: chip-all
 
-# The one-line composer: Start chat opens the new chat full screen and the agent replies.
+# The composer: Start chat opens the new chat full screen and the agent replies.
 - tapOn: "Start a task"
 - inputText: "[REPLY:40] U02 composer send"
 - takeScreenshot: composer-typed

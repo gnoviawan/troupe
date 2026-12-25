@@ -669,6 +669,7 @@ class ChatViewModel(
     }
 
     fun onComposer(event: ComposerEvent) {
+        if (event is ComposerEvent.Assist) assistSource.onEvent(event.event)
         val current = composer.value
         val next = current.reduce(event)
         local.update { l ->
@@ -1042,7 +1043,7 @@ class ChatViewModel(
                 canMention = assistTarget(i).searchRoot != null,
                 commands = i.model?.commands.orEmpty(),
                 skills = skills.skills,
-                skillsError = skills.error,
+                skillsFailure = skills.failure,
                 files = files,
                 local = l.assist,
             ),

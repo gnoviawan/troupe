@@ -7,8 +7,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -55,14 +57,14 @@ class StartMenusScreenshotTest {
 
     private val photos = listOf(photo(0xFF5B2A3A.toInt()), photo(0xFFE9EDF2.toInt()), photo(0xFFE0A43A.toInt()), photo(0xFF1F5E52.toInt()))
 
-    private fun addSheet(recent: RecentPhotos, attached: Set<String> = emptySet(), dark: Boolean = true) {
+    private fun addSheet(recent: RecentPhotos, attached: Set<String> = emptySet(), dark: Boolean = true, assist: ComposerAssist = MenuFakes.a4AddSheet.assist) {
         val state = MenuFakes.a4AddSheet
         setScreen(dark) {
             NewChatLauncherScreen(state.copy(sheet = null), onEvent = {}, autoFocus = false)
             AddToChatSheet(
                 visible = true,
                 enabled = true,
-                assist = state.assist,
+                assist = assist,
                 attached = attached,
                 onDismiss = {},
                 onPick = {},
@@ -87,6 +89,12 @@ class StartMenusScreenshotTest {
     @Test fun a3SlashNewChat() = launcher("a3-slash-new-chat", MenuFakes.a3SlashNewChat)
 
     @Test fun a3SlashSkillsFailed() = composer("a3-slash-skills-failed", MenuFakes.slashSkillsFailed)
+
+    @Test fun a3SlashHostTooOld() = composer("a3-slash-host-too-old", MenuFakes.slashHostTooOld)
+
+    @Test fun a2MentionFailed() = composer("a2-mention-failed", MenuFakes.mentionFailed)
+
+    @Test fun a2MentionNoProject() = launcher("a2-mention-no-project", MenuFakes.mentionNoProject)
 
     @Test fun a4AddSheet() {
         addSheet(RecentPhotos.Shown(photos), attached = setOf(photos[1].id))
@@ -115,6 +123,21 @@ class StartMenusScreenshotTest {
         composeRule.onNodeWithTag("attach-command-search").assertExists()
         capture("a4-skills-list")
     }
+
+    /** The host cannot list skills: our own line sits under the commands, which stay usable. */
+    private fun skillsListWithout(state: ComposerUiState, name: String, line: String) {
+        addSheet(RecentPhotos.Shown(photos), assist = state.assist)
+        composeRule.onNodeWithTag("attach-skills").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("/review").assertIsDisplayed()
+        composeRule.onNodeWithText(line).assertIsDisplayed()
+        capture(name)
+    }
+
+    @Test fun a4SkillsHostTooOld() =
+        skillsListWithout(MenuFakes.slashHostTooOld, "a4-skills-host-too-old", "Update Troupe on this computer to see skills here")
+
+    @Test fun a4SkillsFailed() = skillsListWithout(MenuFakes.slashSkillsFailed, "a4-skills-failed", "Couldn't load skills")
 
     @Test fun a5Ready() = launcher("a5-ready", MenuFakes.a5Ready)
 
