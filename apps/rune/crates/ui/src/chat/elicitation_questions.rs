@@ -4,7 +4,6 @@
 //! track and `‹ i / N ›` pager, numbered rows, an Other row, Skip, and Next / Submit. A single
 //! pick moves on to the next question; Skip leaves the question unanswered.
 
-use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use std::collections::BTreeMap;
 
@@ -436,7 +435,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     }
     let count = rows.len();
     let body = if count > 0 {
-        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows)).thin_bar(t)
+        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows))
     } else {
         col().w_full().child(asked).child(no_choices(t, phone))
     };

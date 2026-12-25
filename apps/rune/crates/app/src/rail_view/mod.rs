@@ -193,11 +193,14 @@ pub fn body(
         .child(footer)
 }
 
-/// The rail's scroll bar. One call site for both states, which keys the viewport the same in
+/// How wide `shell::resize_handle` is.
+const RESIZE_HANDLE: f32 = 4.0;
+
+/// The rail's scroll bar, clear of the handle that resizes the rail from the same edge. One call site for both states, which keys the viewport the same in
 /// each: collapsing the rail keeps its rows mounted.
 fn rail_bar(body: El, t: &Tokens, collapsed: bool) -> El {
     let body = body.key("rail-scroll");
-    if collapsed { body.no_bar() } else { body.thin_bar(t) }
+    if collapsed { body.no_bar() } else { body.thin_bar_inset(t, RESIZE_HANDLE) }
 }
 
 /// The region key of the rail's cached lists.

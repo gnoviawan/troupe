@@ -339,6 +339,20 @@ fn the_rail_collapses_to_its_icon_column_and_expands_again() {
 }
 
 #[test]
+fn the_rails_scroll_thumb_is_clear_of_its_resize_handle() {
+    let mut rt = runtime_at((1280.0, 360.0));
+    settle_from(&mut rt, 2.0);
+    let elements = rt.elements();
+    let handle = elements.iter().find(|e| e.key.as_deref() == Some("rail-resize")).expect("the handle").rect;
+    let thumb = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("thumb") && e.rect[0] < handle[0] + handle[2] && e.rect[3] > 0.0)
+        .expect("the rail overflows, so it shows its thumb")
+        .rect;
+    assert!(thumb[0] + thumb[2] <= handle[0], "thumb {thumb:?} under handle {handle:?}");
+}
+
+#[test]
 fn a_hash_that_names_no_screen_routes_to_not_found() {
     assert_eq!(crate::Route::from_hash(""), crate::Route::Workspace);
     assert_eq!(crate::Route::from_hash("#/"), crate::Route::Workspace);

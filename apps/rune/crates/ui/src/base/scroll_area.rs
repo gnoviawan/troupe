@@ -36,6 +36,11 @@ pub trait ThinBar {
     #[track_caller]
     fn thin_bar(self, t: &Tokens) -> El;
 
+    /// [`ThinBar::thin_bar`] `inset` points further in, past what covers the viewport's end edge
+    /// and takes its presses (a resize handle).
+    #[track_caller]
+    fn thin_bar_inset(self, t: &Tokens, inset: f32) -> El;
+
     /// The same tree with no bar to see or press, for a viewport that shows one only in some
     /// states: adding and removing the box would mount the content again.
     #[track_caller]
@@ -46,6 +51,12 @@ impl ThinBar for El {
     #[track_caller]
     fn thin_bar(self, t: &Tokens) -> El {
         self.scroll_bar_styled(bar(t))
+    }
+
+    #[track_caller]
+    fn thin_bar_inset(self, t: &Tokens, inset: f32) -> El {
+        // `webkit_parts` sets the thumb's widths from its border, so they are given again.
+        self.scroll_bar_styled(bar(t).webkit_parts(STRIP + inset, 1.0 + inset, 4.0).width(THUMB).hover_width(THUMB_HOVER))
     }
 
     #[track_caller]
