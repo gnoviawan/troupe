@@ -416,25 +416,31 @@ fn activity_reports_turns_and_stamps_the_clock() {
     drop(handles);
 }
 
-/// A session is either in a turn or leaving, never both: a prompt that was
-/// accepted is not cut off, and one that comes later is refused.
+/// A session is either in a turn or closed by the host, never both: a prompt
+/// that was accepted is not cut off, and one that comes later is refused.
 #[test]
-fn a_leaving_session_and_a_turn_shut_each_other_out() {
-    let mut state = DriverState::new();
-    let turn = state.try_begin_turn("sess-1").expect("turn starts");
-    assert_eq!(state.try_begin_leaving("sess-1"), Err("a turn runs there"));
-    let _ = state.finish_turn("sess-1");
+fn a_close_of_an_idle_session_and_a_turn_shut_each_other_out() {
+    let state = Arc::new(Mutex::new(DriverState::new()));
+    let close = || ClosingReservation::of_idle(state.clone(), "sess-1".to_string());
+    let turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    assert_eq!(close().err(), Some("a turn runs there"));
+    let _ = state.lock().finish_turn("sess-1");
     drop(turn);
 
-    state.try_begin_leaving("sess-1").expect("idle now");
-    assert!(state.try_begin_turn("sess-1").is_none());
-    assert!(!state.try_begin_reopen_reservation("sess-1"));
-    assert!(state.reopen_refusal("sess-1").contains("is closing"));
-    assert!(state.try_begin_leaving("sess-1").is_err());
-    assert!(state.try_begin_turn("sess-2").is_some(), "another chat");
+    let closing = close().expect("idle now");
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    assert!(!state.lock().try_begin_reopen_reservation("sess-1"));
+    let refusal = state.lock().reopen_refusal("sess-1");
+    assert!(refusal.contains("is closing"));
+    assert_eq!(close().err(), Some("it is already closing"));
+    let other = state.lock().try_begin_turn("sess-2");
+    assert!(other.is_some(), "another chat");
 
-    state.finish_leaving("sess-1");
-    assert!(state.try_begin_turn("sess-1").is_some());
+    // A close by the user that fails meanwhile frees nothing.
+    drop(ClosingReservation::new(state.clone(), "sess-1".to_string()));
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    drop(closing);
+    assert!(state.lock().try_begin_turn("sess-1").is_some());
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::acp::legacy_models::{
 use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::PendingElicitation;
+use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -807,13 +807,19 @@ pub(super) async fn run_command_loop(
                 only_idle,
                 reply,
             } => {
-                if only_idle.is_some() {
-                    let reserved = driver_state.lock().try_begin_leaving(&session_id.0);
-                    if let Err(work) = reserved {
-                        let _ = reply.send(Err(work.to_string()));
-                        continue;
+                // No new turn starts until the close is answered.
+                let (state, key) = (driver_state.clone(), session_id.0.to_string());
+                let reserved = if only_idle.is_some() {
+                    match ClosingReservation::of_idle(state, key) {
+                        Ok(reserved) => reserved,
+                        Err(work) => {
+                            let _ = reply.send(Err(work.to_string()));
+                            continue;
+                        }
                     }
-                }
+                } else {
+                    ClosingReservation::new(state, key)
+                };
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
@@ -837,11 +843,7 @@ pub(super) async fn run_command_loop(
                         state.drain_session_elicitations(&session_id.0),
                     )
                 };
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 for question in pending_questions {
                     let _ = question.responder.respond(serde_json::json!({
                         "questionId": question.question_id,
@@ -880,7 +882,8 @@ pub(super) async fn run_command_loop(
                                 &req_plan_server,
                                 &req_agent_id,
                                 &session_id.0,
-                            );
+                            )
+                            .await;
                         if let Err(finalize_error) = finalize_closed_session_if_durable(
                             req_persistence.as_ref(),
                             &req_agent_id,
@@ -900,6 +903,7 @@ pub(super) async fn run_command_loop(
                             &session_id,
                             cleared_commands,
                         );
+                        drop(reserved);
                         send_reply(&task_slot, Err(error));
                         return;
                     }
@@ -915,11 +919,6 @@ pub(super) async fn run_command_loop(
                     // durable record to finalize, so closing one must not
                     // surface a spurious "history finalization failed").
                     let (mut was_ephemeral, mut cleared_commands) = (false, None);
-                    // Only the close that reserved the session gives it back: a
-                    // user's close that fails meanwhile must not.
-                    if only_idle.is_some() && result.is_err() {
-                        req_state.lock().finish_leaving(&session_id.0);
-                    }
                     if result.is_ok() {
                         // While the session is still reserved, so a reopen on
                         // this agent cannot record a new recipe first.
@@ -936,7 +935,8 @@ pub(super) async fn run_command_loop(
                                 &req_plan_server,
                                 &req_agent_id,
                                 &session_id.0,
-                            );
+                            )
+                            .await;
                     }
                     let mut result = result;
                     if result.is_ok() {
@@ -962,6 +962,7 @@ pub(super) async fn run_command_loop(
                             result = Ok(());
                         }
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result);
                 });
             }
@@ -995,18 +996,18 @@ pub(super) async fn run_command_loop(
                 // is in flight (M4). Story 3 replay contract: also reject while
                 // a replay window is open (a live turn must never overlap
                 // agent-replayed history — the window drops every update for
-                // the session before fan-out). `try_begin_turn` returns a
-                // cancel signal receiver when the turn may proceed.
+                // the session before fan-out) or the session is closing.
+                // `try_begin_turn` returns a cancel signal receiver when the
+                // turn may proceed.
                 let handles = driver_state.lock().try_begin_turn(&session_id.0);
                 let Some(handles) = handles else {
                     // Stable code matched by renderer `ACP_TURN_IN_PROGRESS_CODE`.
-                    // A rejection due to an open replay window or a held reopen
-                    // reservation intentionally surfaces through the same code:
-                    // the window is bounded by the reopen timeout, and the
-                    // renderer recovers the prompt to its queue so it flushes
-                    // once replay finishes.
+                    // A rejection due to an open replay window, a held reopen
+                    // reservation or a close intentionally surfaces through
+                    // the same code: the renderer recovers the prompt to its
+                    // queue and sends it once the session is free.
                     log::debug!(
-                        "[acp] session {} prompt rejected: turn active or reopen in flight (ACP_TURN_IN_PROGRESS)",
+                        "[acp] session {} prompt rejected: turn active, reopen in flight or closing (ACP_TURN_IN_PROGRESS)",
                         crate::logging::redact_session_id(&session_id.0)
                     );
                     let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
@@ -1223,12 +1224,10 @@ pub(super) async fn run_command_loop(
                     // Issue #784: an `ask_user` call still open when the turn ends
                     // resolves as cancelled, like the `_session/question` path below.
                     turn_plan_server.cancel_asks_for_session(&session_id.0);
+                    cancel_permissions(&turn_state, &session_id.0).await;
+                    // Only what was asked during that write is left.
                     let pending = turn_state.lock().finish_turn(&session_id.0);
-                    for permission in pending {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    pending.cancel_now();
                     // Listed before the turn's terminator so no client sees the
                     // chat finished with its command still running.
                     let background_commands = turn_state.lock().end_turn_background_commands(
@@ -1356,7 +1355,8 @@ pub(super) async fn run_command_loop(
                     // The connection is shutting down; clear the markers we just
                     // set and surface the real error to the caller (L5).
                     host_plan_server.end_turn(&agent_id.0, &turn_session.0);
-                    driver_state.lock().finish_turn(&turn_session.0);
+                    let pending = driver_state.lock().finish_turn(&turn_session.0);
+                    pending.cancel_now();
                     let error = format!("failed to start prompt turn: {e}");
                     // The accept hook already published a durable
                     // `user_prompt`: close that turn with an `error`
@@ -1593,11 +1593,7 @@ pub(super) async fn run_command_loop(
                             cleared,
                         );
                     }
-                    for permission in disposed.permissions {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    disposed.permissions.cancel_now();
                     for question in disposed.questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
@@ -1643,11 +1639,7 @@ pub(super) async fn run_command_loop(
                     continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 // Issue #411: cancel also resolves any outstanding questions for
                 // the session (the agent abandons them; first-class outcome).
                 let pending_questions = driver_state.lock().drain_session_questions(&session_id.0);
@@ -2198,12 +2190,16 @@ pub(super) async fn run_command_loop(
                 let req_plan_server = host_plan_server.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                // No new turn starts until the delete is answered.
+                let reserved =
+                    ClosingReservation::new(driver_state.clone(), session_id.0.to_string());
                 spawn_request(&cx, slot, async move {
                     let result = req_cx
                         .send_request(DeleteSessionRequest::new(&session_id))
                         .block_task()
                         .await;
                     if result.is_ok() {
+                        cancel_permissions(&req_state, &session_id.0).await;
                         let (closing, stopped_working) = {
                             let mut state = req_state.lock();
                             // No `session_closed` follows a delete, so clients
@@ -2228,11 +2224,7 @@ pub(super) async fn run_command_loop(
                                 cleared,
                             );
                         }
-                        for permission in closing.pending {
-                            let _ = permission.responder.respond(RequestPermissionResponse::new(
-                                RequestPermissionOutcome::Cancelled,
-                            ));
-                        }
+                        closing.pending.cancel_now();
                         let pending_questions =
                             req_state.lock().finish_turn_questions(&session_id.0);
                         for question in pending_questions {
@@ -2247,6 +2239,7 @@ pub(super) async fn run_command_loop(
                         }
                         req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
                 });
             }

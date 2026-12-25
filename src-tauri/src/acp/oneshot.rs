@@ -389,13 +389,22 @@ async fn ensure_asking_mode(
         )));
     };
     log::info!("[acp-oneshot] agent {agent_id} starts in mode {current}; switching to {target}");
-    manager
-        .set_mode(agent_id, session_id.clone(), target.to_string())
+    let reported = manager
+        .switch_mode(agent_id, session_id.clone(), target.to_string())
         .await
         .map_err(|error| {
             log::warn!("[acp-oneshot] agent {agent_id} mode switch failed: {error}");
             OneShotError::Spawn(format!("could not leave mode `{current}`: {error}"))
-        })
+        })?;
+    // An agent may take the switch and say that it is in another mode.
+    let asks = |mode: &str| mode == target || ASKING_MODES.contains(&mode);
+    if let Some(other) = reported.iter().find(|mode| !asks(mode)) {
+        log::warn!("[acp-oneshot] agent {agent_id} is in mode {other} after the switch");
+        return Err(OneShotError::Spawn(format!(
+            "the agent stays in mode `{other}`, which may use tools without asking, after a switch to `{target}`"
+        )));
+    }
+    Ok(())
 }
 
 /// The servers `session/new` accepts for an agent with `capabilities`, and
