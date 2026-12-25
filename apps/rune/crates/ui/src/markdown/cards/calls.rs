@@ -71,7 +71,7 @@ pub(super) struct Calls {
     /// Reads to do again although nothing they ask changed.
     stale: BTreeSet<String>,
     /// What is left of a press once this statement's tool has run.
-    rest: Option<(String, CardRun)>,
+    rest: BTreeMap<String, CardRun>,
     /// The reads that had to be allowed, so they never run again by themselves.
     guarded: BTreeSet<String>,
     /// The reads that repeat: when each is next due (None until the first tick after its answer),
@@ -194,7 +194,7 @@ impl CardView {
                         calls.stopped.remove(&statement);
                         calls.writes.insert(statement.clone(), Write::Runs);
                         run.plan = Some(Plan { steps: steps.collect() });
-                        calls.rest = Some((statement, run.clone()));
+                        calls.rest.insert(statement, run.clone());
                     }
                     break;
                 }
@@ -207,6 +207,10 @@ impl CardView {
 
     /// Takes the answer to `call`. What the steps that waited for it ask of the app.
     pub fn answer(&mut self, call: CardCall, reply: CardReply) -> Vec<CardAsk> {
+        // The arguments of a read can change while it is out. Its answer is then to an old question.
+        if !call.mutation && !Page::open(&call.program, &call.card, self, true).needed.iter().any(|now| now.same(&call)) {
+            return Vec::new();
+        }
         self.changed();
         let calls = self.calls_mut();
         let name = call.statement.clone();
@@ -233,8 +237,8 @@ impl CardView {
         match reply {
             CardReply::Done(value) => {
                 calls.writes.insert(name.clone(), Write::Done(Value::from_json(&value)));
-                match calls.rest.take_if(|(on, _)| *on == name) {
-                    Some((_, rest)) if rest.plan.as_ref().is_some_and(|plan| !plan.steps.is_empty()) => self.run(rest),
+                match calls.rest.remove(&name) {
+                    Some(rest) if rest.plan.as_ref().is_some_and(|plan| !plan.steps.is_empty()) => self.run(rest),
                     _ => Vec::new(),
                 }
             }
@@ -243,7 +247,7 @@ impl CardView {
                 Vec::new()
             }
             CardReply::Failed(why) => {
-                calls.rest.take_if(|(on, _)| *on == name);
+                calls.rest.remove(&name);
                 calls.writes.insert(name.clone(), Write::Failed(why.clone()));
                 calls.stopped.insert(name, (call, Some(why)));
                 Vec::new()
@@ -251,9 +255,12 @@ impl CardView {
         }
     }
 
-    /// The reader's word on the call `statement` waits with: the call, to run, when they allow it.
-    pub fn decide(&mut self, statement: &str, allow: bool) -> Option<CardCall> {
-        let (call, _) = self.calls_mut().stopped.remove(statement).filter(|(_, why)| why.is_none())?;
+    /// The reader's word on `shown`, the call they read: the call, to run, when they allow it.
+    /// Nothing when another call has taken its place since.
+    pub fn decide(&mut self, shown: &CardCall, allow: bool) -> Option<CardCall> {
+        let calls = self.calls_mut();
+        calls.stopped.get(&shown.statement).filter(|(held, why)| why.is_none() && held == shown)?;
+        let (call, _) = calls.stopped.remove(&shown.statement)?;
         if allow {
             self.changed();
             return Some(call);
@@ -276,17 +283,18 @@ fn spoken(tool: &str) -> String {
     named.map_or_else(|| tool.to_owned(), |(server, tool)| format!("{tool} on {server}"))
 }
 
-/// `args` for a person to check before they allow them: one line for each.
-fn listed(args: &serde_json::Value) -> String {
-    const LONGEST: usize = 2_000;
+/// `args` for a person to check before they allow them: one line for each, and whether that is
+/// all of them. Nobody can allow what they cannot read in full.
+fn listed(args: &serde_json::Value) -> (String, bool) {
+    const LONGEST: usize = 4_000;
     let one = |value: &serde_json::Value| value.as_str().map_or_else(|| value.to_string(), str::to_owned);
     let lines = match args {
         serde_json::Value::Object(map) => map.iter().map(|(name, value)| format!("{name}: {}", one(value))).collect::<Vec<_>>().join("\n"),
         other => one(other),
     };
     match lines.char_indices().nth(LONGEST) {
-        Some((at, _)) => format!("{}…\n({} characters in all)", &lines[..at], lines.chars().count()),
-        None => lines,
+        Some((at, _)) => (format!("{}…\n({} characters in all)", &lines[..at], lines.chars().count()), false),
+        None => (lines, true),
     }
 }
 
@@ -302,10 +310,10 @@ impl<S: 'static> Pen<'_, S> {
         let mut rows: Vec<El> = Vec::new();
         for (statement, (call, why)) in &calls.stopped {
             let row = match why {
-                None => self.asks(statement, call),
+                None => self.asks(call),
                 Some(why) => {
                     let failed = (why != DECLINED).then(|| icon(&i::ALERT_CIRCLE, 14.0).color(c.destructive).a11y_hidden());
-                    let line = row().w_full().gap(8.0).items_center().children(failed).child(quiet(format!("{} did not run: {why}", spoken(&call.tool))));
+                    let line = row().w_full().gap(8.0).items_center().children(failed).child(quiet(format!("{} {}: {why}", spoken(&call.tool), if why == DECLINED { "did not run" } else { "did not finish" })));
                     if call.mutation { line } else { line.child(self.again(statement)) }
                 }
             };
@@ -331,12 +339,12 @@ impl<S: 'static> Pen<'_, S> {
         self.small("Try again", ButtonVariant::Outline).on_press(move |s: &mut S| edit(s, CardEdit::Retry(statement.clone())))
     }
 
-    fn asks(&self, statement: &str, call: &CardCall) -> El {
+    fn asks(&self, call: &CardCall) -> El {
         let c = &self.t.colors;
         let decides = |allow: bool| {
-            let (cards, key, statement) = (self.cards.clone(), self.key.to_owned(), statement.to_owned());
+            let (cards, key, shown) = (self.cards.clone(), self.key.to_owned(), call.clone());
             move |s: &mut S, tx: &mut rune::Tx| {
-                if let Some(call) = (cards.card)(s, &key).decide(&statement, allow) {
+                if let Some(call) = (cards.card)(s, &key).decide(&shown, allow) {
                     (cards.ask)(s, CardAsk::Call { call, allowed: true }, tx);
                 }
             }
@@ -344,11 +352,15 @@ impl<S: 'static> Pen<'_, S> {
         let mut body = col().role("group").label("Tool approval").w_full().min_w(0.0).gap(8.0).padding(12.0).radius(8.0).border(1.0, c.border);
         body = body.child(text(format!("Allow {}?", spoken(&call.tool))).font(floored(TEXT_SM_MEDIUM)).color(c.foreground).wrap());
         body = body.child(text("This card wants to use a tool that can change things.").font(floored(TEXT_XS)).color(c.muted_foreground).wrap());
-        let args = listed(&call.args);
+        let (args, whole) = listed(&call.args);
         if !args.is_empty() {
             body = body.child(text(args).font(floored(MONO_XS)).color(c.foreground).wrap().selectable(true));
         }
-        let buttons = row().gap(8.0).child(self.small("Allow once", ButtonVariant::Default).on_press(decides(true))).child(self.small("Don't allow", ButtonVariant::Outline).on_press(decides(false)));
+        if !whole {
+            body = body.child(text("That is too much to check here, so this card cannot run it.").font(floored(TEXT_XS)).color(c.muted_foreground).wrap());
+        }
+        let allow = whole.then(|| self.small("Allow once", ButtonVariant::Default).on_press(decides(true)));
+        let buttons = row().gap(8.0).children(allow).child(self.small("Don't allow", ButtonVariant::Outline).on_press(decides(false)));
         body.child(buttons)
     }
 }

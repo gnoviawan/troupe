@@ -93,7 +93,7 @@ fn a_failed_read_says_why_and_is_asked_again_only_on_a_press() {
     press(&mut rt, "Again");
     let _ = reads(&rt);
     answer(&mut rt, &call, CardReply::Failed("No network.".into()));
-    assert!(says(&rt, "list_issues on github did not run: No network."));
+    assert!(says(&rt, "list_issues on github did not finish: No network."));
     assert_eq!(reads(&rt), []);
     press(&mut rt, "Try again");
     assert_eq!(reads(&rt), [call]);
@@ -146,4 +146,57 @@ fn a_mutation_that_is_not_allowed_stops_there() {
     assert!(says(&rt, "Status error") && says(&rt, "You did not allow it."));
     press(&mut rt, "Close it");
     assert_eq!(calls(&rt).len(), 2, "a new press asks anew");
+}
+
+#[test]
+fn a_late_answer_to_an_old_question_changes_nothing() {
+    let mut rt = drawn(READS);
+    let red = reads(&rt).remove(0);
+    press(&mut rt, "Blue");
+    let blue = reads(&rt).remove(0);
+    answer(&mut rt, &blue, CardReply::Done(json!({"rows": [1, 2]})));
+    for late in [CardReply::Failed("No network.".into()), CardReply::Asks, CardReply::Done(json!({"rows": []}))] {
+        answer(&mut rt, &red, late);
+        assert!(says(&rt, "Open: 2") && !says(&rt, "No network.") && !says(&rt, "Allow"));
+    }
+    tick(&mut rt, 100.0);
+    tick(&mut rt, 130.0);
+    assert_eq!(reads(&rt), [blue], "it still repeats");
+}
+
+#[test]
+fn two_mutations_at_once_each_keep_the_steps_after_them() {
+    let mut rt = drawn(
+        r#"a = Mutation("shop.a", {})
+b = Mutation("shop.b", {})
+root = Card([Button("Do A", Action([@Run(a), @ToAssistant("A is done.")])), Button("Do B", Action([@Run(b), @ToAssistant("B is done.")]))])"#,
+    );
+    press(&mut rt, "Do A");
+    press(&mut rt, "Do B");
+    let [(a, _), (b, _)] = calls(&rt).try_into().expect("two calls");
+    answer(&mut rt, &a, CardReply::Done(json!("ok")));
+    answer(&mut rt, &b, CardReply::Done(json!("ok")));
+    assert_eq!(rt.state.asks[2..], [CardAsk::Send("A is done.".into()), CardAsk::Send("B is done.".into())]);
+}
+
+#[test]
+fn a_yes_counts_only_for_the_call_that_was_shown() {
+    let mut rt = drawn(WRITES);
+    press(&mut rt, "Close it");
+    let call = calls(&rt).remove(0).0;
+    answer(&mut rt, &call, CardReply::Asks);
+    let view = rt.state.views.get_mut(&call.card).expect("the card's view");
+    let other = CardCall { args: json!({"number": 8}), ..call.clone() };
+    assert_eq!(view.decide(&other, true), None);
+    assert_eq!(view.decide(&call, true), Some(call));
+}
+
+#[test]
+fn arguments_too_long_to_read_cannot_be_allowed() {
+    let program = format!("send = Mutation(\"shop.send\", {{text: \"{}\"}})\nroot = Card([Button(\"Send\", Action([@Run(send)]))])", "word ".repeat(1_000));
+    let mut rt = drawn(&program);
+    press(&mut rt, "Send");
+    let call = calls(&rt).remove(0).0;
+    answer(&mut rt, &call, CardReply::Asks);
+    assert!(says(&rt, "too much to check here") && says(&rt, "Don't allow") && !says(&rt, "Allow once"));
 }

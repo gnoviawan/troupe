@@ -1107,11 +1107,11 @@ Every OAuth request carries a required `projectId` string. An empty string means
 
 #### MCP tool calls for chat cards
 
-`POST /mcp-servers/call` runs one tool of a project's enabled MCP servers for a card an agent wrote in a reply (`Query` and `Mutation` in an `openui` block). It takes `{projectId, tool, arguments?, approved?}` and replies `{result}`: the tool's structured result, else its text, read as JSON when it is an object or a list. `tool` is `mcp__<server>__<tool>`, as agents see it, or `<server>.<tool>`.
+`POST /mcp-servers/call` runs one tool of a project's enabled MCP servers for a card an agent wrote in a reply (`Query` and `Mutation` in an `openui` block). It takes `{projectId, chatId?, tool, arguments?, approved?}` and replies `{result}`: the tool's structured result, else its text, read as JSON when it is an object or a list. `tool` is `mcp__<server>__<tool>`, as agents see it, or `<server>.<tool>`. With a `chatId`, only the servers that chat has are reached: its saved list, every enabled one when it saved none, and none when the host has no record of the chat.
 
 - A tool its server marks as read-only (`readOnlyHint`) runs at once. Any other answers `NEEDS_APPROVAL` and is not called. The client then shows the user the tool and its arguments, and sends the same request with `approved: true` only after they allowed it. A device that may not approve cannot send `approved`.
 - The write guard is the one of `POST /mcp-servers/probe`, since a call can start a host command. A call gets 60 s and a result of at most 512 KB. Logs name the server, tool, outcome and duration, never arguments or results.
-- Errors: `MCP_CALL_INVALID`, `MCP_UNAVAILABLE`, `MCP_SERVER_UNKNOWN`, `MCP_SERVER_UNAVAILABLE`, `MCP_AUTH_REQUIRED`, `MCP_TOOL_UNKNOWN`, `MCP_TOOL_ERROR` (the tool's own message), `MCP_TIMEOUT`, `MCP_INPUT_REQUIRED`, `MCP_TASK`, `MCP_RESULT_TOO_LARGE`.
+- Errors: `FORBIDDEN` (the write guard), `APPROVE_NOT_ALLOWED`, `MCP_CALL_INVALID`, `MCP_UNAVAILABLE`, `MCP_SERVER_UNKNOWN`, `MCP_SERVER_UNAVAILABLE`, `MCP_AUTH_REQUIRED`, `MCP_TOOL_UNKNOWN`, `MCP_TOOL_ERROR` (the tool's own message), `MCP_TIMEOUT`, `MCP_INPUT_REQUIRED`, `MCP_TASK`, `MCP_RESULT_TOO_LARGE`.
 
 #### MCP server icons (gh-2533)
 
