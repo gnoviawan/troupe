@@ -2090,6 +2090,14 @@ impl SessionPersistence {
         session_id: &str,
     ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
         self.flush_session(session_id).await?;
+        self.read_session_payload(session_id).await
+    }
+
+    /// [`Self::session_payload_async`] after the flush.
+    async fn read_session_payload(
+        self: &Arc<Self>,
+        session_id: &str,
+    ) -> Result<crate::acp::session_payload::MaterializedSessionPayload> {
         let metadata = self.metadata(session_id)?;
         let records = self.replay_after_async(session_id.to_string(), 0).await?;
         let payload = crate::acp::session_payload::materialize_session_payload(&metadata, &records);
@@ -2246,7 +2254,7 @@ impl SessionPersistence {
                 payload.messages.len(),
                 metadata.message_count
             );
-            let full = self.session_payload_async(session_id).await?;
+            let full = self.read_session_payload(session_id).await?;
             let mut full = full;
             if full.messages.len() > limit {
                 full.messages = full.messages.split_off(full.messages.len() - limit);

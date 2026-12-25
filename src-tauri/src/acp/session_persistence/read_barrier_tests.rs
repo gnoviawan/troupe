@@ -104,6 +104,54 @@ async fn a_chat_opens_while_its_writer_is_broken() {
     let _ = fs::remove_dir_all(root);
 }
 
+/// A tool log out of seq order takes the older tail read, and that one reads the whole log when its
+/// window holds too few messages.
+#[tokio::test]
+async fn a_chat_with_an_unordered_tool_log_opens_while_its_writer_is_broken() {
+    let (root, persistence, session_id) = small_chat("unordered").await;
+    let push = |seq, type_: &str, payload| {
+        let event = record(&session_id, seq, type_, payload);
+        persistence.enqueue_event(event).unwrap();
+    };
+    for seq in [13, 14] {
+        let id = format!("tool-{seq}");
+        let call = json!({ "toolCallId": id, "kind": "edit", "status": "completed" });
+        push(seq, "tool_call", json!({ "toolCall": call }));
+    }
+    let content = json!({ "type": "text", "text": "long" });
+    push(
+        15,
+        "user_prompt",
+        json!({ "turnId": "long", "content": [content] }),
+    );
+    for seq in 16..26 {
+        push(
+            seq,
+            "message_chunk",
+            json!({ "role": "agent", "content": content }),
+        );
+    }
+    push(
+        26,
+        "prompt_complete",
+        json!({ "turnId": "long", "stopReason": "end_turn" }),
+    );
+    persistence.flush_session(&session_id).await.unwrap();
+    let key = persistence.metadata(&session_id).unwrap().storage_key;
+    let tools = persistence.session_dir(&key).unwrap().join(TOOL_CALLS_FILE);
+    let log = fs::read_to_string(&tools).unwrap();
+    let unordered: Vec<&str> = log.lines().rev().collect();
+    fs::write(&tools, unordered.join("\n") + "\n").unwrap();
+    persistence.mark_writer_unhealthy_for_test(&session_id, "disk full");
+
+    let tail = persistence
+        .session_payload_tail_async(&session_id, 3)
+        .await
+        .unwrap();
+    assert_eq!(tail.messages.len(), 3);
+    let _ = fs::remove_dir_all(root);
+}
+
 #[tokio::test]
 async fn older_messages_load_while_the_writer_is_broken() {
     let (root, persistence, session_id) = small_chat("before").await;
