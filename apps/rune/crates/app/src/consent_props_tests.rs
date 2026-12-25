@@ -9,7 +9,7 @@ use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 use serde_json::{Value, json};
-use troupe_protocol::ws::{SessionSubscribeReply, WsError, WsRequestType};
+use troupe_protocol::ws::{SessionSnapshotEvent, SessionSubscribeReply, WsError, WsRequestType};
 
 use crate::State;
 use crate::host::Host;
@@ -44,8 +44,9 @@ enum Step {
     Answer { refuse: bool },
     /// Another device answers, or the agent withdraws the request; this client may miss it.
     Close { which: Index, told: bool },
-    /// The host says what a chat waits for. Its lists never have browser or Computer Use requests.
-    Subscribe(usize),
+    /// The host says what a chat waits for, in a subscribe reply or a snapshot. Its lists never
+    /// have browser or Computer Use requests.
+    Subscribe { chat: usize, snapshot: bool },
     /// Reconnect: the answers on the wire are lost, after the host took this many.
     ReplaceLink { taken: usize },
 }
@@ -58,7 +59,7 @@ fn step() -> impl Strategy<Value = Step> {
         4 => any::<Index>().prop_map(Step::Press),
         3 => prop::bool::weighted(0.25).prop_map(|refuse| Step::Answer { refuse }),
         2 => (any::<Index>(), told()).prop_map(|(which, told)| Step::Close { which, told }),
-        2 => (0..2usize).prop_map(Step::Subscribe),
+        2 => (0..2usize, any::<bool>()).prop_map(|(chat, snapshot)| Step::Subscribe { chat, snapshot }),
         1 => (0..3usize).prop_map(|taken| Step::ReplaceLink { taken }),
     ]
 }
@@ -158,7 +159,7 @@ impl World {
         Ok(())
     }
 
-    fn subscribe(&mut self, chat: usize) {
+    fn subscribe(&mut self, chat: usize, snapshot: bool) {
         let mut open: BTreeMap<&str, Vec<Value>> = ["permissions", "questions", "forms"].map(|list| (list, Vec::new())).into();
         for (id, (kind, of, waits)) in &self.asked {
             if *of != chat || !kind.listed() {
@@ -175,17 +176,33 @@ impl World {
                 self.told_closed.insert(id.clone());
             }
         }
-        self.s.apply(Output::Subscribed(SessionSubscribeReply {
-            session_id: CHATS[chat].into(),
-            replayed: 0,
-            log_epoch: "e".into(),
-            head_seq: 0,
-            pending_permissions: open.remove("permissions"),
-            pending_questions: open.remove("questions"),
-            pending_elicitations: open.remove("forms"),
-            pending_mcp_installs: None,
-            comu_state: None,
-        }));
+        let (permissions, questions, forms) = (open.remove("permissions"), open.remove("questions"), open.remove("forms"));
+        self.s.apply(if snapshot {
+            Output::Snapshot(SessionSnapshotEvent {
+                session_id: CHATS[chat].into(),
+                watermark: 0,
+                head_seq: 0,
+                log_epoch: "e".into(),
+                events: Vec::new(),
+                pending_permissions: permissions,
+                pending_questions: questions,
+                pending_elicitations: forms,
+                pending_mcp_installs: None,
+                comu_state: None,
+            })
+        } else {
+            Output::Subscribed(SessionSubscribeReply {
+                session_id: CHATS[chat].into(),
+                replayed: 0,
+                log_epoch: "e".into(),
+                head_seq: 0,
+                pending_permissions: permissions,
+                pending_questions: questions,
+                pending_elicitations: forms,
+                pending_mcp_installs: None,
+                comu_state: None,
+            })
+        });
     }
 
     fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
@@ -225,7 +242,7 @@ impl World {
                     self.close(&id, *told);
                 }
             }
-            Step::Subscribe(chat) => self.subscribe(*chat),
+            Step::Subscribe { chat, snapshot } => self.subscribe(*chat, *snapshot),
             Step::ReplaceLink { taken } => {
                 for (_, id) in std::mem::take(&mut self.wire).into_iter().take(*taken) {
                     self.asked.get_mut(&id).expect("a request").2 = false;
@@ -267,7 +284,10 @@ proptest! {
     /// knows is closed or has answered, a refused answer brings its card back, and in the end each request the host waits for has one,
     /// unless the client never heard of it.
     #[test]
-    fn a_card_shows_while_the_host_waits_for_its_answer(steps in prop::collection::vec(step(), 1..40)) {
+    fn a_card_shows_while_the_host_waits_for_its_answer(
+        steps in prop::collection::vec(step(), 1..40),
+        snapshot in any::<bool>(),
+    ) {
         let mut world = World::new();
         for step in &steps {
             world.step(step)?;
@@ -276,7 +296,7 @@ proptest! {
             world.step(&Step::Answer { refuse: true })?;
         }
         for chat in 0..CHATS.len() {
-            world.step(&Step::Subscribe(chat))?;
+            world.step(&Step::Subscribe { chat, snapshot })?;
         }
         let cards = world.cards();
         for (id, (kind, _, waits)) in &world.asked {
