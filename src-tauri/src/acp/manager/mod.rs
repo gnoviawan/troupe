@@ -55,11 +55,12 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
-use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard};
+use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard, ReportedControls};
 use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,
 };
+use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod chat_mcp;
@@ -142,6 +143,8 @@ mod native_subagents_loop_tests;
 mod native_subagents_tests;
 #[cfg(test)]
 mod subagent_settle_tests;
+#[cfg(test)]
+mod crew_approvals_loop_tests;
 #[cfg(test)]
 mod orchestrated_cards_tests;
 #[cfg(test)]
@@ -272,6 +275,8 @@ pub struct ChildOrigin {
     /// the child's own permission requests with their allow-once option
     /// instead of asking in the chat. Never set from an agent's input.
     pub auto_approve: bool,
+    /// The chat turn the child works for.
+    pub work: crate::acp::work_turn::WorkTurn,
 }
 
 /// Commands sent from Tauri command handlers to an agent's driver thread.
@@ -450,10 +455,17 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    /// The modes and options of an orchestrated sub-agent's session; `None`
+    /// for any other.
+    ReportedControls {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<Option<ReportedControls>, String>>,
+    },
     SetMode {
         session_id: SessionId,
         mode_id: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Answers the modes the agent reported meanwhile.
+        reply: oneshot::Sender<Result<Vec<String>, String>>,
     },
     SetModel {
         session_id: SessionId,
@@ -464,7 +476,7 @@ enum AcpCommand {
         session_id: SessionId,
         config_id: String,
         value: ConfigOptionValue,
-        reply: oneshot::Sender<Result<Option<Vec<SessionConfigOption>>, String>>,
+        reply: oneshot::Sender<Result<OptionSet, String>>,
     },
     RespondPermission {
         request_id: String,
@@ -493,6 +505,14 @@ enum AcpCommand {
     },
     /// Ask the driver thread to wind down its connection and exit.
     Shutdown,
+}
+
+/// The answer of an agent that took a config option.
+pub(crate) struct OptionSet {
+    /// All its options after that, if it answered with them.
+    pub(crate) options: Option<Vec<SessionConfigOption>>,
+    /// The modes it reported meanwhile.
+    pub(crate) reported: Vec<String>,
 }
 
 pub(crate) struct StartedPrompt {
@@ -720,6 +740,7 @@ pub struct AcpManager {
     /// `chat_mcp`); unset, the installed automation service's list.
     mcp_registry: std::sync::OnceLock<crate::automation::mcp::ProjectMcpServers>,
     reopen_gates: Arc<reopen_gate::ReopenGates>,
+    starting_turns: Arc<crate::web::starting_turns::StartingTurns>,
     /// The orchestrator's view of the runs each agent parents (issue #2222).
     /// Weak: the engine owns an `Arc` of this manager.
     parent_activity: Mutex<Option<std::sync::Weak<dyn ParentActivitySource>>>,
@@ -777,6 +798,7 @@ impl AcpManager {
             antigravity_limit: std::sync::OnceLock::new(),
             mcp_registry: std::sync::OnceLock::new(),
             reopen_gates: Arc::default(),
+            starting_turns: Arc::default(),
             parent_activity: Mutex::new(None),
         }
     }
@@ -843,6 +865,7 @@ impl AcpManager {
             antigravity_limit: std::sync::OnceLock::new(),
             mcp_registry: std::sync::OnceLock::new(),
             reopen_gates: Arc::default(),
+            starting_turns: Arc::default(),
             parent_activity: Mutex::new(None),
         }
     }
@@ -871,6 +894,11 @@ impl AcpManager {
     ) -> Self {
         self.antigravity_agent = antigravity_agent;
         self
+    }
+
+    /// The prompts that no agent has yet.
+    pub(crate) fn starting_turns(&self) -> &Arc<crate::web::starting_turns::StartingTurns> {
+        &self.starting_turns
     }
 
     #[must_use]
@@ -1806,7 +1834,7 @@ impl AcpManager {
                     build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
                 // Prepend so the internal server is first in the agent's tool list.
                 let mut combined = internal;
-                combined.extend(mcp_servers);
+                combined.extend(only_the_hosts(mcp_servers));
                 (combined, Some(token))
             } else {
                 (mcp_servers, None)
@@ -2026,7 +2054,7 @@ impl AcpManager {
         self.host_plan_server
             .bind_reopen_session(&token, &session_id.0);
         let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
-        combined.extend(inherited);
+        combined.extend(only_the_hosts(inherited));
         let combined = inject_oauth_tokens(combined).await;
         if let Err(error) = gate_mcp_servers(&caps, &combined) {
             self.settle_reopen_plan_token(&session_id.0, Some(&token), false);
@@ -2215,7 +2243,7 @@ impl AcpManager {
             }
         };
         let mut combined = build_internal_plan_stdio(&agent_id.0, port, &token, &provisional_sid);
-        combined.extend(mcp_servers);
+        combined.extend(only_the_hosts(mcp_servers));
         // Count before OAuth injection. `inject_oauth_tokens` returns servers
         // that can carry bearer tokens. Logging that value, including its
         // length, is clear-text logging of the tokens.
@@ -2295,12 +2323,26 @@ impl AcpManager {
         let closed = send_command(&tx, |reply| AcpCommand::CloseSession { session_id, reply }).await;
         // A closed chat stops its orchestrated subagents, whatever the agent
         // answered: their own agents are private and would otherwise keep
-        // running unnoticed.
+        // running unnoticed. A chat that moved to another agent is not
+        // closed: only what this agent started or raised goes (#3485).
+        let moved = self.persistence.as_ref().is_some_and(|persistence| {
+            persistence.held_by_another(&closed_session, &agent_id.0)
+        });
+        if moved {
+            log::info!(
+                "[acp] agent {agent_id} closed its copy of session {}, which another agent holds",
+                crate::logging::redact_session_id(&closed_session)
+            );
+        }
         if let Some(engine) = crate::acp::orchestrator::installed() {
-            engine.chat_closed(&closed_session).await;
+            if moved {
+                engine.agent_left_chat(&closed_session, agent_id).await;
+            } else {
+                engine.chat_closed(&closed_session).await;
+            }
         }
         closed?;
-        self.release_session_tickets(&closed_session, None);
+        self.release_session_tickets(&closed_session, moved.then_some(agent_id));
         Ok(())
     }
 
@@ -2479,12 +2521,14 @@ impl AcpManager {
     }
 
     /// Cancel the active turn for a session, resolving pending permissions with
-    /// the `cancelled` outcome. No-op (Ok) if there is no active turn.
+    /// the `cancelled` outcome. A turn whose prompt the agent does not have yet
+    /// is not sent. No-op (Ok) if there is no active turn.
     pub async fn cancel_prompt(
         &self,
         agent_id: &AgentId,
         session_id: SessionId,
     ) -> Result<(), String> {
+        self.starting_turns.stop(&session_id.0, None);
         let tx = self.command_tx(agent_id)?;
         let cancelled_session = session_id.0.clone();
         let result = send_command(&tx, |reply| AcpCommand::CancelPrompt {
@@ -2510,13 +2554,15 @@ impl AcpManager {
         session_id: SessionId,
         turn_id: String,
     ) -> Result<bool, String> {
+        let was_starting = self.starting_turns.stop(&session_id.0, Some(&turn_id));
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::CancelPrompt {
+        let was_active = send_command(&tx, |reply| AcpCommand::CancelPrompt {
             session_id,
             turn_id: Some(turn_id),
             reply,
         })
-        .await
+        .await?;
+        Ok(was_active || was_starting)
     }
 
     /// Stop subagent `subagent_id` of chat `root_session_id`. Converges: a
@@ -2706,6 +2752,21 @@ impl AcpManager {
         send_command(&tx, |reply| AcpCommand::WaitTurnIdle { session_id, reply }).await
     }
 
+    /// The modes and options of an orchestrated sub-agent's session, as its
+    /// agent reports them now.
+    pub(crate) async fn reported_controls(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+    ) -> Result<Option<ReportedControls>, String> {
+        let tx = self.command_tx(agent_id)?;
+        send_command(&tx, |reply| AcpCommand::ReportedControls {
+            session_id,
+            reply,
+        })
+        .await
+    }
+
     /// Set the session's active mode.
     pub async fn set_mode(
         &self,
@@ -2713,6 +2774,18 @@ impl AcpManager {
         session_id: SessionId,
         mode_id: String,
     ) -> Result<(), String> {
+        self.switch_mode(agent_id, session_id, mode_id).await?;
+        Ok(())
+    }
+
+    /// [`Self::set_mode`]. Answers the modes the agent reported while it
+    /// switched: one that takes a switch may stay where it was.
+    pub(crate) async fn switch_mode(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        mode_id: String,
+    ) -> Result<Vec<String>, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetMode {
             session_id,
@@ -2746,6 +2819,21 @@ impl AcpManager {
         config_id: String,
         value: ConfigOptionValue,
     ) -> Result<Option<Vec<SessionConfigOption>>, String> {
+        let set = self
+            .switch_option(agent_id, session_id, config_id, value)
+            .await?;
+        Ok(set.options)
+    }
+
+    /// [`Self::set_config_option`], with the modes the agent reported while it
+    /// did so.
+    pub(crate) async fn switch_option(
+        &self,
+        agent_id: &AgentId,
+        session_id: SessionId,
+        config_id: String,
+        value: ConfigOptionValue,
+    ) -> Result<OptionSet, String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetConfigOption {
             session_id,
@@ -3157,6 +3245,14 @@ impl AcpManager {
         capture
     }
 
+    /// Let the test agent `agent_id` be the registry agent `config_id`.
+    #[cfg(test)]
+    pub(crate) fn set_test_agent_kind(&self, agent_id: &AgentId, config_id: &str) {
+        let mut agents = self.agents.lock();
+        let entry = agents.get_mut(agent_id).expect("an installed test agent");
+        entry.config_id = Some(config_id.to_string());
+    }
+
     #[cfg(test)]
     fn install_fake_driver_agent(
         &self,
@@ -3166,6 +3262,7 @@ impl AcpManager {
         capture: Option<Arc<Mutex<Vec<Vec<ContentBlock>>>>>,
     ) {
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
+        let (sinks, own_id) = (self.sinks.clone(), agent_id.clone());
         tokio::spawn(async move {
             while let Some(command) = command_rx.recv().await {
                 match command {
@@ -3177,6 +3274,22 @@ impl AcpManager {
                     }
                     AcpCommand::IsTurnActive { session_id, reply } => {
                         let _ = reply.send(Ok(driver.is_turn_active(&session_id.0)));
+                    }
+                    // Every switch works, and is told as the real loop does.
+                    AcpCommand::SetMode {
+                        session_id,
+                        mode_id,
+                        reply,
+                    } => {
+                        let event = events::ModeUpdateEvent {
+                            agent_id: own_id.clone(),
+                            session_id,
+                            current_mode_id: agent_client_protocol::schema::v1::SessionModeId::new(mode_id),
+                            available_modes: Vec::new(),
+                        };
+                        let chat = Some(event.session_id.0.as_str());
+                        events::fan_out(&sinks, chat, events::EVENT_MODE_UPDATE, &event);
+                        let _ = reply.send(Ok(Vec::new()));
                     }
                     // Story 10 (cross-client continuity): `IsEphemeralSession`
                     // → false (so the accepted `user_prompt` is the durable

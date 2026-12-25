@@ -53,6 +53,11 @@ pub struct ApprovalRequest {
     pub request_id: String,
     pub agent_id: String,
     pub session_id: String,
+    /// The turn that began the work the agent asked in: `crew-<turnId>` for a
+    /// group's turn or a hand-off. `None` when the host knows of no turn, and
+    /// in entries of older hosts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_id: Option<String>,
     pub member_id: Option<String>,
     pub created_at: u64,
     pub tool_call_id: String,
@@ -334,6 +339,12 @@ impl RequestStore {
         result
     }
 
+    /// The turn the request `id` was raised for. `None` when it is not here.
+    pub fn turn_of(&self, id: &str) -> Option<Option<String>> {
+        let ledger = self.ledger.lock();
+        ledger.requests.iter().find(|r| r.request_id == id).map(|r| r.turn_id.clone())
+    }
+
     pub fn is_expired(&self, id: &str) -> bool {
         self.ledger.lock().requests.iter().any(|r| r.request_id == id && r.state == RequestState::Expired)
     }
@@ -385,9 +396,10 @@ impl RequestStore {
         }
     }
 
-    /// Whether a group's or a routine's turn has to wait for an edit of chat
-    /// `session`: the edit belongs to the work the chat just did, and a queue
-    /// that is woken by each free chat would always be there first.
+    /// Whether a turn the crew starts, for a group, a routine or an idea, has
+    /// to wait for an edit of chat `session`: the edit belongs to the work the
+    /// chat just did, and a queue that is woken by each free chat would always
+    /// be there first.
     pub(super) fn edit_goes_first(&self, session: &str) -> bool {
         self.sending.lock().get(session).copied().unwrap_or(false)
     }

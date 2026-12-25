@@ -17,7 +17,13 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: mockInvoke }))
 vi.mock('./log-api', () => ({ logFrontendError: mockLog }))
 
 import { setActiveHostId } from './host-context'
-import { answersChange, needsNotice, telemetryApi, unsavedUsageRefusal } from './telemetry-api'
+import {
+  answersChange,
+  needsNotice,
+  reportChatsOpened,
+  telemetryApi,
+  unsavedUsageRefusal
+} from './telemetry-api'
 
 const FRESH: TelemetryView = {
   install_id: '3f9c2e71-8a4d-4b0e-9d6a-1c5f7e0ba21b',
@@ -109,6 +115,34 @@ describe('telemetry facade', () => {
     expect(url.replace(/^https?:\/\/[^/]+/, '')).toBe('/api/telemetry/onboarding-step')
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toEqual({ step: 'privacy', outcome: 'skipped' })
+  })
+
+  it('reports chat open times with the client that measured them', async () => {
+    const reply = { success: true, data: null }
+    mockIsTauriContext.mockReturnValue(true)
+    mockInvoke.mockResolvedValue(reply)
+    reportChatsOpened([120, 480])
+    expect(mockInvoke).toHaveBeenCalledWith('telemetry_chats_opened', {
+      report: { client: 'react-desktop', latencies_ms: [120, 480] }
+    })
+
+    mockIsTauriContext.mockReturnValue(false)
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      statusText: 'OK',
+      json: () => Promise.resolve(reply)
+    } as Response)
+    vi.stubGlobal('fetch', mockFetch)
+    reportChatsOpened([120])
+    await vi.waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1))
+    const [url, init] = mockFetch.mock.calls[0] as [string, RequestInit]
+    expect(url.replace(/^https?:\/\/[^/]+/, '')).toBe('/api/telemetry/chats-opened')
+    expect(JSON.parse(String(init.body))).toEqual({
+      client: 'react-web',
+      latencies_ms: [120],
+      page_age_ms: expect.any(Number)
+    })
   })
 
   it('returns the same results through the Tauri commands and /api/telemetry', async () => {

@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use serde::Serialize;
 
 use super::approvals::asks_less;
+use super::asking::{Asking, AsksView};
 use super::home::{let_go_stamp, parked_name_blocks, CrewHomes, LET_GO_DIR};
 use super::load::{load, settle_moves, Loaded};
 use super::model::{
@@ -38,6 +39,8 @@ pub struct CrewView {
     #[serde(flatten)]
     pub state: CrewState,
     pub roles: BTreeMap<String, String>,
+    /// How much "Ask me first" asks, by member and by agent.
+    pub asks: AsksView,
     /// Members whose ROLE.md is longer than the read cap; their `roles`
     /// entry is the start of the file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -69,7 +72,11 @@ pub struct CrewStore {
     /// old hire can never commit to the new one.
     last_hire: Mutex<u64>,
     committed_view: Mutex<CrewView>,
+    pub(super) asking: Asking,
     listeners: Mutex<Vec<Listener>>,
+    /// Fields because the store that tests share has room for all of them.
+    pub(super) max_members: usize,
+    pub(super) max_groups: usize,
 }
 
 pub(super) fn now_ms() -> u64 {
@@ -122,8 +129,11 @@ impl CrewStore {
         if read_only.is_none() {
             make_missing_homes(&state, &homes);
         }
-        let committed_view = Mutex::new(build_view(&state, &homes, &read_only));
+        let asking = Asking::open(data_dir, &state);
+        let asks = asking.view(&state);
+        let committed_view = Mutex::new(build_view(&state, &homes, &read_only, asks));
         Self {
+            asking,
             committed_view,
             requests: super::requests::RequestStore::open(data_dir),
             path,
@@ -142,6 +152,8 @@ impl CrewStore {
             ),
             state: Mutex::new(state),
             listeners: Mutex::new(Vec::new()),
+            max_members: MAX_MEMBERS,
+            max_groups: MAX_GROUPS,
         }
     }
 
@@ -174,7 +186,9 @@ impl CrewStore {
 
     /// Refresh only under the writer lock, after record and home mutations.
     fn refresh_view(&self) {
-        *self.committed_view.lock() = build_view(&self.state(), &self.homes, &self.read_only);
+        let state = self.state();
+        let asks = self.asking.view(&state);
+        *self.committed_view.lock() = build_view(&state, &self.homes, &self.read_only, asks);
     }
 
     /// Call `listener` with the new view after every change.
@@ -247,6 +261,16 @@ impl CrewStore {
         view
     }
 
+    /// Send the view when what it says about asking changed.
+    pub(super) fn announce_asks(&self) {
+        let _writer = self.writer.lock();
+        let asks = self.asking.view(&self.state());
+        let changed = asks != self.committed_view.lock().asks;
+        if changed {
+            self.announce();
+        }
+    }
+
     /// Add or replace the member with `member.id`. `role`, when given,
     /// becomes ROLE.md. The first upsert creates the home folder. The
     /// stored `createdAt` and `chatId` are kept. A new member may not take
@@ -290,10 +314,10 @@ impl CrewStore {
         if hired {
             self.refuse_a_let_go_id(&id, &next)?;
         }
-        if existing.is_none() && next.members.len() >= MAX_MEMBERS {
+        if existing.is_none() && next.members.len() >= self.max_members {
             return Err(CrewError::TooLarge {
                 what: "the crew (members)".into(),
-                limit: MAX_MEMBERS,
+                limit: self.max_members,
             });
         }
         member.created_at = existing
@@ -643,13 +667,13 @@ impl CrewStore {
         if changes {
             group.touch();
         }
-        let full = next.groups.len() >= MAX_GROUPS;
+        let full = next.groups.len() >= self.max_groups;
         match next.groups.iter_mut().find(|stored| stored.id == group.id) {
             Some(stored) => *stored = group,
             None if full => {
                 return Err(CrewError::TooLarge {
                     what: "the crew (groups)".into(),
-                    limit: MAX_GROUPS,
+                    limit: self.max_groups,
                 });
             }
             None => next.groups.push(group),
@@ -728,7 +752,12 @@ fn make_missing_homes(state: &CrewState, homes: &CrewHomes) {
     }
 }
 
-fn build_view(state: &CrewState, homes: &CrewHomes, read_only: &Option<String>) -> CrewView {
+fn build_view(
+    state: &CrewState,
+    homes: &CrewHomes,
+    read_only: &Option<String>,
+    asks: AsksView,
+) -> CrewView {
     let mut roles = BTreeMap::new();
     let mut truncated_roles = Vec::new();
     for member in &state.members {
@@ -744,6 +773,7 @@ fn build_view(state: &CrewState, homes: &CrewHomes, read_only: &Option<String>) 
     CrewView {
         state: state.clone(),
         roles,
+        asks,
         truncated_roles,
         read_only: read_only.is_some(),
         read_only_reason: read_only.clone(),

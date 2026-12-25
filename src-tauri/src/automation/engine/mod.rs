@@ -9,6 +9,7 @@ mod chat;
 mod control;
 mod executor;
 mod http;
+mod look;
 mod mcp;
 mod nodes;
 mod park;
@@ -27,17 +28,20 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 use super::agents::AgentRegistry;
+use super::initiative::{Hire, StartOutcome};
+use super::looks::is_look_graph;
 use super::mcp::{McpClient, McpTools, OnListingChanged, ProjectMcpServers};
 use super::model::{
     Automation, AutomationChanged, AutomationId, NodeSpec, Run, RunId, RunStatus, RunTrigger,
     Schedule, SettledStatus,
 };
 use super::routines::fixed_message;
-use super::scope::{Missed, Scope, MISSED_AFTER_MS};
+use super::scope::{Missed, Scope, MEMBER_PREFIX, MISSED_AFTER_MS};
 use super::secrets::Secrets;
 use super::store::{AutomationStore, ClaimOutcome, SettleOutcome, StoreResult};
-pub use chat::{MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
+pub use chat::{Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted};
 use executor::WalkResult;
+use look::PlanRead;
 use crate::acp::AcpManager;
 
 pub const TICK: Duration = Duration::from_secs(30);
@@ -126,6 +130,10 @@ pub struct Engine {
     /// Cancelled at shutdown; park timers stop on it.
     shutdown: CancellationToken,
     last_prune_at: Mutex<Option<i64>>,
+    /// Held while a look thinks: one at a time on the whole host.
+    thinking: tokio::sync::Semaphore,
+    /// How full each member's plan was when last read, for what Crew shows.
+    plan_reads: Mutex<HashMap<Hire, PlanRead>>,
 }
 
 impl Engine {
@@ -165,6 +173,8 @@ impl Engine {
             tasks: TaskTracker::new(),
             shutdown: CancellationToken::new(),
             last_prune_at: Mutex::new(None),
+            thinking: tokio::sync::Semaphore::new(1),
+            plan_reads: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -213,6 +223,7 @@ impl Engine {
         if let Err(error) = self.store.reconcile_stranded(now) {
             log::error!("[Automation] boot reconcile failed: {error}");
         }
+        self.settle_starts();
         self.arm_parked();
         self.fire_due(RunTrigger::CatchUp);
         self.prune(now);
@@ -222,6 +233,7 @@ impl Engine {
         self.resume_due();
         self.fire_due(RunTrigger::Scheduled);
         let now = self.now_ms();
+        self.expire_ideas(now);
         let due = self
             .last_prune_at
             .lock()
@@ -238,6 +250,62 @@ impl Engine {
         }
         if let Err(error) = self.store.prune_events(now) {
             log::warn!("[Automation] prune of seen items failed: {error}");
+        }
+        if let Err(error) = self.store.prune_ideas(now) {
+            log::warn!("[Automation] prune of ideas failed: {error}");
+        }
+    }
+
+    /// Ends the starts a dead process left unfinished. Until the chat was
+    /// read an idea stays `starting`: its turn may have run.
+    fn settle_starts(self: &Arc<Self>) {
+        let ideas = match self.store.starting_ideas() {
+            Ok(ideas) => ideas,
+            Err(error) => {
+                log::error!("[Automation] unfinished starts of ideas not read: {error}");
+                return;
+            }
+        };
+        for idea in ideas {
+            // Asked now, before anything gives the member another chat.
+            let turn = self
+                .member_chats
+                .as_ref()
+                .map(|chats| chats.find_turn(&idea.hire, idea.turn_id()));
+            let engine = Arc::clone(self);
+            self.tasks.spawn(async move {
+                let outcome = match turn {
+                    Some(turn) => turn.await,
+                    None => StartOutcome::Unknown,
+                };
+                let ended = engine.store.end_start(&idea.id, outcome, engine.now_ms());
+                match ended {
+                    Ok(ended) => {
+                        log::info!(
+                            "[Automation] the unfinished start of idea {} is now {:?}",
+                            ended.id,
+                            ended.state
+                        );
+                        engine.notify(&Scope::member_key(&ended.hire.member), None);
+                    }
+                    Err(error) => log::error!(
+                        "[Automation] the start of idea {} not ended: {error:?}",
+                        idea.id
+                    ),
+                }
+            });
+        }
+    }
+
+    /// Closes ideas nobody answered in time and tells whoever shows them.
+    fn expire_ideas(&self, now: i64) {
+        match self.store.expire_ideas(now) {
+            Ok(members) => {
+                for member in members {
+                    self.notify(&format!("{MEMBER_PREFIX}{member}"), None);
+                }
+            }
+            Err(error) => log::warn!("[Automation] old ideas not closed: {error}"),
         }
     }
 
@@ -447,6 +515,12 @@ impl Engine {
         only_slot: bool,
         cancel: CancellationToken,
     ) {
+        if is_look_graph(&run.graph) {
+            self.run_look(&run, &project_id, &cancel).await;
+            self.release_active(&run);
+            self.notify(&project_id, Some(&run.automation_id));
+            return;
+        }
         let dir = match self.root_of(&project_id) {
             // Crew shows a routine as its message, so nothing else may run.
             Ok(_)
@@ -696,6 +770,10 @@ mod approval_tests;
 mod chat_tests;
 #[cfg(test)]
 mod control_tests;
+#[cfg(test)]
+mod look_stop_tests;
+#[cfg(test)]
+mod look_tests;
 #[cfg(test)]
 mod mcp_tests;
 #[cfg(test)]

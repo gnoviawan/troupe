@@ -6,13 +6,17 @@ use serde_json::{json, Value};
 
 use super::agent_usage::{AgentUsage, TokenCounts};
 use super::catalog::{
-    catalog_json, event_docs_json, join_within, AgentFailure, AgentFailureClass, AgentKind,
-    AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat, McpSource,
-    OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier, UpdateStage,
-    Version, WriterFailure, CATALOG, WIRE_STRING_MAX,
+    catalog_json, event_docs_json, join_within, AcquisitionSource, AgentFailure, AgentFailureClass,
+    AgentKind, AgentSet, AgentStage, Arch, Channel, DailyPing, ExceptionReport, Heartbeat,
+    McpSource, OnboardingStep, Os, OwnerHash, StepOutcome, Surface, TelemetryEvent, Tier,
+    UpdateStage, Version, WriterFailure, CATALOG, VERSION_RE, WEBSITE_EVENTS, WIRE_STRING_MAX,
 };
+use super::chat_opens::ChatOpens;
+use super::client::ClientKind;
 use super::debug_image::DebugImage;
+use super::exception::FrontendError;
 use super::model_kind::ModelKind;
+use super::program::Program;
 use super::sender::{batch_body, Queued};
 use super::state::InstallId;
 
@@ -79,6 +83,9 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
             "connect_signed_up",
             "install_owner_observed",
             "onboarding_step",
+            "acquisition_answered",
+            "download_clicked",
+            "landing_viewed",
         ]),
         json!({
             "connect_host_linked": {
@@ -93,10 +100,22 @@ fn the_event_docs_name_each_tier_and_when_it_is_sent() {
                 "tier": "Troupe Connect account",
                 "sent_when": "Once, when you first sign in to Troupe Connect",
             },
+            "acquisition_answered": {
+                "tier": "Usage stats",
+                "sent_when": "Once, if you answer \"How did you hear about Troupe?\" in onboarding",
+            },
             "daily_ping": { "tier": "Anonymous ping", "sent_when": "Once per day (UTC)" },
             "install_owner_observed": {
                 "tier": "Usage stats",
                 "sent_when": "Once for each link of this computer to Troupe Connect",
+            },
+            "download_clicked": {
+                "tier": "Website visits",
+                "sent_when": "Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count",
+            },
+            "landing_viewed": {
+                "tier": "Website visits",
+                "sent_when": "Each page you open on usetroupe.dev, except the docs",
             },
             "telemetry_opted_out": {
                 "tier": "Usage stats",
@@ -138,11 +157,17 @@ fn the_catalog_lists_each_plain_event_with_exactly_its_properties() {
             "connect_signed_up": catalog["connect_signed_up"],
             "install_owner_observed": catalog["install_owner_observed"],
             "onboarding_step": catalog["onboarding_step"],
+            "acquisition_answered": catalog["acquisition_answered"],
+            "download_clicked": catalog["download_clicked"],
+            "landing_viewed": catalog["landing_viewed"],
         }),
         json!({
             "connect_host_linked": {},
             "connect_relay_session_started": {},
             "connect_signed_up": {},
+            "acquisition_answered": {
+                "source": ["github", "x", "youtube", "friend", "search", "newsletter", "other"],
+            },
             "daily_ping": {
                 "arch": ["x86_64", "aarch64", "other"],
                 "channel": ["stable", "nightly"],
@@ -151,6 +176,24 @@ fn the_catalog_lists_each_plain_event_with_exactly_its_properties() {
                 "version": "semver",
             },
             "install_owner_observed": { "owner_hash": "hex64" },
+            "download_clicked": {
+                "channel": ["stable", "nightly"],
+                "os": ["macos", "windows", "linux", "other"],
+                "page": [
+                    "home", "features", "pricing", "faq", "compare", "privacy", "terms",
+                    "testimonials", "other",
+                ],
+                "utm_campaign": "slug",
+                "utm_source": "slug",
+            },
+            "landing_viewed": {
+                "page": [
+                    "home", "features", "pricing", "faq", "compare", "privacy", "terms",
+                    "testimonials", "other",
+                ],
+                "utm_campaign": "slug",
+                "utm_source": "slug",
+            },
             "telemetry_opted_out": {},
             "onboarding_step": {
                 "step": ["welcome", "agents", "privacy", "project"],
@@ -161,6 +204,41 @@ fn the_catalog_lists_each_plain_event_with_exactly_its_properties() {
 }
 
 const OWNER_HASH: &str = "8f3b2a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a";
+
+#[test]
+fn website_events_are_never_host_events() {
+    for spec in WEBSITE_EVENTS {
+        assert_eq!(spec.tier, Tier::Website, "{}", spec.name);
+        assert!(
+            CATALOG.iter().all(|host| host.name != spec.name),
+            "{} is in both lists",
+            spec.name
+        );
+    }
+    assert!(CATALOG.iter().all(|spec| spec.tier != Tier::Website));
+}
+
+#[test]
+fn the_onboarding_answer_parses_only_listed_sources() {
+    for wire in AcquisitionSource::VALUES {
+        let source: AcquisitionSource = serde_json::from_value(json!(wire)).unwrap();
+        assert_eq!(source.as_str(), *wire);
+    }
+    for unlisted in ["tiktok", "YouTube", "", "https://example.com"] {
+        let parsed = serde_json::from_value::<AcquisitionSource>(json!(unlisted));
+        assert!(parsed.is_err(), "{unlisted}");
+    }
+}
+
+fn client_error() -> ExceptionReport {
+    let error = FrontendError {
+        client: Some(ClientKind::RuneWeb),
+        source: Some("window.onerror"),
+        message: "boom",
+        ..FrontendError::default()
+    };
+    ExceptionReport::frontend(&error, false).unwrap()
+}
 
 fn samples() -> Vec<TelemetryEvent> {
     vec![
@@ -186,9 +264,11 @@ fn samples() -> Vec<TelemetryEvent> {
         },
         TelemetryEvent::UpdateFailed {
             stage: UpdateStage::Check,
-            surface: Surface::Server,
         },
-        TelemetryEvent::AppStarted { startup_ms: 420 },
+        TelemetryEvent::AppStarted {
+            startup_ms: 420,
+            error_reports: false,
+        },
         TelemetryEvent::InstallFirstSeen {
             first_version: Version::current(),
         },
@@ -223,6 +303,12 @@ fn samples() -> Vec<TelemetryEvent> {
             step: OnboardingStep::Privacy,
             outcome: StepOutcome::Completed,
         },
+        TelemetryEvent::ChatOpensDaily(ChatOpens::none(
+            ClientKind::ReactWeb,
+            Program::current(Surface::Server),
+        )),
+        TelemetryEvent::Exception(client_error()),
+        TelemetryEvent::AcquisitionAnswered(AcquisitionSource::Youtube),
     ]
 }
 
@@ -246,7 +332,14 @@ fn the_error_rows_list_their_property_types() {
     let catalog = catalog_json();
     assert_eq!(
         catalog["$exception"],
-        json!({ "$debug_images": "debug_images", "$exception_list": "exception_list" })
+        json!({
+            "$debug_images": "debug_images",
+            "$exception_list": "exception_list",
+            "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+            "os": ["macos", "windows", "linux", "other"],
+            "surface": ["desktop", "server"],
+            "version": "semver",
+        })
     );
     assert_eq!(catalog["agent_failed"]["fingerprint"], json!("string"));
     assert_eq!(
@@ -255,15 +348,123 @@ fn the_error_rows_list_their_property_types() {
     );
     assert_eq!(
         catalog["writer_unhealthy"],
-        json!({ "reason": ["disk_full", "io", "other"] })
+        json!({
+            "os": ["macos", "windows", "linux", "other"],
+            "reason": ["disk_full", "io", "other"],
+            "surface": ["desktop", "server"],
+            "version": "semver",
+        })
     );
     assert_eq!(
         catalog["update_failed"],
         json!({
+            "os": ["macos", "windows", "linux", "other"],
             "stage": ["check", "download", "install"],
             "surface": ["desktop", "server"],
+            "version": "semver",
         })
     );
+}
+
+const EVENTS_WITH_A_PROGRAM: [&str; 6] = [
+    "$exception",
+    "agent_failed",
+    "app_started",
+    "chat_opens_daily",
+    "update_failed",
+    "writer_unhealthy",
+];
+
+#[test]
+fn the_health_events_name_their_program_with_the_types_of_the_ping() {
+    let catalog = catalog_json();
+    let ping = &catalog["daily_ping"];
+    for event in EVENTS_WITH_A_PROGRAM {
+        for key in ["version", "os", "surface"] {
+            assert_eq!(catalog[event][key], ping[key], "{event} {key}");
+        }
+    }
+    let others = CATALOG.iter().filter(|spec| {
+        spec.name != "daily_ping" && !EVENTS_WITH_A_PROGRAM.contains(&spec.name)
+    });
+    for spec in others {
+        assert!(!spec.allows("version"), "{}", spec.name);
+    }
+    assert_eq!(catalog["app_started"]["error_reports"], "boolean");
+}
+
+fn queued_by(version: &str, event: TelemetryEvent) -> Value {
+    let program = Program {
+        version: Version::parse(version),
+        ..Program::current(Surface::Server)
+    };
+    let queued = Queued {
+        program,
+        ..Queued::new(event, InstallId::mint(), Utc::now())
+    };
+    queued.to_wire()["properties"].clone()
+}
+
+#[test]
+fn the_version_never_changes_how_an_error_is_grouped() {
+    for event in samples() {
+        if event.tier() != Tier::Errors {
+            continue;
+        }
+        let mut older = queued_by("0.8.0", event.clone());
+        let newer = queued_by("0.9.0", event);
+        assert_ne!(older, newer);
+        older["version"] = newer["version"].clone();
+        assert_eq!(older, newer, "the version is one property and nothing else");
+    }
+}
+
+#[test]
+fn a_version_parses_only_in_the_form_the_ingest_takes() {
+    for good in ["0.7.0", "0.8.1234", "1.0.0-rc.2", "0.0.1", "1.2.3-nightly"] {
+        let version = Version::parse(good);
+        assert_eq!(version.as_ref().map(Version::as_str), Some(good));
+    }
+    for bad in [
+        "",
+        "0.8",
+        "v0.8.0",
+        "0.8.0 ",
+        "0.8.0\n",
+        "0.8.0 alice",
+        "0.8.0-",
+        "0.8.0-/home/alice",
+        "0.8.0-nightly.20261223/alice",
+        "123456.0.0",
+        "123456.0.0-nightly.20261223.45.gabcdef1",
+        "unknown build",
+        "/home/alice",
+        "\u{0661}.0.0",
+    ] {
+        assert_eq!(Version::parse(bad), None, "{bad:?}");
+    }
+    assert_eq!(
+        Version::parse(env!("CARGO_PKG_VERSION")),
+        Some(Version::current())
+    );
+}
+
+#[test]
+fn a_stamped_version_is_shortened_to_one_the_ingest_takes() {
+    for (stamped, short) in [
+        ("0.8.0-nightly.20261223.45.gabcdef1", "0.8.0-nightly"),
+        ("0.0.0-dispatch.123", "0.0.0"),
+        ("0.8.0-rc.1+build.7", "0.8.0-rc"),
+        ("0.8.0+build", "0.8.0"),
+        ("0.8.0-nightly-alice", "0.8.0"),
+    ] {
+        let version = Version::parse(stamped).expect(stamped);
+        assert_eq!(version.as_str(), short);
+        assert!(VERSION_RE.is_match(version.as_str()), "{short}");
+        assert_eq!(Version::parse(short), Some(version));
+    }
+    let nightly = Version::parse("0.8.0-nightly.20261223.45.gabcdef1").unwrap();
+    assert_eq!(Channel::of(&nightly), Channel::Nightly);
 }
 
 #[test]
@@ -309,15 +510,21 @@ fn every_event_emits_exactly_the_keys_its_catalog_row_allows() {
     let names: BTreeSet<_> = samples.iter().map(TelemetryEvent::name).collect();
     let catalog: BTreeSet<_> = CATALOG.iter().map(|spec| spec.name).collect();
     assert_eq!(names, catalog, "every catalog row needs a sample here");
-    for event in samples {
-        let emitted: BTreeSet<String> = event.properties().keys().cloned().collect();
-        let allowed: BTreeSet<String> = event
-            .spec()
+    for spec in CATALOG {
+        let emitted: BTreeSet<String> = samples
+            .iter()
+            .filter(|event| event.name() == spec.name)
+            .flat_map(|event| {
+                let wire = queued_by("0.8.0", event.clone());
+                wire.as_object().unwrap().keys().cloned().collect::<Vec<_>>()
+            })
+            .collect();
+        let allowed: BTreeSet<String> = spec
             .properties
             .iter()
             .map(|(key, _)| (*key).to_string())
             .collect();
-        assert_eq!(emitted, allowed, "{}", event.name());
+        assert_eq!(emitted, allowed, "{}", spec.name);
     }
 }
 
@@ -341,7 +548,7 @@ fn a_ping_batch_carries_the_wire_shape_the_ingest_expects() {
     };
     let install_id = InstallId::mint();
     let at = Utc.with_ymd_and_hms(2026, 12, 20, 9, 30, 0).unwrap();
-    let queued = Queued::new(TelemetryEvent::DailyPing(ping), install_id, at);
+    let queued = Queued::new(TelemetryEvent::DailyPing(ping.clone()), install_id, at);
     let body: Value = serde_json::from_slice(&batch_body(std::slice::from_ref(&queued))).unwrap();
 
     assert_eq!(

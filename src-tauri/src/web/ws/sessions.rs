@@ -195,7 +195,9 @@ pub(super) async fn handle_list_persisted_sessions(
     // Host-owned history (CAP-2): both desktop shared-live and the standalone
     // server serve the file-backed `SessionPersistence` index.
     match relay.persistence() {
-        Some(persistence) => ok_with_payload(id, &persistence.list_sessions()),
+        Some(persistence) => {
+            ok_with_payload(id, &crate::crew::listing::list_sessions(&persistence))
+        }
         None => WsReply::err(
             id,
             WsErrorCode::Unsupported,

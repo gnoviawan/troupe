@@ -781,6 +781,7 @@ pub fn user_prompt_text(payload: &Value) -> Option<String> {
 const TOOL_PILL_LABELS: &[(&str, &str)] = &[
     ("the browser tool", "Browser"),
     ("the canvas tools", "Canvas"),
+    ("the computer use tools", "Computer Use"),
     ("the automation tools", "Automations"),
     ("the subagent tools", "Orchestrate"),
 ];
@@ -907,3 +908,7 @@ mod subagent_props_tests;
 #[cfg(test)]
 #[path = "normalize_fold_props_tests.rs"]
 mod fold_props_tests;
+
+#[cfg(test)]
+#[path = "normalize_tool_title_props_tests.rs"]
+mod tool_title_props_tests;

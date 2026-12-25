@@ -926,8 +926,11 @@ pub fn transcript_on<S: 'static>(
         .key(format!("chat-rows-{session_id}"))
         // The messages' text is one selection, as a web page's paragraphs are.
         .selection_group(true)
-        .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, _tx: &mut rune::Tx| {
-            let selected = change.selection().and_then(|selection| {
+        .on_selection_change(move |s: &mut S, change: &rune::SelectionChange, tx: &mut rune::Tx| {
+            // While a handler's change waits for its commit, Rune reports only where the selection
+            // starts and ends, and the event's `Tx` has the text. Without it this is no clear.
+            let selection = change.selection().or_else(|| change.virtual_document_selection().and(tx.text_selection()));
+            let selected = selection.and_then(|selection| {
                 selection_context(selection).map(|context| Selected {
                     context,
                     dragging: change.dragging(),

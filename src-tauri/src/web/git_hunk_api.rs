@@ -67,13 +67,14 @@ impl HunkOp {
 /// Map a `git_stage_hunk` / `git_unstage_hunk` error string to a stable code.
 ///
 /// Classification keys off the exact validation strings in
-/// `git_tracker::commands` and the `git apply` failure text; anything else
+/// `git_tracker::hunk_patch` and the `git apply` failure text; anything else
 /// (spawn/wait errors, task panics, unknown stderr) falls back to the
 /// per-op code.
 pub(crate) fn classify_hunk_error(op: HunkOp, err: &str) -> &'static str {
     if err.starts_with("Refusing hunk patch for unsafe path")
         || (err.starts_with("Hunk patch path '") && err.contains("does not match expected"))
         || err.starts_with("Hunk patch is missing its --- or +++ header")
+        || err.starts_with("Hunk patch has ")
     {
         "INVALID_HUNK_PATCH"
     } else if err.starts_with("git apply timed out after") {

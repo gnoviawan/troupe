@@ -8,10 +8,12 @@ use axum::Router;
 use chrono::Utc;
 use serde_json::{json, Value};
 
+use super::catalog::Os;
 use super::crash::{self, CrashDrain, CrashRecord, MAX_AGE, MAX_FILES};
 use super::sender::Transport;
 use super::spool;
 use super::state::InstallId;
+use super::tests::{a_panic, grant_errors, open_without_off_switch};
 
 const INSTALL_ID: &str = "6f1c2a52-6f2e-4e43-9d4b-3f1f0e6e2a11";
 
@@ -64,6 +66,66 @@ fn record(age_ms: i64, tag: &str) -> CrashRecord {
         captured_at_ms: Utc::now().timestamp_millis() - age_ms,
         event: event(tag),
     }
+}
+
+/// The one crash record that a panic of this build leaves.
+fn recorded_panic(dir: &std::path::Path) -> CrashRecord {
+    let telemetry = open_without_off_switch(dir);
+    grant_errors(&telemetry);
+    crash::record(&telemetry, &a_panic());
+    let files: Vec<_> = std::fs::read_dir(dir.join("spool"))
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| crash::is_crash_file(path))
+        .collect();
+    let [file] = files.as_slice() else {
+        panic!("one crash file, got {files:?}");
+    };
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+/// What the next start sends for `record`.
+async fn sent_for(mut record: CrashRecord) -> Value {
+    record.event["distinct_id"] = json!(INSTALL_ID);
+    let dir = tempfile::tempdir().unwrap();
+    crash::write(dir.path(), &record).unwrap();
+    let (ingest, transport) = ingest(200).await;
+    crash::drain(dir.path(), &transport, current_id).await;
+    let bodies = ingest.bodies.lock();
+    assert_eq!(bodies.len(), 1);
+    bodies[0]["batch"][0]["properties"].clone()
+}
+
+#[tokio::test]
+async fn a_crash_of_one_version_that_the_next_one_sends_names_the_version_that_crashed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = recorded_panic(dir.path());
+    let properties = &mut record.event["properties"];
+    assert_eq!(properties["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(properties["os"], Os::current().as_str());
+    assert_eq!(properties["surface"], "server");
+
+    // As if an older version, a desktop app, had written the file.
+    properties["version"] = json!("0.0.9");
+    properties["os"] = json!("other");
+    properties["surface"] = json!("desktop");
+    let expected = properties.clone();
+
+    assert_eq!(sent_for(record).await, expected);
+}
+
+#[tokio::test]
+async fn a_crash_file_from_before_versions_were_recorded_is_sent_without_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = recorded_panic(dir.path());
+    let properties = record.event["properties"].as_object_mut().unwrap();
+    for key in ["version", "os", "surface"] {
+        properties.remove(key).unwrap();
+    }
+    let expected = Value::Object(properties.clone());
+
+    assert_eq!(sent_for(record).await, expected);
 }
 
 fn crash_files(dir: &std::path::Path) -> usize {

@@ -14,6 +14,7 @@ use crate::acp::subagents::{
     SubagentState, SubagentStop, SubagentTranscript, SubagentUsage, SubagentWorkspace,
     SubagentWorkspaceMode, MAX_TEXT_CHARS,
 };
+use crate::acp::work_turn::WorkTurn;
 
 /// Settled runs kept per chat; the durable chat history outlives the entry.
 const MAX_SETTLED_PER_CHAT: usize = 64;
@@ -234,6 +235,8 @@ pub(crate) struct ChildRun {
     pub(crate) parent_run: Option<RunId>,
     /// 1 = the chat's agent spawned it directly.
     pub(crate) depth: u8,
+    /// The chat turn the run works for.
+    pub(crate) work: WorkTurn,
     pub(crate) identity: SubagentAgent,
     /// Profile id resolved at start; re-checked against current settings on resume.
     pub(crate) profile_id: String,

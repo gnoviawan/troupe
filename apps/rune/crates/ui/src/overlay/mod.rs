@@ -11,8 +11,8 @@
 //! - Rune's modal stack (`El::modal`) traps focus in the top surface, makes the rest inert,
 //!   hands Escape and presses outside to the top surface only, and returns focus to where it
 //!   was when the surface opened.
-//! - [`corner`] hangs a surface from a point every modal surface carries, which keeps it
-//!   pressable above the top modal.
+//! - [`corner`] hangs a surface at the window's corner and exempts it from the modal stack, so
+//!   it takes presses above the top modal. Tab stays in the modal.
 //! - [`Overlays`] is the app's back stack of open keys. A surface's close handler closes its
 //!   own key, so Escape closes one surface at a time, top first.
 //! - [`history`] maps that stack to the browser's history in the web build.
@@ -76,39 +76,40 @@ pub const PANELS: OverlayTarget = OverlayTarget::new("panels");
 
 /// Mounts `layer` above `base`, in paint and hit order: what is pushed last draws on top.
 pub fn root(base: El, layer: Vec<El>) -> El {
+    // Of two open modals, Rune takes keys and presses for the one painted last. While paint order
+    // and tree order agree it keeps no paint order and compares node slots instead, and a slot is
+    // reused, so a menu could lose to the dialog under it. This point draws nothing: last in the
+    // tree and first in paint, it makes Rune keep the order whenever the layer holds something.
     let point = el().key(CORNER_POINT).pin(None, None, Some(CORNER_INSET), Some(CORNER_INSET)).a11y_hidden();
+    let point = if layer.is_empty() { point } else { point.paint_order(-1) };
     let panels = el().key("overlay-panels").pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).overlay_target(PANELS);
-    el().key("overlay-root").w_full().h_full().child(point).child(base.w_full().h_full()).child(panels).children(layer)
+    el().key("overlay-root").w_full().h_full().child(base.w_full().h_full()).child(panels).children(layer).child(point)
 }
 
 /// How far a [`corner`] surface sits from the window's right and bottom edges (`right-4 bottom-4`).
 pub const CORNER_INSET: f32 = 16.0;
 
-/// The key of the point [`corner`] surfaces hang from. [`root`] puts it first, at the window's
-/// corner, so an anchor lookup finds that one; every modal surface carries a copy too, which
-/// brings what hangs from it into the modal's input scope.
+/// The key of the point [`corner`] surfaces hang from, which [`root`] puts at the window's corner.
 const CORNER_POINT: &str = "overlay-corner-point";
 
 /// Puts `e` at the window's bottom-right corner, [`CORNER_INSET`] in, over the rest of the layer
-/// (push it last). Rune's modal stack makes everything outside the top modal inert, except the
-/// overlays anchored inside it: `e` hangs from the corner point, which every modal surface
-/// carries, so it takes presses while a modal is open, and the modal keeps focus, typing and
-/// Escape, as React's `z-60` Computer Use corner host sits above its `z-50` dialogs.
+/// (push it last). Rune's modal stack makes everything outside the top modal inert, and `e` is
+/// exempt: it takes presses while a modal is open, and the modal keeps focus, typing and Escape,
+/// as React's `z-60` Computer Use corner host sits above its `z-50` dialogs. A press on a control
+/// in `e` still focuses it unless the control has `preserve_focus_on_press` too.
 pub fn corner(e: El) -> El {
-    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0)
+    e.anchored(CORNER_POINT, Side::Top, Align::End, 0.0).modal_exempt(true).preserve_focus_on_press(true)
 }
 
 thread_local! {
     static MODAL_BUILT: Cell<bool> = const { Cell::new(false) };
 }
 
-/// [`El::modal`] for every modal surface the views build: it carries the corner point, so a
-/// [`corner`] surface stays pressable above it, and it is noted for [`take_modal_built`], as
-/// Rune has no query for an open modal.
+/// [`El::modal`] for every modal surface the views build: it is noted for [`take_modal_built`],
+/// as Rune has no query for an open modal.
 pub fn modal<S: 'static>(e: El, click_outside: bool, dismiss: impl Fn(&mut S) + 'static) -> El {
     MODAL_BUILT.with(|m| m.set(true));
-    let point = el().key(CORNER_POINT).absolute(0.0, 0.0).a11y_hidden();
-    e.child(point).modal(click_outside, dismiss)
+    e.modal(click_outside, dismiss)
 }
 
 /// [`modal`] as a method, for a surface built in one chain.

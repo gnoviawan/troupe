@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use crate::acp::orchestrator::run::{CallerRef, RunId, StartRequest};
 use crate::acp::subagents::SubagentWorkspaceMode;
+use crate::acp::work_turn::WorkTurn;
 
 /// Unsettled graph tasks one chat may hold at once.
 pub(crate) const MAX_UNSETTLED_TASKS: usize = 32;
@@ -108,6 +109,7 @@ pub struct TaskSnapshot {
 /// Everything the engine needs for one start attempt.
 pub(crate) struct PlannedTask {
     pub(crate) caller: CallerRef,
+    pub(crate) work: WorkTurn,
     pub(crate) request: StartRequest,
 }
 
@@ -194,6 +196,8 @@ impl std::fmt::Display for TaskGraphError {
 struct GraphTask {
     spec: TaskSpec,
     caller: CallerRef,
+    /// The chat turn that created it.
+    work: WorkTurn,
     depends_on: Vec<TaskId>,
     state: TaskState,
     run: Option<RunId>,
@@ -326,6 +330,7 @@ impl TaskGraph {
                 id.clone(),
                 GraphTask {
                     spec,
+                    work: WorkTurn::of_chat(&owner.session.0),
                     caller: owner,
                     depends_on,
                     state: if dead_dependency {
@@ -381,6 +386,7 @@ impl TaskGraph {
         let task = self.tasks.get(task_id)?;
         (task.state == TaskState::Queued).then(|| PlannedTask {
             caller: task.caller.clone(),
+            work: task.work.clone(),
             request: StartRequest {
                 agent: task.spec.agent.clone(),
                 task: self.prompt_for(task),

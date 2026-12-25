@@ -115,6 +115,7 @@ impl WakeHarness {
             created_ms: 1,
             workspace,
             base_commit: None,
+            work: Default::default(),
             body: RunBody::Live {
                 child_agent: AgentId(format!("agent-child-{}", run.as_str())),
                 session: SessionId(format!("child-sess-{}", run.as_str())),
@@ -752,6 +753,7 @@ fn format_wake_prompt_truncates_utf8_safely_and_includes_workspace_metadata() {
             agent_name: "Codex".to_string(),
             agent_id: "agent-child-test".to_string(),
             config_id: Some("codex-acp".to_string()),
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some(long_result),
@@ -827,6 +829,7 @@ fn retry_backs_off_to_a_cap_and_resets_on_an_accepted_prompt() {
             agent_name: "Codex".to_string(),
             agent_id: "agent-child-test".to_string(),
             config_id: Some("codex-acp".to_string()),
+            work: Default::default(),
         },
         state: RunState::Completed,
         result: Some("done".to_string()),
@@ -1207,6 +1210,7 @@ fn acknowledgement_drops_only_settled_notices_and_messages_never_dedupe() {
         agent_name: "A".to_string(),
         agent_id: "agent-child-a".to_string(),
         config_id: None,
+        work: Default::default(),
     };
     assert!(wake.enqueue(
         CHAT,
@@ -1230,4 +1234,32 @@ fn acknowledgement_drops_only_settled_notices_and_messages_never_dedupe() {
         2,
         "reading the run's result does not acknowledge its messages"
     );
+}
+
+/// The notice holds the turn, so it does not matter that the ledger keeps only
+/// a chat's newest settled runs.
+#[test]
+fn a_wake_keeps_the_rule_of_a_run_the_ledger_dropped() {
+    let notice = |turn: Option<&str>| WakeNotice::Message {
+        run: WakeRun {
+            run_id: RunId::mint(),
+            title: "T".to_string(),
+            agent_name: "A".to_string(),
+            agent_id: "agent-child-a".to_string(),
+            config_id: None,
+            work: WorkTurn::new(turn.map(str::to_string)),
+        },
+        message: "done".to_string(),
+    };
+    let group = Some("crew-1");
+    let own = Some("own-1");
+    let all_own = [notice(own), notice(Some("own-2"))];
+    assert_eq!(asks_as(&all_own).as_deref(), own);
+    // The run of an unknown turn may be a group's: it does not get the rule
+    // of the member's own work.
+    assert_eq!(asks_as(&[notice(None), notice(own)]), None);
+    assert_eq!(asks_as(&[notice(own), notice(None)]), None);
+    assert_eq!(asks_as(&[notice(None), notice(group)]).as_deref(), group);
+    let both = [notice(own), notice(group)];
+    assert_eq!(asks_as(&both).as_deref(), group);
 }

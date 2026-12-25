@@ -143,7 +143,7 @@ fn search_bar(s: &State, t: &'static Tokens) -> El {
         .on_edit_menu(|s: &mut State| &mut s.ssh.query)
         .on_input_key(|s: &mut State, key, tx| match key.key {
             Key::Escape if !s.ssh.query.text.is_empty() => {
-                s.ssh.query = TextEdit::default();
+                s.ssh.query.clear();
                 true
             }
             Key::Down => {

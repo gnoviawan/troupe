@@ -1,0 +1,302 @@
+//! A crew member's permission requests through the production driver: which
+//! turn the ledger says raised one, that a turn for a group which asks takes
+//! the member's `AllowAll` away, and which calls of the host's own tools ask.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use parking_lot::Mutex;
+use serde_json::{json, Value};
+
+use super::*;
+use crate::acp::orchestrator::SubagentApprovals;
+use crate::crew::MemberId;
+use crate::web::sink::{AcpEvent, EventSink};
+
+#[path = "crew_rooms_loop_tests.rs"]
+mod crew_rooms_loop_tests;
+
+/// Asks for one tool per prompt, the one the prompt names, and ends the turn
+/// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
+/// after its turn, once the file `go` is in the folder of the session.
+const MOCK_MEMBER: &str = r#"
+import json, os, sys, time
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+calls = {
+    "edit": {"kind": "edit", "title": "Edit notes", "rawInput": {"file_path": "notes.md"},
+             "_meta": {"claudeCode": {"toolName": "Edit"}}},
+    "host-tool": {"kind": "other", "title": "mcp__troupe__crew_hand_off", "rawInput": {},
+                  "_meta": {"claudeCode": {"toolName": "mcp__troupe__crew_hand_off",
+                            "mcpServer": {"name": "troupe", "source": "dynamic"}}}},
+    "users-tool": {"kind": "other", "title": "mcp__troupe__crew_hand_off", "rawInput": {},
+                   "_meta": {"claudeCode": {"toolName": "mcp__troupe__crew_hand_off",
+                             "mcpServer": {"name": "troupe", "source": "user"}}}},
+    "codex-tool": {"kind": "execute", "title": "mcp.troupe.crew_hand_off",
+                  "rawInput": {"server": "troupe", "tool": "crew_hand_off", "arguments": {}},
+                  "_meta": {"is_mcp_tool_call": True}},
+}
+homes = {}
+
+def wait(session):
+    go = os.path.join(homes[session], "go")
+    for _ in range(6000):
+        if os.path.exists(go):
+            os.remove(go)
+            return
+        time.sleep(0.01)
+
+pending_prompt = None
+count = 0
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    method, rid = msg.get("method"), msg.get("id")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": rid, "result": {
+            "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+    elif method == "session/new":
+        home = msg["params"]["cwd"]
+        session = home.rsplit("/", 1)[-1]
+        homes[session] = home
+        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
+    elif method == "session/prompt":
+        session = msg["params"]["sessionId"]
+        tool = msg["params"]["prompt"][0]["text"]
+        ended = {"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}}
+        if tool == "held":
+            wait(session)
+            send(ended)
+            continue
+        if tool == "late":
+            send(ended)
+            wait(session)
+        count += 1
+        call = calls["edit" if tool == "late" else tool]
+        send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
+              dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
+        send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
+              "params": {"sessionId": session,
+                         "toolCall": {"toolCallId": "call-%d" % count, "kind": call["kind"],
+                                      "_meta": call["_meta"]},
+                         "options": [{"optionId": "allow", "name": "Allow",
+                                      "kind": "allow_once"}]}})
+        pending_prompt = None if tool == "late" else rid
+    elif "result" in msg and rid == 900 + count and pending_prompt is not None:
+        outcome = msg["result"].get("outcome", {})
+        reason = "end_turn" if outcome.get("optionId") == "allow" else "refusal"
+        send({"jsonrpc": "2.0", "id": pending_prompt, "result": {"stopReason": reason}})
+"#;
+
+#[derive(Default)]
+struct Asked(Mutex<Vec<Value>>);
+
+impl EventSink for Asked {
+    fn emit(&self, event: &AcpEvent) {
+        if event.type_ == "acp:permission_request" {
+            self.0.lock().push(event.payload.clone());
+        }
+    }
+}
+
+struct Member {
+    acp: Arc<AcpManager>,
+    agent: AgentId,
+    chat: SessionId,
+    asked: Arc<Asked>,
+    dir: tempfile::TempDir,
+}
+
+async fn spawn(acp: &AcpManager, dir: &std::path::Path) -> AgentId {
+    let python = super::real_loop_tests::find_python().expect("python3 on PATH");
+    let script = dir.join("agent.py");
+    std::fs::write(&script, MOCK_MEMBER).expect("script");
+    let spawned = acp
+        .spawn(AgentConfig {
+            config_id: None,
+            name: "mock".to_string(),
+            command: python.to_string(),
+            args: vec!["-u".to_string(), script.to_string_lossy().into_owned()],
+            env: HashMap::new(),
+            allow_terminal: false,
+        })
+        .await;
+    spawned.expect("mock agent").agent_id
+}
+
+fn said(tool: &str) -> Vec<ContentBlock> {
+    vec![ContentBlock::Text(
+        agent_client_protocol::schema::v1::TextContent::new(tool),
+    )]
+}
+
+impl Member {
+    /// A member that is allowed everything, with its home chat on a real
+    /// connection.
+    async fn start(name: &str) -> Self {
+        Self::start_with(name, vec![]).await
+    }
+
+    /// [`Self::start`] on a manager that also tells `sinks`.
+    async fn start_with(name: &str, sinks: Vec<Arc<dyn EventSink>>) -> Self {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let home = dir.path().join(format!("{name}-chat"));
+        std::fs::create_dir(&home).expect("home");
+        let asked = Arc::new(Asked::default());
+        let mut all: Vec<Arc<dyn EventSink>> = vec![asked.clone()];
+        all.extend(sinks);
+        let acp = Arc::new(AcpManager::new(all));
+        let agent = spawn(&acp, dir.path()).await;
+        let created = acp
+            .new_session_with_context(
+                &agent,
+                home.to_string_lossy().into_owned(),
+                vec![],
+                SessionCreationContext::default(),
+            )
+            .await
+            .expect("home chat");
+
+        let crew = crate::crew::installed_for_test();
+        let mut member = crate::crew::test_member(name);
+        member.approvals = SubagentApprovals::AllowAll;
+        let view = crew.upsert_member(member, None).expect("member");
+        let hire = view.state.member(name).expect("member").created_at;
+        let id = MemberId::parse(name).expect("id");
+        crew.set_member_chat(&id, hire, Some(&created.session_id.0))
+            .expect("member chat");
+        Self {
+            acp,
+            agent,
+            chat: created.session_id,
+            asked,
+            dir,
+        }
+    }
+
+    fn prompt(
+        &self,
+        tool: &str,
+        turn: &str,
+    ) -> tokio::task::JoinHandle<Result<StopReason, String>> {
+        let (acp, agent, chat) = (self.acp.clone(), self.agent.clone(), self.chat.clone());
+        let content = said(tool);
+        let turn = Some(turn.to_string());
+        tokio::spawn(async move {
+            let started = acp.start_prompt(&agent, chat, content, turn, None).await?;
+            acp.wait_prompt(started).await
+        })
+    }
+
+    async fn asked(&self) -> Value {
+        for _ in 0..2000 {
+            if let Some(request) = self.asked.0.lock().first() {
+                return request.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("the member did not ask");
+    }
+
+    /// The turn and state of every ledger entry of this chat.
+    fn ledger(&self) -> Vec<Value> {
+        let view = crate::crew::installed_for_test().requests.view();
+        let requests = view["requests"].as_array().expect("requests");
+        requests
+            .iter()
+            .filter(|request| request["sessionId"] == self.chat.0.as_str())
+            .map(|request| json!([request["turnId"], request["state"]]))
+            .collect()
+    }
+}
+
+async fn ended(turn: tokio::task::JoinHandle<Result<StopReason, String>>) -> StopReason {
+    tokio::time::timeout(Duration::from_secs(30), turn)
+        .await
+        .expect("turn bounded")
+        .expect("prompt task alive")
+        .expect("turn completes")
+}
+
+/// The transcripts are not open on this host, so what the group says about
+/// the turn is unknown.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_allowed_everything_still_asks_in_a_groups_turn() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let member = Member::start("loop-group").await;
+    let turn_id = format!("crew-{}", uuid::Uuid::new_v4());
+    let turn = member.prompt("edit", &turn_id);
+    let request = member.asked().await;
+    assert_eq!(request["turnId"], turn_id);
+    assert_eq!(member.ledger(), [json!([turn_id, "pending"])]);
+    let request_id = request["requestId"]
+        .as_str()
+        .expect("request id")
+        .to_string();
+    member
+        .acp
+        .respond_permission(&member.agent, request_id, Some("allow".to_string()))
+        .await
+        .expect("permission answered");
+    assert_eq!(ended(turn).await, StopReason::EndTurn);
+    let _ = member.acp.kill(&member.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_member_allowed_everything_does_not_ask_in_its_own_chat() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let member = Member::start("loop-own").await;
+    assert_eq!(
+        ended(member.prompt("edit", "own-turn")).await,
+        StopReason::EndTurn
+    );
+    assert!(member.asked.0.lock().is_empty());
+    assert_eq!(member.ledger(), [json!(["own-turn", "auto_allowed"])]);
+    let _ = member.acp.kill(&member.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hand_off_in_a_groups_turn_does_not_ask_and_is_not_recorded() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let member = Member::start("loop-hand-off").await;
+    let turn_id = format!("crew-{}", uuid::Uuid::new_v4());
+    assert_eq!(
+        ended(member.prompt("host-tool", &turn_id)).await,
+        StopReason::EndTurn
+    );
+    assert!(member.asked.0.lock().is_empty());
+    assert!(member.ledger().is_empty());
+    let _ = member.acp.kill(&member.agent).await;
+}
+
+/// Nothing says that these calls are for the host's own server.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hand_off_the_host_cannot_place_asks_in_a_groups_turn() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    for tool in ["users-tool", "codex-tool"] {
+        let member = Member::start(&format!("loop-{tool}")).await;
+        let turn_id = format!("crew-{}", uuid::Uuid::new_v4());
+        let turn = member.prompt(tool, &turn_id);
+        member.asked().await;
+        assert_eq!(member.ledger(), [json!([turn_id, "pending"])], "{tool}");
+        let _ = member.acp.kill(&member.agent).await;
+        turn.abort();
+    }
+}
