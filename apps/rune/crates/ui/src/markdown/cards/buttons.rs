@@ -205,7 +205,8 @@ impl<S: 'static> Pen<'_, S> {
         let c = &self.t.colors;
         let (body, fill) = self.on_ground(&string(e, "background"), || self.lines(e, path, 4.0));
         let radius = paint::radius(e).unwrap_or(8.0);
-        let mut out = body.role("button").min_w(0.0).padding(space(e, "padding").unwrap_or(8.0)).radius(radius);
+        let (pad, least) = if pointer::coarse() { (10.0, pointer::TOUCH_TARGET) } else { (8.0, 0.0) };
+        let mut out = body.role("button").min_w(0.0).min_h(least).padding(space(e, "padding").unwrap_or(pad)).radius(radius);
         out = match fill {
             Some(fill) => out.fill(fill),
             None => washed(self.t, out),
