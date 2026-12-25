@@ -112,6 +112,7 @@ export function createOfflineChatCache(
     )
     return result
   }
+  const hasNoStorage = () => backend === indexedBackend && typeof indexedDB === 'undefined'
   const fallback = () => {
     if (!memoryOnly)
       void logFrontendError({
@@ -214,14 +215,29 @@ export function createOfflineChatCache(
       })
     },
     /**
+     * Delete a copy that is not to be kept, and answer whether it is gone. A
+     * failure leaves the other chats alone: the caller tries again later.
+     */
+    evict(hostId: string, chatId: string): Promise<boolean> {
+      return enqueue(async () => {
+        memory.delete(key(hostId, chatId))
+        if (hasNoStorage()) return true
+        try {
+          await (await backend()).delete(hostId, chatId)
+          return true
+        } catch {
+          return false
+        }
+      })
+    },
+    /**
      * Delete every cached chat belonging to `hostId`, leaving other hosts intact.
      * Durable backend failures propagate so callers never report removal as complete
      * while cached chats remain on disk.
      */
     deleteHost(hostId: string): Promise<void> {
       return enqueue(async () => {
-        const useDefaultWithoutIdb = backend === indexedBackend && typeof indexedDB === 'undefined'
-        if (!useDefaultWithoutIdb) {
+        if (!hasNoStorage()) {
           const db = await backend()
           const rows = (await db.all()).filter((row) => row.hostId === hostId)
           for (const row of rows) {
