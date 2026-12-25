@@ -51,7 +51,11 @@ fn tags_in_a_row_share_a_line() {
 #[test]
 fn a_password_stays_out_of_the_message() {
     let mut rt = drawn(r#"root = Form("in", Buttons([Button("Go")]), [FormControl("Secret", Input("pw", "", "password"))])"#);
-    write(&mut rt, "Secret", "hunter2");
+    // The toolkit lists a password field without its label.
+    let at = rt.elements().into_iter().find(|e| e.role == "textbox").expect("the field").rect;
+    press_at(&mut rt, at);
+    rt.paste("hunter2");
+    settle(&mut rt);
     assert!(!says(&rt, "hunter2"), "{:?}", texts(&rt));
     press(&mut rt, "Go");
     assert_eq!(asks(&rt), ["Go\n- Secret: (entered, not sent)"]);
