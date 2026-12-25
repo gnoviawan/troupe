@@ -342,6 +342,7 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": hung, "result": {"stopReason": "cancelled"}})
             hung = None
     elif method == "session/close":
+        time.sleep(float(os.environ.get("MOCK_CLOSE_DELAY", "0")))
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))

@@ -174,6 +174,9 @@ pub(crate) struct DriverState {
     /// reservation until ALL complete. Released on every outcome via
     /// [`ReopenReservation`]'s `Drop`.
     reopen_reservations: HashMap<String, usize>,
+    /// Sessions this agent closes because the chat went to another agent: no
+    /// turn and no reopen is admitted until the close ends.
+    leaving: std::collections::HashSet<String>,
     /// Registration metadata captured at `session/new` for backend-ephemeral
     /// sessions, so `PromoteSession` can register durable metadata without
     /// trusting the client. Dropped on promotion (`unmark_ephemeral`) and on
@@ -697,8 +700,55 @@ impl DriverState {
         (pending, cleared_commands)
     }
 
+    /// Reserve an idle session for a close by the host: from here on no turn
+    /// or reopen of it is admitted, until [`Self::finish_leaving`] or the
+    /// close itself. The check and the reservation are one step, so a prompt
+    /// is either running (refused here, with the reason) or rejected.
+    pub(crate) fn try_begin_leaving(&mut self, session_id: &str) -> Result<(), &'static str> {
+        if self.active_turns.contains_key(session_id) {
+            return Err("a turn runs there");
+        }
+        if self.replay_windows.contains_key(session_id)
+            || self.reopen_reservations.contains_key(session_id)
+        {
+            return Err("it is being reopened there");
+        }
+        // Not the commands it left in the background: the chat that reopened
+        // elsewhere already records them as stopped.
+        let activity = self.activity(0);
+        if activity.running_subagents > 0 {
+            return Err("its subagents still run");
+        }
+        if activity.unprompted_sessions > 0 {
+            return Err("it works on its own");
+        }
+        if activity.pending_permissions + activity.pending_questions + activity.pending_elicitations
+            > 0
+        {
+            return Err("it waits for an answer");
+        }
+        if !self.leaving.insert(session_id.to_string()) {
+            return Err("it is already closing");
+        }
+        Ok(())
+    }
+
+    /// The agent did not close the session: it takes turns again.
+    pub(crate) fn finish_leaving(&mut self, session_id: &str) {
+        self.leaving.remove(session_id);
+    }
+
+    /// Why a reopen of the session was not admitted, for the caller.
+    pub(crate) fn reopen_refusal(&self, session_id: &str) -> String {
+        if self.leaving.contains(session_id) {
+            return format!("session {session_id} is closing on this agent; open it again");
+        }
+        format!("ACP_REOPEN_TURN_ACTIVE: session {session_id}")
+    }
+
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
+        self.leaving.remove(session_id);
         self.session_roots.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
@@ -819,7 +869,7 @@ impl DriverState {
     /// never be misclassified as replayed history and dropped. Prefer
     /// [`ReopenReservation`] so the reservation is released on every outcome.
     pub(crate) fn try_begin_reopen_reservation(&mut self, session_id: &str) -> bool {
-        if self.active_turns.contains_key(session_id) {
+        if self.active_turns.contains_key(session_id) || self.leaving.contains(session_id) {
             return false;
         }
         self.last_active.touch();
@@ -932,6 +982,7 @@ impl DriverState {
         if self.active_turns.contains_key(session_id)
             || self.replay_windows.contains_key(session_id)
             || self.reopen_reservations.contains_key(session_id)
+            || self.leaving.contains(session_id)
         {
             return None;
         }

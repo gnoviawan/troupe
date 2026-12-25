@@ -154,3 +154,53 @@ async fn what_the_host_records_for_a_chat_with_no_agent_is_in_its_history() {
     })
     .await;
 }
+
+/// An old agent that stops answering must not hold the reopen, which has
+/// succeeded already, nor the chat's gate.
+#[tokio::test(start_paused = true)]
+async fn an_old_agent_that_stopped_answering_does_not_hold_the_reopen() {
+    let manager = crate::acp::AcpManager::new(vec![]);
+    let wedged = AgentId("wedged".to_string());
+    let chat = SessionId("chat".to_string());
+    manager.install_test_agent_that_stops_answering(wedged.clone());
+    let new = AgentId("new".to_string());
+    let _sent = manager.install_test_agent_with_resume(new.clone(), ["chat".to_string()].into());
+
+    let reopen = manager.resume_session(&new, chat, "/work".to_string(), Vec::new(), None);
+    tokio::time::timeout(std::time::Duration::from_secs(6), reopen)
+        .await
+        .expect("the reopen answers")
+        .expect("and succeeded");
+}
+
+/// The close comes back after the reopen stopped waiting for it. The recipe of
+/// that agent goes too: it no longer holds the chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_copy_that_closes_late_is_not_launched_from_again() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat_with(&[("MOCK_CLOSE_DELAY", "8")]).await;
+    let new = host.spawn_agent(&[]).await;
+    reopen(&host, &new, &chat).await;
+    assert_eq!(holders(&host, &chat).await.len(), 2, "still closing");
+    let back = host
+        .acp
+        .resume_session(&old, chat.clone(), host.cwd(), Vec::new(), None)
+        .await;
+    assert!(back.unwrap_err().contains("is closing on this agent"));
+
+    eventually("the old agent's copy closed", || async {
+        (holders(&host, &chat).await == [new.clone()]).then_some(())
+    })
+    .await;
+    host.acp.reap_agent(&new).await.unwrap();
+    eventually("no recipe left", || async {
+        host.acp.launch_recipe(&chat).is_none().then_some(())
+    })
+    .await;
+    let _ = host.acp.kill(&old).await;
+}

@@ -489,7 +489,7 @@ pub(super) async fn run_command_loop(
                     );
                     send_reply(
                         &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
+                        Err(driver_state.lock().reopen_refusal(&session_id.0)),
                     );
                     continue;
                 };
@@ -693,7 +693,7 @@ pub(super) async fn run_command_loop(
                     );
                     send_reply(
                         &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
+                        Err(driver_state.lock().reopen_refusal(&session_id.0)),
                     );
                     continue;
                 };
@@ -802,7 +802,18 @@ pub(super) async fn run_command_loop(
                 });
             }
 
-            AcpCommand::CloseSession { session_id, reply } => {
+            AcpCommand::CloseSession {
+                session_id,
+                only_idle,
+                reply,
+            } => {
+                if only_idle {
+                    let reserved = driver_state.lock().try_begin_leaving(&session_id.0);
+                    if let Err(work) = reserved {
+                        let _ = reply.send(Err(work.to_string()));
+                        continue;
+                    }
+                }
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
@@ -904,6 +915,9 @@ pub(super) async fn run_command_loop(
                     // durable record to finalize, so closing one must not
                     // surface a spurious "history finalization failed").
                     let (mut was_ephemeral, mut cleared_commands) = (false, None);
+                    if result.is_err() {
+                        req_state.lock().finish_leaving(&session_id.0);
+                    }
                     if result.is_ok() {
                         // Forget the workspace root, resolve any pending
                         // tickets for the now-closed session, and evict

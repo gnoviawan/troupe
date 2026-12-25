@@ -4,7 +4,7 @@
 //! user opens the chat (#3502). Such a record waits here for a writer the host
 //! installs for it and closes again.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -24,17 +24,50 @@ struct LateRecord {
 
 /// The records waiting for a writer, in the order they were made.
 #[derive(Default)]
+struct Waiting {
+    records: VecDeque<LateRecord>,
+    /// Per session, how many of its records wait or are being written now.
+    of_session: HashMap<String, usize>,
+}
+
+#[derive(Default)]
 pub(super) struct LateRecords {
-    queue: Mutex<VecDeque<LateRecord>>,
+    waiting: Mutex<Waiting>,
     /// Held while one record is written, so the queue's order is the log's.
     turn: tokio::sync::Mutex<()>,
 }
 
 impl LateRecords {
+    fn push(&self, record: LateRecord) {
+        let mut waiting = self.waiting.lock();
+        *waiting
+            .of_session
+            .entry(record.session_id.clone())
+            .or_default() += 1;
+        waiting.records.push_back(record);
+    }
+
+    /// Whether an earlier record of the session is not in its log yet. A new
+    /// one waits behind it: the writer that record installed may take records
+    /// already, or be closing again.
+    fn is_behind(&self, session_id: &str) -> bool {
+        self.waiting.lock().of_session.contains_key(session_id)
+    }
+
+    fn written(&self, session_id: &str) {
+        let mut waiting = self.waiting.lock();
+        if let Some(count) = waiting.of_session.get_mut(session_id) {
+            *count -= 1;
+            if *count == 0 {
+                waiting.of_session.remove(session_id);
+            }
+        }
+    }
+
     /// Write the oldest waiting record. Every record starts one such call.
     async fn write_next(&self, sinks: &[Arc<dyn EventSink>], persistence: &SessionPersistence) {
         let _turn = self.turn.lock().await;
-        let Some(record) = self.queue.lock().pop_front() else {
+        let Some(record) = self.waiting.lock().records.pop_front() else {
             return;
         };
         let LateRecord {
@@ -64,6 +97,7 @@ impl LateRecords {
             ),
             Err(error) => deliver_live_only(sinks, &session_id, type_, &payload, &error),
         }
+        self.written(&session_id);
     }
 }
 
@@ -91,6 +125,9 @@ impl AcpManager {
         type_: &'static str,
         payload: &P,
     ) {
+        if self.late_records.is_behind(session_id) && self.record_late(session_id, type_, payload) {
+            return;
+        }
         let error = match record_host_event(
             &self.sinks,
             session_id,
@@ -101,26 +138,24 @@ impl AcpManager {
             Ok(_) => return,
             Err(error) => error,
         };
-        if self.record_late(session_id, type_, payload, &error) {
+        // Only a missing writer kept it out of the log: it waits for one.
+        let no_writer = matches!(
+            error,
+            HostRecordError::Persistence(SessionPersistenceError::SessionNotFound)
+        );
+        if no_writer && self.record_late(session_id, type_, payload) {
             return;
         }
         deliver_live_only(&self.sinks, session_id, type_, payload, &error.to_string());
     }
 
-    /// Queue the record when only a missing writer kept it out of the log.
+    /// Queue the record of a saved session. Returns whether it was queued.
     fn record_late<P: serde::Serialize>(
         &self,
         session_id: &str,
         type_: &'static str,
         payload: &P,
-        error: &HostRecordError,
     ) -> bool {
-        if !matches!(
-            error,
-            HostRecordError::Persistence(SessionPersistenceError::SessionNotFound)
-        ) {
-            return false;
-        }
         let Some(persistence) = self
             .persistence
             .clone()
@@ -135,7 +170,7 @@ impl AcpManager {
             return false;
         };
         let records = Arc::clone(&self.late_records);
-        records.queue.lock().push_back(LateRecord {
+        records.push(LateRecord {
             session_id: session_id.to_string(),
             type_,
             payload,
@@ -145,3 +180,7 @@ impl AcpManager {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "late_record_tests.rs"]
+mod tests;

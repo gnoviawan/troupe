@@ -1,7 +1,11 @@
 //! Kept in memory only: the config carries the project env and the MCP list
 //! can carry headers, so neither is written to disk.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use agent_client_protocol::schema::v1::McpServer;
+use parking_lot::Mutex;
 
 use super::AcpManager;
 use crate::acp::antigravity_agent::AntigravityLaunchAuth;
@@ -29,6 +33,25 @@ pub struct LaunchRecipe {
     /// without one keeps the list from before; `None` when no open sent one.
     pub mcp_servers: Option<Vec<McpServer>>,
     pub additional_directories: Vec<String>,
+}
+
+/// The recipes of agents that hold a chat which reopened elsewhere. Shared
+/// with the task that waits for such an agent to close its copy late.
+pub(super) type EarlierRecipes = Arc<Mutex<HashMap<SessionId, Vec<LaunchRecipe>>>>;
+
+/// `agent_id` closed its copy of the chat: its recipe is not used again.
+pub(super) fn drop_earlier_recipe(
+    earlier: &EarlierRecipes,
+    session_id: &SessionId,
+    agent_id: &AgentId,
+) {
+    let mut earlier = earlier.lock();
+    if let Some(kept) = earlier.get_mut(session_id) {
+        kept.retain(|recipe| recipe.agent_id != *agent_id);
+        if kept.is_empty() {
+            earlier.remove(session_id);
+        }
+    }
 }
 
 impl AcpManager {
