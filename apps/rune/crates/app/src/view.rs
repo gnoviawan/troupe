@@ -79,7 +79,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     let mut layer = Vec::new();
     let root = screen(s, t, cx, caption, &mut layer);
-    let root = ui::overlay::root(root, layer);
+    let root = crate::screen_swap::land(s, ui::overlay::root(root, layer));
     // Only while the command editor has focus: a window paste handler otherwise turns an
     // unclaimed Ctrl+V into a clipboard read (the browser's permission prompt).
     if s.session.terms.editor.has_focus.is_some() { root.on_paste(window_paste) } else { root }
@@ -220,7 +220,7 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
         root = row().key(ROOT).w_full().h_full();
     }
     let root = if phone {
-        let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { workspace_main(s, t, layer) };
+        let main = if s.route == Route::Snapshots { crate::snapshots_view::page(s, t, true, 0.0) } else { crate::screen_swap::land_phone(s, workspace_main(s, t, layer)) };
         root.child(banded(crate::phone_header::frame(s, t, main, window.0), caption))
     } else {
         if !s.layout.record.rail_expanded {
@@ -821,7 +821,7 @@ pub(crate) fn active_chat_session(s: &State) -> Option<String> {
 }
 
 /// The visible project's active pane's active tab.
-fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
+pub(crate) fn active_phone_tab(s: &State) -> Option<&model::workspace::Tab> {
     s.session.workspace.ready.then_some(())?;
     if s.session.workspace.project() != s.active_project().map(|p| p.id.as_str()) {
         return None;
