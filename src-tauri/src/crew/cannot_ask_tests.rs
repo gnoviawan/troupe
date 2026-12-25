@@ -9,11 +9,12 @@ fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     }
 }
 
-fn all_reasons() -> [CannotAskWhy; 5] {
+fn all_reasons() -> [CannotAskWhy; 6] {
     [
         CannotAskWhy::NoAskingMode,
         CannotAskWhy::UnclearModes,
         CannotAskWhy::OptionNeverAsks("auto_approve".to_string()),
+        CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::NotSet("default".to_string()),
         CannotAskWhy::Unreadable,
     ]
@@ -42,6 +43,12 @@ fn a_refusal_names_who_asks_and_what_helps() {
         refused.contains("Turn it off in Ana's chat, or set the group"),
         "{refused}"
     );
+    let saved = CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string());
+    let refused = refusal(None, saved).to_string();
+    assert!(
+        refused.contains("Turn it off in Ana's settings and in its chat, or set Ana to"),
+        "{refused}"
+    );
 }
 
 /// The member's own setting does not matter in the turns of a group, so a
@@ -68,7 +75,7 @@ fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
 #[test]
 fn only_a_fault_of_the_moment_is_worth_another_try() {
     let may_pass = all_reasons().map(|why| refusal(None, why).may_pass());
-    assert_eq!(may_pass, [false, false, false, true, true]);
+    assert_eq!(may_pass, [false, false, false, false, true, true]);
     let late = refusal(None, CannotAskWhy::NotSet("default".to_string()));
     assert!(late.to_string().contains("Send it again."));
     assert!(late.tried_again().contains("Troupe tries again."));

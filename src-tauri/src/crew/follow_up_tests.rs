@@ -413,6 +413,7 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
         record: "Group turn".into(),
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,
+        sent_for: None,
         max_wait,
     };
     let once = group_turn(Duration::ZERO);

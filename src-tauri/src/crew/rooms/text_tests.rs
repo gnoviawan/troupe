@@ -142,6 +142,24 @@ fn handed(to: &str, title: &str, state: TurnState, text: Option<&str>) -> Turn {
 }
 
 #[test]
+fn a_turn_says_whether_a_group_or_a_hand_off_sent_it() {
+    let sent_for = |group: Option<&str>, cause| {
+        let mut turn = handed("Raka", "Stock", TurnState::Running, None);
+        turn.group_id = group.map(str::to_string);
+        turn.cause = cause;
+        serde_json::to_value(turn.sent_for()).unwrap()
+    };
+    let group = json!({"kind": "group", "id": "shop"});
+    let hand_off = json!({"kind": "handoff", "id": "t"});
+    for cause in [Cause::Message, Cause::Replies, Cause::Cap, Cause::Continue] {
+        assert_eq!(sent_for(Some("shop"), cause), group);
+    }
+    assert_eq!(sent_for(Some("shop"), Cause::Handoff), hand_off);
+    assert_eq!(sent_for(None, Cause::Handoff), hand_off);
+    assert_eq!(sent_for(None, Cause::Replies), hand_off);
+}
+
+#[test]
 fn a_member_reads_who_asked_and_what_the_others_answered() {
     let done = handed("Raka", "Stock", TurnState::Done, Some("Four."));
     assert_eq!(
