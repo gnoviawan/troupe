@@ -119,9 +119,11 @@ impl State {
         self.raw_call_with_command_id("crew_look_save", payload, command, |_| Pending::Crew(Call::Member(call)));
     }
 
-    /// The look is saved: the dialog has nothing left to do.
+    /// The look is saved: the dialog has nothing left to do. A level another device picked while
+    /// it was open stays.
     fn look_landed(&mut self, member: &str, then_suggest: bool) {
-        if then_suggest {
+        let quiet = self.member_initiative(member).is_some_and(|shown| shown.level == Level::Quiet);
+        if then_suggest && quiet {
             self.set_initiative(member, Setting::Level(Level::Suggest));
         }
     }

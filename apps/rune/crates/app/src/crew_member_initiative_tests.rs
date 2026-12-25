@@ -279,7 +279,7 @@ fn the_hours_save_when_the_times_are_left_and_not_while_they_are_typed() {
     s.crew_about_tick(Some(FROM));
     type_from(&mut s, "soon");
     s.crew_about_tick(None);
-    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some("Enter times like 08:00."));
+    assert_eq!(fault(&s, &Spot::Times).as_deref(), Some("Enter times like 08:00."));
     assert_eq!(sent(&s, SET).len(), 1);
     type_from(&mut s, "20:00");
     s.select_about_tab(AboutTab::Job);
@@ -311,7 +311,7 @@ fn hours_typed_over_ones_another_device_changed_give_way_and_say_so() {
     s.crew_about_tick(None);
     assert!(sent(&s, SET).is_empty());
     assert_eq!(from_time(&s), "10:00");
-    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+    assert_eq!(fault(&s, &Spot::Times).as_deref(), Some(CHANGED));
 }
 
 #[test]
@@ -351,7 +351,8 @@ fn hours_a_lost_link_kept_from_the_host_stay_to_be_tried_again() {
     answer(&mut s, SET, Err((CLOSED, "")));
     frame(&mut s, &[member("leo", &later())]);
     assert_eq!(from_time(&s), "10:00");
-    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+    assert_eq!(fault(&s, &Spot::Times).as_deref(), Some(CHANGED));
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)), None, "nothing is left to try again");
 }
 
 #[test]
@@ -405,7 +406,7 @@ fn hours_lost_twice_never_go_over_another_devices() {
         s.crew_about_tick(None);
         assert_eq!(sent(&s, SET).len(), before);
         assert_eq!(from_time(&s), "10:00");
-        assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some(CHANGED));
+        assert_eq!(fault(&s, &Spot::Times).as_deref(), Some(CHANGED));
     };
     // The other device was first, and then the answer was lost.
     let mut s = typing();
@@ -445,6 +446,79 @@ fn an_answer_older_than_the_view_is_ignored() {
     frame(&mut s, &[member("leo", &json!({"revision": 5, "stopAtPercent": 60}))]);
     saved(&mut s, 4, &json!({"stopAtPercent": 70}));
     assert_eq!(s.member_initiative("leo").expect("Leo").stop_at_percent, 60);
+}
+
+/// Every other setting, picked while the first change is on its way.
+fn waiting_settings() -> [Setting; 5] {
+    let hours = looking().member_initiative("leo").expect("Leo").hours.toggled("sat").expect("days are left");
+    [
+        Setting::Level(Level::Quiet),
+        Setting::Every(900_000),
+        Setting::Hours(hours),
+        Setting::LooksPerDay(20),
+        Setting::Model(Some("opus".into())),
+    ]
+}
+
+#[test]
+fn what_waited_never_goes_over_a_change_nobody_here_saw() {
+    type Answer = fn(&mut State);
+    let answers: [Answer; 2] = [
+        |s| saved(s, 4, &json!({"stopAtPercent": 70})),
+        |s| answer(s, SET, Err(("CREW_INITIATIVE_FAILED", "The disk is full"))),
+    ];
+    for answered in answers {
+        for waits in waiting_settings() {
+            let field = waits.field();
+            let mut s = looking();
+            s.set_initiative("leo", Setting::StopAt(70));
+            s.set_initiative("leo", waits);
+            frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+            answered(&mut s);
+            assert_eq!(sent(&s, SET).len(), 1, "{field:?}");
+            assert_eq!(fault(&s, &Spot::Field(field)).as_deref(), Some(CHANGED));
+            assert_eq!(s.member_initiative("leo").expect("Leo").max_looks_per_day, 30);
+        }
+    }
+}
+
+#[test]
+fn what_waits_goes_when_it_was_picked_over_the_newest_view() {
+    for waits in waiting_settings() {
+        let field = waits.field();
+        let mut s = looking();
+        s.set_initiative("leo", Setting::StopAt(70));
+        frame(&mut s, &[member("leo", &json!({"revision": 5, "level": "suggest"}))]);
+        s.set_initiative("leo", waits);
+        saved(&mut s, 4, &json!({"stopAtPercent": 70}));
+        let sent = sent(&s, SET);
+        assert_eq!(sent.len(), 2, "{field:?}");
+        assert_eq!(sent[1]["baseRevision"], 5);
+        assert_eq!(fault(&s, &Spot::Field(field)), None);
+    }
+}
+
+#[test]
+fn a_day_and_the_times_keep_what_the_other_says() {
+    let mut s = looking();
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    frame(&mut s, &[member("leo", &later())]);
+    s.crew_about_tick(None);
+    s.toggle_look_day("leo", "tue");
+    assert_eq!(sent(&s, SET).len(), 1);
+    assert_eq!(fault(&s, &Spot::Times).as_deref(), Some(CHANGED));
+
+    let hours = json!({"days": ["mon"], "from": "08:00", "to": "20:00", "timezone": "Asia/Jakarta"});
+    let mut s = on_tab(&json!({"level": "suggest", "looks": [look("a")], "hours": hours}));
+    s.toggle_hours("leo");
+    s.crew_about_tick(Some(FROM));
+    type_from(&mut s, "09:30");
+    s.toggle_look_day("leo", "mon");
+    s.crew_about_tick(None);
+    assert_eq!(fault(&s, &Spot::Field(Field::Hours)).as_deref(), Some("Pick at least one day."));
+    assert!(says(&runtime_with(s, DESKTOP), "Pick at least one day."));
 }
 
 #[test]
@@ -541,6 +615,21 @@ fn suggest_with_nothing_to_look_at_picks_the_first_look_and_then_starts() {
     rt.update(|s, _| answer(s, SAVE, Ok(json!({ "look": look("new") }))));
     assert_eq!(sent(&rt.state, SET), [json!({"memberId": "leo", "baseRevision": 3, "level": "suggest"})]);
     assert!(rt.state.crew_ui.initiative.settings.dialog.is_none());
+}
+
+#[test]
+fn the_first_look_leaves_a_level_another_device_picked_meanwhile() {
+    let mut s = State::default();
+    crew::initiative_look_scene(&mut s);
+    frame(&mut s, &[member("leo", &json!({}))]);
+    let mut rt = settled(s);
+    tap_settled(&mut rt, "crew-look-save");
+    rt.update(|s, _| {
+        frame(s, &[member("leo", &json!({"revision": 4, "level": "act"}))]);
+        answer(s, SAVE, Ok(json!({ "look": look("new") })));
+    });
+    assert!(sent(&rt.state, SET).is_empty());
+    assert_eq!(level(&rt.state), Level::Act);
 }
 
 #[test]

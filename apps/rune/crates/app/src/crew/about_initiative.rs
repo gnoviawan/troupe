@@ -360,7 +360,10 @@ impl Draw<'_> {
             col().w_full().child(both).children(self.field_fault(Field::Every))
         };
         first = first.key("crew-initiative-when-row").children(edit.map(|edit| self.hours(edit)));
-        first = first.children(self.field_fault(Field::Hours));
+        let settings = &self.s.crew_ui.initiative.settings;
+        let says = |spot| settings.error(&self.m.id, &spot);
+        let times = self.fault(&Spot::Times).filter(|_| says(Spot::Times) != says(Spot::Field(Field::Hours)));
+        first = first.children(times).children(self.field_fault(Field::Hours));
         let size = if self.phone { 15.0 } else { 12.0 };
         let changed = col()
             .grow(1.0)

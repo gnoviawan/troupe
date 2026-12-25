@@ -44,6 +44,8 @@ pub(crate) enum MemberCall {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Spot {
     Field(Field),
+    /// The two times as they are typed. The days beside them are saved without them.
+    Times,
     Look(String),
     Topic(String),
 }
@@ -70,8 +72,9 @@ impl Request {
 #[derive(Default)]
 struct Queue {
     sent: Option<(Setting, Request)>,
-    /// What was changed since, one of each setting, in the order it came.
-    waiting: Vec<Setting>,
+    /// What was changed since, one of each setting, in the order it came, with the revision it was
+    /// picked over.
+    waiting: Vec<(Setting, i64)>,
 }
 
 impl Queue {
@@ -213,7 +216,7 @@ impl State {
         let mut shown = ui.list.member(id)?.clone();
         if let Some(queue) = ui.settings.queues.get(id) {
             let sent = queue.sent.iter().filter(|(_, request)| !request.lost).map(|(setting, _)| setting);
-            sent.chain(&queue.waiting).for_each(|setting| setting.apply(&mut shown));
+            sent.chain(queue.waiting.iter().map(|(setting, _)| setting)).for_each(|setting| setting.apply(&mut shown));
         }
         for look in &mut shown.looks {
             if let Some((Some(on), request)) = ui.settings.looks.get(&look.id)
@@ -247,9 +250,28 @@ impl State {
             return;
         }
         let queue = ui.queues.entry(member.to_owned()).or_default();
-        queue.waiting.retain(|waits| waits.field() != setting.field());
-        queue.waiting.push(setting);
+        queue.waiting.retain(|(waits, _)| waits.field() != setting.field());
+        queue.waiting.push((setting, shown.revision));
         self.send_setting(member);
+    }
+
+    /// Drop what waited when the host has newer settings than it was picked over: it would undo
+    /// another device's change.
+    fn drop_outdated(&mut self, member: &str) {
+        let ui = &mut self.crew_ui.initiative;
+        let Some(now) = ui.list.member(member).map(|m| m.revision) else { return };
+        let Some(queue) = ui.settings.queues.get_mut(member) else { return };
+        let mut fields = Vec::new();
+        queue.waiting.retain(|(setting, over)| {
+            let current = *over >= now;
+            if !current {
+                fields.push(setting.field());
+            }
+            current
+        });
+        if !fields.is_empty() {
+            self.settings_not_saved(member, fields, CHANGED, false);
+        }
     }
 
     fn send_setting(&mut self, member: &str) {
@@ -259,7 +281,7 @@ impl State {
         if queue.on_wire() || queue.waiting.is_empty() {
             return;
         }
-        let setting = queue.waiting.remove(0);
+        let (setting, _) = queue.waiting.remove(0);
         let (name, value) = setting.payload();
         let mut payload = json!({"memberId": member, "baseRevision": revision});
         payload[name] = value;
@@ -328,7 +350,7 @@ impl State {
         self.save_hours();
         let ui = &mut self.crew_ui.initiative.settings;
         if let Some(edit) = ui.hours.take().filter(|edit| edit.wrong) {
-            ui.forgive(&edit.member, Spot::Field(Field::Hours));
+            ui.forgive(&edit.member, Spot::Times);
         }
     }
 
@@ -367,34 +389,35 @@ impl State {
             (Some(_), Some(_)) => Err("Pick two different times."),
             _ => Err("Enter times like 08:00."),
         };
-        let spot = Spot::Field(Field::Hours);
         let ui = &mut self.crew_ui.initiative.settings;
         let Some(edit) = &mut ui.hours else { return true };
         let (from, to) = match picked {
             Ok(picked) => picked,
             Err(why) => {
                 edit.wrong = true;
-                ui.fail(&member, spot, why);
+                ui.fail(&member, Spot::Times, why);
                 return false;
             }
         };
         let now = times(&host);
         if (&from, &to) == (&opened.0, &opened.1) {
+            let was_wrong = edit.wrong;
             if now == opened {
                 edit.put(&opened);
             } else {
                 edit.show(&host);
             }
-            if ui.error(&member, &spot) != Some(CHANGED) {
-                ui.forgive(&member, spot);
+            if was_wrong {
+                ui.forgive(&member, Spot::Times);
             }
         } else if now != opened && (&from, &to) != (&now.0, &now.1) {
             edit.show(&host);
-            self.not_saved(&member, vec![spot], CHANGED);
+            self.times_moved(&member);
             return false;
         } else {
             let hours = Hours { from, to, ..host };
             edit.sent(&hours);
+            ui.forgive(&member, Spot::Times);
             self.set_initiative(&member, Setting::Hours(hours));
             self.refresh_hours();
         }
@@ -415,8 +438,29 @@ impl State {
         let lost = typed && (edit.from.text != host.from || edit.to.text != host.to);
         edit.show(&host);
         if lost {
-            self.not_saved(&member, vec![Spot::Field(Field::Hours)], CHANGED);
+            self.times_moved(&member);
         }
+    }
+
+    /// The times that were typed gave way to another device's. A save of them that was lost has
+    /// nothing left to try again.
+    fn times_moved(&mut self, member: &str) {
+        let ui = &mut self.crew_ui.initiative.settings;
+        let lost = |(setting, request): &mut (Setting, Request)| request.lost && setting.field() == Field::Hours;
+        if ui.queues.get_mut(member).is_some_and(|queue| queue.sent.take_if(lost).is_some()) {
+            ui.forgive(member, Spot::Field(Field::Hours));
+        }
+        self.not_saved(member, vec![Spot::Times], CHANGED);
+    }
+
+    /// The host has none of these settings. `lost` when it never said so.
+    fn settings_not_saved(&mut self, member: &str, fields: Vec<Field>, why: &str, lost: bool) {
+        if fields.contains(&Field::Hours)
+            && let Some(edit) = self.crew_ui.initiative.settings.hours_of(member).filter(|edit| lost || edit.typed())
+        {
+            edit.unsent();
+        }
+        self.not_saved(member, fields.into_iter().map(Spot::Field).collect(), why);
     }
 
     /// Say where it was made that a change was not saved, and in a toast when no page shows that
@@ -570,6 +614,10 @@ impl State {
         let error = match result {
             Ok(value) => {
                 if let Some(now) = answered::<MemberInitiative>(value.as_ref(), "member") {
+                    // This change is theirs, so what they picked after it was picked over it too.
+                    for (_, over) in &mut queue.waiting {
+                        *over = (*over).max(now.revision);
+                    }
                     ui.list.set_member(now);
                 }
                 if let Setting::Hours(hours) = &setting
@@ -577,6 +625,7 @@ impl State {
                 {
                     edit.over = times(hours);
                 }
+                self.drop_outdated(member);
                 self.send_setting(member);
                 self.refresh_hours();
                 return;
@@ -587,21 +636,17 @@ impl State {
         let (closed, conflict) = (error.code == CLOSED, error.code == "REVISION_CONFLICT");
         if closed || conflict {
             // Nothing that waited may go on the values it was picked over.
-            fields.extend(queue.waiting.drain(..).map(|waits| waits.field()));
+            fields.extend(queue.waiting.drain(..).map(|(waits, _)| waits.field()));
         }
         if closed {
             request.lost = true;
             queue.sent = Some((setting, request));
         }
-        if fields.contains(&Field::Hours)
-            && let Some(edit) = ui.settings.hours_of(member).filter(|edit| closed || edit.typed())
-        {
-            edit.unsent();
-        }
-        self.not_saved(member, fields.into_iter().map(Spot::Field).collect(), &words(&error, &name));
+        self.settings_not_saved(member, fields, &words(&error, &name), closed);
         if conflict {
             self.read_initiative();
         }
+        self.drop_outdated(member);
         self.send_setting(member);
         self.refresh_hours();
     }
