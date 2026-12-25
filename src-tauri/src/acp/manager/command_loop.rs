@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 use super::import_steps::finish_history_import;
+use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
     advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
@@ -531,6 +532,8 @@ pub(super) async fn run_command_loop(
                     {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Open the replay window IMMEDIATELY BEFORE the request is
                     // sent — not at admission time — so suppression covers
                     // exactly the agent's history replay and live updates
@@ -636,6 +639,13 @@ pub(super) async fn run_command_loop(
                     }
                     if child_origin.is_none() {
                         if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                            publish_approval_options(
+                                &req_sinks,
+                                &req_agent_id,
+                                &session_id,
+                                recorded,
+                                outcome.config_options.as_deref(),
+                            );
                             if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                                 if let Err(error) = persistence
                                     .update_session_cwd(&session_id.0, recovered_cwd)
@@ -685,6 +695,8 @@ pub(super) async fn run_command_loop(
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
                 let req_owner = agent_id.0.clone();
+                let req_sinks = sinks.clone();
+                let req_agent_id = agent_id.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -754,6 +766,8 @@ pub(super) async fn run_command_loop(
                     {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Same deferred replay window as LoadSession above: opened
                     // immediately before the request so suppression covers
                     // exactly the agent's history replay; unreachable admission
@@ -811,6 +825,13 @@ pub(super) async fn run_command_loop(
                         Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                        publish_approval_options(
+                            &req_sinks,
+                            &req_agent_id,
+                            &session_id,
+                            recorded,
+                            outcome.config_options.as_deref(),
+                        );
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                             if let Err(error) = persistence
                                 .update_session_cwd(&session_id.0, recovered_cwd)

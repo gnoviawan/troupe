@@ -263,17 +263,30 @@ pub(crate) fn is_approval_option(id: &str) -> bool {
 /// what the option names: a safeguard (`sandbox`) asks less when it is off, a
 /// shortcut (`auto_approval`, `skip_permissions`) when it is on.
 fn option_reach(id: &str, value: &str) -> u8 {
+    known_option_reach(id, value).unwrap_or(ASKS)
+}
+
+/// The same; `None` for a value the table does not know.
+fn known_option_reach(id: &str, value: &str) -> Option<u8> {
     if is_mode_id(id) {
-        return mode_reach(value);
+        return known_reach(value);
     }
     let on = match normalized(value).as_str() {
         "true" | "on" | "enabled" => true,
         "false" | "off" | "disabled" | "none" => false,
-        _ => return mode_reach(value),
+        _ => return known_reach(value),
     };
     let id = normalized(id);
     let shortcut = ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word));
-    if on == shortcut { NEVER_ASKS } else { ASKS }
+    Some(if on == shortcut { NEVER_ASKS } else { ASKS })
+}
+
+/// Whether the agent surely asks more with the approval option `id` at `value`
+/// than at `now`.
+pub(crate) fn surely_asks_more(id: &str, value: &Value, now: &Value) -> bool {
+    let reach = |value| known_option_reach(id, value_text(value));
+    let least = reach(now).unwrap_or(PARTLY);
+    reach(value).is_some_and(|reach| reach < least)
 }
 
 /// The option among `options`, as an agent reports them, that turns every

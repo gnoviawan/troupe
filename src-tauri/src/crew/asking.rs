@@ -546,7 +546,14 @@ impl CrewStore {
             set = Some(now);
         }
         self.asking.modes.put(&chat.0, after);
-        if let Some(option) = modes.never_asks.filter(|_| must_ask) {
+        // As the agent has it now: the chat may have been reopened above.
+        let never_asks = if must_ask && !opened {
+            let now = self.chat_modes(acp, &modes.agent, chat).await;
+            now.map_err(refuse)?.never_asks
+        } else {
+            modes.never_asks
+        };
+        if let Some(option) = never_asks.filter(|_| must_ask) {
             let is_saved = saves_an_option_that_never_asks(member, &option);
             return Err(refuse(if is_saved {
                 CannotAskWhy::SavedOptionNeverAsks(option)

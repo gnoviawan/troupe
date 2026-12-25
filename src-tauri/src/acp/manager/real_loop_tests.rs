@@ -41,25 +41,30 @@ def chunk(text, sid="mock-1"):
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
 # value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
 # offers an effort option every new process starts at <start>, also for a chat
-# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. With MOCK_RESUME_RESETS=1 a
-# resumed session starts with the first mode and those values again, and while
-# the file MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it
-# answers the first resume a second after the next one. With MOCK_REQUEST_LOG
-# each request that opens a session, or sets its mode or an option, is added to
-# that file, one per line.
+# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. MOCK_MODEL does the same for
+# the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
+# no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
+# starts with the first mode and those values again, and while the file
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
+# the first resume a second after the next one. With MOCK_REQUEST_LOG each
+# request that opens a session, or sets its mode or an option, is added to that
+# file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 offered = [m for m in offered.split(",") if m]
 
 effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
-start_effort = effort
+model, _, models = os.environ.get("MOCK_MODEL", "").partition(";")
+start_effort, start_model = effort, model
 
 def controls():
     found = mode_controls()
-    if efforts:
-        found["configOptions"] = found.get("configOptions", []) + [{
-            "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
-            "currentValue": effort, "options": [{"value": e, "name": e} for e in efforts.split(",")]}]
+    for id, category, value, values in (
+            ("effort", "thought_level", effort, efforts), ("model", "model", model, models)):
+        if values:
+            found["configOptions"] = found.get("configOptions", []) + [{
+                "id": id, "name": id.title(), "category": category, "type": "select",
+                "currentValue": value, "options": [{"value": v, "name": v} for v in values.split(",")]}]
     return found
 
 def mode_controls():
@@ -131,8 +136,15 @@ for line in sys.stdin:
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
     elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
-        auto_approve = msg["params"]["value"]
-        send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+        if os.path.exists(os.environ.get("MOCK_AUTO_APPROVE_FAIL", "")):
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock auto-approve refused"}})
+        else:
+            auto_approve = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "model":
+        model = msg["params"]["value"]
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
         if os.environ.get("MOCK_EFFORT_FAIL") == "1":
             send({"jsonrpc": "2.0", "id": rid,
@@ -392,7 +404,7 @@ for line in sys.stdin:
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
         if os.environ.get("MOCK_RESUME_RESETS") == "1":
             mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
-            effort = start_effort
+            effort, model = start_effort, start_model
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
         if late_resumes:
             time.sleep(1)
