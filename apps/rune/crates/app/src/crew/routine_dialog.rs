@@ -70,7 +70,16 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .pt(12.0)
                 .gap(8.0)
                 .children(try_note(t, draft, true))
-                .child(row().w_full().gap(8.0).items_center().child(row().grow(1.0).child(try_it)).child(cancel).child(save));
+                // On a narrow phone the three do not fit in one row: the last two take the next.
+                .child(
+                    row()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(8.0)
+                        .items_center()
+                        .child(try_it)
+                        .child(row().grow(1.0).gap(8.0).items_center().justify_end().child(cancel).child(save)),
+                );
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
             MobileSheet::new("crew-routine", title)
                 .open(true)

@@ -55,7 +55,7 @@ fn whole_call(s: &State, session: &str) -> u64 {
     read.expect("the open reads the whole transcript").0
 }
 
-fn owner_call(s: &State) -> Option<u64> {
+pub(crate) fn owner_call(s: &State) -> Option<u64> {
     let mut asked = s.session.sync.pending.iter().filter_map(|(call, pending)| match pending {
         Pending::Agent(effect) if matches!(&**effect, Effect::ListHostAgents { .. }) => Some(*call),
         _ => None,
@@ -260,6 +260,23 @@ fn a_waiting_chat_is_not_asked_of_the_next_computer() {
     s.flush_chat();
     assert!(follows(s, switched).is_empty(), "host-b has no such chat");
     assert!(s.session.chat.deferred_history_follows.is_empty());
+}
+
+#[test]
+fn a_chat_opens_after_pairing_with_the_same_computer_again_during_its_first_read() {
+    let mut rt = opening();
+    let s = &mut rt.state;
+    s.reset_for_host_switch();
+    relink(s);
+    assert_eq!(read_of(s, "chat-1"), None, "the open is over, so nobody would take the answer");
+    assert!(!shown(s), "no chat without its transcript");
+    s.open_stopped_chat("chat-1");
+    let call = tail_call(s);
+    answer(s, call, Ok(Some(ended_history())));
+    assert!(shown(s));
+    let ids: Vec<&str> = s.session.chat.acp.messages["chat-1"].iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["m1", "m2"]);
+    assert_eq!(follows(s, 0), [(Some("epoch-1".to_owned()), 7)]);
 }
 
 #[test]

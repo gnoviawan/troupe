@@ -25,9 +25,11 @@ export function PrivacyPage() {
           once, it also sends usage stats tied to a random install ID. Both are
           on by default. Error reports are sent only if you turn them on. The
           ping and usage stats never contain your code, prompts or file paths.
-          This website (usetroupe.dev) loads Google Tag Manager, may load
-          Cloudflare Web Analytics, and stores testimonial submissions. Details
-          below.
+          This website (usetroupe.dev) counts page views and download clicks.
+          Our own counter uses no cookies. The website also loads Google Tag
+          Manager, which runs Google Analytics and sets cookies. It may load
+          Cloudflare Web Analytics, and it stores testimonial submissions.
+          Details below.
         </p>
         <p lang="id">
           <em>Ringkasan:</em> sejak pertama kali dijalankan, aplikasi Troupe
@@ -35,9 +37,12 @@ export function PrivacyPage() {
           kali, aplikasi juga mengirim statistik pemakaian yang terikat pada ID
           instalasi acak. Keduanya nyala secara default. Laporan error hanya
           dikirim jika Anda menyalakannya. Ping dan statistik pemakaian tidak
-          pernah berisi kode, prompt, atau path file Anda. Situs ini memakai
-          Google Tag Manager, mungkin memuat Cloudflare Web Analytics, dan
-          menyimpan testimoni yang dikirim lewat formulir. Lihat{' '}
+          pernah berisi kode, prompt, atau path file Anda. Situs ini menghitung
+          kunjungan halaman dan klik unduhan. Penghitung kami sendiri tidak
+          memakai cookie. Situs ini juga memuat Google Tag Manager, yang
+          menjalankan Google Analytics dan memasang cookie. Situs ini mungkin
+          memuat Cloudflare Web Analytics, dan menyimpan testimoni yang dikirim
+          lewat formulir. Lihat{' '}
           <a href="#apa-yang-kami-kumpulkan" className={inlineLinkClass}>
             Apa yang kami kumpulkan
           </a>
@@ -48,10 +53,11 @@ export function PrivacyPage() {
       <LegalSection title="What we collect" id="what-we-collect">
         <p>
           The desktop app and troupe-server send telemetry. The browser and
-          phone clients send nothing themselves; the server they connect to
-          applies its own settings. Telemetry is new: builds made before it
-          arrived send nothing, and the changelog names the first version that
-          sends it.
+          phone clients do not send anything to us themselves. They report
+          errors, and how long a chat takes to open, to the server that they
+          connect to. That server applies its own settings and decides what to
+          send. Telemetry is new: builds made before it arrived send nothing,
+          and the changelog names the first version that sends it.
         </p>
         <LegalSubsection title="Three tiers">
           <LegalList>
@@ -65,13 +71,15 @@ export function PrivacyPage() {
             <li>
               <strong>Usage stats</strong> (on by default, after a one-time
               notice). Which features you use, for example starting a chat and
-              which agent you picked, how long the app takes to start, and the
-              days you use it. For each day, how many turns and tokens each
-              agent and model used. These events carry a random install ID that
-              Troupe makes on your computer, and you can reset it. If the
-              computer is linked to Troupe Connect, one event ties the install
-              ID to a keyed hash of your Connect account. Troupe sends nothing
-              from this tier until it has shown you the notice.
+              which agent you picked, how long the app takes to start and a chat
+              takes to open, the days you use it, and where you heard about
+              Troupe if you answer that question during setup. For each day, how
+              many turns and tokens each agent and model used. These events
+              carry a random install ID that Troupe makes on your computer, and
+              you can reset it. If the computer is linked to Troupe Connect, one
+              event ties the install ID to a keyed hash of your Connect account.
+              Troupe sends nothing from this tier until it has shown you the
+              notice.
             </li>
             <li>
               <strong>Error reports</strong> (off until you turn them on).
@@ -180,10 +188,12 @@ export function PrivacyPage() {
       >
         <p>
           Aplikasi desktop dan troupe-server mengirim telemetri. Klien browser
-          dan ponsel tidak mengirim apa pun sendiri; server yang mereka
-          hubungi memakai pengaturannya sendiri. Telemetri ini baru: build
-          yang dibuat sebelumnya tidak mengirim apa pun, dan changelog
-          menyebut versi pertama yang mengirimnya.
+          dan ponsel tidak mengirim apa pun langsung kepada kami. Keduanya
+          melaporkan error, dan waktu yang dibutuhkan chat untuk terbuka, ke
+          server yang mereka hubungi. Server itu memakai pengaturannya sendiri
+          dan menentukan apa yang dikirim. Telemetri ini baru: build yang
+          dibuat sebelumnya tidak mengirim apa pun, dan changelog menyebut
+          versi pertama yang mengirimnya.
         </p>
         <LegalSubsection title="Tiga tingkat">
           <LegalList>
@@ -198,11 +208,13 @@ export function PrivacyPage() {
             <li>
               <strong>Statistik pemakaian</strong> (nyala secara default,
               setelah pemberitahuan satu kali). Fitur yang Anda pakai,
-              misalnya memulai chat dan agen yang Anda pilih, lama aplikasi
-              mulai, dan hari Anda memakainya. Untuk setiap hari, jumlah
-              giliran dan token yang dipakai setiap agen dan model. Peristiwa
-              ini membawa ID instalasi acak yang dibuat Troupe di komputer
-              Anda, dan Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
+              misalnya memulai chat dan agen yang Anda pilih, waktu yang
+              dibutuhkan aplikasi untuk mulai dan chat untuk terbuka, hari Anda
+              memakainya, dan dari mana Anda mengenal Troupe jika Anda menjawab
+              pertanyaan itu saat penyiapan. Untuk setiap hari, jumlah giliran
+              dan token yang dipakai setiap agen dan model. Peristiwa ini
+              membawa ID instalasi acak yang dibuat Troupe di komputer Anda, dan
+              Anda bisa meresetnya. Jika komputer tertaut ke Troupe Connect, satu
               peristiwa menghubungkan ID instalasi dengan hash berkunci dari
               akun Connect Anda. Troupe tidak mengirim apa pun dari tingkat
               ini sebelum menampilkan pemberitahuan.
@@ -311,12 +323,29 @@ export function PrivacyPage() {
       <LegalSection title="Website: analytics and third-party requests">
         <LegalList>
           <li>
+            <strong>Page views and download clicks</strong>: each page you
+            open, except the docs, sends <code>landing_viewed</code> to
+            t.usetroupe.dev. Each link to an app download that you click sends{' '}
+            <code>download_clicked</code>; links to the releases page do not.
+            The service forwards them to PostHog in the EU (PostHog Cloud EU). An
+            event holds the page name, the operating system and release channel
+            of the download you clicked, and the <code>utm_source</code> and{' '}
+            <code>utm_campaign</code> of the link you followed. The service adds
+            your country. It uses your IP address only for that and to limit
+            requests, and does not pass it on. The site sets no cookie and
+            writes nothing to browser storage for this. Each page load gets a
+            new random ID that is kept only in memory. Nothing is sent when your
+            browser has Global Privacy Control or Do Not Track turned on.
+          </li>
+          <li>
             <strong>Google Tag Manager</strong> (container{' '}
-            <code>GTM-M7G7GR3C</code>) is loaded on every page. What it
-            collects depends on the tags configured inside that container,
-            which is not visible in this repository. Google Analytics domains
-            are allowed by the site&apos;s Content Security Policy, but we
-            have not verified which tags actually run.
+            <code>GTM-M7G7GR3C</code>) is loaded on every page. When we last
+            checked, on 22 December 2026, it ran Google Analytics 4, which
+            sends page views to Google and sets the cookies <code>_ga</code>{' '}
+            and <code>_ga_*</code> for 400 days. It does this also when your
+            browser has Global Privacy Control or Do Not Track turned on. The
+            tags are configured inside that container, which is not visible in
+            this repository.
           </li>
           <li>
             <strong>Cloudflare Web Analytics</strong>: the Content Security

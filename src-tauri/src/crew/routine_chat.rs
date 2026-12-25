@@ -10,15 +10,18 @@ use agent_client_protocol::schema::v1::StopReason;
 use futures::future::{BoxFuture, FutureExt};
 use tokio_util::sync::CancellationToken;
 
+use super::asking::CannotAsk;
 use super::chat::AgentResolver;
 use super::model::MemberId;
 use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
 use super::store::CrewStore;
 use super::turns::escape_troupe_tags;
+use crate::acp::config::AgentConfig;
 use crate::acp::AcpManager;
 use crate::automation::engine::{
-    MemberChats, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
+use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
 use crate::web::WsRelaySink;
 
@@ -134,6 +137,7 @@ impl HostMemberChats {
             StartError::Paused => RoutinePostError::Paused,
             StartError::Busy => RoutinePostError::Busy,
             StartError::MemberGone => RoutinePostError::MemberGone,
+            StartError::CannotAsk(_) => RoutinePostError::Unavailable(CannotAsk::REASON),
             StartError::Unavailable(reason) => RoutinePostError::Unavailable(reason),
             StartError::Cancelled => RoutinePostError::Cancelled,
         })?;
@@ -217,6 +221,49 @@ impl MemberChats for HostMemberChats {
 
     fn paused(&self, member: &MemberId) -> bool {
         super::installed().is_some_and(|store| paused(&store, member))
+    }
+
+    fn looker(&self, member: &MemberId) -> Option<Looker> {
+        let crew = super::installed()?.state();
+        let member = crew.member(member.as_str())?;
+        Some(Looker {
+            hire: super::initiative::hire(member)?,
+            name: member.name.clone(),
+            agent_id: member.brain.agent_id.clone(),
+        })
+    }
+
+    fn notes(&self, member: &MemberId) -> Notes {
+        let Some(store) = super::installed() else {
+            return Notes::default();
+        };
+        let memory = store.homes().read_memory(member).map_or_else(
+            |error| {
+                log::warn!("[crew] the memory of {member} was not read: {error}");
+                String::new()
+            },
+            |memory| memory.text,
+        );
+        Notes {
+            role: store.homes().read_role(member).text,
+            memory,
+        }
+    }
+
+    fn agent(&self, agent_id: &str) -> Option<AgentConfig> {
+        (self.resolve)(agent_id)
+    }
+
+    fn plan_used<'a>(&'a self, agent: &'a AgentConfig) -> BoxFuture<'a, Option<PlanReading>> {
+        super::initiative::plan_used(&self.acp, agent).boxed()
+    }
+
+    fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome> {
+        let Some(crew) = super::installed().map(|crew| crew.state()) else {
+            return futures::future::ready(StartOutcome::Unknown).boxed();
+        };
+        let chat = super::initiative::home_chat(&crew, hire);
+        super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
     }
 
     fn post(

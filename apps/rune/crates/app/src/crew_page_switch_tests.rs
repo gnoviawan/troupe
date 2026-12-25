@@ -8,6 +8,7 @@ use rune::Runtime;
 use serde_json::json;
 
 use crate::crew::about_state::AboutTab;
+use crate::crew::apps::Tab;
 use crate::crew::code_hire::Start;
 use crate::crew::first_run::Step;
 use crate::tests::{connected, present, runtime_with, showing_alpha};
@@ -165,6 +166,62 @@ fn a_member_never_read_swaps_the_waiting_line_for_the_conversation_in_one_frame(
             assert!(all(rt, "crew-member-opening").is_empty(), "the waiting line leaves with no fade");
         },
     );
+}
+
+#[test]
+fn a_chat_nobody_wrote_in_waits_for_the_host_which_can_replace_it() {
+    let mut s = State::default();
+    on_today(&mut s);
+    s.session.chat.acp.messages.remove("crew-mia");
+    s.session.chat.acp.tool_calls.remove("crew-mia");
+    let mut rt = runtime_with(s, DESKTOP);
+    lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-opening", "crew-today");
+    rt.update(|s, _| s.crew.member_chat = MemberChat::Open { member_id: "mia".into(), chat_id: "crew-mia".into() });
+    rt.frame(0.016);
+    assert!(!present(&rt, "crew-member-opening"), "the host kept it");
+    assert!(rt.state.crew_member_for_chat("crew-mia").is_some());
+}
+
+#[test]
+fn a_chat_that_does_not_open_says_so_in_one_frame() {
+    everywhere(
+        |s| {
+            on_today(s);
+            s.session.chat.loaded.clear();
+        },
+        |rt| {
+            lands(rt, |s| s.open_crew_member("mia"), "crew-member-opening", "crew-today");
+            let failed = |s: &mut State| {
+                s.crew.member_chat = MemberChat::Error { member_id: "mia".into(), message: "the agent did not start".into() };
+            };
+            lands(rt, failed, "crew-member-retry", "crew-member-opening");
+            lands(rt, |s| s.open_crew_member("mia"), "crew-member-opening", "crew-member-retry");
+        },
+    );
+}
+
+#[test]
+fn simple_and_detailed_swap_in_one_frame() {
+    everywhere(crew::simple_scene, |rt| {
+        lands(rt, |s| s.crew.detailed = true, "crew-step-crew-mia-search", "crew-steps-crew-mia-search");
+        lands(rt, |s| s.crew.detailed = false, "crew-steps-crew-mia-search", "crew-step-crew-mia-search");
+    });
+}
+
+#[test]
+fn about_a_group_opens_in_one_frame() {
+    everywhere(crew::group_chat_scene, |rt| {
+        lands(rt, |s| s.open_group_about("shop-team"), "crew-group-about-page", "crew-group-main");
+        lands(rt, State::close_group_about, "crew-group-main", "crew-group-about-page");
+    });
+}
+
+#[test]
+fn the_installed_and_all_apps_swap_in_one_frame() {
+    everywhere(crew::apps_scene, |rt| {
+        lands(rt, |s| s.crew_apps.tab = Tab::All, "crew-apps-results-", "crew-apps-grid");
+        lands(rt, |s| s.crew_apps.tab = Tab::Installed, "crew-apps-grid", "crew-apps-results-");
+    });
 }
 
 #[test]

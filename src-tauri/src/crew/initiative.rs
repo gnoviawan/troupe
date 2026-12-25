@@ -1,0 +1,305 @@
+//! What crew members suggest by themselves, as the crew sees it: whose looks
+//! and ideas belong to a member who is on the crew now, the `initiative`
+//! scope of the `crew` watch, and Start, the one way an idea becomes work.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
+
+use super::model::{CrewMember, CrewState, MemberId};
+use super::post::{host_agent, start, StartError, Turn};
+use super::store::{now_ms, CrewStore};
+use super::turns::escape_troupe_tags;
+use crate::acp::antigravity_accounts::GEMINI_HOME_ENV;
+use crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID;
+use crate::acp::claude_limit::CLAUDE_CONFIG_ID;
+use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
+use crate::acp::config::AgentConfig;
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
+use crate::acp::AcpManager;
+use crate::automation::initiative::{Hire, Idea, PlanReading, StartOutcome};
+use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
+use crate::automation::service::{AutomationService, ServiceResult};
+use crate::automation::store::IdeaRefusal;
+use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
+use crate::web::WsRelaySink;
+
+/// The watch scope, next to `""`, `"requests"` and `"routines"`.
+pub const INITIATIVE_SCOPE: &str = "initiative";
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InitiativeView {
+    pub members: Vec<MemberInitiative>,
+    /// Newest first.
+    pub ideas: Vec<CrewIdea>,
+}
+
+/// `member` as it was hired; `None` for an id no file could hold.
+#[must_use]
+pub fn hire(member: &CrewMember) -> Option<Hire> {
+    Some(Hire {
+        member: MemberId::parse(&member.id).ok()?,
+        at: i64::try_from(member.created_at).ok()?,
+    })
+}
+
+/// The home chat of the member `hire`; `None` without one, or when a later
+/// hire has the id.
+pub(super) fn home_chat(crew: &CrewState, whose: &Hire) -> Option<String> {
+    crew.member(whose.member.as_str())
+        .filter(|member| hire(member).as_ref() == Some(whose))
+        .and_then(|member| member.chat_id.clone())
+}
+
+/// Whether the host starts nothing for `member` now, and until when.
+fn paused(crew: &CrewState, member: &CrewMember) -> Option<Paused> {
+    if member.paused {
+        return Some(Paused { until: None });
+    }
+    let until = crew.paused_until.filter(|until| *until > now_ms())?;
+    Some(Paused {
+        until: i64::try_from(until).ok(),
+    })
+}
+
+/// The settings and looks of one member who is on the crew.
+pub fn member_view(
+    service: &AutomationService,
+    crew: &CrewState,
+    hire: &Hire,
+) -> ServiceResult<MemberInitiative> {
+    let paused = crew
+        .member(hire.member.as_str())
+        .and_then(|member| paused(crew, member));
+    service.member_initiative(hire, paused)
+}
+
+/// What `only`, or everyone on the crew, looks at and suggests, in the crew's
+/// member order. Members who were let go are left out, whatever is left of
+/// them.
+pub fn view(
+    service: &AutomationService,
+    crew: &CrewState,
+    only: Option<&MemberId>,
+) -> ServiceResult<InitiativeView> {
+    let mut members = Vec::new();
+    let mut ideas = Vec::new();
+    let hires = crew.members.iter().filter_map(hire);
+    for hire in hires.filter(|hire| only.is_none_or(|only| *only == hire.member)) {
+        let read = member_view(service, crew, &hire)
+            .and_then(|member| Ok((member, service.member_ideas(&hire)?)));
+        match read {
+            Ok((member, its)) => {
+                members.push(member);
+                ideas.extend(its);
+            }
+            Err(error) if only.is_some() => return Err(error),
+            // One member that cannot be read hides no other.
+            Err(error) => log::warn!("[crew-initiative] {} is left out: {error}", hire.member),
+        }
+    }
+    ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
+    Ok(InitiativeView { members, ideas })
+}
+
+/// The state and every delta of the `initiative` scope.
+#[must_use]
+pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
+    let view = view(service, crew, None).unwrap_or_else(|error| {
+        log::warn!("[crew-initiative] the watch could not read the ideas: {error}");
+        InitiativeView {
+            members: Vec::new(),
+            ideas: Vec::new(),
+        }
+    });
+    json!(view)
+}
+
+/// Stops the looks of every member who is paused now.
+pub(super) fn stop_paused(service: &AutomationService, crew: &CrewState) {
+    let paused = crew
+        .members
+        .iter()
+        .filter(|member| paused(crew, member).is_some());
+    for hire in paused.filter_map(hire) {
+        if let Err(error) = service.stop_looks(&hire) {
+            log::warn!(
+                "[crew-initiative] the looks of {} not stopped: {error}",
+                hire.member
+            );
+        }
+    }
+}
+
+/// Whether `chat` holds the turn `turn_id`. The host records a turn when the
+/// agent accepts it, so one that a crash cut short is found too.
+pub(crate) async fn find_turn(
+    history: Option<Arc<SessionPersistence>>,
+    chat: Option<String>,
+    turn_id: String,
+) -> StartOutcome {
+    let (Some(history), Some(chat)) = (history, chat) else {
+        return StartOutcome::NotSent;
+    };
+    match history.replay_after_async(chat.clone(), 0).await {
+        Ok(records) => {
+            let held = records.iter().any(|record| {
+                record.type_ == "user_prompt" && record.payload["turnId"] == turn_id.as_str()
+            });
+            if held {
+                StartOutcome::Found(chat)
+            } else {
+                StartOutcome::NotSent
+            }
+        }
+        Err(SessionPersistenceError::SessionNotFound) => StartOutcome::NotSent,
+        Err(_) => {
+            log::warn!("[crew-initiative] the chat of an unfinished start cannot be read");
+            StartOutcome::Unknown
+        }
+    }
+}
+
+/// What the member gets, and the transcript shows, when a person starts an
+/// idea. The first line is the marker clients draw.
+#[must_use]
+pub fn idea_text(title: &str, text: &str) -> String {
+    format!(
+        "Idea · {}\n\n{}",
+        escape_troupe_tags(title),
+        escape_troupe_tags(text)
+    )
+}
+
+/// Why an idea did not start.
+#[derive(Debug)]
+pub enum IdeaStartError {
+    Refused(IdeaRefusal),
+    /// It waits again.
+    Chat(StartError),
+}
+
+/// What a start reaches.
+#[derive(Clone)]
+pub struct IdeaHost {
+    pub acp: Arc<AcpManager>,
+    pub relay: Arc<WsRelaySink>,
+    pub crew: Arc<CrewStore>,
+    pub service: Arc<AutomationService>,
+    /// How long a busy chat is tried again.
+    pub busy_wait: Duration,
+}
+
+/// Whether an earlier start of `idea`, whose end nobody knows, got its turn
+/// into the chat. A turn that was cut short is in the log without its end, and
+/// the chat would take it again.
+async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
+    if idea.body.maybe_sent.is_none() {
+        return StartOutcome::NotSent;
+    }
+    let chat = home_chat(&host.crew.state(), &idea.hire);
+    find_turn(host.acp.persistence(), chat, idea.turn_id()).await
+}
+
+/// Sends the idea `id` to its member's home chat, with `text` when the person
+/// edited it, and answers the chat once the member's agent accepted it. The
+/// turn id is the idea's, so a start that is repeated after a crash finds the
+/// turn that already ran (see [`Idea::turn_id`]).
+/// Goes on when the caller stops waiting.
+pub async fn start_idea(
+    host: IdeaHost,
+    id: &str,
+    text: Option<String>,
+) -> Result<String, IdeaStartError> {
+    let idea = host
+        .service
+        .claim_idea(id, text)
+        .map_err(IdeaStartError::Refused)?;
+    let service = Arc::clone(&host.service);
+    let started = tokio::spawn(async move {
+        let text = idea_text(&idea.body.title, &idea.body.text);
+        let turn = Turn {
+            content: text.clone(),
+            record: text,
+            turn_id: idea.turn_id(),
+            origin: TurnOrigin::User,
+            max_wait: host.busy_wait,
+        };
+        let member = &idea.hire.member;
+        let never = CancellationToken::new();
+        let started = match earlier_start(&host, &idea).await {
+            StartOutcome::Found(chat) => Ok((chat, None)),
+            // Sending it could run it twice.
+            StartOutcome::Unknown => Err(StartError::Unavailable("chat_unavailable")),
+            _ => start(
+                &host.acp,
+                &host.relay,
+                &host.crew,
+                member,
+                &host_agent,
+                turn,
+                &never,
+            )
+            .await
+            .map(|started| (started.chat.0, started.running)),
+        };
+        let outcome = match &started {
+            Ok((chat, Some(_))) => StartOutcome::Sent(chat.clone()),
+            Ok((chat, None)) => StartOutcome::Found(chat.clone()),
+            // Nothing else cancels it.
+            Err(StartError::Cancelled) => StartOutcome::Stopped,
+            Err(_) => StartOutcome::NotSent,
+        };
+        match host.service.end_start(&idea.id, outcome) {
+            // Not found: let go meanwhile, and its ideas with it.
+            Ok(_) | Err(IdeaRefusal::NotFound) => {}
+            Err(error) => log::error!(
+                "[crew-initiative] the start of idea {} not stored: {error:?}",
+                idea.id
+            ),
+        }
+        let (chat, running) = started?;
+        if let Some(running) = running {
+            let acp = Arc::clone(&host.acp);
+            tokio::spawn(async move {
+                if complete_prompt_turn(&acp, running).await.is_err() {
+                    log::warn!("[crew-initiative] the turn of an idea failed");
+                }
+            });
+        }
+        log::info!("[crew-initiative] idea {} went to {member}", idea.id);
+        Ok::<_, StartError>(chat)
+    });
+    let started = started.await.unwrap_or_else(|_| {
+        // It panicked, and nothing else would end the start before a restart.
+        if let Err(error) = service.end_start(id, StartOutcome::Unknown) {
+            log::error!("[crew-initiative] the start of idea {id} not ended: {error:?}");
+        }
+        Err(StartError::Unavailable("start_failed"))
+    });
+    started.map_err(IdeaStartError::Chat)
+}
+
+/// The fullest plan window of the account `agent` runs on without a project,
+/// with when it was read. `None` when nothing says: another agent, or one that
+/// brings a login of its own.
+pub async fn plan_used(acp: &AcpManager, agent: &AgentConfig) -> Option<PlanReading> {
+    let own_login = |name: &str| {
+        agent
+            .env
+            .get(name)
+            .is_some_and(|value| !value.trim().is_empty())
+    };
+    let (percent, at) = match agent.config_id.as_deref()? {
+        CLAUDE_CONFIG_ID if !own_login("CLAUDE_CONFIG_DIR") => acp.claude_agent().plan_used().await,
+        CODEX_ACP_CONFIG_ID if !own_login(CODEX_HOME_ENV) => acp.codex_agent().plan_used().await,
+        ANTIGRAVITY_ACP_CONFIG_ID if !own_login(GEMINI_HOME_ENV) => {
+            acp.antigravity_agent().plan_used()
+        }
+        _ => None,
+    }?;
+    Some(PlanReading { percent, at })
+}

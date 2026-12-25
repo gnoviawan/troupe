@@ -3,6 +3,10 @@
     "sent_when": "When Troupe crashes or hits an error, including in the app window",
     "tier": "Error reports"
   },
+  "acquisition_answered": {
+    "sent_when": "Once, if you answer \"How did you hear about Troupe?\" in onboarding",
+    "tier": "Usage stats"
+  },
   "active_day": {
     "sent_when": "Once per day (UTC), when you send your first prompt that day",
     "tier": "Usage stats"
@@ -21,6 +25,10 @@
   },
   "automation_run": {
     "sent_when": "Each time an automation runs",
+    "tier": "Usage stats"
+  },
+  "chat_opens_daily": {
+    "sent_when": "Once per day (UTC) for each app you opened a chat in, after that day ends",
     "tier": "Usage stats"
   },
   "chat_started": {
@@ -55,6 +63,10 @@
     "sent_when": "Each time you pair a device",
     "tier": "Usage stats"
   },
+  "download_clicked": {
+    "sent_when": "Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count",
+    "tier": "Website visits"
+  },
   "first_chat": {
     "sent_when": "Once, when you start your first chat",
     "tier": "Usage stats"
@@ -74,6 +86,10 @@
   "install_owner_observed": {
     "sent_when": "Once for each link of this computer to Troupe Connect",
     "tier": "Usage stats"
+  },
+  "landing_viewed": {
+    "sent_when": "Each page you open on usetroupe.dev, except the docs",
+    "tier": "Website visits"
   },
   "mcp_installed": {
     "sent_when": "Each time you install an MCP server from the catalog or from a chat",

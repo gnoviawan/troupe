@@ -41,6 +41,7 @@ CORS is not access control. It only lets the landing site read responses in a br
 `src/catalog.json` is the allowlist. It maps each event name to its allowed property keys, and each key to one type:
 
 - `"string"`: at most 512 characters.
+- `"slug"`: 1 to 40 characters from lowercase `a-z`, `0-9`, `_` and `-`. It cannot hold an email, a dotted hostname, a path or a URL. The landing site's `utm_source` and `utm_campaign` use it.
 - `"semver"`: a release version like `0.7.0` or `1.0.0-rc.2`. Build metadata and free-form prerelease tags are rejected.
 - `"hex64"`: 64 lowercase hex characters, such as the Connect owner hash.
 - `"integer"`, `"number"`, `"boolean"`.

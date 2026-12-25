@@ -144,6 +144,7 @@ pub(super) fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Aut
     let deleted_at: Option<i64> = row.get("deleted_at")?;
     let layout: String = row.get("layout_json")?;
     let missed: String = row.get("missed")?;
+    let purpose: String = row.get("purpose")?;
     Ok((|| {
         let last_run = match (last_run_id, last_run_status, last_run_finished_at) {
             (Some(run_id), Some(status), Some(finished_at)) => Some(LastRun {
@@ -165,6 +166,7 @@ pub(super) fn read_automation(row: &Row<'_>) -> rusqlite::Result<StoreResult<Aut
             layout: serde_json::from_str(&layout)?,
             isolation: from_wire(isolation)?,
             missed: from_wire(missed)?,
+            purpose: from_wire(purpose)?,
             next_run_at,
             consecutive_errors,
             schedule_error_count,

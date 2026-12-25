@@ -20,7 +20,19 @@ describe('gen-docs-table', () => {
       '| `daily_ping` | Anonymous ping | Once per day (UTC) | `arch` (`x86_64`, `aarch64` or `other`), `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `surface` (`desktop` or `server`), `version` |'
     )
     expect(rows).toContain(
+      '| `acquisition_answered` | Usage stats | Once, if you answer "How did you hear about Troupe?" in onboarding | `source` (`github`, `x`, `youtube`, `friend`, `search`, `newsletter` or `other`) |'
+    )
+    expect(rows).toContain(
+      '| `download_clicked` | Website visits | Each time you click a link to an app download on usetroupe.dev. Links to the releases page do not count | `channel` (`stable` or `nightly`), `os` (`macos`, `windows`, `linux` or `other`), `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |'
+    )
+    expect(rows).toContain(
+      '| `landing_viewed` | Website visits | Each page you open on usetroupe.dev, except the docs | `page` (`home`, `features`, `pricing`, `faq`, `compare`, `privacy`, `terms`, `testimonials` or `other`), `utm_campaign`, `utm_source` |'
+    )
+    expect(rows).toContain(
       '| `onboarding_step` | Usage stats | Each time you leave an onboarding step forward | `outcome` (`completed` or `skipped`), `step` (`welcome`, `agents`, `privacy` or `project`) |'
+    )
+    expect(rows).toContain(
+      '| `chat_opens_daily` | Usage stats | Once per day (UTC) for each app you opened a chat in, after that day ends | `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`), `opens_0_100ms`, `opens_100_200ms`, `opens_200_400ms`, `opens_400_700ms`, `opens_700_1000ms`, `opens_1000_2000ms`, `opens_2000_5000ms`, `opens_5000ms_up` |'
     )
     expect(rows).toContain(
       '| `connect_host_linked` | Troupe Connect account | Each time you link a computer to your Troupe Connect account | None |'
@@ -35,7 +47,7 @@ describe('gen-docs-table', () => {
       '| `install_owner_observed` | Usage stats | Once for each link of this computer to Troupe Connect | `owner_hash` |'
     )
     expect(rows).toContain(
-      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace) |'
+      '| `$exception` | Error reports | When Troupe crashes or hits an error, including in the app window | `$debug_images` (build ID, memory address and size of the crashed program), `$exception_list` (error message and stack trace), `client` (`react-web`, `react-desktop`, `rune-web` or `rune-desktop`) |'
     )
     expect(rows).toContain(
       '| `agent_failed` | Error reports | When an agent fails to start or stops unexpectedly | `agent` (one of 49 fixed values), `class` (`unavailable`, `start_failed`, `timeout`, `protocol`, `error` or `crashed`), `fingerprint`, `stage` (`spawn`, `initialize`, `session_new` or `running`) |'

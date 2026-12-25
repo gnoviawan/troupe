@@ -172,6 +172,7 @@ impl Mock {
             project_id: None,
             tools: ToolAllowlist::default(),
             mcp_servers: vec![],
+            forbid_tools: false,
         }
     }
 

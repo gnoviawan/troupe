@@ -16,23 +16,24 @@ use crate::State;
 use crate::chat::DeferredHistoryFollow;
 use crate::sync::Pending;
 
-/// A read of a chat's transcript that its open, or its reader, waits on.
-pub(crate) fn reads_a_transcript(pending: &Pending) -> bool {
+fn transcript_read(pending: &Pending) -> Option<&PayloadRead> {
     let (Pending::Payload(effect) | Pending::PagePayload(effect) | Pending::Agent(effect)) = pending else {
-        return false;
+        return None;
     };
-    matches!(
-        &**effect,
-        Effect::ReadSessionPayload {
-            read: PayloadRead::HistoryTail(_)
-                | PayloadRead::History(_)
-                | PayloadRead::Walk(_)
-                | PayloadRead::Older { .. }
-                | PayloadRead::OlderAt { .. }
-                | PayloadRead::OlderBand(_),
-            ..
-        }
-    )
+    match &**effect {
+        Effect::ReadSessionPayload { read, .. } => Some(read),
+        _ => None,
+    }
+}
+
+/// The read of an older page, which its reader waits on.
+pub(crate) fn reads_an_older_page(pending: &Pending) -> bool {
+    matches!(transcript_read(pending), Some(PayloadRead::Older { .. } | PayloadRead::OlderAt { .. } | PayloadRead::OlderBand(_)))
+}
+
+/// A read the open of a chat waits on.
+fn reads_for_an_open(pending: &Pending) -> bool {
+    matches!(transcript_read(pending), Some(PayloadRead::HistoryTail(_) | PayloadRead::History(_) | PayloadRead::Walk(_)))
 }
 
 impl State {
@@ -256,7 +257,8 @@ impl State {
             .pending
             .iter()
             .filter(|(_, pending)| {
-                reads_a_transcript(pending)
+                reads_for_an_open(pending)
+                    || reads_an_older_page(pending)
                     || matches!(pending, Pending::Payload(e) | Pending::PagePayload(e) | Pending::Agent(e)
                         if matches!(&**e, Effect::ListHostAgents { .. }))
             })
@@ -330,6 +332,8 @@ impl State {
         let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
         let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
+        // The log sends them again from there.
+        self.session.chat.held_events.forget(session_id);
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }

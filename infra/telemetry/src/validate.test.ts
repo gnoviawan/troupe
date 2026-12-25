@@ -114,6 +114,29 @@ describe('parseBatch', () => {
     expect(reasonFor('/home/me/troupe')).toBe('invalid_property')
   })
 
+  test('accepts a campaign slug and rejects an email, a dotted hostname, a path or a long token', () => {
+    const view = (utm_source: string) => ({
+      event: 'landing_viewed',
+      distinct_id: ID,
+      uuid: UUID,
+      timestamp: '2026-12-20T09:30:00Z',
+      properties: { page: 'home', utm_source }
+    })
+    const reasonFor = (utm_source: string) => {
+      const result = parseBatch(body(view(utm_source)), NOW)
+      return result.ok ? 'ok' : result.reason
+    }
+    expect(reasonFor('x')).toBe('ok')
+    expect(reasonFor('launch_2026-12')).toBe('ok')
+    expect(reasonFor('a'.repeat(40))).toBe('ok')
+    expect(reasonFor('a'.repeat(41))).toBe('invalid_property')
+    expect(reasonFor('')).toBe('invalid_property')
+    expect(reasonFor('me@example.com')).toBe('invalid_property')
+    expect(reasonFor('news.ycombinator.com')).toBe('invalid_property')
+    expect(reasonFor('/home/me')).toBe('invalid_property')
+    expect(reasonFor('Launch')).toBe('invalid_property')
+  })
+
   test('rejects an unknown event name', () => {
     expect(parseBatch(body(ping({ event: 'evil' })), NOW)).toEqual({
       ok: false,
@@ -420,6 +443,24 @@ describe('exception_list properties', () => {
 
   test('the bundled catalog types $exception_list as exception_list', () => {
     expect(CATALOG.get('$exception')?.get('$exception_list')).toBe('exception_list')
+  })
+
+  test('accepts an exception and daily chat opens only from a client in the catalog', () => {
+    const accepts = (event: string, properties: Record<string, unknown>) =>
+      parseBatch(body({ ...crash([exception()]), event, properties }), NOW).ok
+    for (const client of ['react-web', 'react-desktop', 'rune-web', 'rune-desktop']) {
+      expect(accepts('$exception', { $exception_list: [exception()], client })).toBe(true)
+      expect(accepts('chat_opens_daily', { client, opens_200_400ms: 12, opens_5000ms_up: 0 })).toBe(
+        true
+      )
+    }
+    expect(accepts('$exception', { $exception_list: [exception()], client: '/home/me' })).toBe(
+      false
+    )
+    const client = 'rune-web'
+    expect(accepts('chat_opens_daily', { client, opens_200_400ms: 1.5 })).toBe(false)
+    expect(accepts('chat_opens_daily', { client, opens_300_400ms: 1 })).toBe(false)
+    expect(accepts('chat_opens_daily', { client, chat: 'x' })).toBe(false)
   })
 })
 

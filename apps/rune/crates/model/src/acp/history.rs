@@ -323,6 +323,31 @@ impl State {
         }
     }
 
+    /// Every open ends as failed, whatever it waits for, and so does every read of an older page.
+    /// The chats stay as they are and can be opened again.
+    pub(crate) fn end_history_opens(&mut self, message: String, fx: &mut Vec<Effect>) {
+        self.book.loading_older.clear();
+        // The next open must not wait for an agent start that is not answered either.
+        self.book.ensure.forget_in_flight();
+        // Without its walk, an open does not go on when the one it was redirected to fails.
+        self.book.history.walks.clear();
+        let ids: Vec<OpenId> = self.book.history.opens.keys().copied().collect();
+        for id in ids {
+            let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
+                continue;
+            };
+            if let Some(session) = self.sessions.get_mut(&session_id) {
+                session.replaying = Some(None);
+                if session.status == SessionStatus::Closed {
+                    self.clear_dead_turn(&session_id);
+                }
+            }
+            self.finish_open(id, Some(HostError::new(message.clone(), None)), fx);
+        }
+        // A queued prompt waits for the next open, not for the computer that was left.
+        self.book.history.flush.clear();
+    }
+
     /// `withSessionResumeError`, then the open fails with the same error.
     fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
         let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {

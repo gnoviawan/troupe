@@ -1,6 +1,6 @@
-//! Starting one turn in a member's home chat for a routine, a routine request
-//! or a group: the chat is opened or reopened when it has no agent, and a busy
-//! one is retried. What the turn says is never logged.
+//! Starting one turn in a member's home chat for a routine, a routine request,
+//! an idea or a group: the chat is opened or reopened when it has no agent, and
+//! a busy one is retried. What the turn says is never logged.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -8,6 +8,7 @@ use std::time::Duration;
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use tokio_util::sync::CancellationToken;
 
+use super::asking::CannotAsk;
 use super::chat::{open_member_chat, AgentResolver, OpenMemberChatError};
 use super::model::{CrewError, CrewState, MemberId};
 use super::store::{now_ms, CrewStore};
@@ -39,6 +40,8 @@ pub enum StartError {
     /// The chat was still busy when the wait ran out.
     Busy,
     MemberGone,
+    /// The member must ask first and its agent cannot. Says what helps.
+    CannotAsk(CannotAsk),
     /// Safe to show.
     Unavailable(&'static str),
     /// Cancelled before the turn started.
@@ -154,9 +157,7 @@ pub(super) async fn start(
                 })
             }
             Err(PromptTurnError::Paused(_)) => return Err(StartError::Paused),
-            Err(PromptTurnError::CannotAsk(_)) => {
-                return Err(StartError::Unavailable("cannot_ask_first"))
-            }
+            Err(PromptTurnError::CannotAsk(refusal)) => return Err(StartError::CannotAsk(refusal)),
             Err(PromptTurnError::Stopped) => return Err(StartError::Cancelled),
             // An agent that stopped since it was found is reopened by the
             // next try.

@@ -478,6 +478,20 @@ fn a_device_that_only_watches_sees_the_page_with_its_controls_off() {
 }
 
 #[test]
+fn the_way_to_add_one_by_link_fits_a_phone() {
+    for width in [320.0, PHONE.0] {
+        let rt = runtime_with(scene(crew::apps_scene), (width, 844.0));
+        let all = rt.elements();
+        for words in ["Add one by link or JSON", "For apps not in the catalog"] {
+            let line = all.iter().find(|e| e.text.as_deref() == Some(words)).expect(words);
+            let [x, _, w, _] = line.rect;
+            assert!(x >= 16.0 && x + w <= width - 16.0, "{words} at {width}: at {x} and {w} wide");
+            assert!(!line.text_cut);
+        }
+    }
+}
+
+#[test]
 fn adding_needs_no_project() {
     let rt = runtime_with(scene(crew::apps_all_scene), DESKTOP);
     assert!(!is_disabled(&rt, "crew-app-add-com.example/notion"));

@@ -550,7 +550,7 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
     let body = match s.first_run.step {
         0 => return crate::crew::first_run_view::welcome(s, t, phone),
         setup::AGENTS_STEP => crate::first_run_agents::step(s, t, phone, &crate::first_run_agents::CODE),
-        setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone),
+        setup::PRIVACY_STEP => crate::first_run_privacy::step(s, t, phone, layer),
         _ => project(s, t, phone),
     };
     col()

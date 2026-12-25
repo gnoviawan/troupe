@@ -571,6 +571,11 @@ fn the_narrowest_phone_keeps_every_row_on_screen() {
             let [x, _, w, _] = e.rect;
             assert!(x >= 0.0 && x + w <= NARROW.0 + 0.5, "{key} is at {x} and {w} wide");
         }
+        for key in ["crew-routine-try", "crew-routine-cancel", "crew-routine-save"] {
+            let elements = rt.elements();
+            let [x, _, w, _] = elements.iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).expect(key).rect;
+            assert!(x >= 27.5 && x + w <= NARROW.0 - 27.5, "{key} keeps the sheet's margins: at {x} and {w} wide");
+        }
     }
 }
 
