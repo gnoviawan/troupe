@@ -167,7 +167,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains(id) {
+            if answering.contains_key(id) {
                 continue;
             }
             match serde_json::from_value::<PermissionRequestEvent>(raw) {
@@ -176,6 +176,10 @@ impl State {
             }
         }
         self.drop_unlisted_permissions(session_id, &listed);
+        // An answer still out for one the host no longer waits for must not bring its card back.
+        for (id, _) in answering.iter().filter(|(id, chat)| *chat == session_id && !listed.contains(*id)) {
+            self.session.chat.acp.note_request_closed(id);
+        }
         let restored = events.len();
         for event in events {
             self.acp_step(Event::PermissionRequest(event, None));

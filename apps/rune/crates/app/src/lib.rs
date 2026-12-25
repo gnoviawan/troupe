@@ -186,6 +186,8 @@ mod composer_view;
 mod consent_host;
 #[cfg(test)]
 mod consent_host_tests;
+#[cfg(test)]
+mod consent_props_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;

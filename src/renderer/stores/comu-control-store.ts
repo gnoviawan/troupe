@@ -9,6 +9,11 @@ import { create } from 'zustand'
 import { answerComuConsent } from '@/lib/comu-policy-api'
 import { logFrontendError } from '@/lib/log-api'
 import { agentChatTabId, findPaneContainingTab, useWorkspaceStore } from '@/stores/workspace-store'
+import {
+  closedWhileAnswering,
+  forgetAnswering,
+  noteAnswering
+} from './acp-store/pending-permission-sync'
 
 export interface ComuRecoveredSessionState {
   active: boolean
@@ -171,6 +176,7 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
     })
     const restore = (message: string): void => {
       if (
+        closedWhileAnswering(requestId) ||
         (ticketGenerations.get(requestId) ?? 0) !== reqGen ||
         (sessionGenerations.get(original.sessionId) ?? 0) !== sessGen
       ) {
@@ -183,6 +189,8 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
       )
       toast.error(message)
     }
+    // A resubscribe racing the answer must not restore the card.
+    noteAnswering('permissions', requestId, original.sessionId)
     void answerComuConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return
@@ -195,6 +203,7 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
       .catch(() => {
         restore('Could not send your Computer Use answer. Try again.')
       })
+      .finally(() => forgetAnswering('permissions', requestId))
   },
 
   registerHostedSession: (sessionId) =>

@@ -324,12 +324,17 @@ impl State {
         }
     }
 
+    /// The host no longer waits for this request: an answer that fails later leaves its card gone.
+    pub fn note_request_closed(&mut self, request_id: &str) {
+        self.closed_consents.push_back(request_id.to_owned());
+        if self.closed_consents.len() > 512 {
+            self.closed_consents.pop_front();
+        }
+    }
+
     pub(crate) fn on_browser_ticket_closed(&mut self, event: BrowserTicketClosedEvent) {
         if let Some(request_id) = event.request_id.as_str() {
-            self.closed_consents.push_back(request_id.to_owned());
-            if self.closed_consents.len() > 512 {
-                self.closed_consents.pop_front();
-            }
+            self.note_request_closed(request_id);
             self.pending_comu_consents.remove(request_id);
             self.pending_browser_consents.remove(request_id);
         }
@@ -364,6 +369,7 @@ impl State {
     }
 
     pub(crate) fn on_permission_resolved(&mut self, event: PermissionResolvedEvent) {
+        self.note_request_closed(&event.request_id);
         self.pending_permissions.remove(&event.request_id);
     }
 

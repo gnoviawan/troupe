@@ -29,12 +29,31 @@ const answering: Record<PendingPromptKind, Set<string>> = {
   mcpInstalls: new Set()
 }
 
-export function noteAnswering(kind: PendingPromptKind, id: string): void {
+/** Approvals and consents the host closed while their answer was on its way. */
+const closedMeanwhile = new Set<string>()
+/** The session of each approval or consent whose answer is on its way. */
+const answeringSession = new Map<string, SessionId>()
+
+export function noteAnswering(kind: PendingPromptKind, id: string, sessionId?: SessionId): void {
   answering[kind].add(id)
+  if (kind === 'permissions' && sessionId !== undefined) answeringSession.set(id, sessionId)
 }
 
 export function forgetAnswering(kind: PendingPromptKind, id: string): void {
   answering[kind].delete(id)
+  if (kind !== 'permissions') return
+  closedMeanwhile.delete(id)
+  answeringSession.delete(id)
+}
+
+/** The host no longer waits for an approval or consent: an answer that fails leaves it gone. */
+export function notePermissionClosed(id: string): void {
+  if (answering.permissions.has(id)) closedMeanwhile.add(id)
+}
+
+/** Whether the host closed this approval or consent while its answer was on its way. */
+export function closedWhileAnswering(id: string): boolean {
+  return closedMeanwhile.has(id)
 }
 
 type StoreGet = () => AcpState
@@ -104,6 +123,10 @@ export function syncPendingPrompts(
   prompts: PendingPrompts
 ): void {
   if (prompts.permissions) {
+    const listed = new Set(prompts.permissions.map((request) => request.requestId))
+    for (const [id, session] of answeringSession) {
+      if (session === sessionId && !listed.has(id)) notePermissionClosed(id)
+    }
     syncKind(
       set,
       sessionId,

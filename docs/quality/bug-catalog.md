@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 102, tested 35, todo 723.
+Progress on rows that aren't skipped: no property 3, partial 103, tested 35, todo 722.
 
 ## Rows
 
@@ -183,7 +183,7 @@ Progress on rows that aren't skipped: no property 3, partial 102, tested 35, tod
 | `2829f1899` | 2026-12-09 | #2640 | rune | in scope | todo |  |  | fix(rune): land composer file drops on the composer under the pointer (#2640) |
 | `6ef8abc00` | 2026-12-09 | #2623 | rune | in scope | todo |  |  | fix(rune): palette band, settings filter and history filter show focus and centre like React (#2623) |
 | `87c6e6035` | 2026-12-09 | #2637 | rune | in scope | todo |  |  | fix(rune): show streamed chat words on the arrival frame (#2637) |
-| `d51c61330` | 2026-12-09 | #2607 | rune | in scope | todo |  |  | fix(rune): retry Create automation and replay consent tickets (#2607) |
+| `d51c61330` | 2026-12-09 | #2607 | rune | in scope | partial | Random approvals, browser and Computer Use requests, answered, refused, closed elsewhere or lost with a replaced link, with events this client misses: no card shows for a request it knows is closed or has answered, and after a resubscribe each request the host waits for has one. Create automation isn't covered | `a_card_shows_while_the_host_waits_for_its_answer` in `apps/rune/crates/app/src/consent_props_tests.rs` | fix(rune): retry Create automation and replay consent tickets (#2607) |
 | `3eedec470` | 2026-12-09 | #2635 | parity | needs review | todo |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
 | `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | partial | a project-prefs write keeps every plain env var, never stores a secret raw, and sends only newly typed secrets to the keychain (tested). The keychain write order on the app side: P1.3 | `a_prefs_write_keeps_plain_vars_and_never_stores_a_secret` in `apps/rune/crates/model/src/prefs_props_tests.rs` | fix(rune): keep project env vars on a project-prefs write (#2584) |
 | `42b8fc949` | 2026-12-09 | #2617 | rune | in scope | todo |  |  | fix(rune): keep a symlinked client file during parallel tests (#2617) |
