@@ -220,6 +220,11 @@ impl<'a, S: 'static> Pen<'a, S> {
         self.cut.get()
     }
 
+    /// Notes that something was too much to draw.
+    pub fn leave_out(&self) {
+        self.cut.set(true);
+    }
+
     /// `e` drawn at `path`, its place in the tree (`0.2.1`). None when it shows nothing.
     pub fn element(&self, e: &Element, path: &str) -> Option<El> {
         self.drawn.set(self.drawn.get() + 1);

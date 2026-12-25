@@ -36,6 +36,17 @@ fn drag(rt: &mut Runtime<S>, label: &str, to: f32) {
 }
 
 #[test]
+fn a_drawing_takes_the_room_its_view_box_asks_for() {
+    for width in ["", ", \"100%\""] {
+        let rt = drawn(&format!("root = Col([Svg([Circle(50, 25, 20), SvgText(\"Hub\", 50, 40, 5)], \"0 0 100 50\", \"A wheel\"{width}), Text(\"Under it\")])"));
+        let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A wheel")).expect("the drawing").rect;
+        assert!(picture[2] >= 280.0 && (picture[2] / picture[3] - 2.0).abs() < 0.02, "{picture:?}");
+        let words = rect(&rt, "Hub");
+        assert!(words[1] > picture[1] + picture[3] / 2.0 && rect(&rt, "Under it")[1] >= picture[1] + picture[3], "{words:?}");
+    }
+}
+
+#[test]
 fn a_picture_keeps_its_shape_before_it_loads() {
     let rt = drawn("root = Col([Image(\"https://example.com/a.png\", \"A cat\", 2), Text(\"Under it\")])");
     let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A cat")).expect("the picture").rect;
@@ -193,4 +204,89 @@ fn a_chart_names_each_series_once() {
             assert_eq!(texts(&rt).iter().filter(|t| *t == name).count(), 1, "{kind}: {:?}", texts(&rt));
         }
     }
+}
+
+#[test]
+fn every_kind_of_chart_draws_what_its_rows_hold() {
+    for (kind, stacked) in [("bar", true), ("area", false), ("area", true), ("pie", false), ("donut", false), ("scatter", false)] {
+        let rt = drawn(&format!("root = Chart(\"{kind}\", [{{m: \"1\", Rent: 300, Food: \"$1,00\"}}, {{m: \"2\", Rent: 100, Food: 50}}], \"m\", [\"Rent\", \"Food\"], null, {stacked})"));
+        assert!(is_card(&rt) && !says(&rt, BROKEN_NOTE), "{kind}: {:?}", texts(&rt));
+        let said: Vec<String> = rt.elements().into_iter().filter_map(|e| e.label).collect();
+        let words = match kind {
+            "pie" | "donut" => "300 · 75%",
+            "scatter" => "Rent, m 1, value 300",
+            _ => "1: Rent 300, Food 100",
+        };
+        assert!(says(&rt, words) || said.iter().any(|s| s == words), "{kind}: {:?} {said:?}", texts(&rt));
+    }
+}
+
+#[test]
+fn a_pie_with_many_slices_counts_the_small_ones_together() {
+    let rt = drawn("root = Chart(\"pie\", @Each(@Range(1, 10), \"n\", {name: \"P\" + n, share: n}), \"name\", [\"share\"], \"number\")");
+    assert!(says(&rt, "P9") && says(&rt, "Other (4)") && !says(&rt, "P4"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_drawing_places_its_labels_in_its_own_units() {
+    let rt = drawn(
+        "root = Svg([Rect(0, 0, 200, 100, \"surface\"), G([Circle(20, 20, 10, \"#f00\")], \"translate(10 0)\"), Path(\"M0 0 L10 10\", null, \"info\"), SvgText(\"left\", 0, 50), SvgText(\"middle\", 100, 50, 12, null, \"middle\")], \"0 0 200 100\", \"Two labels\", 400)",
+    );
+    assert!(!says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+    let (left, middle) = (rect(&rt, "left"), rect(&rt, "middle"));
+    assert!((middle[0] + middle[2] / 2.0 - left[0] - 200.0).abs() < 1.0, "the middle of a drawing 400 wide: {left:?} {middle:?}");
+    assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Two labels")));
+}
+
+/// The drawing named "A wheel", and the label "Hub" in it.
+fn hub(shapes: &str, rest: &str) -> ([f32; 4], [f32; 4]) {
+    let rt = drawn(&format!("root = Col([Svg([{shapes}], \"0 0 100 100\", \"A wheel\", {rest}), Text(\"Under it\")])"));
+    let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A wheel")).expect("the drawing").rect;
+    (picture, rect(&rt, "Hub"))
+}
+
+#[test]
+fn a_label_is_as_large_as_its_drawing_and_its_group_make_it() {
+    let (picture, words) = hub("SvgText(\"Hub\", 50, 50, 10)", "100");
+    assert!((picture[2] - 100.0).abs() < 1.0 && (words[3] - 12.0).abs() < 1.0, "{picture:?} {words:?}");
+    assert!((words[0] - picture[0] - 50.0).abs() < 1.0, "{picture:?} {words:?}");
+    let (picture, words) = hub("G([SvgText(\"Hub\", 10, 10, 10)], \"scale(2)\")", "100");
+    assert!((words[3] - 24.0).abs() < 1.0 && (words[0] - picture[0] - 20.0).abs() < 1.0, "{picture:?} {words:?}");
+}
+
+#[test]
+fn a_label_outside_its_drawing_stays_there() {
+    let (picture, words) = hub("SvgText(\"Hub\", -5, 50, 10)", "100");
+    assert!((words[0] - picture[0] + 5.0).abs() < 1.0, "{picture:?} {words:?}");
+}
+
+#[test]
+fn a_drawing_takes_the_height_it_states_and_stays_in_the_middle() {
+    let (picture, words) = hub("SvgText(\"Hub\", 0, 50, 10)", "200, 80");
+    assert!((picture[2] - 200.0).abs() < 1.0 && (picture[3] - 80.0).abs() < 1.0, "{picture:?}");
+    assert!((words[0] - picture[0] - 60.0).abs() < 1.0, "80 px of units in the middle of 200: {picture:?} {words:?}");
+}
+
+#[test]
+fn a_path_too_long_to_draw_is_said_to_be_left_out() {
+    let rt = drawn(&format!("root = Svg([Circle(5, 5, 5), Path(\"M0 0{}\")], \"0 0 10 10\")", " L1 1".repeat(4100)));
+    assert!(is_card(&rt) && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_chart_without_columns_named_puts_names_along_the_axis() {
+    let rt = drawn("root = Chart(\"pie\", [{sales: \"30\", month: \"Jan\"}, {sales: \"10\", month: \"Feb\"}])");
+    assert!(says(&rt, "Jan") && says(&rt, "75%"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_pie_of_huge_values_still_has_shares() {
+    let rt = drawn("root = Chart(\"pie\", [{n: \"a\", v: \"3e38\"}, {n: \"b\", v: \"3e38\"}], \"n\", [\"v\"], \"percent\")");
+    assert_eq!(texts(&rt).iter().filter(|t| *t == "50%").count(), 2, "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_huge_drawing_is_cut_off() {
+    let rt = drawn("root = Svg(@Each(@Range(1, 1500), \"n\", Circle(n, n, 1)), \"0 0 10 10\")");
+    assert!(is_card(&rt) && says(&rt, BROKEN_NOTE));
 }

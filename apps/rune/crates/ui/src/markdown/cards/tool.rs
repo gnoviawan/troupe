@@ -59,7 +59,7 @@ fn wide(value: &Value, depth: usize) -> bool {
     match value {
         Value::Element(e) => match e.name.as_str() {
             "Card" | "Grid" | "Chart" | "Table" | "Slider" | "SegmentedControl" | "Input" | "TextArea" | "Select" | "DatePicker" | "RadioGroup" | "Timer" | "Image" | "YouTube"
-            | "Flashcard" | "Carousel" | "Code" | "Form" => true,
+            | "Flashcard" | "Carousel" | "Code" | "Form" | "Svg" => true,
             "Col" | "Row" | "Box" if depth < 3 => list(e, "children").iter().any(|v| wide(v, depth + 1)),
             _ => false,
         },
@@ -155,6 +155,8 @@ impl<S: 'static> Pen<'_, S> {
             "Slider" => self.slider(e, path, "value"),
             "SegmentedControl" => self.segments(e, path),
             "Timer" => self.timer(e, path),
+            "Svg" => self.drawing(e, path),
+            shape if super::shapes::is_shape(shape) => self.drawing(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
             "Table" => self.table(&by_row(e), path)?,
             _ => return None,
