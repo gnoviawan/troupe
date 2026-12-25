@@ -103,6 +103,8 @@ class PickerScreenshotTest {
 
     @Test fun voiceBusy() = problem("voice-busy", VoiceProblem.Busy)
 
+    @Test fun voiceNotAllowed() = problem("voice-not-allowed", VoiceProblem.NotAllowed)
+
     private fun problem(name: String, problem: VoiceProblem, text: String = "Perbaiki footer di halaman login") =
         composer(name, PickerFakes.idle, voice = listening.copy(text = text, problem = problem))
 

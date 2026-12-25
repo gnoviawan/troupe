@@ -98,7 +98,7 @@ sealed interface VoicePhase {
 }
 
 /** Why dictation stopped by itself. */
-enum class VoiceProblem { NoSpeech, NotInstalled, NotSupported, Offline, Busy, Microphone, Paused, Stopped }
+enum class VoiceProblem { NoSpeech, NotInstalled, NotSupported, Offline, Busy, Microphone, NotAllowed, Paused, Stopped }
 
 /**
  * The composer's dictation: the mic starts it, it listens across pauses until × cancels or Use
@@ -113,6 +113,8 @@ interface VoiceInput {
 
     /** Ends dictation and returns what was heard; blank when nothing was. */
     fun use(): String
+
+    /** Asks for the microphone again after a refusal; words already heard stay. */
     fun allow()
 
     /** Listens again after a [VoiceProblem]. */
@@ -241,6 +243,7 @@ internal fun DictationPanel(voice: VoiceInput, listening: VoicePhase.Listening, 
                 ProblemAction.Retry -> voice.retry()
                 ProblemAction.Download -> voice.download(voice.languages.current)
                 ProblemAction.ChangeLanguage -> choosing = true
+                ProblemAction.Allow -> voice.allow()
             }
         }
     }
@@ -301,7 +304,9 @@ private fun VoiceWaveRow(listening: VoicePhase.Listening) {
     }
 }
 
-internal enum class ProblemAction(val label: String) { Retry("Try again"), Download("Download"), ChangeLanguage("Change language") }
+internal enum class ProblemAction(val label: String) { Retry("Try again"), Download("Download"), ChangeLanguage("Change language"), Allow("Allow") }
+
+private const val MICROPHONE_REFUSED = "Troupe needs the microphone to dictate."
 
 /** What the row says about [problem] and the one thing to do about it, if anything. */
 internal fun problemCopy(problem: VoiceProblem, languages: VoiceLanguages): Pair<String, ProblemAction?> {
@@ -321,6 +326,7 @@ internal fun problemCopy(problem: VoiceProblem, languages: VoiceLanguages): Pair
         VoiceProblem.Offline -> "No network, and $language needs one." to ProblemAction.Retry
         VoiceProblem.Busy -> "The speech recognizer is busy." to ProblemAction.Retry
         VoiceProblem.Microphone -> "The microphone did not record." to ProblemAction.Retry
+        VoiceProblem.NotAllowed -> MICROPHONE_REFUSED to ProblemAction.Allow
         VoiceProblem.Paused -> "Dictation paused." to ProblemAction.Retry
         VoiceProblem.Stopped -> "The speech recognizer stopped." to ProblemAction.Retry
     }
@@ -430,7 +436,7 @@ internal fun MicBlockedBanner(onAllow: () -> Unit) {
     ) {
         Icon(ComposerGlyphs.MicOff, contentDescription = null, tint = colors.warning, modifier = Modifier.size(18.dp))
         Text(
-            "Troupe needs the microphone to dictate.",
+            MICROPHONE_REFUSED,
             style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 19.sp),
             color = colors.foreground,
             modifier = Modifier.weight(1f),

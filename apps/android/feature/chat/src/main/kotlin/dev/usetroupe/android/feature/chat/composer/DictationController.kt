@@ -97,11 +97,19 @@ internal class DictationController(
     }
 
     fun onMicrophone(granted: Boolean) {
-        if (granted) begin() else phase = VoicePhase.Blocked
+        when {
+            listening != null -> if (granted) retry()
+            granted -> begin()
+            else -> phase = VoicePhase.Blocked
+        }
     }
 
     override fun allow() {
-        if (microphone.granted) phase = VoicePhase.Idle else microphone.askAgain()
+        when {
+            !microphone.granted -> microphone.askAgain()
+            listening != null -> retry()
+            else -> phase = VoicePhase.Idle
+        }
     }
 
     private fun begin() {
@@ -286,9 +294,13 @@ internal class DictationController(
         val problem = when (error) {
             SpeechError.Silence -> return again(ended)
             SpeechError.Permission -> {
-                close()
-                phase = VoicePhase.Blocked
-                return
+                if (listening?.words.isNullOrBlank()) {
+                    close()
+                    phase = VoicePhase.Blocked
+                    return
+                }
+                // The banner would replace the words heard before the refusal.
+                VoiceProblem.NotAllowed
             }
             SpeechError.Busy -> VoiceProblem.Busy
             SpeechError.Disconnected, SpeechError.Other -> VoiceProblem.Stopped

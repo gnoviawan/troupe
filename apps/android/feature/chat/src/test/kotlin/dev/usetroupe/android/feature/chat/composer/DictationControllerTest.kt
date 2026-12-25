@@ -46,6 +46,14 @@ class DictationControllerTest {
         fun send(event: SpeechEvent) = sessions.last()(event)
     }
 
+    private class FakeMicrophone(override var granted: Boolean) : Microphone {
+        var askedAgain = 0
+        override fun ask() = Unit
+        override fun askAgain() {
+            askedAgain++
+        }
+    }
+
     private object AllowedMicrophone : Microphone {
         override val granted = true
         override fun ask() = Unit
@@ -59,7 +67,8 @@ class DictationControllerTest {
         engine: FakeEngine,
         phone: PhoneLanguages = indonesianPhone,
         settings: InMemoryDictationSettings = InMemoryDictationSettings(),
-    ) = DictationController(engine, AllowedMicrophone, settings, { phone }, backgroundScope, { testScheduler.currentTime })
+        microphone: Microphone = AllowedMicrophone,
+    ) = DictationController(engine, microphone, settings, { phone }, backgroundScope, { testScheduler.currentTime })
 
     private val DictationController.row get() = phase as VoicePhase.Listening
 
@@ -290,6 +299,44 @@ class DictationControllerTest {
             engine.send(SpeechEvent.Failed(error))
             assertEquals(problem, voice.row.problem)
         }
+    }
+
+    @Test
+    fun aRefusalAfterWordsKeepsThemAndAllowGoesOn() = runTest {
+        val engine = FakeEngine(support = null)
+        val microphone = FakeMicrophone(granted = true)
+        val voice = dictation(engine, microphone = microphone)
+        voice.start()
+        runCurrent()
+        engine.send(SpeechEvent.Result("satu dua"))
+        runCurrent()
+        engine.send(SpeechEvent.Partial("tiga"))
+        engine.send(SpeechEvent.Failed(SpeechError.Permission))
+        assertEquals(VoiceProblem.NotAllowed, voice.row.problem)
+        assertEquals("satu dua tiga", voice.row.words)
+        assertFalse(engine.open)
+
+        microphone.granted = false
+        voice.allow()
+        assertEquals(1, microphone.askedAgain)
+        voice.onMicrophone(granted = false)
+        assertEquals("satu dua tiga", voice.row.words)
+        voice.onMicrophone(granted = true)
+        runCurrent()
+        assertNull(voice.row.problem)
+        engine.send(SpeechEvent.Result("empat"))
+        assertEquals("satu dua tiga empat", voice.use())
+    }
+
+    @Test
+    fun aRefusalBeforeAnyWordShowsTheBanner() = runTest {
+        val engine = FakeEngine(support = null)
+        val voice = started(engine)
+        engine.send(SpeechEvent.Failed(SpeechError.Permission))
+        assertEquals(VoicePhase.Blocked, voice.phase)
+        assertFalse(engine.open)
+        voice.allow()
+        assertEquals(VoicePhase.Idle, voice.phase)
     }
 
     @Test
