@@ -1,0 +1,8 @@
+[   0.6 s] Connect: the host is there, over IPv6
+[   0.6 s] host log: Troupe Connect relay connected
+[   0.6 s] a remote device asks the host: HTTP 200
+[  29.2 s] IPv6 stops
+[  80.6 s] host log: Troupe Connect relay lost: no frame from Troupe Connect for 60s; relay socket presumed dead; reconnecting in 2s
+[  93.0 s] host log: Troupe Connect relay session failed: ws tcp connect timed out
+[ 154.2 s] a remote device asks the host: Host relay timed out
+stop 1 (for good): the host lost its connection, not back after 120 s

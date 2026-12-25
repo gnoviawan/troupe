@@ -1,0 +1,14 @@
+[   0.8 s] Connect: the host is there, over IPv6
+[   0.8 s] host log: Troupe Connect relay connected over IPv6
+[   1.1 s] a remote device asks the host: HTTP 200
+[  29.6 s] IPv6 stops
+[  71.7 s] IPv6 works again
+[  81.0 s] host log: Troupe Connect relay lost: no frame from Troupe Connect for 60s; relay socket presumed dead; reconnecting in 2s
+[  83.2 s] Connect: the host is there, over IPv4
+[  83.2 s] host log: Troupe Connect relay connected over IPv4
+[ 104.6 s] a remote device asks the host: HTTP 200
+[ 131.8 s] IPv6 stops
+[ 173.9 s] IPv6 works again
+[ 206.8 s] a remote device asks the host: HTTP 200
+stop 1 (42 s): the host lost its connection, back after 54 s over IPv4
+stop 2 (42 s): the host kept its connection over IPv4
