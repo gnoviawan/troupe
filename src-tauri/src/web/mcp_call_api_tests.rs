@@ -30,6 +30,11 @@ fn fixture() -> (Arc<FakeMcp>, Arc<McpTools>) {
 async fn send(tools: &Arc<McpTools>, peer: [u8; 4], body: Value, approving: bool) -> Value {
     let state = McpCallState {
         tools: Some(tools.clone()),
+        chat_servers: Arc::new(|chat: &str| match chat {
+            "all" => None,
+            "one" => Some(vec!["s2".to_owned()]),
+            _ => Some(Vec::new()),
+        }),
         write_flags: WriteFlags { allow_remote_writes: false, shared_live_writes_denied: false },
     };
     let app = mcp_call_router::<()>(state).layer(MockConnectInfo(SocketAddr::from((peer, 4000))));
@@ -90,4 +95,16 @@ async fn what_cannot_run_says_why() {
     fake.answers("list_items", large);
     let large = send(&tools, HERE, json!({ "tool": "my_hub.list_items" }), true).await;
     assert_eq!(large["code"], "MCP_RESULT_TOO_LARGE");
+}
+
+#[tokio::test]
+async fn a_card_reaches_only_the_servers_its_chat_has() {
+    let (fake, tools) = fixture();
+    for (chat, reaches) in [("all", true), ("one", true), ("none", false)] {
+        let ask = json!({ "projectId": "p1", "chatId": chat, "tool": "my_hub.make_item", "approved": true });
+        let reply = send(&tools, HERE, ask, true).await;
+        assert_eq!(reply["success"] == true, reaches, "{chat}: {reply}");
+        assert!(reaches || reply["code"] == "MCP_SERVER_UNKNOWN", "{reply}");
+    }
+    assert_eq!(fake.calls.lock().len(), 2);
 }

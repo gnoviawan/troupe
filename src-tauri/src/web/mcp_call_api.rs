@@ -22,7 +22,9 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::automation::mcp::{CallOutcome, McpFailure, McpServerEntry, McpTools, ToolResponse};
+use crate::acp::manager::ChatMcpError;
+use crate::acp::AcpManager;
+use crate::automation::mcp::{agent_servers, CallOutcome, McpFailure, McpServerEntry, McpTools, ToolResponse};
 use crate::web::auth::approving_off::{approving_off, approving_off_body};
 use crate::web::capabilities::WriteFlags;
 use crate::web::fs_api::{check_local_only, IpcBody};
@@ -40,7 +42,21 @@ pub struct McpCallState {
     /// `None` when the host's automation service, which owns the project's
     /// MCP servers, could not open.
     pub tools: Option<Arc<McpTools>>,
+    pub chat_servers: ChatServers,
     pub write_flags: WriteFlags,
+}
+
+/// The ids of the servers a chat may use, `None` for every enabled one.
+pub type ChatServers = Arc<dyn Fn(&str) -> Option<Vec<String>> + Send + Sync>;
+
+/// What `acp` has saved for each chat. A chat with no record gets no server: its list is not
+/// known here.
+pub fn chat_servers(acp: Arc<AcpManager>) -> ChatServers {
+    Arc::new(move |chat| match acp.chat_mcp_server_ids(chat) {
+        Ok(ids) => ids,
+        Err(ChatMcpError::Unavailable) => None,
+        Err(_) => Some(Vec::new()),
+    })
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -50,6 +66,9 @@ pub(crate) struct McpCallRequest {
     /// folder.
     #[serde(default)]
     project_id: String,
+    /// The chat the card is in. It may call only the servers that chat has.
+    #[serde(default)]
+    chat_id: Option<String>,
     /// `mcp__<server>__<tool>`, as agents see it, or `<server>.<tool>`.
     tool: String,
     #[serde(default)]
@@ -116,7 +135,9 @@ async fn call(
     let Some(tools) = state.tools else {
         return Json(IpcBody::err("MCP servers are not available on this host", "MCP_UNAVAILABLE"));
     };
-    let servers = tools.servers(&request.project_id);
+    let enabled = tools.servers(&request.project_id);
+    let scope = request.chat_id.as_deref().and_then(|chat| (state.chat_servers)(chat));
+    let servers: Vec<McpServerEntry> = agent_servers(scope.as_deref(), &enabled).into_iter().cloned().collect();
     let Some((server, tool)) = resolve(&servers, &request.tool) else {
         let names: Vec<String> = servers.iter().map(|s| exposed(&s.name)).collect();
         let names = if names.is_empty() { "none".to_owned() } else { names.join(", ") };

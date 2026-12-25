@@ -22,6 +22,9 @@ const SETTLE: f64 = 0.3;
 /// How many calls run at once.
 const MAX_INFLIGHT: usize = 6;
 
+/// Why a mutation nobody heard back from is not sent again.
+const MAYBE: &str = "No answer came back, so it may have run. Check before you try again.";
+
 /// A statement of one card.
 type Place = (String, String);
 
@@ -31,7 +34,8 @@ type Wanted = Rc<RefCell<BTreeMap<Place, (Option<String>, CardCall)>>>;
 #[derive(Default)]
 pub(crate) struct CardCalls {
     pub(crate) wanted: Wanted,
-    pub(crate) running: Vec<CardCall>,
+    /// The calls that are out, and their chats.
+    pub(crate) running: Vec<(Option<String>, CardCall)>,
     /// When each statement last read.
     read: BTreeMap<Place, f64>,
     /// The steps after a mutation, for the next tick.
@@ -62,8 +66,11 @@ fn reply(result: Result<Value, HttpError>, mutation: bool) -> CardReply {
         Ok(Value::Object(mut data)) => CardReply::Done(data.remove("result").unwrap_or_default()),
         Ok(_) => CardReply::Done(Value::Null),
         Err(HttpError::Refused { code, .. }) if code == "NEEDS_APPROVAL" => CardReply::Asks,
+        // It ran, and only what it said cannot be shown.
+        Err(HttpError::Refused { code, .. }) if mutation && code == "MCP_RESULT_TOO_LARGE" => CardReply::Done(Value::Null),
+        Err(HttpError::Refused { code, .. }) if mutation && code == "MCP_TIMEOUT" => CardReply::Failed(MAYBE.into()),
         Err(HttpError::Refused { message, .. }) => CardReply::Failed(message),
-        Err(_) if mutation => CardReply::Failed("No answer came back, so it may have run. Check before you try again.".into()),
+        Err(_) if mutation => CardReply::Failed(MAYBE.into()),
         Err(_) => CardReply::Failed("No answer came back.".into()),
     }
 }
@@ -79,10 +86,14 @@ impl State {
             return None;
         }
         let wanted = self.session.chat.card_calls.wanted.take();
+        // Reads can wait their turn past the moment the reader turns cards off.
+        if !self.settings.bool(crate::chat_cards::SETTING) {
+            return None;
+        }
         let mut next: Option<f64> = None;
         for (place, (session, call)) in wanted {
             let calls = &mut self.session.chat.card_calls;
-            if calls.running.iter().any(|running| running.card == call.card && running.same(&call)) {
+            if calls.running.iter().any(|(_, running)| running.card == call.card && running.same(&call)) {
                 continue;
             }
             let from = calls.read.get(&place).map_or(now, |at| at + SETTLE);
@@ -101,21 +112,21 @@ impl State {
     pub(crate) fn card_call(&mut self, session: Option<String>, call: CardCall, allowed: bool) {
         let project = session.as_ref().and_then(|id| self.project_of(&crate::composer::Host::Chat(id.clone()))).unwrap_or_default();
         log::info!("[chat] a card calls {} (allowed: {allowed})", call.tool);
-        let body = json!({ "projectId": project, "tool": call.tool, "arguments": call.args, "approved": allowed });
+        let body = json!({ "projectId": project, "chatId": session, "tool": call.tool, "arguments": call.args, "approved": allowed });
         #[cfg(test)]
         self.session.chat.card_calls.sent.push(body.clone());
         let Some(host) = self.session.host.as_mut() else {
             self.card_answered(session, call, CardReply::Failed("Troupe is not connected.".into()));
             return;
         };
-        self.session.chat.card_calls.running.push(call.clone());
+        self.session.chat.card_calls.running.push((session.clone(), call.clone()));
         let request = HttpRequest { method: Method::Post, path: "/mcp-servers/call".into(), body: Some(body), command_id: None };
         host.request(request, Fetch::CardCall { session, call: Box::new(call) });
     }
 
     pub(crate) fn card_call_replied(&mut self, session: Option<String>, call: CardCall, result: Result<Value, HttpError>) {
         let running = &mut self.session.chat.card_calls.running;
-        if let Some(at) = running.iter().position(|one| *one == call) {
+        if let Some(at) = running.iter().position(|(_, one)| *one == call) {
             running.swap_remove(at);
         }
         if let Err(e) = &result {
@@ -123,6 +134,18 @@ impl State {
         }
         let reply = reply(result, call.mutation);
         self.card_answered(session, call, reply);
+    }
+
+    /// The link was replaced, and the answers to what was out went with it. Reads go out again; a
+    /// mutation may have run, so the reader has to look.
+    pub(crate) fn card_calls_link_replaced(&mut self) {
+        for (session, call) in std::mem::take(&mut self.session.chat.card_calls.running) {
+            if call.mutation {
+                self.card_answered(session, call, CardReply::Failed(MAYBE.into()));
+            } else {
+                self.session.chat.card_calls.wanted.borrow_mut().entry(place(&call)).or_insert((session, call));
+            }
+        }
     }
 
     fn card_answered(&mut self, session: Option<String>, call: CardCall, reply: CardReply) {
