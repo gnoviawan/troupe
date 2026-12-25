@@ -34,6 +34,9 @@ pub enum SessionKind {
     #[default]
     Project,
     Quick,
+    /// A crew member's home chat, in the lists sent to clients only (see
+    /// [`crate::crew::listing`]). Never stored: a record keeps `Quick`.
+    Crew,
 }
 
 /// `true` when `kind` is a project chat, so the field is omitted on the wire.
@@ -279,7 +282,8 @@ pub struct SessionIndexEntry {
     /// can collapse a switch chain into one conversation row.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continued_from: Option<String>,
-    /// `quick` for a chat with no project. Absent on old records.
+    /// `quick` for a chat with no project, `crew` for a crew member's home
+    /// chat as a client's chat list gets it. Absent on old records.
     #[serde(default, skip_serializing_if = "is_project_kind")]
     pub kind: SessionKind,
     /// Host-minted folder id. See [`SessionMetadata::quick_chat_id`].

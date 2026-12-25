@@ -105,6 +105,16 @@ impl Modes {
         )
     }
 
+    /// What to remember of a chat that was just opened and gets no turn yet:
+    /// the mode it was put in for its member, and the one to go back to.
+    pub(super) fn as_opened(&self) -> ChatMode {
+        ChatMode {
+            set: self.current.first().cloned(),
+            before: self.began.clone(),
+            ..ChatMode::default()
+        }
+    }
+
     /// Whether the chat offers a mode the host cannot judge.
     pub(super) fn offers_unknown(&self) -> bool {
         self.offered.iter().any(|mode| self.reach(mode).is_none())

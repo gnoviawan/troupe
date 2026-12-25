@@ -276,6 +276,27 @@ fn opencode_has_no_mode_that_asks() {
     assert!(unsets_a_known_mode(setup(CLAUDE, Some("default"), false), setup("opencode", None, false)));
 }
 
+/// The agent that never asks is new: its start mode was not what the member
+/// had, so setting it by name asks less too.
+#[test]
+fn a_move_to_an_agent_that_never_asks_asks_less_with_its_start_mode_named() {
+    let none = BTreeMap::new();
+    let setup = |agent: &'static str, mode: Option<&'static str>| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: false,
+    };
+    for stored in [setup(CLAUDE, Some("default")), setup(CODEX, None)] {
+        assert!(setup_asks_less(Some(stored), setup("opencode", Some("build"))));
+    }
+    // It never asked before, or the agent stays.
+    assert!(!setup_asks_less(Some(setup(CLAUDE, Some("bypassPermissions"))), setup("opencode", Some("build"))));
+    assert!(!setup_asks_less(Some(setup("acp-registry:opencode", None)), setup("opencode", Some("build"))));
+    // The start mode of an agent that asks for something stays allowed.
+    assert!(!setup_asks_less(Some(setup(CLAUDE, Some("default"))), setup(CODEX, Some("agent"))));
+}
+
 /// What only the agent itself says is enough to pick a mode, not to tell the
 /// user that it asks first. So it is with Cline, whose sub-agents never ask.
 #[test]

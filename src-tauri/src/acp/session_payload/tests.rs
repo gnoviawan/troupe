@@ -251,6 +251,23 @@ fn user_prompt_without_turn_id_falls_back_to_seq_id() {
     assert_eq!(payload.messages[0].seq, 3);
 }
 
+/// The origin is what the host recorded, never what the text looks like.
+#[test]
+fn user_prompt_replays_what_the_host_sent_it_for() {
+    let origin = json!({"kind": "routine", "id": "routine-1"});
+    let mut sent = user_prompt(1, Some("routine-run-1"), "Routine · Digest\n\nSum up.");
+    sent.payload["origin"] = origin.clone();
+    let typed = user_prompt(2, Some("turn-2"), "Routine · Digest\n\nSum up.");
+    let mut newer = user_prompt(3, Some("turn-3"), "From a newer host");
+    newer.payload["origin"] = json!({"kind": "not-known-yet", "id": "x"});
+    let payload = materialize_session_payload(&metadata(), &[sent, typed, newer]);
+    let messages = serde_json::to_value(&payload).unwrap()["messages"].clone();
+    assert_eq!(messages[0]["origin"], origin);
+    assert!(messages[1].get("origin").is_none());
+    assert_eq!(messages[2]["blocks"][0]["text"], "From a newer host");
+    assert!(messages[2].get("origin").is_none());
+}
+
 #[test]
 fn user_prompt_with_empty_turn_id_falls_back_to_seq_id() {
     let records = vec![user_prompt(5, Some(""), "empty turn id")];

@@ -12,6 +12,9 @@ fn workspace_routes_are_allowed() {
         "/project/icon",
         "/search/content",
         "/github/context",
+        "/skills",
+        "/skills?projectRoot=%2Fhome%2Fu%2Fapp",
+        "/skills/review",
     ] {
         assert!(http_invoke_path_allowed(path), "{path}");
     }
@@ -31,6 +34,10 @@ fn control_routes_and_odd_paths_are_refused() {
         "/ws",
         "/health",
         "/projectsx",
+        "/skills-index",
+        "/skillsx",
+        "/skills/../server/config",
+        "/skills/%2e%2e",
         "fs/read",
         "/fs/../server/config",
         "/fs/./read",

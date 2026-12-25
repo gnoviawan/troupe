@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 97, tested 33, todo 730.
+Progress on rows that aren't skipped: no property 3, partial 99, tested 33, todo 728.
 
 ## Rows
 
@@ -692,7 +692,7 @@ Progress on rows that aren't skipped: no property 3, partial 97, tested 33, todo
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
-| `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
+| `ba36dc895` | 2026-09-15 | #696 | server | in scope | partial | Random starts on one state folder, on loopback, beyond it or shared by the desktop app, while the token file is missing, unsafe, broken, a link or a folder: a reachable server has a token or doesn't start, and never replaces what it finds. That every route and socket asks for the token, and Windows permissions: not covered | `a_reachable_server_has_a_token_or_does_not_start` in `src-tauri/src/web/auth/resolve_props_tests.rs` | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
 | `9a551b569` | 2026-09-01 | #687 | server | in scope | partial | A login shell is trusted only as an absolute path to an existing file named exactly like a known login shell, and the choice is SHELL when trusted, else the account database's shell when trusted, else /bin/sh (tested with real files in a temp dir, in a harness of the production code and in CI). The onboard env file's SHELL/HOME lines and the sh -lc probe fallback: not covered | `the_login_shell_is_the_first_trusted_choice` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(server): resolve login PATH under systemd for agent spawns (#687) |
@@ -746,7 +746,7 @@ Progress on rows that aren't skipped: no property 3, partial 97, tested 33, todo
 | `048205fa3` | 2026-08-08 | #568 | release | skipped | CI only |  |  | fix(release): drop APPLE\_\* env from tauri-action (unsigned macOS like v0.4.8) + disable standalone-server cache-on-failure (#568) |
 | `6bdca4dd4` | 2026-08-08 | #566 | release | skipped | CI only |  |  | fix(release): gate macOS preflight + codesign verify via env.APPLE\_CERTIFICATE (secrets context unavailable in step if) (#566) |
 | `1ca4d8a92` | 2026-08-08 | #562 | release | skipped | CI only |  |  | fix(release): make macOS Apple preflight + codesign verification optional when APPLE\_CERTIFICATE unset (#562) |
-| `67247f176` | 2026-08-07 | #557 | web | in scope | todo |  |  | fix(web): reconcile /fs/\* containment policy with git/skills/search (CAP-2) (#557) |
+| `67247f176` | 2026-08-07 | #557 | web | in scope | partial | Random write, folder, copy, rename and delete requests from another computer, on a project full of links: nothing outside the project changes or gets in. The git, skills and search routes, and Connect workspaces: not covered | `a_remote_client_stays_in_the_project` in `src-tauri/src/web/fs_api/containment_props_tests.rs` | fix(web): reconcile /fs/\* containment policy with git/skills/search (CAP-2) (#557) |
 | `f3bf4d119` | 2026-08-07 | #556 | web | in scope | todo |  |  | fix(web): bind shared-live project\_root to active project (CAP-1/CAP-8) (#556) |
 | `80bd3be9e` | 2026-08-07 | #554 | acp | in scope | todo |  |  | fix(acp): restore click-to-install, host-aware catalog, and web agent auth (#554) |
 | `c8d52eaf3` | 2026-08-06 | #552 | - | in scope | todo |  |  | fix: address CodeRabbit review findings from CAP-6 PR (#551) (#552) |

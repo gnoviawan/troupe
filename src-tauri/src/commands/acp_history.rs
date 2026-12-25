@@ -2,6 +2,8 @@ use super::IpcResult;
 use std::sync::Arc;
 use tauri::State;
 
+use crate::acp::session_persistence::SessionKind;
+
 /// Host-owned durable history state (CAP-2). `None` when the desktop could not
 /// open `SessionPersistence` at startup (degraded live-only mode); commands
 /// must treat absence as empty history, never crash.
@@ -45,8 +47,11 @@ pub(crate) fn host_entry_to_desktop(
         model_id: entry.model_id,
         model_name: entry.model_name,
         continued_from: entry.continued_from,
-        kind: (entry.kind == crate::acp::session_persistence::SessionKind::Quick)
-            .then(|| "quick".to_string()),
+        kind: match entry.kind {
+            SessionKind::Project => None,
+            SessionKind::Quick => Some("quick".to_string()),
+            SessionKind::Crew => Some("crew".to_string()),
+        },
         started_by: entry.started_by,
         local_alias: (entry.title_source
             == Some(crate::acp::session_persistence::TitleSource::LocalAlias))
@@ -64,8 +69,7 @@ pub async fn acp_history_list(
     // the session list itself is host-owned now.
     let legacy_import_complete = store.list().1;
     let sessions = match &host.0 {
-        Some(persistence) => persistence
-            .list_sessions()
+        Some(persistence) => crate::crew::listing::list_sessions(persistence)
             .into_iter()
             .map(host_entry_to_desktop)
             .collect(),
