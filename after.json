@@ -1,0 +1,48 @@
+{
+  "moved": {
+    "storedAgentIdIsTheStoppedAgent": true,
+    "running": 1,
+    "owningTheChat": 1
+  },
+  "running": {
+    "phoneTurnRuns": true,
+    "stoppedCard": false,
+    "runningReplyOnScreen": true,
+    "asked": {
+      "list_agents": 1,
+      "spawn_agent": 0,
+      "resume_session": 0
+    }
+  },
+  "race": {
+    "phoneTurnRuns": true,
+    "stoppedCard": false,
+    "runningReplyOnScreen": true,
+    "asked": {
+      "list_agents": 2,
+      "spawn_agent": 1,
+      "resume_session": 1
+    }
+  },
+  "react": {
+    "stoppedCard": false,
+    "runningReplyOnScreen": true
+  },
+  "goesOn": {
+    "answered": true,
+    "agentsStarted": 0,
+    "stoppedCard": false
+  },
+  "idle": {
+    "stoppedCard": false,
+    "asked": {
+      "list_agents": 1,
+      "spawn_agent": 1,
+      "resume_session": 1
+    }
+  },
+  "end": {
+    "running": 6,
+    "owningTheChat": 1
+  }
+}
