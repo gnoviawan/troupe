@@ -6,6 +6,7 @@ use model::crew_initiative::{Level, MemberInitiative, Status};
 use model::crew_initiative_settings::Field;
 use rune::{El, col, el, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::settings::card;
 use ui::type_::sans;
 
@@ -50,7 +51,8 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .px(if phone { 16.0 } else { 56.0 })
         .pb(40.0)
         .child(page)
-        .scroll(rune::ScrollSpec { stick_bottom: false });
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .thin_bar(t);
     let pane = col().key("crew-initiative-page").grow(1.0).w_full().min_h(0.0);
     // The space above the title moves the window, as the other pages' top bars do.
     let pane = if phone { pane } else { pane.child(el().w_full().h(40.0).window_drag()) };

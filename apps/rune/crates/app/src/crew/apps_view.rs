@@ -8,6 +8,7 @@ use model::settings::mcp_catalog::{self as catalog, Block, More, Row, Search};
 use rune::{El, TextEdit, col, el, icon, row, text, text_input};
 use serde_json::Value;
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{FieldMenu as _, Sheet};
 use ui::settings::{StatusTone, card, empty_state, letter_tile, status_word};
 use ui::type_::sans;
@@ -482,7 +483,8 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         .pt(if phone { 12.0 } else { 0.0 })
         .pb(40.0)
         .child(page)
-        .scroll(rune::ScrollSpec { stick_bottom: false });
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .thin_bar(t);
     let pane = col().key("crew-apps-page").grow(1.0).w_full().min_h(0.0);
     if phone {
         return pane.child(scroller);

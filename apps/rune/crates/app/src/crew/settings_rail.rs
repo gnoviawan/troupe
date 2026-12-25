@@ -65,7 +65,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
         .w_full()
         .h_full()
         .child(top)
-        .child(nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }))
+        .child(super::rail::rail_bar(nav, t, collapsed))
 }
 
 fn nav_row(t: &Tokens, glyph: &str, label: &str, collapsed: bool, phone: bool, active: bool, enabled: bool) -> El {

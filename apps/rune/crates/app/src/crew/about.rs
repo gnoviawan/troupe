@@ -20,6 +20,7 @@ use model::crew::{CrewMemberView, MemberChat};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::overlay::{Dialog, DialogKind};
 use ui::settings::{self, Heading, Layout};
 use ui::type_::sans;
@@ -265,7 +266,8 @@ pub fn page(
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(content),
+                .child(content)
+                .thin_bar(t),
         )
 }
 

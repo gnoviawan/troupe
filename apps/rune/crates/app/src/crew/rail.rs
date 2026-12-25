@@ -6,6 +6,7 @@ use model::shortcuts::format_key_for_display;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::overlay::{Menu, MenuItem};
 use ui::shell::{self, COLLAPSED_RAIL, TOP_ROW};
 use ui::type_::sans;
@@ -30,6 +31,12 @@ pub fn code_rail_header(
         return shell::rail_header(t, collapsed, toggle, lights);
     }
     header_with_mark(s, t, collapsed, toggle, lights, layer, "Code")
+}
+
+/// The scrolled part of Crew's rails. Folded to icons it shows no bar, as Code's rail does.
+pub(super) fn rail_bar(nav: El, t: &Tokens, folded: bool) -> El {
+    let nav = nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false });
+    if folded { nav.no_bar() } else { nav.thin_bar(t) }
 }
 
 /// Crew's rail body.
@@ -135,9 +142,7 @@ pub fn body(
         .w_full()
         .h_full()
         .child(header)
-        .child(nav.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        }))
+        .child(rail_bar(nav, t, collapsed && !phone))
         .child(
             col()
                 .w_full()

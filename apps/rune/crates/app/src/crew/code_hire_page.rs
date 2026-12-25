@@ -3,6 +3,7 @@
 
 use rune::{El, col, el, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::crew_face::Motion;
 use ui::type_::sans;
 use ui::{ButtonSize, ButtonVariant};
@@ -64,7 +65,8 @@ pub(super) fn page(s: &State, t: &'static Tokens) -> El {
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
                 .children(problems)
-                .child(body),
+                .child(body)
+                .thin_bar(t),
         )
 }
 

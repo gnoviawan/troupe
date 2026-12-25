@@ -9,6 +9,7 @@ use rune::{Edge, El, col, el, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
+use crate::ThinBar as _;
 use crate::paint::shadows;
 use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG};
 
@@ -132,9 +133,10 @@ impl Sheet {
                 .key(format!("{}-dialog", self.key))
                 .role("dialog")
                 .label(self.title)
+                // Pinned like the sheets below, so it slides out by its own size too.
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
                 .w_full()
                 .max_w(width)
-                .h_full()
                 .fill(c.background)
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                 .child(bar)
@@ -145,7 +147,8 @@ impl Sheet {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec { stick_bottom: false })
-                        .children(self.body),
+                        .children(self.body)
+                        .thin_bar(t),
                 );
             if !self.footer.is_empty() {
                 panel = panel.child(
@@ -169,9 +172,7 @@ impl Sheet {
                 }
                 None => scrim_animated(t, key, c.overlay.alpha(0.5)),
             });
-            layer.push(
-                row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(panel),
-            );
+            layer.push(panel);
             return;
         }
         let mut header = col()

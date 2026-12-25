@@ -10,6 +10,7 @@ use model::crew_rooms::{self, MAX_MENTIONS};
 use rune::{El, Key, KeyEvent, Mods, col, el, row, text, text_input};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::composer::field::{Trigger, TriggerKind, trigger};
 use ui::composer::view::{STOP, card_surface, chat_field_style, phone_newline};
 use ui::overlay::FieldMenu;
@@ -287,7 +288,7 @@ fn mention_menu(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &Gro
     }
     let surface = ui::overlay::popover_surface(
         t,
-        col().key("crew-group-mention-menu").role("listbox").label("Who to ask").padding(PANEL_PAD).child(list),
+        col().key("crew-group-mention-menu").role("listbox").label("Who to ask").padding(PANEL_PAD).child(list.thin_bar(t)),
         12.0,
     );
     let surface = if phone {

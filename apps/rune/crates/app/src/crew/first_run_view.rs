@@ -7,6 +7,7 @@ use model::crew_first_run::{NINA, Person, person};
 use model::shortcuts::format_key_for_display;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::paint::shadows;
 use ui::settings::{StatusTone, card, status_word};
@@ -84,7 +85,8 @@ fn page(t: &'static Tokens, key: &str, bar: El, width: f32, top: f32, phone: boo
                     .pt(if phone { 16.0 } else { top })
                     .pb(40.0)
                     .child(column),
-            ),
+            )
+            .thin_bar(t),
         )
 }
 
@@ -286,7 +288,8 @@ pub(super) fn in_crew(s: &State, t: &'static Tokens, phone: bool) -> Option<El> 
             .pt(if phone { 8.0 } else { 16.0 })
             .pb(24.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(body),
+            .child(body)
+            .thin_bar(t),
     )
 }
 

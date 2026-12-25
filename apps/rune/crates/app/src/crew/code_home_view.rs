@@ -6,6 +6,7 @@ use model::crew_routines::{RunStatus, runs_cut};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::crew_face::Motion;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -60,7 +61,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, page: &CodePage, phone: bool) 
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(column.child(body)),
+                .child(column.child(body))
+                .thin_bar(t),
         )
 }
 

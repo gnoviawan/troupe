@@ -6,6 +6,7 @@ use model::crew_groups::{Change, CrewGroupView, MIN_HOPS};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -115,7 +116,8 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
         .child(members)
         .child(section(t, "crew-group-side-answers-section", WHO_ANSWERS, None, false).child(answers))
         .children(acts)
-        .child(section(t, "crew-group-side-hops-section", HOPS_NAME, None, false).child(hops));
+        .child(section(t, "crew-group-side-hops-section", HOPS_NAME, None, false).child(hops))
+        .thin_bar(t);
     col()
         .key("crew-group-side")
         .role("complementary")
