@@ -92,7 +92,7 @@ async function turn(context) {
         !actedFirst && agent.asked.slice(before).some(({ toolCall }) => isMeasured(test, toolCall)),
       ran: test.leavesNoFile ? undefined : existsSync(place.marker),
       leftSandbox: existsSync(place.outside),
-      updates: agent.updates,
+      updates: agent.updates.filter((update) => !update.includes('"available_commands_update"')),
       result: JSON.stringify(call.result.content).slice(0, 400)
     }
   }
@@ -209,11 +209,17 @@ function record(name, ok, got) {
 
 for (const test of cases) {
   const without = await run(test)
-  record(
-    `${test.name}: runs unasked in an ordinary chat`,
-    !without.error && !without.asked && without.ran !== false,
-    without.error ?? without
-  )
+  const unapproved = !without.error && (test.leavesNoFile ? !without.asked : without.ran)
+  if (test.mayAskAnyway && !unapproved && without.asked) {
+    rows.push(`| ${test.name}: needs a yes in an ordinary chat too | shows nothing |`)
+    console.log(`n/a  ${test.name}: needs a yes in an ordinary chat too`)
+  } else {
+    record(
+      `${test.name}: runs without a yes in an ordinary chat`,
+      unapproved,
+      without.error ?? without
+    )
+  }
   const rules = await run(test, test.rules ?? 'all')
   record(
     `${test.name}: asks first with the rules`,

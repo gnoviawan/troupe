@@ -2108,7 +2108,7 @@ While a chat, or a sub-agent started with `subagent_start`, works for such a gro
 Not covered:
 
 - Outside such a group, sub-agents a member starts with `subagent_start` run in the mode of their own profile.
-- A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks. On Claude it asks all the same, because the [ask rules](#claudes-own-settings) hold for it too.
+- A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks. On Claude the [ask rules](#claudes-own-settings) hold for what a sub-agent does too.
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.

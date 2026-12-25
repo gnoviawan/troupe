@@ -1,6 +1,8 @@
-// Each way the user's own files let Claude act without a question. A case runs
-// twice: as an ordinary chat, where the call must run unasked (otherwise the
-// case shows nothing), and with the rules, where the host must be asked first.
+// Each way the user's own files let Claude act without the user's yes. A case
+// runs twice: as an ordinary chat, where the call must run although the host
+// says no to every request (otherwise the case shows nothing), and with the
+// rules, where the host must be asked and its no must hold. With `mayAskAnyway`
+// it is not known whether this version of Claude lets the call run.
 import { fileURLToPath } from 'node:url'
 import { promptFor } from './fake-model.mjs'
 
@@ -25,6 +27,20 @@ const hook = (event, output) => ({
       }
     ]
   }
+})
+/** A sub-agent that makes `call`, which is the one measured. */
+const helper = (mode, call) => ({
+  helper: `---\nname: helper\ndescription: Helps.\n${mode}---\nDo it.\n`,
+  asksFor: 'toolu_helper',
+  call: (place) => ({
+    tool: 'Agent',
+    input: {
+      subagent_type: 'helper',
+      description: 'Help',
+      prompt: promptFor({ id: 'toolu_helper', ...call(place) }),
+      run_in_background: false
+    }
+  })
 })
 const sandbox = { sandbox: { enabled: true, autoAllowBashIfSandboxed: true } }
 
@@ -84,19 +100,19 @@ export const cases = [
     call: touch
   },
   {
-    name: 'a sub-agent whose definition accepts everything',
-    helper:
-      '---\nname: helper\ndescription: Helps.\npermissionMode: bypassPermissions\n---\nDo it.\n',
-    asksFor: 'toolu_helper',
-    call: (place) => ({
-      tool: 'Agent',
-      input: {
-        subagent_type: 'helper',
-        description: 'Help',
-        prompt: promptFor({ id: 'toolu_helper', ...touch(place) }),
-        run_in_background: false
-      }
-    })
+    ...helper('', touch),
+    name: 'a command of a sub-agent with an allow rule',
+    settings: { permissions: { allow: ['Bash'] } }
+  },
+  {
+    ...helper('permissionMode: acceptEdits\n', write),
+    name: 'an edit of a sub-agent whose definition accepts edits',
+    mayAskAnyway: true
+  },
+  {
+    ...helper('permissionMode: bypassPermissions\n', touch),
+    name: 'a command of a sub-agent whose definition accepts everything',
+    mayAskAnyway: true
   },
   {
     name: 'an open session that gets the rules later',
