@@ -142,19 +142,7 @@ class TranscriptScreenshotTest {
         capture("transcript_table_fullscreen_dark")
     }
 
-    @Test
-    fun olderLoadingDark() {
-        screen(TranscriptFakes.longHistory(OlderHistoryPhase.Loading, atHead = false), title = "Schema migration")
-        capture("transcript_older_loading_dark")
-    }
-
-    @Test
-    fun olderErrorDark() {
-        screen(TranscriptFakes.longHistory(OlderHistoryPhase.Error, atHead = false), title = "Schema migration")
-        capture("transcript_older_error_dark")
-    }
-
-    /** The reader scrolled up: "Start of this chat" and the jump button with 3 unread rows. */
+    /** The jump button with 3 unread rows, over the end of the list. */
     @Test
     fun scrolledUpJumpDark() {
         setScreen(title = "Schema migration") {
@@ -164,7 +152,6 @@ class TranscriptScreenshotTest {
                     onEvent = {},
                     composer = { StandInComposer() },
                 )
-                OlderHistoryBanner(OlderBanner.StartOfChat, onRetry = {}, modifier = Modifier.align(Alignment.TopCenter))
                 JumpToLatest(
                     visible = true,
                     unread = 3,

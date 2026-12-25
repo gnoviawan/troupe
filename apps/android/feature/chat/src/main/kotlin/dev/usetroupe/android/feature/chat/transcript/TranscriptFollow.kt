@@ -26,16 +26,16 @@ internal object TranscriptFollow {
     fun showJump(pinned: Boolean, distancePx: Int, thresholdPx: Int): Boolean = !pinned && distancePx > thresholdPx
 
     /**
-     * Every row is laid out and together they fit the viewport below the list's own [baseTopPx]
-     * padding: the list cannot scroll for its content, so it can never reach its top by scrolling.
-     * Space the "Load more" pill adds on top is left out, so showing it does not change the answer.
+     * Every row is laid out and together they fit the viewport: the list cannot scroll for its
+     * content, so it can never reach its top by scrolling. The older-history row does not count, so
+     * showing it does not change the answer.
      */
-    fun contentFits(info: LazyListLayoutInfo, baseTopPx: Int): Boolean {
+    fun contentFits(info: LazyListLayoutInfo): Boolean {
         val visible = info.visibleItemsInfo
         if (visible.size < info.totalItemsCount) return false
-        if (visible.isEmpty()) return true
-        val extent = visible.last().offset + visible.last().size - visible.first().offset
-        return extent <= info.viewportSize.height - baseTopPx - info.afterContentPadding
+        val first = visible.firstOrNull { it.key != OLDER_ROW_KEY } ?: return true
+        val extent = visible.last().offset + visible.last().size - first.offset
+        return extent <= info.viewportSize.height - info.beforeContentPadding - info.afterContentPadding
     }
 
     /** A user scroll toward newer content that ends within the threshold pins again. */
@@ -70,25 +70,38 @@ internal object TranscriptFollow {
     }
 
     /**
-     * Fetch older history when the first row is on screen, the list scrolls, the reader is not
-     * pinned, the head is not loaded and no page is in flight (`ChatMessageList.tsx:308-327`).
+     * Where the first row of [old] went, for a reader who had the older-history row on screen when a
+     * page landed: that row stays first, so the list would jump to the top of the new page. Null
+     * when nothing landed above it.
      */
-    fun shouldLoadOlder(firstVisibleIndex: Int, scrollable: Boolean, pinned: Boolean, history: OlderHistory): Boolean =
-        firstVisibleIndex == 0 && scrollable && !pinned && !history.atHead && history.phase == OlderHistoryPhase.Idle
+    fun landedBelow(old: List<String>, new: List<String>): Int? {
+        val first = old.firstOrNull() ?: return null
+        val at = new.indexOf(first).takeIf { it >= 0 } ?: anchorAfterRekey(old, new, 0)
+        return at?.takeIf { it > 0 }
+    }
 
     /**
-     * What the older-history banner shows (`OlderHistoryBanner.tsx:23-44`), or null. With older
-     * pages left, a list whose rows [fits] the screen offers "Load more" (v2 G3): it can never
-     * reach the top by scrolling, so [shouldLoadOlder] never fires. A longer list loads at the top
-     * by itself, and draws no pill over the rows a swipe there must scroll.
+     * Fetch older history when the first row is on screen, the list scrolls, the reader is not
+     * pinned, the head is not loaded and no page is in flight (`ChatMessageList.tsx:308-327`).
+     * [firstVisibleRow] is -1 on the older-history row.
      */
-    fun banner(history: OlderHistory, atLiveEdge: Boolean, fits: Boolean = false): OlderBanner? = when (history.phase) {
-        OlderHistoryPhase.Loading -> OlderBanner.Loading
-        OlderHistoryPhase.Error -> OlderBanner.Error
+    fun shouldLoadOlder(firstVisibleRow: Int, scrollable: Boolean, pinned: Boolean, history: OlderHistory): Boolean =
+        firstVisibleRow <= 0 && scrollable && !pinned && !history.atHead && history.phase == OlderHistoryPhase.Idle
+
+    /**
+     * What the list's first row says about older history (the states of `OlderHistoryBanner.tsx:23-44`),
+     * or null for no such row. It is a row, so it covers none and shows only at the real top. With
+     * older pages left, a list whose rows [fits] the screen offers "Load more" (v2 G3): it can never
+     * reach the top by scrolling, so [shouldLoadOlder] never fires, and neither does it at the live
+     * edge. Else the page loads as the reader gets there. A chat that never outgrew the screen ([outgrown]) shows its start plainly.
+     */
+    fun olderRow(history: OlderHistory, fits: Boolean, atLiveEdge: Boolean, outgrown: Boolean): OlderRow? = when (history.phase) {
+        OlderHistoryPhase.Loading -> OlderRow.Loading
+        OlderHistoryPhase.Error -> OlderRow.Error
         OlderHistoryPhase.Idle -> when {
-            history.atHead -> if (!atLiveEdge) OlderBanner.StartOfChat else null
-            fits -> OlderBanner.LoadMore
-            else -> null
+            history.atHead -> if (outgrown) OlderRow.StartOfChat else null
+            fits || atLiveEdge -> OlderRow.LoadMore
+            else -> OlderRow.Loading
         }
     }
 
@@ -100,7 +113,7 @@ internal object TranscriptFollow {
     }
 }
 
-internal enum class OlderBanner { Loading, Error, StartOfChat, LoadMore }
+internal enum class OlderRow { Loading, Error, StartOfChat, LoadMore }
 
 /** Brings the end of the last row into view: no animation, for following a stream. */
 internal suspend fun LazyListState.scrollToEnd() {

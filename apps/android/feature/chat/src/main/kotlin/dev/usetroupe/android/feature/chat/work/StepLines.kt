@@ -72,9 +72,10 @@ fun showEarlierLabel(count: Int): String = "Show $count earlier ${if (count == 1
 
 /**
  * The turn's steps in order. A settled turn folds runs of one kind and opens each failure. In a
- * turn the user [stopped], a step still running reads "Stopped" (v2 `C6`).
+ * turn the user [stopped], a step still running reads "Stopped" (v2 `C6`). [asLive] keeps an ended
+ * turn's steps the way they read while it ran.
  */
-fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = false): List<StepLine> {
+fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = false, asLive: Boolean = active): List<StepLine> {
     val lines = ArrayList<StepLine>()
     var subagents: MutableList<WorkToolCall>? = null
     var subagentKey = ""
@@ -95,7 +96,7 @@ fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = fal
         when (item) {
             is TimelineItem.Tool -> if (!item.tool.planTool) {
                 val line = callLine(item.key, item.tool, stopped = stopped && !active && item.tool.isRunning)
-                lines += if (!active && line.failed) failedLine(line) else line
+                lines += if (!asLive && line.failed) failedLine(line) else line
             }
             is TimelineItem.ThoughtGroup -> {
                 val start = item.messages.map { it.timestamp }.filter { it > 0 }.minOrNull()
@@ -108,7 +109,7 @@ fun stepLines(items: List<TimelineItem>, active: Boolean, stopped: Boolean = fal
         }
     }
     flushSubagents()
-    return if (active) lines else fold(lines)
+    return if (asLive) lines else fold(lines)
 }
 
 /** One tool call's line; a [stopped] one reads "Stopped <command>" on a square. */
@@ -242,6 +243,11 @@ fun turnHeaderLabel(active: Boolean, startedAt: Long?, durationMs: Long?, nowMs:
 
 /** A step's time on the right: `1s`, `48s`, `1m 48s`. */
 fun formatStepDuration(ms: Long): String = formatTurnDuration(ms) ?: "0s"
+
+/** The turn's failed steps; a subagent's own end is its row's to tell. */
+fun failedSteps(items: List<TimelineItem>): Int = items.count { item ->
+    item is TimelineItem.Tool && !item.tool.isSubagentCall && !item.tool.planTool && item.tool.status == ToolCallStatus.Failed
+}
 
 /** "1 step failed" / "2 steps failed". */
 fun failedStepsLabel(count: Int): String = "$count ${if (count == 1) "step" else "steps"} failed"

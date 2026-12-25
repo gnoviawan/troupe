@@ -176,7 +176,9 @@ class TurnEndTest {
         drag(400)
         val (name, before) = readingAt()
         capture("reading_before-the-end")
-        update(chat(turn(1, 60, failed = setOf(20), reply = REPLY)))
+        update(chat(turn(1, 63, failed = setOf(20)), active = true))
+        assertNear(before, topOf(step(name)))
+        update(chat(turn(1, 63, failed = setOf(20), reply = REPLY)))
         capture("reading_after-the-end")
         step(name).assertIsDisplayed()
         assertNear(before, topOf(step(name)))
@@ -237,8 +239,8 @@ class TurnEndTest {
         composeRule.waitForIdle()
         assertUnderTheTitleBar(text("Working for"))
         repeat(40) {
-            if (text("Prompt 2").isDisplayed() && topOf(text("Prompt 2")) in 110f..150f) return@repeat
-            drag(if (text("Prompt 2").isDisplayed() && topOf(text("Prompt 2")) > 150f) -60 else 60)
+            val top = if (text("Prompt 2").isDisplayed()) topOf(text("Prompt 2")) else 0f
+            if (top !in 64f..124f) drag(if (top > 124f) -60 else 60)
         }
         capture("two-turns_between")
         // Past the first turn its row is gone; the second turn's is an ordinary row under the prompt.

@@ -21,7 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,9 +29,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -52,7 +54,13 @@ import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
 import dev.usetroupe.android.core.model.ToolCallContent
+import dev.usetroupe.android.feature.chat.transcript.ChatGutter
+import dev.usetroupe.android.feature.chat.transcript.ListTop
+import dev.usetroupe.android.feature.chat.transcript.LocalTranscriptPlace
+import dev.usetroupe.android.feature.chat.transcript.StickyHeader
 import dev.usetroupe.android.feature.chat.transcript.WorkedLine
+import dev.usetroupe.android.feature.chat.transcript.skipTop
+import dev.usetroupe.android.feature.chat.transcript.stickToListTop
 import dev.usetroupe.android.feature.chat.transcript.workedSummary
 
 /** How a narration message between steps draws (`ChatMessage showHeader={false}`). */
@@ -98,11 +106,11 @@ fun WorkRow(
 }
 
 /**
- * A turn's work (mockup `chat-working`, `d-long-turn`, `d-failed-turn`). Live, it reads
- * "Working for 1m 12s" over one sentence per step, the running one with a spinner and a live timer.
- * Settled, it folds to "Worked for 4m 10s" over the turn's summary once a reply follows; opened,
- * runs of one kind fold into one row. A failed step keeps the turn open on a card that says what
- * failed and offers Retry and "Ask <agent> to fix".
+ * A turn's work (mockup `chat-working`, `d-long-turn`). Live, it reads "Working for 1m 12s" over one
+ * sentence per step, the running one with a spinner and a live timer. Once the reply is there it
+ * folds to "Worked for 4m 10s" over the turn's summary, also when a step failed ([TurnFold]); opened,
+ * runs of one kind fold into one row, and a failed step is a card that says what failed and offers
+ * Retry and "Ask <agent> to fix". While its steps scroll by, its header stays at the list's top.
  */
 @Composable
 fun TurnActivity(
@@ -113,29 +121,42 @@ fun TurnActivity(
     narration: NarrationContent = PlainNarration,
     stopped: Boolean = false,
 ) {
-    val lines = remember(item.items, item.active, stopped) { stepLines(item.items, item.active, stopped) }
-    val failures = lines.count { it is FailedLine }
-    var open by rememberSaveable(item.key) { mutableStateOf(item.active || failures > 0 || !item.hasFinalResponse) }
-    var wasActive by remember(item.key) { mutableStateOf(item.active) }
-    LaunchedEffect(item.active, failures, item.hasFinalResponse) {
-        if (item.active || failures > 0) {
-            open = true
-        } else if (wasActive && item.hasFinalResponse) {
-            open = false
-        }
-        wasActive = item.active
-    }
+    val place = LocalTranscriptPlace.current
+    val fold = rememberSaveable(item.key, saver = TurnFold.Saver) { TurnFold() }
+    fold.update(item.active, turnOpensItself(item, parentTurn)) { place?.atLiveEdge ?: true }
+    val open = fold.open
+    val asLive = fold.asLive
+    val lines = remember(item.items, item.active, stopped, asLive) { stepLines(item.items, item.active, stopped, asLive) }
+    val failures = remember(item.items, item.active) { if (item.active) 0 else failedSteps(item.items) }
     var stepLimit by rememberSaveable(item.items.firstOrNull()?.key ?: "") { mutableIntStateOf(TURN_STEP_WINDOW) }
     val calls = remember(item.items) { item.items.mapNotNull { (it as? TimelineItem.Tool)?.tool?.takeUnless { tool -> tool.planTool } } }
     val summary = remember(calls) { summarizeToolActivity(calls) }
     val worked = remember(calls, item.durationMs) { workedSummary(item.durationMs, calls) }
     val collapse = rememberCollapseState(open)
+    val header = remember(item.key) { StickyHeader() }
+    header.onFold(open, headTop = with(LocalDensity.current) { (ListTop + TurnPadding).roundToPx() })
+    if (open && place != null) DisposableEffect(place, item.key) { onDispose { place.headerGone(item.key) } }
 
-    Column(modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+    Column(modifier.fillMaxWidth().padding(vertical = TurnPadding)) {
         if (!open && !item.active && failures == 0) {
-            WorkedLine(worked, onToggle = { open = true })
+            WorkedLine(worked, onToggle = fold::toggle)
         } else {
-            TurnHeader(item, open, failures, summary, statusLine, onToggle = { open = !open })
+            TurnHeader(
+                item = item,
+                open = open,
+                failures = failures,
+                summary = summary,
+                statusLine = statusLine,
+                onToggle = {
+                    if (header.shift > 0) place?.bringToTop(item.key, live = item.active)
+                    fold.toggle()
+                },
+                modifier = if (open && place != null) {
+                    Modifier.stickToListTop(item.key, header, place, TroupeTheme.colors.terminalBg, ChatGutter)
+                } else {
+                    Modifier
+                },
+            )
         }
         val pinned = lines.filterIsInstance<SubagentLine>()
         if (!open && collapse.isFolded && pinned.isNotEmpty()) {
@@ -144,8 +165,9 @@ fun TurnActivity(
             }
         }
         ChatCollapse(collapse) {
-            Column(Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
-                val hidden = (lines.size - stepLimit).coerceAtLeast(0)
+            Column(Modifier.skipTop { header.skipped }.fillMaxWidth().padding(start = 2.dp, bottom = 4.dp)) {
+                val following = Snapshot.withoutReadObservation { place?.atLiveEdge ?: true }
+                val hidden = fold.hiddenSteps(lines.size, stepLimit, following)
                 if (hidden > 0) {
                     Text(
                         text = showEarlierLabel(hidden),
@@ -167,6 +189,9 @@ fun TurnActivity(
         if (stopped && !item.active) StoppedNotice()
     }
 }
+
+/** The space above and below a turn. */
+private val TurnPadding = 2.dp
 
 /** v2 `C6`: the muted line under a turn the user stopped. */
 const val STOPPED_NOTICE = "You stopped this turn. Changes so far are kept."
@@ -196,13 +221,14 @@ private fun TurnHeader(
     summary: ToolActivitySummary?,
     statusLine: String?,
     onToggle: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = TroupeTheme.colors
     val env = LocalWorkEnvironment.current
     val label = turnHeaderLabel(item.active, item.startedAt, item.durationMs, env.nowMs, statusLine)
     val folded = !open && !item.active
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = StepTapHeight)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Button, onClick = onToggle)

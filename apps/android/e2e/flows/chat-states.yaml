@@ -9,7 +9,7 @@
 # - `[DOCK]` leaves a plan and changes (`[WRITE]` puts them on disk: the Changes segment counts
 #   git's uncommitted files), so the idle strip shows only its segments;
 # - a JPEG pushed to the gallery attaches from the photo picker.
-# Pass screenshots: states-markdown, states-markdown-2, states-agent-sheet, states-thinking,
+# Pass screenshots: states-markdown, states-start, states-markdown-2, states-agent-sheet, states-thinking,
 # states-failed, states-strip-idle, states-composer-typing, states-attach, states-attach-sent.
 # Video C1-review.mp4 (logs artifact) covers the whole flow.
 appId: ${APP_ID}
@@ -34,15 +34,22 @@ appId: ${APP_ID}
 - scrollUntilVisible:
     element: "(?s).*Summary of the change.*"
     direction: UP
-# "Start of this chat" floats 28dp below the list top over whatever row is there (the web
-# client's OlderHistoryBanner, top-7 z-20). Scroll a little further so the heading sits clear of
-# it, and let the fling settle before the screenshot.
+# Scroll a little further so the heading sits clear of the list's top fade, and let the fling
+# settle before the screenshot.
 - swipe:
     start: 50%, 40%
     end: 50%, 65%
 - waitForAnimationToEnd
 - assertVisible: "(?s).*Summary of the change.*"
 - takeScreenshot: states-markdown
+# The chat starts with its own row, above the prompt; it is not on screen anywhere else.
+- scrollUntilVisible:
+    element: "Start of this chat"
+    direction: UP
+- assertVisible:
+    text: "(?s).*C1 chat states.*"
+    below: "Start of this chat"
+- takeScreenshot: states-start
 - scrollUntilVisible:
     element: "(?s).*session-refresh-retry-behaviour\\.md#retry-once.*"
     direction: DOWN

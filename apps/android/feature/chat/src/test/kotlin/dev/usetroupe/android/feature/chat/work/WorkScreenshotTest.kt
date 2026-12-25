@@ -159,9 +159,14 @@ class WorkScreenshotTest {
         busy = false,
     )
 
-    @Test fun failedTurn() = chat("d-failed-turn", WorkFakes.failedTurn, busy = false)
+    /** A failed step no longer keeps its turn open: the reader opens it. */
+    private fun openFailedTurn() = composeRule.onNodeWithText("1 step failed").performClick().let {}
 
-    @Test fun failedTurnLight() = chat("d-failed-turn_light", WorkFakes.failedTurn, busy = false, dark = false)
+    @Test fun failedTurn() = chat("d-failed-turn", WorkFakes.failedTurn, busy = false, before = ::openFailedTurn)
+
+    @Test fun failedTurnLight() = chat("d-failed-turn_light", WorkFakes.failedTurn, busy = false, dark = false, before = ::openFailedTurn)
+
+    @Test fun failedTurnFolded() = chat("d-failed-turn_folded", WorkFakes.failedTurn, busy = false)
 
     /** The finished turn opens on a tap; the earlier one stays folded. */
     @Test fun longTurn() = chat("d-long-turn", WorkFakes.longTurn, busy = false, title = "Add dark mode to settings") {
