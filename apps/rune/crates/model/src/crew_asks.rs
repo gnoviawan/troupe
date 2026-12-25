@@ -200,11 +200,19 @@ impl AsksView {
         Some(mode.as_ref().map_or_else(|| "Not in their own mode yet".to_owned(), |mode| format!("Still in {mode} mode")))
     }
 
-    /// What a member will do in a group that asks and that the host does not have yet. The agent
-    /// decides it: there a mode chosen for them gives way to one that asks about everything.
+    /// What a member will do in a group that asks and that the host does not have yet. None when that
+    /// is not known. The host keeps a mode chosen for them that asks about everything, and only it
+    /// can tell which do: here a mode known to act unasked is sure to give way to the agent's asking
+    /// one, and any other leaves it open. An agent that never asks does not with any mode.
     #[must_use]
     pub fn in_new_group(&self, member: &CrewMemberView) -> Option<&Reach> {
-        self.agent(brain(member).0)
+        let (agent, mode, options) = brain(member);
+        let reach = self.agent(agent)?;
+        let as_option = options.filter(|(id, _)| normalized(id) == "mode").map(|(_, value)| value);
+        let open = mode.into_iter().chain(as_option).any(|mode| {
+            !mode.is_empty() && !self.asking_mode(agent, mode) && mode_asks(mode) <= Asks::Unsaid
+        });
+        (reach.level == Level::Never || !open).then_some(reach)
     }
 
     /// What a member on this agent does when nobody chose a mode.

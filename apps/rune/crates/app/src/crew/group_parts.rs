@@ -105,13 +105,25 @@ pub(super) fn before_acting(
 pub(super) struct Note {
     pub key: String,
     pub words: String,
-    pub about: About,
+    about: About,
 }
 
-pub(super) enum About {
+impl Note {
+    /// Its key and words where only the members count: the new group form and the panel beside the
+    /// conversation.
+    fn short(self) -> Option<(String, String)> {
+        match self.about {
+            About::Blocked => Some((self.key, self.words)),
+            About::Unsure(short) => Some((self.key, short)),
+            About::Limits => None,
+        }
+    }
+}
+
+enum About {
     /// The setting does not do for somebody what it says.
     Blocked,
-    /// Nobody knows whether it does. The words are for a narrow place.
+    /// Nobody knows whether it does. The words are the short ones.
     Unsure(String),
     /// What it never does.
     Limits,
@@ -125,15 +137,18 @@ pub(super) fn asks_notes(s: &State, group: &CrewGroupView) -> Vec<Note> {
     notes(s, &s.group_people(group), |asks, m| asks.in_group(&group.id, &m.id))
 }
 
-/// Who of the picked members can't work in a new group that asks, or would only answer there.
-pub(super) fn new_group_notes(s: &State, draft: &Draft) -> Vec<Note> {
+/// The lines about members, in few words.
+pub(super) fn short_notes(s: &State, group: &CrewGroupView) -> Vec<(String, String)> {
+    asks_notes(s, group).into_iter().filter_map(Note::short).collect()
+}
+
+/// [`short_notes`] for the picked members of a group that is not made yet.
+pub(super) fn new_group_notes(s: &State, draft: &Draft) -> Vec<(String, String)> {
     if draft.just_do_it {
         return Vec::new();
     }
     let people: Vec<&CrewMemberView> = s.crew.members.iter().filter(|m| draft.picked.contains(&m.id)).collect();
-    let mut notes = notes(s, &people, |asks, m| asks.in_new_group(m));
-    notes.retain(|note| matches!(note.about, About::Blocked));
-    notes
+    notes(s, &people, |asks, m| asks.in_new_group(m)).into_iter().filter_map(Note::short).collect()
 }
 
 /// The host says what every member's agent does. One that does not say it makes nobody ask, so

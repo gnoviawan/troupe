@@ -256,8 +256,8 @@ fn rules(s: &State, t: &'static Tokens, draft: &Draft, touch: bool, menus: &mut 
         return rules;
     }
     let (size, line) = if touch { (15.0, 20.0) } else { (12.0, 16.0) };
-    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|note| {
-        text(note.words).key(note.key).font(sans(size, 400.0, line)).color(t.colors.muted_foreground).wrap()
+    col().w_full().gap(8.0).child(rules).children(notes.into_iter().map(|(key, words)| {
+        text(words).key(key).font(sans(size, 400.0, line)).color(t.colors.muted_foreground).wrap()
     }))
 }
 

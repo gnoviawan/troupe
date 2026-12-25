@@ -467,22 +467,32 @@ fn beside_the_conversation_the_lines_are_about_members_only() {
 
 #[test]
 fn the_new_group_form_says_for_whom_ask_me_first_does_not_hold() {
-    let form = |asks: Value| {
+    let form = |asks: Value, brains: [Value; 2]| {
         let mut s = filled();
-        s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka").rest.insert("brain".into(), json!({"agentId": "opencode"}));
-        s.crew.members.iter_mut().find(|m| m.id == "mia").expect("Mia").rest.insert("brain".into(), json!({"agentId": "kilo"}));
-        s.crew.members.iter_mut().find(|m| m.id == "bima").expect("Bima").rest.insert("brain".into(), json!({"agentId": "opencode"}));
+        let [raka, mia] = brains;
+        for (id, brain) in [("raka", raka), ("mia", mia), ("bima", json!({"agentId": "opencode"}))] {
+            s.crew.members.iter_mut().find(|m| m.id == id).expect("a member").rest.insert("brain".into(), brain);
+        }
         s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
         runtime_with(s, DESKTOP)
     };
-    let agents = json!({"opencode": {"level": "never"}, "kilo": {"level": "first", "readOnly": true}});
-    let mut rt = form(json!({"agents": agents, "groups": {}}));
+    let agents = json!({
+        "opencode": {"level": "never"}, "kilo": {"level": "first", "mode": "ask", "readOnly": true},
+        "cursor": {"level": "some", "mode": "ask"}, "codex-acp": {"level": "first", "mode": "read-only"},
+    });
+    let host = json!({"agents": agents, "groups": {}});
+    let blocked = || [json!({"agentId": "opencode"}), json!({"agentId": "kilo"})];
+    let mut rt = form(host.clone(), blocked());
     assert!(tells(&rt, "Raka can't work here:") && tells(&rt, "Mia only answers here."));
     assert!(!tells(&rt, "Bima can't"), "nobody picked him");
     assert!(!present(&rt, "crew-group-asks-older") && !present(&rt, "crew-group-asks-limits"));
     tap(&mut rt, "crew-group-new-acts-allow");
     assert!(!tells(&rt, "Raka can't") && !tells(&rt, "Mia only answers"));
-    let mut older = form(json!(null));
+    let rt = form(host.clone(), [json!({"agentId": "cursor"}), json!({"agentId": "codex-acp", "mode": "plan"})]);
+    assert!(says(&rt, "Raka and Mia may not always ask."));
+    let rt = form(host, [json!({"agentId": "codex-acp"}), json!({"agentId": "codex-acp", "mode": "agent"})]);
+    assert!(!present(&rt, "crew-group-asks-unsure"), "both ask in a group");
+    let mut older = form(json!(null), blocked());
     assert!(tells(&older, "This Troupe server doesn't make the members of a group ask."));
     tap(&mut older, "crew-group-new-acts-allow");
     assert!(!present(&older, "crew-group-asks-older"));

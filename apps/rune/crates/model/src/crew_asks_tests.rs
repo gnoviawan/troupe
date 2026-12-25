@@ -93,10 +93,19 @@ fn a_group_is_only_known_where_the_host_names_it() {
     assert_eq!((leo.level, leo.read_only), (Level::Some, true), "a level this app does not know promises nothing");
     assert_eq!(host.in_group("shop", "odd"), None);
     assert_eq!(host.in_group("other", "sari"), None);
-    let new = |agent: &str| host.in_new_group(&member(json!({"agentId": agent, "mode": "acceptEdits"}))).map(|reach| (reach.level, reach.read_only));
-    assert_eq!(new("acp-registry:opencode"), Some((Level::Never, false)));
-    assert_eq!(new("kilo"), Some((Level::First, true)));
-    assert_eq!(new("my-agent"), None);
+    let new = |agent: &str, mode: &str| {
+        let reach = |brain: Value| host.in_new_group(&member(brain)).map(|reach| (reach.level, reach.read_only));
+        let as_mode = reach(json!({"agentId": agent, "mode": mode}));
+        assert_eq!(as_mode, reach(json!({"agentId": agent, "configOptions": {"mode": mode}})), "{agent}, {mode}");
+        as_mode
+    };
+    for mode in ["", "ask", "acceptEdits"] {
+        assert_eq!(new("kilo", mode), Some((Level::First, true)), "{mode}: none, the asking one, and one that gives way");
+    }
+    assert_eq!(new("kilo", "plan"), None, "the host may keep it, and nothing here says what it does");
+    assert_eq!(new("acp-registry:opencode", "plan"), Some((Level::Never, false)));
+    assert_eq!(new("claude-acp", ""), Some((Level::Some, false)));
+    assert_eq!(new("my-agent", ""), None);
     let older = AsksView::read(Some(&json!({"members": {}, "agents": {}}))).expect("a view");
     assert!(!older.holds_groups());
     assert_eq!(AsksView::read(None), None);

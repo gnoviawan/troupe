@@ -23,7 +23,7 @@ pub(super) fn crew(s: &mut State, groups: Value) {
                 member("leo", "Leo", "Inbox", "2.6.0.0.3"),
             ],
             "groups": groups,
-            "asks": {"members": {}, "agents": {}, "groups": {"shop-team": {
+            "asks": {"members": {}, "agents": {"assistant": {"level": "first"}}, "groups": {"shop-team": {
                 "nina": {"level": "first"}, "raka": {"level": "first"}, "mia": {"level": "first"}, "bima": {"level": "first"},
             }}},
         }))
