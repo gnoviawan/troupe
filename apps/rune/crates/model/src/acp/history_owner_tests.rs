@@ -93,10 +93,20 @@ fn assert_attached(state: &State, fx: &[Effect]) {
         .iter()
         .any(|e| matches!(e, Effect::ActionResolved { request: 7, .. })));
 }
+/// Answers the resume of an idle chat on `host`, which was not started for it.
+fn resumed_on_host(state: &mut State, fx: Vec<Effect>) -> Vec<Effect> {
+    assert!(!fx.iter().any(|e| matches!(e, Effect::SpawnAgent { .. })), "{fx:?}");
+    let resume = fx
+        .into_iter()
+        .find(|e| matches!(e, Effect::ResumeSession { agent_id, .. } if agent_id == "host"))
+        .expect("the owner is asked to resume an idle chat");
+    run(state, Event::AgentCommandDone(resume, json!({})))
+}
 #[test]
-fn idle_host_session_attaches_without_spawn_resume_or_load() {
+fn idle_host_session_resumes_on_its_owner_without_a_spawn() {
     let (mut state, id) = opening(false);
     let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed_on_host(&mut state, fx);
     assert_attached(&state, &fx);
     assert!(!state.sessions["s1"].active_turn);
     assert_eq!(state.sessions["s1"].agent_working, Some(true));
@@ -110,6 +120,14 @@ fn idle_host_session_attaches_without_spawn_resume_or_load() {
             [&agent_reuse_key("config", "/home/member", Some("home-project"), None)],
         json!("host")
     );
+}
+#[test]
+fn an_idle_owner_that_can_neither_resume_nor_load_keeps_the_chat() {
+    let (mut state, id) = opening(false);
+    let mut owner = owners("config");
+    owner[0]["capabilities"] = Value::Null;
+    let fx = listed(&mut state, id, owner);
+    assert_attached(&state, &fx);
 }
 #[test]
 fn live_turn_attaches_to_its_host_owner() {
@@ -162,6 +180,7 @@ fn owner_dies_during_lookup_falls_back_to_resume() {
 fn mismatched_owner_is_adopted_without_poisoning_reuse_key() {
     let (mut state, id) = opening(false);
     let fx = listed(&mut state, id, owners("other-config"));
+    let fx = resumed_on_host(&mut state, fx);
     assert_attached(&state, &fx);
     assert!(state.config_to_live_agent.is_empty());
 }
@@ -172,6 +191,7 @@ fn preferred_config_wins_among_owners() {
     entries[0]["id"] = json!("other");
     entries.extend(owners("config").as_array().unwrap().clone());
     let fx = listed(&mut state, id, json!(entries));
+    let fx = resumed_on_host(&mut state, fx);
     assert_attached(&state, &fx);
 }
 #[test]
@@ -180,6 +200,7 @@ fn own_account_and_other_project_keep_their_reuse_scope() {
     state.book.own_account_chats.insert("s1".into());
     state.book.projects = vec![json!({"id": "selected-project", "path": "/elsewhere"})];
     let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed_on_host(&mut state, fx);
     assert_attached(&state, &fx);
     assert_eq!(
         state.config_to_live_agent
@@ -227,6 +248,7 @@ fn host_reports_during_listing_win_over_its_snapshot() {
         }),
     );
     let fx = listed(&mut state, id, owners("config"));
+    let fx = resumed_on_host(&mut state, fx);
     assert_attached(&state, &fx);
     assert_eq!(state.sessions["s1"].agent_working, Some(false));
     let commands = state.sessions["s1"].background_commands.as_ref().unwrap();
@@ -266,11 +288,28 @@ fn a_chat_another_agent_takes_during_the_resume_attaches_to_that_agent() {
         let fx = refused(&mut state, resume);
         assert!(!rejected(&fx), "{fx:?}");
         assert_eq!(read_history(&mut state, fx, still_running), id, "the same open goes on");
-        let fx = listed(&mut state, id, owners("config"));
+        let mut fx = listed(&mut state, id, owners("config"));
+        if !still_running {
+            fx = resumed_on_host(&mut state, fx);
+        }
         assert_attached(&state, &fx);
         assert_eq!(state.sessions["s1"].active_turn, still_running);
         assert_eq!(state.sessions["s1"].last_error, Some(None));
     }
+}
+
+#[test]
+fn the_agent_the_host_names_wins_over_another_that_lists_the_chat() {
+    let (mut state, id) = opening(false);
+    let fx = listed(&mut state, id, json!([]));
+    let resume = finish_spawn_and_expect_resume(&mut state, fx);
+    let fx = refused(&mut state, resume);
+    read_history(&mut state, fx, true);
+    let host = owners("config")[0].clone();
+    let mut copy = host.clone();
+    copy["id"] = json!("copy");
+    let fx = listed(&mut state, id, json!([copy, host]));
+    assert_attached(&state, &fx);
 }
 
 #[test]

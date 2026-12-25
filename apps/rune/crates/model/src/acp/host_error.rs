@@ -36,6 +36,11 @@ impl HostError {
             self.code.as_deref() == Some(*code) || self.message.starts_with(&format!("{tag}: "))
         })
     }
+
+    /// The agent an [`OWNED_BY_OTHER`] refusal names: the one that runs the turn.
+    pub(crate) fn turn_owner(&self) -> Option<&str> {
+        self.message.split("owned by live agent ").nth(1)?.split_whitespace().next()
+    }
 }
 
 /// A `/ws` code and the desktop message tag of the same verdict.

@@ -48,13 +48,13 @@ impl State {
         }
     }
 
-    /// Another agent took the chat after its owner was looked up, and runs a turn there. The open
-    /// reads the chat and its owner again, once, and attaches to that turn.
-    pub(super) fn start_open_over(&mut self, id: OpenId, fx: &mut Vec<Effect>) {
+    /// The agent `owner` took the chat after its owner was looked up, and runs a turn there. The
+    /// open reads the chat and its owner again, once, and attaches to that turn.
+    pub(super) fn start_open_over(&mut self, id: OpenId, owner: String, fx: &mut Vec<Effect>) {
         let Some(open) = self.book.history.opens.get_mut(&id) else {
             return;
         };
-        open.started_over = true;
+        open.turn_owner = Some(owner);
         // The host takes no new agent for the chat while that turn runs.
         open.options.force_new_agent = false;
         let session_id = open.session_id.clone();
@@ -62,6 +62,7 @@ impl State {
         if let Some(session) = self.sessions.get_mut(&session_id) {
             session.replaying = Some(None);
         }
+        self.supersede_restart(&session_id);
         fx.push(Effect::info(
             SOURCE,
             format!("Another agent runs a turn in session {session_id}; opening it again"),
@@ -114,7 +115,17 @@ impl State {
         let owner = summaries
             .iter()
             .filter(owns)
-            .find(|entry| entry["configId"].as_str() == Some(&config_id))
+            .find(|entry| {
+                open.turn_owner
+                    .as_deref()
+                    .is_some_and(|named| entry["id"].as_str() == Some(named))
+            })
+            .or_else(|| {
+                summaries
+                    .iter()
+                    .filter(owns)
+                    .find(|entry| entry["configId"].as_str() == Some(&config_id))
+            })
             .or_else(|| summaries.iter().find(owns));
         let Some(owner) = owner else {
             return self.finish_history_owner_lookup(id, true, false, fx);

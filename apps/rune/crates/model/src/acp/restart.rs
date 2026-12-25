@@ -42,6 +42,8 @@ struct Restart {
     started: f64,
     /// A Retry's wire for the last prompt, built by the client.
     wire: Option<RetryWire>,
+    /// The chat opened on another agent, which runs a turn in it, and not on a new process.
+    superseded: bool,
 }
 
 /// The wire a client built for a chat's last prompt (`retryWireBlocks`), beside the display
@@ -195,8 +197,16 @@ impl State {
     fn begin_restart(&mut self, session_id: &str, kind: Kind, env: &Env<'_>) -> u64 {
         let book = &mut self.book.restarts;
         book.seq += 1;
-        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None });
+        book.runs.insert(session_id.to_owned(), Restart { id: book.seq, kind, started: env.now, wire: None, superseded: false });
         book.seq
+    }
+
+    /// Another agent runs a turn in a restarting chat, so the last prompt may be another
+    /// device's: nothing is sent again.
+    pub(super) fn supersede_restart(&mut self, session_id: &str) {
+        if let Some(run) = self.book.restarts.runs.get_mut(session_id) {
+            run.superseded = true;
+        }
     }
 
     fn set_retry_wire(&mut self, session_id: &str, wire: Option<RetryWire>) {
@@ -297,6 +307,7 @@ impl State {
                 continue;
             };
             let reopened = error.is_none()
+                && !run.superseded
                 && self.sessions.get(&session_id).is_some_and(|session| session.status == SessionStatus::Active);
             match run.kind {
                 Kind::Reload => match &error {
@@ -305,7 +316,7 @@ impl State {
                     None => {}
                 },
                 Kind::Retry => {
-                    if error.is_some() {
+                    if error.is_some() || run.superseded {
                         fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });
                     }
                     let blocks = self

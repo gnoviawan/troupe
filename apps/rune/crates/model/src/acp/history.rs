@@ -91,8 +91,8 @@ pub(crate) struct Open {
     /// The session's controls before the reopen call.
     pub(super) baseline: Option<[Value; 3]>,
     pub(super) disconnected: std::collections::BTreeSet<String>,
-    /// The host refused the reopen for an owner the lookup missed, and the open began again.
-    pub(super) started_over: bool,
+    /// The agent the host named when it refused the reopen. The open then began again, once.
+    pub(super) turn_owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -281,7 +281,7 @@ impl State {
                 capabilities: Value::Null,
                 baseline: None,
                 disconnected: Default::default(),
-                started_over: false,
+                turn_owner: None,
             },
         );
         fx.push(Effect::ReadSessionPayload {
@@ -517,17 +517,12 @@ impl State {
         let session_id = open.session_id.clone();
         let live = open.live_agent.clone();
         let connected = self.agent_status.get(&live) == Some(&json!("connected"));
-        if !open.options.force_new_agent && open.owner_connected {
-            if connected {
-                if open.turn_live {
-                    return self.attach_live_turn(id, fx);
-                }
-                if let Some(session) = self.sessions.get_mut(&session_id) {
-                    session.agent_id = live;
-                    session.replaying = Some(None);
-                }
-                return self.end_reopen(id, open.keep_error, fx);
-            }
+        let owned = !open.options.force_new_agent && open.owner_connected;
+        let held = owned && connected;
+        if held && open.turn_live {
+            return self.attach_live_turn(id, fx);
+        }
+        if owned && !connected {
             fx.push(Effect::warn(
                 SOURCE,
                 format!(
@@ -593,7 +588,10 @@ impl State {
         if late_working.is_some() {
             session.agent_working = late_working;
         }
-        session.background_commands = late_commands;
+        // The owner's listing brought the commands of a held chat.
+        if !held {
+            session.background_commands = late_commands;
+        }
         session.replaying = Some(match strategy {
             Strategy::Load => Some(Replaying::Pending),
             Strategy::Resume => Some(Replaying::Streaming),
@@ -643,6 +641,7 @@ impl State {
             }
         };
         match strategy {
+            Strategy::Local if held => self.end_reopen(id, open.keep_error, fx),
             Strategy::Local => self.finish_open(id, None, fx),
             Strategy::Load => fx.push(call(true)),
             Strategy::Resume => fx.push(call(false)),
@@ -786,8 +785,9 @@ impl State {
         if turn_active(&error) {
             return self.attach_live_turn(id, fx);
         }
-        if error.is(&OWNED_BY_OTHER) && !open.started_over {
-            return self.start_open_over(id, fx);
+        if error.is(&OWNED_BY_OTHER) && open.turn_owner.is_none() {
+            let owner = error.turn_owner().unwrap_or_default().to_owned();
+            return self.start_open_over(id, owner, fx);
         }
         let session_id = open.session_id.clone();
         if let Effect::ResumeSession {
