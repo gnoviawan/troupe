@@ -21,7 +21,7 @@ pub const ASKS: u8 = 0;
 /// A fixed kind of action, such as workspace edits, runs without asking.
 pub(crate) const PARTLY: u8 = 1;
 /// The agent judges its own requests and asks only about some of them.
-const SELF_REVIEW: u8 = 2;
+pub(crate) const SELF_REVIEW: u8 = 2;
 /// The agent asks about nothing.
 pub(crate) const NEVER_ASKS: u8 = 3;
 

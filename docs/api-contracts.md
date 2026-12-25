@@ -2049,24 +2049,27 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 
 ```json
 {
-  "members": { "ana": { "level": "some", "mode": "acceptEdits" } },
+  "members": { "ana": { "level": "some", "mode": "acceptEdits", "hooksOff": true } },
   "agents": {
-    "claude-acp": { "level": "some", "mode": "default" },
+    "claude-acp": { "level": "some", "mode": "default", "hooksOff": true },
     "kilo": { "level": "first", "mode": "ask", "readOnly": true },
     "opencode": { "level": "never", "mode": "build" }
   },
   "groups": {
     "ops": {
-      "ana": { "level": "some", "mode": "default" },
+      "ana": { "level": "some", "mode": "default", "hooksOff": true },
       "dev": { "level": "some", "mode": "ask", "readOnly": true }
     }
   },
-  "ownModeNotSet": { "ben": { "mode": "default", "wanted": "bypassPermissions" } }
+  "ownModeNotSet": { "ben": { "mode": "default", "wanted": "bypassPermissions" } },
+  "hooksStillOff": ["ben"]
 }
 ```
 
-- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode, except on Claude (see [Claude's own settings](#claudes-own-settings)). Claude's mode `auto` is still such a mode: there Claude decides itself.
+- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode, except on Claude (see [Claude's own settings](#claudes-own-settings)).
 - `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It is left out where only the agent's own word says so. It follows from the agent and the mode, not from the mode's name.
+- `hooksOff` means that the hooks from the user's own Claude settings do not run in a chat that asks, also hooks that refuse a command. Tell the user where they choose to be asked, and in such a chat. It is `true` or left out, and depends on the agent, not on the mode: when `agents` has it, it also holds for a member of that agent that is on `ask` and not in `members`. It says nothing about the member's turns on `allowAll`, where the hooks run.
+- `hooksStillOff` holds the ids of members on `allowAll` whose own turns run without those hooks for now: their chat asked before and could not be opened again, mostly because something it started still runs. The host tries again at each turn. It is left out when there is none.
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
 - `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused. An agent that is not there is not known.
 - `groups` holds, by group id and member id, how much each member asks in the turns of a group whose `approvals` is `ask`, also a member that is on `allowAll` itself. A group on `allowAll` is not there. A member that is not there is not known: do not say that it asks. `never` means that the group's turns of that member are refused. `readOnly` is set here also where only the agent's own word says so: the member only answers in that group.
@@ -2077,16 +2080,18 @@ A chat whose record names no modes still runs: some agents offer none. The host 
 
 Claude asks the host only when it decides to ask. What the user allowed in Claude's own settings files (an allow rule, a hook that allows, a command in Claude's sandbox) runs without a request, so the host cannot ask the user, apply an approval rule or refuse.
 
-For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps and, unless the mode is `acceptEdits`, edits of files. In Claude an ask rule wins over an allow rule and over a hook that allows the call. A `PermissionRequest` hook could still answer the question before the user does, so the user's hooks do not run in these chats. The user's instructions, skills, apps and rules that refuse still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter.
+For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps, tools that publish, send or remove something (`Artifact`, `Projects`, `ClaudeDesign`, `SendMessage`, `SendUserFile`, `ShareOnboardingGuide`, `RemoteTrigger`, `ExitWorktree`), workflows and, unless the mode is `acceptEdits` or `auto`, edits of files. In Claude an ask rule wins over an allow rule and over a hook that allows the call. A `PermissionRequest` hook could still answer the question before the user does, so the user's hooks do not run in these chats. The user's instructions, skills, apps and rules that refuse still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter, and fails when Claude offers a tool that nobody has judged yet. Once a week it also runs the newest adapter, for information.
 
-- **Who gets them**: a chat of a member whose `approvals` is `ask`, or that is in a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. A member's chat that is reopened while the host cannot tell what its work is for gets them too. A chat that is no member's is opened as before.
+- **Who gets them**: a chat of a member whose `approvals` is `ask`, the chat of any member for a turn of a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. A member's chat that is reopened while the host cannot tell what its work is for gets them too. A chat that is no member's is opened as before.
 - **Timers**: every chat of a member, also one on "Just do it", and the sub-agents it starts with `subagent_start` are opened without Claude's own timers (`CronCreate`, `ScheduleWakeup`, `/loop`). Work a timer starts later would count for the newest turn of the chat, whoever set it. Timers that were set before do not go off there either, also saved ones. A member uses routines.
+- **The mode `auto`**: Claude judges its own calls there, but an ask rule still wins, so commands, web pages and apps ask. Edits in the folder of the chat run unasked, as in `acceptEdits`.
 - **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer. No hook of the user runs, also none that would refuse a call.
-- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The same happens when Claude does not reopen the session.
-- **Back to "Just do it"**: the chat keeps its rules until it is opened again. The host answers the requests itself.
+- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. This also goes for a change from `acceptEdits` to `default`: an edit that the user allowed in Claude's own settings would run unasked otherwise, and the host cannot see whether there is such a rule. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The message names up to three running commands, says when a sub-agent runs, and tells the user to wait or to use "Reload this chat". The same code comes when Claude does not reopen the session; the next turn then reopens it whatever it needs.
+- **Back to "Just do it"**: the user's hooks must run there, so the chat of such a member is opened without ask rules, also when the member is in a group that asks, and goes back to that before its next own turn. When that is not possible, the turn runs all the same, the host answers the requests itself, and `asks.hooksStillOff` says so.
+- **What a change costs**: a member on "Just do it" that takes turns with a group that asks is reopened at each change, once before the group's turn and once before its own. Claude starts a new process for it, the user's `SessionStart` hooks run again when hooks run, and apps connect again. The conversation, the model, the mode and the options stay.
 - **A sub-agent** started before the group asked is not reopened. It gets no work of that group; the member has to start a new one.
 
-Not covered: hooks that the administrator of the machine set in Claude's managed settings, the mode `auto`, which gets no ask rules, and other agents, whose own settings may also allow things unasked and which may have timers.
+Not covered: hooks that the administrator of the machine set in Claude's managed settings, edits of files in the modes `acceptEdits` and `auto`, and other agents, whose own settings may also allow things unasked and which may have timers.
 
 #### Groups that ask first
 

@@ -1,5 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
+use agent_client_protocol::schema::v1::InitializeRequest;
+use agent_client_protocol::schema::ProtocolVersion;
+
+use super::super::command_loop::initialize_message;
 use super::*;
+use crate::acp::client::client_capabilities;
 
 /// What the CI job "Claude asks first" gives the real adapter.
 const PINNED: &str = include_str!("ask_rules_options.json");
@@ -36,6 +41,19 @@ fn the_options_are_the_ones_the_adapter_job_uses() {
     }
 }
 
+/// What the adapter does may depend on it: this one opens a session for each
+/// native sub-agent, for example.
+#[test]
+fn the_adapter_job_declares_the_capabilities_of_the_host() {
+    let pinned = include_str!("ask_rules_capabilities.json");
+    let pinned: Value = serde_json::from_str(pinned).unwrap();
+    let request =
+        InitializeRequest::new(ProtocolVersion::V1).client_capabilities(client_capabilities(false));
+    let message = initialize_message(&request, true).unwrap();
+    let params = serde_json::to_value(&message.params).unwrap();
+    assert_eq!(params["clientCapabilities"], pinned);
+}
+
 /// A chat that is no member's is opened as before there were rules, to the byte.
 #[test]
 fn an_ordinary_chat_is_opened_as_before() {
@@ -63,18 +81,32 @@ fn a_headless_session_keeps_its_own_options() {
     );
 }
 
+/// Claude asks about what an ask rule names in every mode, also in `auto`,
+/// where it judges the rest itself.
 #[test]
-fn a_mode_that_acts_on_its_own_is_not_undone() {
+fn every_mode_asks_and_two_leave_edits_alone() {
     let rules = |mode| AskRules::for_mode("claude-acp", mode);
     for mode in [
         None,
         Some("default"),
         Some("dontAsk"),
         Some("plan"),
+        Some("bypassPermissions"),
         Some("new-one"),
     ] {
         assert_eq!(rules(mode), AskRules::All, "{mode:?}");
     }
     assert_eq!(rules(Some("acceptEdits")), AskRules::AllButEdits);
-    assert_eq!(rules(Some("auto")), AskRules::NoTimers);
+    assert_eq!(rules(Some("auto")), AskRules::AllButEdits);
+}
+
+#[test]
+fn the_log_gets_no_name_of_what_runs() {
+    let work = BackgroundWork {
+        commands: vec!["secret-name".to_string()],
+        ..BackgroundWork::default()
+    };
+    let logged = format!("{:?}", NoAskRules::Working(work));
+    assert!(logged.contains("commands: 1"), "{logged}");
+    assert!(!logged.contains("secret"), "{logged}");
 }

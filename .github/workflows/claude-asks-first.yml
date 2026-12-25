@@ -2,8 +2,9 @@ name: Claude asks first
 
 # A member's chat opens Claude with rules that beat what the user's own Claude
 # settings allow. Only the real adapter can show that they do.
-# This job runs the version the app installs, against a scripted model on
-# localhost and an empty home folder. It needs no login and no secret.
+# A pull request runs the version the app installs, against a scripted model on
+# localhost and an empty home folder. Once a week the newest version runs too,
+# to hear early what an update would change. Neither needs a login or a secret.
 
 on:
   pull_request:
@@ -12,24 +13,28 @@ on:
     paths:
       - '.github/workflows/claude-asks-first.yml'
       - 'scripts/ci/claude-asks-first/**'
+      - 'src-tauri/src/acp/client.rs'
       - 'src-tauri/src/acp/manager/ask_rules*'
       - 'src-tauri/src/acp/manager/command_loop.rs'
       - 'src-tauri/src/acp/manager/gates.rs'
       - 'src/renderer/assets/agent-icons/acp/agents.json'
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   ask:
     name: Claude asks first
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -37,13 +42,7 @@ jobs:
           persist-credentials: false
 
       - name: Install what Claude's sandbox needs
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends bubblewrap socat ripgrep
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          # Ubuntu's profile for bwrap takes the rights the sandbox needs inside it.
-          profile=/etc/apparmor.d/bwrap-userns-restrict
-          if [ -f "$profile" ]; then sudo apparmor_parser --remove "$profile"; fi
+        run: bash scripts/ci/claude-asks-first/allow-sandbox.sh
 
       - name: Download the pinned adapter
         run: |
@@ -56,3 +55,36 @@ jobs:
 
       - name: Ask the adapter
         run: node scripts/ci/claude-asks-first/run.mjs "$RUNNER_TEMP/adapter/claude-agent-acp" "$RUNNER_TEMP/runs"
+
+  # For information: it never runs on a pull request and never fails the run.
+  newest:
+    name: The newest Claude adapter
+    if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install what Claude's sandbox needs
+        run: bash scripts/ci/claude-asks-first/allow-sandbox.sh
+
+      - name: Download the newest adapter
+        id: newest
+        run: |
+          releases=https://github.com/agentclientprotocol/claude-agent-acp/releases
+          latest="$(curl --fail --silent --show-error --retry 3 --output /dev/null --write-out '%{redirect_url}' "$releases/latest")"
+          tag="${latest##*/}"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/adapter.tar.gz" "$releases/download/$tag/claude-agent-acp-linux-x64.tar.gz"
+          mkdir "$RUNNER_TEMP/adapter"
+          tar --extract --gzip --file "$RUNNER_TEMP/adapter.tar.gz" --directory "$RUNNER_TEMP/adapter"
+
+      - name: Ask the adapter
+        env:
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: node scripts/ci/claude-asks-first/run.mjs "$RUNNER_TEMP/adapter/claude-agent-acp" "$RUNNER_TEMP/runs" "$VERSION"

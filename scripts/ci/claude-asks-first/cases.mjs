@@ -2,7 +2,8 @@
 // runs twice: as an ordinary chat, where the call must run although the host
 // says no to every request (otherwise the case shows nothing), and with the
 // rules, where the host must be asked and its no must hold. With `mayAskAnyway`
-// it is not known whether this version of Claude lets the call run.
+// it is not known whether this version of Claude lets the call run. `reopens`
+// and `enters` say how the chat gets the rules; see `session.mjs`.
 import { fileURLToPath } from 'node:url'
 import { promptFor } from './fake-model.mjs'
 
@@ -100,6 +101,14 @@ export const cases = [
     call: touch
   },
   {
+    // Claude drops an allow rule for every command in this mode, not this one.
+    name: 'an allowed command in the mode auto',
+    mode: 'auto',
+    rules: 'allButEdits',
+    settings: { permissions: { allow: ['Bash(touch:*)'] } },
+    call: touch
+  },
+  {
     ...helper('', touch),
     name: 'a command of a sub-agent with an allow rule',
     settings: { permissions: { allow: ['Bash'] } }
@@ -115,11 +124,27 @@ export const cases = [
     mayAskAnyway: true
   },
   {
+    ...helper('permissionMode: auto\n', touch),
+    name: 'an allowed command of a sub-agent whose definition says auto',
+    settings: { permissions: { allow: ['Bash(touch:*)'] } }
+  },
+  {
+    ...helper('permissionMode: auto\n', write),
+    name: 'an edit of a sub-agent whose definition says auto',
+    mayAskAnyway: true
+  },
+  {
     name: 'an open session that gets the rules later',
     settings: { permissions: { allow: ['Bash'] } },
     call: touch,
     reopens: true
-  }
+  },
+  ...['session/load', 'session/resume'].map((enters) => ({
+    name: `a session of an earlier process that comes back by ${enters}`,
+    settings: { permissions: { allow: ['Bash'] } },
+    call: touch,
+    enters
+  }))
 ]
 
 /** What the rules must leave as it is. */
@@ -130,6 +155,21 @@ export const unchanged = [
     rules: 'allButEdits',
     call: write,
     expect: ({ asked, ran }) => !asked && ran
+  },
+  {
+    name: 'an edit in the mode auto runs unasked',
+    mode: 'auto',
+    rules: 'allButEdits',
+    call: write,
+    expect: ({ asked, ran }) => !asked && ran
+  },
+  {
+    // Shows that a request which comes from that judgement is told apart.
+    name: 'a command nobody allowed is judged by Claude in the mode auto',
+    mode: 'auto',
+    judges: true,
+    call: touch,
+    expect: ({ ran }) => !ran
   },
   {
     name: 'a refusal of the user counts, with no request',

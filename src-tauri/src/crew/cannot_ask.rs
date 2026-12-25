@@ -1,6 +1,11 @@
 //! Why a turn that must ask first did not start, in the words the user reads.
 
 use super::rooms::AsksFor;
+use crate::acp::manager::BackgroundWork;
+
+/// How many running commands a refusal names, and how much of each name.
+const NAMED: usize = 3;
+const NAME_CHARS: usize = 60;
 
 /// A turn that must ask did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,7 +36,7 @@ pub enum CannotAskWhy {
     Unreadable,
     /// The chat was opened without the rules that make its agent ask, and
     /// something it started still runs, which a reopen would stop.
-    StillWorking,
+    StillWorking(BackgroundWork),
     /// The agent did not take those rules.
     NotReopened,
 }
@@ -48,7 +53,7 @@ impl CannotAsk {
         use CannotAskWhy::{NotReopened, NotSet, StillWorking, Unreadable};
         matches!(
             self.why,
-            NotSet(_) | Unreadable | StillWorking | NotReopened
+            NotSet(_) | Unreadable | StillWorking(_) | NotReopened
         )
     }
 
@@ -107,9 +112,11 @@ impl CannotAsk {
             CannotAskWhy::Unreadable => {
                 format!("Troupe could not read which modes {member}'s chat has. {again}")
             }
-            CannotAskWhy::StillWorking => format!(
-                "{member} still runs something in the background, from before it had to ask. \
-                 Wait until that is done, or stop it in {member}'s chat. {again}"
+            CannotAskWhy::StillWorking(work) => format!(
+                "{member} still runs {} from before, and its chat has to open again first, which \
+                 would stop that. Wait until it is done, or stop it with \"Reload this chat\" in \
+                 {member}'s chat. {again}",
+                what_runs(work)
             ),
             CannotAskWhy::NotReopened => format!(
                 "{member}'s agent did not take the rules that make it ask. {again} If that does \
@@ -129,6 +136,41 @@ impl CannotAsk {
             Some(AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }
+}
+
+/// The work in the background, as the user may know it.
+fn what_runs(work: &BackgroundWork) -> String {
+    let commands = work.commands.iter().take(NAMED);
+    let mut parts: Vec<String> = commands.map(|name| short_name(name)).collect();
+    let more = work.commands.len().saturating_sub(NAMED);
+    match more {
+        0 => {}
+        1 => parts.push("1 more command".to_string()),
+        _ => parts.push(format!("{more} more commands")),
+    }
+    if work.sub_agent {
+        parts.push("a sub-agent".to_string());
+    }
+    let Some(last) = parts.pop() else {
+        return "something in the background".to_string();
+    };
+    if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    }
+}
+
+fn short_name(name: &str) -> String {
+    let line = name.lines().next().unwrap_or_default().trim();
+    if line.is_empty() {
+        return "a command".to_string();
+    }
+    let mut short: String = line.chars().take(NAME_CHARS).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    format!("\"{short}\"")
 }
 
 impl std::fmt::Display for CannotAsk {

@@ -28,8 +28,10 @@
 //! Claude also runs what the user allowed in its own settings files without a
 //! request, in every mode. So the session of a chat that must ask is held to
 //! rules that make it ask ([`crate::acp::manager::AskRules`]), and reopened
-//! when it has others. Every chat of a member is opened without Claude's own
-//! timers: work they start later would count for the wrong turn.
+//! when it has others. Those rules also stop the user's hooks, so before the
+//! next own turn of a member on "Just do it" the session goes back to rules
+//! that do not. Every chat of a member is opened without Claude's own timers:
+//! work they start later would count for the wrong turn.
 //!
 //! An agent that offers no asking mode, but one that asks for some things,
 //! runs in that one, an agent that is known to ask about nothing does not run,
@@ -66,6 +68,9 @@ use crate::web::prompt_turn::TurnOrigin;
 /// How long an agent may take to switch its mode. The user waits for it.
 const SET_LIMIT: Duration = Duration::from_secs(10);
 
+/// The registry id of the one agent that takes ask rules.
+const CLAUDE: &str = "claude-acp";
+
 /// How much an agent asks before it acts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -88,6 +93,10 @@ pub struct Asks {
     /// when the user agrees.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// The user's own hooks do not run while the chat asks, also none that
+    /// would refuse a call.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hooks_off: bool,
 }
 
 impl Asks {
@@ -108,6 +117,7 @@ impl Asks {
             level,
             mode: mode.to_string(),
             read_only: rating.read_only && rating.shown,
+            hooks_off: registry_id(agent) == CLAUDE && level != AskLevel::Never,
         })
     }
 }
@@ -130,6 +140,10 @@ pub struct AsksView {
     /// Members on "Just do it" whose own mode could not be set, by id.
     #[serde(rename = "ownModeNotSet", skip_serializing_if = "BTreeMap::is_empty")]
     pub own_mode_not_set: BTreeMap<String, NotSet>,
+    /// Members on "Just do it" whose own turns run without the user's hooks,
+    /// by id: their chat asked before and could not be opened again.
+    #[serde(rename = "hooksStillOff", skip_serializing_if = "Vec::is_empty")]
+    pub hooks_still_off: Vec<String>,
 }
 
 /// A chat that is not in the mode its member is set to, because its agent did
@@ -157,6 +171,9 @@ pub(super) struct Asking {
     seen_in_groups: Mutex<HashMap<String, Seen>>,
     /// By member id, with the chat.
     not_set: Mutex<HashMap<String, (String, NotSet)>>,
+    /// The chat by member id, while it stays without the user's hooks on "Just
+    /// do it".
+    hooks_still_off: Mutex<HashMap<String, String>>,
     /// The chats a turn of an asking group is about to start in.
     starting: Mutex<HashSet<String>>,
     /// The modes of a chat, for a host that keeps no history.
@@ -192,6 +209,12 @@ impl Asking {
         // One that asks now no longer wants its own mode.
         let own = state.members.iter();
         let own = own.filter(|member| member.approvals != SubagentApprovals::Ask);
+        let off = self.hooks_still_off.lock();
+        let without_hooks = own.clone().filter(|member| {
+            let chat = off.get(&member.id);
+            chat.is_some() && chat == member.chat_id.as_ref()
+        });
+        let hooks_still_off = without_hooks.map(|member| member.id.clone()).collect();
         let not_set = own.filter_map(|member| {
             let (_, not_set) = not_set
                 .get(&member.id)
@@ -203,6 +226,7 @@ impl Asking {
             agents: agents.collect(),
             groups: self.groups(state),
             own_mode_not_set: not_set.collect(),
+            hooks_still_off,
         }
     }
 
@@ -244,6 +268,16 @@ impl Asking {
         };
         let new = (chat.to_string(), not_set);
         all.insert(member.to_string(), new.clone()) != Some(new)
+    }
+
+    /// Answers whether that is news.
+    fn note_hooks(&self, member: &str, chat: &str, still_off: bool) -> bool {
+        let mut all = self.hooks_still_off.lock();
+        if still_off {
+            all.insert(member.to_string(), chat.to_string()).as_deref() != Some(chat)
+        } else {
+            all.remove(member).is_some()
+        }
     }
 }
 
@@ -443,6 +477,11 @@ impl CrewStore {
                 why,
             }
         };
+        let lost_mode = if must_ask {
+            None
+        } else {
+            self.let_hooks_run(acp, member, agent, chat).await
+        };
         let modes = match modes {
             Ok(modes) => modes,
             Err(why) if must_ask => return Err(refuse(why)),
@@ -465,18 +504,21 @@ impl CrewStore {
                 CannotAskWhy::NoAskingMode
             }));
         };
-        if must_ask {
+        let lost_mode = if must_ask {
             let rules = AskRules::for_mode(&modes.agent, decision.mode.as_deref());
             let held = acp.hold_ask_rules(agent, chat, rules).await;
-            held.map_err(|no| refuse(no_ask_rules(no, chat)))?;
-        }
+            let held = held.map_err(|no| refuse(no_ask_rules(no, chat)))?;
+            held.lost_mode
+        } else {
+            lost_mode
+        };
         if let Some(during) = decision.during {
             self.asking.modes.put(&chat.0, during);
         }
         let mut after = decision.after;
         // The mode the chat is in from here on, if the host set one.
         let mut set = None;
-        if let Some(mode) = &decision.mode {
+        if let Some(mode) = decision.mode.as_ref().or(lost_mode.as_ref()) {
             let now = match switch(acp, agent, chat, &modes, mode, must_ask).await {
                 Ok(now) => now,
                 Err(not) => {
@@ -538,6 +580,37 @@ impl CrewStore {
         }
         self.announce_asks();
         Ok(())
+    }
+
+    /// Hold `chat` to no more than an own turn on "Just do it" needs, so that
+    /// the user's hooks run again. What blocks that does not block the turn;
+    /// the view says so. Answers the mode the chat lost by it.
+    async fn let_hooks_run(
+        &self,
+        acp: &AcpManager,
+        member: &CrewMember,
+        agent: &AgentId,
+        chat: &SessionId,
+    ) -> Option<String> {
+        let held = acp.hold_ask_rules(agent, chat, AskRules::NoTimers).await;
+        let still_off = match &held {
+            Ok(held) => held.rules.stop_hooks(),
+            Err(no) => {
+                let why = match no {
+                    NoAskRules::Working(work) => format!("{work:?}"),
+                    NoAskRules::NotReopened(why) => crate::acp::limit_runtime::scrub(why, chat),
+                };
+                log::warn!(
+                    "[crew-asking] the chat of member {} did not get its hooks back: {why}",
+                    member.id
+                );
+                true
+            }
+        };
+        if self.asking.note_hooks(&member.id, &chat.0, still_off) {
+            self.announce_asks();
+        }
+        held.ok()?.lost_mode
     }
 
     fn show_not_set(&self, member: &CrewMember, chat: &SessionId, not_set: Option<NotSet>) {
@@ -608,24 +681,6 @@ impl CrewStore {
         own_reach(&member)
     }
 
-    /// What a chat of `member` is opened to ask about. A turn that needs more
-    /// has the session reopened first.
-    pub(super) fn opening_ask_rules(&self, member: &CrewMember) -> AskRules {
-        if let Some(reach) = own_reach(member) {
-            return AskRules::for_reach(reach);
-        }
-        let state = self.state();
-        let mut asking = state.groups.iter();
-        let asks = asking.any(|group| {
-            group.approvals != SubagentApprovals::AllowAll && group.members.contains(&member.id)
-        });
-        if asks {
-            AskRules::All
-        } else {
-            AskRules::NoTimers
-        }
-    }
-
     fn chat_member(&self, chat: &str) -> Option<CrewMember> {
         let id = self.member_of_chat(chat)?;
         self.state().member(id.as_str()).cloned()
@@ -643,20 +698,28 @@ fn own_reach(member: &CrewMember) -> Option<u8> {
     Some(mode.map_or(ASKS, |mode| mode_reach_on(agent, &mode)))
 }
 
+/// What a chat of `member` is opened to ask about. A turn that needs more, such
+/// as one of a group that asks, has the session reopened first: that costs a
+/// moment, while a chat that starts stricter loses the user's hooks in turns
+/// that need not ask.
+pub(super) fn opening_ask_rules(member: &CrewMember) -> AskRules {
+    own_reach(member).map_or(AskRules::NoTimers, AskRules::for_reach)
+}
+
 /// What `chat` is reopened to ask about; `None` when it is no member's.
 pub(crate) fn ask_rules_of(chat: &str) -> AskRules {
     let member = super::installed().and_then(|store| Some((store.chat_member(chat)?, store)));
     member.map_or(AskRules::None, |(member, store)| {
         match store.asking_chat_reach(chat) {
             Some(reach) => AskRules::for_reach(reach),
-            None => store.opening_ask_rules(&member),
+            None => opening_ask_rules(&member),
         }
     })
 }
 
 fn no_ask_rules(no: NoAskRules, chat: &SessionId) -> CannotAskWhy {
     match no {
-        NoAskRules::Working => CannotAskWhy::StillWorking,
+        NoAskRules::Working(work) => CannotAskWhy::StillWorking(work),
         NoAskRules::NotReopened(why) => {
             log::warn!(
                 "[crew-asking] a chat did not reopen to ask first: {}",

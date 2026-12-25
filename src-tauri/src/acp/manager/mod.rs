@@ -81,7 +81,7 @@ pub(crate) use gates::{
 mod history;
 mod import_session_history;
 mod launch;
-pub use ask_rules::AskRules;
+pub use ask_rules::{AskRules, BackgroundWork};
 pub(crate) use ask_rules::NoAskRules;
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
@@ -458,6 +458,11 @@ enum AcpCommand {
         session_id: SessionId,
         reply: oneshot::Sender<Result<AskRules, String>>,
     },
+    /// What the agent of a session does that ends with the session.
+    BackgroundWorkOf {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<BackgroundWork, String>>,
+    },
     IsEphemeralSession {
         session_id: SessionId,
         reply: oneshot::Sender<Result<bool, String>>,
@@ -762,9 +767,9 @@ pub struct AcpManager {
     /// and the Codex limit supervisors hold a chat here while it waits for
     /// its limit to reset, and release it when that wait ends.
     kept_recipes: Mutex<std::collections::HashSet<String>>,
-    /// The options of the chats that are being reopened to ask about something
-    /// else (`ask_rules`), until they are set again.
-    options_to_restore: Mutex<HashMap<SessionId, Vec<(String, ConfigOptionValue)>>>,
+    /// The mode and options of the chats that were reopened to ask about
+    /// something else (`ask_rules`), until they are set again.
+    lost_in_reopen: Mutex<HashMap<SessionId, ask_rules::Lost>>,
     claude_limit: std::sync::OnceLock<crate::acp::claude_limit::ClaudeLimitHandle>,
     codex_limit: std::sync::OnceLock<crate::acp::codex_limit::CodexLimitHandle>,
     antigravity_limit: std::sync::OnceLock<crate::acp::antigravity_limit::AntigravityLimitHandle>,
@@ -825,7 +830,7 @@ impl AcpManager {
             launches: Mutex::new(HashMap::new()),
             recipes: Mutex::new(HashMap::new()),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
-            options_to_restore: Mutex::default(),
+            lost_in_reopen: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -893,7 +898,7 @@ impl AcpManager {
             launches: Mutex::new(HashMap::new()),
             recipes: Mutex::new(HashMap::new()),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
-            options_to_restore: Mutex::default(),
+            lost_in_reopen: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -2833,12 +2838,16 @@ impl AcpManager {
         mode_id: String,
     ) -> Result<Vec<String>, String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetMode {
-            session_id,
-            mode_id,
+        let reported: Vec<String> = send_command(&tx, |reply| AcpCommand::SetMode {
+            session_id: session_id.clone(),
+            mode_id: mode_id.clone(),
             reply,
         })
-        .await
+        .await?;
+        if reported.is_empty() || reported.contains(&mode_id) {
+            self.mode_was_set(&session_id);
+        }
+        Ok(reported)
     }
 
     /// Set the session's active model.
@@ -2850,11 +2859,13 @@ impl AcpManager {
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetModel {
-            session_id,
+            session_id: session_id.clone(),
             model_id,
             reply,
         })
-        .await
+        .await?;
+        self.model_was_set(&session_id);
+        Ok(())
     }
 
     /// Set an option, returning its snapshot if the agent supplied one.
@@ -2881,13 +2892,15 @@ impl AcpManager {
         value: ConfigOptionValue,
     ) -> Result<OptionSet, String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetConfigOption {
-            session_id,
-            config_id,
+        let set = send_command(&tx, |reply| AcpCommand::SetConfigOption {
+            session_id: session_id.clone(),
+            config_id: config_id.clone(),
             value,
             reply,
         })
-        .await
+        .await?;
+        self.option_was_set(&session_id, &config_id);
+        Ok(set)
     }
 
     /// Route a permission decision back to a waiting agent request.

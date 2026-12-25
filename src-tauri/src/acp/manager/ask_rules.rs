@@ -28,13 +28,14 @@ use serde_json::{json, Value};
 
 use super::gates::{summarized_thinking_meta, with_headless_options, AgentRuntimeProfile};
 use super::*;
-use crate::acp::approval_reach::{is_mode_option, mode_reach_on, ASKS, PARTLY};
+use crate::acp::approval_reach::{is_mode_id, is_mode_option, mode_reach_on, PARTLY, SELF_REVIEW};
 use crate::acp::session::ToolAllowlist;
 
-/// The tools that change something outside the chat and ask by default. An MCP
-/// server the user set up is not known by name, so the rule covers all of them;
-/// the host answers its own tools itself.
-const ASK: [&str; 9] = [
+/// The tools that change something outside the chat, send something out of it
+/// or remove work. An MCP server the user set up is not known by name, so the
+/// rule covers all of them; the host answers its own tools itself. The CI job
+/// fails when Claude offers a tool that nobody has judged.
+const ASK: [&str; 15] = [
     "Bash",
     "PowerShell",
     "Monitor",
@@ -43,6 +44,12 @@ const ASK: [&str; 9] = [
     "Workflow",
     "Artifact",
     "RemoteTrigger",
+    "Projects",
+    "ClaudeDesign",
+    "SendMessage",
+    "SendUserFile",
+    "ShareOnboardingGuide",
+    "ExitWorktree",
     "mcp__*",
 ];
 const ASK_ABOUT_EDITS: [&str; 3] = ["Edit", "Write", "NotebookEdit"];
@@ -74,14 +81,13 @@ pub enum AskRules {
 
 impl AskRules {
     /// The rules for a mode that lets the agent act as far as `reach`
-    /// (`approval_reach`). A mode where the agent judges its own requests gets
-    /// no rule to ask: one for every command would undo it.
+    /// (`approval_reach`). Where the agent judges its own requests, an ask rule
+    /// still wins; only edits of files stay its own decision there.
     #[must_use]
     pub fn for_reach(reach: u8) -> Self {
         match reach {
-            ASKS => Self::All,
-            PARTLY => Self::AllButEdits,
-            _ => Self::NoTimers,
+            PARTLY | SELF_REVIEW => Self::AllButEdits,
+            _ => Self::All,
         }
     }
 
@@ -94,6 +100,12 @@ impl AskRules {
         })
     }
 
+    /// Whether the user's hooks do not run.
+    #[must_use]
+    pub fn stop_hooks(self) -> bool {
+        self >= Self::AllButEdits
+    }
+
     /// The `settings` option of the session.
     fn settings(self) -> Option<Value> {
         if self == Self::None {
@@ -103,7 +115,7 @@ impl AskRules {
             "env": { NO_TIMERS: "1" },
             "permissions": { "deny": TIMERS },
         });
-        if self >= Self::AllButEdits {
+        if self.stop_hooks() {
             let edits = ASK_ABOUT_EDITS.iter().filter(|_| self == Self::All);
             let ask: Vec<&&str> = ASK.iter().chain(edits).collect();
             settings["permissions"]["ask"] = json!(ask);
@@ -136,22 +148,72 @@ pub(super) fn session_meta(
     Some(meta)
 }
 
+/// What the agent of a session does that ends with the session. Its names are
+/// for the user; the log gets their number.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct BackgroundWork {
+    /// What the agent calls the commands it left running.
+    pub commands: Vec<String>,
+    /// A sub-agent inside the agent runs.
+    pub sub_agent: bool,
+    /// It works outside a turn.
+    pub unprompted: bool,
+}
+
+impl BackgroundWork {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        self.commands.is_empty() && !self.sub_agent && !self.unprompted
+    }
+}
+
+impl std::fmt::Debug for BackgroundWork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackgroundWork")
+            .field("commands", &self.commands.len())
+            .field("sub_agent", &self.sub_agent)
+            .field("unprompted", &self.unprompted)
+            .finish()
+    }
+}
+
 /// Why a session does not have the ask rules it needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NoAskRules {
-    /// It still runs something in the background, which a reopen would stop.
-    Working,
+    /// It still does this in the background, and a reopen would stop it.
+    Working(BackgroundWork),
     NotReopened(String),
 }
 
 impl From<String> for NoAskRules {
     fn from(error: String) -> Self {
-        if error.starts_with(ACP_SESSION_WORKING) {
-            Self::Working
-        } else {
-            Self::NotReopened(error)
-        }
+        Self::NotReopened(error)
     }
+}
+
+/// The rules a session has when its turn may start.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) rules: AskRules,
+    /// The mode the session had before a reopen, which the caller sets again:
+    /// a reopened session starts in one of the agent's choice. Answered until
+    /// a mode is set ([`AcpManager::switch_mode`]).
+    pub(crate) lost_mode: Option<String>,
+}
+
+/// What a reopened session has to get back, because it starts with the agent's
+/// own. Kept until it is set, so a turn that is stopped halfway loses nothing.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Lost {
+    mode: Option<String>,
+    options: Vec<LostOption>,
+}
+
+#[derive(Debug, Clone)]
+struct LostOption {
+    id: String,
+    is_model: bool,
+    value: ConfigOptionValue,
 }
 
 impl AcpManager {
@@ -179,41 +241,64 @@ impl AcpManager {
         .map(Some)
     }
 
-    /// Make the live session of `chat` ask about what `wanted` says. A session
-    /// with other rules is reopened with them, on the same agent and with the
-    /// model and options it had. Call it with the turn claimed, before the
-    /// agent gets it. The mode of the chat is the caller's.
+    /// What the agent of `chat` does in the background.
+    async fn background_work_of(&self, agent: &AgentId, chat: &SessionId) -> BackgroundWork {
+        let Ok(tx) = self.command_tx(agent) else {
+            return BackgroundWork::default();
+        };
+        let work = send_command(&tx, |reply| AcpCommand::BackgroundWorkOf {
+            session_id: chat.clone(),
+            reply,
+        });
+        work.await.unwrap_or_default()
+    }
+
+    /// Hold the live session of `chat` to `wanted`. A session with other rules
+    /// is reopened with them, on the same agent and with the model and options
+    /// it had. One that asks more than wanted and still does something keeps
+    /// its rules. Call it with the turn claimed, before the agent gets it.
     pub(crate) async fn hold_ask_rules(
         &self,
         agent: &AgentId,
         chat: &SessionId,
         wanted: AskRules,
-    ) -> Result<(), NoAskRules> {
+    ) -> Result<Held, NoAskRules> {
         let Some(has) = self.ask_rules_of(agent, chat).await? else {
-            return Ok(());
+            return Ok(Held::default());
         };
+        let mut rules = has;
+        let mut starts_with = None;
         if has != wanted {
-            self.note_options(chat).await;
-            let reopened = self.reopen_with(agent, chat, wanted).await;
-            match reopened.map_err(NoAskRules::from) {
-                Ok(()) => log::info!(
-                    "[acp] session {} reopened to ask about {wanted:?}, was {has:?}",
-                    crate::logging::redact_session_id(&chat.0)
-                ),
-                Err(NoAskRules::Working) => {
-                    self.options_to_restore.lock().remove(chat);
-                    // More questions than needed do no harm.
-                    return if has > wanted {
-                        Ok(())
-                    } else {
-                        Err(NoAskRules::Working)
-                    };
+            let kept = self.lost_in_reopen.lock().get(chat).cloned();
+            self.note_lost(chat).await?;
+            let started = std::time::Instant::now();
+            match self.reopen_with(agent, chat, wanted).await {
+                Ok(outcome) => {
+                    log::info!(
+                        "[acp] session {} reopened in {} ms to ask about {wanted:?}, was {has:?}",
+                        crate::logging::redact_session_id(&chat.0),
+                        started.elapsed().as_millis()
+                    );
+                    rules = wanted;
+                    starts_with = outcome.config_options;
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    // The record still has what the session had.
+                    self.put_lost(chat, kept);
+                    if !error.starts_with(ACP_SESSION_WORKING) {
+                        return Err(NoAskRules::NotReopened(error));
+                    }
+                    if has < wanted {
+                        let work = self.background_work_of(agent, chat).await;
+                        return Err(NoAskRules::Working(work));
+                    }
+                }
             }
         }
-        self.restore_options(agent, chat).await;
-        Ok(())
+        self.restore_options(agent, chat, starts_with).await;
+        let lost = self.lost_in_reopen.lock();
+        let lost_mode = lost.get(chat).and_then(|lost| lost.mode.clone());
+        Ok(Held { rules, lost_mode })
     }
 
     async fn reopen_with(
@@ -221,7 +306,7 @@ impl AcpManager {
         agent: &AgentId,
         chat: &SessionId,
         ask_rules: AskRules,
-    ) -> Result<(), String> {
+    ) -> Result<SessionReopenOutcome, String> {
         // Not behind the chat's reopen gate: an account move holds that until
         // the turn this is for has started.
         let recipe = self
@@ -247,46 +332,110 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&chat.0, token.as_deref(), reached_agent(&outcome));
-        outcome.map(|_| ())
+        outcome
     }
 
-    /// Keep the options of `chat`: the reopened session starts with the
-    /// agent's own. Kept until they are set again, so a turn that is stopped
-    /// halfway does not lose them.
-    async fn note_options(&self, chat: &SessionId) {
+    /// Keep the mode and options `chat` has now. What an earlier reopen lost and
+    /// nobody set since counts more than the record of the session after it.
+    async fn note_lost(&self, chat: &SessionId) -> Result<(), String> {
         let Some(persistence) = self.persistence() else {
-            return;
+            return Ok(());
         };
         let controls = persistence.last_controls_async(&chat.0).await;
-        let Some(options) = controls.ok().flatten().and_then(|c| c.config_options) else {
-            return;
+        let controls = controls.map_err(|_| "the options of the chat could not be read")?;
+        let Some(controls) = controls else {
+            return Ok(());
         };
-        let options = options.as_array().into_iter().flatten();
+        let mode = controls.modes.as_ref();
+        let mode = mode.and_then(|modes| Some(modes["currentModeId"].as_str()?.to_string()));
+        let options = controls.config_options.as_ref();
+        let options = options.and_then(Value::as_array).into_iter().flatten();
         let options = options.filter(|option| !is_mode_option(option));
         let options = options.filter_map(|option| {
-            let value = ConfigOptionValue::from_json(&option["currentValue"]).ok()?;
-            Some((option["id"].as_str()?.to_string(), value))
+            Some(LostOption {
+                id: option["id"].as_str()?.to_string(),
+                is_model: option["category"] == "model" || option["id"] == "model",
+                value: ConfigOptionValue::from_json(&option["currentValue"]).ok()?,
+            })
         });
-        let options: Vec<_> = options.collect();
-        let mut kept = self.options_to_restore.lock();
-        kept.entry(chat.clone()).or_insert(options);
+        let mut all = self.lost_in_reopen.lock();
+        let lost = all.entry(chat.clone()).or_default();
+        let earlier = std::mem::take(&mut lost.options);
+        let options = options.map(|option| {
+            let earlier = earlier.iter().find(|earlier| earlier.id == option.id);
+            earlier.cloned().unwrap_or(option)
+        });
+        lost.options = options.collect();
+        lost.mode = lost.mode.take().or(mode);
+        Ok(())
     }
 
-    async fn restore_options(&self, agent: &AgentId, chat: &SessionId) {
-        let kept = self.options_to_restore.lock().get(chat).cloned();
-        let Some(options) = kept else {
+    fn put_lost(&self, chat: &SessionId, lost: Option<Lost>) {
+        let mut all = self.lost_in_reopen.lock();
+        match lost {
+            Some(lost) => all.insert(chat.clone(), lost),
+            None => all.remove(chat),
+        };
+    }
+
+    /// Something of `chat` was set, so a reopen no longer brings back what it
+    /// was before.
+    fn forget_lost(&self, chat: &SessionId, forget: impl FnOnce(&mut Lost)) {
+        let mut all = self.lost_in_reopen.lock();
+        let Some(lost) = all.get_mut(chat) else {
             return;
         };
-        for (id, value) in options {
-            let set = self.switch_option(agent, chat.clone(), id.clone(), value);
-            if !matches!(tokio::time::timeout(OPTION_LIMIT, set).await, Ok(Ok(_))) {
-                log::warn!(
-                    "[acp] session {} did not take its option {id:?} after a reopen",
-                    crate::logging::redact_session_id(&chat.0)
-                );
-            }
+        forget(lost);
+        if lost.mode.is_none() && lost.options.is_empty() {
+            all.remove(chat);
         }
-        self.options_to_restore.lock().remove(chat);
+    }
+
+    pub(super) fn mode_was_set(&self, chat: &SessionId) {
+        self.forget_lost(chat, |lost| lost.mode = None);
+    }
+
+    pub(super) fn option_was_set(&self, chat: &SessionId, id: &str) {
+        if is_mode_id(id) {
+            self.mode_was_set(chat);
+        }
+        self.forget_lost(chat, |lost| lost.options.retain(|option| option.id != id));
+    }
+
+    pub(super) fn model_was_set(&self, chat: &SessionId) {
+        self.forget_lost(chat, |lost| lost.options.retain(|option| !option.is_model));
+    }
+
+    /// Set the options a reopened session lost. `now` is what the session
+    /// starts with, where that is known.
+    async fn restore_options(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        now: Option<Vec<SessionConfigOption>>,
+    ) {
+        let mut now = now.map(|options| json!(options));
+        loop {
+            let next = self.lost_in_reopen.lock().get(chat).cloned();
+            let Some(LostOption { id, value, .. }) =
+                next.and_then(|lost| lost.options.into_iter().next())
+            else {
+                return;
+            };
+            let options = now.as_ref().and_then(Value::as_array);
+            let has = options.and_then(|all| all.iter().find(|option| option["id"] == *id));
+            if has.is_none_or(|option| option["currentValue"] != value.to_json()) {
+                let set = self.switch_option(agent, chat.clone(), id.clone(), value);
+                match tokio::time::timeout(OPTION_LIMIT, set).await {
+                    Ok(Ok(set)) => now = set.options.map(|options| json!(options)).or(now),
+                    _ => log::warn!(
+                        "[acp] session {} did not take its option {id:?} after a reopen",
+                        crate::logging::redact_session_id(&chat.0)
+                    ),
+                }
+            }
+            self.option_was_set(chat, &id);
+        }
     }
 }
 

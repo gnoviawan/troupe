@@ -26,19 +26,29 @@ export function promptFor(call) {
   return PROMPT + JSON.stringify(call)
 }
 
-/** Starts the model. `calls` maps the id of each call to what became of it. */
+/**
+ * Starts the model. `calls` maps the id of each call to what became of it, with
+ * the request that led to it. `tools` has the name of each tool that was
+ * offered, and `last` is the newest request with the result of a call.
+ */
 export async function startFakeModel() {
   const calls = new Map()
+  const tools = new Set()
+  const model = { calls, tools, last: undefined }
   const answer = (body) => {
     const { result, call } = nextStep(body)
+    for (const tool of body.tools ?? []) tools.add(tool.name)
     if (result) {
-      calls.set(result.tool_use_id, { offered: true, result })
+      const known = calls.get(result.tool_use_id)
+      // A later request with the same result is one of the client's own.
+      if (!known?.result) model.last = body
+      calls.set(result.tool_use_id, { ...known, offered: true, result })
       return { type: 'text', text: 'done' }
     }
     // A request without tools is one of the client's own, such as for a title.
     if (!call || !body.tools?.length) return { type: 'text', text: 'ok' }
     const offered = body.tools.some((tool) => tool.name === call.tool)
-    calls.set(call.id, { offered })
+    calls.set(call.id, { offered, body })
     if (!offered) return { type: 'text', text: 'no such tool' }
     return { type: 'tool_use', id: call.id, name: call.tool, input: call.input }
   }
@@ -75,14 +85,13 @@ export async function startFakeModel() {
     })
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
-  return {
+  return Object.assign(model, {
     url: `http://127.0.0.1:${server.address().port}`,
-    calls,
     close: () => {
       server.closeAllConnections()
       server.close()
     }
-  }
+  })
 }
 
 function stream(response, message) {

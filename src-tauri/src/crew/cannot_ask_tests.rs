@@ -17,7 +17,7 @@ fn all_reasons() -> [CannotAskWhy; 8] {
         CannotAskWhy::SavedOptionNeverAsks("auto_approve".to_string()),
         CannotAskWhy::NotSet("default".to_string()),
         CannotAskWhy::Unreadable,
-        CannotAskWhy::StillWorking,
+        CannotAskWhy::StillWorking(BackgroundWork::default()),
         CannotAskWhy::NotReopened,
     ]
 }
@@ -51,6 +51,39 @@ fn a_refusal_names_who_asks_and_what_helps() {
         refused.contains("Turn it off in Ana's settings and in its chat, or set Ana to"),
         "{refused}"
     );
+}
+
+#[test]
+fn a_refusal_says_what_runs_and_how_to_stop_it() {
+    let says = |commands: &[&str], sub_agent| {
+        let work = BackgroundWork {
+            commands: commands.iter().map(|name| (*name).to_string()).collect(),
+            sub_agent,
+            unprompted: true,
+        };
+        refusal(None, CannotAskWhy::StillWorking(work)).to_string()
+    };
+    assert_eq!(
+        says(&["Start the server"], false),
+        "Ana has to ask first, so this was not sent: Ana still runs \"Start the server\" from \
+         before, and its chat has to open again first, which would stop that. Wait until it is \
+         done, or stop it with \"Reload this chat\" in Ana's chat. Send it again."
+    );
+    let runs = |commands: &[&str], sub_agent, what: &str| {
+        let told = says(commands, sub_agent);
+        assert!(
+            told.contains(&format!("still runs {what} from before")),
+            "{told}"
+        );
+    };
+    runs(&[], false, "something in the background");
+    runs(&[], true, "a sub-agent");
+    runs(&["a\nb", " "], true, "\"a\", a command and a sub-agent");
+    let four = ["a", "b", "c", "d"];
+    runs(&four, false, "\"a\", \"b\", \"c\" and 1 more command");
+    let long = "é".repeat(61);
+    let short = format!("\"{}…\"", "é".repeat(60));
+    runs(&[&long], false, &short);
 }
 
 /// The member's own setting does not matter in the turns of a group, so a

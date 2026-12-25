@@ -617,6 +617,8 @@ pub(super) async fn run_command_loop(
                                 state.auto_approve(session_id.0.clone());
                             }
                         }
+                    } else {
+                        req_state.lock().lose_ask_rules(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -704,7 +706,7 @@ pub(super) async fn run_command_loop(
                     // The reservation acquired by the command loop is held for
                     // the whole reopen and released on every outcome.
                     let _reopen_reservation = reopen_reservation;
-                    if reopen_held && req_state.lock().works_in_background(&session_id.0) {
+                    if reopen_held && !req_state.lock().background_work(&session_id.0).is_none() {
                         send_reply(
                             &task_slot,
                             Err(format!("{ACP_SESSION_WORKING}: session {}", session_id.0)),
@@ -785,8 +787,9 @@ pub(super) async fn run_command_loop(
                         },
                     )
                     .await;
-                    if result.is_ok() {
-                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                    match &result {
+                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
@@ -1386,6 +1389,10 @@ pub(super) async fn run_command_loop(
 
             AcpCommand::AskRulesOf { session_id, reply } => {
                 let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
+            }
+
+            AcpCommand::BackgroundWorkOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().background_work(&session_id.0)));
             }
 
             AcpCommand::IsEphemeralSession { session_id, reply } => {

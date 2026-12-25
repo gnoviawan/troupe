@@ -56,6 +56,14 @@ export class Agent {
     this.#child.kill('SIGKILL')
   }
 
+  /** Ends the process in its own time, so that it leaves its session complete. */
+  async leave() {
+    const gone = new Promise((resolve) => this.#child.on('exit', resolve))
+    this.#child.stdin.end()
+    await Promise.race([gone, new Promise((resolve) => setTimeout(resolve, 10_000))])
+    this.stop()
+  }
+
   #send(message) {
     this.#child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`)
   }
