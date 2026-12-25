@@ -402,10 +402,8 @@ fn a_restart_asked_for_after_the_session_closed_runs_once_more() {
     assert!(!switching(&rt, &chat));
 }
 
-/// A chat moving to Work: its session on agent-1 closed. Another chat runs on that agent, so the
-/// agent stays up.
-fn leaving_a_shared_agent() -> Runtime<State> {
-    let mut rt = claude_chat();
+/// Another chat runs on agent-1, so that agent stays up when the first one leaves.
+pub(crate) fn share_the_agent(rt: &mut Runtime<State>) {
     rt.update_if(|s, _| {
         let sessions = &mut s.session.chat.acp.sessions;
         let mut other = sessions[CHAT].clone();
@@ -413,15 +411,27 @@ fn leaving_a_shared_agent() -> Runtime<State> {
         sessions.insert(other.id.clone(), other);
         true
     });
+}
+
+/// A chat moving to Work: its session on agent-1 closes. Another chat runs on that agent.
+fn closing_on_a_shared_agent() -> Runtime<State> {
+    let mut rt = claude_chat();
+    share_the_agent(&mut rt);
     choose(&mut rt, &Host::Chat(CHAT.into()), "work");
     answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
+    rt
+}
+
+/// The same chat once that session closed.
+fn leaving_a_shared_agent() -> Runtime<State> {
+    let mut rt = closing_on_a_shared_agent();
     answer(&mut rt, WsRequestType::CloseSession, json!({}));
     rt
 }
 
 /// The phone sends a prompt to agent-1 while the chat reopens on `agent`: the host refuses
 /// `agent`, and the chat shows the phone's turn.
-fn phone_goes_on(rt: &mut Runtime<State>, agent: &str) {
+pub(crate) fn phone_goes_on(rt: &mut Runtime<State>, agent: &str) {
     start_agent(rt, agent);
     let (call, _) = calls(&rt.state, WsRequestType::LoadSession).pop().expect("the chat loads on the new agent");
     rt.update_if(|s, _| {
@@ -449,7 +459,7 @@ fn phone_goes_on(rt: &mut Runtime<State>, agent: &str) {
     assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "agent-1", "the chat shows the phone's turn");
 }
 
-fn phone_turn_ends(rt: &mut Runtime<State>, turn: &str) {
+pub(crate) fn phone_turn_ends(rt: &mut Runtime<State>, turn: &str) {
     rt.update_if(|s, _| {
         let event = json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "stopReason": "end_turn" }, 4] });
         s.acp_step(serde_json::from_value(event).expect("event"));
@@ -488,6 +498,25 @@ fn a_chat_that_comes_back_on_its_old_agent_twice_did_not_move() {
     assert!(!switching(&rt, &Host::Chat(CHAT.into())), "the account can be picked again");
     phone_turn_ends(&mut rt, "phone-2");
     assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 2, "it does not try for ever");
+}
+
+#[test]
+fn a_chat_that_closed_late_still_moves_after_the_phones_turn() {
+    let mut rt = closing_on_a_shared_agent();
+    // The close outlives its 20 s wait.
+    rt.update_if(|s, _| {
+        s.now += 25.0;
+        true
+    });
+    settle(&mut rt);
+    assert!(toasts(&rt).contains(&"Could not restart this chat on Work".to_owned()), "{:?}", toasts(&rt));
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    phone_goes_on(&mut rt, "agent-2");
+    phone_turn_ends(&mut rt, "phone-1");
+    assert_eq!(calls(&rt.state, WsRequestType::CloseSession).len(), 2, "the chat leaves once the turn ended");
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    reopen(&mut rt, "agent-3");
+    assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "agent-3");
 }
 
 #[test]

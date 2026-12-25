@@ -9,7 +9,9 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsEvent, WsEventType, WsRequestType};
 
 use crate::State;
-use crate::composer_accounts_tests::{answer, calls, claude_chat, claude_snapshot, reopen, settle};
+use crate::composer_accounts_tests::{
+    answer, calls, claude_chat, claude_snapshot, phone_goes_on, phone_turn_ends, reopen, settle, share_the_agent,
+};
 use crate::tests::{present, tap};
 
 const CHAT: &str = "chat-1";
@@ -82,6 +84,27 @@ fn at_the_limit_the_chat_switches_and_continues_with_the_switch_notice() {
     );
     assert!(rt.state.session.composer.limits.switching.is_empty());
     assert!(!present(&rt, DOCK));
+}
+
+#[test]
+fn a_switch_off_the_limit_stops_the_phones_turn_on_the_old_account_and_continues() {
+    let mut rt = claude_chat();
+    share_the_agent(&mut rt);
+    set_limit(&mut rt, json!({ "status": "rejected", "kind": "five_hour", "resetsAt": null }));
+    tap(&mut rt, &format!("{DOCK}-switch"));
+    answer(&mut rt, WsRequestType::SetChatClaudeAccount, json!({ "applied": true }));
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    phone_goes_on(&mut rt, "agent-2");
+    settle(&mut rt);
+    let stopped: Vec<Value> = calls(&rt.state, WsRequestType::CancelPrompt).into_iter().map(|(_, p)| p["agentId"].clone()).collect();
+    assert_eq!(stopped, [json!("agent-1")], "the limit could hold that turn until it resets");
+    phone_turn_ends(&mut rt, "phone-1");
+    answer(&mut rt, WsRequestType::CloseSession, json!({}));
+    reopen(&mut rt, "agent-3");
+    assert_eq!(rt.state.session.chat.acp.sessions[CHAT].agent_id, "agent-3");
+    let prompt = calls(&rt.state, WsRequestType::SendPrompt).pop().expect("the chat continues with a prompt").1;
+    let text = prompt["content"][0]["text"].as_str().unwrap_or_default();
+    assert!(text.starts_with("You moved this chat from Claude account Personal to Work"), "{text}");
 }
 
 #[test]
