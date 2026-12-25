@@ -1,0 +1,24 @@
+{
+  "0. the chat, with a healthy disk": {
+    "messages": 11,
+    "savedPlanReply": false
+  },
+  "1. a prompt while the disk is full": "ws send_prompt: not_implemented: failed to flush session history: session persistence unhealthy: session persistence io error: No space left on device (os error 28)",
+  "2. the chat while the disk is full": {
+    "messages": 11,
+    "savedPlanReply": false
+  },
+  "3. the chat once there is space again": {
+    "messages": 11,
+    "savedPlanReply": false
+  },
+  "4. the next prompt, from the device that kept the chat open": "answered",
+  "5. the chat after that prompt": {
+    "messages": 13,
+    "savedPlanReply": true
+  },
+  "6. a web client opens the chat": {
+    "failedToRestore": false,
+    "planReplyOnScreen": true
+  }
+}
