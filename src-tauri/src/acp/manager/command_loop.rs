@@ -619,6 +619,10 @@ pub(super) async fn run_command_loop(
                                 state.auto_approve(session_id.0.clone());
                             }
                         }
+                    } else {
+                        // As for session/resume: an earlier one may have
+                        // answered meanwhile.
+                        req_state.lock().lose_ask_rules(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -800,8 +804,11 @@ pub(super) async fn run_command_loop(
                         },
                     )
                     .await;
-                    if result.is_ok() {
-                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                    match &result {
+                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        // The agent may finish it all the same, over an
+                        // earlier one that answered meanwhile.
+                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
                     }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {

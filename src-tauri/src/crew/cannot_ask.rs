@@ -40,7 +40,7 @@ pub enum CannotAskWhy {
     /// The chat was opened without the rules that make its agent ask, and
     /// something it started still runs, which a reopen would stop.
     StillWorking(BackgroundWork),
-    /// The chat is being opened again for a turn that was stopped.
+    /// The chat is being closed, or opened again for a turn that was stopped.
     Reopening,
     /// The agent did not take those rules.
     NotReopened,
@@ -124,7 +124,7 @@ impl CannotAsk {
                 what_runs(work)
             ),
             CannotAskWhy::Reopening => {
-                format!("{member}'s chat is just being opened again. {again}")
+                format!("{member}'s chat is just being opened or closed. {again}")
             }
             CannotAskWhy::NotReopened => format!(
                 "{member}'s agent did not take the rules that make it ask. {again} If that does \

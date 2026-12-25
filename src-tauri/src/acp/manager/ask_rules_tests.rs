@@ -128,3 +128,16 @@ fn nobody_knows_the_rules_while_the_host_reopens_a_session() {
     drop(first);
     assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
 }
+
+#[test]
+fn a_session_that_is_closing_did_not_refuse_the_rules() {
+    let why = |error: &str| NoAskRules::from(error.to_string());
+    let closing = "ACP_SESSION_CLOSING: this chat is being closed or deleted.";
+    assert_eq!(why(closing), NoAskRules::Reopening);
+    assert_eq!(
+        why("ACP_REOPEN_TURN_ACTIVE: session s"),
+        NoAskRules::Reopening
+    );
+    let failed = "the agent did not answer";
+    assert_eq!(why(failed), NoAskRules::NotReopened(failed.to_string()));
+}

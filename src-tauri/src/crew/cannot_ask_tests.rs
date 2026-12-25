@@ -99,11 +99,11 @@ fn a_refusal_says_what_runs_and_how_to_stop_it() {
 
 /// It is over in a moment, so nobody is told to change a setting.
 #[test]
-fn a_chat_that_is_being_opened_again_only_needs_another_try() {
+fn a_chat_that_is_being_opened_or_closed_only_needs_another_try() {
     assert_eq!(
         refusal(None, CannotAskWhy::Reopening).to_string(),
-        "Ana has to ask first, so this was not sent: Ana's chat is just being opened again. \
-         Send it again."
+        "Ana has to ask first, so this was not sent: Ana's chat is just being opened or \
+         closed. Send it again."
     );
 }
 

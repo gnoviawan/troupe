@@ -592,6 +592,43 @@ async fn a_mode_lost_by_a_stopped_turn_comes_back_without_a_reopen() {
     crew.stop_agents().await;
 }
 
+/// The agent may still finish a reopen that failed for the host, over the one
+/// before it that worked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_reopen_also_forgets_the_rules_of_the_one_before_it() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "rules-overtaken";
+    let fails = crew.host.state().join("resume-fails");
+    let path = fails.to_string_lossy().to_string();
+    let env = [
+        ("MOCK_RESUME_DELAY", "1"),
+        ("MOCK_RESUME_FAIL", path.as_str()),
+    ];
+    let chat = crew.hire(id, &env, just_does_it).await;
+    crew.stop_while_reopening(&chat, AskRules::All).await;
+    std::fs::write(&fails, "").unwrap();
+    crew.turn(&chat, "mode").await.unwrap();
+    let agent = crew.agent(&chat).await;
+    let rules = crew.host.acp.ask_rules_of(&agent, &chat).await.unwrap();
+    assert_eq!(rules, Some(AskRules::None));
+
+    std::fs::remove_file(&fails).unwrap();
+    crew.set(id, |member| member.approvals = Ask);
+    crew.turn(&chat, "mode").await.unwrap();
+    assert_eq!(
+        crew.opened(),
+        [
+            request("new", "noTimers"),
+            request("resume", "all"),
+            request("resume", "noTimers"),
+            request("resume", "all"),
+        ]
+    );
+    crew.stop_agents().await;
+}
+
 /// A mode that accepts edits keeps doing so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_rules_follow_the_mode_of_the_chat() {

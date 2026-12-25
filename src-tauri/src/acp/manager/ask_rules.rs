@@ -183,14 +183,21 @@ impl std::fmt::Debug for BackgroundWork {
 pub(crate) enum NoAskRules {
     /// It still does this in the background, and a reopen would stop it.
     Working(BackgroundWork),
-    /// Another reopen of it, which a stopped turn began, ends after this one.
+    /// It is being closed, or another reopen of it, which a stopped turn began,
+    /// ends after this one.
     Reopening,
     NotReopened(String),
 }
 
 impl From<String> for NoAskRules {
     fn from(error: String) -> Self {
-        Self::NotReopened(error)
+        // The driver takes no reopen of a session that is closing or busy.
+        let is = |code: &str| error.starts_with(code);
+        if is("ACP_SESSION_CLOSING") || is("ACP_REOPEN_TURN_ACTIVE") {
+            Self::Reopening
+        } else {
+            Self::NotReopened(error)
+        }
     }
 }
 
@@ -283,7 +290,7 @@ impl AcpManager {
                     // The record still has what the session had.
                     self.put_lost(chat, kept);
                     if !error.starts_with(ACP_SESSION_WORKING) {
-                        return Err(NoAskRules::NotReopened(error));
+                        return Err(error.into());
                     }
                     if has < wanted {
                         let work = self.background_work_of(agent, chat).await;

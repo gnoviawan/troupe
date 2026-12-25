@@ -46,8 +46,8 @@ impl DriverState {
         self.ask_rules.insert(session_id.to_string(), rules);
     }
 
-    /// The agent is asked to reopen `session_id`: nothing is known to hold until
-    /// it has done so.
+    /// The agent is asked to reopen `session_id`, or failed to: nothing is known
+    /// to hold until it has done so.
     pub(crate) fn lose_ask_rules(&mut self, session_id: &str) {
         self.ask_rules.remove(session_id);
     }

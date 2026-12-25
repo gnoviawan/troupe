@@ -597,7 +597,7 @@ impl CrewStore {
             Err(no) => {
                 let why = match no {
                     NoAskRules::Working(work) => format!("{work:?}"),
-                    NoAskRules::Reopening => "it is being reopened".to_string(),
+                    NoAskRules::Reopening => "it is being opened or closed".to_string(),
                     NoAskRules::NotReopened(why) => crate::acp::limit_runtime::scrub(why, chat),
                 };
                 log::warn!(
