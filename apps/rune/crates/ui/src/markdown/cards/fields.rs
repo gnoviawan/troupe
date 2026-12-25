@@ -188,7 +188,7 @@ impl<S: 'static> Pen<'_, S> {
         let typed = if string(e, "type") == "number" { Typed::Number } else { Typed::Text };
         let key = self.keyed(path);
         let fresh;
-        let edit = match self.view.typing(&field.slot, typed, &field.value) {
+        let edit = match self.view.typing(&field.slot, &field.value) {
             Some(edit) => edit,
             None => {
                 fresh = TextEdit::new(&words(&field.value));
@@ -216,11 +216,11 @@ impl<S: 'static> Pen<'_, S> {
     /// Connects a text field to its place in the card.
     fn typed(&self, input: El, field: &Field, typed: Typed) -> El {
         let (card, key, slot, start) = (self.cards.card.clone(), self.key.to_owned(), field.slot.clone(), field.value.clone());
-        let (card2, key2, slot2, start2) = (card.clone(), key.clone(), slot.clone(), start.clone());
+        let (card2, key2, slot2) = (card.clone(), key.clone(), slot.clone());
         input
-            .on_edit_menu(rune::edit_access(move |s: &mut S| card(s, &key).text(&slot, typed, &start)))
+            .on_edit_menu(rune::edit_access(move |s: &mut S| card(s, &key).text(&slot, &start)))
             .on_input_change(move |s: &mut S, _tx: &mut Tx| {
-                card2(s, &key2).typed(&slot2, typed, &start2);
+                card2(s, &key2).typed(&slot2, typed);
             })
     }
 
@@ -228,7 +228,7 @@ impl<S: 'static> Pen<'_, S> {
         let field = self.field(e, prop, path);
         let key = self.keyed(path);
         let fresh;
-        let edit = match self.view.typing(&field.slot, Typed::Text, &field.value) {
+        let edit = match self.view.typing(&field.slot, &field.value) {
             Some(edit) => edit,
             None => {
                 fresh = TextEdit::new(&words(&field.value));
