@@ -8,6 +8,7 @@ use rune::{Drag, El, Phase, ScrollSpec, Tx, col, el, row, text};
 use theme::Tokens;
 use troupe_editor::{Command, Selection};
 
+use crate::ThinBar as _;
 use super::document::{self, Flow, Page};
 use super::{Editors, HtmlMode};
 use super::view::{Get, Lens, Lines, PreviewHost, line_row};
@@ -105,7 +106,8 @@ pub(super) fn preview<S: 'static>(s: &S, get: Get<S>, lens: Lens<S>, t: &'static
         .scroll(ScrollSpec { stick_bottom: false })
         .on_scroll_offset(pane.toc.progress.hook(c.muted_foreground))
         .child(row().w_full().justify_center().child(page))
-        .child(tail);
+        .child(tail)
+        .thin_bar(t);
     col().w_full().grow(1.0).min_h(0.0).fill(c.background).child(viewport)
 }
 

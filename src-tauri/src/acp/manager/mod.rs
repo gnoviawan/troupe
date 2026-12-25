@@ -84,6 +84,7 @@ pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod native_subagents;
+mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
 mod option_ack;
@@ -2001,8 +2002,10 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2012,7 +2015,12 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            if let Some(restoring) = restoring {
+                restoring.opened();
+                self.restore_options(agent_id, &session_id, &saved, reopen)
+                    .await;
+            }
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
@@ -2175,8 +2183,10 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2184,7 +2194,12 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            if let Some(restoring) = restoring {
+                restoring.opened();
+                self.restore_options(agent_id, &session_id, &saved, reopen)
+                    .await;
+            }
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
@@ -2453,6 +2468,7 @@ impl AcpManager {
         if content.is_empty() {
             return Err("prompt content must not be empty".to_string());
         }
+        self.options_restored(agent_id, &session_id).await?;
         let tx = self.command_tx(agent_id)?;
         // A turn of a durable chat (one with an accept hook) ends its
         // scheduled resume. The driver runs the hook before the agent sees

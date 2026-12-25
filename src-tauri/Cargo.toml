@@ -398,6 +398,24 @@ winapi = { version = "0.3", features = [
 
 
 
+# File and line tables for our own code, nothing for third-party crates, so
+# `target/` stays small. Backtraces still name file:line in our code. For a
+# debugger that must show variables, pass
+# `--config 'profile.dev.debug="full"'` to cargo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-fuzzy]
+debug = "line-tables-only"
+[profile.dev.package.troupe-protocol]
+debug = "line-tables-only"
+[profile.dev.package.troupe-update]
+debug = "line-tables-only"
+
 # figcraft's craft-pdf needs craft-libs' vendored krilla 0.8.2 (print colour, optional content,
 # unwind without abort). A dependency's own [patch] does not apply here, so it is repeated; keep the
 # rev in step with figcraft's root Cargo.toml at the pinned tag.

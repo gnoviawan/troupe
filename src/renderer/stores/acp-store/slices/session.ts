@@ -1838,6 +1838,7 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
               creationOptionDefaults:
                 existing?.creationOptionDefaults ??
                 creationOptionDefaultsFrom({
+                  agentId,
                   modes: outcome.modes ?? existing?.modes,
                   models: outcome.models ?? existing?.models,
                   configOptions: outcome.configOptions ?? existing?.configOptions

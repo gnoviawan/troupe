@@ -27,6 +27,24 @@ serde_json = "1"
 # web-build.sh wants the CLI at this workspace's resolved version.
 wasm-bindgen = "=0.2.129"
 
+# File and line tables for our own code, nothing for third-party crates, so
+# `target/` stays small. Backtraces still name file:line in our code. For a
+# debugger that must show variables, pass
+# `--config 'profile.dev.debug="full"'` to cargo.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Ours, but outside this workspace, so "*" matches them.
+[profile.dev.package.troupe-fuzzy]
+debug = "line-tables-only"
+[profile.dev.package.troupe-protocol]
+debug = "line-tables-only"
+[profile.dev.package.troupe-update]
+debug = "line-tables-only"
+
 # The web bundle builds at opt-level s (scripts/rune/web-bundle.sh). The crates that shape text and
 # cover glyphs and paths for the browser's CPU canvas stay at 3, where their loops run fastest. Native release
 # builds are at 3 already, so these change only the web bundle.

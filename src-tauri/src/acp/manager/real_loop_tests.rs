@@ -42,11 +42,19 @@ def chunk(text, sid="mock-1"):
 # value of an option of that kind. With MOCK_OPTION_ACK=bare the agent answers a
 # new value for it without its options, and MOCK_SWITCH_APPROVES=1 turns it on
 # with a switch of the mode and says so. MOCK_RESUME_BARE=1 names no modes and
-# options for a chat it resumes.
+# options for a chat it resumes. MOCK_EFFORT="<start>;<id>,<id>" offers an
+# effort option every new process starts at <start>, also for a chat it
+# resumes; MOCK_EFFORT_FAIL=1 refuses to set it.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 offered = [m for m in offered.split(",") if m]
 
+effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+
 def controls():
+    if efforts:
+        return {"configOptions": [{
+            "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+            "currentValue": effort, "options": [{"value": e, "name": e} for e in efforts.split(",")]}]}
     if not offered:
         return {}
     by_option = {"configOptions": [{
@@ -112,6 +120,14 @@ for line in sys.stdin:
         os.environ["MOCK_AUTO_APPROVE"] = msg["params"]["value"]
         bare = os.environ.get("MOCK_OPTION_ACK") == "bare"
         send({"jsonrpc": "2.0", "id": rid, "result": {} if bare else controls()})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
+        if os.environ.get("MOCK_EFFORT_FAIL") == "1":
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock effort refused"}})
+        else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
+            effort = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/set_mode", "session/set_config_option"):
         wanted = msg["params"].get("modeId") or msg["params"].get("value")
         hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
@@ -336,6 +352,9 @@ for line in sys.stdin:
             sys.exit(3)
         elif text == "mode" or text.endswith("\nmode"):
             chunk("mode=" + mode, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "effort":
+            chunk("effort=" + effort, msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])

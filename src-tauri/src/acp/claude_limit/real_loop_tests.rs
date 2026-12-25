@@ -183,7 +183,7 @@ impl Host {
         }
     }
 
-    async fn spawn_agent(&self, env: &[(&str, &str)]) -> AgentId {
+    pub(crate) async fn spawn_agent(&self, env: &[(&str, &str)]) -> AgentId {
         let config = self.mock_agent_config(env);
         self.acp
             .spawn_with_command_id(
@@ -250,7 +250,7 @@ impl Host {
             .session_id
     }
 
-    fn prompt_and_leave(&self, agent_id: &AgentId, session_id: &SessionId, text: &str) {
+    pub(crate) fn prompt_and_leave(&self, agent_id: &AgentId, session_id: &SessionId, text: &str) {
         let request = prompt_request(agent_id, session_id, text);
         let (acp, relay) = (self.acp.clone(), self.relay.clone());
         tokio::spawn(async move {
@@ -686,7 +686,7 @@ async fn a_resume_loaded_from_disk_survives_reopen_and_a_reap() {
 }
 
 /// Poll `found` until it returns a value.
-async fn eventually<T, F, Fut>(what: &str, found: F) -> T
+pub(crate) async fn eventually<T, F, Fut>(what: &str, found: F) -> T
 where
     F: Fn() -> Fut,
     Fut: std::future::Future<Output = Option<T>>,

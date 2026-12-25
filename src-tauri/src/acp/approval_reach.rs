@@ -256,7 +256,7 @@ pub(crate) fn is_mode_id(id: &str) -> bool {
 }
 
 /// Whether a config option of this id decides when the agent asks.
-fn is_approval_option(id: &str) -> bool {
+pub(crate) fn is_approval_option(id: &str) -> bool {
     let id = normalized(id);
     ["permission", "approv", "sandbox"].iter().any(|word| id.contains(word))
 }
