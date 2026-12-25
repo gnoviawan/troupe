@@ -30,7 +30,7 @@ object Bench {
     /** In every turn summary of the generated history. */
     const val PAGED_CHAT_READY = "tests pass"
 
-    /** The banner once the host reports the start of the log. */
+    /** The first row once the host reports the start of the log. An older base floats it over the rows. */
     const val START_OF_CHAT = "Start of this chat"
 
     const val OLDER_PAGES = 3
@@ -122,7 +122,7 @@ fun MacrobenchmarkScope.flingTranscript(times: Int, towardOlder: Boolean) {
 }
 
 /**
- * Flings toward older rows until the host's start-of-chat banner shows: every older page the
+ * Flings toward older rows until the start of the chat shows: every older page the
  * chat has loads on the way. The flings are long (most of the screen) because the list keeps
  * the reading position when a page lands, so each page is scrolled through, not skipped.
  * With [required], running out of flings fails the journey with a screenshot.

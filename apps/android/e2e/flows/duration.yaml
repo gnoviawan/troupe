@@ -1,6 +1,10 @@
 # M5 lane 1: a 20 s fake turn reads "Worked for" 19 to 22 s once it ends (duration.png).
 # [TOOL_AT_END] ends the streamed turn with a tool call and a fresh reply, so the turn's last
 # item starts at its end; the web client measures from the prompt to that item.
+#
+# Q6: a second turn, long enough to scroll. The reader scrolls up in it and its Working row stays
+# under the title bar (working-row.png). Its last step fails, and the turn folds to its reply all
+# the same (turn-folded.png); opened again, the failed step shows its card (turn-open.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -19,3 +23,39 @@ appId: ${APP_ID}
     visible: "(?s).*Worked (for )?(19|2[0-2])s.*"
     timeout: 10000
 - takeScreenshot: duration
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:90] [TOOL_AT_END:failed] lane one fold"
+- startRecording: Q6-turn-end
+# About six lines a second: by chunk 25 the turn is well over a screen tall.
+- extendedWaitUntil:
+    visible: "(?s).*chunk-25 .*"
+    timeout: 60000
+- swipe:
+    start: 50%, 35%
+    end: 50%, 60%
+- swipe:
+    start: 50%, 35%
+    end: 50%, 60%
+- assertVisible: "(?s).*Working for .*"
+- takeScreenshot: working-row
+- tapOn: "Scroll to latest.*"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 120000
+- extendedWaitUntil:
+    visible: "(?s).*1 step failed.*"
+    timeout: 10000
+- assertVisible: "(?s).*DONE after .*"
+# "Failed, <step>" is the failed step's card. Its Retry is no proof: the reply has a Retry too.
+- assertNotVisible: "Failed, .*"
+- takeScreenshot: turn-folded
+- tapOn: "(?s).*1 step failed.*"
+- extendedWaitUntil:
+    visible: "Failed, .*"
+    timeout: 10000
+- assertVisible: "Ask Fake Longrun to fix"
+- takeScreenshot: turn-open
+- stopRecording

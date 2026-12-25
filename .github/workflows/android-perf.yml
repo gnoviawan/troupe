@@ -322,6 +322,7 @@ jobs:
           HEAD_APK: ${{ steps.apks.outputs.head }}
           TEST_APK: ${{ steps.apks.outputs.test }}
           LEGS_DIR: ${{ runner.temp }}/perf-legs
+          TRACES_DIR: ${{ runner.temp }}/perf-traces
           BASE_SHA: ${{ steps.commits.outputs.base }}
           HEAD_SHA: ${{ steps.commits.outputs.head }}
         with:
@@ -373,6 +374,16 @@ jobs:
           name: perf-results
           path: ${{ runner.temp }}/perf-legs/
           if-no-files-found: warn
+
+      # Open them at ui.perfetto.dev: A1 and A2 are the base's legs, B1 and B2 the head's.
+      - name: Upload the slide's traces
+        if: ${{ !cancelled() && steps.harness.outputs.present == 'true' }}
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: slide-traces
+          path: ${{ runner.temp }}/perf-traces/
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Upload the harness outputs
         if: ${{ !cancelled() && steps.harness.outputs.present == 'true' }}

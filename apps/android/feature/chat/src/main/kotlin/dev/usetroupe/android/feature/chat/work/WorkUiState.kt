@@ -1,7 +1,10 @@
 package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LongState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableLongStateOf
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.BackgroundCommand
 
@@ -155,10 +158,13 @@ sealed interface WorkEvent {
  * What every work row reads besides its own item: the clock, the agent's liveness, background
  * commands by tool call, and the agent's name. [ChatWorkScreen] provides it from its state; a
  * transcript that draws work rows elsewhere provides its own.
+ *
+ * [clock] ticks every second while a turn runs and is state of its own, so a tick redraws only what
+ * shows a running time, not every row that reads the environment.
  */
-@Immutable
+@Stable
 data class WorkEnvironment(
-    val nowMs: Long = 0,
+    val clock: LongState,
     val agentLive: Boolean = true,
     val canOpenFiles: Boolean = true,
     val backgroundByToolCall: Map<String, BackgroundCommand> = emptyMap(),
@@ -166,18 +172,23 @@ data class WorkEnvironment(
     val canReply: Boolean = true,
     val subagentLogos: Map<String, AgentLogoSpec> = emptyMap(),
     val onEvent: (WorkEvent) -> Unit = {},
-)
+) {
+    /** An environment whose clock stands still. */
+    constructor(nowMs: Long = 0, agentName: String? = null) : this(clock = mutableLongStateOf(nowMs), agentName = agentName)
+
+    val nowMs: Long get() = clock.longValue
+}
 
 /**
- * Dynamic, not static: [WorkEnvironment.nowMs] ticks every second while a turn runs, and a static
- * local would recompose the whole chat column under [ChatWorkScreen] (transcript, every visible row,
- * composer) on each tick. A dynamic one recomposes only the rows that read it.
+ * Dynamic, not static: a static local would recompose the whole chat column under [ChatWorkScreen]
+ * (transcript, every visible row, composer) when the environment changes. A dynamic one recomposes
+ * only the rows that read it.
  */
 val LocalWorkEnvironment = compositionLocalOf { WorkEnvironment() }
 
 /** The environment a [ChatWorkUiState] implies. */
-fun ChatWorkUiState.environment(onEvent: (WorkEvent) -> Unit): WorkEnvironment = WorkEnvironment(
-    nowMs = nowMs,
+fun ChatWorkUiState.environment(clock: LongState = mutableLongStateOf(nowMs), onEvent: (WorkEvent) -> Unit): WorkEnvironment = WorkEnvironment(
+    clock = clock,
     agentLive = agentLive,
     canOpenFiles = canOpenFiles,
     backgroundByToolCall = background.associate { it.command.toolCallId to it.command },

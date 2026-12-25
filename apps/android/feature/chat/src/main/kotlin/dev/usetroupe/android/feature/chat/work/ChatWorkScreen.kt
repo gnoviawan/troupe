@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
@@ -72,7 +73,10 @@ fun ChatWorkScreen(
     val handle: (WorkEvent) -> Unit = remember(onEvent, tabs) {
         { event -> if (event is WorkEvent.OpenWork) sheet = sheet.openOn(event.tab, tabs) else onEvent(event) }
     }
-    val environment = remember(state, handle) { state.environment(handle) }
+    val clock = remember { mutableLongStateOf(state.nowMs) }
+    clock.longValue = state.nowMs
+    val clockless = state.copy(nowMs = 0)
+    val environment = remember(clockless, handle) { clockless.environment(clock, handle) }
     // One strip instance while what it shows holds still: a running subagent's row changes on every
     // clock tick, but the strip only counts rows, so equal strips keep the instance and skip.
     val computed = state.strip

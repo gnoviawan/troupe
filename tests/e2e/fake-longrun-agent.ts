@@ -217,7 +217,7 @@ interface InFlight {
   /** `[SUBAGENTS]` turns run on their own timers, not the chunk clock. */
   scripted?: boolean
   /** `[TOOL_AT_END]`: the tool call that runs over the turn's last seconds. */
-  toolAtEnd?: { callId: string; started: boolean }
+  toolAtEnd?: { callId: string; started: boolean; status: 'completed' | 'failed' }
 }
 
 function promptText(prompt: JsonValue | undefined): string {
@@ -256,9 +256,16 @@ function durationSeconds(prompt: JsonValue | undefined): number | undefined {
  * it at the end, and its `[DONE …]` chunk opens a new reply bubble after the
  * card. The turn's last item then starts at its end, so a client that measures
  * "Worked for" from the prompt to the last item reads the whole turn.
+ * `[TOOL_AT_END:failed]` ends the call failed, the turn and its reply as usual.
  */
-function toolAtEndRequested(prompt: JsonValue | undefined): boolean {
-  return /\[TOOL_AT_END\]/.test(promptText(prompt))
+function toolAtEnd(prompt: JsonValue | undefined): InFlight['toolAtEnd'] {
+  const match = /\[TOOL_AT_END(:failed)?\]/.exec(promptText(prompt))
+  if (!match) return undefined
+  return {
+    callId: `tool-at-end-${randomUUID().slice(0, 6)}`,
+    started: false,
+    status: match[1] ? 'failed' : 'completed'
+  }
 }
 
 const TOOL_AT_END_LEAD_SEC = 2
@@ -1348,7 +1355,7 @@ function tick(): void {
       if (tool?.started) {
         notify('session/update', {
           sessionId: inFlight.sessionId,
-          update: { sessionUpdate: 'tool_call_update', toolCallId: tool.callId, status: 'completed' }
+          update: { sessionUpdate: 'tool_call_update', toolCallId: tool.callId, status: tool.status }
         })
       }
       notify('session/update', {
@@ -1539,9 +1546,7 @@ function handle(msg: JsonRpcMessage): void {
         chunks: 0,
         durationSec: durationSeconds(p.prompt),
         awaitingElicitation: elicit,
-        ...(toolAtEndRequested(p.prompt)
-          ? { toolAtEnd: { callId: `tool-at-end-${randomUUID().slice(0, 6)}`, started: false } }
-          : {})
+        toolAtEnd: toolAtEnd(p.prompt)
       })
       if (elicit) {
         // Session-scoped form elicitation on the Devin wire: `sessionId`

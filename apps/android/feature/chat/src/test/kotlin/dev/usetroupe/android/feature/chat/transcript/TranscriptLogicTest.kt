@@ -69,6 +69,7 @@ class TranscriptLogicTest {
     @Test
     fun loadsOlderOnlyAtTheTopWhileReading() {
         assertTrue(TranscriptFollow.shouldLoadOlder(0, scrollable = true, pinned = false, history = history))
+        assertTrue(TranscriptFollow.shouldLoadOlder(-1, scrollable = true, pinned = false, history = history))
         assertFalse(TranscriptFollow.shouldLoadOlder(1, scrollable = true, pinned = false, history = history))
         assertFalse(TranscriptFollow.shouldLoadOlder(0, scrollable = false, pinned = false, history = history))
         assertFalse(TranscriptFollow.shouldLoadOlder(0, scrollable = true, pinned = true, history = history))
@@ -79,16 +80,27 @@ class TranscriptLogicTest {
     }
 
     @Test
-    fun olderBannerStates() {
-        assertEquals(OlderBanner.Loading, TranscriptFollow.banner(history.copy(phase = OlderHistoryPhase.Loading), atLiveEdge = true))
-        assertEquals(OlderBanner.Error, TranscriptFollow.banner(history.copy(phase = OlderHistoryPhase.Error), atLiveEdge = true))
-        assertEquals(OlderBanner.StartOfChat, TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = false))
-        assertNull(TranscriptFollow.banner(history.copy(atHead = true), atLiveEdge = true))
-        // A list that scrolls loads older pages itself at the top: no pill over the rows it scrolls.
-        assertNull(TranscriptFollow.banner(history, atLiveEdge = false))
-        assertNull(TranscriptFollow.banner(history, atLiveEdge = true))
-        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = true, fits = true))
-        assertEquals(OlderBanner.LoadMore, TranscriptFollow.banner(history, atLiveEdge = false, fits = true))
+    fun theFirstRowSaysWhereOlderHistoryStands() {
+        fun row(history: OlderHistory, fits: Boolean = false, atLiveEdge: Boolean = false, outgrown: Boolean = true) =
+            TranscriptFollow.olderRow(history, fits, atLiveEdge, outgrown)
+        assertEquals(OlderRow.Loading, row(history.copy(phase = OlderHistoryPhase.Loading), atLiveEdge = true))
+        assertEquals(OlderRow.Error, row(history.copy(phase = OlderHistoryPhase.Error), atLiveEdge = true))
+        assertEquals(OlderRow.StartOfChat, row(history.copy(atHead = true)))
+        assertEquals(OlderRow.StartOfChat, row(history.copy(atHead = true), atLiveEdge = true))
+        assertNull(row(history.copy(atHead = true), fits = true, atLiveEdge = true, outgrown = false))
+        // Scrolling there loads the page; where it can't, the row offers it.
+        assertEquals(OlderRow.Loading, row(history))
+        assertEquals(OlderRow.LoadMore, row(history, atLiveEdge = true))
+        assertEquals(OlderRow.LoadMore, row(history, fits = true))
+    }
+
+    @Test
+    fun aPageLandsAboveTheFirstRow() {
+        val old = listOf("activity:snapshot:agent:50", "snapshot:agent:55", "turn:t2")
+        assertEquals(2, TranscriptFollow.landedBelow(old, listOf("user:seq-1", "activity:user:seq-1") + old))
+        assertEquals(1, TranscriptFollow.landedBelow(old, listOf("user:seq-3", "activity:user:seq-3", "snapshot:agent:55", "turn:t2")))
+        assertNull(TranscriptFollow.landedBelow(old, old + "activity:turn:t2"))
+        assertNull(TranscriptFollow.landedBelow(emptyList(), old))
     }
 
     @Test

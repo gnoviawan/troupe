@@ -33,6 +33,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -51,9 +52,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -82,6 +85,12 @@ internal val ChatGutter = 16.dp
 /** The thinking row's list key; never a row key (row keys come from the transcript). */
 internal const val THINKING_ROW_KEY = "transcript:thinking"
 
+/** The key of the first row, which says where older history stands. */
+internal const val OLDER_ROW_KEY = "transcript:older"
+
+/** The list index of the first transcript row, under the older-history row. */
+private const val FIRST_ROW = 1
+
 /** The Edit and resend notice's list key. */
 internal const val EDITING_ROW_KEY = "transcript:editing"
 
@@ -99,10 +108,20 @@ internal class FollowState(rowCount: Int) {
 }
 
 /**
+ * Opens on the list's last row, so one layout fills the screen up from the live edge. A row further
+ * up would leave the end below the screen, and scrolling there would lay the list out again.
+ */
+@Composable
+internal fun rememberTranscriptListState(state: ChatTranscriptUiState): LazyListState {
+    val extras = listOf(state.thinking != null, state.editing).count { it }
+    return rememberLazyListState(initialFirstVisibleItemIndex = FIRST_ROW + state.rows.size + extras - 1)
+}
+
+/**
  * The transcript scroller (`ChatMessageList` + `MessageScroller`): a LazyColumn with stable keys
  * that opens at the live edge, follows a growing reply while pinned, lets go on the first upward
- * scroll, keeps its place when older rows are prepended, and shows the jump button, the
- * older-history banner and the 24dp edge fades.
+ * scroll, keeps its place when older rows are prepended, and shows the older-history row, the jump
+ * button and the 24dp edge fades.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -111,7 +130,7 @@ internal fun TranscriptList(
     onEvent: (TranscriptEvent) -> Unit,
     row: @Composable (TranscriptRow) -> Unit,
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState(initialFirstVisibleItemIndex = (state.rows.size - 1).coerceAtLeast(0)),
+    listState: LazyListState = rememberTranscriptListState(state),
 ) {
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
@@ -125,8 +144,9 @@ internal fun TranscriptList(
     val connection = remember(listState, follow) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                // A finger moving down shows older rows: the reader lets go at once.
-                if (source == NestedScrollSource.UserInput && available.y > 0f) follow.unpin(rowCount)
+                // A finger moving down shows older rows: the reader lets go at once. At the very top
+                // there are none, and a list that fits could never pin again.
+                if (source == NestedScrollSource.UserInput && available.y > 0f && listState.canScrollBackward) follow.unpin(rowCount)
                 return Offset.Zero
             }
 
@@ -142,28 +162,39 @@ internal fun TranscriptList(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (available.y > 0f) follow.unpin(rowCount)
+                if (available.y > 0f && listState.canScrollBackward) follow.unpin(rowCount)
                 return Velocity.Zero
             }
         }
     }
+
+    val fits = remember(listState) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo) } }
+    val outgrown = remember { mutableStateOf(false) }
 
     // Keep the reader's place when the first visible row is re-keyed by a prepended page (see
     // `anchorAfterRekey`): otherwise the list stays at index 0, jumps to the top of the new page
     // and asks for the next page at once. The request applies before the next measure.
     val shown = remember { ShownRows() }
     if (shown.rows !== rows) {
-        val old = shown.rows
-        shown.rows = rows
-        if (old != null && old.isNotEmpty() && !follow.pinned) {
+        val old = shown.rows.orEmpty().map { it.key }
+        if (old.isNotEmpty() && !follow.pinned) {
+            val new = rows.map { it.key }
             Snapshot.withoutReadObservation {
-                val first = listState.firstVisibleItemIndex
-                TranscriptFollow.anchorAfterRekey(old.map { it.key }, rows.map { it.key }, first)?.let { index ->
-                    listState.requestScrollToItem(index, listState.firstVisibleItemScrollOffset)
+                val first = listState.firstVisibleItemIndex - FIRST_ROW
+                if (first >= 0) {
+                    TranscriptFollow.anchorAfterRekey(old, new, first)?.let { index ->
+                        listState.requestScrollToItem(FIRST_ROW + index, listState.firstVisibleItemScrollOffset)
+                    }
+                } else {
+                    TranscriptFollow.landedBelow(old, new)?.let { index ->
+                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == FIRST_ROW }?.offset ?: 0
+                        listState.requestScrollToItem(FIRST_ROW + index, -top)
+                    }
                 }
             }
         }
     }
+    shown.rows = rows
 
     // Open at the live edge, then follow every change while pinned.
     LaunchedEffect(listState) {
@@ -173,8 +204,11 @@ internal fun TranscriptList(
             val last = info.visibleItemsInfo.lastOrNull()
             // The viewport too: the dock above the composer growing (plan, strip, queue) shrinks the
             // list while its last row stays the same, and the live edge must stay in view.
-            listOf(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0, info.viewportEndOffset)
+            listOf(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0, info.viewportEndOffset, listState.canScrollForward)
         }.collect {
+            if (!fits.value) outgrown.value = true
+            // Folding a turn can bring the end up to a reader who had let go of it.
+            if (!listState.canScrollForward) follow.pinned = true
             if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) listState.scrollToEnd()
         }
     }
@@ -192,7 +226,7 @@ internal fun TranscriptList(
     LaunchedEffect(listState, state.olderHistory) {
         snapshotFlow {
             TranscriptFollow.shouldLoadOlder(
-                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleRow = listState.firstVisibleItemIndex - FIRST_ROW,
                 scrollable = listState.canScrollForward || listState.canScrollBackward,
                 pinned = follow.pinned,
                 history = state.olderHistory,
@@ -205,42 +239,36 @@ internal fun TranscriptList(
     }
     val unread = if (follow.pinned) 0 else TranscriptFollow.unread(rows.size, follow.rowsWhenUnpinned)
 
-    val baseTopPx = with(density) { ListTop.roundToPx() }
-    val fits by remember(listState, baseTopPx) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo, baseTopPx) } }
-    val banner = TranscriptFollow.banner(state.olderHistory, atLiveEdge = follow.pinned, fits = fits)
+    val place = remember(listState, follow) { TranscriptPlace(listState, follow, rowCount = { rowCount }) }
 
     Box(modifier.fillMaxSize()) {
-        LazyColumn(
-            state = listState,
-            // "Load more" sits in the flow above the first row (v2 G3), so it covers none of them.
-            contentPadding = PaddingValues(
-                start = ChatGutter,
-                end = ChatGutter,
-                top = if (banner == OlderBanner.LoadMore) LoadMoreTop else ListTop,
-                bottom = 24.dp,
-            ),
-            modifier = Modifier
-                .fillMaxSize()
-                // No live region: the shell announces turn events itself (`aria-live="off"` on the phone).
-                .nestedScroll(connection),
-        ) {
-            items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
-            state.thinking?.let { thinking ->
-                item(key = THINKING_ROW_KEY, contentType = THINKING_ROW_KEY) { ThinkingRow(thinking, state.agent) }
-            }
-            if (state.editing) {
-                item(key = EDITING_ROW_KEY, contentType = EDITING_ROW_KEY) { EditingNotice(Modifier.padding(top = 8.dp)) }
+        CompositionLocalProvider(LocalTranscriptPlace provides place) {
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(start = ChatGutter, end = ChatGutter, top = ListTop, bottom = 24.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onPlaced { place.viewport = it }
+                    // No live region: the shell announces turn events itself (`aria-live="off"` on the phone).
+                    .nestedScroll(connection),
+            ) {
+                // Always row 0, empty when it has nothing to say: the rows keep their indexes, and what
+                // it reads of the scroll recomposes it alone, only while it is on screen.
+                item(key = OLDER_ROW_KEY, contentType = OLDER_ROW_KEY) {
+                    TranscriptFollow.olderRow(state.olderHistory, fits.value, atLiveEdge = follow.pinned, outgrown = outgrown.value)
+                        ?.let { OlderHistoryRow(it, onLoad = { onEvent(TranscriptEvent.LoadOlder) }) }
+                }
+                items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
+                state.thinking?.let { thinking ->
+                    item(key = THINKING_ROW_KEY, contentType = THINKING_ROW_KEY) { ThinkingRow(thinking, state.agent) }
+                }
+                if (state.editing) {
+                    item(key = EDITING_ROW_KEY, contentType = EDITING_ROW_KEY) { EditingNotice(Modifier.padding(top = 8.dp)) }
+                }
             }
         }
-        EdgeFade(Modifier.align(Alignment.TopCenter), top = true, color = colors.terminalBg)
+        EdgeFade(Modifier.align(Alignment.TopCenter).graphicsLayer { alpha = place.topFade }, top = true, color = colors.terminalBg)
         EdgeFade(Modifier.align(Alignment.BottomCenter), top = false, color = colors.terminalBg)
-        banner?.let { shown ->
-            if (shown == OlderBanner.LoadMore) {
-                LoadMoreBanner(onLoad = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
-            } else {
-                OlderHistoryBanner(shown, onRetry = { onEvent(TranscriptEvent.LoadOlder) }, modifier = Modifier.align(Alignment.TopCenter))
-            }
-        }
         JumpToLatest(
             visible = showJump,
             unread = unread,
@@ -267,61 +295,57 @@ private class ShownRows {
 @Composable
 private fun EdgeFade(modifier: Modifier, top: Boolean, color: Color) {
     val brush = if (top) Brush.verticalGradient(listOf(color, Color.Transparent)) else Brush.verticalGradient(listOf(Color.Transparent, color))
-    Box(modifier.fillMaxWidth().height(24.dp).background(brush))
+    Box(modifier.fillMaxWidth().height(EdgeFadeHeight).background(brush))
 }
 
 /**
- * `OlderHistoryBanner`: 28dp from the top, a 6dp-radius `terminal-bg` pill, 12x4, 8dp gap, muted
- * text. Copy is verbatim.
+ * The list's first row: what `OlderHistoryBanner` says, in the flow above the first message.
+ * Loading, the error and the start of the chat stand equally tall, so a page that lands or fails
+ * moves nothing.
  */
 @Composable
-internal fun OlderHistoryBanner(banner: OlderBanner, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+internal fun OlderHistoryRow(older: OlderRow, onLoad: () -> Unit, modifier: Modifier = Modifier) {
+    if (older == OlderRow.LoadMore) {
+        Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { LoadMoreButton(onLoad) }
+        return
+    }
     val colors = TroupeTheme.colors
+    val text = TroupeTheme.typography.caption
     Row(
         modifier
-            .padding(top = 28.dp)
-            .clip(TroupeRadii.MdShape)
-            .background(colors.terminalBg)
-            .semantics { liveRegion = LiveRegionMode.Polite }
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+            .heightIn(min = 28.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val text = TroupeTheme.typography.caption
-        when (banner) {
-            OlderBanner.Loading -> {
+        when (older) {
+            OlderRow.Loading -> {
                 TroupeSpinner(size = 12.dp)
                 Text("Loading earlier messages", style = text, color = colors.mutedForeground)
             }
-            OlderBanner.Error -> {
+            OlderRow.Error -> {
                 Text("Earlier messages did not load.", style = text, color = colors.mutedForeground)
-                OutlineXsButton("Try again", onRetry)
+                OutlineXsButton("Try again", onLoad)
             }
-            OlderBanner.StartOfChat -> Text("Start of this chat", style = text, color = colors.mutedForeground)
-            OlderBanner.LoadMore -> Unit
+            else -> Text("Start of this chat", style = text, color = colors.mutedForeground)
         }
     }
 }
 
-/** The list's top padding; with "Load more" shown, the pill's 16dp inset, 44dp and an 8dp gap. */
-private val ListTop = 24.dp
-private val LoadMoreTop = 68.dp
-
 /**
- * v2 G3 "Older messages · Load more": the history glyph and muted 14/20 words with "Load more"
- * in the foreground, on a `terminal-bg` pill so it reads over the rows it floats on. The whole
- * pill is the 44dp tap target.
+ * v2 G3 "Older messages · Load more": the history glyph and muted 14/20 words with "Load more" in
+ * the foreground. The whole pill is the 44dp tap target.
  */
 @Composable
-internal fun LoadMoreBanner(onLoad: () -> Unit, modifier: Modifier = Modifier) {
+private fun LoadMoreButton(onLoad: () -> Unit) {
     val colors = TroupeTheme.colors
     val text = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
     Row(
-        modifier
-            .padding(top = 16.dp)
+        Modifier
             .heightIn(min = 44.dp)
             .clip(TroupeRadii.Full)
-            .background(colors.terminalBg)
             .clickable(role = Role.Button, onClickLabel = "Load older messages", onClick = onLoad)
             .padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
