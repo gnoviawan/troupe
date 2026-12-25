@@ -182,7 +182,7 @@ jobs:
     needs: build
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat/android' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     # The only job in this workflow that writes to the repository. `build`
     # inherits the workflow-level `contents: read`.
     permissions:
@@ -196,7 +196,7 @@ jobs:
     steps:
       - name: Checkout history
         # Full commit history and tags, no file contents: the release notes list the commits
-        # since the commit the `android-nightly` tag points at before this run moves it.
+        # since the commit the published release was built from.
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 0
@@ -212,6 +212,7 @@ jobs:
 
       - name: Prepare assets and release notes
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ github.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           REPO: ${{ github.repository }}
@@ -231,10 +232,12 @@ jobs:
           date_utc="$(date -u +%Y-%m-%d)"
           echo "DATE_UTC=$date_utc" >> "$GITHUB_ENV"
           echo "TITLE=Troupe Android nightly ${date_utc} (${SHA:0:7})" >> "$GITHUB_ENV"
-          # What's new: the first-parent commits (squash-merged PR titles) since the commit the
-          # android-nightly tag still points at. This step runs before the publish step moves the
-          # tag. With no previous tag, or nothing new since it, list this commit only.
-          prev="$(git rev-parse -q --verify 'refs/tags/android-nightly^{commit}' || true)"
+          # What's new: the first-parent commits (squash-merged PR titles) since the commit named in
+          # the published notes. The tag cannot tell: a publish that failed halfway already moved it.
+          # With no published release, or nothing new since it, list this commit only.
+          published="$(gh release view android-nightly --repo "$REPO" --json body --jq .body 2>/dev/null |
+            sed -n 's/^- Commit: \([0-9a-f]\{40\}\).*/\1/p' | head -n 1 || true)"
+          prev="$(git rev-parse -q --verify "${published:-none}^{commit}" || true)"
           whats_new=""
           if [ -n "$prev" ] && [ "$prev" != "$SHA" ]; then
             whats_new="$(git log --first-parent --format='- %s' "${prev}..${SHA}")"
@@ -286,46 +289,46 @@ jobs:
           # atomic: on a missing ref the PATCH 422s and the POST creates it.
           move_tag() {
             gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
-              -f sha="$SHA" -F force=true >/dev/null 2>&1 ||
+              -f sha="$SHA" -F force=true >/dev/null ||
               gh api --method POST "repos/${REPO}/git/refs" \
-                -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null 2>&1 ||
-              gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
-                -f sha="$SHA" -F force=true >/dev/null
+                -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null
           }
-          # GitHub sometimes refuses this write with a 403 and accepts the same call later.
-          moved=false
-          for wait in 0 15 45 90; do
-            sleep "$wait"
-            if move_tag; then moved=true; break; fi
-          done
-          if [ "$moved" != true ]; then
-            echo "::error::Could not move the ${tag} tag to ${SHA}."
-            exit 1
-          fi
+          # Since 2026-12-23 GitHub refuses some of this job's writes with a 403 and accepts the
+          # same call later, so every write goes through here. Each one is safe to repeat.
+          retry() {
+            local wait
+            for wait in 10 20 40 60 60 0; do
+              if "$@"; then return 0; fi
+              sleep "$wait"
+            done
+            echo "::error::Still failing after 6 tries: ${*:1:4}"
+            return 1
+          }
+          retry move_tag
 
           if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            gh release edit "$tag" --repo "$REPO" --target "$SHA" \
+            retry gh release edit "$tag" --repo "$REPO" --target "$SHA" \
               --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
           else
-            gh release create "$tag" --repo "$REPO" --target "$SHA" \
+            retry gh release create "$tag" --repo "$REPO" --target "$SHA" \
               --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
           fi
 
           # A pre-release is never "latest", but set the flag explicitly so the
           # release cannot take over the latest pointer from a desktop channel.
           release_id="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId)"
-          gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
+          retry gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
             -f make_latest=false >/dev/null
 
           # Replace the assets: clobber the two fixed names, drop anything a
           # previous scheme left behind so the release only serves this commit.
-          gh release upload "$tag" --repo "$REPO" \
+          retry gh release upload "$tag" --repo "$REPO" \
             troupe-staging.apk troupe-staging.apk.sha256 --clobber
           gh release view "$tag" --repo "$REPO" --json assets --jq '.assets[].name' |
             while IFS= read -r name; do
               case "$name" in
                 troupe-staging.apk|troupe-staging.apk.sha256) ;;
-                *) gh release delete-asset "$tag" "$name" --repo "$REPO" --yes ;;
+                *) retry gh release delete-asset "$tag" "$name" --repo "$REPO" --yes ;;
               esac
             done
 
