@@ -140,3 +140,84 @@ fn a_change_goes_out_when_the_read_after_a_lost_write_is_refused() {
     assert_eq!(writes.len(), 2, "sent again");
     assert_eq!(writes[1].1, json!(["a"]));
 }
+
+fn lose(s: &mut State, call: u64) {
+    let closed = troupe_protocol::ws::WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call, result: Err(closed) });
+}
+
+fn answer_last_read(s: &mut State, key: &str, revision: u64, value: &Value) {
+    let read = calls(s, WsRequestType::StoreRead, key).last().expect("a read").0;
+    let value = model::persistence::stored(value.clone());
+    s.apply(Output::Reply { call: read, result: Ok(Some(json!({ "revision": revision, "value": value }))) });
+}
+
+/// The lost save landed, and then another device changed the same setting.
+#[test]
+fn another_devices_newer_value_stands_over_a_lost_save() {
+    let mut s = on_a_link();
+    let mut record = model::settings::defaults();
+    answer_last_read(&mut s, "settings/app", 3, &Value::Object(record.clone()));
+    s.set_setting("terminalFontSize", json!(20));
+    let writes = calls(&s, WsRequestType::StoreWrite, "settings/app");
+    lose(&mut s, writes.last().expect("a write").0);
+
+    record.insert("terminalFontSize".into(), json!(22));
+    answer_last_read(&mut s, "settings/app", 5, &Value::Object(record));
+    assert_eq!(s.settings.get("terminalFontSize"), &json!(22));
+    assert_eq!(calls(&s, WsRequestType::StoreWrite, "settings/app").len(), writes.len(), "nothing goes over it");
+}
+
+#[test]
+fn a_sign_in_method_another_device_changed_shows_after_a_lost_save() {
+    let mut s = on_a_link();
+    let key = "acp/auth-methods";
+    s.request_read_for_test(Shared::AcpAuthMethods);
+    answer_last_read(&mut s, key, 3, &json!({ "a": "old" }));
+    s.session.chat.acp.book.remembered_auth_methods.insert("b".into(), "mine".into());
+    s.write_shared(Shared::AcpAuthMethods, json!({ "a": "old", "b": "mine" }));
+    let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").0;
+    lose(&mut s, write);
+
+    answer_last_read(&mut s, key, 4, &json!({ "a": "theirs" }));
+    let book = &s.session.chat.acp.book.remembered_auth_methods;
+    assert_eq!(serde_json::to_value(book).expect("a record"), json!({ "a": "theirs", "b": "mine" }));
+    let write = calls(&s, WsRequestType::StoreWrite, key).last().expect("a write").1.clone();
+    assert_eq!(write, json!({ "a": "theirs", "b": "mine" }), "the lost change goes out over it");
+}
+
+/// Set, then set back while the first save is in doubt. The first one had landed.
+#[test]
+fn a_setting_set_back_during_a_lost_save_is_saved() {
+    let mut s = on_a_link();
+    let mut record = model::settings::defaults();
+    let before = record["terminalFontSize"].clone();
+    answer_last_read(&mut s, "settings/app", 3, &Value::Object(record.clone()));
+    s.set_setting("terminalFontSize", json!(20));
+    let write = calls(&s, WsRequestType::StoreWrite, "settings/app").last().expect("a write").0;
+    s.set_setting("terminalFontSize", before.clone());
+    lose(&mut s, write);
+
+    record.insert("terminalFontSize".into(), json!(20));
+    answer_last_read(&mut s, "settings/app", 4, &Value::Object(record));
+    let write = calls(&s, WsRequestType::StoreWrite, "settings/app").last().expect("a write").1.clone();
+    assert_eq!(write["terminalFontSize"], before);
+    assert_eq!(s.settings.get("terminalFontSize"), &before);
+}
+
+/// The host's record lacks a field: the record written after a lost save has its default, as
+/// every other write does. Without it, the host would take the field as removed.
+#[test]
+fn a_record_written_after_a_lost_save_has_every_field() {
+    let mut s = on_a_link();
+    let mut record = model::settings::defaults();
+    record.remove("acpTurnTimeoutSecs");
+    answer_last_read(&mut s, "settings/app", 3, &Value::Object(record.clone()));
+    s.set_setting("terminalFontSize", json!(20));
+    let writes = calls(&s, WsRequestType::StoreWrite, "settings/app");
+    lose(&mut s, writes[0].0);
+    answer_last_read(&mut s, "settings/app", 3, &Value::Object(record));
+    let after = calls(&s, WsRequestType::StoreWrite, "settings/app");
+    assert!(after.len() > writes.len(), "it is sent again");
+    assert!(after[writes.len()].1.as_object().expect("a record").contains_key("acpTurnTimeoutSecs"));
+}

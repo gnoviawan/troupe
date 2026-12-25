@@ -1147,13 +1147,14 @@ impl State {
                     }
                     let value = stored_value(reply);
                     if let Some(own) = self.own_change_over_read(shared, revision, value.as_ref()) {
-                        self.shared_loaded(shared, Some(own));
+                        match shared {
+                            // A load only adds the methods this client doesn't know.
+                            Shared::AcpAuthMethods => self.shared_changed(shared, own),
+                            _ => self.shared_loaded(shared, Some(own)),
+                        }
                         return;
                     }
                     self.session.sync.revisions.insert(shared, revision);
-                    if let Some(value) = &value {
-                        self.session.sync.agreed.insert(shared, value.clone());
-                    }
                     self.shared_read_settled(shared, value);
                 }
                 Err(e) => {

@@ -5,7 +5,9 @@
 //! a write was derived from, so the next write over the old revision would lose to this client's
 //! own lost one. The key is read first. The fields the user changed since this client and the
 //! host last agreed then go over what the host holds now, and the rest stays as the host has it,
-//! so another device's change is not undone.
+//! so another device's change is not undone. When another device changed the same field, its
+//! value stands over the lost write's, as it would have on the host, but not over a change the
+//! user made after that write.
 //!
 //! A list (the agent configs, the pinned commands) has no fields to merge. When the host holds
 //! what the lost write sent, that write landed and a newer list goes over the revision just read;
@@ -16,12 +18,35 @@ use serde_json::Value;
 use crate::State;
 use crate::sync::{CLOSED, Shared};
 
-/// `theirs` with what `ours` changed since `agreed`; `None` unless all three are records.
+/// `sent` with each field that changed on the host since `agreed`: by `sent` itself, or by
+/// another device, whose value then stands.
+fn uncontested(agreed: &Value, theirs: &Value, sent: &Value) -> Option<Value> {
+    let mut out = sent.as_object()?.clone();
+    for (field, held) in theirs.as_object()?.iter().filter(|(field, held)| agreed.get(*field) != Some(*held)) {
+        out.insert(field.clone(), held.clone());
+    }
+    Some(Value::Object(out))
+}
+
+/// `under` with the fields of `over` laid over it, or `over` when they aren't both records.
+fn overlay(under: &Value, over: &Value) -> Value {
+    match (under, over) {
+        (Value::Object(under), Value::Object(over)) => {
+            let mut out = under.clone();
+            out.extend(over.iter().map(|(field, value)| (field.clone(), value.clone())));
+            Value::Object(out)
+        }
+        _ => over.clone(),
+    }
+}
+
+/// `theirs` with what `ours` changed since `agreed`, and the fields only the loader gave a value;
+/// `None` unless all three are records.
 fn merge(agreed: &Value, theirs: &Value, ours: &Value) -> Option<Value> {
     let (agreed, theirs, ours) = (agreed.as_object()?, theirs.as_object()?, ours.as_object()?);
     let mut out = theirs.clone();
     out.retain(|field, _| ours.contains_key(field) || !agreed.contains_key(field));
-    for (field, value) in ours.iter().filter(|(field, value)| agreed.get(*field) != Some(*value)) {
+    for (field, value) in ours.iter().filter(|(field, value)| agreed.get(*field) != Some(*value) || !theirs.contains_key(*field)) {
         out.insert(field.clone(), value.clone());
     }
     Some(Value::Object(out))
@@ -55,19 +80,29 @@ impl State {
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
         let merged = sync.agreed.get(&shared).zip(read).and_then(|(agreed, read)| {
-            let with_sent = merge(agreed, read, &sent)?;
+            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent)?)?;
             queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest))
         });
-        let newest = queued.unwrap_or(sent);
-        if landed || merged.is_some() {
+        let by_field = merged.is_some();
+        let next = merged.or(queued).unwrap_or(sent);
+        let held = read == Some(&next);
+        if landed || by_field || held || read.is_none() {
             sync.revisions.insert(shared, revision);
-            sync.agreed.extend(read.map(|read| (shared, read.clone())));
+            if let Some(read) = read {
+                // The fields the host lacks keep the values the loader gave them.
+                let agreed = sync.agreed.get(&shared).map_or_else(|| read.clone(), |agreed| overlay(agreed, read));
+                sync.agreed.insert(shared, agreed);
+            }
         }
-        let next = merged.unwrap_or(newest);
-        if read == Some(&next) {
-            log::info!("[app] the lost write to {} had landed", shared.host_key());
-        } else {
+        if !held {
             self.write_shared(shared, next.clone());
+            return Some(next);
+        }
+        log::info!("[app] the host already holds {}", shared.host_key());
+        if shared == Shared::AcpAgents {
+            // No write goes out whose reply would end the save on these screens.
+            self.selector_agents_saved(Ok(()));
+            self.agents_saved(Ok(()));
         }
         Some(next)
     }
@@ -108,6 +143,18 @@ impl State {
         };
         self.shared_changed(shared, next.clone());
         Some(next)
+    }
+
+    /// `shared` was read and its screen loaded it, with `held` changes of the user laid over it
+    /// or not. What the user changes is counted against the record as loaded: the loader adds
+    /// the fields the host doesn't have.
+    pub(crate) fn note_agreed(&mut self, shared: Shared, read: Option<&Value>, held: bool) {
+        let loaded = self.unread_screen(shared).filter(|_| !held);
+        let agreed = loaded.or_else(|| match (self.unread_baseline(shared), read) {
+            (Some(baseline), Some(read)) => Some(overlay(&baseline, read)),
+            (baseline, read) => read.cloned().or(baseline),
+        });
+        self.session.sync.agreed.extend(agreed.map(|agreed| (shared, agreed)));
     }
 
     /// Reads each key whose write was lost, unless a read of it is on the wire.

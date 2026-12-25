@@ -84,7 +84,7 @@ impl State {
     /// The record a key shows while it is unread, when a write to it may be held until the
     /// read lands. Keys with their own unread handling (the pinned commands queue their toggles,
     /// the agent configs refuse the save on their own screens) return `None`.
-    fn unread_baseline(&self, shared: Shared) -> Option<Value> {
+    pub(crate) fn unread_baseline(&self, shared: Shared) -> Option<Value> {
         match shared {
             Shared::AppSettings => Some(Value::Object(model::settings::defaults())),
             Shared::Shortcuts => serde_json::to_value(model::shortcuts::defaults(self.shortcuts.platform)).ok(),
@@ -135,11 +135,13 @@ impl State {
     /// changes laid over it, and the held write goes out over the revision just read.
     pub(crate) fn shared_read_settled(&mut self, shared: Shared, fresh: Option<Value>) {
         let Some(held) = self.session.sync.unread.remove(&shared) else {
-            return self.shared_loaded(shared, fresh);
+            self.shared_loaded(shared, fresh.clone());
+            return self.note_agreed(shared, fresh.as_ref(), false);
         };
         let merged = merge_held(fresh.as_ref(), &held);
         log::info!("[app] applying the held write to {} over the stored value", shared.host_key());
         self.shared_loaded(shared, Some(merged.clone()));
+        self.note_agreed(shared, fresh.as_ref(), true);
         // The loader may normalize the record and write that itself; otherwise what the screen
         // now holds goes out, so a raw merge never lands over a normalized one.
         let screen = self.unread_screen(shared).unwrap_or(merged);
@@ -149,7 +151,7 @@ impl State {
     }
 
     /// What the key's screen holds now.
-    fn unread_screen(&self, shared: Shared) -> Option<Value> {
+    pub(crate) fn unread_screen(&self, shared: Shared) -> Option<Value> {
         match shared {
             Shared::AppSettings => Some(Value::Object(self.settings.settings.clone())),
             Shared::Shortcuts => serde_json::to_value(&self.shortcuts.shortcuts).ok(),
