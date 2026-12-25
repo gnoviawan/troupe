@@ -58,6 +58,7 @@ import {
   applyOptionValues,
   cacheOptionsFromSession,
   configIdForAgentId,
+  creationValuesFor,
   currentSessionModel,
   dropRecordKey,
   finalizeStreaming,
@@ -1139,7 +1140,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         ),
       {
         optedConfigId: configId,
-        creationValues: prior?.creationOptionDefaults?.configValues,
+        creationValues: creationValuesFor(prior, session.agentId),
         onEchoPreserved: (optionId) => {
           if (!prior?.creationEchoLogged?.[optionId]) preservedEchoOptionIds.push(optionId)
         }

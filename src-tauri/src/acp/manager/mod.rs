@@ -84,6 +84,7 @@ pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
 mod native_subagents;
+mod option_restore;
 mod npx_missing_bin;
 mod npx_selfheal;
 mod subagent_settle;
@@ -2000,8 +2001,9 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2011,7 +2013,9 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            self.restore_options(agent_id, &session_id, &saved, reopen)
+                .await;
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
@@ -2174,8 +2178,9 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
-            session_id,
+        let saved = self.saved_options(&session_key).await;
+        let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
+            session_id: session_id.clone(),
             cwd,
             additional_directories: directories,
             mcp_servers,
@@ -2183,7 +2188,9 @@ impl AcpManager {
         })
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
-        if let Ok(reopen) = &outcome {
+        if let Ok(reopen) = &mut outcome {
+            self.restore_options(agent_id, &session_id, &saved, reopen)
+                .await;
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
