@@ -44,7 +44,9 @@ pub struct CardView {
     picks: BTreeMap<String, Option<usize>>,
     pub(super) state: Arc<Map>,
     own: BTreeMap<String, Value>,
-    texts: BTreeMap<Slot, TextEdit>,
+    /// Each text field's words, and the card's value they stand for. The words run ahead of it from a
+    /// key press until [`CardView::typed`].
+    texts: BTreeMap<Slot, (TextEdit, Value)>,
     float: Option<Float>,
     /// The countdowns that run, with the clock time of their next second (None until the first
     /// [`CardView::tick`]) and what they hold.
@@ -118,27 +120,30 @@ impl CardView {
     }
 
     /// The caret and words of the text field at `slot`, while they stand for `value`.
-    pub(super) fn typing(&self, slot: &Slot, typed: Typed, value: &Value) -> Option<&TextEdit> {
-        self.texts.get(slot).filter(|edit| typed.value(&edit.text) == *value)
+    pub(super) fn typing(&self, slot: &Slot, value: &Value) -> Option<&TextEdit> {
+        self.texts.get(slot).filter(|(_, stands)| stands == value).map(|(edit, _)| edit)
     }
 
     /// The text field at `slot`, to type in. `start` is what it drew while nothing was entered.
-    pub fn text(&mut self, slot: &Slot, typed: Typed, start: &Value) -> &mut TextEdit {
+    /// Rune asks for it again after a key press and before it says the words changed, so only a
+    /// value that changed elsewhere replaces them.
+    pub fn text(&mut self, slot: &Slot, start: &Value) -> &mut TextEdit {
         self.changes += 1;
         let value = self.entered(slot).unwrap_or(start).clone();
-        let edit = self.texts.entry(slot.clone()).or_insert_with(|| TextEdit::new(""));
-        if typed.value(&edit.text) != value {
+        let (edit, stands) = self.texts.entry(slot.clone()).or_insert_with(|| (TextEdit::new(&super::draw::words(&value)), value.clone()));
+        if *stands != value {
             edit.replace_text(super::draw::words(&value));
+            *stands = value;
         }
         edit
     }
 
     /// Takes what was typed at `slot` as its value.
-    pub fn typed(&mut self, slot: &Slot, typed: Typed, start: &Value) {
-        // Read as it is: `text` would put the old value back over it.
-        let Some(value) = self.texts.get(slot).map(|edit| typed.value(&edit.text)) else { return };
-        let same = self.entered(slot).unwrap_or(start) == &value;
-        if !same {
+    pub fn typed(&mut self, slot: &Slot, typed: Typed) {
+        let Some((edit, stands)) = self.texts.get_mut(slot) else { return };
+        let value = typed.value(&edit.text);
+        if *stands != value {
+            stands.clone_from(&value);
             self.apply(CardEdit::Write { slot: slot.clone(), value });
         }
     }
