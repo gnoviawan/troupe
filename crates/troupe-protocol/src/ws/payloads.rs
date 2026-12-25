@@ -204,10 +204,14 @@ wire_enum! {
     }
 }
 
-literal!(
-    /// `kind` of a chat that has no project.
-    QuickKind = str "quick"
-);
+wire_enum! {
+    /// What a listed chat with no project is: a quick chat, or a crew member's
+    /// home chat, which belongs to Crew and to no list of quick chats.
+    pub enum ListedChatKind {
+        Quick = "quick",
+        Crew = "crew",
+    }
+}
 
 /// One entry of `list_persisted_sessions`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -258,7 +262,7 @@ pub struct PersistedSessionSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<QuickKind>,
+    pub kind: Option<ListedChatKind>,
 }
 
 /// The payload of a `user_prompt` event: the user input the host recorded.

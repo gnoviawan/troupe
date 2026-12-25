@@ -12,7 +12,8 @@
 //! Every turn of that chat carries the member's role, and host-started
 //! turns wait while the member or the crew is paused ([`turns`]). A
 //! stopped crew chat reopens in its member's home, or in the parked folder
-//! of a member who was let go ([`reopen`]). The member's MCP server list is
+//! of a member who was let go ([`reopen`]). Chat lists keep a member's chat
+//! apart from quick chats ([`listing`]). The member's MCP server list is
 //! resolved on launch and saved on its chat for host reopens.
 //!
 //! A member's routines are automations in its scope
@@ -36,6 +37,7 @@ pub mod host_tools;
 mod secrets;
 mod tool_name;
 pub mod home;
+pub mod listing;
 pub mod initiative;
 mod load;
 pub mod model;
@@ -62,7 +64,7 @@ pub use store::{CrewStore, CrewView};
 pub(crate) use tool_name::word_parts;
 pub use turns::PausedTurn;
 
-use crate::web::watch::WatchKind;
+use crate::web::watch::{publish_chat_history, WatchKind};
 use crate::web::WsRelaySink;
 
 static INSTALLED: OnceLock<Arc<CrewStore>> = OnceLock::new();
@@ -89,16 +91,29 @@ pub fn install(data_dir: &Path, relay: Arc<WsRelaySink>) -> Arc<CrewStore> {
 }
 
 /// Send each change of `store` to every `crew` watcher of `relay`, as one
-/// delta carrying the whole view.
+/// delta carrying the whole view. A let-go also tells the `chat_history`
+/// watchers: the member's chat is listed differently from then on (see
+/// [`listing`]).
 pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
     let request_relay = Arc::clone(&relay);
     store.requests.on_change(move |requests| {
         request_relay.watches().publish(WatchKind::Crew, "requests", || requests.clone());
     });
+    let listed = parking_lot::Mutex::new(listing::let_go_chats(&store.view()));
     store.on_change(move |view| {
         relay
             .watches()
             .publish(WatchKind::Crew, "", || view_value(view));
+        let now = listing::let_go_chats(view);
+        let before = std::mem::replace(&mut *listed.lock(), now.clone());
+        let let_go: Vec<&str> = now.difference(&before).map(String::as_str).collect();
+        if !let_go.is_empty() {
+            log::info!(
+                "[crew] {} let-go chat(s) moved to the quick chats",
+                let_go.len()
+            );
+            publish_chat_history(&relay, &let_go);
+        }
     });
 }
 

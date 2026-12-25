@@ -647,6 +647,14 @@ export type HttpInvokeRequest = {
   path: string
 }
 
+/**
+ * What a listed chat with no project is: a quick chat, or a crew member's
+ * home chat, which belongs to Crew and to no list of quick chats.
+ */
+export type ListedChatKind = 'quick' | 'crew'
+
+export const ListedChatKindValues = ['quick', 'crew'] as const
+
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
   acp?: boolean
@@ -681,7 +689,7 @@ export type PersistedSessionSummary = {
   createdAt: number
   cwd: string
   discovered?: boolean
-  kind?: 'quick'
+  kind?: ListedChatKind
   lastActivityAt: number
   lastSeq: number
   /** The session log's epoch. The hand-written type lacks it. */
