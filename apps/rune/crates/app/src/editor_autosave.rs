@@ -145,8 +145,11 @@ impl State {
     pub(crate) fn auto_save_failed(&mut self, path: &str) -> bool {
         if !self.session.editor_host.auto.writing.remove(path) {
             // The user asked for this save too, while auto save's write was on the wire. It
-            // toasts as theirs, and auto save still has the text to write.
-            self.retry_auto_save(path);
+            // toasts as theirs, and auto save still has the text to write. For a save that a
+            // rename held, the next tick starts the timer.
+            if !self.session.editor_host.auto.held.contains(path) {
+                self.retry_auto_save(path);
+            }
             return false;
         }
         let Some(doc) = self.session.editors.docs.docs.get(path) else {
