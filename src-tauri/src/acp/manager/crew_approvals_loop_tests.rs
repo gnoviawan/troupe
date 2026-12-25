@@ -18,7 +18,8 @@ mod crew_rooms_loop_tests;
 
 /// Asks for one tool per prompt, the one the prompt names, and ends the turn
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
-/// after its turn, once the file `go` is in the folder of the session.
+/// after its turn, once the file `go` is in the folder of the session. A close
+/// or a delete waits for that file too.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -59,12 +60,16 @@ for line in sys.stdin:
     method, rid = msg.get("method"), msg.get("id")
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": rid, "result": {
-            "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+            "protocolVersion": 1, "authMethods": [],
+            "agentCapabilities": {"sessionCapabilities": {"close": {}, "delete": {}}}}})
     elif method == "session/new":
         home = msg["params"]["cwd"]
         session = home.rsplit("/", 1)[-1]
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
+    elif method in ("session/close", "session/delete"):
+        wait(msg["params"]["sessionId"])
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/prompt":
         session = msg["params"]["sessionId"]
         tool = msg["params"]["prompt"][0]["text"]
@@ -369,4 +374,62 @@ async fn a_slow_disk_while_a_turn_is_stopped_does_not_hold_up_another_chat() {
     assert_eq!(member.ledger(), [json!([turn_id, "expired"])]);
     let _ = member.acp.kill(&member.agent).await;
     asking.abort();
+}
+
+/// The cleanup of a close or a delete waits for the ledger. A prompt that it
+/// let in then would lose its turn marker and run on as "idle".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_while_a_chat_is_cleaned_up_is_refused() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    for end in ["close", "delete"] {
+        let name = format!("loop-{end}");
+        let member = Member::start(&name).await;
+        let asks_first = crate::crew::test_member(&name);
+        crate::crew::installed_for_test()
+            .upsert_member(asks_first, None)
+            .expect("member asks first");
+        let go = member.dir.path().join(format!("{name}-chat")).join("go");
+        assert_eq!(
+            ended(member.prompt("late", "own-turn")).await,
+            StopReason::EndTurn
+        );
+
+        let (acp, agent, chat) = (
+            member.acp.clone(),
+            member.agent.clone(),
+            member.chat.clone(),
+        );
+        let ending = tokio::spawn(async move {
+            match end {
+                "close" => acp.close_session(&agent, chat).await,
+                _ => acp.delete_agent_session(&agent, chat).await,
+            }
+        });
+        // The driver takes the end first; the agent answers it after it asked.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        std::fs::write(&go, "").expect("go");
+        member.asked().await;
+        let disk = slow_disk();
+        std::fs::write(&go, "").expect("go");
+        // Long enough for the cleanup to reach the ledger.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+
+        let (agent, chat) = (&member.agent, member.chat.clone());
+        let prompt = member
+            .acp
+            .start_prompt(agent, chat, said("edit"), None, None);
+        let refused = prompt.await.err().expect("no turn starts");
+        assert!(refused.starts_with("ACP_TURN_IN_PROGRESS"), "{refused}");
+        assert!(!ending.is_finished(), "{end}");
+
+        drop(disk);
+        ending.await.expect("end task").expect(end);
+        let states: Vec<Value> = member.ledger().iter().map(|e| e[1].clone()).collect();
+        assert_eq!(states, [json!("expired")], "{end}");
+        assert_eq!(member.asked.0.lock().len(), 1, "{end}");
+        let _ = member.acp.kill(&member.agent).await;
+    }
 }

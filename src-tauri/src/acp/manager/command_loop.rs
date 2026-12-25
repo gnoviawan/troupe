@@ -10,7 +10,7 @@ use crate::acp::legacy_models::{
 use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::{cancel_permissions, PendingElicitation};
+use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -964,18 +964,18 @@ pub(super) async fn run_command_loop(
                 // is in flight (M4). Story 3 replay contract: also reject while
                 // a replay window is open (a live turn must never overlap
                 // agent-replayed history — the window drops every update for
-                // the session before fan-out). `try_begin_turn` returns a
-                // cancel signal receiver when the turn may proceed.
+                // the session before fan-out) or the session is closing.
+                // `try_begin_turn` returns a cancel signal receiver when the
+                // turn may proceed.
                 let handles = driver_state.lock().try_begin_turn(&session_id.0);
                 let Some(handles) = handles else {
                     // Stable code matched by renderer `ACP_TURN_IN_PROGRESS_CODE`.
-                    // A rejection due to an open replay window or a held reopen
-                    // reservation intentionally surfaces through the same code:
-                    // the window is bounded by the reopen timeout, and the
-                    // renderer recovers the prompt to its queue so it flushes
-                    // once replay finishes.
+                    // A rejection due to an open replay window, a held reopen
+                    // reservation or a close intentionally surfaces through
+                    // the same code: the renderer recovers the prompt to its
+                    // queue and sends it once the session is free.
                     log::debug!(
-                        "[acp] session {} prompt rejected: turn active or reopen in flight (ACP_TURN_IN_PROGRESS)",
+                        "[acp] session {} prompt rejected: turn active, reopen in flight or closing (ACP_TURN_IN_PROGRESS)",
                         crate::logging::redact_session_id(&session_id.0)
                     );
                     let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
@@ -2164,6 +2164,7 @@ pub(super) async fn run_command_loop(
                         .block_task()
                         .await;
                     if result.is_ok() {
+                        let _reserved = ClosingReservation::new(&req_state, &session_id.0);
                         cancel_permissions(&req_state, &session_id.0).await;
                         let (closing, stopped_working) = {
                             let mut state = req_state.lock();

@@ -31,6 +31,7 @@ use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
 mod background_commands;
+mod closing;
 mod commands;
 mod drained;
 mod mode_switches;
@@ -45,6 +46,7 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
+pub(crate) use closing::ClosingReservation;
 pub(crate) use drained::{cancel_permissions, DrainedPermissions};
 pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
@@ -176,6 +178,9 @@ pub(crate) struct DriverState {
     /// reservation until ALL complete. Released on every outcome via
     /// [`ReopenReservation`]'s `Drop`.
     reopen_reservations: HashMap<String, usize>,
+    /// Sessions whose close or delete is cleaning up (see
+    /// [`ClosingReservation`]), with the number of guards.
+    closing: HashMap<String, usize>,
     /// Registration metadata captured at `session/new` for backend-ephemeral
     /// sessions, so `PromoteSession` can register durable metadata without
     /// trusting the client. Dropped on promotion (`unmark_ephemeral`) and on
@@ -810,10 +815,12 @@ impl DriverState {
     /// request is sent — can never collide with a live turn. Returns `false`
     /// — without reserving — when a prompt turn is already active: reopen and
     /// turn admission are mutually exclusive so a live turn's updates can
-    /// never be misclassified as replayed history and dropped. Prefer
-    /// [`ReopenReservation`] so the reservation is released on every outcome.
+    /// never be misclassified as replayed history and dropped. A closing
+    /// session is refused too: its cleanup would forget what the reopen set.
+    /// Prefer [`ReopenReservation`] so the reservation is released on every
+    /// outcome.
     pub(crate) fn try_begin_reopen_reservation(&mut self, session_id: &str) -> bool {
-        if self.active_turns.contains_key(session_id) {
+        if self.active_turns.contains_key(session_id) || self.closing.contains_key(session_id) {
             return false;
         }
         self.last_active.touch();
@@ -916,16 +923,18 @@ impl DriverState {
     /// a turn is already active for this session (concurrent turns are
     /// rejected), a replay window is open (a `session/load`/`session/resume`
     /// history replay is in flight — its updates are dropped before fan-out,
-    /// so a live turn must never overlap it), or a reopen reservation is held
+    /// so a live turn must never overlap it), a reopen reservation is held
     /// (an admitted reopen is preparing — e.g. reinstalling the durable
     /// writer — and will open its replay window immediately before the ACP
-    /// request; a turn must not slip in during that preparatory phase). Both
-    /// signals are created atomically so the notification callback can nudge
-    /// the idle deadline from the moment the turn starts.
+    /// request; a turn must not slip in during that preparatory phase), or
+    /// the session is closing (see [`ClosingReservation`]). Both signals are
+    /// created atomically so the notification callback can nudge the idle
+    /// deadline from the moment the turn starts.
     pub(crate) fn try_begin_turn(&mut self, session_id: &str) -> Option<TurnHandles> {
         if self.active_turns.contains_key(session_id)
             || self.replay_windows.contains_key(session_id)
             || self.reopen_reservations.contains_key(session_id)
+            || self.closing.contains_key(session_id)
         {
             return None;
         }

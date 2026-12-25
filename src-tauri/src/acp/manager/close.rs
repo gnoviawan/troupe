@@ -4,7 +4,7 @@
 //! `session_closed`.
 
 use super::*;
-use crate::acp::session::{cancel_permissions, BackgroundCommandList};
+use crate::acp::session::{cancel_permissions, BackgroundCommandList, ClosingReservation};
 
 /// How long a close waits for the cancelled turn to reach its terminator.
 const TURN_TERMINATOR_WAIT: Duration = Duration::from_millis(5_250);
@@ -31,13 +31,15 @@ pub(super) async fn await_turn_terminator(
 /// any turn bookkeeping, resolve its pending permissions, questions and
 /// elicitations as cancelled, and evict its host-plan registration. Returns
 /// whether the session was ephemeral (captured before the marks clear) and
-/// its emptied command list for [`announce_session_closed`].
+/// its emptied command list for [`announce_session_closed`]. No turn starts
+/// meanwhile.
 pub(super) async fn close_session_locally(
     state: &Mutex<DriverState>,
     plan_server: &crate::acp::host_mcp::parent::HostPlanServer,
     agent_id: &AgentId,
     session_id: &str,
 ) -> (bool, Option<BackgroundCommandList>) {
+    let _reserved = ClosingReservation::new(state, session_id);
     cancel_permissions(state, session_id).await;
     let closing = state.lock().begin_close_session(session_id);
     closing.pending.cancel_now();
