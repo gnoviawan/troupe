@@ -88,6 +88,9 @@ internal const val THINKING_ROW_KEY = "transcript:thinking"
 /** The key of the first row, which says where older history stands. */
 internal const val OLDER_ROW_KEY = "transcript:older"
 
+/** The list index of the first transcript row, under the older-history row. */
+private const val FIRST_ROW = 1
+
 /** The Edit and resend notice's list key. */
 internal const val EDITING_ROW_KEY = "transcript:editing"
 
@@ -105,6 +108,16 @@ internal class FollowState(rowCount: Int) {
 }
 
 /**
+ * Opens on the list's last row, so one layout fills the screen up from the live edge. A row further
+ * up would leave the end below the screen, and scrolling there would lay the list out again.
+ */
+@Composable
+internal fun rememberTranscriptListState(state: ChatTranscriptUiState): LazyListState {
+    val extras = listOf(state.thinking != null, state.editing).count { it }
+    return rememberLazyListState(initialFirstVisibleItemIndex = FIRST_ROW + state.rows.size + extras - 1)
+}
+
+/**
  * The transcript scroller (`ChatMessageList` + `MessageScroller`): a LazyColumn with stable keys
  * that opens at the live edge, follows a growing reply while pinned, lets go on the first upward
  * scroll, keeps its place when older rows are prepended, and shows the older-history row, the jump
@@ -117,7 +130,7 @@ internal fun TranscriptList(
     onEvent: (TranscriptEvent) -> Unit,
     row: @Composable (TranscriptRow) -> Unit,
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState(initialFirstVisibleItemIndex = (state.rows.size - 1).coerceAtLeast(0)),
+    listState: LazyListState = rememberTranscriptListState(state),
 ) {
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
@@ -155,11 +168,8 @@ internal fun TranscriptList(
         }
     }
 
-    val fits by remember(listState) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo) } }
-    var outgrown by remember { mutableStateOf(false) }
-    if (!fits) outgrown = true
-    val older = TranscriptFollow.olderRow(state.olderHistory, fits, atLiveEdge = follow.pinned, outgrown = outgrown)
-    val rowsStart by rememberUpdatedState(if (older != null) 1 else 0)
+    val fits = remember(listState) { derivedStateOf { TranscriptFollow.contentFits(listState.layoutInfo) } }
+    val outgrown = remember { mutableStateOf(false) }
 
     // Keep the reader's place when the first visible row is re-keyed by a prepended page (see
     // `anchorAfterRekey`): otherwise the list stays at index 0, jumps to the top of the new page
@@ -170,22 +180,21 @@ internal fun TranscriptList(
         if (old.isNotEmpty() && !follow.pinned) {
             val new = rows.map { it.key }
             Snapshot.withoutReadObservation {
-                val first = listState.firstVisibleItemIndex - shown.start
+                val first = listState.firstVisibleItemIndex - FIRST_ROW
                 if (first >= 0) {
                     TranscriptFollow.anchorAfterRekey(old, new, first)?.let { index ->
-                        listState.requestScrollToItem(rowsStart + index, listState.firstVisibleItemScrollOffset)
+                        listState.requestScrollToItem(FIRST_ROW + index, listState.firstVisibleItemScrollOffset)
                     }
                 } else {
                     TranscriptFollow.landedBelow(old, new)?.let { index ->
-                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == shown.start }?.offset ?: 0
-                        listState.requestScrollToItem(rowsStart + index, -top)
+                        val top = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == FIRST_ROW }?.offset ?: 0
+                        listState.requestScrollToItem(FIRST_ROW + index, -top)
                     }
                 }
             }
         }
     }
     shown.rows = rows
-    shown.start = rowsStart
 
     // Open at the live edge, then follow every change while pinned.
     LaunchedEffect(listState) {
@@ -197,6 +206,7 @@ internal fun TranscriptList(
             // list while its last row stays the same, and the live edge must stay in view.
             listOf(info.totalItemsCount, last?.index ?: -1, last?.size ?: 0, info.viewportEndOffset, listState.canScrollForward)
         }.collect {
+            if (!fits.value) outgrown.value = true
             // Folding a turn can bring the end up to a reader who had let go of it.
             if (!listState.canScrollForward) follow.pinned = true
             if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) listState.scrollToEnd()
@@ -216,7 +226,7 @@ internal fun TranscriptList(
     LaunchedEffect(listState, state.olderHistory) {
         snapshotFlow {
             TranscriptFollow.shouldLoadOlder(
-                firstVisibleRow = listState.firstVisibleItemIndex - rowsStart,
+                firstVisibleRow = listState.firstVisibleItemIndex - FIRST_ROW,
                 scrollable = listState.canScrollForward || listState.canScrollBackward,
                 pinned = follow.pinned,
                 history = state.olderHistory,
@@ -242,8 +252,11 @@ internal fun TranscriptList(
                     // No live region: the shell announces turn events itself (`aria-live="off"` on the phone).
                     .nestedScroll(connection),
             ) {
-                if (older != null) {
-                    item(key = OLDER_ROW_KEY, contentType = OLDER_ROW_KEY) { OlderHistoryRow(older, onLoad = { onEvent(TranscriptEvent.LoadOlder) }) }
+                // Always row 0, empty when it has nothing to say: the rows keep their indexes, and what
+                // it reads of the scroll recomposes it alone, only while it is on screen.
+                item(key = OLDER_ROW_KEY, contentType = OLDER_ROW_KEY) {
+                    TranscriptFollow.olderRow(state.olderHistory, fits.value, atLiveEdge = follow.pinned, outgrown = outgrown.value)
+                        ?.let { OlderHistoryRow(it, onLoad = { onEvent(TranscriptEvent.LoadOlder) }) }
                 }
                 items(rows, key = { it.key }, contentType = { it::class }) { item -> row(item) }
                 state.thinking?.let { thinking ->
@@ -273,10 +286,9 @@ internal fun TranscriptList(
     }
 }
 
-/** The rows the list last composed and the index they [start] at; not state, only compared on the next composition. */
+/** The rows the list last composed; not state, only compared on the next composition. */
 private class ShownRows {
     var rows: List<TranscriptRow>? = null
-    var start = 0
 }
 
 /** `h-6` gradient from `terminal-bg` to transparent (`ChatMessageList.tsx:557-558`). */

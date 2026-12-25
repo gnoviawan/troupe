@@ -90,7 +90,7 @@ internal object TranscriptFollow {
 
     /**
      * What the list's first row says about older history (the states of `OlderHistoryBanner.tsx:23-44`),
-     * or null for no such row. It is a row, so it covers none and shows only at the real top. With
+     * or null for an empty one. It is a row, so it covers none and shows only at the real top. With
      * older pages left, a list whose rows [fits] the screen offers "Load more" (v2 G3): it can never
      * reach the top by scrolling, so [shouldLoadOlder] never fires, and neither does it at the live
      * edge. Else the page loads as the reader gets there. A chat that never outgrew the screen
