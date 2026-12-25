@@ -228,6 +228,14 @@ fn a_pie_with_many_slices_counts_the_small_ones_together() {
 }
 
 #[test]
+fn a_formula_draws_in_a_card_and_an_empty_one_is_left_out() {
+    let rt = drawn(r#"root = Col([Math("E = mc^2"), Text([Text("so"), Math("c^2", true)]), Markdown("Then $$x$$")])"#);
+    assert!(shows(&rt, "so") && !says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+    let rt = drawn(r#"root = Col([Math(""), Text("Kept")])"#);
+    assert!(says(&rt, "Kept"), "{:?}", texts(&rt));
+}
+
+#[test]
 fn a_drawing_places_its_labels_in_its_own_units() {
     let rt = drawn(
         "root = Svg([Rect(0, 0, 200, 100, \"surface\"), G([Circle(20, 20, 10, \"#f00\")], \"translate(10 0)\"), Path(\"M0 0 L10 10\", null, \"info\"), SvgText(\"left\", 0, 50), SvgText(\"middle\", 100, 50, 12, null, \"middle\")], \"0 0 200 100\", \"Two labels\", 400)",

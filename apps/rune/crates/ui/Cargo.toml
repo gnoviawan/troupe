@@ -13,7 +13,7 @@ model = { path = "../model" }
 troupe-fuzzy = { path = "../../../../crates/troupe-fuzzy" }
 troupe-term = { path = "../term" }
 troupe-editor = { path = "../editor" }
-rune-kit = { workspace = true, features = ["chart", "markdown", "mermaid", "syntax"] }
+rune-kit = { workspace = true, features = ["chart", "markdown", "math", "mermaid", "syntax"] }
 # OpenUI Lang, the text an ```openui fence holds. Parser and evaluator only: it draws nothing and
 # reaches no network. Vendored for the web bundle's size (`vendor/openui-lang/README.md`).
 openui-lang = { path = "../../vendor/openui-lang" }

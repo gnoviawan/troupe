@@ -76,7 +76,7 @@ impl State {
 
     /// Each frame: closes a full-window table or diagram, reads the skill index, drops a prompt
     /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go.
-    /// Cards' countdowns move here too. Returns whether anything changed, and when the tick wants
+    /// Cards' countdowns move here too, and their formulas draw once ready. Returns whether anything changed, and when the tick wants
     /// to run next.
     pub(crate) fn selection_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
@@ -89,7 +89,7 @@ impl State {
             self.session.chat.selection.drop_held();
         }
         let (cards_changed, next_card) = self.cards_tick(self.now);
-        (changed | cards_changed, next_card)
+        (changed | cards_changed | self.formulas.changed(), next_card)
     }
 
     /// The transcript's selection changed. A clear while the pointer is on the button keeps it

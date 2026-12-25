@@ -140,6 +140,7 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
         cards: crate::chat_cards::hooks(s, session),
+        formulas: false,
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(copied(s)),
         on_table_download_menu: Some(Rc::new({

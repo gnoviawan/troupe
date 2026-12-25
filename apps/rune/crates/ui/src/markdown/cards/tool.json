@@ -152,6 +152,9 @@
     },
     "G": {
       "signature": "G(children: (Circle | Ellipse | Rect | Line | Path | Polyline | Polygon | SvgText)[], transform?: string, opacity?: number)"
+    },
+    "Math": {
+      "signature": "Math(tex: string, inline?: boolean)"
     }
   },
   "schema": {
@@ -305,6 +308,9 @@
       },
       "G": {
         "$ref": "#/$defs/G"
+      },
+      "Math": {
+        "$ref": "#/$defs/Math"
       }
     },
     "$defs": {
@@ -1819,6 +1825,20 @@
         "required": ["children"],
         "additionalProperties": false,
         "description": "Group; transform like \"rotate(30 50 50)\" or \"translate(10 0)\"; one with the wrong number of arguments is dropped."
+      },
+      "Math": {
+        "type": "object",
+        "properties": {
+          "tex": {
+            "type": "string"
+          },
+          "inline": {
+            "type": "boolean"
+          }
+        },
+        "required": ["tex"],
+        "additionalProperties": false,
+        "description": "LaTeX formula, e.g. Math(\"E = mc^2\"); inline true to sit in a Text list."
       }
     },
     "functions": {

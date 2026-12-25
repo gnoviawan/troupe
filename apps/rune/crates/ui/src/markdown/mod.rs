@@ -14,6 +14,7 @@
 mod cards;
 mod chips;
 mod fences;
+mod formulas;
 mod gallery;
 mod highlight;
 mod links;
@@ -57,6 +58,9 @@ use std::rc::Rc;
 
 use rune::{El, Image, col, el, row, text};
 use rune_kit::Markdown;
+/// One window's part in the formulas its cards draw off the UI thread: its waker for when one is
+/// ready, and whether any became ready since it last asked. Keep one per window.
+pub use rune_kit::math::Client as Formulas;
 use theme::Tokens;
 use theme::icons as i;
 
@@ -178,6 +182,8 @@ pub struct Hooks<S> {
     /// The body's size and line, where a surface sets its own (the subagent detail's 15/24);
     /// None keeps the chat's.
     pub body_font: Option<rune::TextStyle>,
+    /// Whether TeX between `$$` or in a `math` fence draws as a formula. A card's own text does.
+    pub formulas: bool,
 }
 
 /// How a chat reply's images resolve and open.
@@ -234,6 +240,7 @@ impl<S> Clone for Hooks<S> {
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
             body_font: self.body_font,
+            formulas: self.formulas,
         }
     }
 }
@@ -261,6 +268,7 @@ impl<S> Default for Hooks<S> {
             scope: Rc::from(""),
             href_as_written: false,
             body_font: None,
+            formulas: false,
         }
     }
 }
@@ -389,6 +397,7 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     let link = hooks.on_link.clone();
     let as_written = hooks.href_as_written;
     let images = hooks.images.clone();
+    let formulas = rune_kit::math::may_have_math(&src);
     let mut md = Markdown::new(src)
         .streaming(streaming)
         .on_link_tx(move |s: &mut S, url: &str, tx: &mut rune::Tx| {
@@ -398,6 +407,9 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if formulas {
+        md = if hooks.formulas { formulas::drawn(md, t.colors.muted_foreground) } else { formulas::as_text(md) };
+    }
     if let Some(secondary) = hooks.on_link_secondary.clone() {
         md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
             secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)

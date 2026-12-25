@@ -800,6 +800,8 @@ pub struct State {
     pub updater: model::updater::Updater,
     /// The window's waker, kept for `reload`.
     pub(crate) waker: Option<Waker>,
+    /// This window's part in the formulas its cards draw.
+    pub(crate) formulas: ui::markdown::Formulas,
     /// The other computers this window has shown, parked with their links.
     pub(crate) fleet: fleet::Fleet,
 }
@@ -943,6 +945,7 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
+            formulas: ui::markdown::Formulas::default(),
             fleet: fleet::Fleet::default(),
         };
         // The Rune client draws the server's browser pane on desktop and on the
@@ -1118,6 +1121,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
+    state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
     if let Some(config) = config {

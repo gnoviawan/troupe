@@ -36,6 +36,7 @@ use rune::{El, Tx, col, text};
 use theme::Tokens;
 
 use super::{Hooks, Live, fences};
+pub(super) use draw::fence;
 pub use view::{CardAsk, CardEdit, CardRun, CardView, Float, Slot, Typed};
 use crate::base::shimmer_text::shimmer_text;
 use crate::type_::{TEXT_SM, TEXT_XS};
@@ -170,7 +171,7 @@ pub(super) fn fenced<S: 'static>(t: &'static Tokens, key: &str, src: &str, live:
     let (root, evaluated) = page.runtime.tree();
     let problems: Vec<&Problem> = page.problems.iter().chain(&evaluated).collect();
     let pen = draw::Pen::new(t, key, program, &page, &view, streaming, hooks, cards);
-    let drawn = root.and_then(|root| pen.element(&root, "0"));
+    let drawn = root.and_then(|root| super::probe::with_formulas(key, || pen.element(&root, "0")));
     let card = |body: El| col().role("group").label("Card").w_full().min_w(0.0).my(8.0).gap(8.0).child(body);
     if live.parse {
         return Some(card(drawn.unwrap_or_else(|| shimmer_text(t, "Drawing the card", TEXT_SM, false))));
