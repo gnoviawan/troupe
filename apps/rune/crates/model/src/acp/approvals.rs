@@ -375,6 +375,7 @@ impl State {
     }
 
     pub(crate) fn on_question_cancelled(&mut self, event: QuestionCancelledEvent) {
+        self.note_request_closed(&event.question_id);
         self.pending_questions.remove(&event.question_id);
     }
 

@@ -175,12 +175,10 @@ impl State {
             }
         }
         self.drop_unlisted_permissions(session_id, &listed);
-        // An answer still out for an approval the host no longer waits for must not bring its card
-        // back.
-        let approval = |id: &str| !id.starts_with(model::acp::approvals::HOST_TICKET_PREFIX);
-        for (id, _) in answering.iter().filter(|(id, chat)| *chat == session_id && approval(id) && !listed.contains(*id)) {
-            self.session.chat.acp.note_request_closed(id);
-        }
+        // Its list has no browser or Computer Use requests.
+        let mut approvals = answering;
+        approvals.retain(|id, _| !id.starts_with(model::acp::approvals::HOST_TICKET_PREFIX));
+        self.note_unlisted_closed(session_id, &approvals, &listed);
         let restored = events.len();
         for event in events {
             self.acp_step(Event::PermissionRequest(event, None));

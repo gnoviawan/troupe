@@ -30,7 +30,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains(id) {
+            if answering.contains_key(id) {
                 continue;
             }
             match serde_json::from_value::<QuestionRequestEvent>(raw) {
@@ -44,6 +44,7 @@ impl State {
         if dropped > 0 {
             log::info!("[chat] dropped {dropped} pending question(s) the host no longer holds");
         }
+        self.note_unlisted_closed(session_id, &answering, &listed);
         let restored = events.len();
         for event in events {
             self.acp_step(Event::QuestionRequest(event, None));
@@ -68,7 +69,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains(id) {
+            if answering.contains_key(id) {
                 continue;
             }
             match serde_json::from_value::<ElicitationRequestEvent>(raw) {
@@ -82,6 +83,7 @@ impl State {
         if dropped > 0 {
             log::info!("[chat] dropped {dropped} pending elicitation(s) the host no longer holds");
         }
+        self.note_unlisted_closed(session_id, &answering, &listed);
         let restored = events.len();
         for event in events {
             self.acp_step(Event::ElicitationRequest(event, None));
