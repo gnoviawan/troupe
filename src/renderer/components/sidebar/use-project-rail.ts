@@ -1,6 +1,7 @@
 import { useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAgentChatProjectSignals } from '@/hooks/use-agent-chat-attention'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { leaveQuickChatView } from '@/lib/no-project-chat'
 import { openChatInOtherProject } from '@/lib/open-agent-chat'
 import { leaveSshWorkspaceIfOpen } from '@/stores/ssh-store'
@@ -61,6 +62,7 @@ export function useProjectRail({
     (projectId: string) => {
       const sessionId = firstNeedsYouSessionId[projectId]
       if (sessionId && projectId === activeProjectId) {
+        chatOpenAsked(sessionId)
         leaveSshWorkspaceIfOpen()
         leaveQuickChatView('project-rail.needs-you')
         useWorkspaceStore.getState().addAgentChatTab(sessionId)

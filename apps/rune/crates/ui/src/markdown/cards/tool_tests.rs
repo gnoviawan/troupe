@@ -246,6 +246,53 @@ fn a_drawing_places_its_labels_in_its_own_units() {
     assert!(rt.elements().iter().any(|e| e.label.as_deref() == Some("Two labels")));
 }
 
+/// The drawing named "A wheel", and the label "Hub" in it.
+fn hub(shapes: &str, rest: &str) -> ([f32; 4], [f32; 4]) {
+    let rt = drawn(&format!("root = Col([Svg([{shapes}], \"0 0 100 100\", \"A wheel\", {rest}), Text(\"Under it\")])"));
+    let picture = rt.elements().into_iter().find(|e| e.role == "image" && e.label.as_deref() == Some("A wheel")).expect("the drawing").rect;
+    (picture, rect(&rt, "Hub"))
+}
+
+#[test]
+fn a_label_is_as_large_as_its_drawing_and_its_group_make_it() {
+    let (picture, words) = hub("SvgText(\"Hub\", 50, 50, 10)", "100");
+    assert!((picture[2] - 100.0).abs() < 1.0 && (words[3] - 12.0).abs() < 1.0, "{picture:?} {words:?}");
+    assert!((words[0] - picture[0] - 50.0).abs() < 1.0, "{picture:?} {words:?}");
+    let (picture, words) = hub("G([SvgText(\"Hub\", 10, 10, 10)], \"scale(2)\")", "100");
+    assert!((words[3] - 24.0).abs() < 1.0 && (words[0] - picture[0] - 20.0).abs() < 1.0, "{picture:?} {words:?}");
+}
+
+#[test]
+fn a_label_outside_its_drawing_stays_there() {
+    let (picture, words) = hub("SvgText(\"Hub\", -5, 50, 10)", "100");
+    assert!((words[0] - picture[0] + 5.0).abs() < 1.0, "{picture:?} {words:?}");
+}
+
+#[test]
+fn a_drawing_takes_the_height_it_states_and_stays_in_the_middle() {
+    let (picture, words) = hub("SvgText(\"Hub\", 0, 50, 10)", "200, 80");
+    assert!((picture[2] - 200.0).abs() < 1.0 && (picture[3] - 80.0).abs() < 1.0, "{picture:?}");
+    assert!((words[0] - picture[0] - 60.0).abs() < 1.0, "80 px of units in the middle of 200: {picture:?} {words:?}");
+}
+
+#[test]
+fn a_path_too_long_to_draw_is_said_to_be_left_out() {
+    let rt = drawn(&format!("root = Svg([Circle(5, 5, 5), Path(\"M0 0{}\")], \"0 0 10 10\")", " L1 1".repeat(4100)));
+    assert!(is_card(&rt) && says(&rt, BROKEN_NOTE), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_chart_without_columns_named_puts_names_along_the_axis() {
+    let rt = drawn("root = Chart(\"pie\", [{sales: \"30\", month: \"Jan\"}, {sales: \"10\", month: \"Feb\"}])");
+    assert!(says(&rt, "Jan") && says(&rt, "75%"), "{:?}", texts(&rt));
+}
+
+#[test]
+fn a_pie_of_huge_values_still_has_shares() {
+    let rt = drawn("root = Chart(\"pie\", [{n: \"a\", v: \"3e38\"}, {n: \"b\", v: \"3e38\"}], \"n\", [\"v\"], \"percent\")");
+    assert_eq!(texts(&rt).iter().filter(|t| *t == "50%").count(), 2, "{:?}", texts(&rt));
+}
+
 #[test]
 fn a_huge_drawing_is_cut_off() {
     let rt = drawn("root = Svg(@Each(@Range(1, 1500), \"n\", Circle(n, n, 1)), \"0 0 10 10\")");

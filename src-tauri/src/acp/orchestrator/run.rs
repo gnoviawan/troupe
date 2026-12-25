@@ -589,6 +589,7 @@ pub use super::outcomes::{
 pub(crate) struct Starting {
     pub(crate) root: String,
     pub(crate) parent_agent: AgentId,
+    pub(crate) parent_run: Option<RunId>,
     pub(crate) cancel: tokio_util::sync::CancellationToken,
 }
 
@@ -703,9 +704,7 @@ impl RunLedger {
                     .enumerate()
                     .filter_map(|(order, id)| {
                         let run = self.runs.get(id).filter(|run| {
-                            !run.is_live()
-                                && !run.is_interrupted()
-                                && !self.starting.contains_key(id)
+                            !self.is_working(id) && !self.works_below(&run.run)
                         })?;
                         Some(((run.ended_at_ms(), order), id))
                     })
@@ -719,6 +718,13 @@ impl RunLedger {
                 ids.retain(|id| *id != victim);
             }
         }
+    }
+
+    /// Whether a run below `run` still works: a stop above it finds that run
+    /// through this one.
+    fn works_below(&self, run: &RunId) -> bool {
+        let family = self.with_descendants(run);
+        family.iter().skip(1).any(|below| self.is_working(below))
     }
 
     fn settled_of_root(&self, root: &str) -> usize {

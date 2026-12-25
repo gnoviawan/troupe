@@ -346,7 +346,7 @@ impl State {
         self.troupe_connect.url_customized = true;
         self.troupe_connect.model.set_connect_url(&raw);
         let normalized = self.troupe_connect.model.connect_url.clone();
-        self.troupe_connect.url_edit = TextEdit::new(&normalized);
+        self.troupe_connect.url_edit.replace_text(&normalized);
         if normalized != prev_url {
             self.troupe_connect.oauth_poll = None;
             self.troupe_connect.remote_connect_repos.clear();
@@ -446,7 +446,7 @@ impl State {
         if token.is_empty() {
             return;
         }
-        self.troupe_connect.token_edit = TextEdit::new("");
+        self.troupe_connect.token_edit.clear();
         self.troupe_connect_start_token_login(json!({ "githubToken": token }));
     }
 
@@ -518,11 +518,10 @@ impl State {
                     Ok(value) => {
                         if let Ok(status) = serde_json::from_value::<ConnectLinkStatus>(value) {
                             if self.troupe_connect.workspace_edit.text.is_empty() {
-                                self.troupe_connect.workspace_edit =
-                                    TextEdit::new(&status.workspace_root);
+                                self.troupe_connect.workspace_edit.replace_text(&status.workspace_root);
                             }
                             if self.troupe_connect.name_edit.text.is_empty() {
-                                self.troupe_connect.name_edit = TextEdit::new(&status.display_name);
+                                self.troupe_connect.name_edit.replace_text(&status.display_name);
                             }
                             let preserve_url = self.troupe_connect.url_dirty
                                 || self.troupe_connect.url_customized

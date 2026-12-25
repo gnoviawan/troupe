@@ -2,7 +2,7 @@
 //! (`PrivacyParts.tsx`). The state is `privacy`.
 
 use model::privacy::{Change, Choice, OffReason, copy};
-use rune::{El, Span, Tx, col, row, text};
+use rune::{El, Link, PillStyle, Span, Tx, col, row, text};
 use theme::Tokens;
 use ui::settings::{StatusTone, Tone, card, described, notice, setting, status_word, switch_row_with, toned_notice, toned_notice_with};
 use ui::type_::{MONO_XS, TEXT_XS, TEXT_XS_RELAXED};
@@ -43,7 +43,15 @@ pub(crate) fn retry_notice(t: &'static Tokens, key: &str, words: &str, disabled:
     toned_notice_with(t, key, Tone::Danger, words, Some(again))
 }
 
-pub(crate) fn docs_link(t: &'static Tokens, finger: bool) -> El {
+fn open_docs(tx: &mut Tx) {
+    if tx.open_url(copy("docs.url")).is_err() {
+        log::warn!("[privacy] could not open the telemetry docs");
+    }
+}
+
+/// The docs link on a line of its own, tall enough for a finger. A link inside a sentence takes
+/// presses on its letters only.
+fn docs_row(t: &'static Tokens) -> El {
     let c = &t.colors;
     let words = copy("docs.link");
     let link = row()
@@ -55,26 +63,61 @@ pub(crate) fn docs_link(t: &'static Tokens, finger: bool) -> El {
         .focusable(true)
         .focus_ring(2.0, 0.0, c.focus_ring)
         .press_on_return()
-        .on_press(|_: &mut State, tx: &mut Tx| {
-            if tx.open_url(copy("docs.url")).is_err() {
-                log::warn!("[privacy] could not open the telemetry docs");
-            }
-        });
-    touch(link, finger)
+        .on_press(|_: &mut State, tx: &mut Tx| open_docs(tx));
+    touch(link, true)
 }
 
-fn with_code(t: &Tokens, ink: rune::Color, parts: &[(&str, bool)]) -> El {
+#[derive(Clone, Copy)]
+pub(crate) enum Part<'a> {
+    Words(&'a str),
+    Code(&'a str),
+    DocsLink,
+}
+
+/// One paragraph of `parts` with a space between them, as the web lays out text, `<Code>` and
+/// `<PrivacyDocsLink>`.
+fn sentence(t: &Tokens, ink: rune::Color, parts: &[Part<'_>]) -> El {
     let c = &t.colors;
-    let mut words = String::new();
-    let mut spans = Vec::new();
-    for (part, code) in parts {
+    let chip = PillStyle::new().bg(c.muted).fg(c.foreground).radius(4.0).pad_x(4.0).margin_x(0.0);
+    let (mut words, mut spans, mut chips, mut links) = (String::new(), Vec::new(), Vec::new(), Vec::new());
+    for part in parts {
+        if !words.is_empty() {
+            words.push(' ');
+        }
         let start = words.len();
-        words.push_str(part);
-        if *code {
-            spans.push(Span::new(start, words.len()).mono().color(c.foreground).bg(c.muted, 2.0));
+        words.push_str(match *part {
+            Part::Words(words) | Part::Code(words) => words,
+            Part::DocsLink => copy("docs.link"),
+        });
+        let range = start..words.len();
+        match part {
+            Part::Words(_) => {}
+            Part::Code(_) => {
+                spans.push(Span::new(range.start, range.end).mono());
+                chips.push((range, chip));
+            }
+            Part::DocsLink => {
+                spans.push(Span::new(range.start, range.end).color(c.foreground).underline(c.foreground));
+                links.push(Link::new(range, copy("docs.url")));
+            }
         }
     }
-    text(words).font(TEXT_XS_RELAXED).color(ink).wrap().spans(spans)
+    let line = text(words).font(TEXT_XS_RELAXED).color(ink).wrap().spans(spans).pills(chips);
+    links.into_iter().fold(line, El::link).on_link(|_: &mut State, _, tx: &mut Tx| open_docs(tx))
+}
+
+/// A muted paragraph that ends in the docs link.
+pub(crate) fn sentence_with_docs(t: &'static Tokens, parts: &[Part<'_>], finger: bool) -> El {
+    let mut parts = parts.to_vec();
+    if !finger {
+        parts.push(Part::DocsLink);
+    }
+    col()
+        .w_full()
+        .gap(4.0)
+        .items_start()
+        .child(sentence(t, t.colors.muted_foreground, &parts))
+        .children(finger.then(|| docs_row(t)))
 }
 
 pub(crate) fn off_row(t: &'static Tokens, reason: &OffReason) -> El {
@@ -88,10 +131,10 @@ pub(crate) fn off_row(t: &'static Tokens, reason: &OffReason) -> El {
         .items_start()
         .child(row().pt(2.0).child(status_word(t, "telemetry-off-word", StatusTone::Warning, copy("off.word"), false)))
         .child(
-            with_code(
+            sentence(
                 t,
                 t.colors.secondary_foreground,
-                &[(copy("off.before"), false), (" ", false), (&reason.code, true), (" ", false), (reason.text, false)],
+                &[Part::Words(copy("off.before")), Part::Code(&reason.code), Part::Words(reason.text)],
             )
             .grow(1.0)
             .min_w(0.0),
@@ -176,30 +219,14 @@ fn install_row(t: &'static Tokens, install_id: &str, locked: bool, finger: bool)
 }
 
 fn footnote(t: &'static Tokens, finger: bool) -> El {
-    let c = &t.colors;
-    col()
-        .key("privacy-footnote")
-        .w_full()
-        .pt(24.0)
-        .gap(4.0)
-        .items_start()
-        .border_sides([0.5, 0.0, 0.0, 0.0], c.border)
-        .child(with_code(
-            t,
-            c.muted_foreground,
-            &[
-                (copy("footnote.before"), false),
-                (" ", false),
-                ("DO_NOT_TRACK=1", true),
-                (" ", false),
-                (copy("footnote.or"), false),
-                (" ", false),
-                ("TROUPE_TELEMETRY=off", true),
-                (" ", false),
-                (copy("footnote.after"), false),
-            ],
-        ))
-        .child(docs_link(t, finger))
+    let words = [
+        Part::Words(copy("footnote.before")),
+        Part::Code("DO_NOT_TRACK=1"),
+        Part::Words(copy("footnote.or")),
+        Part::Code("TROUPE_TELEMETRY=off"),
+        Part::Words(copy("footnote.after")),
+    ];
+    sentence_with_docs(t, &words, finger).key("privacy-footnote").pt(24.0).border_sides([0.5, 0.0, 0.0, 0.0], t.colors.border)
 }
 
 #[cfg(test)]

@@ -46,7 +46,7 @@ pub(super) fn load_jsonl_after(
     let mut corrupt = false;
     let mut unordered = false;
     let mut later_seq = u64::MAX;
-    let bytes_read = scan_lines_backward(&mut file, end, 0, |line, _terminated| {
+    let bytes_read = scan_lines_backward(&mut file, end, 0, |line, terminated| {
         // The envelope probe skips the payload, so the stop line (often one
         // large tool output) is never materialized.
         let Some(probe) = probe_record(line, session_id) else {
@@ -59,7 +59,13 @@ pub(super) fn load_jsonl_after(
         }
         later_seq = probe.seq;
         if probe.seq <= cursor {
-            return ControlFlow::Break(());
+            // The order check doesn't cover an unterminated last line, so it
+            // proves nothing about the lines before it: compare the next one.
+            return if terminated {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            };
         }
         match serde_json::from_slice::<PersistedEventRecord>(line) {
             Ok(record)
@@ -159,7 +165,8 @@ fn file_identity(_file: &fs::File, _metadata: &fs::Metadata) -> FileIdentity {
 /// scan's `scan_tool_log` (`Unordered` on seq 0 or a seq not above the one
 /// before). A line whose seq cannot be read counts as out of order, so the
 /// full read runs and fails closed on it. An unterminated last line is left
-/// unchecked; the backward read visits it first and fails closed there.
+/// unchecked; the backward read visits it first, fails closed on a corrupt
+/// one and never stops there.
 fn log_is_ordered(
     file: &mut fs::File,
     path: &Path,

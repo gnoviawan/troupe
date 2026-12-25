@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::harmless::{is_plain_argument, known_tool, FileArguments, KnownTool};
 use super::requests::{ApprovalRequest, RequestState};
 use super::store::now_ms;
 use super::tool_name::{bare_delete_verb, deletes, deletes_as, on_public_network, posts_as, posts_publicly, word_parts};
@@ -19,6 +20,20 @@ pub struct RuleMatch {
     pub kind: Option<String>,
 }
 
+impl RuleMatch {
+    /// What a rule made from `request` matches.
+    pub(super) fn of(request: &ApprovalRequest) -> Self {
+        Self { tool_name: request.tool_name.clone(), mcp_server: request.mcp_server.clone(), kind: request.kind.clone() }
+    }
+
+    pub(super) fn covers(&self, request: &ApprovalRequest) -> bool {
+        (self.tool_name.is_some() || self.mcp_server.is_some())
+            && self.tool_name.as_ref().is_none_or(|v| request.tool_name.as_ref() == Some(v))
+            && self.mcp_server.as_ref().is_none_or(|v| request.mcp_server.as_ref() == Some(v))
+            && self.kind.as_ref().is_none_or(|v| request.kind.as_ref() == Some(v))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApprovalRule {
@@ -32,15 +47,16 @@ pub struct ApprovalRule {
     pub uses: u64,
     pub last_used_at: Option<u64>,
     pub enabled: bool,
+    /// Made from an offer of the host (`super::offers`), not by a person's own
+    /// hand. It never covers what [`ApprovalRequest::beyond_offer`] marks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub offered: bool,
 }
 
 impl ApprovalRule {
     pub fn matches(&self, request: &ApprovalRequest) -> bool {
-        self.enabled && request.member_id.as_deref() == Some(&self.member_id)
-            && (self.matcher.tool_name.is_some() || self.matcher.mcp_server.is_some())
-            && self.matcher.tool_name.as_ref().is_none_or(|v| request.tool_name.as_ref() == Some(v))
-            && self.matcher.mcp_server.as_ref().is_none_or(|v| request.mcp_server.as_ref() == Some(v))
-            && self.matcher.kind.as_ref().is_none_or(|v| request.kind.as_ref() == Some(v))
+        self.enabled && request.member_id.as_deref() == Some(&self.member_id) && self.matcher.covers(request)
+            && !(self.offered && request.beyond_offer)
     }
 }
 
@@ -72,11 +88,21 @@ pub struct GuardContext {
     /// The call is for one of the host's own tools that never ask
     /// ([`never_asks`](super::host_tools::never_asks)).
     pub own_tool: bool,
+    /// Every file the call names is in the folder of the chat, and none can
+    /// allow commands or steer the member (`acp::session::tool_policy`).
+    pub in_own_folder: bool,
+    /// An app's tool gets an argument that is not on the list of plain ones,
+    /// see [`is_plain_argument`].
+    holds_unknown: bool,
+    /// What the arguments say to one of the agent's own file tools.
+    file: FileArguments,
+    /// The arguments choose what the tool does, whatever they say.
+    names_action: bool,
     /// The arguments name a delete, as in `{tool_slug: "GMAIL_DELETE_MESSAGE"}`.
     names_delete: bool,
     /// Delete words that are a whole action, as in `{action: "remove"}`. What
     /// they act on is in the tool's name.
-    delete_verbs: Vec<&'static str>,
+    delete_verbs: BTreeSet<&'static str>,
     /// What the arguments ask the tool to do, as in `{action: "create"}` or
     /// `{tool_slug: "TWITTER_CREATE_POST"}`. Whether that posts publicly is
     /// judged with the tool's name.
@@ -86,8 +112,24 @@ pub struct GuardContext {
 impl GuardContext {
     pub fn from_raw(raw: Option<&Value>) -> Self {
         let mut context = Self { known: raw.is_some(), many_recipients: raw.is_some_and(many_recipients), payment_title: false, preview: super::requests::preview(raw), ..Self::default() };
-        if let Some(raw) = raw { context.note_actions(raw); }
+        if let Some(raw) = raw {
+            context.holds_unknown = !raw.is_object();
+            context.file = FileArguments::of(raw);
+            context.note_actions(raw);
+        }
         context
+    }
+
+    /// Adds what arguments the agent sent `earlier` for the same call say, so
+    /// that emptier ones do not hide it.
+    pub fn keep(&mut self, earlier: &Self) {
+        self.many_recipients |= earlier.many_recipients;
+        self.holds_unknown |= earlier.holds_unknown;
+        self.file = self.file.max(earlier.file);
+        self.names_action |= earlier.names_action;
+        self.names_delete |= earlier.names_delete;
+        self.delete_verbs.extend(&earlier.delete_verbs);
+        self.actions.extend(earlier.actions.iter().cloned());
     }
 
     /// Look for actions and tool names in the arguments of a generic tool.
@@ -96,10 +138,15 @@ impl GuardContext {
         match raw {
             Value::Object(map) => {
                 // `{name, arguments}` is a call of the tool `name`.
-                let call = ["arguments", "args", "input", "params", "parameters"].iter().any(|key| map.contains_key(*key));
+                let call = ARGUMENT_KEYS.iter().any(|key| map.contains_key(*key));
                 for (key, value) in map {
                     // An action may be spelled out ("Delete Event"), a sentence is not one.
                     let longest = if action_key(key) { 3 } else { usize::from(call && key == "name") };
+                    self.names_action |= longest > 0;
+                    let is_known = if longest > 0 { value.is_string() }
+                        else if ARGUMENT_KEYS.contains(&key.as_str()) { value.is_object() }
+                        else { is_plain_argument(key, value) };
+                    self.holds_unknown |= !is_known;
                     if longest > 0 {
                         let several = value.as_array().into_iter().flatten().filter_map(Value::as_str);
                         for action in value.as_str().into_iter().chain(several) { self.note_action(action, longest); }
@@ -113,17 +160,30 @@ impl GuardContext {
     }
 
     fn note_action(&mut self, action: &str, longest: usize) {
-        if action.len() > 128 || action.split_whitespace().count() > longest { return; }
+        if action.len() > 128 || action.split_whitespace().count() > longest {
+            self.holds_unknown = true;
+            return;
+        }
         self.actions.insert(action.to_string());
         match bare_delete_verb(action) {
-            Some(verb) if !self.delete_verbs.contains(&verb) => self.delete_verbs.push(verb),
-            Some(_) => {}
+            Some(verb) => { self.delete_verbs.insert(verb); }
             None => self.names_delete |= deletes(action),
         }
     }
 
     fn deletes(&self, tool_name: &str) -> bool {
         self.names_delete || self.delete_verbs.iter().any(|verb| deletes_as(verb, tool_name))
+    }
+
+    /// Whether the host recognises `request` as harmless, by its tool, by what
+    /// its arguments ask for and by every argument it has: see [`super::harmless`].
+    pub(super) fn is_harmless(&self, request: &ApprovalRequest) -> bool {
+        let tool_name = request.tool_name.as_deref().unwrap_or_default();
+        self.known && match known_tool(request.kind.as_deref(), tool_name, &self.actions) {
+            Some(KnownTool::File) => self.file == FileArguments::OneFile && self.in_own_folder,
+            Some(KnownTool::App) => !self.holds_unknown,
+            None => false,
+        }
     }
 
     fn posts(&self, tool_name: &str) -> bool {
@@ -140,6 +200,9 @@ fn action_key(key: &str) -> bool {
         | "operationtype" | "op" | "method" | "methodname" | "verb" | "function" | "functionname" | "tool" | "tools"
         | "toolname" | "toolnames" | "toolslug" | "toolslugs" | "toolid")
 }
+
+/// Arguments that hold the arguments of another call.
+const ARGUMENT_KEYS: [&str; 5] = ["arguments", "args", "input", "params", "parameters"];
 
 /// Conservative: a false positive only costs one extra ask.
 const PAYMENT_WORDS: [&str; 12] = [
@@ -379,29 +442,39 @@ impl CrewStore {
         let rule = next.rules.iter_mut().find(|r| r.id == id)
             .ok_or_else(|| CrewError::Invalid("unknown ruleId".into()))?;
         if let Some(enabled) = enabled { rule.enabled = enabled; }
-        else { next.rules.retain(|r| r.id != id); }
+        let deleted = enabled.is_none().then(|| rule.clone());
+        if deleted.is_some() { next.rules.retain(|r| r.id != id); }
         self.finish(next)?;
+        if let Some(rule) = &deleted { self.hold_offers(rule); }
         log::info!("[crew-approvals] rule changed");
         Ok(())
     }
 
+    /// The rule a person makes from `request` by hand.
     pub fn rule_from_request(&self, request: &ApprovalRequest, label: Option<&str>, device: Option<String>) -> Result<ApprovalRule, CrewError> {
         let _writer = self.writer.lock();
+        self.save_rule(request, label.unwrap_or(&request.title), device, false)
+    }
+
+    /// Makes the rule from `request`, or turns it on. Call with the writer
+    /// lock held.
+    pub(super) fn save_rule(&self, request: &ApprovalRequest, label: &str, device: Option<String>, offered: bool) -> Result<ApprovalRule, CrewError> {
         let mut next = self.prepare()?;
         let member = request.member_id.as_ref().filter(|id| next.member(id).is_some())
             .cloned().ok_or_else(|| CrewError::Invalid("request has no current crew member".into()))?;
         if request.tool_name.is_none() && request.mcp_server.is_none() {
             return Err(CrewError::Invalid("request has no recognizable tool or MCP server".into()));
         }
-        let label = label.unwrap_or(&request.title).trim();
+        let label = label.trim();
         if label.is_empty() || label.len() > 512 { return Err(CrewError::Invalid("label must contain 1 to 512 bytes".into())); }
-        let matcher = RuleMatch { tool_name: request.tool_name.clone(), mcp_server: request.mcp_server.clone(), kind: request.kind.clone() };
+        let matcher = RuleMatch::of(request);
         let rule = if let Some(rule) = next.rules.iter_mut().find(|r| r.member_id == member && r.matcher == matcher) {
             rule.enabled = true;
+            rule.offered &= offered;
             rule.clone()
         } else {
             if next.rules.len() >= 1000 { return Err(CrewError::Invalid("too many approval rules".into())); }
-            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true };
+            let rule = ApprovalRule { id: uuid::Uuid::new_v4().to_string(), member_id: member, label: label.into(), matcher, created_at: now_ms(), created_by_device: device, uses: 0, last_used_at: None, enabled: true, offered };
             next.rules.push(rule.clone());
             rule
         };
@@ -421,22 +494,24 @@ impl CrewStore {
             log::debug!("[crew-approvals] one of the host's own tools allowed once");
             return Ok(Some(option));
         }
-        // Before `prepare`, so a read-only crew still names the guard.
+        // One yes to a tool that does what its arguments say, tells nothing
+        // about the next call.
+        request.beyond_offer = context.names_action || !context.is_harmless(request);
+        // Before `writable`, so a read-only crew still names the guard.
         request.always_asks = fired_guard(&member, request, context, registry).map(str::to_string);
         if request.always_asks.is_some() { return Ok(None); }
-        let mut next = self.prepare()?;
+        self.writable()?;
         let allow_all = member.approvals == SubagentApprovals::AllowAll && !asks_first;
         // `other` says nothing about what the tool does: only a rule made for
         // that exact kind, or AllowAll, covers it.
         let other = request.kind.as_deref() == Some("other");
-        let matched = next.rules.iter_mut()
-            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")));
-        if let Some(rule) = matched {
-            rule.uses = rule.uses.saturating_add(1);
-            rule.last_used_at = Some(now_ms());
-        } else if !allow_all { return Ok(None); }
-        let option = request.option("allow_once");
-        self.finish(next)?;
+        let rule = self.state().rules.iter()
+            .find(|r| r.matches(request) && (!other || r.matcher.kind.as_deref() == Some("other")))
+            .map(|r| r.id.clone());
+        if rule.is_none() && !allow_all { return Ok(None); }
+        // Some agents offer no "once": then nothing is decided here.
+        let Some(option) = request.option("allow_once") else { return Ok(None); };
+        request.rule_id.clone_from(&rule);
         request.state = RequestState::AutoAllowed;
         request.resolved_at = Some(now_ms());
         if let Err(error) = self.requests.insert(request.clone()) {
@@ -446,8 +521,9 @@ impl CrewStore {
             }
             return Err(error);
         }
+        if let Some(rule) = &rule { self.count_rule_use(rule); }
         log::info!("[crew-approvals] request allowed once by host policy");
-        Ok(option)
+        Ok(Some(option))
     }
 }
 

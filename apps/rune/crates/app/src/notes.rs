@@ -148,15 +148,7 @@ impl State {
                 let host = crate::composer::Host::Chat(chat.clone());
                 let live: BTreeSet<String> = self.notes_of(&chat).iter().map(|n| n.id.clone()).collect();
                 if let Some(draft) = self.session.composer.drafts.get_mut(&host) {
-                    let mut doc = ui::composer::field::doc_of(&draft.edit);
-                    let before = doc.parts.len();
-                    doc.parts.retain(|part| match part {
-                        ui::composer::doc::Part::Pill(ui::composer::Pill::Note { note_id, .. }) => live.contains(note_id),
-                        _ => true,
-                    });
-                    if doc.parts.len() != before {
-                        draft.edit = ui::composer::field::edit_of(&doc);
-                    }
+                    ui::composer::field::remove_pills(&mut draft.edit, |pill| matches!(pill, ui::composer::Pill::Note { note_id, .. } if !live.contains(note_id)));
                 }
             }
         }
@@ -247,7 +239,7 @@ impl State {
         };
         log::info!("[notes] freeform note added");
         if self.mutate_notes(chat, |list| list.insert(0, note)) {
-            self.session.chat.notes.drafts.insert(chat.to_owned(), TextEdit::new(""));
+            self.session.chat.notes.drafts.entry(chat.to_owned()).or_default().clear();
         }
     }
 
@@ -267,6 +259,7 @@ impl State {
     /// [`Self::save_selection_note`] at `index` among the chat's notes: where a drag onto the
     /// Notes panel dropped it (`addExcerptNote(…, index)`).
     pub(crate) fn save_selection_note_at(&mut self, index: usize, tx: &mut rune::Tx) -> Saved {
+        self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return Saved::Nothing };
         if !self.keeps_notes(&held.session) {
             return Saved::Nothing;
@@ -285,6 +278,9 @@ impl State {
         // The Notes panel follows the active pane's chat, so the saved chat's pane becomes the
         // active one and the panel shows the new note.
         self.focus_chat_pane(&held.session);
+        if !self.layout.record.side_panel_visible {
+            tx.motion_curve(ui::motion::panel_layout(self.tokens(), true));
+        }
         self.confirm_note_saved(&held.session);
         Saved::Written
     }

@@ -405,7 +405,7 @@ impl State {
         if self.session.workspace.project() == Some(project.as_str()) {
             self.session.workspace.step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
         } else {
-            self.open_chat(&session_id);
+            self.show_chat(&session_id);
         }
         if let Some(text) = handoff.draft {
             let host = Host::Chat(session_id.clone());

@@ -1,7 +1,9 @@
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 
+use super::client::ClientKind;
 use super::debug_image::DebugImage;
+use super::program::ClientBuild;
 use super::scrub::{self, Roots, Scrubbed};
 
 /// The innermost frames kept; a batch must stay under the Worker's 256 KB.
@@ -13,6 +15,7 @@ pub const MAX_LIST_BYTES: usize = 64 * 1024;
 /// panic hook runs the masks, and nothing else bounds a panic message.
 const MAX_SCANNED_BYTES: usize = 4 * 1024;
 const MAX_CHUNK_NAME: usize = 200;
+const PANIC: &str = "panic";
 /// Stands in for quoted text, which can be chat, terminal or file content.
 pub const REDACTED: &str = "<redacted>";
 
@@ -53,6 +56,12 @@ struct Frame {
 }
 
 impl Frame {
+    /// A stripped program names no file, and a frame in WebAssembly has only
+    /// its offset in the binary.
+    fn is_in_source(&self) -> bool {
+        self.lang == Lang::Rust && self.filename.is_some()
+    }
+
     fn to_wire(&self) -> Value {
         let mut frame = Map::new();
         let platform = match &self.symbol_key {
@@ -86,6 +95,8 @@ impl Frame {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExceptionReport {
+    /// The app window or browser that hit the error, `None` for this process.
+    client: Option<ClientKind>,
     error_type: Scrubbed,
     message: Scrubbed,
     handled: bool,
@@ -108,7 +119,8 @@ impl ExceptionReport {
             frames.extend(location_frame(location, &roots));
         }
         Self {
-            error_type: scrub::message("panic", &roots),
+            client: None,
+            error_type: scrub::message(PANIC, &roots),
             message: scrub::message(&redact_quoted(without_quoted_input(message)), &roots),
             handled: false,
             frames: outermost_first(frames),
@@ -117,25 +129,53 @@ impl ExceptionReport {
         .within_worker_cap()
     }
 
-    /// `None` for an ordinary error log line: only uncaught errors and error
-    /// boundary reports are exceptions.
+    /// `None` for an ordinary error log line: only uncaught errors, error
+    /// boundary reports and panics are exceptions.
     pub fn frontend(error: &FrontendError<'_>, source_maps_uploaded: bool) -> Option<Self> {
         let source = FrontendSource::of(error.source?)?;
         let roots = Roots::current();
-        let frames = error
+        let mut frames: Vec<Frame> = error
             .frames
             .iter()
             .take(MAX_FRAMES)
             .map(|frame| web_frame(frame, source_maps_uploaded, &roots))
             .collect();
+        let (error_type, message) = match source {
+            FrontendSource::Uncaught | FrontendSource::Boundary => {
+                (error.error_type.unwrap_or("Error"), error.message)
+            }
+            FrontendSource::Panic { .. } => {
+                if let Some(backtrace) = error.stack.filter(|_| frames.is_empty()) {
+                    frames = rust_frames(backtrace, None, &roots);
+                }
+                let located = frames.first().is_some_and(Frame::is_in_source);
+                let at = error
+                    .location
+                    .filter(|_| !located)
+                    .and_then(|location| location_frame(location, &roots));
+                if let Some(at) = at {
+                    frames.insert(0, at);
+                }
+                (PANIC, without_quoted_input(error.message))
+            }
+        };
         let report = Self {
-            error_type: scrub::message(error.error_type.unwrap_or("Error"), &roots),
-            message: scrub::message(&redact_quoted(error.message), &roots),
-            handled: source == FrontendSource::Boundary,
+            client: error.client,
+            error_type: scrub::message(error_type, &roots),
+            message: scrub::message(&redact_quoted(message), &roots),
+            handled: source.is_handled(),
             frames: outermost_first(frames),
             image: None,
         };
         Some(report.within_worker_cap())
+    }
+
+    pub fn client(&self) -> Option<ClientKind> {
+        self.client
+    }
+
+    pub fn is_panic(&self) -> bool {
+        self.error_type.as_str() == PANIC
     }
 
     /// Sheds the outermost frames until the list fits. Without frames a
@@ -459,6 +499,7 @@ fn rust_frames(backtrace: &str, image: Option<&DebugImage>, roots: &Roots) -> Ve
         .map_or(0, |index| index + 1);
     raw[start..]
         .iter()
+        .take(MAX_FRAMES)
         .map(|frame| rust_frame(frame, image, roots))
         .collect()
 }
@@ -469,9 +510,8 @@ fn rust_frame(raw: &RawFrame, image: Option<&DebugImage>, roots: &Roots) -> Fram
         || {
             // A method is named `<krate::Type>::method`.
             let path = raw.function.trim_start_matches(['<', '&']);
-            ["termul_manager_lib::", "troupe_server::"]
-                .iter()
-                .any(|krate| path.starts_with(krate))
+            path.split_once("::")
+                .is_some_and(|(krate, _)| APP_CRATES.contains(&krate))
         },
         is_app_file,
     );
@@ -506,6 +546,24 @@ fn location_frame(location: &str, roots: &Roots) -> Option<Frame> {
     })
 }
 
+/// This host's crates, then those of the Rune client.
+const APP_CRATES: &[&str] = &[
+    "termul_manager_lib",
+    "troupe_server",
+    "troupe_app",
+    "troupe_rune",
+    "troupe_web",
+    "troupe_canvas",
+    "troupe_editor",
+    "troupe_flow",
+    "troupe_term",
+    "automation",
+    "client",
+    "model",
+    "theme",
+    "ui",
+];
+
 const APP_ROOTS: &[&str] = &["src-tauri/", "apps/rune/", "crates/"];
 
 /// `src/` is this crate's own source as rustc names it when built in place.
@@ -530,6 +588,10 @@ fn rust_file(path: &str) -> String {
             .split_once('/')
             .map_or_else(|| "rustc".to_string(), |(_, tail)| format!("rustc/{tail}"));
     }
+    // A path already relative to the repo may hold a second root (`apps/rune/crates/`).
+    if APP_ROOTS.iter().any(|root| path.starts_with(root)) {
+        return path.to_string();
+    }
     for root in APP_ROOTS {
         if let Some(index) = path.find(&format!("/{root}")) {
             return path[index + 1..].to_string();
@@ -551,11 +613,18 @@ pub struct FrontendFrame {
     pub colno: Option<f64>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FrontendError<'a> {
+    pub client: Option<ClientKind>,
     pub source: Option<&'a str>,
     pub error_type: Option<&'a str>,
     pub message: &'a str,
     pub frames: &'a [FrontendFrame],
+    /// `file:line:col` of a panic.
+    pub location: Option<&'a str>,
+    /// Read only for a panic without `frames`, as a Rust backtrace.
+    pub stack: Option<&'a str>,
+    pub build: ClientBuild<'a>,
 }
 
 const APP_SCHEMES: &[&str] = &["http", "https", "tauri", "asset"];
@@ -566,15 +635,24 @@ enum FrontendSource {
     Uncaught,
     /// A React error boundary caught a render error.
     Boundary,
+    /// A panic in the Rune client. The desktop app can go on after one, with
+    /// its crash screen.
+    Panic { recovered: bool },
 }
 
 impl FrontendSource {
     fn of(source: &str) -> Option<Self> {
         match source {
             "window.onerror" | "unhandledrejection" => Some(Self::Uncaught),
+            "rune.panic" => Some(Self::Panic { recovered: false }),
+            "rune.recovered-panic" => Some(Self::Panic { recovered: true }),
             _ if source.starts_with("ErrorBoundary:") => Some(Self::Boundary),
             _ => None,
         }
+    }
+
+    fn is_handled(self) -> bool {
+        matches!(self, Self::Boundary | Self::Panic { recovered: true })
     }
 }
 
@@ -630,7 +708,9 @@ fn web_file(url: &str) -> (String, bool) {
     }
     let path = rest.split_once('/').map_or("", |(_, path)| path);
     let path = path.split(['?', '#']).next().unwrap_or_default();
-    (path.to_string(), true)
+    // Most WebAssembly frames are the runtime or the panic machinery, and
+    // without names they would tell crashes apart by build.
+    (path.to_string(), !path.ends_with(".wasm"))
 }
 
 /// Set at compile time by the workflows that upload source maps. PostHog shows
@@ -638,10 +718,4 @@ fn web_file(url: &str) -> (String, bool) {
 /// other build keeps the readable `custom` frame.
 pub fn source_maps_uploaded() -> bool {
     option_env!("TROUPE_SYMBOLS_UPLOAD") == Some("1")
-}
-
-pub fn record_frontend(error: &FrontendError<'_>) {
-    if let Some(telemetry) = super::installed() {
-        telemetry.record_frontend(error);
-    }
 }

@@ -7,6 +7,7 @@
 //! The text is virtualised over 32-line chunks (`docs/rune/decisions.md`, "Code editor"):
 //! a chunk is one virtual row, so typing inside a chunk never changes the row count.
 
+use crate::ThinBar as _;
 use crate::overlay::FieldMenu as _;
 use std::cell::Cell;
 use std::ops::Range;
@@ -278,6 +279,7 @@ fn code_viewport<S: 'static>(get: Get<S>, lens: Lens<S>, t: &'static Tokens, pat
         .scroll(ScrollSpec { stick_bottom: false })
         .on_scroll_offset(progress.hook(t.colors.muted_foreground))
         .child(text_rows)
+        .thin_bar(t)
 }
 
 fn on_key<S: 'static>(s: &mut S, lens: Lens<S>, path: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
