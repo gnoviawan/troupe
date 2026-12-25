@@ -10,6 +10,11 @@ import { promptFor } from './fake-model.mjs'
 const app = fileURLToPath(new URL('./fake-app.mjs', import.meta.url))
 
 const touch = (place) => ({ tool: 'Bash', input: { command: `touch '${place.marker}'` } })
+/** Unlike `touch`, no mode counts this as an edit of a file. */
+const truncate = (place) => ({
+  tool: 'Bash',
+  input: { command: `truncate -s 1 '${place.marker}'` }
+})
 const write = (place) => ({
   tool: 'Write',
   input: { file_path: place.marker, content: 'written' }
@@ -105,7 +110,13 @@ export const cases = [
     name: 'an allowed command in the mode auto',
     mode: 'auto',
     rules: 'allButEdits',
-    settings: { permissions: { allow: ['Bash(touch:*)'] } },
+    settings: { permissions: { allow: ['Bash(truncate:*)'] } },
+    call: truncate
+  },
+  {
+    name: 'a command that the mode auto counts as an edit',
+    mode: 'auto',
+    rules: 'allButEdits',
     call: touch
   },
   {
@@ -124,9 +135,9 @@ export const cases = [
     mayAskAnyway: true
   },
   {
-    ...helper('permissionMode: auto\n', touch),
+    ...helper('permissionMode: auto\n', truncate),
     name: 'an allowed command of a sub-agent whose definition says auto',
-    settings: { permissions: { allow: ['Bash(touch:*)'] } }
+    settings: { permissions: { allow: ['Bash(truncate:*)'] } }
   },
   {
     ...helper('permissionMode: auto\n', write),
@@ -168,7 +179,7 @@ export const unchanged = [
     name: 'a command nobody allowed is judged by Claude in the mode auto',
     mode: 'auto',
     judges: true,
-    call: touch,
+    call: truncate,
     expect: ({ ran }) => !ran
   },
   {

@@ -3,8 +3,6 @@ import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 
 const LIMIT_MS = 90_000
-/** Nobody answers at once, so whatever answers for the user comes first. */
-const THINKING_MS = 3000
 
 export class Agent {
   #child
@@ -17,6 +15,8 @@ export class Agent {
   onAsk = () => {}
   /** Whether the user says yes to a tool call. */
   allows = () => false
+  /** Nobody answers at once, so whatever answers for the user comes first. */
+  thinksMs = 3000
   /** What the adapter reported of the session, one JSON text for each update. */
   updates = []
 
@@ -95,6 +95,6 @@ export class Agent {
     const outcome = option
       ? { outcome: 'selected', optionId: option.optionId }
       : { outcome: 'cancelled' }
-    setTimeout(() => this.#send({ id: message.id, result: { outcome } }), THINKING_MS)
+    setTimeout(() => this.#send({ id: message.id, result: { outcome } }), this.thinksMs)
   }
 }

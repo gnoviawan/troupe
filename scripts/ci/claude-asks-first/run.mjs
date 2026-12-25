@@ -75,12 +75,13 @@ for (const stays of [true, false]) {
     !error && changes.length === 0,
     error ?? changes
   )
-  for (const { rules, ms, turnMs } of reopens) {
+  for (const { rules, ms, turnMs, extras } of reopens) {
     note(
       stays
         ? `a turn without a reopen: ${turnMs} ms`
         : `to "${rules}": ${ms} ms, and the turn after it ${turnMs} ms`
     )
+    for (const extra of extras) note(`that turn also has ${extra.slice(0, 600)}`)
   }
 }
 

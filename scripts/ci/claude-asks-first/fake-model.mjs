@@ -3,7 +3,7 @@
 // turn. It judges nothing, so only the settings decide whether a call runs.
 import { createServer } from 'node:http'
 
-const PROMPT = 'RUN:'
+export const PROMPT = 'RUN:'
 /** Claude may put words of its own around the prompt of a timer. */
 const CALL = new RegExp(`${PROMPT}({.*})`)
 
@@ -35,6 +35,7 @@ export async function startFakeModel() {
   const calls = new Map()
   const tools = new Set()
   const model = { calls, tools, last: undefined }
+  let answers = 0
   const answer = (body) => {
     const { result, call } = nextStep(body)
     for (const tool of body.tools ?? []) tools.add(tool.name)
@@ -71,7 +72,8 @@ export async function startFakeModel() {
       const body = JSON.parse(raw)
       const block = answer(body)
       const message = {
-        id: `msg_${calls.size}`,
+        // Claude joins answers with the same id to one message.
+        id: `msg_${++answers}`,
         type: 'message',
         role: 'assistant',
         model: body.model,

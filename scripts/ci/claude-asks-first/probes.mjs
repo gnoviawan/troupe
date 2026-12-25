@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { promptFor } from './fake-model.mjs'
+import { PROMPT, promptFor } from './fake-model.mjs'
 import { make, makePlace, pinned, run } from './session.mjs'
 
 const allowsTimers = { settings: { permissions: { allow: ['CronCreate'] } } }
@@ -122,15 +122,26 @@ function firstChange(before, after) {
   return undefined
 }
 
+/** What came into the conversation besides the prompt and the answer before it. */
+function extras(before, after) {
+  const added = after.messages.slice(before.messages.length).map((text) => JSON.parse(text))
+  const blocks = added.flatMap(({ content }) => content)
+  const isOurs = (block) => block.text === 'done' || block.text?.includes(PROMPT)
+  return blocks.filter((block) => !isOurs(block)).map((block) => JSON.stringify(block))
+}
+
 /**
  * A chat that goes from its own turns to those of a group and back, as a member
- * on "Just do it" does. Answers how long each reopen took, and the first thing
- * the model gets that is not what it got before. `stays` keeps the session.
+ * on "Just do it" does. Answers how long each reopen took, the first thing the
+ * model gets that is not what it got before, and what came in besides the turn.
+ * `stays` keeps the session.
  */
 export async function conversation({ stays }) {
   const test = { settings: { permissions: { allow: ['Bash'] } }, allows: true }
   const call = { tool: 'Bash', input: { command: 'echo said' } }
   return run(test, 'noTimers', async (context) => {
+    // The time is Claude's, not that of the user who says yes.
+    context.agent.thinksMs = 0
     await make(context, call)
     const reopens = []
     for (const rules of ['all', 'noTimers', 'all', 'noTimers']) {
@@ -138,11 +149,13 @@ export async function conversation({ stays }) {
       const ms = stays ? undefined : await context.reopen(rules)
       const began = performance.now()
       const { body } = await make(context, call)
+      const after = resent(body)
       reopens.push({
         rules,
         ms,
         turnMs: Math.round(performance.now() - began),
-        change: firstChange(before, resent(body))
+        change: firstChange(before, after),
+        extras: extras(before, after)
       })
     }
     return { reopens }
