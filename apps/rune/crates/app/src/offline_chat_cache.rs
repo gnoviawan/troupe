@@ -235,7 +235,8 @@ pub fn default_chat_cache() -> Arc<dyn ChatCacheStore> {
 }
 
 impl State {
-    /// Persist a session snapshot to the per-host offline chat cache when `Effect::PersistSession` fires.
+    /// Persist a session snapshot to the per-host offline chat cache when `Effect::PersistSession`
+    /// fires. A crew member's chat is not saved, as in [`Self::cache_listed_chats`].
     pub(crate) fn persist_offline_cached_chat(&self, session_id: &str) {
         let Some(host_id) = self.current_host_id() else {
             return;
@@ -244,6 +245,9 @@ impl State {
             return;
         };
         let listed = self.session.chats.get(session_id);
+        if listed.is_some_and(Chat::is_crew) {
+            return;
+        }
         let project_id = listed
             .and_then(|c| c.project_id.clone())
             .or_else(|| session.rest.get("projectId").and_then(|v| v.as_str()).map(str::to_owned))
@@ -286,6 +290,22 @@ impl State {
         };
         if let Err(err) = self.push.chat_cache.remove(&host_id, session_id) {
             log::warn!("[push] could not remove deleted chat snapshot: {err}");
+        }
+    }
+
+    /// Drop every offline copy of one chat of `host_id`: the listed one and its snapshot.
+    pub(crate) fn forget_offline_chat(&mut self, host_id: &str, chat_id: &str) {
+        let listed = self.offline_chats.delete_chat(host_id, chat_id);
+        #[cfg(not(target_arch = "wasm32"))]
+        if listed {
+            crate::remote_hosts::delete_offline_chat(host_id, chat_id);
+        }
+        // On web both copies are one stored row, so there is nothing to delete unless it was listed.
+        if cfg!(target_arch = "wasm32") && !listed {
+            return;
+        }
+        if let Err(err) = self.push.chat_cache.remove(host_id, chat_id) {
+            log::warn!("[push] could not remove a chat snapshot: {err}");
         }
     }
 

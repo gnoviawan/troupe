@@ -1,13 +1,16 @@
 //! A missing older-page route reads the full transcript once. A failed full
 //! read stays an error. A failed page read stays an error too.
 
+use std::sync::Arc;
+
 use client::ws::Command;
 use model::acp::window::PayloadRead;
 use model::acp::Effect;
-use model::remote_cache::{CachedChatMessage, CachedMessageRole};
+use model::remote_cache::{CachedChatMessage, CachedMessageRole, OfflineChatCache};
 use serde_json::json;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource, WsError, WsRequestType};
 
+use crate::offline_chat_cache::{ChatCacheStore, NativeChatCacheStore};
 use crate::tests::showing_alpha;
 use crate::State;
 
@@ -149,6 +152,42 @@ fn a_crew_chat_is_not_saved_for_offline_reading_when_listed_or_read() {
     s.history_payload_read(history("ada"), false, Ok(Some(read)));
     let saved: Vec<String> = s.offline_chats.list_host("host-alpha").into_iter().map(|c| c.chat_id).collect();
     assert_eq!(saved, ["q1"]);
+}
+
+/// An older host lists a member's chat as quick. The host that knows better finds it saved.
+#[test]
+fn a_chat_that_turns_out_to_be_a_members_leaves_every_offline_copy() {
+    let dir = std::env::temp_dir().join(format!("troupe-rune-crew-offline-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::remote_hosts::override_test_file(Some(dir.join("remote").join("client.json")));
+    let snapshots = Arc::new(NativeChatCacheStore::for_dir(dir.join("chat-cache")));
+    let mut s = showing_saved_alpha();
+    s.push.chat_cache = snapshots.clone();
+    let ada = json!({
+        "id": "ada", "agentId": "claude", "status": "active", "title": "Ada",
+        "activeTurn": false, "openTurnId": null, "projectId": "__unassigned__"
+    });
+    s.session.chat.acp.sessions.insert("ada".into(), serde_json::from_value(ada).unwrap());
+    let list = |s: &mut State, kind: &str| {
+        s.chats_listed(Ok(Some(json!([
+            { "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Notes", "lastActivityAt": 2 },
+            { "sessionId": "ada", "projectId": "__unassigned__", "kind": kind, "title": "Ada", "lastActivityAt": 3 }
+        ]))));
+        s.persist_offline_cached_chat("ada");
+        let ids = |cache: &OfflineChatCache| -> Vec<String> {
+            cache.list_host("host-alpha").into_iter().map(|c| c.chat_id).collect()
+        };
+        let disk = ids(&crate::remote_hosts::load_offline_chats());
+        (ids(&s.offline_chats), disk, snapshots.get_json("host-alpha", "ada").is_some())
+    };
+    let as_quick = list(&mut s, "quick");
+    let as_crew = list(&mut s, "crew");
+    crate::remote_hosts::override_test_file(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    let both = vec!["ada".to_owned(), "q1".to_owned()];
+    let quick_only = vec!["q1".to_owned()];
+    assert_eq!(as_quick, (both.clone(), both, true));
+    assert_eq!(as_crew, (quick_only.clone(), quick_only, false));
 }
 
 #[test]

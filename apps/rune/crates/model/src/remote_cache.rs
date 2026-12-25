@@ -147,18 +147,7 @@ impl OfflineChatCache {
             if total <= budget {
                 break;
             }
-            if let Some(chats) = self.hosts.get_mut(&host_id) {
-                chats.remove(&chat_id);
-                if chats.is_empty() {
-                    self.hosts.remove(&host_id);
-                }
-            }
-            if let Some(ticks) = self.accessed.get_mut(&host_id) {
-                ticks.remove(&chat_id);
-                if ticks.is_empty() {
-                    self.accessed.remove(&host_id);
-                }
-            }
+            self.delete_chat(&host_id, &chat_id);
             total = total.saturating_sub(bytes);
         }
     }
@@ -244,6 +233,24 @@ impl OfflineChatCache {
     #[must_use]
     pub fn get_chat(&self, host_id: &str, chat_id: &str) -> Option<OfflineCachedChat> {
         self.hosts.get(host_id)?.get(chat_id).cloned()
+    }
+
+    /// Delete one cached chat of `host_id`. Returns `true` when it was cached.
+    pub fn delete_chat(&mut self, host_id: &str, chat_id: &str) -> bool {
+        let mut deleted = false;
+        if let Some(chats) = self.hosts.get_mut(host_id) {
+            deleted = chats.remove(chat_id).is_some();
+            if chats.is_empty() {
+                self.hosts.remove(host_id);
+            }
+        }
+        if let Some(ticks) = self.accessed.get_mut(host_id) {
+            ticks.remove(chat_id);
+            if ticks.is_empty() {
+                self.accessed.remove(host_id);
+            }
+        }
+        deleted
     }
 
     /// Delete every cached chat belonging to `host_id`, leaving other hosts untouched.
