@@ -155,7 +155,7 @@ impl NativeChatCacheStore {
     fn path_component(id: &str) -> Result<String, String> {
         let encoded = crate::push_storage::encode_uri_component(id);
         if encoded.is_empty() || encoded == "." || encoded == ".." {
-            return Err(format!("refusing unsafe chat cache path component for id {id:?}"));
+            return Err("refusing unsafe chat cache path component".to_owned());
         }
         Ok(encoded)
     }
