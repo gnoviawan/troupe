@@ -2040,8 +2040,8 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
 
 - `send_prompt`, `crew_idea_start` and `crew_routine_ask` answer `CREW_CANNOT_ASK_FIRST` with a message for the user.
-- A turn in a group and a routine fail with the reason `cannot_ask_first`.
-- When the host started the turn (a routine, a group, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message.
+- A turn in a group and a routine fail with the reason `cannot_ask_first`. For a group's turn that a person began, by a message or by letting the members go on after the hand-off limit, that reason is all: the member's chat gets no message, so the client says it at the turn.
+- When the host started the turn (a routine, a group's turn that a hand-off, its answers or the hand-off limit began, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message.
 - The updates of a refused wake are kept. The host sends them after the chat's next turn, or when another sub-agent of the chat reports.
 - An edited draft is not given up when the reason may pass: the agent did not switch, its modes could not be read, or Claude's session was not reopened. The chat hears it once and the host tries again, at least once a minute, for the 24 hours an edit has.
 

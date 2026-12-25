@@ -474,6 +474,7 @@ impl CrewStore {
             CannotAsk {
                 member: member.name.clone(),
                 asks_for: asks_for.clone(),
+                member_asks: member.approvals == SubagentApprovals::Ask,
                 why,
             }
         };

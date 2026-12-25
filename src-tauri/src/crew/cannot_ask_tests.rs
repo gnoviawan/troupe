@@ -4,6 +4,7 @@ use super::*;
 fn refusal(asks_for: Option<AsksFor>, why: CannotAskWhy) -> CannotAsk {
     CannotAsk {
         member: "Ana".to_string(),
+        member_asks: asks_for.is_none(),
         asks_for,
         why,
     }
@@ -38,6 +39,15 @@ fn a_refusal_names_who_asks_and_what_helps() {
         "The group Launch has Ana ask first, so this was not sent: Ana's agent has no mode that \
          asks before it runs commands. Give Ana another agent, or set the group Launch to \
          \"Just do it\"."
+    );
+    let both = CannotAsk {
+        member_asks: true,
+        ..refusal(group(), CannotAskWhy::NoAskingMode)
+    };
+    let refused = both.to_string();
+    assert!(
+        refused.ends_with("or set both the group Launch and Ana to \"Just do it\"."),
+        "{refused}"
     );
     let option = CannotAskWhy::OptionNeverAsks("auto_approve".to_string());
     let refused = refusal(group(), option).to_string();
@@ -97,8 +107,8 @@ fn a_chat_that_is_being_opened_again_only_needs_another_try() {
     );
 }
 
-/// The member's own setting does not matter in the turns of a group, so a
-/// refusal there does not send the user to it.
+/// A member on "Just do it" asks only because of the group, so a refusal there
+/// does not send the user to the member's own setting.
 #[test]
 fn only_the_members_own_rule_sends_the_user_to_the_members_setting() {
     let of_others = [

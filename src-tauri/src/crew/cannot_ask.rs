@@ -14,6 +14,9 @@ pub struct CannotAsk {
     pub member: String,
     /// Who has the turn ask; `None` for the member's own setting.
     pub asks_for: Option<AsksFor>,
+    /// The member is set to ask too, so that a change of the group alone does
+    /// not help.
+    pub member_asks: bool,
     pub why: CannotAskWhy,
 }
 
@@ -136,6 +139,9 @@ impl CannotAsk {
         let member = &self.member;
         match &self.asks_for {
             None => format!("set {member} to \"Just do it\""),
+            Some(AsksFor::Group(group)) if self.member_asks => {
+                format!("set both the group {group} and {member} to \"Just do it\"")
+            }
             Some(AsksFor::Group(group)) => format!("set the group {group} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
             Some(AsksFor::Unknown) => format!("send {member} a new message"),
