@@ -86,6 +86,7 @@ fn rig() -> Rig {
         .route("/fs/size", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES] }))
         .route("/fs/oversize", get(|| async { vec![b'x'; HTTP_INVOKE_MAX_RESPONSE_BYTES + 1] }))
         .route("/fs/echo-len", post(|body: axum::body::Bytes| async move { body.len().to_string() }))
+        .route("/skills", get(|| async { "skill list" }))
         .route("/server/config", get(|| async { "host control" }));
     let router = maybe_gate_api(
         Some(auth),
@@ -175,6 +176,48 @@ async fn a_bridged_request_without_a_principal_is_unauthorized_like_http_without
         .await
         .unwrap();
     assert_eq!(reply.status, 401);
+}
+
+#[tokio::test]
+async fn a_view_only_device_lists_skills_but_cannot_write_under_them() {
+    let rig = rig();
+    let (status, body) = direct(&rig, "GET", "/skills?projectRoot=%2Fapp", &rig.viewer_token, "").await;
+    let reply = invoke(
+        rig.router.clone(),
+        device(&rig, "viewer"),
+        peer(),
+        bridge_request("GET", "/skills?projectRoot=%2Fapp", None),
+    )
+    .await
+    .unwrap();
+    assert_eq!((status, body.as_slice()), (StatusCode::OK, b"skill list".as_slice()));
+    assert_eq!((reply.status, body_of(&reply)), (200, b"skill list".to_vec()));
+
+    let reply = invoke(rig.router.clone(), device(&rig, "viewer"), peer(), bridge_request("POST", "/skills", Some(b"{}")))
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 403);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&body_of(&reply)).unwrap()["code"], "READ_ONLY");
+
+    let nobody = HttpBridgeOrigin { principal: None, proxied: false, approving_off: false };
+    let reply = invoke(rig.router.clone(), nobody, peer(), bridge_request("GET", "/skills", None))
+        .await
+        .unwrap();
+    assert_eq!(reply.status, 401);
+}
+
+/// `http.invoke` carries every method, so a write route added under `/skills`
+/// would open to the socket with it. The route table is fenced against the
+/// router (`openapi`), so it names every route this prefix reaches.
+#[test]
+fn the_skills_prefix_reaches_read_routes_only() {
+    let reached: Vec<(&str, &str)> = crate::web::openapi::ROUTES
+        .iter()
+        .filter(|route| route.path.starts_with("/skills"))
+        .filter(|route| http_invoke_path_allowed(&route.path.replace("{name}", "review")))
+        .map(|route| (route.method.as_str(), route.path))
+        .collect();
+    assert_eq!(reached, [("get", "/skills"), ("get", "/skills/{name}")]);
 }
 
 #[tokio::test]

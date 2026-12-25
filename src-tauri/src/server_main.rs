@@ -777,6 +777,7 @@ fn main() -> ExitCode {
         // The `/canvas/<id>/` figcraft bundle route rides the same web router,
         // same-origin; there is no separate listener to start here.
         termul_manager_lib::canvas::static_server::log_bundle_status();
+        tokio::task::spawn_blocking(termul_manager_lib::web::search_api::warn_if_rg_missing);
         // Opt-in self-update loop (default off): enablement + channel +
         // interval resolve via `resolve_update_settings` — the
         // `server-config.json` file written by onboarding wins over the
