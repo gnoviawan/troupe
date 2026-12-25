@@ -219,13 +219,14 @@ impl State {
         });
     }
 
-    /// `payload` is one page, cut to end at a head the window has since trimmed away: the rows
-    /// from there to the head it has now are in neither. A whole transcript (no `exhausted`)
-    /// holds any head.
+    /// `payload` is one page, cut to end at a head the window no longer starts at: the rows
+    /// from there to the head it has now are in neither. The window trimmed that head, or the
+    /// chat closed and dropped the record of it. A whole transcript (no `exhausted`) holds any
+    /// head.
     fn page_missed_head(&self, session_id: &str, payload: &Value) -> bool {
         let head = self.messages.get(session_id).and_then(|list| list.first());
         payload.get("exhausted").is_some_and(Value::is_boolean)
-            && head.zip(self.book.older_from.get(session_id)).is_some_and(|(head, from)| head.id != *from)
+            && head.is_some_and(|head| self.book.older_from.get(session_id) != Some(&head.id))
     }
 
     /// The payload read answered. A failed read keeps the current view: the

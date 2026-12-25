@@ -313,3 +313,20 @@ fn a_page_for_a_head_the_window_trimmed_is_asked_for_again() {
     assert_eq!(ids(&state), ["b", "c", "d", "e"]);
     assert!(!state.loading_older("s1"));
 }
+
+#[test]
+fn a_page_asked_for_before_the_chat_closed_and_reopened_is_asked_for_again() {
+    let page = |rows: Value| json!({ "messages": rows, "toolCalls": [], "metadata": { "lastSeq": 9 }, "exhausted": false });
+    let said = |id: &str, seq: f64| row(id, "agent", id, seq);
+    let mut state = chat(json!([said("c", 3.0), said("d", 4.0), said("e", 5.0)]));
+    let first = read_of(&apply(&mut state, Event::LoadOlderMessages("s1".into(), 2)));
+    // The chat closes and reopens on a later head before the page that ends at `c` arrives.
+    state.drop_session_bookkeeping("s1", true);
+    state.messages.get_mut("s1").expect("the chat").remove(0);
+    let fx = apply(&mut state, Event::SessionPayloadRead(first, Ok(Some(page(json!([said("a", 1.0), said("b", 2.0), said("c", 3.0)]))))));
+    let ids = |state: &State| state.messages["s1"].iter().map(|message| message.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&state), ["d", "e"], "that page would leave a hole where c was");
+    let again = read_of(&fx);
+    apply(&mut state, Event::SessionPayloadRead(again, Ok(Some(page(json!([said("b", 2.0), said("c", 3.0), said("d", 4.0)]))))));
+    assert_eq!(ids(&state), ["b", "c", "d", "e"]);
+}

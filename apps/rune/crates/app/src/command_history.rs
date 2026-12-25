@@ -385,20 +385,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(body)
         .child(footer.child(clear))
         .modal_surface(true, |s: &mut State| s.close(KEY));
-    layer.push(
-        el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("command-history-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.1).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("command-history-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("command-history-layer", (height * 0.1).max(16.0), card, t));
     layer.extend(filter_layer);
     ConfirmDialog::new(
         CONFIRM,

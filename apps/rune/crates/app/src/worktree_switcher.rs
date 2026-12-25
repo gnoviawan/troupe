@@ -465,7 +465,8 @@ pub fn layer(s: &State, t: &'static Tokens, collapsed: bool, layer: &mut Vec<El>
     } else {
         surface.anchored_fit(&anchor, Side::Bottom, Align::Start, 4.0)
     };
-    layer.push(surface.anchored_round());
+    // Both placements start at the row's near corner.
+    layer.push(ui::overlay::grow(surface.anchored_round(), ui::overlay::Placement::BottomStart, t));
     row_menu(s, t, &project, layer);
 }
 

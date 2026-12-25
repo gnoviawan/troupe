@@ -247,3 +247,14 @@ fn an_action_on_a_public_network_asks_unless_it_only_reads_or_sends_a_message() 
         assert!(!posts_as(action, name), "must not ask: {action} {name}");
     }
 }
+
+#[test]
+fn a_plain_name_leaves_the_app_out() {
+    for (name, plain) in [
+        ("mcp__mail__create_draft", "Create draft"), ("mcp__files__write-file", "Write file"), ("Edit", "Edit"), ("NotebookEdit", "NotebookEdit"),
+        ("__", ""), ("", ""),
+    ] {
+        assert_eq!(plain_name(name), plain, "{name}");
+    }
+    assert_eq!(plain_name(&"x".repeat(500)).chars().count(), 100);
+}

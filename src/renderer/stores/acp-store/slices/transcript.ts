@@ -39,6 +39,7 @@ import { forgetComposerSession, persistComposerOptions } from '../composer-optio
 import {
   acceptsSessionTranscriptEvents,
   cacheOptionsFromSession,
+  creationValuesFor,
   dropHiddenTranscriptTurns,
   dropPlanForSession,
   dropRecordKey,
@@ -2011,7 +2012,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       const session = s.sessions[e.sessionId]
       if (!session) return {}
       const merged = mergeAgentConfigOptions(session.configOptions, e.configOptions, {
-        creationValues: session.creationOptionDefaults?.configValues,
+        creationValues: creationValuesFor(session, e.agentId),
         onEchoPreserved: (optionId) => {
           if (!session.creationEchoLogged?.[optionId]) preservedOptionIds.push(optionId)
         }

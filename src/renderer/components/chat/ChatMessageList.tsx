@@ -340,6 +340,13 @@ function VirtualizedTimeline({
   useEffect(() => {
     requestOlderRef.current()
   }, [startIndex, groupedItems.length, headId, sessionId, viewportEl, pinned])
+  // A viewport that grows past the rows shows no new row, so none of the above changes.
+  useEffect(() => {
+    if (!viewportEl) return
+    const observer = new ResizeObserver(() => requestOlderRef.current())
+    observer.observe(viewportEl)
+    return () => observer.disconnect()
+  }, [viewportEl])
 
   // When the reader returns to the live edge, drop the per-session backfill
   // allowance so the next coalesced flush trims the window back to the live

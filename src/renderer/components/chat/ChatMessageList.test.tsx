@@ -997,6 +997,35 @@ describe('ChatMessageList older history', () => {
     expect(load).not.toHaveBeenCalled()
   })
 
+  it('pages older messages in when the viewport grows past a cut history', async () => {
+    const resized: Array<(entries: unknown[]) => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: (entries: unknown[]) => void) {
+          resized.push(callback)
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    )
+    try {
+      noteDurableHistory('session-1')
+      const { load } = showRows(700)
+      await act(async () => {})
+      expect(load).not.toHaveBeenCalled()
+
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900)
+      await act(async () => {
+        for (const callback of resized) callback([])
+      })
+      expect(load).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('waits for Try again after a page of a short cut history fails', async () => {
     noteDurableHistory('session-1')
     const { load, show } = showRows(248, 'failed')
