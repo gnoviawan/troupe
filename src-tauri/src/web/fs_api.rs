@@ -407,6 +407,10 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
     crate::web::git_api::ensure_within_project_boundary::<T>(resolved, &state.registry)
 }
 
+fn link_error(error: std::io::Error) -> (String, &'static str) {
+    (format!("failed to resolve a link: {error}"), "READ_ERROR")
+}
+
 /// Where a write to `resolved` lands. `resolve_request_path` keeps a dangling
 /// symlink leaf as is, but the write follows it (`precondition::resolve_symlink`),
 /// so containment and credential checks must see the link's target.
@@ -420,7 +424,7 @@ fn ensure_remote_within_project_or_scaffolding_root<T>(
 /// with `FORBIDDEN` for every peer, loopback included: a project link to an
 /// absent credential file must not let a write create it.
 fn resolve_write_destination(resolved: &Path) -> Result<PathBuf, (String, &'static str)> {
-    let target = precondition::resolve_symlink(resolved);
+    let target = precondition::resolve_symlink(resolved).map_err(link_error)?;
     if target.as_path() == resolved {
         return Ok(target);
     }
@@ -802,7 +806,7 @@ pub async fn write(
         "fs_write",
         fingerprint_of("fs_write", &[("path", &req.path)]),
         no_entity(),
-        precondition::write_effect(path, content, expected, has_command_id),
+        precondition::write_effect(destination, content, expected, has_command_id),
     )
     .await;
     (StatusCode::OK, Json(body))
@@ -1228,7 +1232,7 @@ fn git_metadata_redirect(cwd: &Path) -> Result<Option<PathBuf>, (String, &'stati
         return Ok(None);
     };
     if meta.file_type().is_symlink() {
-        let target = precondition::resolve_symlink(&dot_git);
+        let target = precondition::resolve_symlink(&dot_git).map_err(link_error)?;
         return resolve_existing_ancestor(&target).map(Some);
     }
     if !meta.is_file() {

@@ -280,6 +280,35 @@ async fn a_local_change_follows_links_but_not_to_a_host_credential() {
     }
 }
 
+/// More links than are followed, or links in a circle: nothing is replaced.
+#[tokio::test]
+async fn links_without_an_end_are_refused() {
+    let circle = [("link", "next"), ("next", "link")];
+    let circle = circle.map(|(link, target)| (link.to_owned(), target.to_owned()));
+    for links in [chain(41), circle.to_vec()] {
+        for request in [Request::Copy("a", "link"), Request::Write("link")] {
+            let root = tempfile::tempdir().expect("a folder");
+            let reply = send_to_link(root.path(), &links, &request, [127, 0, 0, 1]).await;
+            assert_eq!(reply.code.as_deref(), Some("READ_ERROR"), "{request:?}");
+            assert!(root.path().join("project/link").is_symlink(), "{request:?}");
+        }
+    }
+}
+
+/// A named pipe never ends, and opening one waits for its other end.
+#[test]
+fn a_copy_of_a_named_pipe_is_refused_at_once() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let pipe = dir.path().join("pipe");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+    assert!(made.expect("mkfifo").success());
+    let (done, wait) = std::sync::mpsc::channel();
+    let to = dir.path().join("copy");
+    std::thread::spawn(move || done.send(precondition::copy_replacing(&pipe, &to)));
+    let copied = wait.recv_timeout(std::time::Duration::from_secs(10));
+    assert!(copied.expect("an answer").is_err());
+}
+
 /// Directly or through a link.
 #[tokio::test]
 async fn a_file_copied_onto_itself_keeps_its_content() {
@@ -305,6 +334,25 @@ fn a_long_file_name_can_be_copied_and_written() {
     write_unchecked(&from, b"text").expect("written");
     precondition::copy_replacing(&from, &to).expect("copied");
     assert_eq!(fs::read_to_string(to).expect("the copy"), "text");
+}
+
+/// The same for a write, with and without a condition.
+#[tokio::test]
+async fn a_write_does_not_follow_a_link_that_appears_after_its_checks() {
+    for expected in [None, Some(Expected::Sha256(sha256_hex(b"kept")))] {
+        let dir = tempfile::tempdir().expect("a folder");
+        let at = |name: &str| dir.path().join(name);
+        fs::write(at("elsewhere"), "kept").expect("a file");
+        symlink("elsewhere", at("link")).expect("a link");
+        let text = "written".to_owned();
+        let reply = precondition::write_effect(at("link"), text, expected, false).await;
+        assert!(reply.success, "{reply:?}");
+        assert_eq!(fs::read_to_string(at("link")).expect("the file"), "written");
+        assert_eq!(
+            fs::read_to_string(at("elsewhere")).expect("the target"),
+            "kept"
+        );
+    }
 }
 
 /// A link that another request puts at the destination after the checks is replaced, not

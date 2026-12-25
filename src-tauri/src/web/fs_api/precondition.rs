@@ -134,8 +134,17 @@ pub fn write_checked(
     expected: &Expected,
     already_applied: bool,
 ) -> io::Result<CheckedWrite> {
-    let resolved = resolve_symlink(path);
-    let path = resolved.as_path();
+    write_checked_at(&resolve_symlink(path)?, content, expected, already_applied)
+}
+
+/// [`write_checked`] for a `path` that is already resolved: a link that
+/// appears there later is replaced, not followed.
+fn write_checked_at(
+    path: &Path,
+    content: &[u8],
+    expected: &Expected,
+    already_applied: bool,
+) -> io::Result<CheckedWrite> {
     let lock = lock_for(path);
     let _held = lock.lock();
     let current = match fs::read(path) {
@@ -165,37 +174,40 @@ pub fn write_checked(
 /// atomic replace as [`write_checked`], so it cannot land between a checked
 /// writer's hash check and its rename and be lost.
 pub fn write_unchecked(path: &Path, content: &[u8]) -> io::Result<()> {
-    let resolved = resolve_symlink(path);
-    let lock = lock_for(&resolved);
+    write_unchecked_at(&resolve_symlink(path)?, content)
+}
+
+/// [`write_unchecked`] for a `path` that is already resolved, as in
+/// [`write_checked_at`].
+fn write_unchecked_at(path: &Path, content: &[u8]) -> io::Result<()> {
+    let lock = lock_for(path);
     let _held = lock.lock();
-    let existed = resolved.exists();
-    write_atomic(&resolved, content, existed)
+    write_atomic(path, content, path.exists())
 }
 
 /// The file a write to `path` must update: the symlink's target when `path` is
 /// a link (dangling links resolve to where the last one points), else `path`
-/// itself, also for links that go in a circle.
-pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
+/// itself. Links that go in a circle, or too many of them, are an error.
+pub(super) fn resolve_symlink(path: &Path) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return path.to_path_buf();
+        return Ok(path.to_path_buf());
     }
     if let Ok(target) = fs::canonicalize(path) {
-        return target;
+        return Ok(target);
     }
     let mut last = path.to_path_buf();
     // As many links as the Linux kernel follows.
     for _ in 0..40 {
         let Ok(target) = fs::read_link(&last) else {
-            return last;
+            return Ok(last);
         };
         // An absolute target replaces the folder it is joined to.
         last = last.parent().map_or(target.clone(), |dir| dir.join(&target));
     }
     if last.is_symlink() {
-        path.to_path_buf()
-    } else {
-        last
+        return Err(io::Error::other("too many links, or links in a circle"));
     }
+    Ok(last)
 }
 
 /// Copy the file `from` and its permissions to `to`, under the same lock and
@@ -203,19 +215,20 @@ pub(super) fn resolve_symlink(path: &Path) -> PathBuf {
 /// appears there after the caller's checks is not followed, and a copy of a
 /// file onto itself does not empty it.
 pub(super) fn copy_replacing(from: &Path, to: &Path) -> io::Result<()> {
-    // Before the source is read: a write to the same file must not land in
-    // between and be undone.
-    let lock = lock_for(to);
-    let _held = lock.lock();
-    let mut source = fs::File::open(from)?;
-    let metadata = source.metadata()?;
-    if !metadata.is_file() {
+    // Before it is opened: opening a named pipe waits for its other end.
+    if !fs::metadata(from)?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "only a file can be copied",
         ));
     }
-    replace_atomic(to, Some(metadata.permissions()), |file| {
+    // Before the source is read: a write to the same file must not land in
+    // between and be undone.
+    let lock = lock_for(to);
+    let _held = lock.lock();
+    let mut source = fs::File::open(from)?;
+    let permissions = source.metadata()?.permissions();
+    replace_atomic(to, Some(permissions), |file| {
         io::copy(&mut source, file).map(|_| ())
     })
 }
@@ -282,7 +295,8 @@ fn replace_atomic(
 
 /// The effect of `POST /fs/write`: a plain write without `expected`, a checked
 /// one with it. `has_command_id`: the request is a resend candidate (see
-/// [`write_checked`]).
+/// [`write_checked`]). `path` is the destination the caller checked, with its
+/// links resolved.
 pub async fn write_effect(
     path: PathBuf,
     content: String,
@@ -290,8 +304,8 @@ pub async fn write_effect(
     has_command_id: bool,
 ) -> IpcBody<()> {
     let result = tokio::task::spawn_blocking(move || match expected {
-        None => write_unchecked(&path, content.as_bytes()).map(|()| CheckedWrite::Written),
-        Some(expected) => write_checked(&path, content.as_bytes(), &expected, has_command_id),
+        None => write_unchecked_at(&path, content.as_bytes()).map(|()| CheckedWrite::Written),
+        Some(expected) => write_checked_at(&path, content.as_bytes(), &expected, has_command_id),
     })
     .await;
     match result {
