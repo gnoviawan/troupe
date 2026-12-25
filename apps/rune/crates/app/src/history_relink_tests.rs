@@ -4,6 +4,7 @@
 
 use client::ws::{Command, Output};
 use model::acp::Effect;
+use model::acp::window::HISTORY_TAIL_MESSAGES;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType};
@@ -284,16 +285,21 @@ fn an_older_page_still_loads_after_the_link_is_replaced() {
     let mut rt = opening();
     let s = &mut rt.state;
     let call = tail_call(s);
-    answer(s, call, Ok(Some(ended_history())));
+    // Only a full tail leaves older messages on the host.
+    let mut cut = ended_history();
+    cut["metadata"]["lastSeq"] = json!(149);
+    cut["messages"] = (0..HISTORY_TAIL_MESSAGES as u64).map(|i| row(&format!("t{i}"), "agent", 100 + i)).collect();
+    answer(s, call, Ok(Some(cut)));
     s.acp_step(model::acp::Event::LoadOlderMessages("chat-1".into(), 50));
     let page = |s: &State| reads(s, WsRequestType::GetSessionPayloadBefore).last().expect("the older page is read").0;
     let old = page(s);
     relink(s);
     let asked = page(s);
     assert_ne!(asked, old, "the new link is asked for the page");
-    let older = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7 }, "exhausted": true, "messages": [row("m0", "user", 2), row("m1", "user", 6)] });
+    let older = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 149 }, "exhausted": true, "messages": [row("m0", "user", 2), row("t0", "agent", 100)] });
     answer(s, asked, Ok(Some(older)));
     let ids: Vec<&str> = s.session.chat.acp.messages["chat-1"].iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["m0", "m1", "m2"]);
+    assert_eq!(ids[..3], ["m0", "t0", "t1"]);
+    assert_eq!(ids.len(), 1 + HISTORY_TAIL_MESSAGES);
     assert!(!s.session.chat.acp.loading_older("chat-1"), "the reader can scroll up again");
 }
