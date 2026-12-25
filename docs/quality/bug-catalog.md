@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 99, tested 33, todo 728.
+Progress on rows that aren't skipped: no property 3, partial 99, tested 34, todo 727.
 
 ## Rows
 
@@ -265,7 +265,7 @@ Progress on rows that aren't skipped: no property 3, partial 99, tested 33, todo
 | `78ae89106` | 2026-11-30 | #2239 | rune | in scope | todo |  |  | fix(rune): keep account sign-in prompts retryable (#2239) |
 | `40de049a3` | 2026-11-29 | #2235 | rune | in scope | todo |  |  | fix(rune): close item overlays with their tab, count overlay entries per session (#2235) |
 | `9a106852c` | 2026-11-29 | #2232 | rune | in scope | todo |  |  | fix(rune): page dialogs reach the browser pane end to end (#2232) |
-| `80085f1f2` | 2026-11-29 | #2233 | rune | in scope | todo |  |  | fix(rune): match hunk paths with spaces (#2233) |
+| `80085f1f2` | 2026-11-29 | #2233 | rune | in scope | tested | A file with a random name (spaces, quotes, control characters, non-ASCII letters) and random edits, in real git: every hunk has its action, and it stages or unstages that hunk, or its selected lines, and nothing else | `an_action_changes_exactly_what_it_shows` in `apps/rune/crates/ui/src/git/hunk/apply_props_tests.rs` | fix(rune): match hunk paths with spaces (#2233) |
 | `18e99c1d7` | 2026-11-29 | #2219 | rune | in scope | todo |  |  | fix(rune): new chat opens the agent launcher everywhere, and the + menu opens new tabs (#2219) |
 | `e1cf94bc8` | 2026-11-29 | #2224 | acp | in scope | todo |  |  | fix(acp): keep a parent agent alive while its orchestrated sub-agents run (#2224) |
 | `6f6d71cd0` | 2026-11-29 | #2220 | landing | skipped | landing (out of scope) |  |  | fix(landing): no OS flash on download button, OS-aware subline (#2220) |
