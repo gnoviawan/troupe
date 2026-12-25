@@ -72,8 +72,8 @@ export function McpServersSettings({
   const connectMcpOAuth = useAcpStore((state) => state.connectMcpOAuth)
   const disconnectMcpOAuth = useAcpStore((state) => state.disconnectMcpOAuth)
   const checkMcpOAuthStatus = useAcpStore((state) => state.checkMcpOAuthStatus)
-  // OAuth host calls name the active project: the web host lets only one it
-  // knows start a sign-in, and checks the URL against its one MCP list.
+  // OAuth host calls name the active project (the web host authorizes the URL
+  // against that project's MCP list).
   const activeProjectId = useProjectStore((state) => state.activeProjectId)
 
   // On Settings mount, probe each configured server once (on-demand) — but

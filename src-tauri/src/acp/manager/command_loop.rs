@@ -10,7 +10,7 @@ use crate::acp::legacy_models::{
 use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::{cancel_permissions, PendingElicitation};
+use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -842,6 +842,9 @@ pub(super) async fn run_command_loop(
                 // turn ends with exactly one `prompt_complete` and the close
                 // never races the turn task's own cleanup. When another
                 // agent holds the chat, only this one's calls are cancelled.
+                // No new turn starts until the close is answered.
+                let reserved =
+                    ClosingReservation::new(driver_state.clone(), session_id.0.to_string());
                 let copy = persistence
                     .as_ref()
                     .is_some_and(|saved| saved.held_by_another(&session_id.0, &agent_id.0));
@@ -920,6 +923,7 @@ pub(super) async fn run_command_loop(
                             &session_id,
                             cleared_commands,
                         );
+                        drop(reserved);
                         send_reply(&task_slot, Err(error));
                         return;
                     }
@@ -965,6 +969,7 @@ pub(super) async fn run_command_loop(
                             cleared_commands,
                         );
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result);
                 });
             }
@@ -998,18 +1003,18 @@ pub(super) async fn run_command_loop(
                 // is in flight (M4). Story 3 replay contract: also reject while
                 // a replay window is open (a live turn must never overlap
                 // agent-replayed history — the window drops every update for
-                // the session before fan-out). `try_begin_turn` returns a
-                // cancel signal receiver when the turn may proceed.
+                // the session before fan-out) or the session is closing.
+                // `try_begin_turn` returns a cancel signal receiver when the
+                // turn may proceed.
                 let handles = driver_state.lock().try_begin_turn(&session_id.0);
                 let Some(handles) = handles else {
                     // Stable code matched by renderer `ACP_TURN_IN_PROGRESS_CODE`.
-                    // A rejection due to an open replay window or a held reopen
-                    // reservation intentionally surfaces through the same code:
-                    // the window is bounded by the reopen timeout, and the
-                    // renderer recovers the prompt to its queue so it flushes
-                    // once replay finishes.
+                    // A rejection due to an open replay window, a held reopen
+                    // reservation or a close intentionally surfaces through
+                    // the same code: the renderer recovers the prompt to its
+                    // queue and sends it once the session is free.
                     log::debug!(
-                        "[acp] session {} prompt rejected: turn active or reopen in flight (ACP_TURN_IN_PROGRESS)",
+                        "[acp] session {} prompt rejected: turn active, reopen in flight or closing (ACP_TURN_IN_PROGRESS)",
                         crate::logging::redact_session_id(&session_id.0)
                     );
                     let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
@@ -2200,6 +2205,9 @@ pub(super) async fn run_command_loop(
                 let req_plan_server = host_plan_server.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                // No new turn starts until the delete is answered.
+                let reserved =
+                    ClosingReservation::new(driver_state.clone(), session_id.0.to_string());
                 spawn_request(&cx, slot, async move {
                     let result = req_cx
                         .send_request(DeleteSessionRequest::new(&session_id))
@@ -2246,6 +2254,7 @@ pub(super) async fn run_command_loop(
                         }
                         req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
                 });
             }
