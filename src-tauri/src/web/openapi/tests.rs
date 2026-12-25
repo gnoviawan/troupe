@@ -128,6 +128,48 @@ fn operations_carry_bearer_auth_exactly_where_the_gate_applies() {
     );
 }
 
+/// Every documented route is either bearer-gated or on the explicit
+/// self-authenticated allowlist.
+///
+/// The gate classifies a path by its prefix, and a path it does not name is
+/// PUBLIC: the SPA shell and its assets must stay reachable so the login page
+/// can load. A route registered under a new prefix would therefore be served
+/// WITHOUT the bearer token on a public bind (`--host 0.0.0.0`). The router's
+/// own fence (`web::router::tests::every_registered_route_is_public_or_gated`)
+/// scans the route literals in `router/mod.rs` only, so it misses the routes
+/// the merged sub-routers register. This fence covers every row of the route
+/// table, and `openapi::fence_tests` keeps that table equal to the routes the
+/// router registers.
+#[test]
+fn every_route_row_is_bearer_gated_or_explicitly_public() {
+    /// The paths that never require the token: the liveness probe, the two
+    /// WebSocket endpoints (they gate in-protocol, after the upgrade), the
+    /// OAuth redirect target (the authorization server cannot carry the
+    /// token) and the device session exchange.
+    const PUBLIC: &[&str] = &[
+        "/health",
+        "/ws",
+        "/terminal/ws",
+        "/oauth/callback",
+        "/api/auth/session/challenge",
+        "/api/auth/session",
+    ];
+    for route in ROUTES {
+        let path = route.openapi_path();
+        if route.requires_token() {
+            continue;
+        }
+        assert!(
+            PUBLIC.contains(&path.as_str())
+                // The HTML preview pages carry their session token in the path.
+                || path.starts_with("/preview/")
+                // The canvas bundle carries the canvas token in the path.
+                || crate::canvas::bundle_path::is_bundle_path(&path),
+            "route {path} is neither bearer-gated nor on the public allowlist",
+        );
+    }
+}
+
 #[test]
 fn device_control_openapi_documents_mutual_hmac_headers_and_never_raw_credential() {
     let doc = document();
