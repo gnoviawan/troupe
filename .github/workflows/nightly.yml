@@ -1,9 +1,9 @@
 name: Nightly
 
 # Builds dev HEAD every night at 00:00 GMT+7 (17:00 UTC) and on manual
-# dispatch. It also runs the full Rust test suite on Linux, macOS, and
-# Windows. Pull requests run that suite on Linux only. The test job does
-# not block publish.
+# dispatch. The scheduled run also runs the full Rust test suite on Linux,
+# macOS, and Windows. Pull requests run that suite on Linux only. The test job
+# does not block publish.
 #
 # Stable releases are X.Y.0 and nightlies are X.Y.N, where N counts the dev
 # commits since the newest stable tag. The build is published as a prerelease
@@ -930,10 +930,11 @@ jobs:
   # then fails the CodeQL check.
   cargo-test:
     name: Cargo test (${{ matrix.name }})
-    # It tests dev, not the dispatched ref, so a dry run skips it.
-    if: github.event_name != 'workflow_dispatch' || inputs.publish
+    # Scheduled runs only. It always tests dev and blocks nothing, so a dispatch
+    # would repeat the schedule's run of about 2.5 hours of cold builds.
+    if: github.event_name == 'schedule'
     concurrency:
-      group: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish) && format('nightly-dry-{0}-cargo-test-{1}', github.run_id, matrix.name) || format('nightly-build-cargo-test-{0}', matrix.name) }}
+      group: nightly-build-cargo-test-${{ matrix.name }}
       cancel-in-progress: true
     runs-on: ${{ matrix.os }}
     # The repo's Actions cache runs over its 10 GB cap, so this job's Rust
