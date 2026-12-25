@@ -8,7 +8,7 @@ use client::CallId;
 use client::cursor::Cursor;
 use client::ws::Command;
 use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
-use model::acp::{Effect, Event};
+use model::acp::{Effect, Event, OpenHistoryOptions, OpenHistoryRequest};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
@@ -44,6 +44,14 @@ impl State {
             Ok(event) => self.acp_step(event),
             Err(e) => log::warn!("[chat] could not ask to reopen {session_id}: {e}"),
         }
+    }
+
+    /// Reopens a chat that moves to another account. The agent it leaves may still list it, so
+    /// the host is not asked who owns the chat.
+    pub(crate) fn reopen_chat_on_new_agent(&mut self, session_id: &str) {
+        log::info!("[chat] reopen {session_id} on a new agent");
+        let options = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
+        self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), 0)));
     }
 
     /// Runs a history-open effect; any other effect comes back.

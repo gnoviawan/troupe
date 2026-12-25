@@ -165,10 +165,8 @@ fn picking_its_own_account_restarts_the_chat_on_an_agent_keyed_to_it() {
             break;
         }
         answer(&mut rt, WsRequestType::GetSessionPayloadTail, payload.clone());
-        if calls(&rt.state, WsRequestType::ListAgents).last().is_some_and(|(call, _)| rt.state.session.sync.pending.contains_key(call)) {
-            answer(&mut rt, WsRequestType::ListAgents, json!([]));
-        }
     }
+    assert!(calls(&rt.state, WsRequestType::ListAgents).is_empty(), "the agent it left may still list the chat, so the host is not asked for an owner");
     let (_, spawn) = calls(&rt.state, WsRequestType::SpawnAgent).pop().expect("the reopen starts a fresh agent");
     assert_eq!(spawn["config"]["configId"], CLAUDE);
     assert_eq!(spawn["sessionId"], CHAT, "the agent belongs to the chat, so the host starts it on the chat's Account");

@@ -808,7 +808,7 @@ impl State {
                 match status {
                     // The close settles as `Closed` whether the host closed it or failed to.
                     Some(SessionStatus::Closed) => {
-                        self.reopen_chat(session);
+                        self.reopen_chat_on_new_agent(session);
                         self.set_phase(session, Phase::Reopening(now));
                         Some(now + REOPEN_TIMEOUT_S)
                     }
@@ -832,7 +832,7 @@ impl State {
             }
             Phase::LateClose => match status {
                 Some(SessionStatus::Closed) if self.session.chat.acp.book.open_chat_tabs.contains(session) => {
-                    self.reopen_chat(session);
+                    self.reopen_chat_on_new_agent(session);
                     self.set_phase(session, Phase::Reopening(now));
                     Some(now + REOPEN_TIMEOUT_S)
                 }
