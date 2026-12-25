@@ -107,6 +107,20 @@ impl State {
         }
     }
 
+    /// Reads the held selection again as it is now, before it is used: the change that held it may
+    /// have carried the text from before the drag's last move.
+    pub(crate) fn reread_held(&mut self, tx: &rune::Tx) {
+        let Some(held) = self.session.chat.selection.held.as_mut().filter(|h| !h.cleared) else { return };
+        // The window has one selection: only one in this chat's transcript is the held one.
+        let rows = format!("chat-rows-{}", held.session);
+        let here = |s: &&rune::TextSelection| s.texts().iter().filter(|t| t.is_selected()).all(|t| t.path().split('/').any(|part| part == rows));
+        let Some(selection) = tx.text_selection().filter(|s| !s.truncated()).filter(here) else { return };
+        let Some(context) = ui::chat::selection_context(selection) else { return };
+        let messages = self.session.chat.acp.messages.get(&held.session).map_or(&[][..], Vec::as_slice);
+        held.source = ui::chat::selection_source(selection, messages);
+        held.context = context;
+    }
+
     /// The pointer entered or left "Add to context".
     pub(crate) fn selection_button_hover(&mut self, on: bool) {
         self.session.chat.selection.hover = on;
@@ -173,6 +187,7 @@ impl State {
 
     /// Adds the held selection to its chat's composer as a context pill at the caret.
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
+        self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return false };
         if !self.selection_shown(&held) {
             self.session.chat.selection.drop_held();

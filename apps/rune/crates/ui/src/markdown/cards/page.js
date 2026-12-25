@@ -1,7 +1,11 @@
-// Runs first in a card's page: tells the app how tall the page is, and passes on the scrolling
-// the page has no use for.
+// Runs first in a card's page: tells the app how tall the page is, passes on the scrolling the
+// page has no use for, and brings the page what the app says. All of it goes over a port only this
+// document holds, so another page that takes its place in the frame hears nothing.
 ;(() => {
-  const tell = (message) => parent.postMessage(message, '*')
+  const { port1: app, port2 } = new MessageChannel()
+  parent.postMessage({ card: 'start' }, '*', [port2])
+  const tell = (message) => app.postMessage(message)
+  addEventListener('pagehide', () => tell({ card: 'left' }))
   let told = 0
   // A page a little taller than its frame grows with it for ever, so growth stops until a press.
   let growths = 0
@@ -29,7 +33,9 @@
     return moves(document.documentElement, dy)
   }
   const pass = (event, x, y, dx, dy) => {
-    if (!event.defaultPrevented && !keeps(event.target, dy)) tell({ card: 'scroll', x, y, dx, dy })
+    if (keeps(event.target, dy)) return
+    // The page's own listeners come after this one, and may still keep it for themselves.
+    setTimeout(() => event.defaultPrevented || tell({ card: 'scroll', x, y, dx, dy }))
   }
   addEventListener('wheel', (e) => {
     const line = e.deltaMode === 1 ? 16 : 1
@@ -44,10 +50,12 @@
     finger = now
   })
 
-  addEventListener('message', (e) => {
-    if (e.source === parent && e.data?.card === 'scheme')
-      document.documentElement.style.colorScheme = e.data.scheme
+  app.addEventListener('message', ({ data }) => {
+    if (data.card === 'scheme') document.documentElement.style.colorScheme = data.scheme
+    else dispatchEvent(new MessageEvent('message', { data, source: parent }))
   })
+  // What the app said before waits until the page's own script listens.
+  addEventListener('load', () => app.start())
   // A link would swap the page for another; one inside it scrolls.
   addEventListener('click', (e) => {
     const link = e.target?.closest?.('a[href], area[href]')

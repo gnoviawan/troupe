@@ -10,6 +10,7 @@ use rune::{El, SurfaceFit, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use crate::markdown::Images;
 use crate::type_::MONO_XS_RELAXED;
 
@@ -92,6 +93,7 @@ fn resource_text(t: &Tokens, key: &str, name: &str, words: &str) -> El {
         .py(6.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
         .child(text(words.to_owned()).font(MONO_XS_RELAXED).color(c.foreground.alpha(0.9)).wrap().selectable(true))
+        .thin_bar(t)
 }
 
 /// The attachments of one message (or one tool result block), keyed under `key`: tiles and

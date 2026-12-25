@@ -10,7 +10,7 @@ const PIN = '9d4b4636f1f7e6d172053a0b6469a334c0bfc227'
 const OTHER = '0123456789abcdef0123456789abcdef01234567'
 const SCRIPT = new URL('./check-pin.mjs', import.meta.url).pathname
 
-const toml = (runeRev, patchRevs = {}) =>
+const toml = (runeRev, patchRev = PIN) =>
   `
 [workspace]
 members = ["crates/hello"]
@@ -19,11 +19,7 @@ members = ["crates/hello"]
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "${runeRev}" }
 
 [patch.crates-io]
-winit = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.winit ?? PIN}" }
-wgpu = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.wgpu ?? PIN}" }
-parley_engine = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.parley_engine ?? PIN}" }
-wgpu-hal = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs['wgpu-hal'] ?? PIN}" }
-naga = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRevs.naga ?? PIN}" }
+rune-shim = { git = "https://github.com/anomalyco/rune.git", rev = "${patchRev}" }
 `
 
 const member = (rev) =>
@@ -48,7 +44,7 @@ const fixture = (tomlText, pin, memberToml = null) => {
   return dir
 }
 
-test('passes when the dependency and all five patch revs equal rune.pin', () => {
+test('passes when the dependency and a Rune patch rev equal rune.pin', () => {
   assert.deepEqual(check(toml(PIN), PIN), [])
 })
 
@@ -57,10 +53,31 @@ test('allows non-Rune [patch.crates-io] entries such as FigCraft egui forks', ()
   assert.deepEqual(check(withEgui, PIN), [])
 })
 
-test('fails when one patch rev differs', () => {
-  const errors = check(toml(PIN, { wgpu: OTHER }), PIN)
+test('fails when `rune` comes from a fork at another rev', () => {
+  const fork = (rev) => toml(rev).replace('anomalyco/rune.git"', 'example/rune.git"')
+  assert.deepEqual(check(fork(PIN), PIN), [])
+  assert.deepEqual(check(fork(OTHER), PIN), [
+    `[workspace.dependencies] rune rev ${OTHER} != rune.pin ${PIN}`
+  ])
+})
+
+test('fails when a Rune patch rev differs', () => {
+  const errors = check(toml(PIN, OTHER), PIN)
   assert.equal(errors.length, 1)
-  assert.match(errors[0], /wgpu/)
+  assert.match(errors[0], /rune-shim/)
+})
+
+test('fails when a Rune patch entry names a branch, a short rev or a URL spelled another way', () => {
+  const patch = (spec) => `${toml(PIN)}rune-kit = { ${spec} }\n`
+  const url = 'https://github.com/anomalyco/rune.git'
+  assert.match(check(patch(`git = "${url}", branch = "dev"`), PIN)[0], /rune-kit has no rev/)
+  assert.match(check(patch(`"git" = "${url}", rev = "0123456"`), PIN)[0], /rune-kit rev 0123456/)
+  assert.match(
+    check(patch(`git = "https://github.com/Anomalyco/Rune/", rev = "${OTHER}"`), PIN)[0],
+    /rune-kit rev 0123/
+  )
+  const byUrl = `${toml(PIN)}\n[patch."${url}"]\nrune-kit = { git = "${url}", rev = "${OTHER}" }\n`
+  assert.match(check(byUrl, PIN)[0], /rune-kit rev 0123/)
 })
 
 test('fails when the rune dependency rev differs', () => {
@@ -69,20 +86,20 @@ test('fails when the rune dependency rev differs', () => {
   assert.match(errors[0], /rune rev/)
 })
 
-test('fails when a patch entry is missing', () => {
-  const errors = check(toml(PIN).replace(/^naga = .*$/m, ''), PIN)
-  assert.deepEqual(errors, ['missing [patch.crates-io] entry naga'])
+test('fails when another Rune workspace dependency differs', () => {
+  const kit = `rune-kit = { git = "https://github.com/anomalyco/rune.git", rev = "${OTHER}" }`
+  const errors = check(toml(PIN).replace('[patch', `${kit}\n\n[patch`), PIN)
+  assert.equal(errors.length, 1)
+  assert.match(errors[0], /rune-kit rev/)
 })
 
 test('the script exits 0 on a matching tree and 1 on a differing patch rev', () => {
   execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN), PIN)], { stdio: 'pipe' })
   assert.throws(
     () =>
-      execFileSync(
-        process.execPath,
-        [SCRIPT, '--root', fixture(toml(PIN, { winit: OTHER }), PIN)],
-        { stdio: 'pipe' }
-      ),
+      execFileSync(process.execPath, [SCRIPT, '--root', fixture(toml(PIN, OTHER), PIN)], {
+        stdio: 'pipe'
+      }),
     (error) => error.status === 1
   )
 })
@@ -174,4 +191,14 @@ test('a member crate decodes escapes in basic-string keys and values', () => {
   assert.deepEqual(checkMember(escapedValue, PIN, 'desktop'), [])
   const literalKeepsBackslash = `[dependencies.rune-notify]\n'g\\u0069t' = "https://github.com/anomalyco/rune"\nrev = "${OTHER}"\n`
   assert.deepEqual(checkMember(literalKeepsBackslash, PIN, 'desktop'), [])
+})
+
+test('the script exits 1 when a vendored crate pins another Rune rev', () => {
+  const root = fixture(toml(PIN), PIN)
+  mkdirSync(join(root, 'apps/rune/vendor/egui-wgpu'), { recursive: true })
+  writeFileSync(join(root, 'apps/rune/vendor/egui-wgpu/Cargo.toml'), member(OTHER))
+  assert.throws(
+    () => execFileSync(process.execPath, [SCRIPT, '--root', root], { stdio: 'pipe' }),
+    (error) => error.status === 1 && /vendor\/egui-wgpu.*rune-notify/.test(String(error.stderr))
+  )
 })

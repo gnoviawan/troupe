@@ -39,6 +39,8 @@ fn answer_with_an_edit(store: &CrewStore, id: &str, chat: &str, text: &str) {
             preview: String::new(),
             draft: None,
             always_asks: None,
+            rule_id: None,
+            beyond_offer: false,
             state: RequestState::Pending,
             answer: None,
             resolved_at: None,
@@ -413,6 +415,7 @@ async fn a_turn_the_crew_starts_waits_for_the_edit_of_its_chat() {
         record: "Group turn".into(),
         turn_id: "group-turn-1".into(),
         origin: TurnOrigin::User,
+        sent_for: None,
         max_wait,
     };
     let once = group_turn(Duration::ZERO);

@@ -7,8 +7,10 @@
 //! is visible instead of silently dropped. After a restart [`resume_queued`]
 //! goes on with what is still queued. The turn id is the same each time, so a
 //! chat that already took an edit does not run it again. A turn the crew
-//! starts in that chat, for a group or a routine, waits for the edit. A
-//! member that cannot ask first and a Stop end the edit at once.
+//! starts in that chat, for a group, a routine or an idea, waits for the edit.
+//! A member that cannot ask first and a Stop end the edit at once; a member
+//! whose agent did not take the asking mode just now is told once and tried
+//! again.
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,7 +21,7 @@ use super::requests::{ApprovalRequest, FollowUp, MAX_EDIT_AGE_MS};
 use super::store::now_ms;
 use super::CrewStore;
 use crate::acp::{AcpManager, SessionId};
-use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell_refused, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
+use crate::web::prompt_turn::{accept_prompt_turn, complete_prompt_turn, tell, tell_refused, PromptAdmission, PromptTurnError, PromptTurnRequest, TurnOrigin};
 use crate::web::WsRelaySink;
 
 /// Starts the id of the turn that hands the user's version over.
@@ -27,6 +29,8 @@ pub(super) const EDIT_TURN: &str = "crew-edit-";
 const RETRY: Duration = Duration::from_millis(250);
 /// Longest wait between two tries.
 const MAX_RETRY: Duration = Duration::from_secs(5);
+/// The same while the agent does not take the mode the turn needs.
+const MAX_MODE_RETRY: Duration = Duration::from_secs(60);
 
 pub fn edit_text(text: &str) -> String {
     format!("Use this version instead of what you drafted:\n\n{text}")
@@ -80,6 +84,13 @@ fn chat_freed(acp: &AcpManager, session: &str) {
     for sink in acp.sinks() { sink.note_turn_claim_released(session); }
 }
 
+/// The chat refuses the edit for now: the crew's turns there go first.
+fn let_others_go(acp: &AcpManager, store: &CrewStore, session: &str, why: &str) {
+    store.requests.edit_refused(session);
+    chat_freed(acp, session);
+    log::warn!("[crew-approvals] edited follow-up refused ({why}); it is tried again");
+}
+
 /// Hand the edit to its chat as soon as the chat can take a turn. `None` when
 /// the edit stopped being queued meanwhile. Nothing is decided before the
 /// edit's time is over, so a host that stops leaves it queued.
@@ -88,8 +99,10 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
     let session_id = SessionId(entry.session_id.clone());
     let deadline = entry.edit_deadline().unwrap_or(0);
     let mut refused = false;
+    let mut told = false;
     let mut delay = RETRY;
     loop {
+        let mut max_delay = MAX_RETRY;
         let owner = crate::acp::chat_turn::live_owner(acp, &session_id).await;
         // Right before the edit goes out: meanwhile its chat may be deleted,
         // or its time over, as after the host slept.
@@ -118,6 +131,17 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Ok(PromptAdmission::Receipt(_)) => return Some(FollowUp::Delivered),
                 // Another agent takes the chat over; it is found by the next try.
                 Err(PromptTurnError::NotOwned) => {}
+                Err(PromptTurnError::CannotAsk(refusal)) if refusal.may_pass() => {
+                    max_delay = MAX_MODE_RETRY;
+                    if !told {
+                        told = true;
+                        tell(acp, &agent_id, &session_id, refusal.tried_again());
+                    }
+                    if !refused {
+                        refused = true;
+                        let_others_go(acp, store, &entry.session_id, "cannot_ask");
+                    }
+                }
                 // Final: another try would only say the same in the chat again,
                 // and nobody expects a stopped message to go out later.
                 Err(error @ (PromptTurnError::CannotAsk(_) | PromptTurnError::Stopped)) => {
@@ -128,14 +152,12 @@ async fn deliver(acp: &Arc<AcpManager>, relay: &Arc<WsRelaySink>, store: &CrewSt
                 Err(error) if refused || crate::acp::chat_turn::is_busy(&error) => {}
                 Err(error) => {
                     refused = true;
-                    store.requests.edit_refused(&entry.session_id);
-                    chat_freed(acp, &entry.session_id);
-                    log::warn!("[crew-approvals] edited follow-up refused ({}); it is tried again", error.kind());
+                    let_others_go(acp, store, &entry.session_id, error.kind());
                 }
             }
         }
         tokio::time::sleep(delay.min(Duration::from_millis(left))).await;
-        delay = (delay * 2).min(MAX_RETRY);
+        delay = (delay * 2).min(max_delay);
     }
 }
 

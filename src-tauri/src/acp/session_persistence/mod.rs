@@ -451,7 +451,7 @@ impl SessionPersistence {
 
     /// Register a chat with no project in a folder the host chose and owns
     /// (a crew member's home), checked by the host as `expected` (a real
-    /// path). It is listed as a quick chat with no quick-chat folder, so
+    /// path). It is stored as a quick chat with no quick-chat folder, so
     /// deleting it never deletes its folder. Refused when the chat's folder
     /// no longer resolves to `expected`, e.g. it was swapped for a link.
     pub async fn register_home_session(
@@ -814,10 +814,22 @@ impl SessionPersistence {
     }
 
     pub fn enqueue_event(&self, mut record: PersistedEventRecord) -> Result<()> {
+        let payload = std::mem::take(&mut record.payload);
+        self.enqueue_event_payload(record, &payload)
+    }
+
+    /// [`Self::enqueue_event`] for a caller that keeps the payload. Only the
+    /// normalized form is stored, so the raw payload, which can hold a whole
+    /// tool output, is never copied. `record.payload` is ignored.
+    pub(crate) fn enqueue_event_payload(
+        &self,
+        mut record: PersistedEventRecord,
+        payload: &Value,
+    ) -> Result<()> {
         if !is_durable_event(&record.type_) {
             return Ok(());
         }
-        record.payload = normalize_durable_payload(&record.type_, &record.payload);
+        record.payload = normalize_durable_payload(&record.type_, payload);
         let session_id = record.session_id.clone();
         let runtime = self.runtime(&session_id)?;
         // The writer updates `last_commands` / `last_controls` once the record
@@ -2956,6 +2968,8 @@ mod continued_from_tests;
 pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
 mod before_page_tests;
+#[cfg(test)]
+mod cursor_replay_props_tests;
 #[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]

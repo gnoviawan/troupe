@@ -408,9 +408,9 @@
     --status-bar-gray: 0.47 0.023 262.9;
 
     /* Scrollbar thumbs. applyColorTheme overwrites alpha for light chrome. */
-    --scrollbar-thumb-alpha: 0.4;
-    --scrollbar-thumb-hover-alpha: 0.65;
-    --scrollbar-thumb-active-alpha: 0.8;
+    --scrollbar-thumb-alpha: 0.22;
+    --scrollbar-thumb-hover-alpha: 0.45;
+    --scrollbar-thumb-active-alpha: 0.6;
     --terminal-scrollbar-alpha: 0.15;
     --terminal-scrollbar-hover-alpha: 0.25;
 
@@ -760,20 +760,23 @@
      native. Hence the @supports guards on both blocks. The
      -moz-appearance probe is a Firefox engine fingerprint (WebKit also
      fails it, which is what we want: WebKit takes the webkit path).
-     10px so it's reachable on Linux/Wayland (4px is too thin to grab).
-     Inset thumb via background-clip + transparent border = thinner visual
-     while keeping the wider hit area. Note: transitions do NOT animate on
-     scrollbar pseudo-elements in Chromium (verified — colour changes
+     Calm at rest, easy to grab: a 3px thumb that grows to 7px under the
+     pointer. The strip stays 9px, so the thumb is
+     reachable on Linux/Wayland (4px is too thin to grab) and nothing
+     moves as it widens: background-clip + a transparent border draws the
+     thinner thumb inside the full hit area. Note: transitions do NOT
+     animate on scrollbar pseudo-elements in Chromium (verified — changes
      snap), so no transition is declared.
      Thumb colour is --foreground (ink) at --scrollbar-thumb-alpha.
      applyColorTheme sets a higher alpha on light chrome and a lower
      alpha on dark chrome so the thumb stays visible without a .dark
-     colour fork. Hover/active raise alpha only. Firefox's
-     scrollbar-color has no hover state — accepted parity gap. */
+     colour fork. Hover/active raise the alpha a step. Firefox's
+     scrollbar-color has no hover state — accepted parity gap.
+     Rune draws the same bar (`ui/src/base/scroll_area.rs`). */
   @supports not (-moz-appearance: none) {
     ::-webkit-scrollbar {
-      width: 10px;
-      height: 10px;
+      width: 9px;
+      height: 9px;
     }
 
     ::-webkit-scrollbar-track {
@@ -783,13 +786,14 @@
     ::-webkit-scrollbar-thumb {
       background-color: oklch(var(--foreground) / var(--scrollbar-thumb-alpha));
       background-clip: padding-box;
-      border: 2px solid transparent;
+      border: 3px solid transparent;
       border-radius: 9999px;
     }
 
-    ::-webkit-scrollbar-thumb:hover {
+    ::-webkit-scrollbar-thumb:hover,
+    ::-webkit-scrollbar-thumb:active {
       background-color: oklch(var(--foreground) / var(--scrollbar-thumb-hover-alpha));
-      transition-duration: var(--duration-quick, 150ms);
+      border-width: 1px;
     }
 
     ::-webkit-scrollbar-thumb:active {
@@ -817,6 +821,42 @@
 
   .scrollbar-hide::-webkit-scrollbar {
     display: none;
+  }
+
+  /* `ScrollArea`'s thumb (Radix draws its own bar): the same 3px to 7px. */
+  .scroll-area-thumb::before {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 3px;
+    height: 100%;
+    border-radius: 9999px;
+    background-color: oklch(var(--foreground) / var(--scrollbar-thumb-alpha));
+    content: "";
+    transition:
+      width var(--duration-quick, 150ms) ease-out,
+      height var(--duration-quick, 150ms) ease-out,
+      background-color var(--duration-quick, 150ms) ease-out;
+  }
+  [data-orientation="horizontal"] > .scroll-area-thumb::before {
+    width: 100%;
+    height: 3px;
+  }
+  .scroll-area-bar:hover > .scroll-area-thumb::before {
+    width: 7px;
+    background-color: oklch(var(--foreground) / var(--scrollbar-thumb-hover-alpha));
+  }
+  .scroll-area-bar[data-orientation="horizontal"]:hover > .scroll-area-thumb::before {
+    width: 100%;
+    height: 7px;
+  }
+  .scroll-area-bar > .scroll-area-thumb:active::before {
+    background-color: oklch(var(--foreground) / var(--scrollbar-thumb-active-alpha));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .scroll-area-thumb::before {
+      transition: none;
+    }
   }
 
   /* xterm v6 scrollbar: proper spacing, no text overlap.

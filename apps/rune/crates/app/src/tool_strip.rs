@@ -5,7 +5,7 @@
 
 use model::settings::project::Shell;
 use model::shell_layout::{Event as LayoutEvent, Tab};
-use rune::{El, PointerPress, col, el};
+use rune::{Anim, El, PointerPress, Tx, col, el};
 use serde_json::json;
 use theme::Tokens;
 use theme::icons as i;
@@ -17,7 +17,9 @@ use crate::State;
 pub const SHELL_MENU: &str = "tool-strip-shells";
 
 /// `handleView`: a strip button opens its view, or hides the panel when that view is open.
-fn toggle_view(s: &mut State, tab: Tab) {
+///
+/// `curves` are the shell's for a panel opening and closing.
+fn toggle_view(s: &mut State, tab: Tab, (opening, closing): (Anim, Anim), tx: &mut Tx) {
     let Some(shown) = s.side_panel_tab() else {
         return;
     };
@@ -31,6 +33,7 @@ fn toggle_view(s: &mut State, tab: Tab) {
         s.layout_step(LayoutEvent::SetLastColumnTab(s.notes_panel_key(), json!(tab)));
     }
     if open || !visible {
+        tx.motion_curve(if open { closing } else { opening });
         s.layout_step(LayoutEvent::SetSidePanelVisible(json!(!open)));
     }
 }
@@ -188,6 +191,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
         Tab::Github => &i::GITHUB,
         Tab::Notes => &i::NOTE,
     };
+    let curves = (ui::motion::panel_layout(t, true), ui::motion::panel_layout(t, false));
     let views = Tab::ALL.map(|tab| {
         shell::tool_button_toned(
             t,
@@ -199,7 +203,7 @@ pub(crate) fn strip(s: &State, t: &'static Tokens, under_caption: bool) -> El {
             tab == Tab::Notes,
         )
         .key(format!("tool-strip-{}", tab.label().to_lowercase()))
-        .on_press(move |s: &mut State| toggle_view(s, tab))
+        .on_press(move |s: &mut State, tx: &mut Tx| toggle_view(s, tab, curves, tx))
     });
     let tabs = s.tabs_ready();
     let term_off = !tabs || s.session.terms.host.is_none();

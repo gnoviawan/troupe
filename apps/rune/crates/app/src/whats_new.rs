@@ -8,6 +8,7 @@ use std::sync::{Arc, OnceLock};
 use rune::{El, col, icon, row, text};
 use serde::Deserialize;
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::markdown::Hooks;
 use ui::overlay::{Dialog, DialogKind};
 use ui::type_::{TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM};
@@ -132,7 +133,7 @@ pub(crate) fn build(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
             .w_full()
             .max_h(320.0)
             .child(ui::markdown::prose(t, "notes", &markdown, false, &hooks))
-            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     } else {
         col().key("notes-empty").w_full().child(
             text("Release notes aren't available for this version.")

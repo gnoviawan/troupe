@@ -64,12 +64,13 @@ async fn a_delivered_turn_keeps_its_chat_and_summary_on_the_run() {
     };
     let RoutinePost {
         run_id,
+        routine_id,
         routine_name,
         text,
         timeout,
     } = post;
     assert_eq!((member.as_str(), routine_name.as_str()), ("ana", "Digest"));
-    assert_eq!(run_id, &run.id);
+    assert_eq!((run_id, routine_id), (&run.id, &a.id));
     assert!(
         text.starts_with("Today is ") && !text.contains("{{"),
         "{text}"
@@ -218,11 +219,8 @@ async fn a_cancelled_run_cancels_the_turn() {
 
 #[tokio::test]
 async fn a_run_without_a_home_or_a_host_reaches_no_chat() {
-    let homeless = Arc::new(FakeChats {
-        home: None,
-        reply: parking_lot::Mutex::new(None),
-        posts: parking_lot::Mutex::default(),
-    });
+    let mut homeless = FakeChats::answering(None);
+    Arc::get_mut(&mut homeless).unwrap().home = None;
     for (te, reason) in [
         (engine(&homeless), "member_gone"),
         (test_engine_with_chats(None), "routines_unavailable"),

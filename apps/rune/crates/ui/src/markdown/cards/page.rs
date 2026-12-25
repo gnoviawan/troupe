@@ -1,7 +1,8 @@
 //! `HtmlView`: a page an agent wrote, with its own script, inside a card. The app runs it in a
 //! frame that is sandboxed to scripts alone: an origin of its own, so nothing of Troupe's page,
 //! storage or sign-in is in its reach, and no forms, pop-ups or requests but to the script CDNs
-//! the published library allows. The numbers in `data` are all it is told.
+//! the published library allows. The numbers in `data` are all it is told, and only while it is
+//! the page the card holds: one that goes to another address is closed.
 
 use openui_lang::{Element, Value};
 use rune::{El, col, el, text};
@@ -43,8 +44,8 @@ impl CardPage {
     pub fn document(&self, dark: bool) -> String {
         let scheme = if dark { "dark" } else { "light" };
         let policy = format!(
-            "default-src 'none'; script-src 'unsafe-inline' {CDNS}; style-src 'unsafe-inline' {CDNS} https://fonts.googleapis.com; font-src https://fonts.gstatic.com data:; \
-             img-src data: blob: https:; media-src data: blob:; connect-src {CDNS}; frame-src 'none'; form-action 'none'; base-uri 'none'"
+            "default-src 'none'; script-src 'unsafe-inline' {CDNS}; style-src 'unsafe-inline' {CDNS}; font-src data:; \
+             img-src data: blob:; media-src data: blob:; connect-src {CDNS}; frame-src 'none'; form-action 'none'; base-uri 'none'"
         );
         // The policy comes first, so it covers all of the agent's markup.
         format!(

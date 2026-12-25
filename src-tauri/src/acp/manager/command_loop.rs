@@ -10,7 +10,7 @@ use crate::acp::legacy_models::{
 use agent_client_protocol::schema::v1::PromptResponse;
 
 use crate::acp::provider_errors::is_oauth_refresh_lock_error;
-use crate::acp::session::PendingElicitation;
+use crate::acp::session::{cancel_permissions, ClosingReservation, PendingElicitation};
 use crate::telemetry::agent_usage::FinishedTurn;
 use crate::telemetry::catalog::{AgentFailureClass, AgentStage};
 
@@ -367,6 +367,11 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
+                                    let controls = ReportedControls::opened(
+                                        response.modes.as_ref(),
+                                        response.config_options.as_deref(),
+                                    );
+                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -475,18 +480,19 @@ pub(super) async fn run_command_loop(
                 // would be misclassified as replayed and dropped), so the
                 // reopen fails instead — the caller may retry once the turn
                 // completes.
-                let Some(reopen_reservation) =
-                    ReopenReservation::try_new(driver_state.clone(), session_id.0.to_string())
-                else {
-                    log::warn!(
-                        "[acp] session {} load rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
-                        crate::logging::redact_session_id(&session_id.0)
-                    );
-                    send_reply(
-                        &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
-                    );
-                    continue;
+                let reopen_reservation = match ReopenReservation::try_new(
+                    driver_state.clone(),
+                    session_id.0.to_string(),
+                ) {
+                    Ok(reservation) => reservation,
+                    Err(refused) => {
+                        log::warn!(
+                            "[acp] session {} load rejected: {refused:?}",
+                            crate::logging::redact_session_id(&session_id.0)
+                        );
+                        send_reply(&slot, Err(refused.message(&session_id.0)));
+                        continue;
+                    }
                 };
                 spawn_request(&cx, slot, async move {
                     // The reservation acquired by the command loop is held for
@@ -602,6 +608,11 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
+                            let controls = ReportedControls::opened(
+                                outcome.modes.as_ref(),
+                                outcome.config_options.as_deref(),
+                            );
+                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
@@ -674,18 +685,19 @@ pub(super) async fn run_command_loop(
                 // first poll is still deferred. Refuse to overlap a live
                 // prompt turn (its updates would be misclassified as replayed
                 // history and dropped).
-                let Some(reopen_reservation) =
-                    ReopenReservation::try_new(driver_state.clone(), session_id.0.to_string())
-                else {
-                    log::warn!(
-                        "[acp] session {} resume rejected: prompt turn active (ACP_REOPEN_TURN_ACTIVE)",
-                        crate::logging::redact_session_id(&session_id.0)
-                    );
-                    send_reply(
-                        &slot,
-                        Err(format!("ACP_REOPEN_TURN_ACTIVE: session {}", session_id.0)),
-                    );
-                    continue;
+                let reopen_reservation = match ReopenReservation::try_new(
+                    driver_state.clone(),
+                    session_id.0.to_string(),
+                ) {
+                    Ok(reservation) => reservation,
+                    Err(refused) => {
+                        log::warn!(
+                            "[acp] session {} resume rejected: {refused:?}",
+                            crate::logging::redact_session_id(&session_id.0)
+                        );
+                        send_reply(&slot, Err(refused.message(&session_id.0)));
+                        continue;
+                    }
                 };
                 spawn_request(&cx, slot, async move {
                     // The reservation acquired by the command loop is held for
@@ -792,12 +804,44 @@ pub(super) async fn run_command_loop(
                 });
             }
 
-            AcpCommand::CloseSession { session_id, reply } => {
+            AcpCommand::CloseSession {
+                session_id,
+                only_idle,
+                reply,
+            } => {
+                // No new turn starts until the close is answered.
+                let (state, key) = (driver_state.clone(), session_id.0.to_string());
+                let reserved = if only_idle.is_some() {
+                    // The host keeps these, not the driver.
+                    if host_plan_server.waits_for_user(&agent_id.0, &session_id.0) {
+                        let _ = reply.send(Err("it waits for an answer".to_string()));
+                        continue;
+                    }
+                    match ClosingReservation::of_idle(state, key) {
+                        Ok(reserved) => reserved,
+                        Err(work) => {
+                            let _ = reply.send(Err(work.to_string()));
+                            continue;
+                        }
+                    }
+                } else {
+                    ClosingReservation::new(state, key)
+                };
                 // Cancel a running turn first (same signals as `CancelPrompt`)
                 // and wait for its terminator before `session/close`, so the
                 // turn ends with exactly one `prompt_complete` and the close
                 // never races the turn task's own cleanup. When another
                 // agent holds the chat, only this one's calls are cancelled.
+                let ending = EndingSession {
+                    state: driver_state.clone(),
+                    persistence: persistence.clone(),
+                    plan_server: host_plan_server.clone(),
+                    sinks: sinks.clone(),
+                    agent_id: agent_id.clone(),
+                    session_id: session_id.clone(),
+                    left_copy: only_idle,
+                    _reserved: reserved,
+                };
                 let copy = persistence
                     .as_ref()
                     .is_some_and(|saved| saved.held_by_another(&session_id.0, &agent_id.0));
@@ -816,11 +860,7 @@ pub(super) async fn run_command_loop(
                         state.drain_session_elicitations(&session_id.0),
                     )
                 };
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 for question in pending_questions {
                     let _ = question.responder.respond(serde_json::json!({
                         "questionId": question.question_id,
@@ -838,91 +878,10 @@ pub(super) async fn run_command_loop(
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
-                let req_state = driver_state.clone();
-                let req_persistence = persistence.clone();
-                let req_plan_server = host_plan_server.clone();
-                let req_sinks = sinks.clone();
-                let req_agent_id = agent_id.clone();
                 spawn_request(&cx, slot, async move {
-                    if let Err(error) = await_turn_terminator(waiter).await {
-                        log::warn!(
-                            "[acp] session {} close: {error}; forcing local cleanup",
-                            crate::logging::redact_session_id(&session_id.0)
-                        );
-                        // The agent never confirmed the turn ended, so no
-                        // `session/close` is sent; the session is dropped
-                        // locally and the caller learns the close was not
-                        // clean.
-                        let (was_ephemeral, cleared_commands) =
-                            close_session_locally(
-                                &req_state,
-                                &req_plan_server,
-                                &req_agent_id,
-                                &session_id.0,
-                            );
-                        if let Err(finalize_error) = finalize_closed_session_if_durable(
-                            req_persistence.as_ref(),
-                            &req_agent_id,
-                            &session_id.0,
-                            was_ephemeral,
-                        )
-                        .await
-                        {
-                            log::warn!(
-                                "[acp] session {} history finalization after forced close failed: {finalize_error}",
-                                crate::logging::redact_session_id(&session_id.0)
-                            );
-                        }
-                        announce_session_closed(
-                            &req_sinks,
-                            &req_agent_id,
-                            &session_id,
-                            cleared_commands,
-                        );
-                        send_reply(&task_slot, Err(error));
-                        return;
-                    }
-                    let result = req_cx
-                        .send_request(CloseSessionRequest::new(&session_id))
-                        .block_task()
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string());
-                    // Story 8: `begin_close_session` captures the ephemeral mark BEFORE
-                    // clearing the session's roots/marks — backend-ephemeral
-                    // sessions skip history finalization below (there is no
-                    // durable record to finalize, so closing one must not
-                    // surface a spurious "history finalization failed").
-                    let (mut was_ephemeral, mut cleared_commands) = (false, None);
-                    if result.is_ok() {
-                        // Forget the workspace root, resolve any pending
-                        // tickets for the now-closed session, and evict
-                        // host-plan auth only after the agent confirmed the
-                        // close.
-                        (was_ephemeral, cleared_commands) =
-                            close_session_locally(
-                                &req_state,
-                                &req_plan_server,
-                                &req_agent_id,
-                                &session_id.0,
-                            );
-                    }
-                    let mut result = result;
-                    if result.is_ok() {
-                        result = finalize_closed_session_if_durable(
-                            req_persistence.as_ref(),
-                            &req_agent_id,
-                            &session_id.0,
-                            was_ephemeral,
-                        )
-                        .await;
-                        announce_session_closed(
-                            &req_sinks,
-                            &req_agent_id,
-                            &session_id,
-                            cleared_commands,
-                        );
-                    }
+                    let request = CloseSessionRequest::new(&session_id);
+                    let request = async move { req_cx.send_request(request).block_task().await };
+                    let result = ending.close(waiter, request).await;
                     send_reply(&task_slot, result);
                 });
             }
@@ -956,18 +915,18 @@ pub(super) async fn run_command_loop(
                 // is in flight (M4). Story 3 replay contract: also reject while
                 // a replay window is open (a live turn must never overlap
                 // agent-replayed history — the window drops every update for
-                // the session before fan-out). `try_begin_turn` returns a
-                // cancel signal receiver when the turn may proceed.
+                // the session before fan-out) or the session is closing.
+                // `try_begin_turn` returns a cancel signal receiver when the
+                // turn may proceed.
                 let handles = driver_state.lock().try_begin_turn(&session_id.0);
                 let Some(handles) = handles else {
                     // Stable code matched by renderer `ACP_TURN_IN_PROGRESS_CODE`.
-                    // A rejection due to an open replay window or a held reopen
-                    // reservation intentionally surfaces through the same code:
-                    // the window is bounded by the reopen timeout, and the
-                    // renderer recovers the prompt to its queue so it flushes
-                    // once replay finishes.
+                    // A rejection due to an open replay window, a held reopen
+                    // reservation or a close intentionally surfaces through
+                    // the same code: the renderer recovers the prompt to its
+                    // queue and sends it once the session is free.
                     log::debug!(
-                        "[acp] session {} prompt rejected: turn active or reopen in flight (ACP_TURN_IN_PROGRESS)",
+                        "[acp] session {} prompt rejected: turn active, reopen in flight or closing (ACP_TURN_IN_PROGRESS)",
                         crate::logging::redact_session_id(&session_id.0)
                     );
                     let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
@@ -975,6 +934,7 @@ pub(super) async fn run_command_loop(
                     let _ = reply.send(Err(error));
                     continue;
                 };
+                let turn_number = handles.number;
                 let cancel_rx = handles.cancel_rx;
                 let cancel_token = handles.cancel_token;
                 let mut idle_rx = handles.idle_rx;
@@ -1180,16 +1140,35 @@ pub(super) async fn run_command_loop(
                     // Turn is over: clear the host-plan routing marker and the
                     // driver active-turn marker, then resolve permissions that
                     // were never answered (H3 — normal completion, not just cancel).
-                    turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
-                    // Issue #784: an `ask_user` call still open when the turn ends
-                    // resolves as cancelled, like the `_session/question` path below.
-                    turn_plan_server.cancel_asks_for_session(&session_id.0);
-                    let pending = turn_state.lock().finish_turn(&session_id.0);
-                    for permission in pending {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
+                    // A forced close ends the turn without this task, and a new
+                    // turn may have begun since, also during the write below.
+                    let is_replaced =
+                        turn_state.lock().is_turn_replaced(&session_id.0, turn_number);
+                    if !is_replaced {
+                        turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
+                        // Issue #784: an `ask_user` call still open when the turn ends
+                        // resolves as cancelled, like the `_session/question` path below.
+                        turn_plan_server.cancel_asks_for_session(&session_id.0);
+                        cancel_permissions(&turn_state, &session_id.0).await;
                     }
+                    let pending =
+                        turn_state.lock().finish_own_turn(&session_id.0, turn_number);
+                    let Some(pending) = pending else {
+                        // What the session holds is the new turn's, and a
+                        // terminator would end that one for the clients. They
+                        // heard `session_closed` for this one.
+                        log::info!(
+                            "[acp] session {} turn ended after a forced close; a new turn runs",
+                            crate::logging::redact_session_id(&log_session.0)
+                        );
+                        let answer = outcome.map_err(|detail| {
+                            crate::acp::provider_errors::tag_provider_error(&detail)
+                        });
+                        send_reply(&task_slot, answer);
+                        return Ok(());
+                    };
+                    // Only what was asked during that write is left.
+                    pending.cancel_now();
                     // Listed before the turn's terminator so no client sees the
                     // chat finished with its command still running.
                     let background_commands = turn_state.lock().end_turn_background_commands(
@@ -1317,7 +1296,8 @@ pub(super) async fn run_command_loop(
                     // The connection is shutting down; clear the markers we just
                     // set and surface the real error to the caller (L5).
                     host_plan_server.end_turn(&agent_id.0, &turn_session.0);
-                    driver_state.lock().finish_turn(&turn_session.0);
+                    let pending = driver_state.lock().finish_turn(&turn_session.0);
+                    pending.cancel_now();
                     let error = format!("failed to start prompt turn: {e}");
                     // The accept hook already published a durable
                     // `user_prompt`: close that turn with an `error`
@@ -1414,6 +1394,14 @@ pub(super) async fn run_command_loop(
 
             AcpCommand::IsTurnActive { session_id, reply } => {
                 let _ = reply.send(Ok(driver_state.lock().is_turn_active(&session_id.0)));
+            }
+
+            AcpCommand::ReportedControls { session_id, reply } => {
+                let controls = driver_state
+                    .lock()
+                    .mode_switches()
+                    .controls_of(&session_id.0);
+                let _ = reply.send(Ok(controls));
             }
 
             AcpCommand::ActivityProbe { reply } => {
@@ -1546,11 +1534,7 @@ pub(super) async fn run_command_loop(
                             cleared,
                         );
                     }
-                    for permission in disposed.permissions {
-                        let _ = permission.responder.respond(RequestPermissionResponse::new(
-                            RequestPermissionOutcome::Cancelled,
-                        ));
-                    }
+                    disposed.permissions.cancel_now();
                     for question in disposed.questions {
                         let _ = question.responder.respond(serde_json::json!({
                             "questionId": question.question_id,
@@ -1596,11 +1580,7 @@ pub(super) async fn run_command_loop(
                     continue;
                 };
                 host_plan_server.cancel_asks_for_session(&session_id.0);
-                for permission in pending {
-                    let _ = permission.responder.respond(RequestPermissionResponse::new(
-                        RequestPermissionOutcome::Cancelled,
-                    ));
-                }
+                pending.cancel().await;
                 // Issue #411: cancel also resolves any outstanding questions for
                 // the session (the agent abandons them; first-class outcome).
                 let pending_questions = driver_state.lock().drain_session_questions(&session_id.0);
@@ -1717,15 +1697,19 @@ pub(super) async fn run_command_loop(
                 spawn_request(&cx, slot, async move {
                     let mode_id = agent_client_protocol::schema::v1::SessionModeId::new(mode_id);
                     let request = SetSessionModeRequest::new(&session_id, mode_id.clone());
-                    req_state.lock().mode_switches().begin(&session_id.0);
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let answer = req_cx.send_request(request).block_task().await;
-                    let reported = req_state.lock().mode_switches().end(&session_id.0);
                     match answer {
                         Ok(_) => {
+                            let reported = req_state.lock().mode_switches().took_mode(
+                                switch,
+                                &session_id.0,
+                                &mode_id.0,
+                            );
                             // The durable log learns the switch here: the
                             // agent need not echo a `current_mode_update`.
                             // One it did send says which mode it is in.
-                            let mode_id = reported.map_or(mode_id, Into::into);
+                            let mode_id = reported.by_mode.clone().map_or(mode_id, Into::into);
                             let event = events::ModeUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1738,9 +1722,12 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_MODE_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(()));
+                            send_reply(&task_slot, Ok(reported.all()));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1818,12 +1805,18 @@ pub(super) async fn run_command_loop(
                         config_id,
                         model_id.as_str(),
                     );
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     match req_cx.send_request(request).block_task().await {
                         Ok(response) => {
-                            req_state
-                                .lock()
-                                .turn_models()
-                                .switch(&session_id.0, &model_id);
+                            {
+                                let mut state = req_state.lock();
+                                state.turn_models().switch(&session_id.0, &model_id);
+                                state.mode_switches().took_options(
+                                    switch,
+                                    &session_id.0,
+                                    &serde_json::json!(response.config_options),
+                                );
+                            }
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
                                 session_id,
@@ -1837,7 +1830,10 @@ pub(super) async fn run_command_loop(
                             );
                             send_reply(&task_slot, Ok(()));
                         }
-                        Err(e) => send_reply(&task_slot, Err(e.to_string())),
+                        Err(e) => {
+                            req_state.lock().mode_switches().end(switch);
+                            send_reply(&task_slot, Err(e.to_string()));
+                        }
                     }
                 });
             }
@@ -1866,6 +1862,7 @@ pub(super) async fn run_command_loop(
                     _ => None,
                 };
                 spawn_request(&cx, slot, async move {
+                    let (option, asked) = (config_id.clone(), value.to_json());
                     let request = match &value {
                         ConfigOptionValue::Text(text) => SetSessionConfigOptionRequest::new(
                             &session_id,
@@ -1876,6 +1873,7 @@ pub(super) async fn run_command_loop(
                             SetSessionConfigOptionRequest::new(&session_id, config_id, *flag)
                         }
                     };
+                    let switch = req_state.lock().mode_switches().begin(&session_id.0);
                     let result = if profile.lenient_config_option_ack {
                         match UntypedMessage::new("session/set_config_option", &request) {
                             Ok(message) => req_cx
@@ -1893,6 +1891,19 @@ pub(super) async fn run_command_loop(
                             .await
                             .map(|response| Some(response.config_options))
                             .map_err(|e| e.to_string())
+                    };
+                    let reported = {
+                        let mut state = req_state.lock();
+                        let (switches, session) = (state.mode_switches(), &session_id.0);
+                        let reported = match &result {
+                            Ok(Some(options)) => {
+                                let options = serde_json::json!(options);
+                                switches.took_options(switch, session, &options)
+                            }
+                            Ok(None) => switches.took_option(switch, session, &option, &asked),
+                            Err(_) => switches.end(switch),
+                        };
+                        reported.all()
                     };
                     match result {
                         Ok(Some(config_options)) => {
@@ -1927,7 +1938,8 @@ pub(super) async fn run_command_loop(
                                 events::EVENT_CONFIG_OPTIONS_UPDATE,
                                 &event,
                             );
-                            send_reply(&task_slot, Ok(Some(config_options)));
+                            let options = Some(config_options);
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Ok(None) => {
                             log::info!(
@@ -1939,7 +1951,8 @@ pub(super) async fn run_command_loop(
                                     .turn_models()
                                     .switch(&session_id.0, &model);
                             }
-                            send_reply(&task_slot, Ok(None));
+                            let options = None;
+                            send_reply(&task_slot, Ok(OptionSet { options, reported }));
                         }
                         Err(e) => send_reply(&task_slot, Err(e)),
                     }
@@ -2114,60 +2127,25 @@ pub(super) async fn run_command_loop(
                 let slot = reply_slot(reply);
                 let task_slot = slot.clone();
                 let req_cx = cx.clone();
-                let req_state = driver_state.clone();
-                let req_plan_server = host_plan_server.clone();
-                let req_sinks = sinks.clone();
-                let req_agent_id = agent_id.clone();
+                // No new turn starts until the delete is answered.
+                let ending = EndingSession {
+                    state: driver_state.clone(),
+                    persistence: persistence.clone(),
+                    plan_server: host_plan_server.clone(),
+                    sinks: sinks.clone(),
+                    agent_id: agent_id.clone(),
+                    session_id: session_id.clone(),
+                    left_copy: None,
+                    _reserved: ClosingReservation::new(
+                        driver_state.clone(),
+                        session_id.0.to_string(),
+                    ),
+                };
                 spawn_request(&cx, slot, async move {
-                    let result = req_cx
-                        .send_request(DeleteSessionRequest::new(&session_id))
-                        .block_task()
-                        .await;
-                    if result.is_ok() {
-                        let (closing, stopped_working) = {
-                            let mut state = req_state.lock();
-                            // No `session_closed` follows a delete, so clients
-                            // hear the end of the agent's own work here.
-                            let stopped_working = state.unprompted().end(&session_id.0);
-                            (state.begin_close_session(&session_id.0), stopped_working)
-                        };
-                        if stopped_working {
-                            req_plan_server.end_unprompted_work(&req_agent_id.0, &session_id.0);
-                            crate::acp::events::emit_agent_working(
-                                &req_sinks,
-                                &req_agent_id,
-                                &session_id.0,
-                                false,
-                            );
-                        }
-                        if let Some(cleared) = closing.cleared_commands {
-                            crate::acp::events::emit_background_commands(
-                                &req_sinks,
-                                &req_agent_id,
-                                &session_id.0,
-                                cleared,
-                            );
-                        }
-                        for permission in closing.pending {
-                            let _ = permission.responder.respond(RequestPermissionResponse::new(
-                                RequestPermissionOutcome::Cancelled,
-                            ));
-                        }
-                        let pending_questions =
-                            req_state.lock().finish_turn_questions(&session_id.0);
-                        for question in pending_questions {
-                            let _ = question.responder.respond(serde_json::json!({
-                                "questionId": question.question_id,
-                                "cancelled": true,
-                            }));
-                        }
-                        for elicitation in req_state.lock().finish_turn_elicitations(&session_id.0)
-                        {
-                            cancel_elicitation(elicitation);
-                        }
-                        req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
-                    }
-                    send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
+                    let request = DeleteSessionRequest::new(&session_id);
+                    let request = req_cx.send_request(request).block_task();
+                    let result = ending.delete(request).await;
+                    send_reply(&task_slot, result);
                 });
             }
 

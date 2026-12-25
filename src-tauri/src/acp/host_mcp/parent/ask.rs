@@ -284,6 +284,21 @@ impl HostPlanServer {
         self.cancel_asks(real_session_id, Some(agent_id));
     }
 
+    /// Whether a question or an install card of `agent_id` in the chat waits
+    /// for the user.
+    pub(crate) fn waits_for_user(&self, agent_id: &str, real_session_id: &str) -> bool {
+        let asks = self
+            .pending_asks
+            .lock()
+            .values()
+            .any(|ask| ask.agent_id == agent_id && ask.session_id == real_session_id);
+        asks || self
+            .pending_installs
+            .lock()
+            .values()
+            .any(|open| open.agent_id == agent_id && open.session_id == real_session_id)
+    }
+
     fn cancel_asks(&self, real_session_id: &str, agent_id: Option<&str>) {
         let cancelled: Vec<(String, PendingAsk)> = {
             let mut pending = self.pending_asks.lock();
