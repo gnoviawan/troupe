@@ -2,40 +2,37 @@
 //! controls change the program's `$state`, and the card draws again from the new values.
 //! Spacing counts 4 px steps, as that library's does.
 
-use openui_lang::{Element, Map, Plan, Step, Value};
+use openui_lang::{Element, Value};
 use rune::{Color, El, TextStyle, col, el, row, text};
-use rune_kit::{ControlSize, Slider};
 
-use super::draw::{Grid, Pen, cell, list, string, tone, words};
-use super::{CardEdit, chart, functions};
-use crate::base::button::{Button, ButtonSize, ButtonVariant};
+use super::draw::{Grid, Pen, cell, fence, list, string};
+use super::fields::choices;
+use super::{chart, paint};
 use crate::base::diff_stat_counts::tabular;
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::Hooks;
-use crate::settings::tone_look;
-use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_TOUCH_MEDIUM, TEXT_XS, TITLE, TITLE_LG, sans};
-use crate::{Segmented, pointer};
+use crate::type_::{TEXT_BASE, TEXT_SM, TEXT_SM_MEDIUM, TEXT_SM_SEMIBOLD, TEXT_XS, TITLE, TITLE_LG, sans};
 
 /// The widest a grid's `minChildWidth` holds a cell, so one still fits a phone.
 const MAX_CELL: f32 = 280.0;
 
-fn number(e: &Element, prop: &str) -> Option<f64> {
+pub(super) fn number(e: &Element, prop: &str) -> Option<f64> {
     match e.props.get(prop) {
         Some(Value::Num(n)) if n.is_finite() => Some(*n),
         _ => None,
     }
 }
 
-fn on(e: &Element, prop: &str) -> bool {
+pub(super) fn on(e: &Element, prop: &str) -> bool {
     matches!(e.props.get(prop), Some(Value::Bool(true)))
 }
 
 /// A prop that counts 4 px steps, in px.
-fn space(e: &Element, prop: &str) -> Option<f32> {
+pub(super) fn space(e: &Element, prop: &str) -> Option<f32> {
     number(e, prop).map(|n| (n * 4.0).clamp(0.0, 64.0) as f32)
 }
 
-fn name(value: &Value) -> &str {
+pub(super) fn name(value: &Value) -> &str {
     match value {
         Value::Element(e) => &e.name,
         _ => "",
@@ -43,7 +40,7 @@ fn name(value: &Value) -> &str {
 }
 
 /// A container's children, with the lists `@Each` left inside them opened up.
-fn nodes(e: &Element) -> Vec<&Value> {
+pub(super) fn nodes(e: &Element) -> Vec<&Value> {
     fn open<'e>(values: &'e [Value], depth: usize, out: &mut Vec<&'e Value>) {
         for value in values {
             match value {
@@ -61,26 +58,22 @@ fn nodes(e: &Element) -> Vec<&Value> {
 fn wide(value: &Value, depth: usize) -> bool {
     match value {
         Value::Element(e) => match e.name.as_str() {
-            "Card" | "Grid" | "Chart" | "Table" | "Slider" | "SegmentedControl" => true,
-            "Col" | "Row" if depth < 3 => list(e, "children").iter().any(|v| wide(v, depth + 1)),
+            "Card" | "Grid" | "Chart" | "Table" | "Slider" | "SegmentedControl" | "Input" | "TextArea" | "Select" | "DatePicker" | "RadioGroup" | "Timer" | "Image" | "YouTube"
+            | "Flashcard" | "Carousel" | "Code" | "Form" => true,
+            "Col" | "Row" | "Box" if depth < 3 => list(e, "children").iter().any(|v| wide(v, depth + 1)),
             _ => false,
         },
         _ => false,
     }
 }
 
-fn aligned(e: El, align: &str) -> El {
+pub(super) fn aligned(e: El, align: &str) -> El {
     match align {
         "start" => e.items_start(),
         "center" => e.items_center(),
         "end" => e.items_end(),
         _ => e.items_stretch(),
     }
-}
-
-/// Whether every step only changes the card's own state, which is all a button may do here.
-fn runnable(plan: &Plan) -> bool {
-    !plan.steps.is_empty() && plan.steps.iter().all(|step| matches!(step, Step::Set { .. } | Step::Reset { .. }))
 }
 
 /// A `Table`, written row by row. A column of numbers aligns right.
@@ -127,14 +120,41 @@ impl<S: 'static> Pen<'_, S> {
                     "3xl" => tabular(sans(36.0, 600.0, 44.0)),
                     _ => TITLE,
                 };
-                self.words(string(e, "text"), font, self.ink(e, c.foreground)).role("heading")
+                self.words(string(e, "text"), font, self.ink(e, self.fore())).role("heading")
             }
             "Text" => self.paragraph(e, path),
-            "Caption" => self.words(string(e, "text"), TEXT_XS, self.ink(e, c.muted_foreground)),
-            "Badge" => self.tag(&string(e, "text"), &string(e, "color")),
+            "Caption" => self.words(string(e, "text"), TEXT_XS, self.ink(e, self.quiet())),
+            "Label" => self.words(string(e, "text"), TEXT_SM_MEDIUM, self.fore()),
+            "Badge" => self.badge(e),
+            "Box" => self.boxed(e, path),
+            "Link" => self.link(e),
+            "List" => self.entries(e, path),
+            "Quote" => self.quote(e, path),
+            "Code" => self.markdown(fence(&string(e, "language"), &string(e, "code")), path),
+            "Markdown" => self.markdown(string(e, "text"), path),
+            "Icon" => self.icon(e)?,
+            "Image" => {
+                let ratio = number(e, "aspectRatio").unwrap_or(16.0 / 9.0);
+                self.image(&string(e, "src"), string(e, "alt"), ratio, paint::radius(e).unwrap_or(12.0), string(e, "fit") == "contain", path)
+            }
+            "Popover" => self.popover(e, path),
+            "Carousel" => self.carousel(e, path),
+            "Flashcard" => self.flashcard(e, path),
+            "Celebration" => self.celebration(e, path)?,
+            "YouTube" => self.video(e, path)?,
             "Button" => self.button(e),
-            "Slider" => self.slider(e, path),
-            "SegmentedControl" => self.choices(e, path),
+            "IconButton" => self.icon_button(e)?,
+            "Pressable" => self.pressable(e, path),
+            "Form" => self.form(e, path),
+            "Input" => self.input(e, path, "value"),
+            "TextArea" => self.text_area(e, path, "value"),
+            "Select" => self.select(e, path, "value", &choices(e, "options")),
+            "DatePicker" => self.date(e, path, "value"),
+            "Checkbox" => self.checkbox(e, path),
+            "RadioGroup" => self.radios(e, path, "value", &string(e, "variant"), &choices(e, "options")),
+            "Slider" => self.slider(e, path, "value"),
+            "SegmentedControl" => self.segments(e, path),
+            "Timer" => self.timer(e, path),
             "Chart" => self.within(chart::rows(self.t, &self.keyed(path), e)?),
             "Table" => self.table(&by_row(e), path)?,
             _ => return None,
@@ -145,42 +165,47 @@ impl<S: 'static> Pen<'_, S> {
         text(words).font(font).color(ink).wrap().selectable(true)
     }
 
-    /// The colour a component names, or `default` for one Troupe has no token for.
+    /// The colour a component names, or `default`.
     fn ink(&self, e: &Element, default: Color) -> Color {
-        let c = &self.t.colors;
-        match string(e, "color").as_str() {
-            "ink" => c.foreground,
-            "muted" | "faint" => c.muted_foreground,
-            "info" => c.primary,
-            named @ ("success" | "warning" | "danger") => tone_look(self.t, tone(named)).1,
-            _ => default,
-        }
+        paint::ink(self.t, &string(e, "color")).unwrap_or(default)
+    }
+
+    fn badge(&self, e: &Element) -> El {
+        let (color, glyph) = (string(e, "color"), super::glyph::glyph(&string(e, "icon"), 12.0));
+        let dot = match color.as_str() {
+            "" | "neutral" => None,
+            name => paint::ink(self.t, name),
+        };
+        let mark = match glyph {
+            Some(glyph) => Some(glyph.color(dot.unwrap_or(self.t.colors.muted_foreground)).a11y_hidden()),
+            None => dot.map(|ink| el().size(6.0, 6.0).radius(999.0).fill(ink).a11y_hidden()),
+        };
+        self.pill(&string(e, "text"), mark)
     }
 
     /// `Col` and `Card`: children one above the other, controls at their own width.
-    fn lines(&self, e: &Element, path: &str, default_gap: f32) -> El {
+    pub fn lines(&self, e: &Element, path: &str, default_gap: f32) -> El {
         let align = string(e, "align");
         let children = nodes(e).into_iter().enumerate().filter_map(|(n, v)| {
             let child = self.value(v, &format!("{path}.{n}"))?.key(format!("{n}"));
-            let own = match v {
-                Value::Element(e) => e.name == "Badge" || (e.name == "Button" && !on(e, "block")),
-                _ => false,
-            };
-            Some(if align.is_empty() && own { child.self_start() } else { child })
+            Some(if align.is_empty() && Self::hugs(v) { child.self_start() } else { child })
         });
         aligned(col().min_w(0.0).gap(space(e, "gap").unwrap_or(default_gap)).children(children), &align)
     }
 
     fn across(&self, e: &Element, path: &str) -> El {
         let values = nodes(e);
-        let wraps = on(e, "wrap") || values.iter().any(|v| matches!(name(v), "Badge" | "Card")) || values.iter().all(|v| matches!(name(v), "Button" | "Spacer"));
+        let wraps = on(e, "wrap") || values.iter().any(|v| matches!(name(v), "Badge" | "Card")) || values.iter().all(|v| matches!(name(v), "Button" | "IconButton" | "Link" | "Spacer"));
         let children = values.iter().enumerate().filter_map(|(n, v)| {
             if name(v) == "Divider" {
                 return Some(separator(self.t, Orientation::Vertical).h(20.0).key(format!("{n}")));
             }
             let child = self.value(v, &format!("{path}.{n}"))?.key(format!("{n}"));
             Some(match name(v) {
-                "Button" | "Badge" | "Spacer" => child,
+                "Spacer" => child,
+                // Its words may be longer than the row.
+                "Link" | "Popover" => child.shrink().min_w(0.0),
+                _ if Self::hugs(v) => child,
                 _ if wide(v, 0) => child.grow(1.0).shrink().flex_basis(120.0).min_w(0.0),
                 _ => child.shrink().min_w(0.0),
             })
@@ -232,110 +257,21 @@ impl<S: 'static> Pen<'_, S> {
             font = tabular(font);
         }
         let words = string(e, "text");
-        if words.contains(['*', '`', '[']) {
+        let struck = on(e, "lineThrough");
+        if !struck && words.contains(['*', '`', '[']) {
             return self.markdown_with(words, path, &Hooks { body_font: Some(font), ..self.hooks.clone() });
         }
-        self.words(words, font, self.ink(e, self.t.colors.foreground))
-    }
-
-    /// A button runs `@Set` and `@Reset`. One with nothing else it could do here is disabled.
-    fn button(&self, e: &Element) -> El {
-        let variant = match (string(e, "color").as_str(), string(e, "variant").as_str()) {
-            (_, "outline") => ButtonVariant::Outline,
-            (_, "soft") => ButtonVariant::Secondary,
-            (_, "ghost") => ButtonVariant::Ghost,
-            ("danger", _) => ButtonVariant::Destructive,
-            _ => ButtonVariant::Default,
-        };
-        let size = match string(e, "size").as_str() {
-            _ if pointer::coarse() => ButtonSize::Touch,
-            "sm" => ButtonSize::Xs,
-            "lg" => ButtonSize::Default,
-            _ => ButtonSize::Sm,
-        };
-        let plan = match e.props.get("action") {
-            Some(Value::Plan(plan)) if runnable(plan) && !on(e, "disabled") => Some(plan.clone()),
-            _ => None,
-        };
-        let button = Button::new(string(e, "label")).variant(variant).size(size).disabled(plan.is_none()).build(self.t);
-        let Some(plan) = plan else { return button };
-        let (edit, card, program) = (self.cards.edit.clone(), self.key.to_owned(), self.program.to_owned());
-        button.on_press(move |s: &mut S| edit(s, &card, CardEdit::Run { program: program.clone(), plan: plan.clone() }))
-    }
-
-    /// A control's `value`: the `$name` it is bound to, and what that holds now.
-    fn bound(&self, e: &Element) -> (Option<String>, Value) {
-        match e.props.get("value") {
-            Some(Value::Bind(name)) => (Some(name.clone()), self.page.runtime.store().get(name).cloned().unwrap_or(Value::Null)),
-            value => (None, value.cloned().unwrap_or(Value::Null)),
+        if on(e, "italic") {
+            font = font.italic();
         }
-    }
-
-    /// Its label and value, over the track. One not bound to a `$name` has nothing to change.
-    fn slider(&self, e: &Element, path: &str) -> El {
-        let c = &self.t.colors;
-        let (name, value) = self.bound(e);
-        let min = number(e, "min").unwrap_or(0.0);
-        let max = number(e, "max").filter(|max| *max > min).unwrap_or(min + 100.0);
-        let step = number(e, "step").filter(|step| *step > 0.0).unwrap_or(1.0);
-        let value = match value {
-            Value::Num(n) if n.is_finite() => n,
-            _ => min,
-        };
-        let (label, unit) = (string(e, "label"), string(e, "unit"));
-        let shown = functions::format(value, "number", None, None).unwrap_or_default();
-        let readout = if unit.starts_with(['$', '€', '£', '¥', '₹']) { format!("{unit}{shown}") } else { format!("{shown}{unit}") };
-        let mut track = Slider::new(self.keyed(path), value.clamp(min, max) as f32)
-            .range(min as f32..=max as f32)
-            .step(step as f32)
-            .label(if label.is_empty() { "Value".to_owned() } else { label.clone() })
-            .hide_label()
-            .value_text(readout.clone())
-            .fill()
-            .control_size(if pointer::coarse() { ControlSize::ExtraLarge } else { ControlSize::Small })
-            .disabled(name.is_none());
-        if let Some(name) = name {
-            let (edit, card) = (self.cards.edit.clone(), self.key.to_owned());
-            track = track.on_change(move |s: &mut S, at: f32, _| {
-                // The track counts in f32: the step it is on gives the number as written.
-                let steps = ((f64::from(at) - min) / step).round();
-                let value = functions::clean(min + steps * step).clamp(min, max);
-                edit(s, &card, CardEdit::Write { name: name.clone(), value: Value::Num(value) });
-            });
+        let end = words.len();
+        let mut out = self.words(words, font, self.ink(e, if struck { self.quiet() } else { self.fore() }));
+        if struck {
+            out = out.strike(0, end, None);
         }
-        let head = row()
-            .min_w(0.0)
-            .gap(12.0)
-            .justify_between()
-            .child(text(label).font(TEXT_SM).color(c.foreground).wrap().shrink())
-            .child(text(readout).font(tabular(TEXT_SM_MEDIUM)).color(c.foreground).single_line().a11y_hidden());
-        col().min_w(0.0).gap(4.0).child(head).child(track.build(theme::kit(&self.t.family, self.t.dark)))
-    }
-
-    fn choices(&self, e: &Element, path: &str) -> El {
-        let (name, value) = self.bound(e);
-        let field = |option: &Map, key: &str| option.get(key).map(words).unwrap_or_default();
-        let options: Vec<(String, String)> = list(e, "options")
-            .iter()
-            .map(|option| match option {
-                Value::Map(option) => (field(option, "value"), field(option, "label")),
-                option => (words(option), words(option)),
-            })
-            .collect();
-        let labels: Vec<&str> = options.iter().map(|(_, label)| label.as_str()).collect();
-        let enabled = vec![name.is_some(); options.len()];
-        let picked = words(&value);
-        let active = options.iter().position(|(value, _)| *value == picked).unwrap_or(usize::MAX);
-        let mut strip = Segmented::new("Options", &labels, active).options(&enabled);
-        if pointer::coarse() {
-            strip = strip.touch(TEXT_TOUCH_MEDIUM);
+        match number(e, "maxLines") {
+            Some(lines) if lines >= 1.0 => out.max_lines(lines.min(100.0) as usize),
+            _ => out,
         }
-        let (edit, card) = (self.cards.edit.clone(), self.key.to_owned());
-        let values: Vec<String> = options.iter().map(|(value, _)| value.clone()).collect();
-        strip.build(self.t, &self.keyed(path), false, move |s: &mut S, n: usize| {
-            if let Some(name) = &name {
-                edit(s, &card, CardEdit::Write { name: name.clone(), value: Value::Str(values[n].clone()) });
-            }
-        })
     }
 }

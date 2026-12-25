@@ -20,6 +20,8 @@ openui-lang = { path = "../../vendor/openui-lang" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 roxmltree = "0.20"
+# CSS colours in a card's program. Rune's SVG reader already brings it.
+svgtypes = "0.16"
 log = "0.4"
 base64 = "0.22"
 # `ProjectIcon`'s monogram: the first grapheme of the name (`Intl.Segmenter` in the renderer).

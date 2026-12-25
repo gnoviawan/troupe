@@ -76,8 +76,8 @@ impl State {
 
     /// Each frame: closes a full-window table or diagram, reads the skill index, drops a prompt
     /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go.
-    /// Returns whether a table, its Download menu or a diagram closed, and when the tick wants to
-    /// run next (never).
+    /// Cards' countdowns move here too. Returns whether anything changed, and when the tick wants
+    /// to run next.
     pub(crate) fn selection_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
         self.suggestion_left_tick();
@@ -88,7 +88,8 @@ impl State {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.session.chat.selection.drop_held();
         }
-        (changed, None)
+        let (cards_changed, next_card) = self.cards_tick(self.now);
+        (changed | cards_changed, next_card)
     }
 
     /// The transcript's selection changed. A clear while the pointer is on the button keeps it

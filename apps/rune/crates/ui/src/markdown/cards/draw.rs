@@ -1,12 +1,14 @@
 //! Draws a card's element tree in Troupe's components.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use openui_lang::{Element, Value};
-use rune::{El, col, el, icon, row, text};
+use rune::{Color, El, col, el, icon, row, text};
 use theme::Tokens;
 
-use super::{CardEdit, CardHooks, CardView, Page, chart};
+use super::buttons::Sending;
+use super::{CardEdit, CardHooks, CardView, Float, Page, chart, paint};
 use crate::base::accordion::{Accordion, AccordionItem};
 use crate::base::separator::{Orientation, separator};
 use crate::markdown::{Hooks, Live, render_markdown, table};
@@ -28,12 +30,17 @@ pub(super) struct Pen<'a, S> {
     pub key: &'a str,
     pub program: &'a str,
     pub page: &'a Page,
-    view: &'a CardView,
-    streaming: bool,
+    pub view: &'a CardView,
+    pub streaming: bool,
     pub hooks: &'a Hooks<S>,
     pub cards: &'a CardHooks<S>,
     drawn: Cell<usize>,
     cut: Cell<bool>,
+    /// The text colour on the coloured box being drawn, where the theme's own would not read.
+    ink: Cell<Option<Color>>,
+    /// The form being drawn: its fields leave what they hold here, its buttons send it.
+    pub sending: RefCell<Option<Rc<RefCell<Sending>>>>,
+    floating: RefCell<Vec<El>>,
 }
 
 /// `value` as text; a list, an object or a component has none.
@@ -130,7 +137,7 @@ fn by_column(e: &Element) -> Grid {
 }
 
 /// `code` as a fence no line of it can close.
-fn fence(language: &str, code: &str) -> String {
+pub(super) fn fence(language: &str, code: &str) -> String {
     let language: String = language.chars().filter(|c| c.is_ascii_alphanumeric() || "_+#.-".contains(*c)).collect();
     let longest = code.split(|c| c != '`').map(str::len).max().unwrap_or(0);
     let ticks = "`".repeat(longest.max(2) + 1);
@@ -158,7 +165,54 @@ impl<'a, S: 'static> Pen<'a, S> {
         hooks: &'a Hooks<S>,
         cards: &'a CardHooks<S>,
     ) -> Pen<'a, S> {
-        Pen { t, key, program, page, view, streaming, hooks, cards, drawn: Cell::new(0), cut: Cell::new(false) }
+        Pen { t, key, program, page, view, streaming, hooks, cards, drawn: Cell::default(), cut: Cell::default(), ink: Cell::default(), sending: RefCell::default(), floating: RefCell::default() }
+    }
+
+    /// The colour of text here.
+    pub fn fore(&self) -> Color {
+        self.ink.get().unwrap_or(self.t.colors.foreground)
+    }
+
+    /// The colour of text that steps back.
+    pub fn quiet(&self) -> Color {
+        self.ink.get().unwrap_or(self.t.colors.muted_foreground)
+    }
+
+    /// What `inside` draws on a box of the colour `name`, and that box's fill.
+    pub fn on_ground<R>(&self, name: &str, inside: impl FnOnce() -> R) -> (R, Option<Color>) {
+        let Some((fill, ink)) = paint::ground(self.t, name) else { return (inside(), None) };
+        let before = self.ink.replace(ink);
+        let out = inside();
+        self.ink.set(before);
+        (out, Some(fill))
+    }
+
+    /// Changes this card alone.
+    pub fn edit(&self) -> impl Fn(&mut S, CardEdit) + Clone + 'static + use<S> {
+        let (card, key) = (self.cards.card.clone(), self.key.to_owned());
+        move |s: &mut S, edit: CardEdit| card(s, &key).apply(edit)
+    }
+
+    /// Whether the panel of the widget at `path` is open.
+    pub fn floats(&self, path: &str) -> bool {
+        self.view.float().is_some_and(|f| f.widget == path)
+    }
+
+    /// Opens the panel of the widget at `path`, or closes it.
+    pub fn float(&self, path: &str, open: bool) -> impl Fn(&mut S) + Clone + 'static + use<S> {
+        let edit = self.edit();
+        let float = open.then(|| Float { widget: path.to_owned(), program: self.program.to_owned() });
+        move |s: &mut S| edit(s, CardEdit::Float(float.clone()))
+    }
+
+    /// Draws something that opens a panel over the page.
+    pub fn with_layer<R>(&self, build: impl FnOnce(&mut Vec<El>) -> R) -> R {
+        build(&mut self.floating.borrow_mut())
+    }
+
+    /// The panels drawn, for the window.
+    pub fn floating(&self) -> Vec<El> {
+        self.floating.take()
     }
 
     /// Whether the card left something out to stay within its limits.
@@ -239,7 +293,7 @@ impl<'a, S: 'static> Pen<'a, S> {
         Live { parse: false, fade: self.streaming }
     }
 
-    fn markdown(&self, src: String, path: &str) -> El {
+    pub fn markdown(&self, src: String, path: &str) -> El {
         self.markdown_with(src, path, self.hooks)
     }
 
@@ -251,7 +305,7 @@ impl<'a, S: 'static> Pen<'a, S> {
     pub fn value(&self, value: &Value, path: &str) -> Option<El> {
         match value {
             Value::Element(e) => self.element(e, path),
-            v => Some(words(v)).filter(|w| !w.is_empty()).map(|w| text(w).font(TEXT_SM).color(self.t.colors.foreground).wrap().selectable(true)),
+            v => Some(words(v)).filter(|w| !w.is_empty()).map(|w| text(w).font(TEXT_SM).color(self.fore()).wrap().selectable(true)),
         }
     }
 
@@ -350,27 +404,33 @@ impl<'a, S: 'static> Pen<'a, S> {
     }
 
     pub fn tag(&self, label: &str, variant: &str) -> El {
+        let ink = match variant {
+            "info" => Some(self.t.colors.primary),
+            "success" | "warning" | "danger" => Some(tone_look(self.t, tone(variant)).1),
+            _ => None,
+        };
+        self.pill(label, ink.map(|ink| el().size(6.0, 6.0).radius(PILL).fill(ink).a11y_hidden()))
+    }
+
+    /// A short label with `mark` before it.
+    pub fn pill(&self, label: &str, mark: Option<El>) -> El {
         let c = &self.t.colors;
         // A long label wraps inside its card, so the ends are not full pills.
-        let mut out = row().shrink().max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted);
-        if matches!(variant, "info" | "success" | "warning" | "danger") {
-            let ink = if variant == "info" { c.primary } else { tone_look(self.t, tone(variant)).1 };
-            out = out.child(el().size(6.0, 6.0).radius(PILL).fill(ink).a11y_hidden());
-        }
+        let out = row().shrink().max_w_full().gap(6.0).px(8.0).py(2.0).radius(10.0).items_center().fill(c.muted).children(mark);
         out.child(text(label.to_owned()).font(TEXT_XS).color(c.foreground).wrap().shrink())
     }
 
     /// What names a widget's pick: the statement it was written as, which holds while the reply
     /// still grows around it, else its place.
-    fn widget(&self, e: &Element, path: &str) -> String {
+    pub fn widget(&self, e: &Element, path: &str) -> String {
         e.statement.clone().unwrap_or_else(|| path.to_owned())
     }
 
-    fn picks(&self, widget: String, toggles: bool, open: Option<usize>) -> impl Fn(&mut S, usize) + Clone + 'static + use<S> {
-        let (edit, card) = (self.cards.edit.clone(), self.key.to_owned());
+    pub fn picks(&self, widget: String, toggles: bool, open: Option<usize>) -> impl Fn(&mut S, usize) + Clone + 'static + use<S> {
+        let edit = self.edit();
         move |s: &mut S, i: usize| {
             let item = if toggles && open == Some(i) { None } else { Some(i) };
-            edit(s, &card, CardEdit::Open { widget: widget.clone(), item });
+            edit(s, CardEdit::Open { widget: widget.clone(), item });
         }
     }
 

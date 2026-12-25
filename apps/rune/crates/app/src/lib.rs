@@ -1289,7 +1289,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let (tables_changed, _) = state.selection_tick();
+    let (tables_changed, next_card) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
@@ -1357,6 +1357,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     let waits = [
         next_saved_draft,
+        next_card,
         next_terminal_layout,
         next_live,
         next_drag_lift,
