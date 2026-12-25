@@ -204,6 +204,8 @@ pub(crate) enum Call {
     Routine(super::routines::Act, u64),
     /// The crew's ideas.
     Initiative(super::initiative::IdeaCall),
+    /// How a member looks around.
+    Member(super::initiative_settings::MemberCall),
     Approval(super::approvals::ApprovalCall),
     Group(super::groups::GroupCall),
     /// A request about a group's conversation, with a command's fingerprint.
@@ -611,6 +613,10 @@ impl State {
             }
             Call::Initiative(call) => {
                 self.crew_initiative_reply(call.clone(), result);
+                return;
+            }
+            Call::Member(call) => {
+                self.crew_member_initiative_reply(call.clone(), result);
                 return;
             }
             Call::Settings(settings) => {

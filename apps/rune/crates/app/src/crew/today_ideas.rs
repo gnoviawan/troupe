@@ -450,11 +450,7 @@ fn looking_row(
 ) -> Option<El> {
     let c = &t.colors;
     let m = member(s, &x.member_id)?;
-    let slot = |at: i64| {
-        // A night's rest ends in hours: the time alone says when.
-        if at - now < 24 * 3_600_000 { format!("at {}", local_time::clock(at)) } else { local_time::slot(at, now) }
-    };
-    let said = x.looked(&m.name, s.crew_ui.initiative.list.waiting(&m.id), now, slot)?;
+    let said = x.looked(&m.name, s.crew_ui.initiative.list.waiting(&m.id), now, |at| local_time::soon(at, now))?;
     let at = said.at.map(|at| local_time::ended(at, now));
     let lead = if said.held {
         row().w(20.0).justify_center().child(icon(&i::MOON, 16.0).color(c.muted_foreground).a11y_hidden())

@@ -8,6 +8,7 @@ use ui::overlay::ModalSurface;
 use ui::shell::{self, COLLAPSED_RAIL};
 use ui::type_::sans;
 
+use super::apps::SettingsPage;
 use super::rail;
 use super::today;
 use crate::State;
@@ -17,6 +18,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
     super::editor::layer(s, t, false, layer);
     super::routine_panel::layer(s, t, None, layer);
     super::today_ideas::layer(s, t, None, layer);
+    super::look_dialog::layer(s, t, None, layer);
     s.group_layer(t, None, layer);
     let width = s.layout.record.rail_width as f32;
     let expanded = s.layout.record.rail_expanded;
@@ -97,6 +99,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     super::editor::layer(s, t, true, layer);
     super::routine_panel::layer(s, t, Some(window), layer);
     super::today_ideas::layer(s, t, Some(window), layer);
+    super::look_dialog::layer(s, t, Some(window), layer);
     s.group_layer(t, Some(window), layer);
     frame
 }
@@ -267,8 +270,12 @@ fn phone_title(s: &State) -> String {
             let tab = today::chat_tab(session_id);
             crate::chat_view::tab_title(s, &tab).unwrap_or_else(|| "Chat".to_owned())
         }
-        model::crew::CrewPage::Settings if s.crew_apps_open() => "Apps".to_owned(),
-        model::crew::CrewPage::Settings => "Approvals".to_owned(),
+        model::crew::CrewPage::Settings => match s.crew_apps.page {
+            SettingsPage::Approvals => "Approvals",
+            SettingsPage::Apps => "Apps",
+            SettingsPage::Initiative => "Initiative",
+        }
+        .to_owned(),
         model::crew::CrewPage::Member { id } => s
             .crew
             .members

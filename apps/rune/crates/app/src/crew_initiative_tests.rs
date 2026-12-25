@@ -115,7 +115,7 @@ pub(crate) fn update(rt: &mut Runtime<State>, change: impl FnOnce(&mut State)) {
 }
 
 #[test]
-fn ideas_are_watched_once_and_only_on_today() {
+fn ideas_are_watched_once_and_not_in_a_chat() {
     let mut s = State::default();
     crew::simple_scene(&mut s);
     s.session.status = client::link::Status::Live;
@@ -548,7 +548,7 @@ fn looking_around_leaves_quiet_members_out_and_opens_about() {
         assert!(shows(&rt, words), "{words}");
     }
     tap(&mut rt, "crew-looking-leo");
-    assert_eq!(rt.state.about_member_id().as_deref(), Some("leo"));
+    assert_eq!(rt.state.initiative_tab_member().as_deref(), Some("leo"), "where his looks are set");
 }
 
 #[test]

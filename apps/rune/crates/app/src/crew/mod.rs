@@ -75,6 +75,14 @@ pub use idea_scenes::{
     ideas_starting_scene, looking_around_scene,
 };
 pub(crate) mod initiative;
+mod initiative_page;
+mod initiative_scenes;
+pub use initiative_scenes::{
+    failing_scene as initiative_failing_scene, hours_scene as initiative_hours_scene, limit_scene as initiative_limit_scene,
+    look_scene as initiative_look_scene, muted_scene as initiative_muted_scene, quiet_scene as initiative_quiet_scene,
+    settings_scene as initiative_settings_scene, suggest_scene as initiative_scene, unknown_scene as initiative_unknown_scene,
+};
+pub(crate) mod initiative_settings;
 pub(crate) mod intro;
 mod intro_scenes;
 pub use intro_scenes::{
@@ -82,6 +90,7 @@ pub use intro_scenes::{
     today_ideas_scene,
 };
 mod local_time;
+pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) mod members;
 mod notices;
@@ -152,7 +161,7 @@ pub use rail::code_rail_header;
 pub use shell::{desktop_frame, phone_code_switch_row, phone_frame};
 
 /// Every surface that picks something to check in an app. An answer goes to the one that waits.
-const SOURCE_HOSTS: [app_source::Host; 1] = [routine_event::HOST];
+const SOURCE_HOSTS: [app_source::Host; 2] = [routine_event::HOST, look_dialog::HOST];
 
 /// Overlay key of the Code / Crew menu on the Troupe mark.
 pub const SWITCH_MENU: &str = "workspace-switch";
