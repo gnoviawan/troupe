@@ -129,24 +129,15 @@ async fn cursor_inside_the_ring_replays_without_reading_the_log() {
     );
 }
 
-/// The disk was full while the last events came in, so only the ring has them.
+/// The disk refused the last events, so only the ring has them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_snapshot_keeps_the_events_a_broken_writer_lost() {
-    let (relay, persistence, sid, _root) = durable_relay("broken-writer", 64).await;
+async fn a_snapshot_on_a_full_disk_has_the_events_that_are_not_saved() {
+    let (relay, persistence, sid, _root) = durable_relay("full-disk", 64).await;
     emit_tool_calls(&relay, &sid, 2);
     persistence.flush_session(&sid).await.unwrap();
-    let storage_key = persistence.metadata(&sid).unwrap().storage_key;
-    let log = persistence
-        .root()
-        .join(storage_key)
-        .join("tool-calls.jsonl");
-    let saved = log.with_extension("saved");
-    std::fs::rename(&log, &saved).unwrap();
-    std::fs::create_dir(&log).unwrap();
+    persistence.set_disk_full_for_test(true);
     emit_tool_calls(&relay, &sid, 2);
     assert!(persistence.flush_session(&sid).await.is_err());
-    std::fs::remove_dir(&log).unwrap();
-    std::fs::rename(&saved, &log).unwrap();
 
     let (_client, _stream, snapshot, _head) = relay
         .subscribe_snapshot(&sid, &CancellationToken::new())

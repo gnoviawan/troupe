@@ -119,10 +119,11 @@ fn persistence_refusal(chat: &SessionId, error: &SessionPersistenceError) -> Str
 }
 
 /// A writer that failed (still installed, or finalized while failing) is
-/// never used as it is: it is replaced by one that must pass the durability
-/// probe, for `owner` when an agent already holds the chat. A disk that still
-/// cannot persist refuses here, before any agent starts; one that recovered
-/// clears the failure. Returns whether a writer was installed.
+/// never used as it is: it saves what the disk refused, or it is replaced by
+/// one that must pass the durability probe, for `owner` when an agent already
+/// holds the chat. A disk that still cannot persist refuses here, before any
+/// agent starts; one that recovered clears the failure. Returns whether a
+/// writer was reopened.
 async fn heal_writer(
     persistence: &SessionPersistence,
     chat: &SessionId,
@@ -139,7 +140,8 @@ async fn heal_writer(
     persistence
         .reopen_writer_for(&chat.0, owner.map(|owner| owner.0.as_str()))
         .await
-        .map(|_| true)
+        .and_then(|_| persistence.ensure_writer_healthy(&chat.0))
+        .map(|()| true)
         .map_err(|error| persistence_refusal(chat, &error))
 }
 

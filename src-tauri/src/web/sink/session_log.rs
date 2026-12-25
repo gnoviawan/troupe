@@ -856,8 +856,8 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             let barrier = self.session_watermark(sid);
-            // A writer that cannot flush may have lost records below the barrier
-            // too, and the ring may still hold them.
+            // Without a flush, records below the barrier can be missing on disk
+            // too. The ring may still have them.
             let flushed = persistence.flush_session(sid).await.is_ok();
             persistence
                 .last_seq(sid)

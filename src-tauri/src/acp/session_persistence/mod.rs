@@ -75,12 +75,14 @@ mod session_cache;
 mod sweep;
 mod tail_scan;
 mod types;
+mod unsaved;
 mod worktree_branch;
 mod writer;
 mod writer_claim;
 
 use jsonl::*;
 use tail_scan::BoundedTail;
+use unsaved::Unsaved;
 use writer::*;
 
 pub use mcp_list::{checked_ids as checked_mcp_server_ids, MAX_CHAT_MCP_SERVER_IDS};
@@ -200,6 +202,19 @@ struct Inner {
     /// Test seam: runs as the writer applies an append to the caches.
     #[cfg(test)]
     cache_apply_hook: Mutex<Option<session_cache::CacheScanTestCallback>>,
+    /// Test seam: the disk serves reads and refuses writes.
+    #[cfg(test)]
+    disk_full: AtomicBool,
+}
+
+#[cfg(test)]
+impl Inner {
+    fn refuse_when_full(&self) -> Result<()> {
+        if self.disk_full.load(Ordering::Acquire) {
+            return Err(io::Error::from(io::ErrorKind::StorageFull).into());
+        }
+        Ok(())
+    }
 }
 
 /// Where a chat being registered lives, which decides its kind.
@@ -404,6 +419,8 @@ impl SessionPersistence {
                 writer_gate: Mutex::new(None),
                 #[cfg(test)]
                 cache_apply_hook: Mutex::new(None),
+                #[cfg(test)]
+                disk_full: AtomicBool::new(false),
             }),
             #[cfg(test)]
             replay_hook: Mutex::new(None),
@@ -894,6 +911,12 @@ impl SessionPersistence {
         }
     }
 
+    /// Test seam: from now on the disk refuses writes, or takes them again.
+    #[cfg(test)]
+    pub(crate) fn set_disk_full_for_test(&self, full: bool) {
+        self.inner.disk_full.store(full, Ordering::Release);
+    }
+
     /// Queue `command` under the session send lock, without ever blocking the
     /// calling thread on a full writer queue.
     ///
@@ -1094,17 +1117,22 @@ impl SessionPersistence {
         if runtime.is_closed() {
             return Ok(());
         }
-        let (tx, rx) = oneshot::channel();
-        self.send_command(&runtime, session_id, WriterCommand::Flush(tx))?;
-        rx.await
-            .map_err(|_| SessionPersistenceError::WriterStopped)??;
+        self.flush_writer(&runtime, session_id).await?;
         self.persist_index().await
     }
 
-    /// [`Self::flush_session`] before a read that opens a chat. A full disk fails this flush, and
-    /// a writer it broke fails every later one, but the records already on disk stay valid. The
-    /// read goes on with those. [`Self::session_payload_async`] does not use it: clients take a
-    /// full read as proof that the history is saved, and then drop old messages from memory.
+    /// Ask the writer to put everything it holds on disk, whether or not it failed earlier.
+    async fn flush_writer(&self, runtime: &SessionRuntime, session_id: &str) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.send_command(runtime, session_id, WriterCommand::Flush(tx))?;
+        rx.await
+            .map_err(|_| SessionPersistenceError::WriterStopped)?
+    }
+
+    /// [`Self::flush_session`] before a read that opens a chat. After a full disk it fails until
+    /// the writer has saved what waits, but the records already on disk stay valid. The read goes
+    /// on with those. [`Self::session_payload_async`] does not use it: clients take a full read as
+    /// proof that the history is saved, and then drop old messages from memory.
     async fn flush_for_read(&self, session_id: &str) -> Result<()> {
         match self.flush_session(session_id).await {
             Err(error) if !matches!(error, SessionPersistenceError::SessionNotFound) => {
@@ -1313,9 +1341,9 @@ impl SessionPersistence {
                         match rx.await {
                             Ok(Ok(())) => None,
                             // Flush failed or the writer stopped: fall back to
-                            // the inline write (the writer also marks itself
-                            // unsaved and retries on its next command, so both
-                            // paths converge on the same catalog snapshot).
+                            // the inline write (the writer also tries its own
+                            // write again, so both paths converge on the same
+                            // catalog snapshot).
                             Ok(Err(_)) | Err(_) => self.persist_mark_inline(session_id, &entry),
                         }
                     }
@@ -1357,8 +1385,8 @@ impl SessionPersistence {
     ///
     /// With a writer installed the write is queued on it: the writer is the one
     /// thread that writes this session's metadata, so no stale inline write can
-    /// overtake its finalize. If that write fails the writer retries it on its
-    /// next command. A writer that has stopped is treated like no writer.
+    /// overtake its finalize. If that write fails the writer tries it again.
+    /// A writer that has stopped is treated like no writer.
     ///
     /// Without a (working) writer the metadata is written inline, under the catalog lock
     /// and only while the session is still in the catalog: `delete_session`
@@ -2898,6 +2926,8 @@ impl SessionPersistence {
         if on_disk == Some(bytes.as_slice()) {
             return Ok(false);
         }
+        #[cfg(test)]
+        self.inner.refuse_when_full()?;
         atomic_file::replace(&self.inner.root.join(INDEX_FILE), &bytes)?;
         Ok(true)
     }
@@ -3037,6 +3067,8 @@ mod tests;
 mod torn_tail_props_tests;
 #[cfg(test)]
 mod unassigned_tests;
+#[cfg(test)]
+mod unsaved_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
 #[cfg(test)]
