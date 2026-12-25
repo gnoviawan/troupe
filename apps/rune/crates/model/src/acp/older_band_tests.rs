@@ -117,6 +117,7 @@ fn a_source_log_that_misses_the_head_is_read_fresh_once() {
     assert!(fx.iter().any(|e| matches!(e, Effect::Log { .. })), "the miss is logged");
     assert_eq!(ids(&state), ["switch-splice:A:a3"]);
     assert!(!state.book.loading_older.contains("B"));
+    assert!(state.older_failed("B"), "the reader gets Try again");
 }
 
 #[test]
@@ -150,6 +151,9 @@ fn a_previous_band_the_host_lacks_is_read_from_the_cache_then_stops() {
     assert!(read_of(&fx).is_none());
     assert_eq!(ids(&state), ["b1"]);
     assert!(!state.book.loading_older.contains("B"), "the next scroll-up may try again");
+    assert!(state.older_failed("B"), "a chat too short to scroll does not ask on its own again");
+    apply(&mut state, Event::LoadOlderMessages("B".into(), 2));
+    assert!(!state.older_failed("B"), "Try again starts over");
 }
 
 #[test]

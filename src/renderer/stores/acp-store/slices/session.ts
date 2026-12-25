@@ -98,7 +98,7 @@ import {
   withSessionResumeError,
   withSwitchMarker
 } from '../helpers'
-import { noteHistoryHead } from '../history-head'
+import { noteDurableHistory, noteHistoryHead } from '../history-head'
 import {
   forgetHostReports,
   hostReportAfter,
@@ -184,6 +184,7 @@ function installableTranscript(
 ): { messages: ChatMessage[]; toolCalls: ToolCall[]; switches: AgentSwitchRecord[] } {
   noteHistoryWatermark(sessionId, payload)
   const installed = projectTranscript(payload, options)
+  noteDurableHistory(sessionId, installed.messages[0])
   // A head-anchored payload with no earlier agent bands starts the chat: its
   // first message is the history's head (Notes reads this to tell a missing
   // source from one in older, unloaded history).

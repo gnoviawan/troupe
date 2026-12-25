@@ -447,6 +447,32 @@ fn activity_reports_turns_and_stamps_the_clock() {
     drop(handles);
 }
 
+/// A session is either in a turn or closed by the host, never both: a prompt
+/// that was accepted is not cut off, and one that comes later is refused.
+#[test]
+fn a_close_of_an_idle_session_and_a_turn_shut_each_other_out() {
+    let state = Arc::new(Mutex::new(DriverState::new()));
+    let close = || ClosingReservation::of_idle(state.clone(), "sess-1".to_string());
+    let turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    assert_eq!(close().err(), Some("a turn runs there"));
+    let _ = state.lock().finish_turn("sess-1");
+    drop(turn);
+
+    let closing = close().expect("idle now");
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    let reopen = state.lock().try_begin_reopen_reservation("sess-1");
+    assert_eq!(reopen, Err(ReopenRefused::Closing));
+    assert_eq!(close().err(), Some("it is already closing"));
+    let other = state.lock().try_begin_turn("sess-2");
+    assert!(other.is_some(), "another chat");
+
+    // A close by the user that fails meanwhile frees nothing.
+    drop(ClosingReservation::new(state.clone(), "sess-1".to_string()));
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    drop(closing);
+    assert!(state.lock().try_begin_turn("sess-1").is_some());
+}
+
 #[test]
 fn reopens_and_running_terminals_are_evidence() {
     let mut state = DriverState::new();

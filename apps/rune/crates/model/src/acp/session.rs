@@ -521,6 +521,7 @@ impl State {
         self.forget_prompt_turn(session_id);
         self.book.backfill_counts.remove(session_id);
         self.book.loading_older.remove(session_id);
+        self.book.older_from.remove(session_id);
         self.book.at_oldest.remove(session_id);
         self.book.durability_probes.remove(session_id);
         self.book.untrimmable.remove(session_id);
@@ -540,6 +541,7 @@ impl State {
     pub(crate) fn drop_session_transcript(&mut self, session_id: &str) {
         self.drop_session_bookkeeping(session_id, false);
         self.book.older_error.remove(session_id);
+        self.book.host_heads.remove(session_id);
         for call in self.tool_calls.get(session_id).into_iter().flatten() {
             let key = clamp::log_key(&js::string_of(call.get("toolCallId")));
             self.book.clamp_logged.retain(|logged| *logged != key);

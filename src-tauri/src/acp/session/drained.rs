@@ -97,6 +97,23 @@ impl ClosingReservation {
         *state.lock().closing.entry(session_id.clone()).or_default() += 1;
         Self { state, session_id }
     }
+
+    /// The same for a session nobody uses. The check and the reservation are
+    /// one step, so a prompt is either running, and the reason is returned, or
+    /// rejected.
+    pub(crate) fn of_idle(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, &'static str> {
+        {
+            let mut driver = state.lock();
+            if let Some(work) = driver.busy_with(&session_id) {
+                return Err(work);
+            }
+            driver.closing.insert(session_id.clone(), 1);
+        }
+        Ok(Self { state, session_id })
+    }
 }
 
 impl Drop for ClosingReservation {
