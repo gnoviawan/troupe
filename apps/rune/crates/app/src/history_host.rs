@@ -49,7 +49,7 @@ impl State {
     /// Reopens a chat that moves to another account. The agent it leaves may still list it, so
     /// the host is not asked who owns the chat.
     pub(crate) fn reopen_chat_on_new_agent(&mut self, session_id: &str) {
-        log::info!("[chat] reopen {session_id} on a new agent");
+        log::info!("[chat] reopen on a new agent");
         let options = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
         self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), 0)));
     }
