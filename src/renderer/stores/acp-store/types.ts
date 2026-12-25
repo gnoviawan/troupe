@@ -372,6 +372,8 @@ export interface AcpSession {
     modeId?: string
     modelId?: string
     configValues: Record<string, string>
+    /** The agent that reported these: only its snapshots can be echoes. */
+    agentId?: AgentId
   }
   /**
    * Dedupe ledger for creation-default echo preservation: '__mode__' for
