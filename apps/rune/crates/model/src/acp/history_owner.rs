@@ -101,6 +101,7 @@ impl State {
                 ));
                 // The stored agent is not the one that runs the turn.
                 if open.turn_owner.is_some() {
+                    self.clear_dead_turn(&open.session_id);
                     return self.fail_open(id, &HostError::new(reason, None), fx);
                 }
                 return self.finish_history_owner_lookup(id, false, false, fx);
@@ -214,7 +215,7 @@ impl State {
         };
         let owner_connected = adopted
             || (!open.options.force_new_agent
-                && (!trusted || self.book.desktop)
+                && !trusted
                 && open.turn_live
                 && !open.disconnected.contains(&agent_id)
                 && self.agent_status.get(&agent_id) == Some(&json!("connected")));

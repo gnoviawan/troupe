@@ -255,22 +255,25 @@ fn a_chat_another_device_takes_during_the_resume_attaches_to_its_turn() {
 
 #[test]
 fn a_turn_that_starts_while_the_owner_takes_the_chat_back_shows_as_running() {
-    let (mut s, call) = reopening();
-    hear(&mut s, ended_turn(call, Some("claude")));
-    let capabilities = json!({ "sessionCapabilities": { "resume": {} } });
-    let owners = json!([{ "id": "agent-3", "configId": "claude", "ownsSession": [CHAT], "capabilities": capabilities }]);
-    let call = owner_call(&s).expect("the open asks who owns the chat");
-    hear(&mut s, Output::Reply { call, result: Ok(Some(owners)) });
-    let resume = last_call(&s, WsRequestType::ResumeSession);
+    let resume = (json!({ "sessionCapabilities": { "resume": {} } }), WsRequestType::ResumeSession);
+    let load = (json!({ "loadSession": true }), WsRequestType::LoadSession);
+    for (capabilities, wanted) in [resume, load] {
+        let (mut s, call) = reopening();
+        hear(&mut s, ended_turn(call, Some("claude")));
+        let owners = json!([{ "id": "agent-3", "configId": "claude", "ownsSession": [CHAT], "capabilities": capabilities }]);
+        let call = owner_call(&s).expect("the open asks who owns the chat");
+        hear(&mut s, Output::Reply { call, result: Ok(Some(owners)) });
+        let reopen = last_call(&s, wanted);
 
-    hear(&mut s, prompt(4, "t-2", "second ask"));
-    hear(&mut s, Output::Reply { call: resume, result: Ok(Some(json!({}))) });
-    hear(&mut s, words(5, "one"));
+        hear(&mut s, prompt(4, "t-2", "second ask"));
+        hear(&mut s, Output::Reply { call: reopen, result: Ok(Some(json!({}))) });
+        hear(&mut s, words(5, "one"));
 
-    assert!(working(&s));
-    assert!(text_of(&s).ends_with("second ask\none"), "{}", text_of(&s));
-    hear(&mut s, done(6, "t-2"));
-    assert!(!working(&s));
+        assert!(working(&s), "{wanted:?}");
+        assert!(text_of(&s).ends_with("second ask\none"), "{wanted:?}: {}", text_of(&s));
+        hear(&mut s, done(6, "t-2"));
+        assert!(!working(&s), "{wanted:?}");
+    }
 }
 
 /// Leaves for another computer, comes back and opens the chat again.

@@ -260,6 +260,8 @@ fn host_reports_during_listing_win_over_its_snapshot() {
 #[test]
 fn authoritative_empty_listing_does_not_attach_a_connected_non_owner() {
     let (mut state, id) = opening(true);
+    // As in the app.
+    state.book.desktop = true;
     state.agents.insert("old".into(), json!({ "id": "old" }));
     state.agent_status.insert("old".into(), json!("connected"));
     let fx = listed(&mut state, id, json!([]));
@@ -328,6 +330,7 @@ fn a_lookup_that_fails_after_a_refusal_never_attaches_to_the_stored_agent() {
     );
     assert!(rejected(&fx), "{fx:?}");
     assert_ne!(state.sessions["s1"].status, SessionStatus::Active);
+    assert!(!state.sessions["s1"].active_turn, "a stopped chat runs no turn");
 }
 
 #[test]

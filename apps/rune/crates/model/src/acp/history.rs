@@ -605,10 +605,10 @@ impl State {
             session.background_commands = late_commands;
         }
         session.replaying = Some(match strategy {
-            Strategy::Load => Some(Replaying::Pending),
             // The host answers for the owner and replays nothing. What arrives meanwhile belongs to
             // a new turn, and waits for the end of the open.
-            Strategy::Resume if held => None,
+            _ if held => None,
+            Strategy::Load => Some(Replaying::Pending),
             Strategy::Resume => Some(Replaying::Streaming),
             Strategy::Local => None,
         });
