@@ -262,7 +262,7 @@ fn the_desktop_chat_header_has_modes_and_about_but_no_back() {
 }
 
 #[test]
-fn about_is_a_page_with_only_initiative_disabled() {
+fn about_is_a_page_with_every_tab_live() {
     let mut s = State::default();
     crew::about_scene(&mut s);
     let mut rt = runtime_with(s, (1440.0, 900.0));
@@ -272,10 +272,9 @@ fn about_is_a_page_with_only_initiative_disabled() {
             .find(|e| e.key.as_deref() == Some(format!("crew-about-tab-{name}").as_str()))
             .map(|e| e.disabled)
     };
-    for live in ["job", "brain", "abilities", "routines", "memory-and-files"] {
+    for live in ["job", "brain", "abilities", "routines", "initiative", "memory-and-files"] {
         assert_eq!(tab(&rt, live), Some(false), "{live} is live");
     }
-    assert_eq!(tab(&rt, "initiative"), Some(true), "initiative is still coming soon");
     assert_eq!(
         text_of(&rt, "crew-about-role").as_deref(),
         Some("Help customers. Ask before sending replies.")

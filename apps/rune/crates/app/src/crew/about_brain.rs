@@ -56,7 +56,7 @@ fn brain<'a>(m: &'a CrewMemberView) -> &'a Value {
     m.rest.get("brain").filter(|v| v.is_object()).unwrap_or(&Value::Null)
 }
 
-fn brain_agent(m: &CrewMemberView) -> &str {
+pub(in crate::crew) fn brain_agent(m: &CrewMemberView) -> &str {
     brain(m).get("agentId").and_then(Value::as_str).unwrap_or_default()
 }
 

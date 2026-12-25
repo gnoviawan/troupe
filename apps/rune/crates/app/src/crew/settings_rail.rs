@@ -1,5 +1,5 @@
-//! The rail while Crew Settings is open: Back to Crew, then the settings pages. Approvals and
-//! Apps are Crew's own; the pages the app already has open there; the rest are not built yet.
+//! The rail while Crew Settings is open: Back to Crew, then the settings pages. Approvals,
+//! Initiative and Apps are Crew's own; the pages the app already has open there; the rest are not built yet.
 
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -23,7 +23,7 @@ const ROWS: [(&str, &str, Goes); 8] = [
     ("SlidersHorizontal", "General", Goes::App("preferences")),
     ("Users", "Crew mode", Goes::Soon),
     ("ShieldCheck", "Approvals", Goes::Crew(SettingsPage::Approvals)),
-    ("Compass", "Initiative", Goes::Soon),
+    ("Compass", "Initiative", Goes::Crew(SettingsPage::Initiative)),
     ("KeyRound", "Accounts", Goes::App(crate::settings_accounts::PAGE)),
     ("Plug", "Apps", Goes::Crew(SettingsPage::Apps)),
     ("MonitorSmartphone", "Remote access", Goes::App(crate::settings_remote_access::PAGE)),
@@ -56,6 +56,7 @@ pub(super) fn body(s: &State, t: &'static Tokens, collapsed: bool, lights: f32, 
         nav = nav.child(match goes {
             Goes::Crew(SettingsPage::Approvals) => r.on_press(|s: &mut State| s.open_crew_approvals()),
             Goes::Crew(SettingsPage::Apps) => r.on_press(|s: &mut State| s.open_crew_apps(None)),
+            Goes::Crew(SettingsPage::Initiative) => r.on_press(|s: &mut State| s.open_crew_initiative()),
             Goes::App(page) => r.on_press(move |s: &mut State| s.open_settings(Some(page))),
             Goes::Soon => r.help(format!("{label} is coming soon")),
         });

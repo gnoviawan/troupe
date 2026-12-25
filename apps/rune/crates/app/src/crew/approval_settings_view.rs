@@ -80,7 +80,8 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     pane.child(scroller)
 }
 
-fn section(t: &Tokens, phone: bool, title: &str, count: Option<usize>, note: &str, body: El) -> El {
+/// A part of a Settings page: its words, then its card.
+pub(super) fn section(t: &Tokens, phone: bool, title: &str, count: Option<usize>, note: &str, body: El) -> El {
     let c = &t.colors;
     let mut heading = row().gap(8.0).items_center().child(
         text(title.to_owned())

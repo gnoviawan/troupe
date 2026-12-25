@@ -181,6 +181,11 @@ pub(super) fn slot(ms: i64, now: i64) -> String {
     }
 }
 
+/// When something goes on: "at 08:00" within a day, else as [`slot`] says it.
+pub(super) fn soon(ms: i64, now: i64) -> String {
+    if ms - now < 24 * 3_600_000 { format!("at {}", clock(ms)) } else { slot(ms, now) }
+}
+
 /// When something ended: "08:05" today, "Yesterday", else "12 Dec".
 pub(super) fn ended(ms: i64, now: i64) -> String {
     match (days_from(ms, now), local(ms)) {

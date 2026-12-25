@@ -569,7 +569,7 @@ impl Picker {
             _ if list.keys.is_empty() => {
                 "Troupe can't tell these apart. Say how under Advanced, or pick something else to check.".to_owned()
             }
-            n => format!("{n} there now. Only new ones start this."),
+            n => format!("{n} there now. Only new ones count."),
         })
     }
 

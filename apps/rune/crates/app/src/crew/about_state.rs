@@ -17,7 +17,7 @@ use super::members::Call;
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
 pub(crate) const MEMORY_UNSUPPORTED: &str = "Memory needs a newer Troupe server";
 
-/// The About tabs. Initiative is visible but still intentionally disabled.
+/// The About tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum AboutTab {
     #[default]
@@ -48,10 +48,6 @@ impl AboutTab {
             AboutTab::Initiative => "Initiative",
             AboutTab::Memory => "Memory and files",
         }
-    }
-
-    pub(crate) fn enabled(self) -> bool {
-        self != AboutTab::Initiative
     }
 }
 
@@ -276,7 +272,7 @@ impl State {
 
     /// The poll loop's focus report drives save-on-blur and the tab's lazy host reads.
     pub(crate) fn crew_about_tick(&mut self, focused: Option<&str>) -> bool {
-        let mut changed = false;
+        let mut changed = self.initiative_tab_tick(focused);
         let Some(id) = self.about_member_id() else {
             changed |= self.crew_ui.role.focused;
             self.crew_ui.role.focused = false;
@@ -295,6 +291,7 @@ impl State {
         match self.crew_ui.about_tab {
             AboutTab::Abilities => changed |= self.load_about_abilities(),
             AboutTab::Memory => self.open_about_memory(&id),
+            AboutTab::Initiative => self.read_member_models(&id),
             _ => {}
         }
         changed
