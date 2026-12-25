@@ -76,8 +76,6 @@ internal val ComposerCardShape = RoundedCornerShape(22.dp)
 /** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
 internal val ControlShape = RoundedCornerShape(10.dp)
 
-/** The launcher's side gutter: 16dp, or the side safe area when it is wider. */
-
 /**
  * The chat composer's side gutter: 12dp, or the side safe area when it is wider. `ChatInputBar`
  * puts `pl-[max(0.75rem,…)]` after `COMPOSER_PHONE_GUTTER_X`, so the 12dp wins on the phone.
