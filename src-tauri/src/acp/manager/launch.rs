@@ -71,19 +71,37 @@ impl AcpManager {
         );
     }
 
+    /// Before the chat's recipe is replaced on a reopen: keep the ones of
+    /// `still_holding`, the older agents whose copy stayed open, and no other.
+    pub(super) fn keep_earlier_recipes(&self, session_id: &SessionId, still_holding: &[AgentId]) {
+        let recipes = self.recipes.lock();
+        let mut earlier = self.earlier_recipes.lock();
+        let mut kept = earlier.remove(session_id).unwrap_or_default();
+        kept.extend(recipes.get(session_id).cloned());
+        kept.retain(|recipe| still_holding.contains(&recipe.agent_id));
+        if !kept.is_empty() {
+            earlier.insert(session_id.clone(), kept);
+        }
+    }
+
     /// The chat was closed on `agent_id` (`None`: deleted), so the host must
     /// not reopen it. A close on an agent the chat already left (a client
-    /// closing the old agent's copy after reopening it elsewhere) changes
-    /// nothing.
+    /// closing the old agent's copy after reopening it elsewhere) drops only
+    /// that agent's earlier recipe.
     pub(super) fn forget_launch_recipe(&self, session_id: &str, agent_id: Option<&AgentId>) {
         let session_id = SessionId(session_id.to_string());
         {
             let mut recipes = self.recipes.lock();
+            let mut earlier = self.earlier_recipes.lock();
             let current = recipes.get(&session_id).map(|recipe| &recipe.agent_id);
             if agent_id.is_some() && current.is_some() && current != agent_id {
+                if let Some(kept) = earlier.get_mut(&session_id) {
+                    kept.retain(|recipe| Some(&recipe.agent_id) != agent_id);
+                }
                 return;
             }
             recipes.remove(&session_id);
+            earlier.remove(&session_id);
         }
         if let Some(limit) = self.claude_limit.get() {
             limit.chat_closed(session_id.clone(), agent_id.is_none());
@@ -101,15 +119,37 @@ impl AcpManager {
     /// reset. Closing a tab does not close its chat, so without this every
     /// chat ever opened would keep its recipe, MCP headers included. A limit
     /// only arrives from a live agent, which recorded the recipe when it
-    /// opened the chat.
+    /// opened the chat. When an older live agent still holds the chat, its
+    /// recipe is the chat's again (#3502).
     pub fn forget_recipes_without_agent(&self) {
         let agents = self.agents.lock();
         // Held for the whole prune, so a hold registered now is visible.
         let held = self.kept_recipes.lock();
         let mut recipes = self.recipes.lock();
         let before = recipes.len();
+        let mut earlier = self.earlier_recipes.lock();
         recipes.retain(|session_id, recipe| {
-            agents.contains_key(&recipe.agent_id) || held.contains(&session_id.0)
+            if agents.contains_key(&recipe.agent_id) || held.contains(&session_id.0) {
+                return true;
+            }
+            let Some(kept) = earlier.get_mut(session_id) else {
+                return false;
+            };
+            kept.retain(|older| agents.contains_key(&older.agent_id));
+            let Some(older) = kept.pop() else {
+                return false;
+            };
+            log::info!(
+                "[acp] the agent of chat {} stopped; agent {} still holds it",
+                crate::logging::redact_session_id(&session_id.0),
+                older.agent_id
+            );
+            *recipe = older;
+            true
+        });
+        earlier.retain(|_, kept| {
+            kept.retain(|older| agents.contains_key(&older.agent_id));
+            !kept.is_empty()
         });
         let forgotten = before - recipes.len();
         if forgotten > 0 {
@@ -122,31 +162,6 @@ impl AcpManager {
     #[must_use]
     pub fn launch_recipe(&self, session_id: &SessionId) -> Option<LaunchRecipe> {
         self.recipes.lock().get(session_id).cloned()
-    }
-
-    /// Record a host-authored event in the session's log and deliver it to
-    /// every sink. A session whose log takes no record now (no durable
-    /// writer) still gets it live.
-    pub fn record_session_event<P: serde::Serialize>(
-        &self,
-        session_id: &str,
-        type_: &'static str,
-        payload: &P,
-    ) {
-        use crate::web::sink::{record_host_event, HostRecordFanout};
-        if let Err(error) = record_host_event(
-            &self.sinks,
-            session_id,
-            type_,
-            payload,
-            HostRecordFanout::AllSinks,
-        ) {
-            log::warn!(
-                "[acp] {type_} for session {} not recorded ({error}); delivered live only",
-                crate::logging::redact_session_id(session_id)
-            );
-            crate::acp::events::fan_out(&self.sinks, Some(session_id), type_, payload);
-        }
     }
 
     /// The launch of a live agent; `None` once it stopped or when the host

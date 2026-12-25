@@ -1,0 +1,156 @@
+//! A chat that reopens on a new agent leaves the old one, over the real
+//! command loop with mock Claude agents.
+
+use serde_json::{json, Value};
+
+use crate::acp::claude_limit::real_loop_tests::{
+    actions, eventually, has_config_dir_chunk, texts, Host, OpenChat, PROJECT,
+};
+use crate::acp::config::{AgentId, SessionId};
+use crate::acp::session_persistence::PersistedSessionStatus;
+
+async fn holders(host: &Host, chat: &SessionId) -> Vec<AgentId> {
+    let mut holders = Vec::new();
+    for agent in host.acp.list_agents() {
+        if host.acp.owns_session(&agent, chat.clone()).await == Ok(true) {
+            holders.push(agent);
+        }
+    }
+    holders
+}
+
+async fn reopen(host: &Host, agent: &AgentId, chat: &SessionId) {
+    host.acp
+        .resume_session(agent, chat.clone(), host.cwd(), Vec::new(), None)
+        .await
+        .expect("the chat reopens");
+}
+
+async fn commands_left(host: &Host, agent: &AgentId) -> usize {
+    let activity = host.acp.agent_activity(agent).await.unwrap();
+    activity.running_background_commands
+}
+
+/// #3501: the old agent sits idle, with a command it left running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_reopened_on_a_new_agent_leaves_its_idle_one() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat().await;
+    host.prompt(&old, &chat, "leave-open").await;
+    assert_eq!(commands_left(&host, &old).await, 1);
+
+    let new = host.spawn_agent(&[]).await;
+    reopen(&host, &new, &chat).await;
+
+    assert_eq!(holders(&host, &chat).await, vec![new.clone()]);
+    assert_eq!(commands_left(&host, &old).await, 0);
+    assert_eq!(
+        host.acp.launch_recipe(&chat).map(|recipe| recipe.agent_id),
+        Some(new.clone())
+    );
+    // The chat works on, and its history still takes records.
+    host.prompt(&new, &chat, "ok").await;
+    let _ = host
+        .log_until(&chat, |records| {
+            texts(records, "message_chunk").contains(&"hello")
+        })
+        .await;
+    let _ = host.acp.kill(&old).await;
+    let _ = host.acp.kill(&new).await;
+}
+
+/// #3502: the old agent started a turn while the chat reopened, so it keeps
+/// its copy. The newer agent stops, then the old one reaches its limit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_still_switches_accounts_after_a_newer_agent_opened_it_and_stopped() {
+    let usage = [("default", 90.0), ("Work", 100.0), ("Spare", 10.0)];
+    let Some(host) = Host::start(&usage, "Work").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat().await;
+    let new = host.spawn_agent(&[("MOCK_RESUME_DELAY", "2")]).await;
+    let reopening = tokio::spawn({
+        let (acp, new, chat, cwd) = (host.acp.clone(), new.clone(), chat.clone(), host.cwd());
+        async move { acp.resume_session(&new, chat, cwd, Vec::new(), None).await }
+    });
+    eventually("the reopen in flight", || async {
+        let activity = host.acp.agent_activity(&new).await.ok()?;
+        (activity.reopens_in_flight > 0).then_some(())
+    })
+    .await;
+    host.prompt_and_leave(&old, &chat, "hang");
+    reopening.await.unwrap().expect("the chat reopens");
+    assert!(
+        host.acp.is_turn_active(&old, chat.clone()).await.unwrap(),
+        "the reopen left the turn alone"
+    );
+    assert_eq!(holders(&host, &chat).await.len(), 2);
+
+    host.acp.reap_agent(&new).await.unwrap();
+    eventually("the old agent's recipe in use again", || async {
+        let recipe = host.acp.launch_recipe(&chat)?;
+        (recipe.agent_id == old).then_some(())
+    })
+    .await;
+
+    host.acp.cancel_prompt(&old, chat.clone()).await.unwrap();
+    host.acp.wait_turn_idle(&old, chat.clone()).await.unwrap();
+    host.prompt_and_leave(&old, &chat, "limit:4102444800");
+    let spare = format!("/{}", host.accounts["Spare"]);
+    let records = host.log_until(&chat, has_config_dir_chunk).await;
+    assert!(
+        texts(&records, "message_chunk")
+            .iter()
+            .any(|text| text.starts_with("config_dir=") && text.ends_with(&spare)),
+        "the chat continues on the account with room"
+    );
+    for agent in host.acp.list_agents() {
+        let _ = host.acp.kill(&agent).await;
+    }
+}
+
+/// #3502: news about a chat whose agent stopped is there when it is opened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_host_records_for_a_chat_with_no_agent_is_in_its_history() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id,
+        session_id: chat,
+    } = host.open_chat().await;
+    host.prompt(&agent_id, &chat, "ok").await;
+    host.acp.reap_agent(&agent_id).await.unwrap();
+
+    for reason in ["first", "second"] {
+        let payload = json!({
+            "sessionId": chat.0, "projectId": PROJECT, "action": "failed", "reason": reason,
+        });
+        host.acp
+            .record_session_event(&chat.0, "acp:claude_limit_action", &payload);
+    }
+
+    let reasons = |records: &[(String, Value)]| -> Vec<String> {
+        actions(records)
+            .iter()
+            .filter_map(|action| Some(action["reason"].as_str()?.to_string()))
+            .collect()
+    };
+    let records = host
+        .log_until(&chat, |records| reasons(records).len() == 2)
+        .await;
+    assert_eq!(reasons(&records), ["first", "second"]);
+    eventually("the chat closed again", || async {
+        let status = host.persistence.metadata(&chat.0).ok()?.status;
+        (status == PersistedSessionStatus::Closed).then_some(())
+    })
+    .await;
+}
