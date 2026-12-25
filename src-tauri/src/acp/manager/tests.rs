@@ -2515,7 +2515,7 @@ async fn resume_session_rejected_when_other_agent_owns_session_mid_turn() {
         "expected {ACP_SESSION_OWNED_BY_OTHER} prefix, got: {error}"
     );
     assert!(
-        error.contains("agent-original"),
+        error.contains("live agent agent-original with a turn in flight; stop that agent"),
         "the rejection names the owning agent: {error}"
     );
 }
