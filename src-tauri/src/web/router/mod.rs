@@ -392,6 +392,7 @@ pub fn router(
         .merge(crate::web::mcp_call_api::mcp_call_router(
             crate::web::mcp_call_api::McpCallState {
                 tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
                 write_flags: crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,
@@ -727,6 +728,7 @@ pub fn router_with_static(
         .merge(crate::web::mcp_call_api::mcp_call_router(
             crate::web::mcp_call_api::McpCallState {
                 tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
                 write_flags: crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,
