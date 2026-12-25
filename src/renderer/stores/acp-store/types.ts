@@ -313,8 +313,6 @@ export interface AcpSession {
    * later index projection cannot drop it. Absent on project chats.
    */
   kind?: 'quick'
-  /** The host said on open that the chat lists show this chat as a crew chat. */
-  crew?: true
   /**
    * Correlation id into `useWorktreeProgressStore` for the in-timeline
    * worktree-creation progress card. Set on the launch placeholder before the

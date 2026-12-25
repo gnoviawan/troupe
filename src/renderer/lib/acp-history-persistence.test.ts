@@ -1675,26 +1675,6 @@ it('reading a memory payload updates recency without writing its snapshot again'
   setActiveHostId('local')
 })
 
-it('keeps a crew chat out of the offline chats, also one an older host listed as quick', async () => {
-  setActiveHostId('crew-offline')
-  mockTransport.historyMode.mockReturnValue('server')
-  const saved = async () =>
-    (await offlineChatCache.listHost('crew-offline')).map((chat) => chat.chatId)
-  const old = payload('ada', [msg('assistant', 'hello')])
-  setCachedSessionPayload('ada', old)
-  expect(await saved()).toEqual(['ada'])
-
-  mockTransport.listPersistedSessions.mockResolvedValueOnce([
-    { storageKey: 'opaque', sessionId: 'ada', cwd: '/crew/ada', kind: 'crew' }
-  ])
-  await loadSessionIndex()
-  expect(await saved()).toEqual([])
-
-  setCachedSessionPayload('ada', { ...old, metadata: { ...old.metadata, crew: true } })
-  expect(await saved()).toEqual([])
-  setActiveHostId('local')
-})
-
 it('does not reinstall a full payload whose read preceded deletion', async () => {
   setActiveHostId('delete-race')
   mockTransport.historyMode.mockReturnValue('server')

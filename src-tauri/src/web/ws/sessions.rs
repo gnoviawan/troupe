@@ -248,8 +248,7 @@ pub(super) async fn handle_get_session_payload(
     match relay.persistence() {
         Some(persistence) => {
             match persistence.session_payload_async(&parsed.session_id).await {
-                Ok(mut payload) => {
-                    crate::crew::listing::mark_opened(&persistence, &mut payload);
+                Ok(payload) => {
                     tracing::debug!(
                         target: "termul::web::ws",
                         session_id = %parsed.session_id,
@@ -325,8 +324,7 @@ pub(super) async fn handle_get_session_payload_tail(
                 .session_payload_tail_async(&parsed.session_id, limit)
                 .await
             {
-                Ok(mut payload) => {
-                    crate::crew::listing::mark_opened(&persistence, &mut payload);
+                Ok(payload) => {
                     tracing::debug!(
                         target: "termul::web::ws",
                         session_id = %parsed.session_id,

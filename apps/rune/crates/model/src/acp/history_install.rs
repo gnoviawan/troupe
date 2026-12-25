@@ -386,7 +386,7 @@ impl State {
         {
             rest.insert(key.into(), value);
         }
-        for key in ["createdAt", "worktreePath", "worktreeBranch", "kind", "crew"] {
+        for key in ["createdAt", "worktreePath", "worktreeBranch", "kind"] {
             if let Some(value) = meta.get(key) {
                 rest.insert(key.into(), value.clone());
             }

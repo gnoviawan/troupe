@@ -937,8 +937,7 @@ async function openHistorySessionInner(
         worktreePath: meta.worktreePath,
         worktreeBranch: meta.worktreeBranch,
         // An open crew chat works as a quick chat; only the lists tell them apart.
-        kind: meta.kind && ('quick' as const),
-        ...(meta.crew ? { crew: true as const } : {})
+        kind: meta.kind && ('quick' as const)
       }
     },
     messages: { ...s.messages, [id]: trimLiveWindow(installed.messages, id) },

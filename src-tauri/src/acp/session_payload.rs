@@ -132,10 +132,6 @@ pub struct SessionPayloadMetadata {
     /// `"quick"` when this session is a quick chat. Absent for a project chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    /// The chat lists show this chat as a crew chat. The fold does not know;
-    /// `crew::listing::mark_opened` says it. Absent otherwise.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub crew: bool,
 }
 
 /// The failure behind the last turn's terminator. `message` and the rest
@@ -362,7 +358,6 @@ pub fn materialize_session_payload(
         continued_from: metadata.continued_from.clone(),
         kind: (metadata.kind == crate::acp::session_persistence::SessionKind::Quick)
             .then(|| "quick".to_string()),
-        crew: false,
     };
     MaterializedSessionPayload {
         metadata: payload_metadata,

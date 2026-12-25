@@ -687,14 +687,6 @@ pub(crate) fn persist_offline_host_upserts(host_id: &str, chats: &[OfflineCached
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn delete_offline_chat(host_id: &str, chat_id: &str) {
-    let mut disk = load_offline_chats();
-    if disk.delete_chat(host_id, chat_id) {
-        store::save_offline_chats(&disk);
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn try_delete_offline_host(host_id: &str) -> Result<(), String> {
     if host_id.is_empty() || host_id == LOCAL_HOST_ID {
         return Ok(());
@@ -836,19 +828,13 @@ impl State {
     }
 
     /// Cache the active remote host's chat summaries so they stay readable when offline. A crew
-    /// member's chat is in no chat list, so it is not saved here either, and what was saved while
-    /// an older host listed it as a quick chat goes.
+    /// member's chat is in no chat list, so it is not saved here either.
     pub(crate) fn cache_listed_chats(&mut self) {
         let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
         };
         if host_id == LOCAL_HOST_ID || self.host_switcher.is_local_supervised {
             return;
-        }
-        let crew: Vec<String> =
-            self.session.chats.list().iter().filter(|c| c.is_crew()).map(|c| c.session_id.clone()).collect();
-        for session_id in &crew {
-            self.forget_offline_chat(&host_id, session_id);
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
@@ -886,7 +872,7 @@ impl State {
     /// [`Self::cache_listed_chats`].
     pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
         if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some()
-            || self.belongs_to_crew(session_id, payload.pointer("/metadata/crew"))
+            || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
         {
             return;
         }
