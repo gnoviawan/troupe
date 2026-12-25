@@ -452,6 +452,9 @@ pub struct Book {
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
+    /// Per session, the window head its `loadOlderMessages` asked for the page before.
+    #[serde(skip)]
+    pub(crate) older_from: BTreeMap<String, String>,
     /// Sessions whose last older-page read failed. The chat offers Try again.
     #[serde(skip)]
     pub(crate) older_error: BTreeSet<String>,
@@ -460,6 +463,10 @@ pub struct Book {
     /// top on screen does not read the payload again.
     #[serde(skip)]
     pub(crate) at_oldest: BTreeMap<String, String>,
+    /// Per session, the first row a host payload gave the window and its host-log seq. A `turn:`
+    /// row holds that position on `seq` only when it came from the host (`hostHeadSeq`).
+    #[serde(skip)]
+    pub(crate) host_heads: BTreeMap<String, (String, f64)>,
     /// Sessions whose history is known durable, so their window may trim.
     #[serde(skip)]
     pub(crate) durable_history: BTreeSet<String>,
@@ -524,6 +531,12 @@ impl State {
             return false;
         };
         self.book.at_oldest.get(session_id) == Some(&head.id)
+    }
+
+    /// `hasUnloadedHistory`: the host holds this chat's history and nothing proves the loaded
+    /// window starts at its first message. A chat that only ran live has nothing to page in.
+    pub fn history_cut(&self, session_id: &str) -> bool {
+        self.book.durable_history.contains(session_id) && !self.history_complete(session_id)
     }
 
     /// Whether an older-history page is in flight for `session_id`.

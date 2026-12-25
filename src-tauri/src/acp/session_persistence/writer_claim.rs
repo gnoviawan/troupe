@@ -83,6 +83,19 @@ impl SessionPersistence {
     /// agent claimed since is left alone. The catalog then never shows the
     /// chat active with no agent holding its writer.
     pub async fn release_claim(&self, session_id: &str, agent: Option<&str>, claim: WriterClaim) {
+        self.release_claim_as(session_id, agent, claim, PersistedSessionStatus::Closed)
+            .await;
+    }
+
+    /// [`Self::release_claim`] with the status a finalized writer leaves: a
+    /// record made for a crashed chat must not turn the crash into a close.
+    pub async fn release_claim_as(
+        &self,
+        session_id: &str,
+        agent: Option<&str>,
+        claim: WriterClaim,
+        status: PersistedSessionStatus,
+    ) {
         let _guard = self.inner.registration_lock.lock().await;
         let Ok(runtime) = self.runtime(session_id) else {
             return;
@@ -100,10 +113,7 @@ impl SessionPersistence {
             "[acp-history] session {} reopen failed; closing the writer it took",
             crate::logging::redact_session_id(session_id)
         );
-        if let Err(error) = self
-            .finalize_locked(session_id, &runtime, PersistedSessionStatus::Closed)
-            .await
-        {
+        if let Err(error) = self.finalize_locked(session_id, &runtime, status).await {
             log::warn!(
                 "[acp-history] session {} closing a released writer failed: {error}",
                 crate::logging::redact_session_id(session_id)

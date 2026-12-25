@@ -719,6 +719,36 @@ impl DriverState {
         (pending, cleared_commands)
     }
 
+    /// Why the host may not close the session on its own: the agent works on
+    /// it, waits for an answer in it, or it is already closing.
+    fn busy_with(&self, session_id: &str) -> Option<&'static str> {
+        if self.active_turns.contains_key(session_id) {
+            return Some("a turn runs there");
+        }
+        if self.replay_windows.contains_key(session_id)
+            || self.reopen_reservations.contains_key(session_id)
+        {
+            return Some("it is being reopened there");
+        }
+        // Not the commands it left in the background: the chat that reopened
+        // elsewhere already records them as stopped.
+        let activity = self.activity(0);
+        if activity.running_subagents > 0 || self.subagent_records.working_in(session_id) {
+            return Some("its subagents still run");
+        }
+        if activity.unprompted_sessions > 0 {
+            return Some("it works on its own");
+        }
+        if activity.pending_permissions + activity.pending_questions + activity.pending_elicitations
+            > 0
+        {
+            return Some("it waits for an answer");
+        }
+        self.closing
+            .contains_key(session_id)
+            .then_some("it is already closing")
+    }
+
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
