@@ -867,7 +867,7 @@ pub(super) struct StartChecks {
     parent_run: Option<RunId>,
     parent_agent: AgentId,
     depth: u8,
-    work: WorkTurn,
+    pub(super) work: WorkTurn,
     config: AgentConfig,
     /// The start's model, else the profile's.
     model: Option<String>,
