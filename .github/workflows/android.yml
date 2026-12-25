@@ -283,18 +283,6 @@ jobs:
           set -euo pipefail
           tag=android-nightly
 
-          # Move the tag to the commit this run built. `gh release edit --target`
-          # updates only target_commitish, so the tag ref moves separately, the
-          # same way nightly.yml moves `nightly`. Force-updating via the API is
-          # atomic: on a missing ref the PATCH 422s and the POST creates it.
-          move_tag() {
-            gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
-              -f sha="$SHA" -F force=true >/dev/null ||
-              gh api --method POST "repos/${REPO}/git/refs" \
-                -f ref="refs/tags/${tag}" -f sha="$SHA" >/dev/null
-          }
-          # Since 2026-12-23 GitHub refuses some of this job's writes with a 403 and accepts the
-          # same call later, so every write goes through here. Each one is safe to repeat.
           retry() {
             local wait
             for wait in 10 20 40 60 60 0; do
@@ -304,21 +292,21 @@ jobs:
             echo "::error::Still failing after 6 tries: ${*:1:4}"
             return 1
           }
-          retry move_tag
 
-          if gh release view "$tag" --repo "$REPO" >/dev/null 2>&1; then
-            retry gh release edit "$tag" --repo "$REPO" --target "$SHA" \
-              --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
+          # Since 2026-12-23 GitHub often refuses, with a 403, writes from this job that point the
+          # tag or the release at a commit. The calls below therefore carry no commit: the notes
+          # name it, and the tag follows at the end if GitHub allows it.
+          if release_id="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId 2>/dev/null)"; then
+            # A pre-release is never "latest", but set the flag explicitly so the
+            # release cannot take over the latest pointer from a desktop channel.
+            jq -n --arg name "$TITLE" --rawfile body release-notes.md \
+              '{name: $name, body: $body, prerelease: true, make_latest: "false"}' > release.json
+            retry gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
+              --input release.json --silent
           else
             retry gh release create "$tag" --repo "$REPO" --target "$SHA" \
               --title "$TITLE" --notes-file release-notes.md --prerelease --latest=false
           fi
-
-          # A pre-release is never "latest", but set the flag explicitly so the
-          # release cannot take over the latest pointer from a desktop channel.
-          release_id="$(gh release view "$tag" --repo "$REPO" --json databaseId --jq .databaseId)"
-          retry gh api --method PATCH "repos/${REPO}/releases/${release_id}" \
-            -f make_latest=false >/dev/null
 
           # Replace the assets: clobber the two fixed names, drop anything a
           # previous scheme left behind so the release only serves this commit.
@@ -331,6 +319,12 @@ jobs:
                 *) retry gh release delete-asset "$tag" "$name" --repo "$REPO" --yes ;;
               esac
             done
+
+          # The tag only labels the release page, so a refusal here is a warning.
+          if ! gh api --method PATCH "repos/${REPO}/git/refs/tags/${tag}" \
+              -f sha="$SHA" -F force=true --silent; then
+            echo "::warning::The ${tag} tag still points at an older commit; the release notes name ${SHA}."
+          fi
 
           {
             echo "Published https://github.com/${REPO}/releases/tag/${tag}"
