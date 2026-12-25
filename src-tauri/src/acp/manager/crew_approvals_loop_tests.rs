@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
-use crate::acp::session::ClosingReservation;
+use crate::acp::session::{ClosingReservation, ReopenRefused};
 use crate::crew::MemberId;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -19,8 +19,9 @@ mod crew_rooms_loop_tests;
 
 /// Asks for one tool per prompt, the one the prompt names, and ends the turn
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
-/// after its turn, once the file `go` is in the folder of the session. A close
-/// or a delete waits for that file too.
+/// after its turn, once the file `go` is in the folder of the session. `leaves`
+/// asks, and ends its turn without an answer once that file is there. A close
+/// or a delete waits for it too.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -83,7 +84,7 @@ for line in sys.stdin:
             send(ended)
             wait(session)
         count += 1
-        call = calls["edit" if tool == "late" else tool]
+        call = calls["edit" if tool in ("late", "leaves") else tool]
         send({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": session, "update":
               dict(call, sessionUpdate="tool_call", toolCallId="call-%d" % count, status="pending")}})
         send({"jsonrpc": "2.0", "id": 900 + count, "method": "session/request_permission",
@@ -92,7 +93,10 @@ for line in sys.stdin:
                                       "_meta": call["_meta"]},
                          "options": [{"optionId": "allow", "name": "Allow",
                                       "kind": "allow_once"}]}})
-        pending_prompt = None if tool == "late" else rid
+        pending_prompt = None if tool in ("late", "leaves") else rid
+        if tool == "leaves":
+            wait(session)
+            send(ended)
     elif "result" in msg and rid == 900 + count and pending_prompt is not None:
         outcome = msg["result"].get("outcome", {})
         reason = "end_turn" if outcome.get("optionId") == "allow" else "refusal"
@@ -106,6 +110,18 @@ impl EventSink for Asked {
     fn emit(&self, event: &AcpEvent) {
         if event.type_ == "acp:permission_request" {
             self.0.lock().push(event.payload.clone());
+        }
+    }
+}
+
+/// The turn ids of the turns that clients hear the end of.
+#[derive(Default)]
+struct Ends(Mutex<Vec<Value>>);
+
+impl EventSink for Ends {
+    fn emit(&self, event: &AcpEvent) {
+        if event.type_ == "acp:prompt_complete" {
+            self.0.lock().push(event.payload["turnId"].clone());
         }
     }
 }
@@ -439,6 +455,50 @@ async fn a_prompt_is_refused_until_a_close_or_delete_is_answered() {
     }
 }
 
+/// The end of a turn waits for the ledger. A close gives up on that turn, and
+/// the chat is free for the next one, which is not the old one's to end.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_ends_after_a_forced_close_leaves_the_next_one_alone() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let name = "loop-late-end";
+    let ends = Arc::new(Ends::default());
+    let member = Member::start_with(name, vec![ends.clone()]).await;
+    crate::crew::installed_for_test()
+        .upsert_member(crate::crew::test_member(name), None)
+        .expect("member asks first");
+    let go = member.dir.path().join(format!("{name}-chat")).join("go");
+    let old = member.prompt("leaves", "old-turn");
+    member.asked().await;
+
+    let disk = slow_disk();
+    std::fs::write(&go, "").expect("go");
+    // Long enough for the end of the turn to reach the ledger.
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let closed = member.acp.close_session(&member.agent, member.chat.clone());
+    closed.await.expect_err("the turn did not end in time");
+    let (agent, chat) = (&member.agent, member.chat.clone());
+    let next = member
+        .acp
+        .start_prompt(agent, chat, said("held"), Some("next-turn".into()), None)
+        .await
+        .expect("the next turn starts");
+
+    drop(disk);
+    assert_eq!(ended(old).await, StopReason::EndTurn);
+    let active = member.acp.is_turn_active(agent, member.chat.clone()).await;
+    assert_eq!(active, Ok(true), "the next turn still runs");
+    assert!(ends.0.lock().is_empty(), "clients would end the next turn");
+
+    std::fs::write(&go, "").expect("go");
+    let reason = tokio::time::timeout(Duration::from_secs(30), member.acp.wait_prompt(next));
+    assert_eq!(reason.await.expect("bounded"), Ok(StopReason::EndTurn));
+    assert_eq!(*ends.0.lock(), [json!("next-turn")]);
+    let _ = member.acp.kill(agent).await;
+}
+
 #[test]
 fn a_closing_session_starts_no_turn_and_no_reopen() {
     let state = Arc::new(Mutex::new(DriverState::new()));
@@ -448,16 +508,25 @@ fn a_closing_session_starts_no_turn_and_no_reopen() {
         let turn = driver.try_begin_turn(session).is_some();
         let _ = driver.finish_turn(session);
         let reopen = driver.try_begin_reopen_reservation(session);
-        if reopen {
+        if reopen.is_ok() {
             driver.finish_reopen_reservation(session);
         }
         (turn, reopen)
     };
     let (close, delete) = (closing(), closing());
-    assert_eq!(starts("sess-1"), (false, false));
-    assert_eq!(starts("sess-2"), (true, true));
+    // Not "a turn is active": no turn ends to say the chat is free again.
+    let refused = (false, Err(ReopenRefused::Closing));
+    assert_eq!(starts("sess-1"), refused);
+    assert_eq!(starts("sess-2"), (true, Ok(())));
     drop(close);
-    assert_eq!(starts("sess-1"), (false, false), "the delete still runs");
+    assert_eq!(starts("sess-1"), refused, "the delete still runs");
     drop(delete);
-    assert_eq!(starts("sess-1"), (true, true));
+    assert_eq!(starts("sess-1"), (true, Ok(())));
+
+    // The turn that a close waits for is still active.
+    let _turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    let reopen = || state.lock().try_begin_reopen_reservation("sess-1");
+    assert_eq!(reopen(), Err(ReopenRefused::TurnActive));
+    let _close = closing();
+    assert_eq!(reopen(), Err(ReopenRefused::Closing));
 }

@@ -216,6 +216,18 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
     const fileState = await loadEditorFile(path)
 
+    // Another open of this file finished first. Its edits, a save on the way, or
+    // a save that landed since are newer than this read.
+    const opened = get().openFiles.get(path)
+    const older =
+      opened?.kind === 'text' &&
+      fileState.kind === 'text' &&
+      fileState.lastModified < opened.lastModified
+    if (opened && (older || fileNeedsAttention(opened) || opened.operationStatus !== 'idle')) {
+      set({ activeFilePath: path })
+      return
+    }
+
     const newFiles = new Map(get().openFiles)
 
     // Check tab limit - close oldest inactive non-dirty tab

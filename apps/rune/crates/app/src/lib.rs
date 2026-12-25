@@ -146,6 +146,8 @@ mod composer_connectors;
 mod composer_connectors_tests;
 mod composer_drafts;
 #[cfg(test)]
+mod composer_drafts_props_tests;
+#[cfg(test)]
 mod composer_drafts_tests;
 mod composer_fold;
 #[cfg(test)]
@@ -210,6 +212,8 @@ mod editor_diagrams;
 #[cfg(test)]
 mod editor_diagrams_tests;
 mod editor_host;
+#[cfg(test)]
+mod editor_host_props_tests;
 #[cfg(test)]
 mod editor_host_tests;
 mod editor_images;

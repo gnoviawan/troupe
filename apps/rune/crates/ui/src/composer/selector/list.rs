@@ -10,6 +10,7 @@ use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::account::{account_button, account_list};
 use super::rows::{ModelRow, ROW_PX, Scale, agent_glyph, agent_row, model_row, section_label, tab_icon_data};
 use super::setup::setup_view;
@@ -50,15 +51,16 @@ pub(super) fn column<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, op
         return out.child(account_list(t, key, account, Scale::of(spec), hooks));
     }
     if let Some(setup) = &spec.setup {
-        return out.child(scroller(format!("{key}-selector-setup")).child(setup_view(t, spec.agent_icons, key, setup, spec.disabled, Scale::of(spec), hooks)));
+        return out.child(scroller(format!("{key}-selector-setup")).child(setup_view(t, spec.agent_icons, key, setup, spec.disabled, Scale::of(spec), hooks)).thin_bar(t));
     }
     if let Some(options) = options {
         return out.child(options);
     }
     let Body { rows, below } = body(t, spec, hooks);
-    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows)).children(below)
+    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows).thin_bar(t)).children(below)
 }
 
+/// A list's viewport. Its caller fills it, then puts the bar on it.
 pub(super) fn scroller(key: String) -> El {
     col().key(key).w_full().grow(1.0).shrink().flex_basis(0.0).min_h(0.0).px(PAD).pb(PAD).scroll(rune::ScrollSpec { stick_bottom: false })
 }
