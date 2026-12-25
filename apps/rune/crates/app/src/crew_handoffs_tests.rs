@@ -128,26 +128,75 @@ fn a_full_list_is_read_for_the_member_alone_too() {
     assert_eq!(calls(&s, READ)[1].1, json!({"memberId": "nina", "limit": 100}));
 }
 
-#[test]
-fn a_hand_off_the_host_no_longer_has_leaves_the_chat() {
-    let read_again = |turns: Vec<Value>| {
-        let mut s = scene(crew::chat_hand_offs_scene);
-        activity(&mut s, Some(2));
-        s.crew_rooms_tick();
-        answer(&mut s, READ, Ok(json!({"turns": turns})));
-        s.crew_rooms_tick();
-        present(&runtime_with(s, TALL), "crew-group-asked-t-bima")
-    };
-    assert!(!read_again(Vec::new()), "its group was deleted");
-    let others = (0..100).map(|n| json!({"id": format!("t{n}"), "cause": "handoff", "state": "done", "createdAt": n})).collect();
-    assert!(read_again(others), "a list that was cut says nothing about the older ones");
+/// A hundred hand-offs of others, so the list is cut, made one a millisecond from `at` on.
+fn others(at: i64) -> Vec<Value> {
+    (0..100).map(|n| json!({"id": format!("t{n}"), "cause": "handoff", "state": "done", "createdAt": at + n})).collect()
+}
+
+fn read_again(s: &mut State, rev: i64, turns: Vec<Value>) {
+    activity(s, Some(rev));
+    s.crew_rooms_tick();
+    answer(s, READ, Ok(json!({"turns": turns})));
+    s.crew_rooms_tick();
+}
+
+/// Nina's chat with the three hand-offs of its scene, and what a new list makes of one.
+fn still_there(turns: Vec<Value>) -> bool {
+    let mut s = scene(crew::chat_hand_offs_scene);
+    read_again(&mut s, 2, turns);
+    present(&runtime_with(s, TALL), "crew-group-asked-t-bima")
 }
 
 #[test]
-fn a_turn_that_could_not_ask_names_the_groups_setting_only_while_that_asks() {
-    let refused = |approvals: &str| {
+fn a_hand_off_the_host_no_longer_has_leaves_the_chat() {
+    assert!(!still_there(Vec::new()), "its group was deleted");
+    assert!(!still_there(others(1)), "a list that was cut still has everything made since its oldest one");
+    assert!(still_there(others(i64::MAX / 2)), "it says nothing about older ones");
+}
+
+#[test]
+fn a_new_turn_stays_until_a_list_can_have_it() {
+    let retry = json!({
+        "kind": "turn", "id": "t-new", "seq": 90, "rev": 90, "memberId": "bima", "memberName": "Bima", "fromMemberId": "nina",
+        "fromChatTurnId": "crew-t-nina", "cause": "handoff", "state": "queued", "createdAt": i64::MAX / 2,
+    });
+    let mut s = scene(crew::chat_hand_offs_scene);
+    s.session.status = client::link::Status::Live;
+    s.turn_act("member:nina", "t-bima", crew::rooms::Act::Retry);
+    answer(&mut s, "crew_turn_retry", Ok(json!({"turn": retry})));
+    let there = |s: &State| s.crew_ui.rooms.group("member:nina").expect("her hand-offs").room.turn("t-new").is_some();
+    read_again(&mut s, 2, Vec::new());
+    assert!(there(&s), "the list was asked for before the turn was made");
+    read_again(&mut s, 90, vec![retry]);
+    assert!(there(&s));
+    read_again(&mut s, 3, Vec::new());
+    assert!(!there(&s), "its group was deleted, and the highest number left is lower");
+}
+
+#[test]
+fn a_deleted_group_has_the_list_read_again() {
+    let mut s = on(nina());
+    let frame = |s: &mut State, groups: Value| {
+        let state = json!({"groups": groups, "handoffsRev": 7});
+        s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: "groups".into(), state });
+        s.crew_rooms_tick();
+    };
+    frame(&mut s, json!([{"groupId": "shop-team", "running": 0, "lastAt": 1}]));
+    answer(&mut s, READ, Ok(json!({"turns": []})));
+    frame(&mut s, json!([{"groupId": "shop-team", "running": 1, "lastAt": 2}, {"groupId": "month-end", "running": 0, "lastAt": 0}]));
+    assert_eq!(calls(&s, READ).len(), 1);
+    frame(&mut s, json!([{"groupId": "month-end", "running": 0, "lastAt": 0}]));
+    assert_eq!(calls(&s, READ).len(), 2, "the number of changes is the same");
+}
+
+#[test]
+fn a_turn_that_could_not_ask_says_what_to_change() {
+    let refused = |member: Option<&str>, group: &str| {
         let mut s = scene(crew::group_failed_scene);
-        s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group").approvals = Some(approvals.into());
+        s.crew.groups.iter_mut().find(|group| group.id == "shop-team").expect("the group").approvals = Some(group.into());
+        let raka = s.crew.members.iter_mut().find(|m| m.id == "raka").expect("Raka");
+        raka.rest.remove("approvals");
+        raka.rest.extend(member.map(|approvals| ("approvals".to_owned(), json!(approvals))));
         let turn = json!({
             "kind": "turn", "id": "t-raka", "seq": 2, "rev": 30, "groupId": "shop-team", "requestId": "m1", "memberId": "raka",
             "memberName": "Raka", "cause": "message", "state": "failed", "reason": "cannot_ask_first", "createdAt": 1,
@@ -156,10 +205,16 @@ fn a_turn_that_could_not_ask_names_the_groups_setting_only_while_that_asks() {
         s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: "group:shop-team".into(), delta });
         runtime_with(s, TALL)
     };
-    let asks = refused("ask");
-    assert!(says(&asks, "Nothing was sent") && says(&asks, "or set Shop team to \"Just do it\"."));
-    let own = refused("allowAll");
-    assert!(says(&own, "Raka's chat says why.") && !says(&own, "to \"Just do it\""), "the group does not have Raka ask");
+    for (member, group, words) in [
+        ("ask", "allowAll", "or set Raka to \"Just do it\"."),
+        ("ask", "ask", "or set Raka and Shop team to \"Just do it\"."),
+        ("allowAll", "ask", "or set Shop team to \"Just do it\"."),
+        ("allowAll", "allowAll", "A sub-agent of Raka may still work for a group that asks. Try again when it is done."),
+    ] {
+        assert!(says(&refused(Some(member), group), words), "{member}, {group}");
+    }
+    let unknown = refused(None, "ask");
+    assert!(says(&unknown, "couldn't be set to ask you first.") && !says(&unknown, "Give Raka another agent"));
 }
 
 #[test]

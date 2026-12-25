@@ -2,13 +2,13 @@
 //! read while a page that shows them is open, and again when the host says that they changed. A
 //! host that never says so has none, and is not asked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use model::crew::CrewPage;
-use model::crew_groups::CrewGroupView;
+use model::crew_groups::{CrewGroupView, asks_first};
 use model::crew_handoffs::{self, HandOffs, LISTED};
 use model::crew_requests::unknown_command;
-use model::crew_room_words as words;
+use model::crew_room_words::{self as words, AskedBy};
 use model::crew_rooms::{Cause, Turn};
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsError;
@@ -53,8 +53,20 @@ struct List {
     reading: bool,
     /// The host's number of changes when this was asked for.
     read_at: Option<i64>,
+    /// Which of all the reads this was: a later one knows more. 0 before the first.
+    read: u32,
+    /// Something changed that the host's number does not count.
+    stale: bool,
     tries: u8,
     again_at: f64,
+}
+
+impl List {
+    /// Whether `turn` would be here if the host had it. A list that was cut has everything made since
+    /// its oldest row, in the same millisecond too.
+    fn reaches(&self, turn: &Turn) -> bool {
+        self.whole || self.rows.iter().map(|row| row.created_at).min().is_some_and(|oldest| oldest <= turn.created_at)
+    }
 }
 
 #[derive(Default)]
@@ -63,8 +75,13 @@ pub(crate) struct HandOffsUi {
     /// The host's number of changes. None until it says one.
     rev: Option<i64>,
     unsupported: bool,
-    /// What a member's own chat has of the two lists.
-    held: BTreeMap<String, [Option<i64>; 2]>,
+    reads: u32,
+    /// Which reads of the two lists a member's own chat has.
+    held: BTreeMap<String, [u32; 2]>,
+    /// The groups the host last named.
+    groups: BTreeSet<String>,
+    /// Turns that came as the answer to a command and that no list has had yet.
+    unlisted: BTreeSet<String>,
 }
 
 impl HandOffsUi {
@@ -111,26 +128,32 @@ impl HandOffsUi {
         self.lists.get(of).is_some_and(|list| list.whole && list.read_at.is_some())
     }
 
-    /// The host no longer has a hand-off that a member's chat holds: a list that would have it and
-    /// was not cut has not. The turns of a deleted group go like that.
+    /// The answer to a command has this turn. A list that was asked for before that may lack it.
+    pub(super) fn stored(&mut self, turn: &Value) {
+        self.unlisted.extend(turn.get("id").and_then(Value::as_str).map(str::to_owned));
+    }
+
+    /// The host no longer has a hand-off that a member's chat holds: the last list that would have
+    /// it has not. The turns of a deleted group go like that. Their `rev` can be above the host's
+    /// number then, because that is the highest one left.
     fn gone(&self, member: &str, turn: &Turn) -> bool {
-        let has = |of: &Of| self.rows(of).iter().any(|row| row.id == turn.id);
         if !matches!(turn.cause, Cause::Handoff | Cause::Cap) {
             return false;
         }
-        if self.complete() {
-            return !has(&Of::Everyone);
-        }
-        let own = Of::Member(member.to_owned());
         let theirs = turn.member_id == member || turn.from_member_id.as_deref() == Some(member);
-        theirs && self.whole(&own) && self.loaded(&own) >= self.loaded(&Of::Everyone) && !has(&own)
+        let own = theirs.then(|| self.lists.get(&Of::Member(member.to_owned()))).flatten();
+        let read = self.lists.get(&Of::Everyone).into_iter().chain(own).filter(|list| list.read_at.is_some());
+        let Some(last) = read.filter(|list| list.reaches(turn)).max_by_key(|list| list.read) else { return false };
+        let newer = self.unlisted.contains(&turn.id) && last.read_at < Some(turn.rev);
+        !newer && !last.rows.iter().any(|row| row.id == turn.id)
     }
 
     /// The hand-offs a scene shows.
     pub fn fill(&mut self, of: Of, rows: Vec<Turn>) {
         self.rev = Some(1);
+        self.reads += 1;
         let whole = rows.len() < LISTED;
-        self.lists.insert(of, List { rows, whole, read_at: Some(1), ..List::default() });
+        self.lists.insert(of, List { rows, whole, read_at: Some(1), read: self.reads, ..List::default() });
     }
 }
 
@@ -155,7 +178,8 @@ impl State {
         if shown { vec![Of::Everyone] } else { Vec::new() }
     }
 
-    /// The host said how many changes there were.
+    /// The host said how many changes there were, and which groups it has. The hand-offs of a
+    /// deleted one are gone, and its number tells only when the newest was among them.
     pub(super) fn hand_offs_changed(&mut self, frame: &Value) {
         let ui = &mut self.crew_ui.hand_offs;
         let rev = crew_handoffs::rev(frame);
@@ -165,6 +189,15 @@ impl State {
                 list.tries = 0;
             }
         }
+        let rows = frame.get("groups").and_then(Value::as_array).into_iter().flatten();
+        let groups: BTreeSet<String> = rows.filter_map(|row| row.get("groupId")?.as_str().map(str::to_owned)).collect();
+        if !ui.groups.is_subset(&groups) {
+            for list in ui.lists.values_mut() {
+                list.stale = true;
+                list.tries = 0;
+            }
+        }
+        ui.groups = groups;
     }
 
     /// Read what is on screen and changed. True when a member's chat has something new to show.
@@ -173,10 +206,11 @@ impl State {
         let now = now_ms();
         for of in self.hand_offs_shown() {
             let list = self.crew_ui.hand_offs.lists.entry(of.clone()).or_default();
-            if list.reading || list.read_at == Some(rev) || list.tries >= TRIES || now < list.again_at {
+            if list.reading || (list.read_at == Some(rev) && !list.stale) || list.tries >= TRIES || now < list.again_at {
                 continue;
             }
             list.reading = true;
+            list.stale = false;
             let payload = match &of {
                 Of::Everyone => json!({"limit": LISTED}),
                 Of::Member(id) => json!({"memberId": id, "limit": LISTED}),
@@ -193,7 +227,7 @@ impl State {
         for id in self.crew.members.iter().map(|member| member.id.clone()).collect::<Vec<_>>() {
             let of = [Of::Everyone, Of::Member(id.clone())];
             let ui = &self.crew_ui.hand_offs;
-            let now = of.each_ref().map(|of| ui.loaded(of));
+            let now = of.each_ref().map(|of| ui.lists.get(of).map_or(0, |list| list.read));
             if ui.held.get(&id).copied().unwrap_or_default() == now {
                 continue;
             }
@@ -218,6 +252,11 @@ impl State {
                 list.whole = value.as_ref().is_some_and(crew_handoffs::whole);
                 list.read_at = Some(rev);
                 list.tries = 0;
+                ui.reads += 1;
+                list.read = ui.reads;
+                for row in &list.rows {
+                    ui.unlisted.remove(&row.id);
+                }
             }
             Err(e) if e.code == CLOSED => {}
             Err(e) if e.code == "unsupported" || e.code == "forbidden" || unknown_command(&e.code, &e.message) => {
@@ -227,6 +266,8 @@ impl State {
             Err(e) => {
                 log::warn!("[crew.handoffs] reading the hand-offs failed: {}", e.code);
                 list.tries += 1;
+                // Also when the host's number is the one of the last good read.
+                list.stale = true;
                 list.again_at = now_ms() + RETRY_MS * f64::from(list.tries);
             }
         }
@@ -243,10 +284,18 @@ impl State {
         self.crew.groups.iter().find(|group| group.id == id)
     }
 
-    /// Why a turn did not finish, with the setting of its group where that can be the reason.
+    /// Why a turn did not finish, with the settings that can be the reason.
     pub(super) fn failure_words(&self, turn: &Turn) -> String {
-        let group = turn.group_id.as_deref().and_then(|id| self.group_named(id)).filter(|group| !group.just_do_it());
-        words::failure_words(turn, group.map(|group| group.name.as_str()))
+        words::failure_words(turn, self.asked_by(turn))
+    }
+
+    fn asked_by(&self, turn: &Turn) -> Option<AskedBy<'_>> {
+        let member = self.crew.members.iter().find(|member| member.id == turn.member_id)?;
+        let member = asks_first(member.rest.get("approvals").and_then(Value::as_str))?;
+        let Some(id) = turn.group_id.as_deref() else { return Some(AskedBy { member, group: None }) };
+        let group = self.group_named(id)?;
+        let asks = asks_first(group.approvals.as_deref())?;
+        Some(AskedBy { member, group: asks.then_some(group.name.as_str()) })
     }
 
     /// The crew's hand-offs as Activity shows them.

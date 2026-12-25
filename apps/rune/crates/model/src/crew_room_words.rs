@@ -50,10 +50,18 @@ pub fn needs_words(turn: &Turn) -> String {
     if turn.state == TurnState::Done { format!("{name}'s chat needs you") } else { format!("{name} needs you") }
 }
 
-/// Why a turn did not finish, in one sentence or two. `asking_group` is the turn's group while it is
-/// on "Ask me first": only then can its setting be what stopped the turn.
+/// Whose "Ask me first" is on where a turn ran. Each alone makes the turn ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedBy<'a> {
+    /// The member's own.
+    pub member: bool,
+    /// The name of the turn's group, when it is the group's.
+    pub group: Option<&'a str>,
+}
+
+/// Why a turn did not finish, in one sentence or two. `asked_by` is None when a setting is not known.
 #[must_use]
-pub fn failure_words(turn: &Turn, asking_group: Option<&str>) -> String {
+pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
     let name = &turn.member_name;
     match turn.reason.as_deref() {
         Some("member_gone") => format!("{name} isn't on the crew any more."),
@@ -72,13 +80,17 @@ pub fn failure_words(turn: &Turn, asking_group: Option<&str>) -> String {
         Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
         Some("account_move_failed") => format!("{name}'s work couldn't go on after an account change."),
         Some("cannot_ask_first") => {
-            // The reason does not say who has them ask: the group, their own setting, or a sub-agent
-            // that still works for another group. The host writes that into the chat.
-            let next = match asking_group {
-                Some(group) => format!("Give {name} another agent, or set {group} to \"Just do it\"."),
-                None => format!("{name}'s chat says why."),
-            };
-            format!("Nothing was sent: {name}'s agent couldn't be set to ask you first. {next}")
+            // The reason does not say who has them ask, and nothing else on screen does. With both
+            // settings on, changing one of them only gets the turn refused again. With both off,
+            // a sub-agent that still works for a group shares the mode of the member's chat.
+            let next = asked_by.map(|by| {
+                let who: Vec<&str> = by.member.then_some(name.as_str()).into_iter().chain(by.group).collect();
+                if who.is_empty() {
+                    return format!(" A sub-agent of {name} may still work for a group that asks. Try again when it is done.");
+                }
+                format!(" Give {name} another agent, or set {} to \"Just do it\".", name_list(&who))
+            });
+            format!("Nothing was sent: {name}'s agent couldn't be set to ask you first.{}", next.unwrap_or_default())
         }
         Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
         // "turn_failed", none, and what a newer host may add.

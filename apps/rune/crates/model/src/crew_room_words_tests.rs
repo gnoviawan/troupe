@@ -55,15 +55,15 @@ fn every_reason_has_words() {
 
 #[test]
 fn a_turn_that_could_not_ask_first_was_not_sent() {
-    let refused = |group: Option<&str>| Turn { reason: Some("cannot_ask_first".into()), group_id: group.map(str::to_owned), ..turn() };
-    assert_eq!(
-        failure_words(&refused(Some("shop")), Some("Shop team")),
-        "Nothing was sent: Raka's agent couldn't be set to ask you first. Give Raka another agent, or set Shop team to \
-         \"Just do it\"."
-    );
-    let why = "Nothing was sent: Raka's agent couldn't be set to ask you first. Raka's chat says why.";
-    assert_eq!(failure_words(&refused(Some("shop")), None), why, "the group is on Just do it: Raka's own setting asks");
-    assert_eq!(failure_words(&refused(None), None), why, "outside a group: maybe work for one that asks");
+    let refused = Turn { reason: Some("cannot_ask_first".into()), ..turn() };
+    let words = |member: bool, group: Option<&str>| failure_words(&refused, Some(AskedBy { member, group }));
+    let start = "Nothing was sent: Raka's agent couldn't be set to ask you first.";
+    let shop = Some("Shop team");
+    assert_eq!(words(true, None), format!("{start} Give Raka another agent, or set Raka to \"Just do it\"."));
+    assert_eq!(words(true, shop), format!("{start} Give Raka another agent, or set Raka and Shop team to \"Just do it\"."));
+    assert_eq!(words(false, shop), format!("{start} Give Raka another agent, or set Shop team to \"Just do it\"."));
+    assert_eq!(words(false, None), format!("{start} A sub-agent of Raka may still work for a group that asks. Try again when it is done."));
+    assert_eq!(failure_words(&refused, None), start, "a setting is not known");
 }
 
 #[test]
