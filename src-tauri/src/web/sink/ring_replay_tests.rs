@@ -129,6 +129,24 @@ async fn cursor_inside_the_ring_replays_without_reading_the_log() {
     );
 }
 
+/// The disk refused the last events, so only the ring has them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_snapshot_on_a_full_disk_has_the_events_that_are_not_saved() {
+    let (relay, persistence, sid, _root) = durable_relay("full-disk", 64).await;
+    emit_tool_calls(&relay, &sid, 2);
+    persistence.flush_session(&sid).await.unwrap();
+    persistence.set_disk_full_for_test(true);
+    emit_tool_calls(&relay, &sid, 2);
+    assert!(persistence.flush_session(&sid).await.is_err());
+
+    let (_client, _stream, snapshot, _head) = relay
+        .subscribe_snapshot(&sid, &CancellationToken::new())
+        .await
+        .unwrap();
+    let seqs: Vec<u64> = snapshot.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, vec![1, 2, 3, 4]);
+}
+
 /// A prompt suggestion that arrived while the client was away is not
 /// replayed, from the ring or from the log (ACP RFD "Prompt Suggestions"),
 /// and its seq does not push the cursor subscribe off the ring.

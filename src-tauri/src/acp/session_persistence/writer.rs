@@ -24,12 +24,10 @@ pub(super) fn writer_loop(
             );
         }
     }
-    let _alive = AliveGuard(alive, session_id);
+    let _alive = AliveGuard(alive, session_id.clone());
     let mut tails = TailState::default();
-    // The head-ahead mark could not be written (see `PersistMetadata`): the
-    // error text it left in `unhealthy`.
-    let mut mark_unsaved: Option<String> = None;
-    while let Ok(command) = rx.recv() {
+    let mut unsaved = Unsaved::new(session_id, unhealthy);
+    while let Some(command) = unsaved.next_command(&rx) {
         #[cfg(test)]
         {
             if let Some(gate) = inner.writer_gate.lock().clone() {
@@ -41,35 +39,28 @@ pub(super) fn writer_loop(
         }
         let result = match command {
             WriterCommand::Append(record) => {
-                let derived = session_cache::AppendedLogDerived::of(&record);
-                // Applied under the entry lock: a salvage cannot rewrite the
-                // log and forget the caches between the write and the apply.
-                append_record_then(&inner.root, &metadata, &mut tails, record, || {
-                    if let Some(derived) = derived {
-                        derived.apply(&inner, &metadata);
-                    }
-                })
+                unsaved.push(record);
+                unsaved.write(&inner, &metadata, &mut tails)
             }
             WriterCommand::Flush(reply) => {
-                let result = sync_session_files(&inner.root, &metadata);
+                let result = unsaved
+                    .write(&inner, &metadata, &mut tails)
+                    .and_then(|()| sync_logs(&inner.root, &metadata))
+                    .and_then(|()| unsaved.write_with_metadata(&inner, &metadata, &mut tails));
+                // Before the reply: who waits for it may ask for the writer's health next.
+                unsaved.settle(&result);
                 let _ = reply.send(result.clone_for_reply());
-                result
+                continue;
             }
             WriterCommand::PersistMetadata => {
-                let snapshot = metadata.lock().clone();
-                // A failure here marks the writer unhealthy. The mark stays set
-                // in memory and the loop below retries the write after the next
-                // command, so a later flush or close still carries it to disk.
-                let result = persist_metadata_at_root(&inner.root, &snapshot);
-                mark_unsaved = result.as_ref().err().map(ToString::to_string);
-                result
+                unsaved.write_with_metadata(&inner, &metadata, &mut tails)
             }
             WriterCommand::Finalize(status, reply) => {
                 close_writer(
                     &inner,
                     &metadata,
                     &mut tails,
-                    &unhealthy,
+                    &mut unsaved,
                     Some(status),
                     false,
                     reply,
@@ -78,7 +69,13 @@ pub(super) fn writer_loop(
             }
             WriterCommand::Shutdown(reply) => {
                 close_writer(
-                    &inner, &metadata, &mut tails, &unhealthy, None, false, reply,
+                    &inner,
+                    &metadata,
+                    &mut tails,
+                    &mut unsaved,
+                    None,
+                    false,
+                    reply,
                 );
                 break;
             }
@@ -90,7 +87,7 @@ pub(super) fn writer_loop(
                     &inner,
                     &metadata,
                     &mut tails,
-                    &unhealthy,
+                    &mut unsaved,
                     Some(PersistedSessionStatus::Closed),
                     true,
                     reply,
@@ -98,23 +95,7 @@ pub(super) fn writer_loop(
                 break;
             }
         };
-        if let Err(error) = result {
-            latch_unhealthy(&unhealthy, &error);
-        } else if let Some(message) = mark_unsaved.take() {
-            // Retry once per command: the disk may have recovered.
-            let snapshot = metadata.lock().clone();
-            match persist_metadata_at_root(&inner.root, &snapshot) {
-                Ok(()) => {
-                    // The failure this retry heals was the only reason for the
-                    // unhealthy mark; one set by a failed append stays.
-                    let mut unhealthy = unhealthy.lock();
-                    if unhealthy.as_deref() == Some(message.as_str()) {
-                        *unhealthy = None;
-                    }
-                }
-                Err(_) => mark_unsaved = Some(message),
-            }
-        }
+        unsaved.settle(&result);
     }
 }
 
@@ -128,11 +109,12 @@ fn close_writer(
     inner: &Inner,
     metadata: &Arc<Mutex<SessionMetadata>>,
     tails: &mut TailState,
-    unhealthy: &Arc<Mutex<Option<String>>>,
+    unsaved: &mut Unsaved,
     status: Option<PersistedSessionStatus>,
     mark_interrupted: bool,
     reply: oneshot::Sender<Result<()>>,
 ) {
+    unsaved.close(inner, metadata, tails);
     if mark_interrupted {
         let authority = inner.seq_authority.lock().clone();
         append_interrupted_marker_if_open(&inner.root, metadata, tails, authority.as_deref());
@@ -148,7 +130,7 @@ fn close_writer(
         .and_then(|()| sync_session_files(&inner.root, metadata));
     let _ = reply.send(result.clone_for_reply());
     if let Err(error) = result {
-        latch_unhealthy(unhealthy, &error);
+        latch_unhealthy(&unsaved.unhealthy, &error);
     }
 }
 
@@ -342,16 +324,16 @@ pub(super) fn append_record(
     tails: &mut TailState,
     record: PersistedEventRecord,
 ) -> Result<()> {
-    append_record_then(root, metadata, tails, record, || {})
+    append_record_then(root, metadata, tails, &record, || {})
 }
 
 /// [`append_record`], running `on_written` once the record is on disk and
 /// before the session's entry lock is released.
-fn append_record_then(
+pub(super) fn append_record_then(
     root: &Path,
     metadata: &Arc<Mutex<SessionMetadata>>,
     tails: &mut TailState,
-    record: PersistedEventRecord,
+    record: &PersistedEventRecord,
     on_written: impl FnOnce(),
 ) -> Result<()> {
     let mut current = metadata.lock();
@@ -422,13 +404,17 @@ fn append_record_then(
     *slot = None;
     // Record + newline in ONE write: a crash can no longer land between them,
     // and a failed (e.g. ENOSPC) partial write is rolled back to the last
-    // terminated record when the platform allows it; when the rollback is
-    // refused (Windows append-only handle) the tail is repaired inline.
-    let mut bytes = serde_json::to_vec(&record)?;
+    // terminated record. When the rollback fails, the probe above repairs the
+    // tail on the next append.
+    let mut bytes = serde_json::to_vec(record)?;
     bytes.push(b'\n');
     if let Err(error) = file.write_all(&bytes) {
         if file.set_len(len).is_err() {
-            repair_jsonl_torn_tail(&path);
+            // Windows does not truncate through an append handle.
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|log| log.set_len(len));
         }
         return Err(error.into());
     }
@@ -521,7 +507,7 @@ fn append_record_then(
             current.title_source = Some(TitleSource::AgentSupplied);
         }
     }
-    if let Some(snapshot) = super::model::snapshot_from_record(&record) {
+    if let Some(snapshot) = super::model::snapshot_from_record(record) {
         // CAP-3: every model change source (host set_model / set_config_option,
         // agent-initiated updates) reaches here as a durable
         // `config_options_update`, or `models_update` for a legacy-only
@@ -549,12 +535,8 @@ fn ends_with_newline_or_empty(file: &mut fs::File, len: u64) -> io::Result<bool>
     Ok(last[0] == b'\n')
 }
 
-pub(super) fn sync_session_files(
-    root: &Path,
-    metadata: &Arc<Mutex<SessionMetadata>>,
-) -> Result<()> {
-    let current = metadata.lock().clone();
-    let dir = root.join(&current.storage_key);
+fn sync_logs(root: &Path, metadata: &Arc<Mutex<SessionMetadata>>) -> Result<()> {
+    let dir = root.join(&metadata.lock().storage_key);
     for name in [MESSAGES_FILE, TOOL_CALLS_FILE] {
         fs::OpenOptions::new()
             .create(true)
@@ -562,6 +544,12 @@ pub(super) fn sync_session_files(
             .open(dir.join(name))?
             .sync_all()?;
     }
+    Ok(())
+}
+
+fn sync_session_files(root: &Path, metadata: &Arc<Mutex<SessionMetadata>>) -> Result<()> {
+    sync_logs(root, metadata)?;
+    let current = metadata.lock().clone();
     persist_metadata_at_root(root, &current)
 }
 

@@ -209,6 +209,121 @@ async fn claiming_a_failed_live_writer_heals_it_when_the_disk_persists() {
 }
 
 #[tokio::test]
+async fn a_turn_replaces_a_failed_writer_once_the_disk_takes_writes() {
+    let root = temp_dir("before-turn");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+
+    let index = break_index(&root);
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(is_unhealthy(persistence.ensure_writer_healthy("session-1")));
+    assert!(persistence.inner.sessions.lock().contains_key("session-1"));
+
+    fs::remove_dir_all(&index).unwrap();
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    persistence.ensure_writer_healthy("session-1").unwrap();
+    assert!(persistence.held_by_another("session-1", "agent-b"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn a_turn_of_a_copy_leaves_the_writer_to_the_agent_that_holds_the_chat() {
+    let root = temp_dir("copy-turn");
+    let persistence = registered(&root).await;
+    persistence
+        .reopen_writer_for("session-1", Some("agent-b"))
+        .await
+        .unwrap();
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(is_unhealthy(persistence.ensure_writer_healthy("session-1")));
+    assert!(persistence.held_by_another("session-1", "agent-a"));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// A turn of `agent-a` that waits for the registration lock to heal the writer.
+async fn heal_behind_the_lock(
+    persistence: &Arc<SessionPersistence>,
+) -> tokio::task::JoinHandle<()> {
+    let persistence = Arc::clone(persistence);
+    let heal = tokio::spawn(async move {
+        persistence
+            .heal_writer_before_turn("session-1", "agent-a")
+            .await;
+    });
+    tokio::task::yield_now().await;
+    heal
+}
+
+#[tokio::test]
+async fn a_chat_that_closes_before_the_heal_stays_closed() {
+    let root = temp_dir("heal-closed");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    let guard = persistence.inner.registration_lock.lock().await;
+    let heal = heal_behind_the_lock(&persistence).await;
+    let runtime = persistence.runtime("session-1").unwrap();
+    let _ = persistence
+        .finalize_locked("session-1", &runtime, PersistedSessionStatus::Closed)
+        .await;
+    drop(guard);
+    heal.await.unwrap();
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The agent holds the chat although its writer could not be reopened.
+#[tokio::test]
+async fn a_turn_installs_the_writer_that_a_reopen_on_a_full_disk_could_not() {
+    let root = temp_dir("heal-reopen");
+    let persistence = registered(&root).await;
+    persistence
+        .finalize_session("session-1", PersistedSessionStatus::Closed)
+        .await
+        .unwrap();
+    let index = break_index(&root);
+    persistence
+        .reopen_writer_for("session-1", Some("agent-a"))
+        .await
+        .unwrap_err();
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+
+    fs::remove_dir_all(&index).unwrap();
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    persistence.ensure_writer_healthy("session-1").unwrap();
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
+async fn an_agent_that_reopens_the_chat_before_the_heal_keeps_the_writer() {
+    let root = temp_dir("heal-reopened");
+    let persistence = registered(&root).await;
+    persistence.mark_writer_unhealthy_for_test("session-1", "disk full");
+    let guard = persistence.inner.registration_lock.lock().await;
+    let heal = heal_behind_the_lock(&persistence).await;
+    persistence
+        .reopen_writer_locked("session-1", Some("agent-b"))
+        .await
+        .unwrap();
+    drop(guard);
+    heal.await.unwrap();
+    assert!(persistence.held_by_another("session-1", "agent-a"));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[tokio::test]
 async fn a_failed_reopen_closes_the_writer_it_installed() {
     let root = temp_dir("release-installed");
     let persistence = registered(&root).await;

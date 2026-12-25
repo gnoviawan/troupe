@@ -424,6 +424,11 @@ async fn start_claimed_prompt(
         .is_ephemeral_session(&agent_id, session_id.clone())
         .await
         .map_err(PromptTurnError::Failed)?;
+    if let Some(persistence) = relay.persistence().filter(|_| !ephemeral) {
+        persistence
+            .heal_writer_before_turn(&session_id.0, &agent_id.0)
+            .await;
+    }
 
     // Dropping the switch halfway is safe: the crew noted what it was doing.
     let _asks = tokio::select! {

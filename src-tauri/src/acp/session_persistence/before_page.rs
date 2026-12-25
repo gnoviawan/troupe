@@ -82,7 +82,7 @@ impl SessionPersistence {
         before_seq: u64,
         older_limit: usize,
     ) -> Result<MaterializedSessionPayload> {
-        self.flush_session(session_id).await?;
+        self.flush_for_read(session_id).await?;
         let persistence = Arc::clone(self);
         let id = session_id.to_string();
         tokio::task::spawn_blocking(move || {
