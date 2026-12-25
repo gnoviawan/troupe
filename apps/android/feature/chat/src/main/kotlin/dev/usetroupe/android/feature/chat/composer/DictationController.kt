@@ -159,7 +159,12 @@ internal class DictationController(
         if (listening != null && listening?.problem == null) stop(VoiceProblem.Paused)
     }
 
-    fun tick() = update { if (it.problem == null) it.copy(elapsedMs = earlier + clock() - since) else it }
+    /** Called while the row listens: the timer, and the limit on listening to nobody. */
+    fun tick() {
+        if (listening == null || listening?.problem != null) return
+        if (clock() - lastHeardAt >= LEFT_ALONE_MS) return stop(VoiceProblem.Paused)
+        update { it.copy(elapsedMs = earlier + clock() - since) }
+    }
 
     fun release() {
         cancel()
@@ -297,7 +302,6 @@ internal class DictationController(
         when {
             tries.rapid >= RAPID_LIMIT -> stop(VoiceProblem.Stopped)
             tries.silent >= SILENT_LIMIT && !rapid && listening?.words.isNullOrBlank() -> stop(VoiceProblem.NoSpeech)
-            clock() - lastHeardAt >= LEFT_ALONE_MS -> stop(VoiceProblem.Paused)
             else -> open(if (rapid) RETRY_MS else 0)
         }
     }

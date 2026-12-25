@@ -218,7 +218,23 @@ class DictationControllerTest {
             advanceTimeBy(10_000)
             engine.send(SpeechEvent.SessionEnd)
             runCurrent()
+            voice.tick()
         }
+        assertEquals(VoiceProblem.Paused, voice.row.problem)
+        assertFalse(engine.open)
+        assertEquals("satu", voice.use())
+    }
+
+    @Test
+    fun twoMinutesOfSilenceInOneSessionTurnTheMicrophoneOffToo() = runTest {
+        val engine = FakeEngine(support = null)
+        val voice = started(engine)
+        engine.send(SpeechEvent.Partial("satu"))
+        advanceTimeBy(119_000)
+        voice.tick()
+        assertNull(voice.row.problem)
+        advanceTimeBy(1_000)
+        voice.tick()
         assertEquals(VoiceProblem.Paused, voice.row.problem)
         assertFalse(engine.open)
         assertEquals("satu", voice.use())
