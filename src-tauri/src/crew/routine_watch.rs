@@ -188,24 +188,19 @@ pub async fn forward_changes(
         let state = crew.state();
         initiative::stop_paused(&service, &state);
         let watches = relay.watches();
-        let changed = renamed_an_owner(&service, &state, &mut names).and_then(|renamed| {
+        let sent = renamed_an_owner(&service, &state, &mut names).and_then(|renamed| {
             unsent |= renamed;
-            // Whoever subscribes later reads them then.
-            if !unsent || watches.subscriber_count(WatchKind::Crew, ROUTINES_SCOPE) == 0 {
-                return Ok(None);
+            if !unsent {
+                return Ok(());
             }
-            routines(&service, &crew.state(), None).map(Some)
+            watches.try_publish(WatchKind::Crew, ROUTINES_SCOPE, || {
+                let routines = routines(&service, &crew.state(), None)?;
+                Ok(json!({ "routines": routines }))
+            })
         });
-        retry_at = match changed {
-            Ok(changed) => {
+        retry_at = match sent {
+            Ok(()) => {
                 unsent = false;
-                if let Some(routines) = changed {
-                    watches.publish(
-                        WatchKind::Crew,
-                        ROUTINES_SCOPE,
-                        || json!({ "routines": routines }),
-                    );
-                }
                 None
             }
             Err(error) => {
