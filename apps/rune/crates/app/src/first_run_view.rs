@@ -554,7 +554,8 @@ fn onboarding(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) -
         .w_full()
         .h_full()
         .fill(t.colors.background)
-        .child(col().w_full().grow(1.0).min_h(0.0).px(24.0).py(40.0).items_center().justify_center().child(body))
+        // No `min_h(0.0)`: a step taller than the window keeps its height, so there is something to scroll.
+        .child(col().w_full().grow(1.0).px(24.0).py(40.0).items_center().justify_center().child(body))
         .scroll(rune::ScrollSpec { stick_bottom: false })
 }
 

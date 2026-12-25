@@ -410,3 +410,36 @@ fn back_is_off_while_the_landing_waits_for_its_save() {
     assert!(!rt.state.onboarding_shown());
     assert_eq!(rt.state.session.composer.picked.as_deref(), Some("acp-registry:codex-acp"));
 }
+
+/// `OnboardingWindow` scrolls a step taller than the window (`overflow-y-auto`): it opens at its
+/// title, and the wheel brings the last agent and Continue into reach.
+#[test]
+fn a_long_agent_list_scrolls_to_continue() {
+    for size in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut s = on_agents_step();
+        let mut many = catalog();
+        many["agents"].as_array_mut().unwrap().extend((0..40).map(|i| {
+            json!({ "id": format!("extra-{i}"), "name": format!("Extra {i}"), "status": "ready",
+                    "distribution": { "npx": { "package": format!("extra-{i}") } } })
+        }));
+        s.acp_catalog_fetched(Ok(many));
+        s.first_run.agents_step.show_all = true;
+        let mut rt = Runtime::new(s, view, size, Env::new(true, 1.0));
+        rt.frame(0.0);
+        rt.frame(0.016);
+        let y = |rt: &Runtime<State>, key: &str| rt.find(key).unwrap_or_else(|| panic!("no element keyed {key}")).1;
+        let top = y(&rt, "onboarding-agents-heading");
+        assert!((0.0..size.1).contains(&top), "{size:?}: the step opens at its top, heading at {top}");
+        assert!(y(&rt, "onboarding-continue") > size.1, "{size:?}: Continue starts below the window");
+
+        rt.wheel(size.0 / 2.0, size.1 / 2.0, -10_000.0);
+        rt.settle_all();
+        rt.frame(0.05);
+        for key in ["agent-extra-39", "onboarding-continue"] {
+            let at = y(&rt, key);
+            assert!((0.0..size.1).contains(&at), "{size:?}: {key} is out of reach at {at}");
+        }
+        tap(&mut rt, "onboarding-continue");
+        assert_eq!(rt.state.first_run.step, 2, "{size:?}: Continue takes the press");
+    }
+}
