@@ -15,7 +15,12 @@ impl DriverState {
         self.ask_rules.remove(session_id);
     }
 
+    /// The rules `session_id` holds to; none while a reopen of it is on its way,
+    /// which may replace them.
     pub(crate) fn ask_rules(&self, session_id: &str) -> AskRules {
+        if self.reopen_reservations.contains_key(session_id) {
+            return AskRules::None;
+        }
         self.ask_rules.get(session_id).copied().unwrap_or_default()
     }
 

@@ -192,16 +192,6 @@ impl From<String> for NoAskRules {
     }
 }
 
-/// The rules a session has when its turn may start.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Held {
-    pub(crate) rules: AskRules,
-    /// The mode the session had before a reopen, which the caller sets again:
-    /// a reopened session starts in one of the agent's choice. Answered until
-    /// a mode is set ([`AcpManager::switch_mode`]).
-    pub(crate) lost_mode: Option<String>,
-}
-
 /// What a reopened session has to get back, because it starts with the agent's
 /// own. Kept until it is set, so a turn that is stopped halfway loses nothing.
 #[derive(Debug, Clone, Default)]
@@ -257,15 +247,16 @@ impl AcpManager {
     /// Hold the live session of `chat` to `wanted`. A session with other rules
     /// is reopened with them, on the same agent and with the model and options
     /// it had. One that asks more than wanted and still does something keeps
-    /// its rules. Call it with the turn claimed, before the agent gets it.
+    /// its rules. Answers the rules the session has. Call it with the turn
+    /// claimed, before the agent gets it, and then set [`Self::lost_mode`].
     pub(crate) async fn hold_ask_rules(
         &self,
         agent: &AgentId,
         chat: &SessionId,
         wanted: AskRules,
-    ) -> Result<Held, NoAskRules> {
+    ) -> Result<AskRules, NoAskRules> {
         let Some(has) = self.ask_rules_of(agent, chat).await? else {
-            return Ok(Held::default());
+            return Ok(AskRules::None);
         };
         let mut rules = has;
         let mut starts_with = None;
@@ -280,6 +271,11 @@ impl AcpManager {
                         crate::logging::redact_session_id(&chat.0),
                         started.elapsed().as_millis()
                     );
+                    // One that a stopped turn began may end after this one.
+                    if self.ask_rules_of(agent, chat).await? != Some(wanted) {
+                        let why = "the session is being reopened by someone else";
+                        return Err(NoAskRules::NotReopened(why.to_string()));
+                    }
                     rules = wanted;
                     starts_with = outcome.config_options;
                 }
@@ -297,9 +293,14 @@ impl AcpManager {
             }
         }
         self.restore_options(agent, chat, starts_with).await;
+        Ok(rules)
+    }
+
+    /// The mode `chat` had before a reopen, until one is set: a reopened session
+    /// starts in one of the agent's choice.
+    pub(crate) fn lost_mode(&self, chat: &SessionId) -> Option<String> {
         let lost = self.lost_in_reopen.lock();
-        let lost_mode = lost.get(chat).and_then(|lost| lost.mode.clone());
-        Ok(Held { rules, lost_mode })
+        lost.get(chat).and_then(|lost| lost.mode.clone())
     }
 
     async fn reopen_with(

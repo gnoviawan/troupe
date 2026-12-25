@@ -705,8 +705,9 @@ pub(super) async fn run_command_loop(
                 spawn_request(&cx, slot, async move {
                     // The reservation acquired by the command loop is held for
                     // the whole reopen and released on every outcome.
-                    let _reopen_reservation = reopen_reservation;
+                    let reopen_reservation = reopen_reservation;
                     if reopen_held && !req_state.lock().background_work(&session_id.0).is_none() {
+                        drop(reopen_reservation);
                         send_reply(
                             &task_slot,
                             Err(format!("{ACP_SESSION_WORKING}: session {}", session_id.0)),
@@ -744,7 +745,7 @@ pub(super) async fn run_command_loop(
                     // immediately before the request so suppression covers
                     // exactly the agent's history replay; unreachable admission
                     // re-check kept total (the reservation blocks turns).
-                    let Some(_replay_guard) =
+                    let Some(replay_guard) =
                         ReplayWindowGuard::try_new(req_state.clone(), session_id.0.to_string())
                     else {
                         log::warn!(
@@ -809,6 +810,9 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
+                    // As for session/load: before the caller goes on.
+                    drop(replay_guard);
+                    drop(reopen_reservation);
                     if result.is_err() {
                         release_failed_claim(
                             req_persistence.as_ref(),

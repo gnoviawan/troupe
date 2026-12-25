@@ -246,10 +246,37 @@ impl Crew {
         set.collect()
     }
 
+    /// A turn that needs `rules` is stopped while the agent reopens the chat for
+    /// it, and the agent then does so all the same.
+    async fn stop_while_reopening(&self, chat: &SessionId, rules: AskRules) {
+        let agent = self.agent(chat).await;
+        let acp = &self.host.acp;
+        let before = self.opened().len();
+        let had = acp.ask_rules_of(&agent, chat).await.unwrap();
+        let agent_reopens = soon(async || self.opened().len() > before);
+        tokio::select! {
+            held = acp.hold_ask_rules(&agent, chat, rules) => {
+                panic!("the reopen was not stopped: {held:?}")
+            }
+            () = agent_reopens => {}
+        }
+        assert_ne!(acp.ask_rules_of(&agent, chat).await.unwrap(), had);
+        soon(async || acp.ask_rules_of(&agent, chat).await.unwrap() == Some(rules)).await;
+    }
+
     async fn stop_agents(&self) {
         for agent in self.host.acp.list_agents() {
             let _ = self.host.acp.kill(&agent).await;
         }
+    }
+}
+
+/// Wait until `is_so`, at most ten seconds.
+async fn soon(is_so: impl AsyncFn() -> bool) {
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !is_so().await {
+        assert!(tokio::time::Instant::now() < deadline, "it takes too long");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
 }
 
@@ -491,26 +518,7 @@ async fn a_turn_stopped_during_a_reopen_leaves_no_old_rules() {
     };
     let slow = [("MOCK_RESUME_DELAY", "1")];
     let chat = crew.hire("rules-stopped", &slow, |_| {}).await;
-    let agent = crew.agent(&chat).await;
-    let acp = &crew.host.acp;
-    let pause = std::time::Duration::from_millis(20);
-    let agent_reopens = async {
-        while crew.opened().len() < 2 {
-            tokio::time::sleep(pause).await;
-        }
-    };
-    tokio::select! {
-        held = acp.hold_ask_rules(&agent, &chat, AskRules::NoTimers) => {
-            panic!("the reopen was not stopped: {held:?}")
-        }
-        () = agent_reopens => {}
-    }
-    let rules = acp.ask_rules_of(&agent, &chat).await.unwrap();
-    assert_ne!(rules, Some(AskRules::All));
-
-    while acp.ask_rules_of(&agent, &chat).await.unwrap() != Some(AskRules::NoTimers) {
-        tokio::time::sleep(pause).await;
-    }
+    crew.stop_while_reopening(&chat, AskRules::NoTimers).await;
     crew.turn(&chat, "mode").await.unwrap();
     assert_eq!(
         crew.opened(),
@@ -520,6 +528,34 @@ async fn a_turn_stopped_during_a_reopen_leaves_no_old_rules() {
             request("resume", "all"),
         ]
     );
+    crew.stop_agents().await;
+}
+
+/// The reopen of a stopped turn leaves the chat in the agent's own mode. The
+/// next turn sets the one it had, also when it cannot reopen the chat itself.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_mode_lost_by_a_stopped_turn_comes_back_without_a_reopen() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let id = "rules-stopped-mode";
+    let fails = crew.host.state().join("resume-fails");
+    let path = fails.to_string_lossy().to_string();
+    let mut env = RESETS.to_vec();
+    env.extend([
+        ("MOCK_RESUME_DELAY", "1"),
+        ("MOCK_RESUME_FAIL", path.as_str()),
+    ]);
+    let chat = crew.hire(id, &env, just_does_it).await;
+    crew.turn(&chat, "mode").await.unwrap();
+    crew.pick_mode(&chat, "default").await;
+    crew.stop_while_reopening(&chat, AskRules::All).await;
+    assert_eq!(crew.sets(), ["default"]);
+
+    std::fs::write(&fails, "").unwrap();
+    crew.turn(&chat, "mode").await.unwrap();
+    assert!(crew.hooks_still_off(id));
+    assert_eq!(crew.sets(), ["default", "default"]);
     crew.stop_agents().await;
 }
 

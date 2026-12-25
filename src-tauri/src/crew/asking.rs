@@ -477,11 +477,9 @@ impl CrewStore {
                 why,
             }
         };
-        let lost_mode = if must_ask {
-            None
-        } else {
-            self.let_hooks_run(acp, member, agent, chat).await
-        };
+        if !must_ask {
+            self.let_hooks_run(acp, member, agent, chat).await;
+        }
         let modes = match modes {
             Ok(modes) => modes,
             Err(why) if must_ask => return Err(refuse(why)),
@@ -504,14 +502,14 @@ impl CrewStore {
                 CannotAskWhy::NoAskingMode
             }));
         };
-        let lost_mode = if must_ask {
+        if must_ask {
             let rules = AskRules::for_mode(&modes.agent, decision.mode.as_deref());
             let held = acp.hold_ask_rules(agent, chat, rules).await;
-            let held = held.map_err(|no| refuse(no_ask_rules(no, chat)))?;
-            held.lost_mode
-        } else {
-            lost_mode
-        };
+            held.map_err(|no| refuse(no_ask_rules(no, chat)))?;
+        }
+        // Also after a reopen that failed: one before it may have worked, for a
+        // turn that was stopped.
+        let lost_mode = acp.lost_mode(chat);
         if let Some(during) = decision.during {
             self.asking.modes.put(&chat.0, during);
         }
@@ -584,17 +582,17 @@ impl CrewStore {
 
     /// Hold `chat` to no more than an own turn on "Just do it" needs, so that
     /// the user's hooks run again. What blocks that does not block the turn;
-    /// the view says so. Answers the mode the chat lost by it.
+    /// the view says so.
     async fn let_hooks_run(
         &self,
         acp: &AcpManager,
         member: &CrewMember,
         agent: &AgentId,
         chat: &SessionId,
-    ) -> Option<String> {
+    ) {
         let held = acp.hold_ask_rules(agent, chat, AskRules::NoTimers).await;
         let still_off = match &held {
-            Ok(held) => held.rules.stop_hooks(),
+            Ok(rules) => rules.stop_hooks(),
             Err(no) => {
                 let why = match no {
                     NoAskRules::Working(work) => format!("{work:?}"),
@@ -610,7 +608,6 @@ impl CrewStore {
         if self.asking.note_hooks(&member.id, &chat.0, still_off) {
             self.announce_asks();
         }
-        held.ok()?.lost_mode
     }
 
     fn show_not_set(&self, member: &CrewMember, chat: &SessionId, not_set: Option<NotSet>) {
