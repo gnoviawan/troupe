@@ -828,7 +828,8 @@ impl State {
         }
     }
 
-    /// Cache the active remote host's chat summaries so they stay readable when offline.
+    /// Cache the active remote host's chat summaries so they stay readable when offline. A crew
+    /// member's chat is in no chat list, so it is not saved here either.
     pub(crate) fn cache_listed_chats(&mut self) {
         let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {
             return;
@@ -838,7 +839,7 @@ impl State {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let mut updates = Vec::new();
-        for chat in self.session.chats.list() {
+        for chat in self.session.chats.list().iter().filter(|c| !c.is_crew()) {
             let updated_at = (chat.last_activity_at.is_finite() && chat.last_activity_at > 0.0)
                 .then_some(chat.last_activity_at as u64);
             let entry = OfflineCachedChat {
@@ -868,9 +869,12 @@ impl State {
 
     /// Cache one complete loaded session payload under the active remote host for offline reading.
     /// Paginated history slices (`exhausted` present) are never full session snapshots and must
-    /// not overwrite or shrink a cached full transcript.
+    /// not overwrite or shrink a cached full transcript. A crew member's chat is not saved, as in
+    /// [`Self::cache_listed_chats`].
     pub(crate) fn cache_session_payload(&mut self, session_id: &str, payload: &serde_json::Value) {
-        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some() {
+        if payload.get("exhausted").and_then(serde_json::Value::as_bool).is_some()
+            || self.session.chats.get(session_id).is_some_and(model::chats::Chat::is_crew)
+        {
             return;
         }
         let Some(host_id) = self.session.remote_host.as_ref().map(|host| host.id.clone()) else {

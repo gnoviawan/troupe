@@ -125,7 +125,7 @@ impl State {
     /// Back to Crew: the page Settings was opened from.
     pub(crate) fn leave_crew_settings(&mut self) {
         match self.crew_ui.approval_settings.back.take() {
-            Some(CrewPage::Member { id }) => self.open_crew_member(&id),
+            Some(CrewPage::Member { id }) => self.show_crew_member(&id),
             Some(page) => self.open_crew_page(page),
             None => self.open_crew_page(CrewPage::Today),
         }

@@ -176,7 +176,7 @@ pub fn icon_data_uri(name: &str, bytes: &[u8]) -> Result<String, &'static str> {
     let rgba = if svg {
         rune::image::svg_rgba_cover(bytes, ICON_PX)
     } else {
-        rune::image::raster_rgba_cover(bytes, ICON_PX, rune::image::ImageLimits::new())
+        rune::image::raster_rgba_cover(model::picture_bytes::picture_bytes(bytes), ICON_PX, rune::image::ImageLimits::new())
     }
     .map_err(|e| {
         log::info!("[project-icons] a picked icon did not decode: {e:?}");

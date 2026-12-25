@@ -8,6 +8,7 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::catalog::{EventSpec, TelemetryEvent, Tier};
+use super::program::Program;
 use super::state::InstallId;
 
 pub const DEFAULT_ENDPOINT: &str = "https://t.usetroupe.dev/batch";
@@ -27,6 +28,7 @@ pub struct Queued {
     pub timestamp: DateTime<Utc>,
     pub distinct_id: String,
     pub event: TelemetryEvent,
+    pub program: Program,
 }
 
 impl Queued {
@@ -40,6 +42,7 @@ impl Queued {
             timestamp: now,
             distinct_id,
             event,
+            program: Program::default(),
         }
     }
 
@@ -51,12 +54,14 @@ impl Queued {
     }
 
     pub fn to_wire(&self) -> Value {
+        let mut properties = self.event.properties();
+        self.program.add_to(&mut properties, self.event.spec());
         json!({
             "event": self.event.name(),
             "uuid": self.uuid.to_string(),
             "distinct_id": self.distinct_id,
             "timestamp": self.timestamp.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            "properties": self.event.properties(),
+            "properties": properties,
         })
     }
 }

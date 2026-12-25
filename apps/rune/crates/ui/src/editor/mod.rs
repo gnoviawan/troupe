@@ -604,7 +604,7 @@ impl Editors {
             Some(bar) => {
                 bar.replacing |= replacing;
                 if !seed.is_empty() {
-                    bar.query = TextEdit::new(seed);
+                    bar.query.replace_text(seed);
                 }
             }
             None => pane.find = Some(FindBar::new(seed, replacing)),

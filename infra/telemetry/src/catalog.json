@@ -2,7 +2,10 @@
   "$exception": {
     "$debug_images": "debug_images",
     "$exception_list": "exception_list",
-    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"]
+    "client": ["react-web", "react-desktop", "rune-web", "rune-desktop"],
+    "os": ["macos", "windows", "linux", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "acquisition_answered": {
     "source": ["github", "x", "youtube", "friend", "search", "newsletter", "other"]
@@ -62,7 +65,10 @@
     ],
     "class": ["unavailable", "start_failed", "timeout", "protocol", "error", "crashed"],
     "fingerprint": "string",
-    "stage": ["spawn", "initialize", "session_new", "running"]
+    "os": ["macos", "windows", "linux", "other"],
+    "stage": ["spawn", "initialize", "session_new", "running"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "agent_usage_daily": {
     "agent": [
@@ -229,7 +235,11 @@
     "turns": "integer"
   },
   "app_started": {
-    "startup_ms": "integer"
+    "error_reports": "boolean",
+    "os": ["macos", "windows", "linux", "other"],
+    "startup_ms": "integer",
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "automation_run": {},
   "chat_opens_daily": {
@@ -241,7 +251,10 @@
     "opens_200_400ms": "integer",
     "opens_400_700ms": "integer",
     "opens_5000ms_up": "integer",
-    "opens_700_1000ms": "integer"
+    "opens_700_1000ms": "integer",
+    "os": ["macos", "windows", "linux", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "chat_started": {
     "agent": [
@@ -417,10 +430,15 @@
   },
   "telemetry_opted_out": {},
   "update_failed": {
+    "os": ["macos", "windows", "linux", "other"],
     "stage": ["check", "download", "install"],
-    "surface": ["desktop", "server"]
+    "surface": ["desktop", "server"],
+    "version": "semver"
   },
   "writer_unhealthy": {
-    "reason": ["disk_full", "io", "other"]
+    "os": ["macos", "windows", "linux", "other"],
+    "reason": ["disk_full", "io", "other"],
+    "surface": ["desktop", "server"],
+    "version": "semver"
   }
 }

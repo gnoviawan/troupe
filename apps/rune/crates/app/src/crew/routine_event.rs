@@ -71,8 +71,8 @@ impl Event {
     fn show_hours(&mut self, hours: Option<ActiveHours>) {
         self.between = hours.is_some();
         if let Some(hours) = hours {
-            self.from = TextEdit::new(&hours.from);
-            self.to = TextEdit::new(&hours.to);
+            self.from.replace_text(&hours.from);
+            self.to.replace_text(&hours.to);
             self.zone = Some(hours.timezone);
         }
     }

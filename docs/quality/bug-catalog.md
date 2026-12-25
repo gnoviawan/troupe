@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo 733.
+Progress on rows that aren't skipped: no property 3, partial 98, tested 33, todo 729.
 
 ## Rows
 
@@ -243,7 +243,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `f32bb3652` | 2026-12-03 | #2311 | browser | in scope | todo |  |  | fix(browser): live address bar on SPA navigation, Copy-first annotate toolbar, copyable rulers (#2311) |
 | `1d18e1aaa` | 2026-12-03 | #2319 | rune | in scope | todo |  |  | fix(rune): turn the composer border beam (#2319) |
 | `29a5efb2b` | 2026-12-03 | #2318 | server | in scope | partial | Loading projects.json with real folders, missing paths, files and empty paths, archived or not, schema 1 to 4: Lenient keeps every root as stored, Strict fails on the first root that is not an existing folder (naming it) and otherwise canonicalizes every root in order, the default project survives only for a loaded unarchived root with a path, a lenient registry saved and reloaded is unchanged, and a newer schema (even reshaped) is refused without a corrupt backup (tested in a harness of the production code and in CI). LaunchFlags::project_roots choosing Lenient for --desktop: example test only | `strict_and_lenient_loads_follow_the_roots`, `a_newer_schema_is_refused_and_not_backed_up` in `src-tauri/src/acp/project_registry/props_tests.rs` | fix(server): a desktop server starts when a project folder was deleted (#2318) |
-| `179cdbcc3` | 2026-12-02 | #2269 | github | in scope | todo |  |  | fix(github): resolve gh CLI from refreshed PATH and fallback directories (#2269) |
+| `179cdbcc3` | 2026-12-02 | #2269 | github | in scope | partial | Random user and standard folders with a program, a file nobody may run, a folder, a dead link or nothing named gh, and empty entries: the first gh that can run is started, the user's folders first, with that search path, the call's host, folder and input. The refreshed login-shell PATH and the list of standard folders: not covered | `the_users_first_working_gh_runs` in `src-tauri/src/github/search_path_props_tests.rs` | fix(github): resolve gh CLI from refreshed PATH and fallback directories (#2269) |
 | `46d0ad057` | 2026-12-02 | #2304 | rune | in scope | todo |  |  | fix(rune): launcher composer shows the agent's effort and other options (#2304) |
 | `c957f94c9` | 2026-12-02 | #2308 | rune | skipped | no files |  |  | fix(rune): give the tab-scroll test's Slots the caption field (#2308) |
 | `bf5a374c1` | 2026-12-02 | #2302 | rune | in scope | todo |  |  | fix(rune): open the MCP server menu from the composer's Connectors button (#2302) |
@@ -460,7 +460,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `db8a95b39` | 2026-10-17 | #1342 | chat | needs Rune check | todo |  |  | fix(chat): page scroll-back across agent-switch seams (#1342) |
 | `82f94a8a5` | 2026-10-17 | #1338 | ui | needs Rune check | todo |  |  | fix(ui): run global context menu actions on the right-clicked field (#1338) |
 | `8e6fe53ce` | 2026-10-17 | #1340 | acp | in scope | todo |  |  | fix(acp): coalesce concurrent forced registry fetches on the host (#1340) |
-| `58c0d254b` | 2026-10-17 | #1339 | mcp | in scope | todo |  |  | fix(mcp): don't join a probe started before an OAuth token change (#1339) |
+| `58c0d254b` | 2026-10-17 | #1339 | mcp | in scope | tested | A probe that started before a sign-in or sign-out is never joined, and each client gets an answer for the token of the moment it asked, in the same property as 3acc04ec2 | `clients_share_only_a_probe_that_is_still_right` in `src-tauri/src/acp/mcp_probe/sharing_props_tests.rs` | fix(mcp): don't join a probe started before an OAuth token change (#1339) |
 | `730ebec7a` | 2026-10-17 | #1318 | acp | needs Rune check | todo |  |  | fix(acp): read switch re-splice sources from the host on desktop (#1318) |
 | `aab229ea8` | 2026-10-17 | #1322 | mcp | needs Rune check | todo |  |  | fix(mcp): clear OAuth and auto-probe state when an MCP server is deleted (#1322) |
 | `357d674b8` | 2026-10-17 | #1319 | terminal | needs Rune check | todo |  |  | fix(terminal): recover a lost desktop claim rotation through list\_preserved (#1319) |
@@ -536,7 +536,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `db64a5a5c` | 2026-10-16 | #1199 | icons | needs Rune check | todo |  |  | fix(icons): match compound extensions like .test.ts and .d.ts to their Material icons (#1199) |
 | `8b4a03248` | 2026-10-16 | #1233 | browser | needs Rune check | todo |  |  | fix(browser): keep agent tabs, overlays and consent prompts in sync with the screen (#1233) |
 | `dba2dda4c` | 2026-10-16 | #1228 | renderer | needs Rune check | todo |  |  | fix(renderer): route the last legacy toasts through sonner and delete the Radix toast stack (#1228) |
-| `3acc04ec2` | 2026-10-16 | #1214 | mcp | in scope | todo |  |  | fix(mcp): coalesce identical concurrent MCP probes on the host (#1214) |
+| `3acc04ec2` | 2026-10-16 | #1214 | mcp | in scope | tested | Random requests, sign-ins, sign-outs, clients that leave and answers, against a local server that names what it was sent: a running probe is shared by equal configs only, never after it ended, and no extra one starts | `clients_share_only_a_probe_that_is_still_right` in `src-tauri/src/acp/mcp_probe/sharing_props_tests.rs` | fix(mcp): coalesce identical concurrent MCP probes on the host (#1214) |
 | `bf8170c01` | 2026-10-16 | #1218 | acp | needs Rune check | todo |  |  | fix(acp): keep the live-switch band across reinstall, recovery, and multi-hop chains (#1218) |
 | `272aaf865` | 2026-10-16 | #1204 | acp | needs Rune check | todo |  |  | fix(acp): keep warm-pool slots pointing only at live sessions (#1204) |
 | `7dca2623e` | 2026-10-16 | #1202 | chat | needs Rune check | todo |  |  | fix(chat): rebuild file pills and Unicode or CRLF skill chips on resumed chats (#1202) |
@@ -692,7 +692,7 @@ Progress on rows that aren't skipped: no property 3, partial 96, tested 31, todo
 | `d93ac3f00` | 2026-09-16 | #702 | server | in scope | todo |  |  | fix(server): agent auth error code, read-only opens, subscribe not\_found (#702) |
 | `410edc5f3` | 2026-09-16 | #698 | acp | in scope | todo |  |  | fix(acp): never persist replayed history on session load/resume (#698) |
 | `f569475d5` | 2026-09-16 | #697 | server | in scope | partial | The default projects file (no flag or env) lives in the state dir, beside the sessions dir, for every combination of XDG_STATE_HOME and HOME without a relative value, and ignores a relative XDG_STATE_HOME (tested). It still takes a relative HOME: #3296. The onboard and server_main wiring: not covered | `the_default_paths_share_one_root`, `relative_state_values_are_ignored_where_839_fixed_them` in `src-tauri/src/web/config/paths_props_tests.rs` | fix(server): persist project registry across restarts by default (#697) |
-| `ba36dc895` | 2026-09-15 | #696 | server | in scope | todo |  |  | fix(server): fail-closed web auth token gate for public binds (#696) |
+| `ba36dc895` | 2026-09-15 | #696 | server | in scope | partial | Random starts on one state folder, on loopback, beyond it or shared by the desktop app, while the token file is missing, unsafe, broken, a link or a folder: a reachable server has a token or doesn't start, and never replaces what it finds. That every route and socket asks for the token, and Windows permissions: not covered | `a_reachable_server_has_a_token_or_does_not_start` in `src-tauri/src/web/auth/resolve_props_tests.rs` | fix(server): fail-closed web auth token gate for public binds (#696) |
 | `24de7e6dc` | 2026-09-15 | #691 | acp | needs Rune check | todo |  |  | fix(acp): accept Claude Desktop object-map headers in MCP JSON import (#691) |
 | `bbedc4142` | 2026-09-01 | #688 | - | needs review | todo |  |  | fix: default new terminal and ACP session cwd to main project root (#688) |
 | `9a551b569` | 2026-09-01 | #687 | server | in scope | partial | A login shell is trusted only as an absolute path to an existing file named exactly like a known login shell, and the choice is SHELL when trusted, else the account database's shell when trusted, else /bin/sh (tested with real files in a temp dir, in a harness of the production code and in CI). The onboard env file's SHELL/HOME lines and the sh -lc probe fallback: not covered | `the_login_shell_is_the_first_trusted_choice` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(server): resolve login PATH under systemd for agent spawns (#687) |

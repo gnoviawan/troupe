@@ -131,7 +131,7 @@ impl Paths {
     }
 
     fn set(&mut self, place: Place, path: &str) {
-        self.edits[place as usize] = TextEdit::new(&short_path(place.root(), path));
+        self.edits[place as usize].replace_text(short_path(place.root(), path));
         self.by_hand[place as usize] = false;
     }
 
@@ -390,7 +390,7 @@ impl Picker {
 
     pub(super) fn set_detail(&mut self, at: usize, value: &str) {
         if let Some(detail) = self.details.get_mut(at) {
-            detail.value = TextEdit::new(value);
+            detail.value.replace_text(value);
             self.changed();
         }
     }

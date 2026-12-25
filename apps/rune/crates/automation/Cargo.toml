@@ -14,8 +14,7 @@ rune = { workspace = true }
 log = { version = "0.4", optional = true }
 serde = { version = "1", features = ["derive"], optional = true }
 serde_json = { version = "1", optional = true }
-# Rune does not re-export wgpu; this matches its `~30.0.1` so `Frame::format` is the same type.
-wgpu = { version = "~30.0.1", default-features = false, optional = true }
+wgpu = { workspace = true, optional = true }
 
 [dev-dependencies]
 hello = { path = "../hello" }

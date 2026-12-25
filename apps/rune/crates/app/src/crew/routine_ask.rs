@@ -94,7 +94,8 @@ impl State {
         }
         ui.asking = None;
         if result.is_ok() {
-            let sentence = std::mem::take(&mut ui.ask).text.trim().to_owned();
+            let sentence = ui.ask.text.trim().to_owned();
+            ui.ask.clear();
             ui.asked.insert(member.to_owned(), (sentence, now_ms()));
         }
         ui.ask_note = Some(note);

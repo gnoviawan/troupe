@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { pageLoadType } from './page-load'
 import { reportChatsOpened } from './telemetry-api'
 
 /** Quick opens in a row travel in one request. */
@@ -14,9 +15,7 @@ let latencies: number[] = []
 let linked = linkedChat()
 
 function linkedChat(): string | undefined {
-  const [load] = (performance.getEntriesByType?.('navigation') ??
-    []) as PerformanceNavigationTiming[]
-  if (load?.type !== 'navigate') return undefined
+  if (pageLoadType() !== 'navigate') return undefined
   return globalThis.location?.hash.match(/^#\/c\/([^?#]+)/)?.[1]
 }
 

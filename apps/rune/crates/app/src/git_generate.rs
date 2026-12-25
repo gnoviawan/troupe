@@ -5,7 +5,6 @@
 //! answer fills the commit box unless the repository changed meanwhile.
 
 use model::acp::Event as AcpEvent;
-use rune::TextEdit;
 use serde_json::Value;
 use ui::overlay::ToastKind;
 
@@ -217,8 +216,8 @@ impl State {
         }
         let field = |key: &str| value.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
         let (summary, description, _) = self.git_draft_mut(&run.cwd);
-        *summary = TextEdit::new(field("summary"));
-        *description = TextEdit::new(field("description"));
+        summary.replace_text(field("summary"));
+        description.replace_text(field("description"));
         log::info!("[git] commit message generated");
         self.toasts.push(self.now, ToastKind::Success, "Commit message generated", None);
     }

@@ -39,6 +39,12 @@ impl State {
 
     /// Use the same host home-chat request as Crew, then the normal Code rail tab path.
     pub fn open_code_crew_member(&mut self, id: &str) {
+        self.member_chat_asked(id);
+        self.show_code_crew_member(id);
+    }
+
+    /// [`State::open_code_crew_member`] without a press on the member: a hire that just landed.
+    pub(super) fn show_code_crew_member(&mut self, id: &str) {
         if self.crew.mode != WorkspaceMode::Code
             || !self.crew.code_rail_visible()
             || !self.crew.members.iter().any(|m| m.id == id)

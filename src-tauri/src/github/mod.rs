@@ -49,5 +49,7 @@ mod live_tests;
 mod query_tests;
 #[cfg(test)]
 mod runner_tests;
+#[cfg(all(test, unix))]
+mod search_path_props_tests;
 #[cfg(test)]
 mod service_tests;
