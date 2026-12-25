@@ -10,6 +10,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::subagents::{
     ParentTurn, Status, avatar_frame, background, can_stop, child_calls, duration_ms, elapsed_text, last_message, now_ms, parent_of, record, record_num,
     record_str, result_text, status, status_label, subagent_id, title, tool_id, type_chip, waiting,
@@ -559,7 +560,8 @@ pub fn panel<S: 'static>(t: &'static Tokens, state: &S, p: PanelSpec, hooks: Hoo
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec { stick_bottom: false })
-        .child(col().w_full().gap(20.0).px(16.0).py(16.0).children(body));
+        .child(col().w_full().gap(20.0).px(16.0).py(16.0).children(body))
+        .thin_bar(t);
     let foot = row()
         .w_full()
         .gap(8.0)

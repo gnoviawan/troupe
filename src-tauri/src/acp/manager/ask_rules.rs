@@ -299,7 +299,7 @@ impl AcpManager {
                 }
             }
         }
-        self.restore_options(agent, chat, starts_with).await;
+        self.set_lost_options(agent, chat, starts_with).await;
         Ok(rules)
     }
 
@@ -417,7 +417,7 @@ impl AcpManager {
 
     /// Set the options a reopened session lost. `now` is what the session
     /// starts with, where that is known.
-    async fn restore_options(
+    async fn set_lost_options(
         &self,
         agent: &AgentId,
         chat: &SessionId,

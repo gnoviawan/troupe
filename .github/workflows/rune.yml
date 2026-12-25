@@ -34,6 +34,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
@@ -194,6 +195,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'crates/troupe-protocol/**'
       - 'crates/troupe-update/**'
@@ -293,6 +295,9 @@ jobs:
           ALL_OS: ${{ inputs.all_os }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+          fi
           # A push to dev runs every OS. The macOS and Windows legs a PR skipped
           # run there, one dev run at a time, so many merges share one run.
           if [ "$EVENT_NAME" = "push" ] || [ "$ALL_OS" = "true" ]; then
@@ -465,14 +470,20 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/examples/theme-swatches --scene termul --snap theme-swatches-Linux.png
 
-      # `cargo test` builds troupe-dev's libraries but not its binary (it has no
-      # integration tests). With no TROUPE_SERVER_URL it draws the shell frame
-      # unconnected.
+      # `cargo test` builds the libraries of troupe-dev and troupe-rune but not their
+      # binaries (they have no integration tests). The same package and feature
+      # selection only links them; `-p troupe-dev` resolves other features and
+      # compiles the shell again.
+      - name: Build the snapshot binaries (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: cargo build --workspace --all-features --bins
+
+      # With no TROUPE_SERVER_URL it draws the shell frame unconnected.
       - name: Snapshot the Troupe shell (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-dev
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
@@ -482,7 +493,6 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-desktop
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           TROUPE_RUNE_DATA_DIR="$RUNNER_TEMP/troupe-rune" VK_ICD_FILENAMES="$icd" \
             ./target/debug/troupe-rune --snap troupe-rune-Linux.png
@@ -674,7 +684,13 @@ jobs:
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          # Same list, in the same order, as the Rust Checks job that saves this cache.
+          # The paths are part of the cache's identity: a different list finds nothing.
+          # scripts/ci/rust-cache-paths.test.ts checks it.
+          workspaces: |
+            src-tauri
+            crates/troupe-update
+            crates/troupe-fuzzy
           shared-key: rust-checks
           cache-on-failure: true
           save-if: false

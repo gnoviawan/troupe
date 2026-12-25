@@ -39,17 +39,30 @@ def chunk(text, sid="mock-1"):
 # does. If one with ".late" does, a switch of the mode writes that ".seen" and is
 # answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
-# value an option of that kind starts with. With MOCK_RESUME_RESETS=1 a resumed
-# session starts with the first mode and that value again, and while the file
-# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
-# the first resume a second after the next one. With MOCK_REQUEST_LOG each
-# request that opens a session, or sets its mode or an option, is added to that
-# file, one per line.
+# value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
+# offers an effort option every new process starts at <start>, also for a chat
+# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. With MOCK_RESUME_RESETS=1 a
+# resumed session starts with the first mode and those values again, and while
+# the file MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it
+# answers the first resume a second after the next one. With MOCK_REQUEST_LOG
+# each request that opens a session, or sets its mode or an option, is added to
+# that file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 offered = [m for m in offered.split(",") if m]
 
+effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+start_effort = effort
+
 def controls():
+    found = mode_controls()
+    if efforts:
+        found["configOptions"] = found.get("configOptions", []) + [{
+            "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
+            "currentValue": effort, "options": [{"value": e, "name": e} for e in efforts.split(",")]}]
+    return found
+
+def mode_controls():
     if not offered:
         return {}
     by_option = {"configOptions": [{
@@ -117,9 +130,17 @@ for line in sys.stdin:
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
-    elif method == "session/set_config_option" and msg["params"]["configId"] == "auto_approve":
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
         auto_approve = msg["params"]["value"]
         send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
+        if os.environ.get("MOCK_EFFORT_FAIL") == "1":
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock effort refused"}})
+        else:
+            time.sleep(float(os.environ.get("MOCK_EFFORT_DELAY", "0")))
+            effort = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/set_mode", "session/set_config_option"):
         wanted = msg["params"].get("modeId") or msg["params"].get("value")
         hold = os.environ.get("MOCK_SET_MODE_HOLD", "")
@@ -340,6 +361,9 @@ for line in sys.stdin:
         elif text == "mode" or text.endswith("\nmode"):
             chunk("mode=" + mode, msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
+        elif text == "effort":
+            chunk("effort=" + effort, msg["params"]["sessionId"])
+            send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
         elif text == "pid":
             chunk("pid=%d" % os.getpid(), msg["params"]["sessionId"])
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
@@ -368,6 +392,7 @@ for line in sys.stdin:
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
         if os.environ.get("MOCK_RESUME_RESETS") == "1":
             mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
+            effort = start_effort
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
         if late_resumes:
             time.sleep(1)
