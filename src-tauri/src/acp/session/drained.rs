@@ -112,6 +112,29 @@ impl Drop for ClosingReservation {
     }
 }
 
+/// Why a session takes no reopen now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReopenRefused {
+    /// A prompt turn runs. Clients attach to it and show the chat as working
+    /// until it ends.
+    TurnActive,
+    /// The session is being closed or deleted. When that fails nothing tells
+    /// the clients, so they must not wait for a turn to end.
+    Closing,
+}
+
+impl ReopenRefused {
+    /// The error the caller gets. Clients match on the code before the colon.
+    pub(crate) fn message(self, session_id: &str) -> String {
+        match self {
+            Self::TurnActive => format!("ACP_REOPEN_TURN_ACTIVE: session {session_id}"),
+            Self::Closing => "ACP_SESSION_CLOSING: this chat is being closed or deleted. \
+                              Open it again in a moment."
+                .to_string(),
+        }
+    }
+}
+
 fn expire(store: &CrewStore, ids: &[String]) {
     if store.requests.expire(ids).is_err() {
         log::warn!("[crew-approvals] responder expiry could not be saved");

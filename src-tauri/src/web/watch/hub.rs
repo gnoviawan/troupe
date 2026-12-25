@@ -403,7 +403,21 @@ impl WatchHub {
     /// is subscribed; a source that must read shared state builds its delta
     /// there so deltas follow the order of the publishes.
     pub fn publish(&self, kind: WatchKind, scope: &str, delta: impl FnOnce() -> Value) {
+        self.fan_out(kind, scope, || Some(delta()), false);
+    }
+
+    /// [`Self::publish`] of a delta that may not be readable now: then nothing
+    /// is sent, and the caller gets the error.
+    pub(crate) fn try_publish<E>(
+        &self,
+        kind: WatchKind,
+        scope: &str,
+        delta: impl FnOnce() -> Result<Value, E>,
+    ) -> Result<(), E> {
+        let mut failed = None;
+        let delta = || delta().map_err(|error| failed = Some(error)).ok();
         self.fan_out(kind, scope, delta, false);
+        failed.map_or(Ok(()), Err)
     }
 
     /// [`Self::publish`], returning one receiver per subscriber that resolves
@@ -417,14 +431,14 @@ impl WatchHub {
         scope: &str,
         delta: impl FnOnce() -> Value,
     ) -> Vec<oneshot::Receiver<()>> {
-        self.fan_out(kind, scope, delta, true)
+        self.fan_out(kind, scope, || Some(delta()), true)
     }
 
     fn fan_out(
         &self,
         kind: WatchKind,
         scope: &str,
-        delta: impl FnOnce() -> Value,
+        delta: impl FnOnce() -> Option<Value>,
         track: bool,
     ) -> Vec<oneshot::Receiver<()>> {
         let mut written = Vec::new();
@@ -437,7 +451,9 @@ impl WatchHub {
         if list.is_empty() {
             return written;
         }
-        let delta = delta();
+        let Some(delta) = delta() else {
+            return written;
+        };
         list.retain_mut(|subscriber| {
             subscriber.n += 1;
             let revision = WatchRevision {
