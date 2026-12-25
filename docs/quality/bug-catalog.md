@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 99, tested 34, todo 727.
+Progress on rows that aren't skipped: no property 3, partial 100, tested 34, todo 726.
 
 ## Rows
 
@@ -191,7 +191,7 @@ Progress on rows that aren't skipped: no property 3, partial 99, tested 34, todo
 | `ee4d59dd5` | 2026-12-09 | #2616 | rune | in scope | todo |  |  | fix(rune): pass the resolved shell into a new terminal (#2616) |
 | `1cfd42cc5` | 2026-12-09 | #2595 | parity,rune | in scope | todo |  |  | fix(parity,rune): integrated shell for the parity server; linear terminal path scan (#2595) |
 | `1590a174d` | 2026-12-09 | #2593 | rune | in scope | todo |  |  | fix(rune): fields of their own height centre their line (#2593) |
-| `8a2d1efc7` | 2026-12-09 | #2559 | rune | in scope | todo |  |  | fix(rune): resume draft saving after chat remount and capture paste target composer (#2559) |
+| `8a2d1efc7` | 2026-12-09 | #2559 | rune | in scope | partial | Random typing, clearing, message edits, closed and reopened composers and restarts, against a store that refuses or loses replies: the stored draft catches up with the composer, comes back after a restart, stays gone once cleared, and an edited message is never stored. The paste target and the clean-up of attachments aren't covered | `a_draft_is_stored_until_it_is_cleared_or_sent` in `apps/rune/crates/app/src/composer_drafts_props_tests.rs` | fix(rune): resume draft saving after chat remount and capture paste target composer (#2559) |
 | `e9f08ca79` | 2026-12-09 | #2585 | workspace | in scope | todo |  |  | fix(workspace): close duplicate editor tab in its own pane across React and Rune (#2585) |
 | `efa21f6b4` | 2026-12-09 | #2610 | rune | in scope | todo |  |  | fix(rune): apply terminal settings to the live terminal (#2610) |
 | `6fc3f3f09` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): check for updates again on the classic interval |
