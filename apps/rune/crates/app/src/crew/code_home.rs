@@ -153,7 +153,7 @@ impl State {
         log::info!("[crew] opened member home chat in Code");
         self.route = Route::Workspace;
         if self.active_project().is_some() {
-            self.open_chat(chat);
+            self.show_chat(chat);
         } else {
             self.leave_ssh_workspace_if_open();
             self.new_chat.quick = Some(QuickView::Chat(chat.to_owned()));

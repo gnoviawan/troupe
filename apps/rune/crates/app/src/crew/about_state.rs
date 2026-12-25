@@ -190,6 +190,8 @@ impl State {
         }
         self.crew_ui.about = true;
         self.crew_ui.about_tab = AboutTab::Job;
+        // About is drawn in place of the chat.
+        self.session.chat.opens.forget();
         // The host sends no memory-change frame, so entering About makes the next Memory
         // read fresh even when this member's tab was already read on this link.
         self.crew_ui.memory.stale = true;

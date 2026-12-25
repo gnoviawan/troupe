@@ -31,6 +31,7 @@ impl State {
 
     /// Leave Code for this member's page in the Crew workspace. Code's tab waits as it was.
     pub(crate) fn open_in_crew(&mut self, id: &str) {
+        self.member_chat_asked(id);
         self.leave_code_for(CrewPage::Member { id: id.to_owned() });
     }
 

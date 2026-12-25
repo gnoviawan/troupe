@@ -652,7 +652,7 @@ impl State {
                 self.crew_ui.place_loaded = true;
                 self.crew_place_read(Ok(Some(state.clone())));
                 if let model::crew::CrewPage::Member { id } = self.crew.crew_page.clone() {
-                    if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.open_crew_member(&id); }
+                    if self.crew.loaded && self.crew.mode == model::crew::WorkspaceMode::Crew { self.show_crew_member(&id); }
                 }
                 self.leave_gone_group();
             }

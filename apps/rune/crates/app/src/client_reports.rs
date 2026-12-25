@@ -57,6 +57,11 @@ impl ChatOpens {
         *self.asked.borrow_mut() = Some((session_id.to_owned(), now_ms));
     }
 
+    /// The chat asked for gives way to something else before it was drawn.
+    pub(crate) fn forget(&self) {
+        self.asked.borrow_mut().take();
+    }
+
     #[cfg(test)]
     pub(crate) fn is_waiting_for(&self, session_id: &str) -> bool {
         self.asked.borrow().as_ref().is_some_and(|(asked, _)| asked == session_id)
@@ -183,6 +188,15 @@ impl State {
         chat.opens.ask(session_id, now_ms());
         if chat.opens.report_at.get().is_none() {
             chat.opens.report_at.set(Some(self.now + REPORT_AFTER_SECS));
+        }
+    }
+
+    /// [`State::chat_open_asked`] for a crew member. One whose chat was never opened has none to
+    /// time yet.
+    pub(crate) fn member_chat_asked(&mut self, member: &str) {
+        let chat = self.crew.members.iter().find(|m| m.id == member).and_then(|m| m.chat_id.clone());
+        if let Some(chat) = chat {
+            self.chat_open_asked(&chat);
         }
     }
 

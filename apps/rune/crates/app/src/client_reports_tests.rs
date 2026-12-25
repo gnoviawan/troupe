@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use client::http::{HttpError, HttpRequest};
 use client::ws::Output;
+use model::crew::{MemberChat, WorkspaceMode};
 use serde_json::{Value, json};
 
 use super::{ClientReport, MAX_UNSENT, REPORT_AFTER_SECS, RETRY_SECS, UNSENT_CRASHES_KEY};
@@ -285,6 +286,26 @@ fn a_press_on_a_needs_you_pill_or_a_link_counts_and_a_route_that_comes_back_does
     let mut s = showing_alpha();
     s.show_chat("chat-9");
     assert!(!is_timed(&s));
+}
+
+#[test]
+fn a_press_on_a_crew_member_is_timed_and_a_page_that_comes_back_is_not() {
+    let timed = |s: &State| s.session.chat.opens.is_waiting_for("crew-mia");
+    let mut s = State::default();
+    crate::crew::simple_scene(&mut s);
+    s.switch_workspace(WorkspaceMode::Code);
+    s.switch_workspace(WorkspaceMode::Crew);
+    assert!(matches!(s.crew.member_chat, MemberChat::Opening { .. }), "Mia's page came back");
+    assert!(!timed(&s), "nobody pressed Mia");
+    s.open_crew_member("mia");
+    assert!(timed(&s));
+    s.open_crew_about("mia");
+    assert!(!timed(&s), "About is drawn in place of her chat");
+
+    let mut s = State::default();
+    crate::crew::code_expanded_scene(&mut s);
+    s.open_code_crew_member("mia");
+    assert!(timed(&s));
 }
 
 #[test]

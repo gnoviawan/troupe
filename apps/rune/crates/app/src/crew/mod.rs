@@ -197,7 +197,7 @@ impl State {
         self.persist_crew();
         if mode == WorkspaceMode::Crew && self.crew.loaded {
             if let CrewPage::Member { id } = self.crew.crew_page.clone() {
-                self.open_crew_member(&id);
+                self.show_crew_member(&id);
             }
             self.leave_gone_group();
         }
@@ -251,6 +251,7 @@ impl State {
 
     /// Open a chat inside the Crew shell, without adding a Code workspace tab.
     pub fn open_crew_chat(&mut self, session_id: &str) {
+        self.chat_open_asked(session_id);
         self.open_crew_page(CrewPage::Chat {
             session_id: session_id.to_owned(),
         });

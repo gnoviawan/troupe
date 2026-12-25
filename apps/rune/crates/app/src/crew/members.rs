@@ -237,9 +237,9 @@ impl State {
         }
         if in_code {
             self.close_code_page();
-            self.open_code_crew_member(id);
+            self.show_code_crew_member(id);
         } else {
-            self.open_crew_member(id);
+            self.show_crew_member(id);
         }
         self.greet_new_hire(id);
     }
@@ -307,6 +307,13 @@ impl State {
     }
 
     pub fn open_crew_member(&mut self, id: &str) {
+        self.member_chat_asked(id);
+        self.show_crew_member(id);
+    }
+
+    /// [`State::open_crew_member`] for a member whose page comes on screen without a press on
+    /// them: the page that was last open, a hire that just landed.
+    pub(crate) fn show_crew_member(&mut self, id: &str) {
         if self.crew.loaded && !self.crew.members.iter().any(|m| m.id == id) {
             self.crew.member_chat = MemberChat::Idle;
             self.open_crew_page(CrewPage::Today);
@@ -751,7 +758,7 @@ impl State {
                                 CrewPage::Member { id: open } if open == &id
                             );
                         super::editor::close_editor(self);
-                        self.open_crew_member(&id);
+                        self.show_crew_member(&id);
                         if was_about
                             && matches!(&self.crew.crew_page, CrewPage::Member { id: open } if open == &id)
                         {

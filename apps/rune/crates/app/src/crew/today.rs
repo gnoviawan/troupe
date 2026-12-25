@@ -283,6 +283,7 @@ fn today_row(s: &State, t: &'static Tokens, row_data: &TodayRow, phone: bool, bo
         )
         .on_press(move |s: &mut State| {
             if s.crew.mode == crew::WorkspaceMode::Code {
+                s.chat_open_asked(&id);
                 s.show_home_chat_in_code(&id);
             } else {
                 s.open_crew_chat(&id);
