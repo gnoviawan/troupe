@@ -6,13 +6,14 @@ import {
   WsAcpTransport
 } from '../acp-transport/ws-transport'
 import { __resetActiveHostRouteForTesting } from '../active-host-route'
+import { setActiveRemoteRoute } from '../active-remote-route'
 import {
   __resetHostAuthenticationForTesting,
   getActiveHostId,
   setActiveHostId
 } from '../host-context'
 import { selectBestRouteForDesktopBrowser } from '../host-management'
-import { getJson, serverBase } from '../ipc/http'
+import { getJson, servedPageAgeMs, serverBase } from '../ipc/http'
 import { __resetPageHostForTesting, notePageOriginHandshake } from '../page-host'
 import { ROUTE_FALLBACK_DELAY_MS } from '../route-racer'
 import {
@@ -125,6 +126,35 @@ afterEach(() => {
   Object.defineProperty(window, 'location', { configurable: true, value: originalLocation })
 })
 
+describe('servedPageAgeMs', () => {
+  it('dates the page of the host it came from, by the wall clock', () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(performance.timeOrigin + 90_000)
+    expect(servedPageAgeMs()).toBeCloseTo(90_000, 0)
+    now.mockRestore()
+  })
+
+  it('is null for a page that Back or a restored tab took from the browser cache', () => {
+    const entries = performance.getEntriesByType
+    performance.getEntriesByType = () => [{ type: 'back_forward' } as unknown as PerformanceEntry]
+    try {
+      expect(servedPageAgeMs()).toBeNull()
+    } finally {
+      performance.getEntriesByType = entries
+    }
+  })
+
+  it('is null for a host behind a relay path of the page origin', () => {
+    setActiveRemoteRoute({
+      hostId: 'host-b',
+      hostPublicSpki: 'spki',
+      route: { kind: 'relay', url: 'https://host-a.example.com' }
+    })
+    expect(serverBase()).toBe('https://host-a.example.com/v1/relay/host-b')
+    expect(servedPageAgeMs()).toBeNull()
+    setActiveRemoteRoute(null)
+  })
+})
+
 describe('saved-host transport routing after switchHost reload', () => {
   it('routes ws-transport, store socket, terminal socket, and serverBase to host B instead of page origin A', async () => {
     const store = savedHostsStore()
@@ -161,6 +191,7 @@ describe('saved-host transport routing after switchHost reload', () => {
     expect(getActiveHostId()).toBe('host-b')
     expect(window.location.reload).not.toHaveBeenCalled()
     expect(serverBase()).toBe('https://host-b.example.com')
+    expect(servedPageAgeMs()).toBeNull()
     // Host A's page-origin bearer token must never be sent to Host B REST routes.
     expect(authHeader()).toBeUndefined()
     const fetchMock = vi.fn(

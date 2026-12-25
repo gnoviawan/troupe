@@ -21,7 +21,7 @@ vi.mock('@/lib/tauri-runtime', async (importOriginal) => ({
   serverAdmitsRemoteWrites: () => writesRef.current
 }))
 vi.mock('@/components/agents/launcher/launch-chat', () => ({ launchChat }))
-vi.mock('@/lib/open-agent-chat', () => ({ openAgentChatInOwnProject: openInOwn }))
+vi.mock('@/lib/open-agent-chat', () => ({ showAgentChatInOwnProject: openInOwn }))
 vi.mock('@/lib/troupe-connect/host-calls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/troupe-connect/host-calls')>()),
   ensureGithubRepoOnActiveHost: ensureRepo

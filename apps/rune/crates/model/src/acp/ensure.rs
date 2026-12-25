@@ -105,6 +105,13 @@ pub(crate) struct EnsureBook {
     detached: BTreeSet<EnsureId>,
 }
 
+impl EnsureBook {
+    /// The spawns in flight are never answered: the next ensure starts its own.
+    pub(crate) fn forget_in_flight(&mut self) {
+        self.in_flight.clear();
+    }
+}
+
 /// `currentLaunch`: what a new agent of the config gets now.
 struct Launch {
     config: Object,

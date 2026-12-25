@@ -1,0 +1,166 @@
+//! A new agent process starts on the agent's own defaults, whatever the chat
+//! ran with. A reopen puts the chat's saved model and option values (such as
+//! its effort) back before anyone prompts it, so a host move with no client
+//! watching keeps them too (#3503).
+//!
+//! What decides when the agent asks (its mode, an approval option) is left
+//! alone here: a reopen must never loosen it.
+
+use std::time::Duration;
+
+use serde_json::{json, Value};
+
+use super::*;
+use crate::acp::approval_reach::{is_approval_option, is_mode_id};
+
+/// One option's switch. The chat is open already, so a wedged agent must not
+/// hold the reopen's answer for longer.
+const SET_WAIT: Duration = Duration::from_secs(10);
+
+impl AcpManager {
+    /// The options the chat ran with, from its history. Read before a reopen:
+    /// the new agent's first report replaces them there.
+    pub(super) async fn saved_options(&self, session_id: &str) -> Vec<Value> {
+        let Some(persistence) = &self.persistence else {
+            return Vec::new();
+        };
+        let controls = persistence.session_controls(session_id).await;
+        match controls.and_then(|controls| controls.config_options) {
+            Some(Value::Array(options)) => options,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Set every value of `saved` the agent did not report in `outcome`, which
+    /// then carries what the agent runs with. A value it no longer offers or
+    /// refuses stays as the agent reports it.
+    pub(super) async fn restore_options(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+        saved: &[Value],
+        outcome: &mut SessionReopenOutcome,
+    ) {
+        // An agent that already held the chat still runs its values.
+        if outcome.answered_by_host {
+            return;
+        }
+        let Some(mut reported) = outcome.config_options.as_ref().map(|now| json!(now)) else {
+            return;
+        };
+        let chat = crate::logging::redact_session_id(&session_id.0);
+        let mut restored = 0;
+        // The model first: a switch resets the values that belong to it.
+        let (models, others): (Vec<&Value>, Vec<&Value>) =
+            saved.iter().partition(|option| is_model(option));
+        for option in models.into_iter().chain(others) {
+            let Some((id, value)) = value_to_set(option, &reported) else {
+                if is_model(option) && !runs_with(option, &reported) {
+                    log::info!(
+                        "[acp] chat {chat} reopened without its last model; its option values stay the agent's"
+                    );
+                    break;
+                }
+                continue;
+            };
+            let Ok(wire) = ConfigOptionValue::from_json(&value) else {
+                continue;
+            };
+            let set = self.set_config_option(agent_id, session_id.clone(), id.clone(), wire);
+            match tokio::time::timeout(SET_WAIT, set).await {
+                Ok(Ok(Some(options))) => reported = json!(options),
+                Ok(Ok(None)) => set_current(&mut reported, &id, value),
+                Ok(Err(error)) => {
+                    log::warn!(
+                        "[acp] agent {agent_id} refused the saved '{id}' of chat {chat}: {error}"
+                    );
+                    if is_model(option) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(_) => {
+                    log::warn!("[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} within {SET_WAIT:?}");
+                    break;
+                }
+            }
+            restored += 1;
+            if is_model(option) && !runs_with(option, &reported) {
+                log::info!("[acp] agent {agent_id} kept another model than the saved one of chat {chat}; its option values stay the agent's");
+                break;
+            }
+        }
+        if restored == 0 {
+            return;
+        }
+        log::info!("[acp] chat {chat} reopened on agent {agent_id}: restored {restored} option(s)");
+        if let Ok(options) = serde_json::from_value::<Vec<SessionConfigOption>>(reported) {
+            if let Some(models) = events::models_from_config_options(Some(&options)) {
+                outcome.models = Some(models);
+            }
+            outcome.config_options = Some(options);
+        }
+    }
+}
+
+fn text<'a>(option: &'a Value, key: &str) -> Option<&'a str> {
+    option.get(key).and_then(Value::as_str)
+}
+
+fn is_model(option: &Value) -> bool {
+    text(option, "category") == Some("model")
+}
+
+fn find<'a>(options: &'a Value, id: &str) -> Option<&'a Value> {
+    options
+        .as_array()?
+        .iter()
+        .find(|option| text(option, "id") == Some(id))
+}
+
+fn runs_with(saved: &Value, reported: &Value) -> bool {
+    text(saved, "id")
+        .and_then(|id| find(reported, id))
+        .is_some_and(|now| now.get("currentValue") == saved.get("currentValue"))
+}
+
+/// Whether `option` offers `value`; a select may group its values.
+fn offers(option: &Value, value: &Value) -> bool {
+    if value.is_boolean() {
+        return option.get("currentValue").is_some_and(Value::is_boolean);
+    }
+    let entries = option.get("options").and_then(Value::as_array);
+    entries.into_iter().flatten().any(|entry| {
+        entry.get("value") == Some(value)
+            || entry
+                .get("options")
+                .and_then(Value::as_array)
+                .is_some_and(|group| group.iter().any(|entry| entry.get("value") == Some(value)))
+    })
+}
+
+/// The id and value of `saved` when the agent offers it and runs another.
+fn value_to_set(saved: &Value, reported: &Value) -> Option<(String, Value)> {
+    let id = text(saved, "id")?;
+    let value = saved.get("currentValue")?;
+    let now = find(reported, id)?;
+    let decides_asking = text(saved, "category") == Some("mode")
+        || text(now, "category") == Some("mode")
+        || is_mode_id(id)
+        || is_approval_option(id);
+    (!decides_asking && now.get("currentValue") != Some(value) && offers(now, value))
+        .then(|| (id.to_string(), value.clone()))
+}
+
+fn set_current(options: &mut Value, id: &str, value: Value) {
+    let options = options.as_array_mut().into_iter().flatten();
+    for option in options {
+        if text(option, "id") == Some(id) {
+            option["currentValue"] = value.clone();
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "option_restore_tests.rs"]
+mod tests;

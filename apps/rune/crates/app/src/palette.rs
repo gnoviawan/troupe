@@ -4,6 +4,7 @@
 //! a row's pin toggles it in the shared pinned list. Up and Down move the highlight, Return
 //! runs it, Escape or a press outside closes the palette.
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use model::settings::palette::{self, Category, ChatCard, Commands, Event, Heading, QuickChat, Row};
@@ -286,7 +287,7 @@ fn other_computer_rows(s: &State, query: &str) -> Vec<Row> {
             }));
             continue;
         }
-        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered).collect();
+        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered && !c.is_crew()).collect();
         let cards: Vec<ChatCard> = chats
             .iter()
             .map(|c| ChatCard {
@@ -561,7 +562,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, window: (f32, f32), lay
         .fill(c.popover)
         .border(1.0, c.border)
         .child(band)
-        .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }));
+        .child(col().key("palette-scroll").w_full().max_h(window.1 * 0.52).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t));
     if !phone {
         card = card.max_w(576.0).child(
             row()

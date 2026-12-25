@@ -3,6 +3,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::acp::session_persistence::UNASSIGNED_PROJECT_ID;
+
 pub const MAX_ALLOWED_APPS: usize = 256;
 pub const MAX_APP_ID_LEN: usize = 256;
 
@@ -117,8 +119,12 @@ impl ComuPolicyRefusal {
     }
 }
 
+/// The id of a real project. Chats with no project share one id, so an approval
+/// saved under it would reach every such chat: theirs last for the session
+/// (#2978).
 pub fn validate_project_id(project_id: &str) -> Result<(), ComuPolicyRefusal> {
     if project_id.is_empty()
+        || project_id == UNASSIGNED_PROJECT_ID
         || project_id.len() > 128
         || project_id == "."
         || project_id == ".."

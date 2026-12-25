@@ -76,7 +76,8 @@ pub fn run_policy(automation: &Automation, now_ms: i64, servers: &[McpServerEntr
             | NodeSpec::Merge { .. }
             | NodeSpec::Wait { .. }
             | NodeSpec::Approval { .. }
-            | NodeSpec::Chat { .. } => {}
+            | NodeSpec::Chat { .. }
+            | NodeSpec::Look {} => {}
         }
     }
     RunPolicy {

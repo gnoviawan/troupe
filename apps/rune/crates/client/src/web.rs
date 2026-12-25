@@ -518,23 +518,18 @@ async fn send_once(
     let url = format!("{}{}", config.base_url.trim_end_matches('/'), request.path);
     let headers = Headers::new().map_err(js)?;
     headers.set("Accept", "application/json").map_err(js)?;
-    if let Some(bearer) = bearer_header(config, session.as_deref()) {
-        headers.set("Authorization", &bearer).map_err(js)?;
-    }
-    for (name, value) in extra {
+    let bearer = bearer_header(config, session.as_deref()).map(|bearer| ("Authorization".to_owned(), bearer));
+    let host_local = config
+        .host_local
+        .as_ref()
+        .and_then(|credential| credential.read())
+        .map(|token| (troupe_protocol::HOST_LOCAL_HEADER.to_owned(), token));
+    let credentials: Vec<(String, String)> = bearer.into_iter().chain(extra.iter().cloned()).chain(host_local).collect();
+    for (name, value) in &credentials {
         headers.set(name, value).map_err(js)?;
     }
     if let Some(id) = &request.command_id {
         headers.set(COMMAND_ID_HEADER, id).map_err(js)?;
-    }
-    if let Some(host_local) = config
-        .host_local
-        .as_ref()
-        .and_then(|credential| credential.read())
-    {
-        headers
-            .set(troupe_protocol::HOST_LOCAL_HEADER, &host_local)
-            .map_err(js)?;
     }
     let init = RequestInit::new();
     init.set_method(request.method.as_str());
@@ -555,6 +550,9 @@ async fn send_once(
         .dyn_into()
         .map_err(js)?;
     let status = response.status();
+    if response.ok() {
+        crate::report_target::accepted(&config.base_url, credentials);
+    }
     let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
         .await
         .map_err(js)?;

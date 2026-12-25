@@ -1,4 +1,5 @@
 import { toast } from 'sonner'
+import { chatOpenAsked } from '@/lib/chat-open-timing'
 import { logFrontendError } from '@/lib/log-api'
 import { leaveQuickChatView, noProjectChatKind, showNoProjectChat } from '@/lib/no-project-chat'
 import { projectSwitch } from '@/lib/project-switch/coordinator'
@@ -74,6 +75,18 @@ export function openAgentChatInOwnProject(
   source: string,
   placement?: AgentChatPlacement
 ): OpenAgentChatOutcome {
+  const at = performance.now()
+  const outcome = showAgentChatInOwnProject(sessionId, source, placement)
+  if (outcome !== 'rejected') chatOpenAsked(sessionId, at)
+  return outcome
+}
+
+/** {@link openAgentChatInOwnProject} for a chat that comes back without a press of the user. */
+export function showAgentChatInOwnProject(
+  sessionId: string,
+  source: string,
+  placement?: AgentChatPlacement
+): OpenAgentChatOutcome {
   // The SSH workspace owns the main area while open; it is left only on the
   // paths that actually open the chat below — a rejected placement must not
   // dismiss it.
@@ -135,6 +148,7 @@ export function openAgentChatInOwnProject(
  * showed its launcher, and only a second press opened the chat.
  */
 export function openChatInOtherProject(projectId: string, sessionId: string, source: string): void {
+  chatOpenAsked(sessionId)
   leaveSshWorkspaceIfOpen()
   leaveQuickChatView(source)
   const lifetime = useAgentChatLifetimeStore.getState()

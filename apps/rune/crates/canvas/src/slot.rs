@@ -208,6 +208,8 @@ impl CanvasCompositor {
         }
         let key = f.device_key();
         if self.blit.as_ref().is_none_or(|(k, _)| *k != key) {
+            // Rune compiles only its own shaders ahead of time. An app's WGSL needs this compiler.
+            rune::gpu::register_wgsl_compiler();
             self.blit = Some((key, Blit::new(f.device, f.format, f.srgb_blend())));
         }
         let Some((_, blit)) = &self.blit else { return true };

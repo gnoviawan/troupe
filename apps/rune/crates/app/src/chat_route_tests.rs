@@ -120,6 +120,19 @@ fn a_routed_quick_chat_opens_in_the_quick_view_without_a_workspace() {
 }
 
 #[test]
+fn a_routed_crew_chat_opens_like_a_quick_chat() {
+    let mut rt = shell();
+    set(&mut rt, |s| {
+        s.session.chats.is_loaded = false;
+        s.session.workspace.ready = false;
+        s.chat_route_start("#/c/ada");
+    });
+    let row = json!([{ "sessionId": "ada", "kind": "crew", "title": "Ada", "createdAt": 1, "lastActivityAt": 1 }]);
+    set(&mut rt, |s| s.chats_listed(Ok(Some(row.clone()))));
+    assert_eq!(rt.state.new_chat.quick, Some(QuickView::Chat("ada".into())));
+}
+
+#[test]
 fn back_and_forward_open_the_chat_the_url_names() {
     let mut rt = shell();
     set(&mut rt, |s| {

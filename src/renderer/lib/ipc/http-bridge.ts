@@ -9,9 +9,9 @@
  * router with this socket's device attached and answers the route's response,
  * which becomes a `Response` so callers do not change.
  *
- * The host serves file, git, worktree, project, search and GitHub routes. A
- * refused route answers like the relay's own `E2EE_ONLY` refusal. A streamed
- * (NDJSON) response arrives whole, once the route finishes.
+ * The host serves file, git, worktree, project, search, GitHub and skill
+ * routes. A refused route answers like the relay's own `E2EE_ONLY` refusal. A
+ * streamed (NDJSON) response arrives whole, once the route finishes.
  */
 
 import type { HttpInvokeReply } from '@shared/types/generated/protocol'
@@ -39,7 +39,8 @@ export const SOCKET_HTTP_ROUTE_PREFIXES = [
   '/projects',
   '/project/',
   '/search/',
-  '/github/'
+  '/github/',
+  '/skills'
 ] as const
 
 /** Whether `path` (path and query) is a workspace route `http.invoke` carries. */

@@ -369,7 +369,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: true
+          # Never saved. Only this tag could restore it, and it would evict the
+          # caches every PR restores from the repository's 10 GB.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile
@@ -770,7 +772,9 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
-          cache-on-failure: false
+          # Never saved. Only this tag could restore it, and it would evict the
+          # caches every PR restores from the repository's 10 GB.
+          save-if: false
 
       - name: Install Bun dependencies
         run: bun install --frozen-lockfile

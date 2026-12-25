@@ -8,8 +8,8 @@ use serde_json::Value;
 use super::events::EventTrigger;
 use super::model::{
     Automation, AutomationChanged, AutomationId, Edge, EdgeSource, Graph, Isolation, Issue,
-    LastRun, Node, NodeId, NodeSpec, Port, Run, RunId, RunStatus, RunTrigger, Schedule, Template,
-    Trigger,
+    LastRun, Node, NodeId, NodeSpec, Port, Purpose, Run, RunId, RunStatus, RunTrigger, Schedule,
+    Template, Trigger,
 };
 use super::policy::trigger_summary;
 use super::schedule;
@@ -306,6 +306,7 @@ pub(super) fn fixed_message(graph: &Graph) -> Option<&Template> {
 /// on a schedule or an app's events, in the member's home, with the fixed graph.
 fn is_routine(automation: &Automation) -> bool {
     Scope::member(&automation.project_id).is_some()
+        && automation.purpose == Purpose::Routine
         && RoutineWhen::of(&automation.trigger).is_some()
         && automation.isolation == Isolation::SharedInRoot
         && fixed_message(&automation.graph).is_some()
@@ -350,7 +351,9 @@ fn checked(draft: RoutineDraft) -> ServiceResult<RoutineDraft> {
 impl AutomationService {
     /// The routines of every member, oldest first.
     pub fn routines(&self) -> ServiceResult<Vec<Automation>> {
-        Ok(self.engine().store().list_member_scopes()?)
+        let mut all = self.engine().store().list_member_scopes()?;
+        all.retain(|automation| automation.purpose == Purpose::Routine);
+        Ok(all)
     }
 
     /// Refuses the id of a member's routine as not found: the project calls
@@ -477,7 +480,7 @@ impl AutomationService {
         let draft = checked(draft)?;
         let scope = Scope::member_key(member);
         let store = self.engine().store();
-        if store.count(&scope)? >= MAX_ROUTINES_PER_MEMBER {
+        if store.count(&scope, Some(Purpose::Routine))? >= MAX_ROUTINES_PER_MEMBER {
             return Err(ServiceError::InvalidInput(format!(
                 "a member can have at most {MAX_ROUTINES_PER_MEMBER} routines"
             )));
@@ -633,8 +636,7 @@ impl AutomationService {
         let store = self.engine().store();
         let run = store.get_run(run_id)?.ok_or_else(not_found)?;
         store
-            .project_of(&run.automation_id)?
-            .filter(|scope| Scope::member(scope).is_some())
+            .member_scope_of(&run.automation_id, Purpose::Routine)?
             .ok_or_else(not_found)?;
         Ok(self.engine().cancel_run(run_id))
     }
@@ -646,8 +648,7 @@ impl AutomationService {
     pub fn delete_routine(&self, id: &AutomationId, revision: Option<u64>) -> ServiceResult<()> {
         let store = self.engine().store();
         store
-            .project_of(id)?
-            .filter(|scope| Scope::member(scope).is_some())
+            .member_scope_of(id, Purpose::Routine)?
             .ok_or_else(|| ServiceError::NotFound(format!("routine {id}")))?;
         let Some(routine) = store.get(id)? else {
             return Ok(());
@@ -658,22 +659,23 @@ impl AutomationService {
         }
     }
 
-    /// The member was let go: every routine made before `made_before` (epoch
-    /// ms) stops and is deleted. A later one is of another hire with the same
-    /// id. One that cannot be deleted does not keep the rest; the first error
-    /// is answered at the end. Otherwise answers how many were deleted.
+    /// The member was let go: every routine and look made before `made_before`
+    /// (epoch ms) stops and is deleted, and so are the settings, ideas and
+    /// muted topics of earlier hires. A later one is of another hire with the
+    /// same id. One that cannot be deleted does not keep the rest; the first
+    /// error is answered at the end. Otherwise answers how many were deleted.
     pub fn delete_member_routines(
         &self,
         member: &MemberId,
         made_before: u64,
     ) -> ServiceResult<usize> {
         let (store, scope) = (self.engine().store(), Scope::member_key(member));
-        let live = store.count(&scope)?;
+        let live = store.count(&scope, None)?;
         let routines = store.list(Some(&scope))?;
         let unreadable = live.saturating_sub(routines.len());
         if unreadable > 0 {
             log::warn!(
-                "[Automation] {unreadable} routine(s) of a let-go member cannot be read by this \
+                "[Automation] {unreadable} automation(s) of a let-go member cannot be read by this \
                  build and stay stored; they do not run"
             );
         }
@@ -689,7 +691,7 @@ impl AutomationService {
                 Err(ServiceError::NotFound(_)) => {}
                 Err(error) => {
                     log::error!(
-                        "[Automation] routine {} of a let-go member not deleted: {error}",
+                        "[Automation] automation {} of a let-go member not deleted: {error}",
                         routine.id
                     );
                     failed = failed.or(Some(error));
@@ -697,7 +699,12 @@ impl AutomationService {
             }
         }
         if deleted > 0 {
-            log::info!("[Automation] deleted {deleted} routine(s) of a member who was let go");
+            log::info!("[Automation] deleted {deleted} automation(s) of a member who was let go");
+        }
+        // Last, so no look that is still there can leave another idea.
+        if let Err(error) = store.delete_initiative(member, made_before) {
+            log::error!("[Automation] ideas of a let-go member not deleted: {error}");
+            failed = failed.or(Some(error.into()));
         }
         failed.map_or(Ok(deleted), Err)
     }

@@ -26,6 +26,8 @@ static WRITTEN_THIS_RUN: AtomicUsize = AtomicUsize::new(0);
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrashRecord {
     pub captured_at_ms: i64,
+    /// Sent as it is. It names the version that crashed, and a later version
+    /// may send it.
     pub event: Value,
 }
 
@@ -133,9 +135,13 @@ pub(super) fn record(telemetry: &super::Telemetry, panic: &Panic) {
         debug_image::located(),
     );
     let now = Utc::now();
+    let queued = Queued {
+        program: telemetry.program(),
+        ..Queued::new(TelemetryEvent::Exception(report), install_id, now)
+    };
     let record = CrashRecord {
         captured_at_ms: now.timestamp_millis(),
-        event: Queued::new(TelemetryEvent::Exception(report), install_id, now).to_wire(),
+        event: queued.to_wire(),
     };
     let _ = write(&telemetry.spool_dir(), &record);
 }
