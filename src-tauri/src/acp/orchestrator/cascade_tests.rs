@@ -239,7 +239,7 @@ async fn a_stopped_run_and_its_child_both_settle_as_stopped() {
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert_eq!(
         engine.ledger.lock().live_runs_of_root(CHAT),
-        [sibling.clone()]
+        std::slice::from_ref(&sibling)
     );
     let _ = engine.stop(caller.clone(), sibling.clone()).await;
     wait_settled(&engine, &caller, &sibling).await;
