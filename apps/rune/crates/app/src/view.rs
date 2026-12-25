@@ -155,7 +155,10 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     FLOATING.with(|f| f.set(0));
     ui::overlay::history::sync(s.overlays.depth());
     let size = cx.layout_size(ROOT);
-    let phone = size.is_some_and(|[w, _]| w <= PHONE_MAX_WIDTH);
+    // A native thread window is narrower than a phone's limit by default, but has a mouse and a
+    // keyboard: it takes the narrow pane's layout, where Enter sends. The page keeps React's rule.
+    let native_thread = cfg!(not(target_arch = "wasm32")) && matches!(s.route, Route::ThreadWindow(_));
+    let phone = !native_thread && size.is_some_and(|[w, _]| w <= PHONE_MAX_WIDTH);
     let window = size.map_or((1280.0, 800.0), |[w, h]| (w, h));
     // The collapsed rail's hover panels and diff stat watches exist only on the desktop.
     s.rail.collapsed_drawn.set(!phone && !s.layout.record.rail_expanded);
@@ -625,6 +628,7 @@ fn main_area(
             // close-in-flight row to guard yet.
             terminal_closing: &|_| false,
             reload_blocked: &|session: &str| s.session.chat.acp.reload_blocked_reason(session).map(str::to_owned),
+            pop_out: crate::thread_window::supported(),
             dark: true,
             caption,
         };
