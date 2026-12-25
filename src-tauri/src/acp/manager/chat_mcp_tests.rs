@@ -707,6 +707,7 @@ async fn a_reloaded_child_gets_its_inherited_servers() {
             dispatch_id: "termul-subagent:run-1".to_string(),
             depth: 1,
             auto_approve: false,
+            work: Default::default(),
         },
     )
     .await

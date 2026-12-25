@@ -40,6 +40,9 @@ mod wake;
 mod worktree;
 
 #[cfg(test)]
+mod work_turn_tests;
+
+#[cfg(test)]
 pub(crate) use engine::engine_with_installed;
 pub use engine::OrchestratorEngine;
 pub(crate) use profiles::apply_to_session;
@@ -111,6 +114,7 @@ pub fn install(
     let interrupted = engine.restore_runs();
     worktree::sweep(&engine.handle, project_roots, engine.resumable_worktrees());
     engine.resume_after_boot(interrupted);
+    engine.resend_owed_wakes();
     if INSTALLED.set(engine.clone()).is_err() {
         log::warn!("[orchestrator] an engine was already installed");
     }

@@ -647,6 +647,14 @@ export type HttpInvokeRequest = {
   path: string
 }
 
+/**
+ * What a listed chat with no project is: a quick chat, or a crew member's
+ * home chat, which belongs to Crew and to no list of quick chats.
+ */
+export type ListedChatKind = 'quick' | 'crew'
+
+export const ListedChatKindValues = ['quick', 'crew'] as const
+
 /** MCP transports the agent accepts. */
 export type McpCapabilities = {
   acp?: boolean
@@ -681,7 +689,7 @@ export type PersistedSessionSummary = {
   createdAt: number
   cwd: string
   discovered?: boolean
-  kind?: 'quick'
+  kind?: ListedChatKind
   lastActivityAt: number
   lastSeq: number
   /** The session log's epoch. The hand-written type lacks it. */
@@ -1826,11 +1834,19 @@ export type WsRequestType =
   | 'crew_routine_ask'
   | 'crew_app_checks'
   | 'crew_app_sample'
+  | 'crew_initiative'
+  | 'crew_initiative_set'
+  | 'crew_look_save'
+  | 'crew_look_delete'
+  | 'crew_idea_start'
+  | 'crew_idea_answer'
+  | 'crew_topic_unmute'
   | 'crew_member_upsert'
   | 'crew_member_let_go'
   | 'crew_group_upsert'
   | 'crew_group_delete'
   | 'crew_group_messages'
+  | 'crew_turn_steps'
   | 'crew_group_send'
   | 'crew_turn_stop'
   | 'crew_turn_retry'
@@ -2019,11 +2035,19 @@ export const WsRequestTypeValues = [
   'crew_routine_ask',
   'crew_app_checks',
   'crew_app_sample',
+  'crew_initiative',
+  'crew_initiative_set',
+  'crew_look_save',
+  'crew_look_delete',
+  'crew_idea_start',
+  'crew_idea_answer',
+  'crew_topic_unmute',
   'crew_member_upsert',
   'crew_member_let_go',
   'crew_group_upsert',
   'crew_group_delete',
   'crew_group_messages',
+  'crew_turn_steps',
   'crew_group_send',
   'crew_turn_stop',
   'crew_turn_retry',

@@ -9,25 +9,31 @@
 //! [`WakeRegistry`] that keeps pending notices, in-flight delivery state,
 //! dedupe/acknowledgement sets, and the consecutive autonomous-wake streak.
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock, Weak};
 
 use agent_client_protocol::schema::v1::{ContentBlock, Meta, TextContent};
-use parking_lot::Mutex;
 
 use crate::acp::config::SessionId;
 use crate::acp::events;
 use crate::acp::orchestrator::engine::OrchestratorEngine;
+use crate::acp::orchestrator::ledger::OwedWake;
 use crate::acp::orchestrator::run::{
     CallerRef, ChildRun, MessageParentError, RunId, RunState, StopOrigin,
 };
 use crate::acp::subagents::SubagentWorkspace;
+use crate::acp::work_turn::WorkTurn;
+use crate::crew::rooms::{installed_work_for, is_for_a_group};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnError, PromptTurnRequest,
     TurnOrigin,
 };
 use crate::web::sink::{AcpEvent, EventSink};
+
+mod mailbox;
+#[cfg(test)]
+use mailbox::MAX_RETRIES;
+pub(crate) use mailbox::{ForWhom, WakeRegistry};
 
 /// Prefix of every host-initiated sub-agent wake turn id.
 pub(crate) const WAKE_TURN_PREFIX: &str = "subagent-wake-";
@@ -46,14 +52,6 @@ const MAX_UPDATE_RESULT_BYTES: usize = 600;
 /// Maximum UTF-8 bytes of one message in the structured event.
 const MAX_UPDATE_MESSAGE_BYTES: usize = 2_000;
 
-/// First delay of the retry that re-attempts a wake the root chat could not
-/// take (no live agent owns it, or the prompt was refused for a reason other
-/// than a running turn); it doubles up to [`MAX_RETRY_DELAY`].
-const FIRST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
-const MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
-/// Retries before a chat waits for its next prompt to flush (about 40 min).
-const MAX_RETRIES: u32 = 40;
-
 /// Opening instruction line of every wake prompt.
 pub(crate) const WAKE_PROMPT_HEADER: &str = "[Troupe] Sub-agent update. You started these \
 sub-agents; act on their results, then end your turn when nothing is left.";
@@ -66,6 +64,9 @@ pub(crate) struct WakeRun {
     pub(crate) agent_name: String,
     pub(crate) agent_id: String,
     pub(crate) config_id: Option<String>,
+    /// The chat turn the run worked for. Here also once the ledger dropped
+    /// the run.
+    pub(crate) work: WorkTurn,
 }
 
 /// One sub-agent update waiting to be reported to its root chat.
@@ -81,6 +82,9 @@ pub(crate) enum WakeNotice {
         workspace: Option<SubagentWorkspace>,
         /// Plain-text task-graph transition line; never part of the structured meta.
         graph_line: Option<String>,
+        /// The debt the run ledger holds until the chat took this notice
+        /// (see `durable.rs`).
+        owed: Option<OwedWake>,
     },
     /// A message the run sent its orchestrator with `message_parent`.
     Message { run: WakeRun, message: String },
@@ -102,8 +106,28 @@ impl WakeNotice {
         }
     }
 
+    fn work(&self) -> &WorkTurn {
+        match self {
+            Self::Settled { run, .. } | Self::Message { run, .. } | Self::Question { run, .. } => {
+                &run.work
+            }
+        }
+    }
+
     fn is_settled(&self) -> bool {
         matches!(self, Self::Settled { .. })
+    }
+
+    fn owed(&self) -> Option<&OwedWake> {
+        match self {
+            Self::Settled { owed, .. } => owed.as_ref(),
+            Self::Message { .. } | Self::Question { .. } => None,
+        }
+    }
+
+    /// The turn an earlier host already sent this notice in.
+    fn sent_turn(&self) -> Option<&str> {
+        self.owed()?.turn_id.as_deref()
     }
 
     fn question_id(&self) -> Option<&str> {
@@ -114,399 +138,23 @@ impl WakeNotice {
     }
 }
 
-/// Exclusive delivery state of one root chat's mailbox. Making `Idle`,
-/// `Starting`, and `InFlight` enum variants prevents concurrent delivery tasks
-/// from overlapping and ties an in-flight turn id strictly to `InFlight`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum DeliveryState {
-    /// No wake delivery is running or in flight.
-    Idle,
-    /// A delivery task claimed the mailbox and is probing root chat readiness
-    /// before taking the pending batch. `recheck` records a flush trigger that
-    /// arrived during the async probe so it is never lost.
-    Starting { recheck: bool },
-    /// A wake prompt with `turn_id` is being submitted or running on the root
-    /// chat. Cleared when its `acp:prompt_complete` arrives (or if submission
-    /// fails). `recheck` records another turn completing while submission raced
-    /// a `Busy` error.
-    InFlight { turn_id: String, recheck: bool },
-}
-
-/// Per-root-chat wake mailbox.
-struct RootMailbox {
-    /// Settled notices in arrival order.
-    pending: VecDeque<WakeNotice>,
-    /// Runs that have already produced a wake notice for this chat (at most
-    /// one notice per settle).
-    enqueued: HashSet<RunId>,
-    /// Runs whose terminal state the parent already read via `subagent_wait`
-    /// or `subagent_status` (suppresses pending or late-arriving settled notices).
-    acknowledged: HashSet<RunId>,
-    /// Questions already answered or cancelled; their pending notices are
-    /// dropped and a late restore does not bring them back.
-    resolved_questions: HashSet<String>,
-    delivery: DeliveryState,
-    /// Consecutive autonomous wake turns with no user prompt in between.
-    streak: u32,
-    /// Incremented on every non-wake prompt reset so a failed delivery never
-    /// decrements a freshly-reset streak.
-    streak_epoch: u64,
-    /// Ensures the loop-guard warning is logged once per streak saturation.
-    limit_logged: bool,
-    /// A retry timer is pending for this chat.
-    retry_armed: bool,
-    /// Retries since the last accepted prompt on this chat.
-    retries: u32,
-}
-
-impl RootMailbox {
-    fn new() -> Self {
-        Self {
-            pending: VecDeque::new(),
-            enqueued: HashSet::new(),
-            acknowledged: HashSet::new(),
-            resolved_questions: HashSet::new(),
-            delivery: DeliveryState::Idle,
-            streak: 0,
-            streak_epoch: 0,
-            limit_logged: false,
-            retry_armed: false,
-            retries: 0,
-        }
-    }
-}
-
-/// Notices claimed for one wake turn, with the streak metadata needed for
-/// logging and rollback if submission fails.
-pub(crate) struct TakenBatch {
-    pub(crate) notices: Vec<WakeNotice>,
-    pub(crate) streak: u32,
-    pub(crate) streak_epoch: u64,
-}
-
-/// Thread-safe registry of per-root-chat wake mailboxes.
-#[derive(Default)]
-pub(crate) struct WakeRegistry {
-    mailboxes: Mutex<HashMap<String, RootMailbox>>,
-}
-
-impl WakeRegistry {
-    pub(crate) fn new() -> Self {
-        Self::default()
-    }
-
-    /// Enqueue a notice for `root`. Only a settled notice dedupes to one per
-    /// run and is suppressed by `subagent_wait`/`subagent_status`; messages
-    /// and questions always arrive in their own order. Returns `true` when
-    /// the notice was queued.
-    pub(crate) fn enqueue(&self, root: &str, notice: WakeNotice) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let mailbox = mailboxes
-            .entry(root.to_string())
-            .or_insert_with(RootMailbox::new);
-        if notice
-            .question_id()
-            .is_some_and(|id| mailbox.resolved_questions.contains(id))
-        {
-            return false;
-        }
-        if notice.is_settled()
-            && (mailbox.acknowledged.contains(notice.run_id())
-                || !mailbox.enqueued.insert(notice.run_id().clone()))
-        {
-            return false;
-        }
-        mailbox.pending.push_back(notice);
-        if let DeliveryState::Starting { recheck } | DeliveryState::InFlight { recheck, .. } =
-            &mut mailbox.delivery
-        {
-            *recheck = true;
-        }
-        true
-    }
-
-    /// A `subagent_send` resumed `run`: its next settle is a new result, so
-    /// it may queue a notice again even though an earlier one went out or
-    /// was read.
-    pub(crate) fn reopen_run(&self, root: &str, run: &RunId) {
-        if let Some(mailbox) = self.mailboxes.lock().get_mut(root) {
-            mailbox.enqueued.remove(run);
-            mailbox.acknowledged.remove(run);
-        }
-    }
-
-    /// Record that the parent already observed `run`'s terminal state, dropping
-    /// a pending settled notice and suppressing a late enqueue from an
-    /// in-flight `finish`. Messages and questions of the same run survive:
-    /// they are not the result the parent read.
-    pub(crate) fn acknowledge(&self, root: &str, run: &RunId) {
-        let mut mailboxes = self.mailboxes.lock();
-        let mailbox = mailboxes
-            .entry(root.to_string())
-            .or_insert_with(RootMailbox::new);
-        mailbox.acknowledged.insert(run.clone());
-        mailbox
-            .pending
-            .retain(|notice| !notice.is_settled() || notice.run_id() != run);
-    }
-
-    /// Record that `question_id` resolved, dropping its pending notice. The
-    /// id stays resolved so a notice restored after a failed delivery cannot
-    /// report a question the user or parent already closed.
-    pub(crate) fn drop_question(&self, root: &str, question_id: &str) {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return;
-        };
-        mailbox.resolved_questions.insert(question_id.to_string());
-        mailbox
-            .pending
-            .retain(|notice| notice.question_id().is_none_or(|id| id != question_id));
-    }
-
-    /// Claim the `Idle -> Starting` transition for `root` if notices are
-    /// pending and the consecutive-wake guard allows another wake.
-    pub(crate) fn begin_delivery(&self, root: &str) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        if mailbox.pending.is_empty() || !matches!(mailbox.delivery, DeliveryState::Idle) {
-            return false;
-        }
-        if mailbox.streak >= MAX_WAKE_STREAK {
-            if !mailbox.limit_logged {
-                mailbox.limit_logged = true;
-                log::warn!(
-                    "[orchestrator] chat {} reached the {MAX_WAKE_STREAK}-wake streak limit; \
-                     holding pending sub-agent updates until the user sends a prompt",
-                    crate::logging::redact_session_id(root)
-                );
-            }
-            return false;
-        }
-        mailbox.delivery = DeliveryState::Starting { recheck: false };
-        true
-    }
-
-    /// Release `Starting -> Idle` when the root chat is not ready yet (no live
-    /// owner or active turn). Returns `true` when a
-    /// flush trigger arrived during the readiness probe and notices remain.
-    pub(crate) fn abort_starting(&self, root: &str) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        match mailbox.delivery {
-            DeliveryState::Starting { recheck } => {
-                mailbox.delivery = DeliveryState::Idle;
-                recheck && !mailbox.pending.is_empty()
-            }
-            DeliveryState::Idle | DeliveryState::InFlight { .. } => false,
-        }
-    }
-
-    /// Transition `Starting -> InFlight { turn_id }` and drain ALL currently
-    /// pending notices into one batch. Returns `None` (returning to `Idle`) if
-    /// the mailbox was closed, emptied, or hit the wake cap during the probe.
-    pub(crate) fn take_for_delivery(&self, root: &str, turn_id: String) -> Option<TakenBatch> {
-        let mut mailboxes = self.mailboxes.lock();
-        let mailbox = mailboxes.get_mut(root)?;
-        if !matches!(mailbox.delivery, DeliveryState::Starting { .. }) {
-            return None;
-        }
-        if mailbox.pending.is_empty() || mailbox.streak >= MAX_WAKE_STREAK {
-            if mailbox.streak >= MAX_WAKE_STREAK
-                && !mailbox.pending.is_empty()
-                && !mailbox.limit_logged
-            {
-                mailbox.limit_logged = true;
-                log::warn!(
-                    "[orchestrator] chat {} reached the {MAX_WAKE_STREAK}-wake streak limit; \
-                     holding pending sub-agent updates until the user sends a prompt",
-                    crate::logging::redact_session_id(root)
-                );
-            }
-            mailbox.delivery = DeliveryState::Idle;
-            return None;
-        }
-        let notices: Vec<WakeNotice> = mailbox.pending.drain(..).collect();
-        mailbox.streak += 1;
-        let streak = mailbox.streak;
-        let streak_epoch = mailbox.streak_epoch;
-        mailbox.delivery = DeliveryState::InFlight {
-            turn_id,
-            recheck: false,
-        };
-        Some(TakenBatch {
-            notices,
-            streak,
-            streak_epoch,
-        })
-    }
-
-    /// Put `notices` back at the front of `root`'s pending queue (skipping any
-    /// acknowledged in the meantime), release `InFlight { turn_id } -> Idle`,
-    /// and undo the streak bump if no user prompt reset it meanwhile. Returns
-    /// whether a flush trigger arrived during the failed attempt.
-    pub(crate) fn restore_failed_delivery(
-        &self,
-        root: &str,
-        turn_id: &str,
-        notices: Vec<WakeNotice>,
-        streak_epoch: u64,
-    ) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        let recheck = match &mailbox.delivery {
-            DeliveryState::InFlight {
-                turn_id: active,
-                recheck,
-            } if active == turn_id => *recheck,
-            _ => return false,
-        };
-        mailbox.delivery = DeliveryState::Idle;
-        for notice in notices.into_iter().rev() {
-            let drop = (notice.is_settled() && mailbox.acknowledged.contains(notice.run_id()))
-                || notice
-                    .question_id()
-                    .is_some_and(|id| mailbox.resolved_questions.contains(id));
-            if !drop {
-                mailbox.pending.push_front(notice);
-            }
-        }
-        if mailbox.streak_epoch == streak_epoch {
-            mailbox.streak = mailbox.streak.saturating_sub(1);
-        }
-        recheck && !mailbox.pending.is_empty()
-    }
-
-    /// Handle `acp:prompt_complete` on `root`. Clears `InFlight` when its turn
-    /// id matches, marks `recheck` if a delivery probe is running, and returns
-    /// `true` when the caller should spawn a delivery attempt.
-    pub(crate) fn on_prompt_complete(&self, root: &str, completed_turn_id: Option<&str>) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        match &mut mailbox.delivery {
-            DeliveryState::Idle => !mailbox.pending.is_empty(),
-            DeliveryState::Starting { recheck } => {
-                *recheck = true;
-                false
-            }
-            DeliveryState::InFlight { turn_id, recheck } => {
-                if completed_turn_id == Some(turn_id.as_str()) {
-                    mailbox.delivery = DeliveryState::Idle;
-                    !mailbox.pending.is_empty()
-                } else {
-                    *recheck = true;
-                    false
-                }
-            }
-        }
-    }
-
-    /// Handle a turnless claim
-    /// releasing on `root`. Returns `true` when the caller should spawn a
-    /// delivery attempt.
-    pub(crate) fn on_flush_trigger(&self, root: &str) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        match &mut mailbox.delivery {
-            DeliveryState::Idle => !mailbox.pending.is_empty(),
-            DeliveryState::Starting { recheck } | DeliveryState::InFlight { recheck, .. } => {
-                *recheck = true;
-                false
-            }
-        }
-    }
-
-    /// Defensive clear for `InFlight { turn_id }` when `complete_prompt_turn`
-    /// returns without a matching `prompt_complete` having cleared it first.
-    pub(crate) fn clear_if_in_flight(&self, root: &str, turn_id: &str) -> bool {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return false;
-        };
-        if matches!(&mailbox.delivery, DeliveryState::InFlight { turn_id: active, .. } if active == turn_id)
-        {
-            mailbox.delivery = DeliveryState::Idle;
-            !mailbox.pending.is_empty()
-        } else {
-            false
-        }
-    }
-
-    /// Arm a retry for `root` when notices are pending and no retry timer is
-    /// pending. Returns the delay to wait, or `None` when nothing is pending,
-    /// a timer is already pending, or the retries ran out.
-    pub(crate) fn arm_retry(&self, root: &str) -> Option<std::time::Duration> {
-        let mut mailboxes = self.mailboxes.lock();
-        let mailbox = mailboxes.get_mut(root)?;
-        if mailbox.pending.is_empty() || mailbox.retry_armed || mailbox.retries >= MAX_RETRIES {
-            return None;
-        }
-        let delay = FIRST_RETRY_DELAY
-            .saturating_mul(1 << mailbox.retries.min(4))
-            .min(MAX_RETRY_DELAY);
-        mailbox.retries += 1;
-        mailbox.retry_armed = true;
-        Some(delay)
-    }
-
-    /// The retry timer of `root` fired.
-    pub(crate) fn disarm_retry(&self, root: &str) {
-        if let Some(mailbox) = self.mailboxes.lock().get_mut(root) {
-            mailbox.retry_armed = false;
-        }
-    }
-
-    /// Reset the retry budget on any accepted prompt, and the consecutive-wake
-    /// streak when the prompt is not a wake.
-    pub(crate) fn on_prompt_accepted(&self, root: &str, turn_id: Option<&str>) {
-        let mut mailboxes = self.mailboxes.lock();
-        let Some(mailbox) = mailboxes.get_mut(root) else {
-            return;
-        };
-        mailbox.retries = 0;
-        if turn_id.is_some_and(|id| id.starts_with(WAKE_TURN_PREFIX)) {
-            return;
-        }
-        mailbox.streak = 0;
-        mailbox.limit_logged = false;
-        mailbox.streak_epoch = mailbox.streak_epoch.wrapping_add(1);
-    }
-
-    /// Dispose the root chat's mailbox on chat close.
-    pub(crate) fn dispose_root(&self, root: &str) -> bool {
-        self.mailboxes.lock().remove(root).is_some()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn has_mailbox(&self, root: &str) -> bool {
-        self.mailboxes.lock().contains_key(root)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pending_count(&self, root: &str) -> usize {
-        self.mailboxes
-            .lock()
-            .get(root)
-            .map_or(0, |mailbox| mailbox.pending.len())
-    }
-
-    #[cfg(test)]
-    pub(crate) fn streak(&self, root: &str) -> u32 {
-        self.mailboxes
-            .lock()
-            .get(root)
-            .map_or(0, |mailbox| mailbox.streak)
-    }
+/// The turn one of the reported runs worked for whose rule the wake keeps, for
+/// the chat may have done other work since, or none this host knows of. All of
+/// them are for the same group or for none, except in a wake that an earlier
+/// host put together: there one that has it ask first counts, or else one of a
+/// group. The member's own turn counts only when it is known of every run:
+/// one that is not known may be a group's, and then the answer is `None`.
+fn asks_as(notices: &[WakeNotice]) -> Option<String> {
+    let works = || notices.iter().map(WakeNotice::work);
+    let of_a_group = |work: &WorkTurn| work.get().filter(|turn| is_for_a_group(turn));
+    let own = || {
+        let turns: Option<Vec<String>> = works().map(WorkTurn::get).collect();
+        turns?.into_iter().next()
+    };
+    works()
+        .find_map(WorkTurn::asking)
+        .or_else(|| works().find_map(of_a_group))
+        .or_else(own)
 }
 
 /// Host event sink that connects `AcpManager`'s root-chat lifecycle events
@@ -566,6 +214,14 @@ fn accepts_notices(entry: &ChildRun) -> bool {
     entry.is_live() && entry.stop_origin != Some(StopOrigin::ChatClosed)
 }
 
+/// The run ends among `notices` the ledger owes a wake for.
+fn owed_ends(notices: &[WakeNotice]) -> Vec<(String, u64)> {
+    notices
+        .iter()
+        .filter_map(|notice| Some((notice.run_id().0.clone(), notice.owed()?.ended_at)))
+        .collect()
+}
+
 impl OrchestratorEngine {
     /// Enqueue a `message_parent` notice of the calling depth-1 sub-agent and
     /// trigger delivery to its root chat.
@@ -593,6 +249,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -631,6 +288,7 @@ impl OrchestratorEngine {
                     agent_name: entry.identity.name.clone(),
                     agent_id: entry.identity.agent_id.clone(),
                     config_id: entry.identity.config_id.clone(),
+                    work: entry.work.clone(),
                 },
             )
         };
@@ -655,13 +313,29 @@ impl OrchestratorEngine {
     }
 
     /// Record a run's notice and trigger a wake delivery attempt. Returns
-    /// `true` when the notice was queued (a duplicated or resolved one is not).
+    /// `true` when the notice was queued (a duplicated or resolved one is
+    /// not, and nothing is owed for it any more).
     pub(super) fn enqueue_and_deliver(self: &Arc<Self>, root: String, notice: WakeNotice) -> bool {
+        let owed = owed_ends(std::slice::from_ref(&notice));
         let queued = self.wake.enqueue(&root, notice);
         if queued {
             self.spawn_try_deliver(root);
+        } else {
+            self.clear_owed_wakes(&owed);
         }
         queued
+    }
+
+    /// Queue notices together and leave their delivery to the retry timer.
+    pub(super) fn enqueue_for_retry(self: &Arc<Self>, root: String, notices: Vec<WakeNotice>) {
+        if self.wake.enqueue_all(&root, notices) {
+            self.schedule_retry(root);
+        }
+    }
+
+    /// The chat took a wake turn with `notices`: the owed ones are settled.
+    fn note_told(&self, notices: &[WakeNotice]) {
+        self.clear_owed_wakes(&owed_ends(notices));
     }
 
     /// Flush queued wakes after a root chat turn ends.
@@ -750,10 +424,38 @@ impl OrchestratorEngine {
                 }
                 return;
             };
-            let turn_id = format!("{WAKE_TURN_PREFIX}{}", uuid::Uuid::new_v4());
-            let Some(taken) = self.wake.take_for_delivery(&root, turn_id.clone()) else {
+            // Looked up before the mailboxes are locked: it reads the store.
+            let turns = self.wake.pending_turns(&root).into_iter();
+            let for_whom: ForWhom = turns
+                .map(|turn| {
+                    let whom = installed_work_for(&turn);
+                    (turn, whom)
+                })
+                .collect();
+            let Some(taken) = self.wake.take_for_delivery(&root, &for_whom) else {
                 return;
             };
+            let turn_id = taken.turn_id.clone();
+            // On disk before the prompt goes out: the next boot sends the
+            // same notices under the same id.
+            if let Err(error) = self.note_wake_turn(&owed_ends(&taken.notices), &turn_id) {
+                log::warn!(
+                    "[orchestrator] the wake of chat {} waits until its turn is saved: {error}",
+                    crate::logging::redact_session_id(&root)
+                );
+                self.wake.restore_failed_delivery(
+                    &root,
+                    &turn_id,
+                    taken.notices,
+                    taken.streak_epoch,
+                );
+                self.schedule_retry(root);
+                return;
+            }
+            // A wake that is for itself goes on with nothing the host knows, so
+            // it asks, whatever the chat did since.
+            let works_for = asks_as(&taken.notices).unwrap_or_else(|| turn_id.clone());
+            crate::crew::rooms::wakes_for(&root, &turn_id, works_for);
             let prompt = format_wake_prompt(&taken.notices);
             let content = vec![ContentBlock::Text(TextContent::new(prompt.clone()))];
             let record_content = vec![ContentBlock::Text(
@@ -776,6 +478,7 @@ impl OrchestratorEngine {
                         taken.notices.len(),
                         taken.streak
                     );
+                    self.note_told(&taken.notices);
                     let engine = Arc::clone(&self);
                     let acp = Arc::clone(&self.manager);
                     let root_done = root.clone();
@@ -796,6 +499,7 @@ impl OrchestratorEngine {
                     return;
                 }
                 Ok(PromptAdmission::Receipt(_)) => {
+                    self.note_told(&taken.notices);
                     if self.wake.clear_if_in_flight(&root, &turn_id) {
                         continue;
                     }
@@ -811,6 +515,17 @@ impl OrchestratorEngine {
                         "[orchestrator] wake prompt for chat {chat} was not accepted ({})",
                         error.kind()
                     );
+                    // The chat says why; the updates go with its next turn. A
+                    // retry would only say it again. Others may be for work
+                    // that need not ask.
+                    if matches!(error, PromptTurnError::CannotAsk(_)) {
+                        let epoch = taken.streak_epoch;
+                        let left = self.wake.set_aside(&root, &turn_id, taken.notices, epoch);
+                        if left {
+                            continue;
+                        }
+                        return;
+                    }
                     let recheck = self.wake.restore_failed_delivery(
                         &root,
                         &turn_id,
@@ -820,7 +535,8 @@ impl OrchestratorEngine {
                     if is_busy && recheck {
                         continue;
                     }
-                    if !is_busy {
+                    // Someone stopped it: the updates go with the next turn.
+                    if !is_busy && !matches!(error, PromptTurnError::Stopped) {
                         self.schedule_retry(root);
                     }
                     return;
@@ -974,6 +690,7 @@ pub(crate) fn format_wake_prompt(notices: &[WakeNotice]) -> String {
                 error,
                 workspace,
                 graph_line,
+                owed: _,
             } => {
                 let _ = write!(
                     out,
@@ -1059,3 +776,11 @@ mod wake_tests;
 #[cfg(test)]
 #[path = "wake_reopen_tests.rs"]
 mod wake_reopen_tests;
+
+#[cfg(test)]
+#[path = "wake_groups_tests.rs"]
+mod wake_groups_tests;
+
+#[cfg(test)]
+#[path = "wake_owed_tests.rs"]
+mod wake_owed_tests;

@@ -1,6 +1,7 @@
 import { useCallback, useEffect } from 'react'
 import { toast } from 'sonner'
 import { openNewChat } from '@/components/chat/new-chat/open-new-chat'
+import { revealQuickNotes } from '@/components/shell/column-tab-focus'
 import { toggleRailVisibility } from '@/components/shell/use-rail-toggle'
 import { useUpdateAppSetting, useUpdatePanelVisibility } from '@/hooks/use-app-settings'
 import { getShortcutTargetContext } from '@/layouts/workspace-layout/shortcut-target'
@@ -186,6 +187,7 @@ export function useWorkspaceKeyboard({
       if (matchesShortcut(e, getActiveKey('toggleFileExplorer'))) {
         if (!isInEditor && !isInInput && !isInTerminal) {
           e.preventDefault()
+          if (revealQuickNotes()) return
           void updatePanelVisibility('fileExplorerVisible', !isExplorerVisible).catch((error) => {
             toast.error(
               error instanceof Error ? error.message : 'Failed to update file explorer visibility'

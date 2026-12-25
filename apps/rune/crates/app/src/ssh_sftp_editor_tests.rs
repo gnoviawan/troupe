@@ -157,7 +157,7 @@ fn mod_s_and_confirm_save_write_the_buffer_and_keep_edits_typed_in_flight() {
     let mut rt = sftp_runtime();
     open_remote_file(&mut rt, "/home/deploy/app/config.toml", "v = 1");
     rt.update_if(|s, _| {
-        s.ssh.file_text = rune::TextEdit::new("v = 2");
+        s.ssh.file_text.replace_text("v = 2");
         true
     });
     rt.frame(0.1);
@@ -171,7 +171,7 @@ fn mod_s_and_confirm_save_write_the_buffer_and_keep_edits_typed_in_flight() {
 
     // Typing while the write is in flight keeps the newer text dirty after the write settles.
     rt.update_if(|s, _| {
-        s.ssh.file_text = rune::TextEdit::new("v = 3");
+        s.ssh.file_text.replace_text("v = 3");
         s.apply(Output::Reply { call: writes[0].0, result: Ok(Some(Value::Null)) });
         true
     });

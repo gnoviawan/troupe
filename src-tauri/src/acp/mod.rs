@@ -61,6 +61,7 @@ pub(crate) mod subagents;
 pub mod terminal;
 pub mod thread_control;
 pub mod troupe_overlay;
+pub mod work_turn;
 pub mod worker_chats;
 
 // Re-exported for the renderer bridge and `lib.rs` wiring. `AcpManager`

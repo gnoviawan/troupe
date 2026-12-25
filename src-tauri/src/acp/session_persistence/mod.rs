@@ -169,6 +169,9 @@ struct Inner {
     /// crash, or disconnect leaves this false so that teardown finalizes
     /// without an interrupted marker (#842 is process shutdown only).
     process_shutdown: AtomicBool,
+    /// Set at open when a session folder could not be read: a session the
+    /// catalog does not hold may then still exist.
+    unread_sessions: AtomicBool,
     /// The sole allocator of per-session sequence numbers (the live relay).
     /// The writer never invents a seq: records it must author itself (the
     /// shutdown `interrupted` marker) take theirs from here.
@@ -390,6 +393,7 @@ impl SessionPersistence {
                 registration_lock: tokio::sync::Mutex::new(()),
                 index_lock: tokio::sync::Mutex::new(()),
                 process_shutdown: AtomicBool::new(false),
+                unread_sessions: AtomicBool::new(false),
                 seq_authority: Mutex::new(None),
                 unsalvageable_log_stamps: Mutex::new(HashMap::new()),
                 last_commands: session_cache::SessionCache::default(),
@@ -447,7 +451,7 @@ impl SessionPersistence {
 
     /// Register a chat with no project in a folder the host chose and owns
     /// (a crew member's home), checked by the host as `expected` (a real
-    /// path). It is listed as a quick chat with no quick-chat folder, so
+    /// path). It is stored as a quick chat with no quick-chat folder, so
     /// deleting it never deletes its folder. Refused when the chat's folder
     /// no longer resolves to `expected`, e.g. it was swapped for a link.
     pub async fn register_home_session(
@@ -1102,6 +1106,14 @@ impl SessionPersistence {
     /// stays the plain one and replay does not show a server-restart note.
     pub fn begin_process_shutdown(&self) {
         self.inner.process_shutdown.store(true, Ordering::Release);
+    }
+
+    /// Whether `session_id` is known not to exist any more. False when some
+    /// session could not be read at open, as it may be that one.
+    #[must_use]
+    pub fn is_gone(&self, session_id: &str) -> bool {
+        !self.inner.unread_sessions.load(Ordering::Acquire)
+            && !self.inner.catalog.lock().contains_key(session_id)
     }
 
     #[must_use]
@@ -2627,6 +2639,9 @@ impl SessionPersistence {
             }
         }
 
+        self.inner
+            .unread_sessions
+            .store(skipped > 0, Ordering::Release);
         for metadata in recovered.values() {
             // Read-only catalog entries: no writer runtime survives a restart.
             self.install_catalog_entry(metadata.clone());
@@ -2941,6 +2956,8 @@ mod continued_from_tests;
 pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
 mod before_page_tests;
+#[cfg(test)]
+mod cursor_replay_props_tests;
 #[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]

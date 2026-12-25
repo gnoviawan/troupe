@@ -93,6 +93,7 @@ fn origin(root: &str, parent: &str, parent_dispatch: Option<&str>) -> crate::acp
         dispatch_id: "termul-subagent:sub-9f2c1a".to_string(),
         depth: 1,
         auto_approve: false,
+        work: Default::default(),
     }
 }
 

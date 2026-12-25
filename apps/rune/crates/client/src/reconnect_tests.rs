@@ -720,6 +720,118 @@ fn raw_events_emit_standalone_and_inside_session_batches_without_breaking_cursor
     assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(5));
 }
 
+fn raw(seq: u64) -> Value {
+    json!({ "sid": "s1", "seq": seq, "type": "browser_agent_tab", "payload": { "action": "opened", "tabId": format!("t{seq}") } })
+}
+
+/// Every session event among `out`, typed or raw, as (seq, is raw).
+fn shown(out: &[Output]) -> Vec<(u64, bool)> {
+    out.iter()
+        .filter_map(|o| match o {
+            Output::Event(event) if event.sid.is_some() => Some((event.seq, false)),
+            Output::RawEvent { sid: Some(_), seq, .. } => Some((*seq, true)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_raw_event_that_overtakes_the_subscribe_reply_waits_for_its_turn() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+
+    let early = host.frame(json!({ "type": "events", "events": [chunk(4), raw(5), chunk(6)] }));
+    assert_eq!(early, vec![], "nothing is shown past an event that is still held");
+    assert_eq!(host.frame(raw(7)), vec![], "a live one overtakes the reply too");
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(3));
+
+    let out = host.reply("subscribe", subscribed(6));
+    assert_eq!(shown(&out), [(4, false), (5, true), (6, false), (7, true)]);
+    assert_eq!(shown(&host.frame(chunk(8))), [(8, false)]);
+    assert!(host.requests("recover_session_snapshot").is_empty(), "the raw event at 7 left no hole");
+}
+
+#[test]
+fn a_dropped_socket_during_a_subscribe_replays_from_before_a_raw_event() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+    host.frame(json!({ "type": "events", "events": [chunk(4), raw(5)] }));
+
+    host.reconnect();
+    assert_eq!(host.request("subscribe")["payload"]["lastSeq"], 3);
+    host.frame(json!({ "type": "events", "events": [chunk(4), raw(5)] }));
+    assert_eq!(shown(&host.reply("subscribe", subscribed(5))), [(4, false), (5, true)], "each one once");
+}
+
+/// A raw event the host keeps out of its log, so no snapshot has it.
+fn unlogged(seq: u64) -> Value {
+    json!({ "sid": "s1", "seq": seq, "type": "browser_stop_changed", "payload": { "sessionId": "s1", "stopped": true } })
+}
+
+fn snapshot(epoch: &str, watermark: u64, events: Vec<Value>) -> Value {
+    json!({ "sessionId": "s1", "watermark": watermark, "headSeq": watermark, "logEpoch": epoch, "events": events })
+}
+
+/// The seqs of the events the snapshot among `out` installs, and where it stands in `out`.
+fn installed(out: &[Output]) -> (usize, Vec<u64>) {
+    let found = out.iter().enumerate().find_map(|(at, o)| match o {
+        Output::Snapshot(s) => Some((at, s.events.iter().map(|e| e.seq).collect())),
+        _ => None,
+    });
+    found.expect("a snapshot")
+}
+
+#[test]
+fn a_snapshot_with_events_of_an_unknown_type_keeps_the_chat_and_shows_the_missed_ones() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(Command::Subscribe { session_id: "s1".into(), cursor: Cursor::default() });
+    host.frame(json!({ "type": "events", "events": [chunk(1), raw(2), chunk(3)] }));
+    assert_eq!(shown(&host.reply("subscribe", subscribed(3))), [(1, false), (2, true), (3, false)]);
+
+    // 4 is lost. The host logs the tab at 5, and not the stop at 6.
+    assert_eq!(host.frame(raw(5)), vec![], "seq 4 is missing");
+    assert_eq!(host.frame(unlogged(6)), vec![], "the snapshot is on its way");
+    assert_eq!(host.frame(raw(8)), vec![]);
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(3));
+
+    let log = vec![chunk(1), raw(2), chunk(3), raw(4), raw(5), chunk(7)];
+    let out = host.reply("recover_session_snapshot", snapshot("e1", 7, log));
+    assert_eq!(shown(&out), [(4, true), (5, true), (6, true), (8, true)], "each missed one once, and 2 not again");
+    assert_eq!(installed(&out), (3, vec![1, 3, 7]), "what the snapshot covers comes before it");
+    assert_eq!(host.client.cursor("s1").map(|c| c.last_seq), Some(8));
+    assert_eq!(shown(&host.frame(chunk(9))), [(9, false)], "the chat is still followed");
+}
+
+#[test]
+fn the_raw_events_of_a_log_that_was_not_followed_are_history() {
+    let mut host = Host::new();
+    host.follow();
+    host.reconnect();
+    assert_eq!(host.frame(raw(3)), vec![], "live on the new log, and held");
+    host.refuse("subscribe", "stale");
+
+    let out = host.reply("recover_session_snapshot", snapshot("e2", 3, vec![chunk(1), raw(2), raw(3)]));
+    assert_eq!(shown(&out), [(3, true)], "only what arrived live, though the old log got as far as 3");
+    assert_eq!(installed(&out).1, [1]);
+}
+
+#[test]
+fn an_unreadable_event_in_a_snapshot_costs_only_itself() {
+    let mut host = Host::new();
+    host.follow();
+    host.frame(batch(&[5]));
+
+    let mut broken = chunk(4);
+    broken["seq"] = json!("four");
+    let log = vec![chunk(1), chunk(2), chunk(3), broken, json!({ "seq": 4 }), chunk(5)];
+    let out = host.reply("recover_session_snapshot", snapshot("e1", 5, log));
+    assert_eq!(installed(&out).1, [1, 2, 3, 5]);
+    assert_eq!(shown(&host.frame(chunk(6))), [(6, false)]);
+}
+
 #[test]
 fn each_authenticate_reads_the_host_local_credential_again() {
     use std::sync::Arc;

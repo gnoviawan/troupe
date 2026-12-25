@@ -51,7 +51,7 @@ impl Frame {
 }
 
 /// Whether a window at `placement` shows too little of itself on its display to be grabbed:
-/// a frame saved on a monitor that is gone. The display is the one winit reports the window
+/// a frame saved on a monitor that is gone. The display is the one Rune reports the window
 /// on, or the primary one when it overlaps none.
 pub fn off_screen(placement: &rune::WindowPlacement) -> bool {
     const VISIBLE: i64 = 64;

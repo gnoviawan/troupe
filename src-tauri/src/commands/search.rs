@@ -1,6 +1,7 @@
 use super::search_dirs::{dir_search_registry_key, root_prefix_for, start_dir_search, DirSearch};
 use super::search_file_hits::{collect_file_hits, FileHitWalk};
 use super::search_rank::subsequence_glob;
+use super::search_rg::rg_start_error;
 use super::IpcResult;
 use crate::path_validation;
 use serde::{Deserialize, Serialize};
@@ -138,7 +139,8 @@ pub struct SearchFileNamesDoneEvent {
     pub truncated: bool,
     pub total_files: usize,
     /// Programmatic error code (e.g. `QUERY_TOO_LONG`, `PATH_VALIDATION_FAILED`,
-    /// `RG_SPAWN_FAILED`). Set when `error` is set; otherwise `None`.
+    /// `RG_NOT_INSTALLED`, `RG_SPAWN_FAILED`). Set when `error` is set;
+    /// otherwise `None`.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -315,7 +317,7 @@ pub(crate) fn detect_rg_path() -> String {
 
     let (detected, source) = resolve_rg_path();
     if source == "path" {
-        log::warn!("[Search] bundled ripgrep not found; falling back to `rg` on PATH");
+        log::info!("[Search] no bundled ripgrep; using `rg` on PATH");
     } else {
         log::info!("[Search] ripgrep resolved (source: {source}): {detected}");
     }
@@ -614,6 +616,7 @@ pub async fn search_content_stream(
     let mut child = match rg_command.spawn() {
         Ok(c) => c,
         Err(e) => {
+            let (error, code) = rg_start_error(&rg_path, &e, "RG_SPAWN_FAILED");
             let _ = app_handle.emit(
                 "search-content-done",
                 SearchContentDoneEvent {
@@ -621,8 +624,8 @@ pub async fn search_content_stream(
                     truncated: false,
                     scanned_files: 0,
                     failed_files: 0,
-                    code: Some("RG_SPAWN_FAILED".to_string()),
-                    error: Some(format!("rg spawn failed (path: {}): {}", rg_path, e)),
+                    code: Some(code.to_string()),
+                    error: Some(error),
                 },
             );
             return Ok(IpcResult::success(()));
@@ -934,14 +937,15 @@ pub async fn search_file_names_stream(
     let mut child = match rg_command.spawn() {
         Ok(c) => c,
         Err(e) => {
+            let (error, code) = rg_start_error(&rg_path, &e, "RG_SPAWN_FAILED");
             let _ = app_handle.emit(
                 "search-file-names-done",
                 SearchFileNamesDoneEvent {
                     search_id,
                     truncated: false,
                     total_files: 0,
-                    code: Some("RG_SPAWN_FAILED".to_string()),
-                    error: Some(format!("rg spawn failed (path: {}): {}", rg_path, e)),
+                    code: Some(code.to_string()),
+                    error: Some(error),
                 },
             );
             return Ok(IpcResult::success(()));
@@ -1187,10 +1191,8 @@ pub async fn search_content(
     let output = match output {
         Ok(o) => o,
         Err(e) => {
-            return Ok(IpcResult::error(
-                format!("rg spawn failed (path: {}): {}", rg_path, e),
-                "SEARCH_ERROR",
-            ))
+            let (error, code) = rg_start_error(&rg_path, &e, "SEARCH_ERROR");
+            return Ok(IpcResult::error(error, code));
         }
     };
 

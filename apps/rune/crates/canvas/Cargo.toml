@@ -20,9 +20,9 @@ figcraft-ui-egui = { git = "https://github.com/gnoviawan/figcraft", tag = "termu
 log = "0.4"
 rune = { workspace = true }
 serde_json = { workspace = true }
-# Rune does not re-export wgpu; this matches its `~30.0.1` so `Frame::format` is the same type.
-wgpu = { version = "~30.0.1", default-features = false }
+wgpu = { workspace = true }
 
 [dev-dependencies]
+automation = { path = "../automation", features = ["tooling"] }
 pollster = "1"
 toml = "1"

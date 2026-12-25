@@ -286,7 +286,7 @@ fn other_computer_rows(s: &State, query: &str) -> Vec<Row> {
             }));
             continue;
         }
-        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered).collect();
+        let chats: Vec<&model::chats::Chat> = computer.session.chats.list().iter().filter(|c| !c.discovered && !c.is_crew()).collect();
         let cards: Vec<ChatCard> = chats
             .iter()
             .map(|c| ChatCard {

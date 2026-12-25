@@ -36,6 +36,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      rust_windows: ${{ steps.filter.outputs.rust_windows }}
       web_windows: ${{ steps.filter.outputs.web_windows }}
     steps:
       - name: Checkout
@@ -51,6 +52,7 @@ jobs:
         env:
           # A push compares against the previous tip of the branch.
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'dev' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -58,6 +60,7 @@ jobs:
           # CodeQL rust stays in its analyze matrix. Skipping that upload
           # makes the CodeQL check fail with "1 configuration not found".
           # scripts/canvas and the pin are inputs of Rust Checks.
+          # A src-tauri test reads the composer's tool buttons from wire.rs.
           # check-server-no-gui-libs.sh is an input of Standalone Server Build.
           # build:web inputs are not listed. Those jobs embed the bundle only.
           is_rust_relevant() {
@@ -73,6 +76,7 @@ jobs:
               rustfmt.toml|*/rustfmt.toml|clippy.toml|*/clippy.toml) return 0 ;;
               .github/workflows/pr-validation.yml) return 0 ;;
               canvas/figcraft.pin) return 0 ;;
+              apps/rune/crates/model/src/composer/wire.rs) return 0 ;;
               scripts/canvas|scripts/canvas/*) return 0 ;;
               scripts/check-server-no-gui-libs.sh) return 0 ;;
               *) return 1 ;;
@@ -96,12 +100,14 @@ jobs:
           if ! [[ "$BASE_SHA" =~ ^[0-9a-fA-F]{40}$ ]]; then
             echo "Base SHA is missing or not 40 hex characters. All jobs run."
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "rust_windows=true" >> "$GITHUB_OUTPUT"
             echo "web_windows=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if ! git cat-file -e "${BASE_SHA}^{commit}"; then
             echo "Base commit ${BASE_SHA} is not in this checkout. All jobs run."
             echo "rust=true" >> "$GITHUB_OUTPUT"
+            echo "rust_windows=true" >> "$GITHUB_OUTPUT"
             echo "web_windows=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -122,9 +128,21 @@ jobs:
               web_windows=true
             fi
           done < <(git -c core.quotePath=false diff --name-only --no-renames -z "$BASE_SHA" HEAD)
+          # A PR whose Rust files hold no per-OS code skips the Windows check. The
+          # check runs on dev after the merge, as in the Rune and Browser
+          # Conformance workflows.
+          rust_windows=$rust
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$rust" = "true" ]; then
+            legs=$(node scripts/ci/native-legs.mjs --base "$BASE_SHA" \
+              src-tauri crates .cargo canvas/figcraft.pin .github/workflows/pr-validation.yml)
+            echo "OS legs: $legs"
+            [ "$legs" = "all" ] || rust_windows=false
+          fi
           echo "Rust-relevant changes: $rust"
+          echo "Windows Rust check: $rust_windows"
           echo "Windows web-build changes: $web_windows"
           echo "rust=$rust" >> "$GITHUB_OUTPUT"
+          echo "rust_windows=$rust_windows" >> "$GITHUB_OUTPUT"
           echo "web_windows=$web_windows" >> "$GITHUB_OUTPUT"
 
   checks:
@@ -428,7 +446,7 @@ jobs:
   rust-windows-check:
     name: Rust Windows Smoke Check
     needs: changes
-    if: needs.changes.outputs.rust == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: needs.changes.outputs.rust_windows == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: windows-latest
     # A cold-cache run builds for up to about 18 min, and the post-job cache
     # save adds up to about 6 min. The budget covers both.

@@ -4,6 +4,7 @@
 //! switched chat's reopen follows its markers to the session the conversation continues in,
 //! so its tab moves there with the whole transcript.
 
+use client::CallId;
 use client::cursor::Cursor;
 use client::ws::Command;
 use model::acp::window::{HISTORY_TAIL_MESSAGES, PayloadRead};
@@ -158,6 +159,49 @@ impl State {
         }
     }
 
+    /// The reads a chat in the window waits on: the ones of its open, and the older page the
+    /// reader scrolled up for. The client of a replaced link never answers them.
+    pub(crate) fn history_open_reads(&self) -> Vec<CallId> {
+        let mut reads: Vec<CallId> = self
+            .session.sync
+            .pending
+            .iter()
+            .filter(|(_, pending)| match pending {
+                Pending::Payload(effect) | Pending::PagePayload(effect) => matches!(
+                    &**effect,
+                    Effect::ReadSessionPayload {
+                        read: PayloadRead::HistoryTail(_)
+                            | PayloadRead::History(_)
+                            | PayloadRead::Walk(_)
+                            | PayloadRead::Older { .. }
+                            | PayloadRead::OlderAt { .. }
+                            | PayloadRead::OlderBand(_),
+                        ..
+                    }
+                ),
+                _ => false,
+            })
+            .map(|(call, _)| *call)
+            .collect();
+        reads.sort_unstable();
+        reads
+    }
+
+    /// Asks for `reads` again on the link that took over. They change nothing on the host, so
+    /// the open goes on as if the first link had answered. Settling them as failed would end an
+    /// open whose whole transcript was on its way, and cut a walk short.
+    pub(crate) fn ask_history_reads_again(&mut self, reads: Vec<CallId>) {
+        if !reads.is_empty() {
+            log::warn!("[chat] the link was replaced; asking again for {} read(s) a chat waits on", reads.len());
+        }
+        for call in reads {
+            let Some(Pending::Payload(effect) | Pending::PagePayload(effect)) = self.session.sync.pending.remove(&call) else {
+                continue;
+            };
+            self.run_history_effect(*effect);
+        }
+    }
+
     fn reading_whole_history(&self, open: u64) -> bool {
         self.session.sync.pending.values().any(|pending| {
             matches!(pending, Pending::Payload(effect) if matches!(
@@ -183,6 +227,8 @@ impl State {
         let watermark = book.history_watermarks.get(session_id).copied().unwrap_or(0.0);
         let seq = book.live_turn_replay_floors.get(session_id).map_or(watermark, |floor| floor.min(watermark)) as u64;
         log::info!("[chat] following {session_id} from seq {seq}");
+        // The log sends them again from there.
+        self.session.chat.held_events.forget(session_id);
         let cursor = Cursor { log_epoch, last_seq: seq, head_seq: seq };
         self.send(Command::Subscribe { session_id: session_id.to_owned(), cursor });
     }

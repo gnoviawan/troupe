@@ -795,3 +795,5 @@ mod pending_tests;
 mod question_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tickets_props_tests;

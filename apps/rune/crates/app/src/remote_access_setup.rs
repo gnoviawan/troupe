@@ -545,7 +545,7 @@ impl State {
         let ui = &mut self.remote_access_setup;
         let mut changed = false;
         if ui.name.text == ui.name_synced && host_name != ui.name_synced {
-            ui.name = TextEdit::new(&host_name);
+            ui.name.replace_text(&host_name);
             ui.name_synced = host_name;
             changed = true;
         }

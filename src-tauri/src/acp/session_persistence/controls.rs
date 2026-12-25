@@ -73,7 +73,7 @@ impl SessionPersistence {
     /// The session's latest controls. An unseeded session (after a host
     /// restart, a log rewrite, or one no append of this process touched)
     /// scans the log on the blocking pool.
-    pub(super) async fn last_controls_async(
+    pub(crate) async fn last_controls_async(
         self: &Arc<Self>,
         session_id: &str,
     ) -> Result<Option<SessionControls>> {

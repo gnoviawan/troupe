@@ -26,6 +26,12 @@ const STALLED: IpcResult<TelemetryView> = {
   error: 'The host did not answer in time.'
 }
 
+const STALE_GRANT: IpcResult<TelemetryView> = {
+  success: false,
+  code: 'TELEMETRY_STALE_GRANT',
+  error: 'The host kept a refusal newer than this answer.'
+}
+
 let lastRequest: Promise<unknown> = Promise.resolve()
 let issuedTicket = 0
 let appliedTicket = 0
@@ -167,7 +173,10 @@ export const useTelemetryConsentStore = create<TelemetryConsentStore>((set, get)
           // Replies to late saves can cross, so the newest one may carry an older state. A late
           // read is not repeated: a slow host would be read forever.
           if (!newest || (late && onSaved)) void get().load()
-          return reply
+          const ignored = grantedFields(change).some(
+            (field) => reply.data[field] === REFUSAL[field]
+          )
+          return ignored ? STALE_GRANT : reply
         }),
         () => {
           late = true

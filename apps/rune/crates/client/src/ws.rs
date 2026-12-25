@@ -29,6 +29,9 @@ use crate::machine::{CallId, Config, Effect, Event, HostLocalCredential, Machine
 #[path = "ws_watch.rs"]
 mod watch;
 pub use watch::{WATCH_RETRIES, WATCH_RETRY_S};
+#[path = "ws_snapshot.rs"]
+mod snapshot;
+use snapshot::{raw_event, read_snapshot};
 
 /// A request from the app.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,7 +152,8 @@ pub enum Output {
     },
     /// A frame this machine does not own (canvas calls).
     Unhandled(Box<WsServerFrame>),
-    /// A server event whose `type` is not yet in `WsEventType` (browser pane/agent events).
+    /// A server event whose `type` is not yet in `WsEventType` (browser pane/agent events). One
+    /// of a followed session comes in seq order with the [`Output::Event`]s.
     RawEvent {
         sid: Option<String>,
         seq: u64,
@@ -904,34 +908,21 @@ impl WsClient {
     }
 
     fn emit_raw_event(&mut self, value: &Value, fx: &mut Fx) -> bool {
-        let Some(kind) = value.get("type").and_then(Value::as_str) else {
-            return false;
-        };
-        let Some(payload) = value.get("payload").cloned() else {
+        let Some((seq, kind, payload)) = raw_event(value) else {
             return false;
         };
         let sid = value.get("sid").and_then(Value::as_str).map(str::to_owned);
-        let seq = value.get("seq").and_then(Value::as_u64).unwrap_or(0);
         if let Some(session_id) = sid.as_deref()
             && seq > 0
-            && let Some(session) = self.sessions.get_mut(session_id)
-            && matches!(session.sync, Sync::Live)
+            && self.sessions.contains_key(session_id)
         {
-            match session.cursor.judge(seq) {
-                Verdict::Duplicate => return true,
-                Verdict::Apply => session.cursor.last_seq = seq,
-                Verdict::Gap => {
-                    if let Some(socket) = self.link.live() {
-                        self.recover(socket, session_id, Held::default(), fx);
-                        return true;
-                    }
-                }
-            }
+            self.session_item(session_id, HeldItem::Raw { seq, kind, payload }, fx);
+            return true;
         }
         fx.push(Effect::Output(Output::RawEvent {
             sid,
             seq,
-            kind: kind.to_owned(),
+            kind,
             payload,
         }));
         true
@@ -1316,12 +1307,10 @@ impl WsClient {
             }
         };
         let snapshot = match result {
-            Ok(payload) => {
-                payload.and_then(|p| serde_json::from_value::<SessionSnapshotEvent>(p).ok())
-            }
+            Ok(payload) => payload.and_then(read_snapshot),
             Err(error) => return self.lose(session_id, error, fx),
         };
-        let Some(snapshot) = snapshot else {
+        let Some((snapshot, mut raw)) = snapshot else {
             let error = WsError {
                 code: "bad_reply".into(),
                 message: "unreadable snapshot".into(),
@@ -1329,6 +1318,20 @@ impl WsClient {
             };
             return self.lose(session_id, error, fx);
         };
+        // A place in another log says nothing about this one, and the raw events of a log that was
+        // not followed are history: a browser tab they opened can be long gone.
+        let same_log = session.cursor.log_epoch.as_ref() == Some(&snapshot.log_epoch);
+        let shown = if same_log { session.cursor.last_seq } else { 0 };
+        if !same_log {
+            raw.clear();
+        }
+        // The host keeps some raw events out of its log. Those are only among the held ones.
+        for item in &held.items {
+            if let HeldItem::Raw { seq, kind, payload } = item {
+                raw.entry(*seq).or_insert_with(|| (kind.clone(), payload.clone()));
+            }
+        }
+        let watermark = snapshot.watermark;
         session.cursor = Cursor {
             log_epoch: Some(snapshot.log_epoch.clone()),
             last_seq: snapshot.watermark,
@@ -1342,6 +1345,14 @@ impl WsClient {
             .map(str::to_owned)
             .collect();
         session.sync = Sync::Live;
+        // The snapshot holds typed events only. The raw ones nobody was shown go out before it:
+        // once it is installed, everything up to its watermark counts as seen. `release` skips
+        // them then.
+        for (seq, (kind, payload)) in raw {
+            if seq > shown && seq <= watermark {
+                fx.push(Effect::Output(Output::RawEvent { sid: Some(session_id.clone()), seq, kind, payload }));
+            }
+        }
         fx.push(Effect::Output(Output::Snapshot(snapshot)));
         self.release(&session_id, held, fx);
     }
@@ -1393,42 +1404,53 @@ impl WsClient {
         let Some(session) = self.sessions.get_mut(session_id) else {
             return;
         };
-        match (&mut session.sync, item) {
-            (Sync::Subscribing(held) | Sync::Recovering(held), item) => held.push(item),
-            (Sync::Offline, _) => {}
-            (Sync::Live, HeldItem::Gap) => {
-                log::info!("[client] session {session_id} gap frame; installing a snapshot");
-                self.recover(socket, session_id, Held::default(), fx);
+        match &mut session.sync {
+            Sync::Subscribing(held) | Sync::Recovering(held) => return held.push(item),
+            Sync::Offline => return,
+            Sync::Live => {}
+        }
+        let Some(seq) = item.seq() else {
+            log::info!("[client] session {session_id} gap frame; installing a snapshot");
+            return self.recover(socket, session_id, Held::default(), fx);
+        };
+        match session.cursor.judge(seq) {
+            Verdict::Duplicate => {}
+            Verdict::Gap => {
+                log::info!(
+                    "[client] session {session_id} seq {seq} after {}; installing a snapshot",
+                    session.cursor.last_seq.max(session.cursor.head_seq)
+                );
+                let mut held = Held::default();
+                held.push(item);
+                self.recover(socket, session_id, held, fx);
             }
-            (Sync::Live, HeldItem::Event(event)) => match session.cursor.judge(event.seq) {
-                Verdict::Duplicate => {}
-                Verdict::Gap => {
-                    log::info!(
-                        "[client] session {session_id} seq {} after {}; installing a snapshot",
-                        event.seq,
-                        session.cursor.last_seq.max(session.cursor.head_seq)
-                    );
-                    let mut held = Held::default();
-                    held.push(HeldItem::Event(event));
-                    self.recover(socket, session_id, held, fx);
-                }
-                Verdict::Apply => {
-                    session.cursor.last_seq = event.seq;
-                    if event.kind == WsEventType::PromptComplete {
-                        let turn = event
-                            .payload
-                            .get("turnId")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        if let Some(turn) = turn
-                            && !session.turns.insert(turn)
-                        {
-                            return;
+            Verdict::Apply => {
+                session.cursor.last_seq = seq;
+                match item {
+                    HeldItem::Event(event) => {
+                        if event.kind == WsEventType::PromptComplete {
+                            let turn = event
+                                .payload
+                                .get("turnId")
+                                .and_then(Value::as_str)
+                                .map(str::to_owned);
+                            if let Some(turn) = turn
+                                && !session.turns.insert(turn)
+                            {
+                                return;
+                            }
                         }
+                        fx.push(Effect::Output(Output::Event(event)));
                     }
-                    fx.push(Effect::Output(Output::Event(event)));
+                    HeldItem::Raw { seq, kind, payload } => fx.push(Effect::Output(Output::RawEvent {
+                        sid: Some(session_id.to_owned()),
+                        seq,
+                        kind,
+                        payload,
+                    })),
+                    HeldItem::Gap => {}
                 }
-            },
+            }
         }
     }
 }

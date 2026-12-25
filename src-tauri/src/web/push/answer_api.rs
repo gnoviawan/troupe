@@ -247,7 +247,7 @@ pub(crate) async fn answer(
                 let recorded = Some((device.id.clone(), Some(device.name.clone())));
                 if store
                     .requests
-                    .answer(&claims.request_id, option_id.clone(), recorded, false)
+                    .answer(&claims.request_id, option_id.clone(), recorded, None)
                     .is_err()
                 {
                     tracing::warn!(

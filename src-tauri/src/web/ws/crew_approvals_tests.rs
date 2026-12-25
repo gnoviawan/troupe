@@ -48,7 +48,7 @@ async fn edit_rejects_before_follow_up_and_records_device() {
     let env = test_env(&acp, &relay, &registry, &tx, &subs);
     env.principal.set(DevicePrincipal::HostLocal {device_id:"edit-device".into()}).unwrap();
     let entry = ApprovalRequest {
-        request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(),
+        request_id:"edit-test-request".into(), agent_id:"edit-agent".into(), session_id:"edit-chat".into(), turn_id: None,
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
         preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
@@ -110,7 +110,7 @@ async fn rule_from_request_allows_once_and_toggle_delete_round_trip() {
     let subs = Arc::new(Subscriptions::default());
     let env = test_env(&acp, &relay, &registry, &tx, &subs);
     let entry = ApprovalRequest {
-        request_id:"rule-ws-request".into(), agent_id:"rule-agent".into(), session_id:"rule-chat".into(),
+        request_id:"rule-ws-request".into(), agent_id:"rule-agent".into(), session_id:"rule-chat".into(), turn_id: None,
         member_id:Some("rule-ws-member".into()), created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Reply".into(),
         tool_name:Some("mcp__mail__reply".into()), mcp_server:Some("mail".into()),
         options:vec![json!({"optionId":"once", "kind":"allow_once"}), json!({"optionId":"always", "kind":"allow_always"})],
@@ -140,7 +140,7 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let rendezvous = Arc::new(PermissionRendezvous::new(acp));
     relay.set_rendezvous(rendezvous.clone());
     let entry = ApprovalRequest {
-        request_id:"dead-handoff-request".into(), agent_id:"gone-agent".into(), session_id:"dead-chat".into(), member_id:None,
+        request_id:"dead-handoff-request".into(), agent_id:"gone-agent".into(), session_id:"dead-chat".into(), turn_id: None, member_id:None,
         created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(), tool_name:None, mcp_server:None,
         options:vec![json!({"optionId":"no","kind":"reject_once"})], preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
     };
@@ -149,14 +149,14 @@ async fn suppressed_dead_agent_response_expires_instead_of_recording_an_answer()
     let reply = super::super::subscribe::handle_respond_permission("dead".into(), &json!({"requestId":entry.request_id,"optionId":"no"}), &relay, ClientId::new()).await;
     assert!(reply.ok, "ordinary browser acknowledgement stays compatible");
     assert!(store.requests.is_expired(&entry.request_id));
-    store.requests.answer(&entry.request_id, Some("no".into()), None, false).unwrap();
+    store.requests.answer(&entry.request_id, Some("no".into()), None, None).unwrap();
     let view = store.requests.view();
     let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
     assert_eq!(request["answer"], Value::Null);
 }
 
 #[tokio::test]
-async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
+async fn an_edit_whose_chat_has_no_running_agent_waits_for_one() {
     use crate::crew::requests::{ApprovalRequest, RequestState};
     use crate::web::permissions::PermissionRendezvous;
     let store = crate::crew::installed_for_test();
@@ -171,7 +171,7 @@ async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
     let subs = Arc::new(Subscriptions::default());
     let env = test_env(&acp, &relay, &registry, &tx, &subs);
     let entry = ApprovalRequest {
-        request_id:"orphan-edit-request".into(), agent_id:"orphan-edit-agent".into(), session_id:"orphan-edit-chat".into(),
+        request_id:"orphan-edit-request".into(), agent_id:"orphan-edit-agent".into(), session_id:"orphan-edit-chat".into(), turn_id: None,
         member_id:None, created_at:1, tool_call_id:"draft".into(), kind:Some("edit".into()), title:"Draft".into(),
         tool_name:None, mcp_server:None, options:vec![json!({"optionId":"reject", "kind":"reject_once"})],
         preview:String::new(), draft:None, always_asks:None, state:RequestState::Pending, answer:None, resolved_at:None,
@@ -179,13 +179,22 @@ async fn an_edit_whose_chat_has_no_running_agent_is_recorded_and_surfaced() {
     store.requests.insert(entry.clone()).unwrap();
     rendezvous.register_event(&json!({"requestId":entry.request_id,"agentId":entry.agent_id,"sessionId":entry.session_id,"toolCall":{"toolCallId":"draft"},"options":entry.options}));
     let reply = handle_crew_approvals("orphan".into(), "crew_request_edit", &json!({"requestId":entry.request_id, "text":"Replacement"}), &env).await;
-    assert_eq!(reply.err.unwrap().code, FOLLOW_UP_NOT_DELIVERED);
+    assert!(reply.ok, "{reply:?}");
+    let follow_up = || {
+        let view = store.requests.view();
+        let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == "orphan-edit-request").unwrap().clone();
+        assert_eq!(request["answer"]["edited"], true);
+        request["answer"]["followUp"].clone()
+    };
+    assert_eq!(follow_up(), "queued");
     assert_eq!(capture.lock().len(), 1, "the tool was rejected and no prompt was sent");
     assert_eq!(capture.lock()[0]["permission"]["optionId"], "reject");
-    let view = store.requests.view();
-    let request = view["requests"].as_array().unwrap().iter().find(|r| r["requestId"] == entry.request_id).unwrap();
-    assert_eq!(request["answer"]["edited"], true);
-    assert_eq!(request["answer"]["followUp"], "not_delivered");
+
+    let sent = acp.install_approval_test_agent(crate::acp::AgentId("reopened-edit-agent".into()), "orphan-edit-chat");
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while follow_up() != "delivered" { tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+    }).await.unwrap();
+    assert_eq!(sent.lock()[0]["prompt"][0]["text"], "Use this version instead of what you drafted:\n\nReplacement");
 }
 
 #[tokio::test]
@@ -223,7 +232,7 @@ async fn edit_and_rule_refuse_a_device_that_cannot_approve_before_saving_or_answ
         ("crew_rule_from_request", "off-rule-request", json!({"requestId":"off-rule-request", "label":"Allow replies"})),
     ] {
         let entry = ApprovalRequest {
-            request_id: request_id.into(), agent_id: "off-agent".into(), session_id: "off-chat".into(),
+            request_id: request_id.into(), agent_id: "off-agent".into(), session_id: "off-chat".into(), turn_id: None,
             member_id: Some("off-member".into()), created_at: 1, tool_call_id: "draft".into(), kind: Some("edit".into()),
             title: "Draft".into(), tool_name: Some("mcp__mail__reply".into()), mcp_server: Some("mail".into()),
             options: vec![

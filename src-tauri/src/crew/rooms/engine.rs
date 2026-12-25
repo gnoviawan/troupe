@@ -24,6 +24,11 @@ use tokio_util::sync::CancellationToken;
 mod clean_up;
 mod hand_offs;
 pub use hand_offs::HandOffError;
+mod in_chat;
+pub(crate) use in_chat::{
+    asks_first, chat_turn_of, helper_works, installed_work_for, is_for_a_group, member_turn_of,
+    open_work_asks_for, turn_asks_for, wakes_for, work_turn, AsksFor, WorkFor,
+};
 mod moves;
 
 use super::model::{
@@ -35,6 +40,7 @@ use super::store::{RoomStore, Scope};
 use super::watch;
 use crate::acp::host_mcp::chat_reader::turn_reply;
 use crate::acp::AcpManager;
+use crate::crew::asking::CannotAsk;
 use crate::crew::post::{self, is_paused, OwnedResolver, StartError, Started};
 use crate::crew::store::now_ms;
 use crate::crew::{CrewError, CrewMember, CrewState, CrewStore, CrewView, MemberId};
@@ -84,6 +90,9 @@ pub struct RoomsEngine {
     store: RoomStore,
     sink: Arc<RoomsSink>,
     resolve: OwnedResolver,
+    /// Held to read what a chat waits on and store it.
+    questions: Mutex<()>,
+    prompts: Mutex<in_chat::Prompts>,
     /// The turns a stopped host left running have ended.
     open: AtomicBool,
     /// The queue may have a turn to start.
@@ -120,6 +129,8 @@ impl RoomsEngine {
             store,
             sink,
             resolve,
+            questions: Mutex::default(),
+            prompts: Mutex::default(),
             open: AtomicBool::new(false),
             due: Arc::default(),
             groups_due: Arc::default(),
@@ -671,7 +682,10 @@ impl RoomsEngine {
             StartError::Cancelled => Outcome::Ended(End::Stopped),
             StartError::MemberGone => failed("member_gone"),
             // The agent went down with the host.
-            StartError::Unavailable(_) if self.is_shutting_down() => failed("host_stopped"),
+            StartError::Unavailable(_) | StartError::CannotAsk(_) if self.is_shutting_down() => {
+                failed("host_stopped")
+            }
+            StartError::CannotAsk(_) => failed(CannotAsk::REASON),
             StartError::Unavailable(reason) => failed(reason),
         })
     }

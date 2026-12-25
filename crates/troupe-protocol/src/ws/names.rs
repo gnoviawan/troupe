@@ -219,8 +219,7 @@ wire_enum! {
         // `group_upsert` `{ group }`, `group_delete` `{ groupId }`,
         // `set_paused` `{ pausedUntil | null }`. A refused change is
         // `VALIDATION_ERROR`, `not_found`, `CREW_READ_ONLY` or
-        // `CREW_WRITE_FAILED`. `request_edit` may also answer
-        // `CREW_FOLLOW_UP_NOT_DELIVERED` (tool rejected, chat agent stopped).
+        // `CREW_WRITE_FAILED`.
         CrewList = "crew_list",
         CrewRequests = "crew_requests",
         CrewRequestEdit = "crew_request_edit",
@@ -258,6 +257,22 @@ wire_enum! {
         // Errors as `crew_routine_save`.
         CrewAppChecks = "crew_app_checks",
         CrewAppSample = "crew_app_sample",
+        // What members suggest by themselves: `crew_initiative` `{ memberId? }`
+        // → `{ members, ideas }`, `set` `{ memberId, baseRevision, level?,
+        // everyMs?, hours?, stopAtPercent?, maxLooksPerDay?, maxActsPerDay?,
+        // model? }` and `topic_unmute` `{ memberId, topic }` → `{ member }`,
+        // `look_save` `{ memberId, lookId?, baseRevision?, enabled?, source }`
+        // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
+        // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
+        // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
+        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        CrewInitiative = "crew_initiative",
+        CrewInitiativeSet = "crew_initiative_set",
+        CrewLookSave = "crew_look_save",
+        CrewLookDelete = "crew_look_delete",
+        CrewIdeaStart = "crew_idea_start",
+        CrewIdeaAnswer = "crew_idea_answer",
+        CrewTopicUnmute = "crew_topic_unmute",
         CrewMemberUpsert = "crew_member_upsert",
         CrewMemberLetGo = "crew_member_let_go",
         CrewGroupUpsert = "crew_group_upsert",
@@ -265,6 +280,7 @@ wire_enum! {
         // A group's conversation: `crew_group_messages` `{ groupId, before?,
         // limit? }` → `{ entries, hasMore }`, `crew_group_send` `{ groupId,
         // text, mentions }` → `{ entries }` (the message and its turns),
+        // `crew_turn_steps` `{ turnId }` → `{ steps }` (the tools it used),
         // `crew_turn_stop` `{ turnId }` or `{ requestId }` → `{ stopped }`,
         // `crew_turn_retry` and, after a reached hand-off limit,
         // `crew_turn_continue` `{ turnId }` → `{ turn }`. `crew_handoffs`
@@ -272,6 +288,7 @@ wire_enum! {
         // `CREW_GROUP_NEEDS_MENTION`, `CREW_GROUP_ARCHIVED`,
         // `CREW_TURN_STATE` or `CREW_ROOMS_UNAVAILABLE`.
         CrewGroupMessages = "crew_group_messages",
+        CrewTurnSteps = "crew_turn_steps",
         CrewGroupSend = "crew_group_send",
         CrewTurnStop = "crew_turn_stop",
         CrewTurnRetry = "crew_turn_retry",

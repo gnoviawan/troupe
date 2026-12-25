@@ -203,6 +203,25 @@ impl AntigravityAgentService {
             .collect())
     }
 
+    /// The fullest plan window of the Account a one-shot of this agent runs on,
+    /// in percent, and when it was read (epoch ms); `None` when it cannot be
+    /// read.
+    pub fn plan_used(&self) -> Option<(f64, i64)> {
+        let account = self
+            .resolve_account(None, &crate::acp::claude_agent::LaunchChat::None)
+            .account_id;
+        let usage = self.accounts_usage().ok()?;
+        let read = usage
+            .into_iter()
+            .find(|usage| usage.account_id == account)?;
+        let fullest = read
+            .windows
+            .iter()
+            .map(|window| window.percent)
+            .reduce(f64::max)?;
+        Some((fullest, read.checked_at))
+    }
+
     /// Record the tier a `session/new` reply named for the Account the agent
     /// runs on. A reply without one clears it.
     pub fn record_session_tier(&self, auth: Option<AntigravityLaunchAuth>, tier: Option<String>) {

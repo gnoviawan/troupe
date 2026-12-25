@@ -188,6 +188,9 @@ fn only_creates_and_non_prompt_commands_enter_the_ledger() {
             "crew_group_send",
             "crew_turn_retry",
             "crew_turn_continue",
+            "crew_initiative_set",
+            "crew_look_save",
+            "crew_idea_start",
             "device_set_can_approve",
         ])
     );

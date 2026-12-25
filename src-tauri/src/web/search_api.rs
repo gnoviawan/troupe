@@ -33,6 +33,7 @@ use serde::Deserialize;
 
 use crate::commands::search_dirs::{root_prefix_for, start_dir_search};
 use crate::commands::search_file_hits::{collect_file_hits, FileHitWalk};
+use crate::commands::search_rg::rg_start_error;
 use crate::commands::{
     build_file_name_search_args, build_search_args, configure_background_command, detect_rg_path,
     reap_rg_child_after_stdout, resolve_rg_path, search_processes, validated_search_root,
@@ -42,6 +43,8 @@ use crate::commands::{
 use crate::web::fs_api::{check_local_only, IpcBody};
 use crate::web::git_api::ensure_within_project_boundary;
 use crate::web::ws::AppState;
+
+pub use crate::commands::search_rg::warn_if_rg_missing;
 
 /// `GET /search/rg-info` — return the resolved ripgrep binary info. Reuses
 /// `crate::commands::resolve_rg_path` (same function the
@@ -65,7 +68,7 @@ pub async fn rg_info(State(_state): State<AppState>) -> impl IntoResponse {
 /// logic as the desktop `search_content` command: `validated_search_root` +
 /// `build_search_args` + `detect_rg_path` + JSON output parsing. Returns
 /// `IpcBody::ok(FileSearchResponse)` or
-/// `IpcBody::err(msg, "SEARCH_ERROR" | "PATH_VALIDATION_FAILED")`.
+/// `IpcBody::err(msg, "SEARCH_ERROR" | "RG_NOT_INSTALLED" | "PATH_VALIDATION_FAILED")`.
 pub async fn content(
     State(state): State<AppState>,
     Json(req): Json<SearchContentRequest>,
@@ -169,12 +172,7 @@ pub async fn content(
             configure_background_command(&mut rg_command);
             let output = match rg_command.output() {
                 Ok(o) => o,
-                Err(e) => {
-                    return Err((
-                        format!("rg spawn failed (path: {}): {}", rg_path, e),
-                        "SEARCH_ERROR",
-                    ))
-                }
+                Err(e) => return Err(rg_start_error(&rg_path, &e, "SEARCH_ERROR")),
             };
 
             let code = output.status.code();
@@ -312,7 +310,7 @@ pub async fn content(
 ///
 /// Error codes mirror the desktop stream's `done` event codes:
 /// `QUERY_TOO_LONG`, `PATH_VALIDATION_FAILED`, `OUTSIDE_PROJECT_ROOT`,
-/// `SEARCH_ERROR`.
+/// `RG_NOT_INSTALLED`, `SEARCH_ERROR`.
 pub async fn file_names(
     State(state): State<AppState>,
     Query(req): Query<SearchFileNamesQuery>,
@@ -408,7 +406,7 @@ pub async fn file_names(
             configure_background_command(&mut rg_command);
             let mut child = rg_command
                 .spawn()
-                .map_err(|e| (format!("rg spawn failed: {e}"), "SEARCH_ERROR"))?;
+                .map_err(|e| rg_start_error(&rg_path, &e, "SEARCH_ERROR"))?;
             let stdout = child
                 .stdout
                 .take()

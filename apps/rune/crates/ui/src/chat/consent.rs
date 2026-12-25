@@ -74,6 +74,8 @@ pub(super) fn answers<S: 'static>(t: &Tokens, ticket: &Value, prefix: &str, name
         };
         let glyph = if weight == Weight::Refuse { &i::SHIELD_ALERT } else { &i::SHIELD_CHECK };
         let button = answer(t, name(option), weight, phone).wrap().icon(glyph).disabled(!armed).build(t).key(format!("{prefix}-{option}"));
+        // The corner's card sits over an open dialog, whose field keeps the keyboard through a press.
+        let button = button.preserve_focus_on_press(true);
         if !armed {
             // Takes the press and does nothing, as a disabled button does, so it never falls
             // through to what is under the card.
