@@ -9,7 +9,6 @@ use model::ssh::messages;
 use model::ssh::sftp::Entry;
 use rune::{El, Tx, col, el, icon, row, text, text_input};
 use theme::Tokens;
-use ui::ThinBar as _;
 use ui::overlay::Modal;
 use ui::type_::{MONO_XS, MONO_XS_MEDIUM, TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_SEMIBOLD, mono};
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -143,8 +142,7 @@ pub fn explorer(s: &State, t: &'static Tokens, conn: &str, host: &str) -> El {
         .on_drop_files(move |s: &mut State, files: &[std::path::PathBuf], _tx: &mut Tx| {
             let locals = files.iter().map(|f| f.to_string_lossy().into_owned()).collect();
             s.sftp_upload(&drop_conn, locals);
-        })
-        .thin_bar(t);
+        });
     col()
         .key("sftp-explorer")
         .w(360.0)
