@@ -134,6 +134,12 @@ data class ComposerDraft(
     fun pick(from: Int, to: Int, token: PromptToken): ComposerDraft =
         replace(from, to, token.label + " ", listOf(DraftToken(0, token.label.length, token)))
 
+    /** [token] and a space after everything typed, spaced from the word or pill before it. */
+    fun pickAtEnd(token: PromptToken): ComposerDraft {
+        val gap = if (text.isEmpty() || text.last().isWhitespace()) "" else " "
+        return replace(text.length, text.length, gap + token.label + " ", listOf(DraftToken(0, token.label.length, token).shift(gap.length)))
+    }
+
     /** [insert] at the selection, replacing it, with the caret after it. */
     fun insert(insert: String): ComposerDraft = replace(minOf(selectionStart, selectionEnd), maxOf(selectionStart, selectionEnd), insert)
 

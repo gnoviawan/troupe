@@ -330,6 +330,56 @@ class ComposerMenusViewModelTest {
     }
 
     @Test
+    fun aMentionFromFilesGoesAfterWhatIsAlreadyInTheDraft() = runTest(main.dispatcher) {
+        val vm = LauncherViewModel(FakeSessions(FakeWorkspace()))
+        backgroundScope.launch { vm.state.collect {} }
+        val guide = FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md")
+        val readme = FileMention("README.md", "/src/troupe-web/README.md")
+        val photo = PendingAttachment.Image("p1", "shot.jpg", "image/jpeg", "aGk=")
+        vm.open("p-web")
+        runCurrent()
+        vm.onEvent(LauncherEvent.Assist(AssistEvent.Attach(photo)))
+        runCurrent()
+        vm.onEvent(LauncherEvent.DraftChanged(vm.state.value.draft.withText("Compare")))
+        runCurrent()
+        vm.mention("p-web", guide)
+        runCurrent()
+        assertEquals("Compare guide.md ", vm.state.value.draft.text)
+        vm.mention("p-web", readme)
+        runCurrent()
+        val draft = vm.state.value.draft
+        assertEquals("Compare guide.md README.md ", draft.text)
+        assertEquals(listOf(guide.token, readme.token), draft.tokens.map { it.token })
+        assertEquals("the caret is ready to type on", draft.text.length, draft.caret)
+        assertEquals(listOf<PendingAttachment>(photo), draft.attachments)
+    }
+
+    @Test
+    fun aMentionFromAnotherProjectKeepsTheDraftAndBothLinksWork() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = LauncherViewModel(FakeSessions(ws))
+        backgroundScope.launch { vm.state.collect {} }
+        vm.mention("p-web", FileMention("docs/guide.md", "/src/troupe-web/docs/guide.md"))
+        runCurrent()
+        vm.onEvent(LauncherEvent.DraftChanged(vm.state.value.draft.withText("guide.md should match")))
+        runCurrent()
+        vm.mention("p-api", FileMention("README.md", "/src/billing-api/README.md"))
+        runCurrent()
+        assertEquals("p-api", vm.state.value.projectId)
+        assertEquals("guide.md should match README.md ", vm.state.value.draft.text)
+
+        vm.onEvent(LauncherEvent.Launch)
+        runCurrent()
+        assertEquals("p-api", ws.newChats.single().first?.id?.value)
+        val wire = ws.newChatBlocks.single()!!.wire
+        assertEquals(ContentBlock.Text("(guide.md) should match (README.md)"), wire.first())
+        assertEquals(
+            listOf("file:///src/troupe-web/docs/guide.md", "file:///src/billing-api/README.md"),
+            wire.filterIsInstance<ContentBlock.ResourceLink>().map { it.uri },
+        )
+    }
+
+    @Test
     fun theTitleAndTheNewChatDraftNeverShowAPillsHiddenCharacters() {
         val draft = ChatMapping.newChatDraft("$command it", "$command the diff with $skillPill")!!
         assertEquals("Pick up from the chat \"/review it\". Its last prompt was:\n\n> /review the diff with (bmad-build)\n\n", draft)

@@ -36,6 +36,31 @@ if [ ${#flows[@]} -eq 0 ] || [ -z "${flows[*]// /}" ]; then
   done
 fi
 
+# The crash and "isn't responding" dialogs on screen. Their window titles name the process
+# (AOSP AppErrorDialog.java, AppNotRespondingDialog.java).
+error_dialogs() {
+  adb shell dumpsys window windows | tr -d '\r' | grep -oE 'Application (Error|Not Responding): [^ }]+' | sort -u
+}
+
+# Closes the error dialogs of system apps. CLOSE_SYSTEM_DIALOGS also ends each hung app, as "Close app"
+# does (AppNotRespondingDialog.closeDialog), and the launcher starts again by itself. It reaches every
+# open dialog, so one of the app under test keeps them all: that fault has to fail the flows.
+clear_system_error_dialogs() {
+  local open
+  for _ in $(seq 1 10); do
+    open="$(error_dialogs)"
+    [ -n "$open" ] || { echo "No error dialog on screen"; return 0; }
+    if grep -qF ": $APP_ID" <<<"$open"; then
+      echo "::warning::Left open, the app under test has an error dialog: ${open//$'\n'/; }"
+      return 0
+    fi
+    echo "Closing ${open//$'\n'/; }"
+    adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
+    sleep 2
+  done
+  echo "::warning::System error dialogs would not close: ${open//$'\n'/; }"
+}
+
 echo "::group::Start the server fixture"
 rm -f "$OUT/fixture-ready"
 bun "$HERE/server-fixture.ts" >"$OUT/fixture.log" 2>&1 &
@@ -54,10 +79,12 @@ echo "::endgroup::"
 echo "::group::Install the app"
 adb wait-for-device
 # A slow emulator can raise "isn't responding" dialogs for system apps (the launcher) that
-# cover the app under test. Hide them (Settings.Global.HIDE_ERROR_DIALOGS) and unlock.
+# cover the app under test. Hide new ones (Settings.Global.HIDE_ERROR_DIALOGS), unlock, and
+# close one that came up before that.
 adb shell settings put global hide_error_dialogs 1 || true
 adb shell input keyevent 82 || true
 adb install -r -g "$APK"
+clear_system_error_dialogs
 echo "::endgroup::"
 
 printf 'flow\tresult\tseconds\n' >"$OUT/results.tsv"

@@ -1,6 +1,6 @@
 # From Home: opens New chat on alpha-app with an empty prompt. Home's composer starts chats itself,
 # so New chat is reached the way a file is: "Mention in chat" in the Files tab. The file arrives as a pill
-# (new-chat-from-files.png) and goes again.
+# (new-chat-from-files.png) and goes again. It joins a prompt typed on Home, so leave that one empty.
 appId: ${APP_ID}
 ---
 - tapOn: "alpha-app, \\d+ chats?"
@@ -33,3 +33,6 @@ appId: ${APP_ID}
     timeout: 10000
 - takeScreenshot: new-chat-from-files
 - eraseText: 30
+- extendedWaitUntil:
+    visible: "Ask anything…"
+    timeout: 5000
