@@ -267,7 +267,7 @@ impl State {
             && self.crew_ui.role.opened != host
             && !self.crew_ui.role.unanswered.contains_key(id)
         {
-            self.crew_ui.role.edit = TextEdit::new(&host);
+            self.crew_ui.role.edit.replace_text(&host);
             self.crew_ui.role.opened = host;
             changed = true;
         }
@@ -760,7 +760,7 @@ impl State {
                         self.crew_ui.memory.add_error = None;
                     }
                     if pending == MemoryPending::Add {
-                        self.crew_ui.memory.add = TextEdit::default();
+                        self.crew_ui.memory.add.clear();
                     }
                     self.crew_ui.memory.status = MemoryStatus::Ready(view);
                 }

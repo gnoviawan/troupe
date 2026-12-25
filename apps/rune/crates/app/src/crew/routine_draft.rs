@@ -231,9 +231,9 @@ impl Draft {
         self.slots(routine, self.opened.as_ref().is_some_and(|old| old.starts == stored.starts));
         self.stand(routine);
         self.revision = routine.revision;
-        self.name = TextEdit::new(&stored.name);
+        self.name.replace_text(&stored.name);
         self.named = true;
-        self.message = TextEdit::new(&stored.message);
+        self.message.replace_text(&stored.message);
         self.missed = stored.missed;
         self.show_starts(&stored.starts, routine);
         self.opened = Some(stored);
@@ -346,9 +346,9 @@ impl Draft {
     }
 
     fn show(&mut self, when: When) {
-        self.time = TextEdit::new(&format!("{:02}:{:02}", when.hour, when.minute));
-        self.dates = TextEdit::new(&when::dates_text(&when.dates));
-        self.every = TextEdit::new(&when.every.to_string());
+        self.time.replace_text(format!("{:02}:{:02}", when.hour, when.minute));
+        self.dates.replace_text(when::dates_text(&when.dates));
+        self.every.replace_text(when.every.to_string());
         self.when = when;
     }
 
@@ -393,14 +393,14 @@ impl Draft {
             typed
         };
         if !keeps(&["name"], self.name.text != old.name, new.name != old.name && new.name != self.name.text) {
-            self.name = TextEdit::new(&new.name);
+            self.name.replace_text(&new.name);
         }
         if !keeps(start.as_slice(), started, restarted) {
             self.show_starts(&new.starts, routine);
         }
         let typed = self.message.text != old.message;
         if !keeps(&["message"], typed, new.message != old.message && new.message != self.message.text) {
-            self.message = TextEdit::new(&new.message);
+            self.message.replace_text(&new.message);
         }
         let typed = self.missed != old.missed;
         if !keeps(&["asleep setting"], typed, new.missed != old.missed && new.missed != self.missed) {
@@ -556,7 +556,7 @@ impl Draft {
             self.message.amend_text(clipped);
         }
         if !self.named {
-            self.name = TextEdit::new(&name_from(&self.message.text));
+            self.name.replace_text(name_from(&self.message.text));
         }
     }
 

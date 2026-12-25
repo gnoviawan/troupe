@@ -4,7 +4,7 @@
 use client::ws::{Command, Output};
 use model::crew::CrewPage;
 use model::crew_groups::Change;
-use rune::{Runtime, TextEdit};
+use rune::{Key, KeyEvent, Mods, Runtime, TextEdit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, WsWatchName};
 
@@ -329,6 +329,9 @@ fn unsaved_words_are_there_after_looking_elsewhere() {
 fn a_group_is_renamed_from_its_page() {
     let mut rt = runtime_with(about(), DESKTOP);
     tap(&mut rt, "crew-group-rename");
+    rt.key(KeyEvent { key: Key::Text("x".into()), mods: Mods::default() });
+    let typed = rt.state.crew_ui.groups.name.as_ref().map(|edit| edit.text.clone());
+    assert_ne!(typed.as_deref(), Some("Shop team"), "the name takes the keyboard when it opens");
     update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new("   ")));
     assert!(disabled(&rt, "crew-group-rename-save"), "a group has a name");
     update(&mut rt, |s| s.crew_ui.groups.name = Some(TextEdit::new(" Front shop ")));
