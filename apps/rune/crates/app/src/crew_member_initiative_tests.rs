@@ -135,6 +135,9 @@ fn the_tab_is_whole_on_both_sizes_and_reads_the_view_the_page_already_watches() 
         for part in ["crew-initiative-levels", "crew-initiative-looks", "crew-initiative-when", "crew-initiative-limits"] {
             assert!(present(&rt, part), "{part} at {size:?}");
         }
+        for help in rt.elements().iter().filter(|e| e.key.as_deref() == Some("description")) {
+            assert!(help.rect[0] + help.rect[2] <= size.0, "{:?} runs out of the page at {size:?}", help.text);
+        }
         assert!(!present(&rt, "crew-initiative-level-act"), "the host does not offer Act");
         assert!(!present(&rt, "crew-initiative-muted"), "nothing is muted");
     }

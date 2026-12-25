@@ -61,7 +61,7 @@ fn a_new_source_needs_an_app_a_tool_its_details_and_a_look_that_found_a_list() {
     assert_eq!(source.arguments, [NamedTemplate { name: "folder".into(), value: "INBOX".into() }]);
     assert_eq!((source.items.as_str(), source.key.as_str()), ("{{result.messages}}", "{{item.id}}"));
     assert_eq!(source.time.as_deref(), Some("{{item.received_at}}"));
-    assert_eq!(picker.found_words("Mia").as_deref(), Some("12 there now. Only new ones start this."));
+    assert_eq!(picker.found_words("Mia").as_deref(), Some("12 there now. Only new ones count."));
     picker.fill("folder", "Orders");
     assert_eq!(needs(&picker), Part::Look, "another folder has other items");
 }

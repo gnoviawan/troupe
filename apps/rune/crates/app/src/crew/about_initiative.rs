@@ -169,14 +169,16 @@ impl Draw<'_> {
         let on = self.x.level == level;
         let (name, says) = (level.label(), level_words(level));
         let (big, small) = if self.phone { (15.0, 13.0) } else { (14.0, 12.0) };
+        // The picked card's edge is drawn inside its box, so the words stay where they were.
+        let edge = if on { 1.5 } else { 0.0 };
         let out = col()
             .key(format!("crew-initiative-level-{}", name.to_lowercase().replace(' ', "-")))
             .role("radio")
             .label(if says.is_empty() { name.to_owned() } else { format!("{name}. {says}") })
             .checked(on)
             .min_h(if self.phone { 64.0 } else { 80.0 })
-            .px(14.0)
-            .py(12.0)
+            .px(14.0 - edge)
+            .py(12.0 - edge)
             .gap(2.0)
             .radius(10.0)
             .fill(c.card)
@@ -184,7 +186,7 @@ impl Draw<'_> {
             .child(text(name).font(sans(big, 500.0, 20.0)).color(c.foreground))
             .child(text(says).font(sans(small, 400.0, if self.phone { 18.0 } else { 16.0 })).color(c.muted_foreground).wrap());
         let out = if self.phone { out.w_full() } else { out.w(0.0).grow(1.0).min_w(0.0) };
-        let out = shadows(out.border(if on { 1.5 } else { 1.0 }, if on { c.foreground } else { c.border }), &self.t.shadows.shadow_control);
+        let out = if on { out.border(edge, c.foreground) } else { shadows(out, &self.t.shadows.shadow_control) };
         if self.locked || level == Level::Unknown {
             return out.disabled(true).opacity(0.6);
         }
