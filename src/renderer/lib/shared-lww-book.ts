@@ -31,12 +31,19 @@ function merge(from: unknown, theirs: unknown, ours: unknown): Record<string, un
   return out
 }
 
-/** `sent` with each field that changed on the host since `held`: that value stands. */
+/**
+ * `sent` with each field that changed on the host since `held`: that value, or
+ * its removal, stands. A field that another device changed and set back looks
+ * untouched, so `sent` wins there.
+ */
 function uncontested(held: Record<string, unknown>, now: unknown, sent: unknown): unknown {
   if (!isRecord(now) || !isRecord(sent)) return sent
   const out = { ...sent }
   for (const [field, value] of Object.entries(now)) {
     if (!(field in held) || !deepEqual(held[field], value)) out[field] = value
+  }
+  for (const field of Object.keys(held)) {
+    if (!(field in now)) delete out[field]
   }
   return out
 }
@@ -66,6 +73,29 @@ export class SharedLwwBook {
     const from = this.page.get(key)
     this.page.set(key, data)
     return from
+  }
+
+  /**
+   * The page asks to store `data` while its debounced write of `waiting`, built
+   * from `from`, has not gone out. Returns what to store instead of both.
+   */
+  takeOver(
+    key: string,
+    waiting: unknown,
+    from: unknown,
+    data: unknown
+  ): { from: unknown; data: unknown } {
+    const shown = this.take(key, data)
+    // Built on the waiting record: its changes and these count from `from`.
+    if (shown === waiting) return { from, data }
+    // Another device's change was shown in between: each counts from its own.
+    const over = merge(shown, merge(from, shown, waiting), data)
+    return { from: shown, data: over ?? data }
+  }
+
+  /** `data`, built from `from`, will never be stored: the next write doesn't build on it. */
+  refused(key: string, from: unknown, data: unknown): void {
+    if (this.page.get(key) === data) this.set(this.page, key, from)
   }
 
   /** The last write failed, so the key must be read before the next one. */

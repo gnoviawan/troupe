@@ -148,6 +148,21 @@ async function onTheWire(): Promise<void> {
   while (host.wire.length === 0) await idle()
 }
 
+/** A live watch; `show` delivers what the host holds. */
+function watched(): { show: () => void } {
+  let handlers: WatchHandlers<StoreWatchState, StoreWatchState> | undefined
+  mockTransport.watches = {
+    subscribe: (_name: string, given: typeof handlers) => {
+      handlers = given
+      return () => undefined
+    }
+  }
+  return {
+    show: () =>
+      handlers?.onDelta?.({ exists: true, value: { _version: 1, data: host.record } } as never)
+  }
+}
+
 function createApi(): WebPersistenceApi {
   return createWebPersistenceApi({
     url: 'ws://host/ws',
@@ -214,7 +229,7 @@ describe('shared/lww writes', () => {
     expect(host.record).toEqual({ mine: 1 })
   })
 
-  it('saves what a refused write changed with the next one', async () => {
+  it('saves what a refused write changed once the record fits', async () => {
     host.set('mine', 1)
     const api = createApi()
     await readFirst(api)
@@ -223,6 +238,57 @@ describe('shared/lww writes', () => {
     void api.write(KEY, { mine: 2, big: '' })
     await settle()
     expect(host.record).toEqual({ mine: 2, big: '' })
+  })
+
+  it('does not bring a refused field back into a later write', async () => {
+    host.set('mine', 1)
+    const api = createApi()
+    const frames = watched()
+    api.watchShared(KEY, () => undefined)
+    await readFirst(api)
+    const big = 'x'.repeat(STORE_VALUE_MAX_BYTES)
+    expect((await api.write(KEY, { mine: 1, big })).success).toBe(false)
+    host.set('theirs', 5)
+    frames.show()
+    const saved = api.write(KEY, { mine: 2, theirs: 5 })
+    await settle()
+    expect((await saved).success).toBe(true)
+    expect(host.record).toEqual({ mine: 2, theirs: 5 })
+  })
+
+  it('leaves out a field another device removed while a write failed', async () => {
+    host.set('x', 0)
+    host.set('y', 0)
+    const api = createApi()
+    await readFirst(api)
+    void api.write(KEY, { x: 1, y: 0 })
+    await onTheWire()
+    host.drop(0)
+    host.revision += 1
+    host.record = { y: 0 }
+    host.revisions.x = host.revision
+    void api.write(KEY, { x: 1, y: 1 })
+    await settle()
+    expect(host.record).toEqual({ y: 1 })
+  })
+
+  it("keeps a choice made after another device's change showed during a debounce", async () => {
+    host.set('a', 0)
+    host.set('b', 0)
+    host.set('c', 0)
+    const api = createApi()
+    const frames = watched()
+    api.watchShared(KEY, () => undefined)
+    await readFirst(api)
+    void api.write(KEY, { a: 0, b: 1, c: 0 })
+    void api.writeDebounced(KEY, { a: 1, b: 1, c: 1 })
+    host.set('a', 2)
+    await settle()
+    frames.show()
+    void api.writeDebounced(KEY, { a: 0, b: 1, c: 0 })
+    void api.flushPendingWrites()
+    await settle()
+    expect(host.record).toEqual({ a: 0, b: 1, c: 1 })
   })
 
   it('counts the changes of debounced writes from before the first of them', async () => {
@@ -257,13 +323,7 @@ describe('shared/lww writes', () => {
   })
 
   it("shows another device's change that a write's reply told of first", async () => {
-    let handlers: WatchHandlers<StoreWatchState, StoreWatchState> | undefined
-    mockTransport.watches = {
-      subscribe: (_name: string, given: typeof handlers) => {
-        handlers = given
-        return () => undefined
-      }
-    }
+    const frames = watched()
     host.set('mine', 1)
     host.set('theirs', 1)
     const api = createApi()
@@ -273,7 +333,7 @@ describe('shared/lww writes', () => {
     host.set('theirs', 2)
     void api.write(KEY, { mine: 2, theirs: 1 })
     await settle()
-    handlers?.onDelta?.({ exists: true, value: { _version: 1, data: host.record } } as never)
+    frames.show()
     expect(changes).toEqual([{ exists: true, data: { mine: 2, theirs: 2 } }])
   })
 

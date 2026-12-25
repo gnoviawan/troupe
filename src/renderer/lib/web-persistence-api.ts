@@ -53,7 +53,9 @@ const CURRENT_VERSION = STORED_VALUE_VERSION
 interface PendingDebounceEntry {
   timer: ReturnType<typeof setTimeout> | null
   data: unknown
-  /** The shared record the first of these writes was built from. */
+  /** The newest value the page asked to store; `data` can hold older changes as well. */
+  asked: unknown
+  /** The shared record the changes in `data` count from. */
   from: unknown
   resolvers: ((result: IpcResult<void>) => void)[]
 }
@@ -430,9 +432,13 @@ export function createWebPersistenceApi(opts?: {
     return ok()
   }
 
-  /** The record the page built `data` from, for a shared/lww key. */
-  function builtFrom(logicalKey: string, data: unknown): unknown {
-    return scopeOf(logicalKey) === 'sharedLww' ? lww.take(logicalKey, data) : undefined
+  /** `data` as it goes over a debounced write of the key, and the shared record it is built from. */
+  function overPending<T>(logicalKey: string, data: T): { from: unknown; data: T } {
+    if (scopeOf(logicalKey) !== 'sharedLww') return { from: undefined, data }
+    const waiting = pendingDebounce.get(logicalKey)
+    if (!waiting) return { from: lww.take(logicalKey, data), data }
+    const next = lww.takeOver(logicalKey, waiting.asked, waiting.from, data)
+    return { from: next.from, data: next.data as T }
   }
 
   async function persist<T>(
@@ -440,11 +446,10 @@ export function createWebPersistenceApi(opts?: {
     data: T,
     writeOpts?: PersistenceWriteOpts
   ): Promise<IpcResult<void>> {
-    // The debounced write this one supersedes was built from an older record.
-    const superseded = pendingDebounce.get(logicalKey)
-    const taken = builtFrom(logicalKey, data)
-    const from = superseded ? superseded.from : taken
-    return flushOrSupersede(logicalKey, () => sendWrite(logicalKey, data, from, writeOpts))
+    const next = overPending(logicalKey, data)
+    return flushOrSupersede(logicalKey, () =>
+      sendWrite(logicalKey, next.data, next.from, writeOpts)
+    )
   }
 
   /** Tells every error listener about a failed write; returns `result` unchanged. */
@@ -497,11 +502,8 @@ export function createWebPersistenceApi(opts?: {
         'STORE_VALUE_TOO_LARGE',
         `value for ${logicalKey} is ${size} bytes (max ${STORE_VALUE_MAX_BYTES})`
       )
-      if (scope !== 'sharedLww') return Promise.resolve(refused)
-      return serialized(logicalKey, async () => {
-        lww.unsent(logicalKey, lww.toSend(logicalKey, from, data))
-        return refused
-      })
+      lww.refused(logicalKey, from, data)
+      return Promise.resolve(refused)
     }
     return serialized(logicalKey, async () => {
       await rehydrateDeviceKey(logicalKey)
@@ -550,7 +552,8 @@ export function createWebPersistenceApi(opts?: {
       if (kind) settleCas(kind, intent, result)
       if (!result.success) {
         watchTracker.sendSettled(hostKey, null)
-        if (scope === 'sharedLww') lww.failed(logicalKey, sent)
+        if (result.code === 'STORE_VALUE_TOO_LARGE') lww.refused(logicalKey, from, data)
+        else if (scope === 'sharedLww') lww.failed(logicalKey, sent)
         return result
       }
       const reply = result.data
@@ -680,18 +683,21 @@ export function createWebPersistenceApi(opts?: {
     async writeDebounced<T>(key: string, data: T): Promise<IpcResult<void>> {
       return new Promise((resolve) => {
         const existing = pendingDebounce.get(key)
-        const from = builtFrom(key, data)
+        const next = overPending(key, data)
         if (existing) {
           if (existing.timer) clearTimeout(existing.timer)
-          existing.data = data
+          existing.data = next.data
+          existing.asked = data
+          existing.from = next.from
           existing.resolvers.push(resolve)
           existing.timer = setTimeout(() => void flushEntry(key, existing), DEBOUNCE_MS)
           return
         }
         const entry: PendingDebounceEntry = {
           timer: null,
-          data,
-          from,
+          data: next.data,
+          asked: data,
+          from: next.from,
           resolvers: [resolve]
         }
         pendingDebounce.set(key, entry)
