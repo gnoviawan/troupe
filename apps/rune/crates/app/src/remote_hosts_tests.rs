@@ -309,6 +309,7 @@ fn resolve_web_base_url_selects_saved_host_route_and_blocks_mixed_content_on_htt
 fn a_thread_window_leaves_the_saved_computers_to_the_main_window() {
     let _lock = STORE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let root = std::env::temp_dir().join(format!("troupe-popout-hosts-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
     crate::remote_hosts::store::override_file(Some(root.join("remote").join("client.json")));
     let reply = client::ws::AuthenticatedReply { host: Some(auth_host()), routes: Some(vec![lan()]), ..Default::default() };
     let now = crate::ids::now_ms() as u64;

@@ -159,7 +159,7 @@ impl State {
             Some(Tab::AgentChat { session_id, .. }) if self.window_watched() => Some(session_id),
             // The user looks at a chat in its own window: this one is not in front then.
             #[cfg(not(target_arch = "wasm32"))]
-            _ => crate::thread_window::native::watched(&self.host_switcher.active_host_id),
+            _ => crate::thread_window::native::watched(self),
             #[cfg(target_arch = "wasm32")]
             _ => None,
         };

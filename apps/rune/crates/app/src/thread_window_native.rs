@@ -37,13 +37,23 @@ struct ChatKey {
 
 impl ChatKey {
     fn new(s: &State, session: &str) -> Self {
-        Self { host: s.host_switcher.active_host_id.clone(), session: session.to_owned() }
+        Self { host: host_key(s), session: session.to_owned() }
     }
 
     /// The chat of the thread window `s` is; none in the main window.
     fn of_window(s: &State) -> Option<Self> {
         let Route::ThreadWindow(session) = &s.route else { return None };
         Some(Self::new(s, session))
+    }
+}
+
+/// The computer `s` shows. A server reached by a plain URL keeps the local id until it names
+/// itself, and an old one never does, so its address tells it from this computer.
+fn host_key(s: &State) -> String {
+    let id = &s.host_switcher.active_host_id;
+    match &s.first_run.config {
+        Some(config) if id == LOCAL_HOST_ID => format!("{id} {}", config.base_url),
+        _ => id.clone(),
     }
 }
 
@@ -57,7 +67,8 @@ thread_local! {
     static OPEN: RefCell<BTreeMap<ChatKey, Open>> = const { RefCell::new(BTreeMap::new()) };
     /// The chat of the thread window in front.
     static WATCHED: RefCell<Option<ChatKey>> = const { RefCell::new(None) };
-    /// The thread windows of a removed computer, until they close ([`State::thread_window_ended`]).
+    /// The thread windows whose computer or chat was deleted, until they close
+    /// ([`State::thread_window_ended`]).
     static ENDED: RefCell<BTreeSet<ChatKey>> = const { RefCell::new(BTreeSet::new()) };
 }
 
@@ -70,8 +81,10 @@ pub(super) fn supported() -> bool {
     OPENER.get().is_some()
 }
 
-/// The chat of `host` the user looks at in its own window. The main window posts no notice for it.
-pub(crate) fn watched(host: &str) -> Option<String> {
+/// The chat of the computer `s` shows that the user looks at in its own window. The main window
+/// posts no notice for it.
+pub(crate) fn watched(s: &State) -> Option<String> {
+    let host = host_key(s);
     WATCHED.with_borrow(|w| w.as_ref().filter(|w| w.host == host).map(|w| w.session.clone()))
 }
 
@@ -82,9 +95,21 @@ pub fn close_all() {
 
 /// Ends the thread windows of a computer the user removed.
 pub(crate) fn end_host(host: &str) {
+    end(|key| key.host == host);
+}
+
+/// Ends the thread window of a chat the user deleted in the main window `s`.
+pub(crate) fn end_chat(s: &State, session: &str) {
+    if ChatKey::of_window(s).is_none() {
+        let chat = ChatKey::new(s, session);
+        end(|key| *key == chat);
+    }
+}
+
+fn end(gone: impl Fn(&ChatKey) -> bool) {
     OPEN.with_borrow(|open| {
-        for (key, window) in open.iter().filter(|(key, _)| key.host == host) {
-            log::info!("[thread-window] its computer was removed; closing");
+        for (key, window) in open.iter().filter(|(key, _)| gone(key)) {
+            log::info!("[thread-window] its chat was deleted or its computer removed; closing");
             ENDED.with_borrow_mut(|ended| ended.insert(key.clone()));
             window.handle.close();
         }
@@ -139,7 +164,9 @@ fn open_with(opener: Opener, s: &State, session: &str) -> OpenKind {
 /// first frame already has the theme and zoom.
 pub(super) fn state_for(s: &State, session: &str) -> Option<State> {
     let host = s.host_switcher.active_host_id.clone();
-    let mut config = s.config_for_host(&host).or_else(|| s.first_run.config.clone())?;
+    // Under the local id the live link is the truth: a plain URL may have replaced the launch's.
+    let live = s.first_run.config.clone();
+    let mut config = if host == LOCAL_HOST_ID { live } else { s.config_for_host(&host).or(live) }?;
     // A client of its own: two that share these would mint the same command ids.
     config.client_instance_id = format!("rune-{}", crate::ids::uuid());
     config.seed = crate::seed();
@@ -198,8 +225,8 @@ impl State {
         log::info!("[thread-window] closed");
     }
 
-    /// Whether this thread window's computer was removed. The native window closes a little
-    /// later; until then it must not write that computer's chats back to the disk.
+    /// Whether this thread window's chat was deleted or its computer removed. The native window
+    /// closes a little later; until then it must not write its chats back to the disk.
     pub(crate) fn thread_window_ended(&self) -> bool {
         ChatKey::of_window(self).is_some_and(|chat| ENDED.with_borrow(|ended| ended.contains(&chat)))
     }

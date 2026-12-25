@@ -72,11 +72,11 @@ fn only_a_thread_window_in_front_counts_as_watched() {
     (popped.notify.focused, popped.notify.visible) = (true, true);
     let mut rt = Runtime::new(popped, |_: &State, _: &mut rune::Cx<State>| rune::el(), (400.0, 400.0), Env::default());
     rt.update(|s, tx| s.thread_window_tick(tx));
-    assert_eq!(watched(&rt.state.host_switcher.active_host_id).as_deref(), Some("s1"));
-    assert_eq!(watched("another-host"), None, "the same id on another computer is another chat");
+    assert_eq!(watched(&rt.state).as_deref(), Some("s1"));
+    assert_eq!(watched(&on_host("another-host")), None, "the same id on another computer is another chat");
     // Focus leaves: the main window can look before this window polls again.
     rt.update(|s, tx| crate::notify::on_focus(s, false, tx));
-    assert_eq!(watched(&rt.state.host_switcher.active_host_id), None);
+    assert_eq!(watched(&rt.state), None);
 }
 
 #[test]
@@ -139,4 +139,30 @@ fn removing_a_computer_ends_its_windows_and_no_other() {
     popped.thread_window_closed();
     assert_eq!(open_with(opener, &a, "s1"), OpenKind::Opened, "paired again, the chat opens again");
     assert!(!popped.thread_window_ended());
+}
+
+/// The main window joined a server by a plain URL: the id stays the local one.
+#[test]
+fn a_server_joined_by_a_plain_url_is_not_this_computer() {
+    let local = on_host(LOCAL_HOST_ID);
+    let mut joined = on_host(LOCAL_HOST_ID);
+    joined.first_run.config.as_mut().expect("a config").base_url = "http://192.168.1.20:8080".into();
+    assert_eq!(open_with(opener, &local, "s1"), OpenKind::Opened);
+    assert_eq!(open_with(opener, &joined, "s1"), OpenKind::Opened, "not this computer's window");
+    let popped = state_for(&joined, "s1").expect("a state");
+    assert_eq!(popped.session.server, "http://192.168.1.20:8080", "it links to the server shown");
+    assert_eq!(open_with(opener, &popped, "s1"), OpenKind::Focused, "its own key is the same");
+}
+
+#[test]
+fn deleting_a_chat_ends_its_window_and_no_other() {
+    let s = on_host("host-a");
+    open_with(opener, &s, "s1");
+    open_with(opener, &s, "s2");
+    let (gone, kept) = (state_for(&s, "s1").expect("a state"), state_for(&s, "s2").expect("a state"));
+    end_chat(&s, "s1");
+    assert!(gone.thread_window_ended());
+    assert!(!kept.thread_window_ended());
+    end_chat(&kept, "s2");
+    assert!(!kept.thread_window_ended(), "a delete made in the window itself leaves it open");
 }
