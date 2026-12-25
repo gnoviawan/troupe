@@ -2,9 +2,9 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "09cc9964e12ab4b81ac3a2c3fc355ac1c71fcd77",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "01eb99508fb208b008126e66af3ae894aa734ad9",
         "src/renderer/stores/acp-store/helpers.ts": "aef2fea39ff41dc1408f73966416bb25da8c3489",
-        "src/renderer/stores/acp-store/shared-state.ts": "b707f23c8ff1636a85ec4526d3d396b9f266a2fc",
+        "src/renderer/stores/acp-store/shared-state.ts": "1fbe19a96ad5677dd7f7e6a60c7f7767bc07f512",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
@@ -15,7 +15,7 @@
         "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
-        "src/renderer/stores/acp-store/slices/prompt.ts": "0483470531f62dcc0057f5761014f0741b3aea10",
+        "src/renderer/stores/acp-store/slices/prompt.ts": "701a8b5853fa94ba1f354736dd7519d0bd1e2b84",
         "src/renderer/stores/acp-store/slices/agent.ts": "5c0fc7fa61d317399bf4d7041b70a52ca51d5150",
         "src/renderer/lib/browser-consent-api.ts": "653bc724d545e28af1b1a4b8e822138534f61acf",
         "src/renderer/stores/acp-store/host-session-reports.ts": "8ae4f30faff5eacf60c377f3e4913395e9d5ba3e",
@@ -26,7 +26,7 @@
         "src/renderer/stores/acp-store/model-catalog.ts": "26e2e5288c84945e77daba0f08fc419050d2e1bc",
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
-        "src/renderer/stores/acp-store/slices/session.ts": "393a71864d2a4791a5e652bfd8d84b19fd13412e",
+        "src/renderer/stores/acp-store/slices/session.ts": "a0461a2f4b9eec93d7df32866a1ea8185bc39f20",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
         "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
