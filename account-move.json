@@ -53,7 +53,7 @@
       }
     }
   },
-  "this PR at 51e9d22d9": {
+  "this PR at 4f23f325c": {
     "chat-0": {
       "accountPickedFor": "chat",
       "phoneGoesOn": 0,
@@ -159,9 +159,35 @@
           "This project now uses Work"
         ]
       }
+    },
+    "chat-1-late-close": {
+      "accountPickedFor": "chat",
+      "phoneGoesOn": 1,
+      "whileThePhoneRunsATurn": {
+        "agentsThatHoldTheChat": [
+          "old agent"
+        ],
+        "runningReplyOnScreen": true,
+        "stoppedCard": false,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      },
+      "end": {
+        "agentsThatHoldTheChat": [
+          "new agent 2"
+        ],
+        "nextPromptRunsOn": "new agent 2",
+        "answered": true,
+        "stoppedCard": false,
+        "refusals": 1,
+        "said": [
+          "Could not restart this chat on Work"
+        ]
+      }
     }
   },
-  "this PR at 51e9d22d9, on the server build of #3575": {
+  "this PR at 4f23f325c, on the server build of #3575": {
     "chat-1": {
       "accountPickedFor": "chat",
       "phoneGoesOn": 1,

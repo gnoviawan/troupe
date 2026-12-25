@@ -9,6 +9,7 @@
  *
  * OWN_ACCOUNT=1 gives the chat an account of its own before the desktop opens it.
  * SLOW_KILL=<ms> holds the answer to each `kill_agent` back, as an agent that takes long to exit does.
+ * SLOW_CLOSE=<ms> holds the answer to the first close of the chat back. The desktop waits 20 seconds for it.
  *
  * At the end the desktop sends a prompt. The agent that gets it is the one the chat runs on.
  *
@@ -19,8 +20,8 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
 const [bundle, port, out, mode, times] = [process.argv[2], Number(process.argv[3]), process.argv[4], process.argv[5], Number(process.argv[6])]
-const file = `${mode}-${times}`
-const { TROUPE_REPO: repo = '', TROUPE_SERVER: binary = '', SLOW_KILL: slowKill = '0', OWN_ACCOUNT: ownAccount = '' } = process.env
+const { TROUPE_REPO: repo = '', TROUPE_SERVER: binary = '', SLOW_KILL: slowKill = '0', SLOW_CLOSE: slowClose = '0', OWN_ACCOUNT: ownAccount = '' } = process.env
+const file = `${mode}-${times}${Number(slowClose) ? '-late-close' : ''}`
 for (const k of Object.keys(process.env))
   if (/^(TROUPE|TERMUL|GH_|GITHUB_|CLAUDE|ANTHROPIC|OPENAI|MODAL)/.test(k)) delete process.env[k]
 mkdirSync(out, { recursive: true })
@@ -103,7 +104,8 @@ try {
   let left = times
   let phoneTurn: Promise<void> | undefined
   const closes = new Set<string>()
-  const kills = new Set<string>()
+  const slow = new Map<string, number>()
+  let closesHeldBack = Number(slowClose) ? 1 : 0
   const refused: string[] = []
   const asks = new Map<string, string>()
   let promptedAgent: string | undefined
@@ -118,7 +120,8 @@ try {
       if (/^(close_session|kill_agent)$/.test(frame?.type)) asks.set(frame.id, frame.type)
       if (frame?.type === 'send_prompt' && p.sessionId === chat) promptedAgent = nameOf(p.agentId)
       if (frame?.type === 'close_session' && p.sessionId === chat) closes.add(frame.id)
-      if (frame?.type === 'kill_agent' && Number(slowKill)) kills.add(frame.id)
+      if (frame?.type === 'kill_agent' && Number(slowKill)) slow.set(frame.id, Number(slowKill))
+      if (frame?.type === 'close_session' && p.sessionId === chat && closesHeldBack-- > 0) slow.set(frame.id, Number(slowClose))
       // The new agent asks for the chat only when the phone's turn runs, as on a slow line.
       if (/^(resume|load)_session$/.test(frame?.type) && p.sessionId === chat && phoneTurn) await phoneTurn
       host.send(m)
@@ -136,23 +139,27 @@ try {
           if (closes.delete(frame.id)) phoneTurn = left-- > 0 ? goOn() : undefined
           if (s.includes('OWNED_BY_OTHER')) { refused.push(s); say('   the host refused the new agent') }
         } catch {}
-      const killed = [...kills].find((id) => s.includes(id))
-      if (!killed) return client.send(m)
-      kills.delete(killed)
-      setTimeout(() => client.send(m), Number(slowKill))
+      const held = [...slow].find(([id]) => s.includes(id))
+      if (!held) return client.send(m)
+      slow.delete(held[0])
+      setTimeout(() => client.send(m), held[1])
     })
   })
   const text = () => page.evaluate(() => (document.querySelector('[data-rune-a11y]') as HTMLElement)?.innerText ?? document.body.innerText)
-  const press = async (re: string) => {
-    const box = await page.evaluate((re: string) => {
+  const find = (re: string) =>
+    page.evaluate((re: string) => {
       const r = new RegExp(re)
       // The new-chat page lies over the chat, so its button is the last one.
       const e = [...document.querySelectorAll('[data-rune-a11y] *')].findLast((e) => r.test((e as any).ariaLabel ?? '') || r.test((e.textContent ?? '').trim()))
       const b = e?.getBoundingClientRect()
       return b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null
     }, re)
+  const press = async (re: string) => {
+    let box: Awaited<ReturnType<typeof find>> = null
+    await until(`something to press for ${re}`, 10_000, async () => (box = await find(re)) !== null)
+    await page.waitForTimeout(250)
+    box = (await find(re)) ?? box
     if (box) await page.mouse.click(box.x, box.y)
-    else say(`nothing to press for ${re}`)
     await page.waitForTimeout(500)
     return box !== null
   }
@@ -187,7 +194,7 @@ try {
   await press('^Work, Signed in$')
   // Closes the menu, and the new-chat page behind it.
   for (let i = 0; i < 2; i++) await page.keyboard.press('Escape').then(() => page.waitForTimeout(300))
-  if (times) await until('the refusal', 25_000, async () => refused.length > 0)
+  if (times) await until('the refusal', 25_000 + Number(slowClose), async () => refused.length > 0)
   if (times) await until('the running reply on the desktop', 10_000, async () => (await text()).includes(HOLD_REPLY))
   if (times) results.whileThePhoneRunsATurn = { agentsThatHoldTheChat: await owners(), runningReplyOnScreen: (await text()).includes(HOLD_REPLY), stoppedCard: /This chat stopped/.test(await text()), said: [...said] }
   if (times) say('the phone runs a turn', results.whileThePhoneRunsATurn)
