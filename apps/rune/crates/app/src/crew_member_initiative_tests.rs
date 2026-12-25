@@ -499,6 +499,23 @@ fn what_waits_goes_when_it_was_picked_over_the_newest_view() {
 }
 
 #[test]
+fn a_value_picked_while_ones_own_hides_another_devices_gives_way_to_it() {
+    let mut s = looking();
+    s.set_initiative("leo", Setting::LooksPerDay(13));
+    answer(&mut s, SET, Err((CLOSED, "")));
+    s.set_initiative("leo", Setting::LooksPerDay(13));
+    frame(&mut s, &[member("leo", &json!({"revision": 5, "maxLooksPerDay": 30}))]);
+    let looks = |s: &State| s.member_initiative("leo").expect("Leo").max_looks_per_day;
+    assert_eq!(looks(&s), 13, "30 is not on the page");
+    s.set_initiative("leo", Setting::LooksPerDay(14));
+    s.set_initiative("leo", Setting::LooksPerDay(15));
+    saved(&mut s, 4, &json!({"maxLooksPerDay": 13}));
+    assert_eq!(sent(&s, SET).len(), 2);
+    assert_eq!(looks(&s), 30);
+    assert_eq!(fault(&s, &Spot::Field(Field::LooksPerDay)).as_deref(), Some(CHANGED));
+}
+
+#[test]
 fn a_day_and_the_times_keep_what_the_other_says() {
     let mut s = looking();
     s.toggle_hours("leo");
