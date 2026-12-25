@@ -404,16 +404,19 @@ pub(super) fn append_record_then(
     *slot = None;
     // Record + newline in ONE write: a crash can no longer land between them,
     // and a failed (e.g. ENOSPC) partial write is rolled back to the last
-    // terminated record when the platform allows it; when the rollback is
-    // refused (Windows append-only handle) the tail is repaired inline.
+    // terminated record. When the rollback fails, the probe above repairs the
+    // tail on the next append.
     let mut bytes = serde_json::to_vec(record)?;
     bytes.push(b'\n');
     if let Err(error) = file.write_all(&bytes) {
-        let rolled_back = file.set_len(len).is_ok();
-        // A repair that ended the line of this record saved it: a retry would add it twice.
-        if rolled_back || repair_jsonl_torn_tail(&path) != Some(record.seq) {
-            return Err(error.into());
+        if file.set_len(len).is_err() {
+            // Windows does not truncate through an append handle.
+            let _ = fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .and_then(|log| log.set_len(len));
         }
+        return Err(error.into());
     }
     file.flush()?;
     *tails.slot(tool_event) = Some(len + bytes.len() as u64);

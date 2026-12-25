@@ -1,6 +1,7 @@
 //! Which agent may finalize a session writer, how a reopen claims one and
-//! gives it back when it fails, and how a writer that failed is healed: it is
-//! never handed on, a fresh writer must pass a durability probe first.
+//! gives it back when it fails, and how a writer that failed is healed: it
+//! saves what the disk refused, or a fresh writer that passed a durability
+//! probe replaces it.
 
 use super::*;
 
@@ -11,7 +12,7 @@ pub enum WriterClaim {
     /// This reopen installed a fresh writer that passed the probe.
     Installed,
     /// A writer was already installed and stays; `previous` owned it. It is
-    /// healthy, or it still waits for the disk to take its records.
+    /// healthy, or the disk still refuses what it has to save.
     Claimed { previous: Option<String> },
 }
 
@@ -20,14 +21,13 @@ impl SessionPersistence {
     ///
     /// A healthy installed writer is claimed for `owner`, so the late
     /// teardown of the agent that held it leaves it in place (see
-    /// [`Self::finalize_session_for`]). So is a failed one that still waits
-    /// for the disk, because only it has the records that the disk refused:
-    /// a caller that needs a healthy writer checks for one after this. Any
-    /// other failed writer is retired first (its failure is retained) and
-    /// replaced. A new writer must pass the durability probe, the index
-    /// write: when it passes, a retained failure stops refusing; when it
-    /// fails, the new writer is retired again so nothing broken stays
-    /// installed.
+    /// [`Self::finalize_session_for`]). So is a failed one that still cannot
+    /// flush, because it can hold records that no disk has: a caller that
+    /// needs a healthy writer checks for one after this. Any other failed
+    /// writer is retired first (its failure is retained) and replaced. A new
+    /// writer must pass the durability probe, the index write: when it passes,
+    /// a retained failure stops refusing; when it fails, the new writer is
+    /// retired again so nothing broken stays installed.
     pub async fn reopen_writer_for(
         &self,
         session_id: &str,
@@ -45,12 +45,12 @@ impl SessionPersistence {
     ) -> Result<WriterClaim> {
         if let Ok(runtime) = self.runtime(session_id) {
             let failed = || runtime.unhealthy.lock().is_some();
-            let waits = failed()
+            let refused = failed()
                 && !matches!(
                     self.flush_writer(&runtime, session_id).await,
                     Ok(()) | Err(SessionPersistenceError::WriterStopped)
                 );
-            if waits || !failed() {
+            if refused || !failed() {
                 let previous = runtime.owner.lock().clone();
                 if let Some(owner) = owner {
                     *runtime.owner.lock() = Some(owner.to_string());
@@ -97,8 +97,8 @@ impl SessionPersistence {
 
     /// Before `agent` takes a turn: replace the chat's writer when it failed
     /// and the disk takes writes again. While it takes none, the failed writer
-    /// stays, because it holds the records that the disk refused. The writer
-    /// of another agent that holds the chat stays too.
+    /// stays, because it can hold records that no disk has. The writer of
+    /// another agent that holds the chat stays too.
     pub(crate) async fn heal_writer_before_turn(&self, session_id: &str, agent: &str) {
         let failed = || {
             matches!(

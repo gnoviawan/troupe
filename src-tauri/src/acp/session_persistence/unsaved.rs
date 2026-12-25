@@ -9,8 +9,8 @@ use super::*;
 /// How long the writer waits for a command before it tries the disk again.
 const RETRY_AFTER: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 2_000 });
 
-/// How much of one chat waits in memory. What comes after that is lost, as every refused record
-/// was before: a disk that stays full must not take the host's memory too.
+/// How much of one chat waits in memory. A disk that stays full must not take the host's memory
+/// too.
 const LIMIT_BYTES: usize = if cfg!(test) {
     64 * 1024
 } else {
@@ -20,10 +20,13 @@ const LIMIT_BYTES: usize = if cfg!(test) {
 pub(super) struct Unsaved {
     session_id: String,
     pub(super) unhealthy: Arc<Mutex<Option<String>>>,
-    /// Oldest first. Later records wait behind these, even when the disk would take them, because
-    /// the log only accepts rising sequence numbers.
-    records: VecDeque<PersistedEventRecord>,
+    /// Oldest first, each with its size. Later records wait behind these, even when the disk would
+    /// take them, because the log only accepts rising sequence numbers.
+    records: VecDeque<(PersistedEventRecord, usize)>,
     bytes: usize,
+    /// A record did not fit into [`LIMIT_BYTES`]. Those after it are lost too until the disk takes
+    /// something, so the history gets one gap and not many.
+    over_limit: bool,
     /// `metadata.json` lacks a change.
     metadata: bool,
     /// The text that a refusal left in `unhealthy`. Another text there is a failure that writing
@@ -38,6 +41,7 @@ impl Unsaved {
             unhealthy,
             records: VecDeque::new(),
             bytes: 0,
+            over_limit: false,
             metadata: false,
             mark: None,
         }
@@ -59,23 +63,26 @@ impl Unsaved {
     }
 
     pub(super) fn push(&mut self, record: PersistedEventRecord) {
-        if self.records.is_empty() {
-            self.bytes = 0;
-        } else {
-            let within = self.bytes <= LIMIT_BYTES;
-            self.bytes += serde_json::to_vec(&record).map_or(0, |line| line.len());
-            if self.bytes > LIMIT_BYTES {
-                if within {
-                    log::warn!(
-                        "[acp-history] session {} has too much unsaved history; losing records from seq {}",
-                        crate::logging::redact_session_id(&self.session_id),
-                        record.seq
-                    );
-                }
-                return;
-            }
+        if self.over_limit {
+            return;
         }
-        self.records.push_back(record);
+        // Only a record that waits behind another one needs its size.
+        let size = if self.records.is_empty() {
+            0
+        } else {
+            serde_json::to_vec(&record).map_or(0, |line| line.len())
+        };
+        if self.bytes + size > LIMIT_BYTES {
+            self.over_limit = true;
+            log::warn!(
+                "[acp-history] session {} has too much unsaved history; losing records from seq {}",
+                crate::logging::redact_session_id(&self.session_id),
+                record.seq
+            );
+            return;
+        }
+        self.bytes += size;
+        self.records.push_back((record, size));
     }
 
     /// Write what waits, in order, up to the first thing the disk refuses.
@@ -85,7 +92,8 @@ impl Unsaved {
         metadata: &session_cache::CatalogEntry,
         tails: &mut TailState,
     ) -> Result<()> {
-        while let Some(record) = self.records.front() {
+        while let Some((record, size)) = self.records.front() {
+            let size = *size;
             #[cfg(test)]
             inner.refuse_when_full()?;
             let derived = session_cache::AppendedLogDerived::of(record);
@@ -101,6 +109,8 @@ impl Unsaved {
             }
             // Saved, or a record that the log can never take.
             self.records.pop_front();
+            self.bytes -= size;
+            self.over_limit = false;
             written?;
         }
         if self.metadata {
