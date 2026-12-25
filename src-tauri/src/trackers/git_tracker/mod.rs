@@ -139,7 +139,8 @@ impl GitState {
 ///
 /// Polls git status periodically and emits events when branch or status changes.
 /// Skips polling when the window is not visible to save resources.
-/// On Windows, uses CWD deduplication and throttling to reduce git.exe spawns.
+/// Terminals that share a cwd share one poll. On Windows, polls are also
+/// throttled to reduce git.exe spawns.
 pub struct GitTracker {
     terminal_states: Arc<RwLock<HashMap<String, GitState>>>,
     cwd_tracker: Option<Arc<CwdTracker>>,
@@ -299,16 +300,7 @@ impl GitTracker {
 
         #[cfg(target_os = "windows")]
         {
-            let cwd_states: HashMap<String, Vec<String>> = {
-                let states_read = self.terminal_states.read();
-                let mut map: HashMap<String, Vec<String>> = HashMap::new();
-                for (id, state) in states_read.iter() {
-                    map.entry(state.last_known_cwd.clone())
-                        .or_default()
-                        .push(id.clone());
-                }
-                map
-            };
+            let cwd_states = Self::terminals_by_cwd(&self.terminal_states);
 
             let now = Instant::now();
             for (cwd, terminal_ids) in cwd_states {
@@ -343,17 +335,9 @@ impl GitTracker {
 
         #[cfg(not(target_os = "windows"))]
         {
-            let terminals: Vec<(String, String)> = self
-                .terminal_states
-                .read()
-                .iter()
-                .map(|(id, state)| (id.clone(), state.last_known_cwd.clone()))
-                .collect();
-
-            for (terminal_id, cwd) in terminals {
+            for (cwd, terminal_ids) in Self::terminals_by_cwd(&self.terminal_states) {
                 let new_status = Self::check_status_internal(&cwd);
                 let new_branch = Self::check_branch_internal(&cwd);
-                let terminal_ids = vec![terminal_id.clone()];
                 let (branch_emits, status_emits) = Self::apply_git_results(
                     &self.terminal_states,
                     &terminal_ids,
@@ -361,15 +345,30 @@ impl GitTracker {
                     new_status,
                 );
 
-                for (_, branch) in branch_emits {
+                for (terminal_id, branch) in branch_emits {
                     Self::emit_branch_changed_static(&self.events, &terminal_id, &branch);
                 }
 
-                for (_, status) in status_emits {
+                for (terminal_id, status) in status_emits {
                     Self::emit_status_changed_static(&self.events, &terminal_id, &status);
                 }
             }
         }
+    }
+
+    /// The terminals in each cwd, so a poll runs git once per cwd and fans the
+    /// result out instead of running it once per terminal.
+    fn terminals_by_cwd(
+        states: &RwLock<HashMap<String, GitState>>,
+    ) -> HashMap<String, Vec<String>> {
+        let mut by_cwd: HashMap<String, Vec<String>> = HashMap::new();
+        for (id, state) in states.read().iter() {
+            by_cwd
+                .entry(state.last_known_cwd.clone())
+                .or_default()
+                .push(id.clone());
+        }
+        by_cwd
     }
 
     fn sync_terminal_cwds_from_tracker_direct(
