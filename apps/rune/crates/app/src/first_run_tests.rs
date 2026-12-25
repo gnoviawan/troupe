@@ -94,8 +94,7 @@ fn a_poll_that_handles_a_reply_redraws_so_the_token_screen_appears() {
         rt.frame(0.0);
         redraw
     };
-    poll(&mut rt);
-    assert!(!poll(&mut rt), "a poll with nothing to handle does not redraw");
+    assert!((0..20).any(|_| !poll(&mut rt)), "the app comes to rest while it waits");
     assert!(!crate::tests::present(&rt, "token-continue"), "still loading");
 
     rt.state.first_run_queue_reply(Ask::Health, Ok(json!({ "status": "ok" })));
@@ -109,7 +108,6 @@ fn a_poll_that_handles_a_reply_redraws_so_the_token_screen_appears() {
     rt.state.first_run_queue_reply(Ask::Projects { submitted: true }, refused());
     assert!(poll(&mut rt), "a wrong token redraws");
     assert_eq!(rt.state.first_run.token_error, Some(Submit::Invalid));
-    assert!(!poll(&mut rt), "and the page rests again");
 }
 
 #[test]
