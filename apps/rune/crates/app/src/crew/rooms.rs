@@ -528,6 +528,7 @@ impl State {
                 Ok(value) => {
                     // Stop answers with a count; the watch brings the stopped turns.
                     if let Some(turn) = value.as_ref().and_then(|v| v.get("turn")).filter(|turn| turn.is_object()) {
+                        self.crew_ui.hand_offs.stored(turn);
                         self.crew_ui.rooms.group_mut(&group).room.changed(&json!({"entries": [turn]}));
                     }
                 }
