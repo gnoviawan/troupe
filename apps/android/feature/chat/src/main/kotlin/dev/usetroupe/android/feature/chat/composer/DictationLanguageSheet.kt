@@ -127,7 +127,7 @@ private fun OwnLanguages(languages: VoiceLanguages, onPick: (String) -> Unit, on
                         DownloadState.Done, null -> "Dictate without a network"
                     },
                     icon = TroupeIcons.Download,
-                    enabled = state !is DownloadState.Running && state != DownloadState.Scheduled,
+                    enabled = state !is DownloadState.Running,
                     onClick = { onDownload(tag) },
                     modifier = Modifier.testTag("voice-download-$tag"),
                 )

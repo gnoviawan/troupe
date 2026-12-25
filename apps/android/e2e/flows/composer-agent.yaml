@@ -77,6 +77,20 @@ appId: ${APP_ID}
 # cancels.
 - tapOn: "Dictate"
 - extendedWaitUntil:
+    visible: "Dictation language, .*"
+    timeout: 10000
+# The app remembers the language, so a second run on the same device starts in Indonesian.
+- runFlow:
+    when:
+      visible: "Dictation language, Indonesian"
+    commands:
+      - tapOn: "Dictation language, Indonesian"
+      - extendedWaitUntil:
+          visible: "United States"
+          timeout: 10000
+      - waitForAnimationToEnd
+      - tapOn: "United States"
+- extendedWaitUntil:
     visible: "Dictation language, English"
     timeout: 10000
 - takeScreenshot: voice-listening

@@ -16,7 +16,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class DictationControllerTest {
     private class FakeEngine(
-        val support: SpeechSupport?,
+        var support: SpeechSupport?,
         override val canMix: Boolean = true,
         override val canDownload: Boolean = true,
     ) : SpeechEngine {
@@ -46,6 +46,14 @@ class DictationControllerTest {
         fun send(event: SpeechEvent) = sessions.last()(event)
     }
 
+    private class FakeMicrophone(override var granted: Boolean) : Microphone {
+        var askedAgain = 0
+        override fun ask() = Unit
+        override fun askAgain() {
+            askedAgain++
+        }
+    }
+
     private object AllowedMicrophone : Microphone {
         override val granted = true
         override fun ask() = Unit
@@ -59,7 +67,8 @@ class DictationControllerTest {
         engine: FakeEngine,
         phone: PhoneLanguages = indonesianPhone,
         settings: InMemoryDictationSettings = InMemoryDictationSettings(),
-    ) = DictationController(engine, AllowedMicrophone, settings, { phone }, backgroundScope, { testScheduler.currentTime })
+        microphone: Microphone = AllowedMicrophone,
+    ) = DictationController(engine, microphone, settings, { phone }, backgroundScope, { testScheduler.currentTime })
 
     private val DictationController.row get() = phase as VoicePhase.Listening
 
@@ -209,7 +218,23 @@ class DictationControllerTest {
             advanceTimeBy(10_000)
             engine.send(SpeechEvent.SessionEnd)
             runCurrent()
+            voice.tick()
         }
+        assertEquals(VoiceProblem.Paused, voice.row.problem)
+        assertFalse(engine.open)
+        assertEquals("satu", voice.use())
+    }
+
+    @Test
+    fun twoMinutesOfSilenceInOneSessionTurnTheMicrophoneOffToo() = runTest {
+        val engine = FakeEngine(support = null)
+        val voice = started(engine)
+        engine.send(SpeechEvent.Partial("satu"))
+        advanceTimeBy(119_000)
+        voice.tick()
+        assertNull(voice.row.problem)
+        advanceTimeBy(1_000)
+        voice.tick()
         assertEquals(VoiceProblem.Paused, voice.row.problem)
         assertFalse(engine.open)
         assertEquals("satu", voice.use())
@@ -279,6 +304,75 @@ class DictationControllerTest {
         assertEquals(2, engine.asked.size)
     }
 
+    private val indonesianToDownload = SpeechSupport(installed = setOf("en-US"), downloadable = setOf("id-ID"))
+    private val indonesianInstalled = SpeechSupport(installed = setOf("en-US", "id-ID"))
+
+    /** Dictation stopped on the missing pack, with its download asked for from the row. */
+    private fun TestScope.downloading(engine: FakeEngine): DictationController = started(engine).also {
+        engine.send(SpeechEvent.Failed(SpeechError.NotInstalled))
+        it.download("id-ID")
+    }
+
+    @Test
+    fun aScheduledDownloadIsLookedForAgainOnRetry() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        engine.downloads.single().second(DownloadState.Scheduled)
+        engine.support = indonesianInstalled
+        voice.retry()
+        runCurrent()
+        assertEquals(emptyList<String>(), voice.languages.downloadable)
+        assertNull(voice.languages.download)
+        engine.send(SpeechEvent.Failed(SpeechError.Network))
+        runCurrent()
+        assertTrue(engine.asked.last().offline)
+    }
+
+    @Test
+    fun openingTheSheetLooksAgainAtWhatIsInstalled() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = dictation(engine)
+        voice.showLanguages()
+        runCurrent()
+        assertEquals(listOf("id-ID"), voice.languages.downloadable)
+        voice.download("id-ID")
+        engine.downloads.single().second(DownloadState.Scheduled)
+        engine.support = indonesianInstalled
+        voice.showLanguages()
+        runCurrent()
+        assertEquals(emptyList<String>(), voice.languages.downloadable)
+        assertNull(voice.languages.download)
+    }
+
+    @Test
+    fun aDownloadThatEndsAfterTheUserLeftWaitsForThem() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        voice.pause()
+        engine.support = indonesianInstalled
+        engine.downloads.single().second(DownloadState.Done)
+        runCurrent()
+        assertEquals(1, engine.asked.size)
+        assertEquals("Indonesian is ready." to ProblemAction.Retry, problemCopy(voice.row.problem!!, voice.languages))
+        voice.retry()
+        runCurrent()
+        assertEquals(2, engine.asked.size)
+    }
+
+    @Test
+    fun aDownloadDoesNotRestartALaterDictation() = runTest {
+        val engine = FakeEngine(indonesianToDownload)
+        val voice = downloading(engine)
+        voice.cancel()
+        voice.start()
+        runCurrent()
+        engine.send(SpeechEvent.Failed(SpeechError.NotInstalled))
+        engine.downloads.single().second(DownloadState.Done)
+        runCurrent()
+        assertEquals(VoiceProblem.NotInstalled, voice.row.problem)
+        assertEquals(2, engine.asked.size)
+    }
+
     @Test
     fun anUnsupportedLanguageAndADeadMicrophoneAreNamed() = runTest {
         for ((error, problem) in listOf(
@@ -290,6 +384,44 @@ class DictationControllerTest {
             engine.send(SpeechEvent.Failed(error))
             assertEquals(problem, voice.row.problem)
         }
+    }
+
+    @Test
+    fun aRefusalAfterWordsKeepsThemAndAllowGoesOn() = runTest {
+        val engine = FakeEngine(support = null)
+        val microphone = FakeMicrophone(granted = true)
+        val voice = dictation(engine, microphone = microphone)
+        voice.start()
+        runCurrent()
+        engine.send(SpeechEvent.Result("satu dua"))
+        runCurrent()
+        engine.send(SpeechEvent.Partial("tiga"))
+        engine.send(SpeechEvent.Failed(SpeechError.Permission))
+        assertEquals(VoiceProblem.NotAllowed, voice.row.problem)
+        assertEquals("satu dua tiga", voice.row.words)
+        assertFalse(engine.open)
+
+        microphone.granted = false
+        voice.allow()
+        assertEquals(1, microphone.askedAgain)
+        voice.onMicrophone(granted = false)
+        assertEquals("satu dua tiga", voice.row.words)
+        voice.onMicrophone(granted = true)
+        runCurrent()
+        assertNull(voice.row.problem)
+        engine.send(SpeechEvent.Result("empat"))
+        assertEquals("satu dua tiga empat", voice.use())
+    }
+
+    @Test
+    fun aRefusalBeforeAnyWordShowsTheBanner() = runTest {
+        val engine = FakeEngine(support = null)
+        val voice = started(engine)
+        engine.send(SpeechEvent.Failed(SpeechError.Permission))
+        assertEquals(VoicePhase.Blocked, voice.phase)
+        assertFalse(engine.open)
+        voice.allow()
+        assertEquals(VoicePhase.Idle, voice.phase)
     }
 
     @Test
