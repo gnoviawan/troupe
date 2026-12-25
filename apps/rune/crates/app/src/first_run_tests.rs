@@ -83,6 +83,35 @@ fn a_refused_boot_probe_shows_the_token_screen_and_a_wrong_token_says_so() {
     assert_eq!(s.first_run.auth, AuthGate::Ok);
 }
 
+/// #3349: nothing else redraws the page while it waits, so the poll that handles a reply must ask
+/// for the redraw. Without it "Loading..." stayed up until the window was resized.
+#[test]
+fn a_poll_that_handles_a_reply_redraws_so_the_token_screen_appears() {
+    let refused = || Err(HttpError::Refused { status: 401, code: "UNAUTHORIZED".into(), message: "Unauthorized".into() });
+    let mut rt = Runtime::new(web(), view, (1280.0, 800.0), Env::new(true, 1.0));
+    let poll = |rt: &mut Runtime<State>| {
+        let redraw = rt.update_if(|s, tx| crate::poll(s, 0.0, tx));
+        rt.frame(0.0);
+        redraw
+    };
+    poll(&mut rt);
+    assert!(!poll(&mut rt), "a poll with nothing to handle does not redraw");
+    assert!(!crate::tests::present(&rt, "token-continue"), "still loading");
+
+    rt.state.first_run_queue_reply(Ask::Health, Ok(json!({ "status": "ok" })));
+    assert!(poll(&mut rt), "the health reply redraws");
+    rt.state.first_run_queue_reply(Ask::Projects { submitted: false }, refused());
+    assert!(poll(&mut rt), "the refused probe redraws");
+    assert!(crate::tests::present(&rt, "token-continue"), "the token screen shows with no resize");
+
+    rt.state.first_run.token = rune::TextEdit::new("wrong");
+    rt.state.submit_token();
+    rt.state.first_run_queue_reply(Ask::Projects { submitted: true }, refused());
+    assert!(poll(&mut rt), "a wrong token redraws");
+    assert_eq!(rt.state.first_run.token_error, Some(Submit::Invalid));
+    assert!(!poll(&mut rt), "and the page rests again");
+}
+
 #[test]
 fn health_retries_then_opens_the_app() {
     let mut s = web();
