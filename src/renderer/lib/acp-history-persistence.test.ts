@@ -1716,6 +1716,50 @@ it('keeps a crew chat out of the offline chats, also one an older host listed as
   setActiveHostId('local')
 })
 
+describe('offline copies and the chat lists', () => {
+  const listed = (id: string, kind: 'quick' | 'crew') =>
+    [
+      { storageKey: 'opaque', sessionId: id, cwd: '/w', kind }
+    ] as unknown as PersistedSessionSummary[]
+  const saved = async (host: string) =>
+    (await offlineChatCache.listHost(host)).map((chat) => chat.chatId)
+
+  it('keeps the copy of a normal chat when a list is empty or does not have it', async () => {
+    setActiveHostId('normal-offline')
+    setCachedSessionPayload('q1', payload('q1', [msg('assistant', 'hello')]))
+    sessionIndexFromHost([])
+    expect(await saved('normal-offline')).toEqual(['q1'])
+    sessionIndexFromHost(listed('ada', 'crew'))
+    expect(await saved('normal-offline')).toEqual(['q1'])
+    setActiveHostId('local')
+  })
+
+  it('deletes the copy of a crew chat once, and again only after a failure or a new copy', async () => {
+    setActiveHostId('evict-offline')
+    const evict = vi.spyOn(offlineChatCache, 'evict').mockResolvedValueOnce(false)
+    const list = async () => {
+      sessionIndexFromHost(listed('ada', 'crew'))
+      await saved('evict-offline')
+      return evict.mock.calls.length
+    }
+    expect(await list()).toBe(1)
+    expect(await list()).toBe(2)
+    expect(await list()).toBe(2)
+
+    // Another computer has its own copies.
+    setActiveHostId('evict-offline-2')
+    expect(await list()).toBe(3)
+    setActiveHostId('evict-offline')
+    sessionIndexFromHost(listed('ada', 'quick'))
+    setCachedSessionPayload('ada', payload('ada', [msg('assistant', 'hello')]))
+    expect(await saved('evict-offline')).toEqual(['ada'])
+    expect(await list()).toBe(4)
+    expect(await saved('evict-offline')).toEqual([])
+    evict.mockRestore()
+    setActiveHostId('local')
+  })
+})
+
 it('does not reinstall a full payload whose read preceded deletion', async () => {
   setActiveHostId('delete-race')
   mockTransport.historyMode.mockReturnValue('server')

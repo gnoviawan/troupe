@@ -196,7 +196,8 @@ fn a_chat_that_turns_out_to_be_a_members_leaves_every_offline_copy() {
     let list = |s: &mut State, kind: &str| {
         s.chats_listed(Ok(Some(json!([
             { "sessionId": "q1", "projectId": "__unassigned__", "kind": "quick", "title": "Notes", "lastActivityAt": 2 },
-            { "sessionId": "ada", "projectId": "__unassigned__", "kind": kind, "title": "Ada", "lastActivityAt": 3 }
+            { "sessionId": "ada", "projectId": "__unassigned__", "kind": kind, "title": "Ada", "lastActivityAt": 3 },
+            { "sessionId": "ben", "projectId": "__unassigned__", "kind": kind, "title": "Ben", "lastActivityAt": 4 }
         ]))));
         s.persist_offline_cached_chat("ada");
         let ids = |cache: &OfflineChatCache| -> Vec<String> {
@@ -216,10 +217,45 @@ fn a_chat_that_turns_out_to_be_a_members_leaves_every_offline_copy() {
     let as_crew = list(&mut s, "crew");
     crate::remote_hosts::override_test_file(None);
     let _ = std::fs::remove_dir_all(&dir);
-    let both = vec!["ada".to_owned(), "q1".to_owned()];
+    let all = vec!["ben".to_owned(), "ada".to_owned(), "q1".to_owned()];
     let quick_only = vec!["q1".to_owned()];
-    assert_eq!(as_quick, (both.clone(), both, true));
+    assert_eq!(as_quick, (all.clone(), all, true));
     assert_eq!(as_crew, (quick_only.clone(), quick_only, false));
+}
+
+/// The file is replaced, not written in place, so one that cannot be read could still be lost.
+#[cfg(unix)]
+#[test]
+fn a_file_of_offline_chats_that_cannot_be_read_now_keeps_its_chats() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("troupe-rune-offline-unread-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::remote_hosts::override_test_file(Some(dir.join("remote").join("client.json")));
+    let file = dir.join("remote").join("offline-chats.json");
+    let mut s = showing_saved_alpha();
+    let mut list = |id: &str| {
+        s.chats_listed(Ok(Some(json!([
+            { "sessionId": id, "projectId": "__unassigned__", "kind": "quick", "title": "Notes", "lastActivityAt": 2 }
+        ]))));
+    };
+    let saved = || -> Vec<String> {
+        let disk = crate::remote_hosts::load_offline_chats();
+        disk.list_host("host-alpha").into_iter().map(|c| c.chat_id).collect()
+    };
+    let mode = |mode| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    list("q1");
+    mode(0o000);
+    list("q2");
+    mode(0o600);
+    let after_unread = saved();
+    // Nothing can be read from this one any more, so it does not stop later saves.
+    std::fs::write(&file, "{").unwrap();
+    list("q3");
+    let after_broken = saved();
+    crate::remote_hosts::override_test_file(None);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(after_unread.contains(&"q1".to_owned()), "{after_unread:?}");
+    assert_eq!(after_broken, ["q3"]);
 }
 
 #[test]

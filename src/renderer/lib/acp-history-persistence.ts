@@ -662,7 +662,7 @@ export function sessionIndexFromHost(summaries: PersistedSessionSummary[]): Sess
   const entries = summaries.map(fromPersistedSessionSummary)
   const isCrew = new Map(entries.map((entry) => [entry.id, entry.kind === 'crew']))
   listedChats = { host: getActiveHostId(), isCrew }
-  for (const [id, crew] of isCrew) if (crew) forgetOfflineCopy(id)
+  for (const [id, crew] of isCrew) if (crew) evictCrewCopy(id)
   return entries
 }
 
@@ -853,11 +853,26 @@ function isCrewChat(id: string, payload: SessionPayload): boolean {
   return listed ?? payload.metadata?.crew === true
 }
 
-/** Delete the copies of a chat that this client keeps for reading while the active host is away. */
-function forgetOfflineCopy(id: string): void {
+/** Crew chats without an offline copy, by the storage key of their payload. */
+const evictedCrewCopies = new Set<string>()
+
+/**
+ * Delete the offline copy of a crew chat. Every chat list names every crew
+ * chat, so one that is gone already is skipped, and a failed delete is tried
+ * again with the next list.
+ */
+function evictCrewCopy(id: string): void {
   const host = getActiveHostId()
-  if (host === 'local') return
-  void offlineChatCache.delete(host, id)
+  const key = hostKey(sessionPayloadKey(id), host)
+  if (host === 'local' || evictedCrewCopies.has(key)) return
+  evictedCrewCopies.add(key)
+  removeLegacyCopy(id)
+  void offlineChatCache.evict(host, id).then((gone) => {
+    if (!gone) evictedCrewCopies.delete(key)
+  })
+}
+
+function removeLegacyCopy(id: string): void {
   try {
     localStorage.removeItem(hostStorageKey(localStorage, sessionPayloadKey(id)))
   } catch {
@@ -872,8 +887,9 @@ function touchPayload(id: string, payload: SessionPayload, persist = true): void
   if (!persist && host !== 'local') void offlineChatCache.touch(host, id)
   if (persist && isCrewChat(id, payload)) {
     // No chat list shows a crew chat, so the offline lists do not either.
-    forgetOfflineCopy(id)
+    evictCrewCopy(id)
   } else if (persist && host !== 'local') {
+    evictedCrewCopies.delete(hostKey(sessionPayloadKey(id), host))
     void offlineChatCache.put(host, id, payload).then((durable) => {
       if (!durable) return
       try {
@@ -1083,7 +1099,7 @@ export async function loadSessionPayloadTail(
     })
   }
   // The tail itself is not cached, but an older copy of a crew chat goes.
-  if (tail && isCrewChat(id, tail)) forgetOfflineCopy(id)
+  if (tail && isCrewChat(id, tail)) evictCrewCopy(id)
   return tail
 }
 
@@ -1203,7 +1219,10 @@ export async function saveSessionPayload(id: string, payload: SessionPayload): P
 
 export async function deleteSessionPayload(id: string): Promise<void> {
   invalidatePayloadReads(id)
-  forgetOfflineCopy(id)
+  if (getActiveHostId() !== 'local') {
+    void offlineChatCache.delete(getActiveHostId(), id)
+    removeLegacyCopy(id)
+  }
   payloadCache.delete(id)
   pinnedPayloads.delete(id)
   planFences.delete(id)
