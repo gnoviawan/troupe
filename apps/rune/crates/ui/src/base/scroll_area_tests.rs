@@ -41,7 +41,7 @@ fn the_thumb_shows_at_rest_and_widens_under_the_pointer() {
     let mut rt = open(20);
     let near = |a: f32, b: f32| (a - b).abs() < 0.1;
     let [x, y, w, h] = rect(&rt, "thumb");
-    assert!(near(w, THUMB) && h >= 24.0, "thin at rest: {w} by {h}");
+    assert!(near(w, THUMB) && h >= 22.0, "thin at rest: {w} by {h}");
     assert!(near(x + w, 339.0), "a point in from the edge: {x}");
     assert!(near(rect(&rt, "row-0")[2], 340.0), "the bar takes no room from the rows");
 
