@@ -275,6 +275,34 @@ async fn a_chat_that_closes_before_the_heal_stays_closed() {
     drop(guard);
     heal.await.unwrap();
     assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// The agent holds the chat although its writer could not be reopened.
+#[tokio::test]
+async fn a_turn_installs_the_writer_that_a_reopen_on_a_full_disk_could_not() {
+    let root = temp_dir("heal-reopen");
+    let persistence = registered(&root).await;
+    persistence
+        .finalize_session("session-1", PersistedSessionStatus::Closed)
+        .await
+        .unwrap();
+    let index = break_index(&root);
+    persistence
+        .reopen_writer_for("session-1", Some("agent-a"))
+        .await
+        .unwrap_err();
+    assert!(!persistence.inner.sessions.lock().contains_key("session-1"));
+
+    fs::remove_dir_all(&index).unwrap();
+    persistence
+        .heal_writer_before_turn("session-1", "agent-a")
+        .await;
+    persistence.ensure_writer_healthy("session-1").unwrap();
     let _ = fs::remove_dir_all(root);
 }
 

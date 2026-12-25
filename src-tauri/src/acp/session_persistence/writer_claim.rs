@@ -99,10 +99,12 @@ impl SessionPersistence {
         if !failed() {
             return;
         }
-        let installed = self.runtime(session_id).is_ok();
         let _guard = self.inner.registration_lock.lock().await;
         // The chat may have closed, or another agent may have reopened it, before the lock.
-        let closed = installed && self.runtime(session_id).is_err();
+        let closed = self.runtime(session_id).is_err()
+            && self
+                .metadata(session_id)
+                .is_ok_and(|chat| chat.status == PersistedSessionStatus::Closed);
         if closed
             || !failed()
             || self.held_by_another(session_id, agent)
