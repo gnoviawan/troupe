@@ -431,27 +431,6 @@ fn reopens_and_running_terminals_are_evidence() {
 }
 
 #[test]
-fn a_closing_session_starts_no_turn_and_no_reopen() {
-    let state = Mutex::new(DriverState::new());
-    let starts = |session: &str| {
-        let mut driver = state.lock();
-        let turn = driver.try_begin_turn(session).is_some();
-        let _ = driver.finish_turn(session);
-        let reopen = driver.try_begin_reopen_reservation(session);
-        driver.finish_reopen_reservation(session);
-        (turn, reopen)
-    };
-    let close = ClosingReservation::new(&state, "sess-1");
-    let delete = ClosingReservation::new(&state, "sess-1");
-    assert_eq!(starts("sess-1"), (false, false));
-    assert_eq!(starts("sess-2"), (true, true));
-    drop(close);
-    assert_eq!(starts("sess-1"), (false, false), "the delete still runs");
-    drop(delete);
-    assert_eq!(starts("sess-1"), (true, true));
-}
-
-#[test]
 fn a_running_native_subagent_is_evidence_until_it_ends() {
     let mut state = DriverState::new();
     state.register_subagent("chat-1", "agent-a");

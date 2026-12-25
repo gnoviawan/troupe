@@ -31,7 +31,6 @@ use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
 mod background_commands;
-mod closing;
 mod commands;
 mod drained;
 mod mode_switches;
@@ -46,8 +45,7 @@ pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
-pub(crate) use closing::ClosingReservation;
-pub(crate) use drained::{cancel_permissions, DrainedPermissions};
+pub(crate) use drained::{cancel_permissions, ClosingReservation, DrainedPermissions};
 pub(crate) use mode_switches::ReportedControls;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
@@ -178,7 +176,7 @@ pub(crate) struct DriverState {
     /// reservation until ALL complete. Released on every outcome via
     /// [`ReopenReservation`]'s `Drop`.
     reopen_reservations: HashMap<String, usize>,
-    /// Sessions whose close or delete is cleaning up (see
+    /// Sessions with a close or delete in flight (see
     /// [`ClosingReservation`]), with the number of guards.
     closing: HashMap<String, usize>,
     /// Registration metadata captured at `session/new` for backend-ephemeral

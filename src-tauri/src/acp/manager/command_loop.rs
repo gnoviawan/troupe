@@ -808,6 +808,9 @@ pub(super) async fn run_command_loop(
                 // turn ends with exactly one `prompt_complete` and the close
                 // never races the turn task's own cleanup. When another
                 // agent holds the chat, only this one's calls are cancelled.
+                // No new turn starts until the close is answered.
+                let reserved =
+                    ClosingReservation::new(driver_state.clone(), session_id.0.to_string());
                 let copy = persistence
                     .as_ref()
                     .is_some_and(|saved| saved.held_by_another(&session_id.0, &agent_id.0));
@@ -886,6 +889,7 @@ pub(super) async fn run_command_loop(
                             &session_id,
                             cleared_commands,
                         );
+                        drop(reserved);
                         send_reply(&task_slot, Err(error));
                         return;
                     }
@@ -931,6 +935,7 @@ pub(super) async fn run_command_loop(
                             cleared_commands,
                         );
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result);
                 });
             }
@@ -2158,13 +2163,15 @@ pub(super) async fn run_command_loop(
                 let req_plan_server = host_plan_server.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                // No new turn starts until the delete is answered.
+                let reserved =
+                    ClosingReservation::new(driver_state.clone(), session_id.0.to_string());
                 spawn_request(&cx, slot, async move {
                     let result = req_cx
                         .send_request(DeleteSessionRequest::new(&session_id))
                         .block_task()
                         .await;
                     if result.is_ok() {
-                        let _reserved = ClosingReservation::new(&req_state, &session_id.0);
                         cancel_permissions(&req_state, &session_id.0).await;
                         let (closing, stopped_working) = {
                             let mut state = req_state.lock();
@@ -2205,6 +2212,7 @@ pub(super) async fn run_command_loop(
                         }
                         req_plan_server.unregister_session(&req_agent_id.0, &session_id.0);
                     }
+                    drop(reserved);
                     send_reply(&task_slot, result.map(|_| ()).map_err(|e| e.to_string()));
                 });
             }

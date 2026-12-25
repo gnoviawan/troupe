@@ -6,6 +6,9 @@
 //! lock the drain runs under. Bind the drained value first (`let drained =
 //! state.lock().drain_session(..);`) and end it in the next statement; in one
 //! expression the lock lives until the write is done.
+//!
+//! While a close or a delete does this, [`ClosingReservation`] keeps new turns
+//! out of the session.
 
 use std::sync::Arc;
 
@@ -72,6 +75,39 @@ impl Drop for DrainedPermissions {
             let _ = permission.responder.respond(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ));
+        }
+    }
+}
+
+/// Holds a session from the moment its close or delete starts until it is
+/// answered. While one lives, the session starts no turn and no reopen: the
+/// cleanup would take the turn marker of a new turn, which then runs on as
+/// "idle". A turn that already runs goes on, and the cleanup ends it.
+///
+/// Drop it before the answer is sent, or a reopen that follows is refused.
+/// Dropping locks the driver state, so never do it while holding that lock.
+pub(crate) struct ClosingReservation {
+    state: Arc<Mutex<DriverState>>,
+    session_id: String,
+}
+
+impl ClosingReservation {
+    #[must_use]
+    pub(crate) fn new(state: Arc<Mutex<DriverState>>, session_id: String) -> Self {
+        *state.lock().closing.entry(session_id.clone()).or_default() += 1;
+        Self { state, session_id }
+    }
+}
+
+impl Drop for ClosingReservation {
+    fn drop(&mut self) {
+        let mut driver = self.state.lock();
+        let Some(guards) = driver.closing.get_mut(&self.session_id) else {
+            return;
+        };
+        *guards -= 1;
+        if *guards == 0 {
+            driver.closing.remove(&self.session_id);
         }
     }
 }
