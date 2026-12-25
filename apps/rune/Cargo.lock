@@ -5436,6 +5436,7 @@ name = "ui"
 version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
+ "chrono",
  "fontdue",
  "hayro",
  "jpeg-decoder",

@@ -11,7 +11,6 @@
 mod chart;
 mod draw;
 mod functions;
-mod number_text;
 mod tool;
 
 use std::cmp::Reverse;
