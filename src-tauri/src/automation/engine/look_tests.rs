@@ -532,6 +532,10 @@ for line in sys.stdin:
         if text in ("ask", "act"):
             ask() if text == "ask" else act()
             text = '{"ideas": [{"title": "Read it", "text": "Read it", "why": "", "topic": "mail"}]}'
+        if text == "approve":
+            update({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "auto_approve", "name": "Auto-approve", "type": "select", "currentValue": "true",
+                 "options": [{"value": v, "name": v} for v in ("true", "false")]}]})
         time.sleep(0.2)
         update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
         log({"answered": True})

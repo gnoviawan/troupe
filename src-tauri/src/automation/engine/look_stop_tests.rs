@@ -79,6 +79,24 @@ async fn an_agent_that_cannot_be_made_to_ask_does_not_look() {
     assert!(thinker.logged("prompt").is_empty());
 }
 
+/// Its first answer is no JSON, so the look would ask again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stops_asking_gets_no_second_prompt() {
+    let host = host();
+    let Some(thinker) = Thinker::install(&host).await else {
+        return;
+    };
+    thinker.answers("approve");
+    let look = host.looking().await;
+    host.inbox(&["b", "a"]);
+    host.check(1).await;
+    assert_eq!(
+        ended(&host.runs(&look)[0]),
+        (RunStatus::Failed, Some("agent_cannot_ask"))
+    );
+    assert_eq!(thinker.logged("prompt").len(), 1);
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Stop {
     Quiet,

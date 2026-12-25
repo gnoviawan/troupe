@@ -10,12 +10,13 @@
 //! request's MCP servers whose transport the agent supports; the manager adds
 //! stored OAuth tokens as it does for chat sessions. Permission requests are
 //! answered from the request's [`ToolAllowlist`], which only holds when the
-//! agent asks. So the session is put in a mode that asks about everything, the
-//! same way as a crew member that asks first
+//! agent asks. So before each prompt the session is put in a mode that asks
+//! about everything, the same way as a crew member that asks first
 //! ([`crate::crew::session_asking`]), and an agent that cannot be put in one
-//! gets no prompt ([`OneShotError::CannotAsk`]). One that names no modes runs:
-//! the host cannot tell whether it asks. Claude Agent ACP is asked to load no
-//! settings files and offer no bypass mode.
+//! gets no prompt ([`OneShotError::CannotAsk`]). [`super::headless`] has the
+//! agents for which that is not enough. One that names no modes runs: the host
+//! cannot tell whether it asks. Claude Agent ACP is asked to load no settings
+//! files and offer no bypass mode.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -29,6 +30,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
+use crate::acp::headless::{rule, Rule};
 use crate::acp::manager::{
     gate_mcp_servers, AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
 };
@@ -82,6 +84,9 @@ pub enum OneShotError {
     ModelUnavailable(String),
     /// The agent may use tools without asking, and could not be made to ask.
     CannotAsk(String),
+    /// In the mode that asks, named here, the agent only answers, but its work
+    /// has it act.
+    OnlyAnswers(String),
     /// The turn outlived its wall-clock budget and was cancelled.
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
@@ -102,6 +107,10 @@ impl fmt::Display for OneShotError {
                 f,
                 "the agent did not get the work, because it may use tools without asking: {why}"
             ),
+            Self::OnlyAnswers(mode) => write!(
+                f,
+                "the agent did not get the work, because it only answers in its {mode} mode, the one that asks, and this work may edit files or run commands; use another agent"
+            ),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
             Self::ToolUsed => f.write_str("agent used a tool"),
@@ -120,6 +129,7 @@ pub struct OneShotSession {
     session_id: SessionId,
     collector: Arc<ReplyCollector>,
     forbid_tools: bool,
+    rule: Rule,
 }
 
 impl OneShotSession {
@@ -140,6 +150,10 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
+        let rule = rule(config.config_id.as_deref(), &tools).map_err(|why| {
+            log::warn!("[acp-oneshot] {agent_name} is not started: {why}");
+            OneShotError::CannotAsk(why.to_string())
+        })?;
         let collector = Arc::new(ReplyCollector::default());
         let spawned = manager
             .spawn_private(
@@ -196,15 +210,7 @@ impl OneShotSession {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
         // Last, because an agent may change its modes with the model.
-        ask_about_all(manager, &agent.agent_id, &session_id)
-            .await
-            .map_err(|why| {
-                log::warn!(
-                    "[acp-oneshot] agent {} ({agent_name}) gets no prompt: {why}",
-                    agent.agent_id
-                );
-                OneShotError::CannotAsk(why)
-            })?;
+        make_it_ask(manager, &agent.agent_id, &session_id, rule).await?;
         log::info!(
             "[acp-oneshot] agent {} ({agent_name}) session {} ready (model={})",
             agent.agent_id,
@@ -216,6 +222,7 @@ impl OneShotSession {
             session_id,
             collector,
             forbid_tools,
+            rule,
         })
     }
 
@@ -240,6 +247,12 @@ impl OneShotSession {
         let AgentLease { manager, agent_id } = &self.agent;
         let session = crate::logging::redact_session_id(&self.session_id.0);
         let began = Instant::now();
+        // The mode and the options may have changed since the last one.
+        let asks = make_it_ask(manager, agent_id, &self.session_id, self.rule);
+        match tokio::time::timeout(timeout, asks).await {
+            Ok(asks) => asks?,
+            Err(_) => return Err(OneShotError::Timeout(timeout)),
+        }
         self.collector.begin_turn();
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let started = manager
@@ -255,7 +268,7 @@ impl OneShotSession {
                 log::warn!("[acp-oneshot] agent {agent_id} session {session} used a tool; giving up");
                 return Err(OneShotError::ToolUsed);
             }
-            ended = tokio::time::timeout(timeout, &mut completion) => ended,
+            ended = tokio::time::timeout(timeout.saturating_sub(began.elapsed()), &mut completion) => ended,
         };
         let outcome = match ended {
             Ok(outcome) => outcome,
@@ -346,6 +359,24 @@ impl Drop for AgentLease {
     fn drop(&mut self) {
         self.manager.kill_detached(&self.agent_id);
     }
+}
+
+async fn make_it_ask(
+    manager: &Arc<AcpManager>,
+    agent_id: &AgentId,
+    session_id: &SessionId,
+    rule: Rule,
+) -> Result<(), OneShotError> {
+    let Rule::Asks { has_to_act } = rule else {
+        return Ok(());
+    };
+    let error = match ask_about_all(manager, agent_id, session_id).await {
+        Err(why) => OneShotError::CannotAsk(why),
+        Ok(Some(mode)) if has_to_act => OneShotError::OnlyAnswers(mode),
+        Ok(_) => return Ok(()),
+    };
+    log::warn!("[acp-oneshot] agent {agent_id} gets no prompt: {error}");
+    Err(error)
 }
 
 async fn select_model(

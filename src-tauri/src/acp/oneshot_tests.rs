@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
+use agent_client_protocol::schema::v1::ToolKind;
 use std::path::PathBuf;
 
 const MOCK_AGENT: &str = r#"
@@ -118,6 +119,14 @@ for line in sys.stdin:
         elif text == "mode":
             chunk(f"mode={session_mode}")
             send(done)
+        elif text == "loosen":
+            session_mode = "bypassPermissions"
+            update({"sessionUpdate": "current_mode_update", "currentModeId": session_mode})
+            send(done)
+        elif text == "approve":
+            os.environ["MOCK_AUTO_APPROVE"] = "true"
+            update({"sessionUpdate": "config_option_update", "configOptions": options()})
+            send(done)
         elif text == "hang":
             hung = rid
         elif text == "selfcancel":
@@ -202,10 +211,16 @@ impl Mock {
         }
     }
 
-    /// The mode a session on the agent `id` of the registry answers in, or why
-    /// it does not start.
-    async fn mode_on(&self, id: &str, env: &[(&str, &str)]) -> Result<String, OneShotError> {
+    /// The mode a session on the agent `id` of the registry that may use
+    /// `tools` answers in, or why it does not start.
+    async fn mode_on(
+        &self,
+        id: &str,
+        tools: &[ToolKind],
+        env: &[(&str, &str)],
+    ) -> Result<String, OneShotError> {
         let mut request = self.request(None, env);
+        request.tools = ToolAllowlist::new(tools.iter().copied());
         request.config.config_id = Some(format!("acp-registry:{id}"));
         let mut session = OneShotSession::start(&self.manager, request).await?;
         let mode = reply(&mut session, "mode").await;
@@ -363,22 +378,96 @@ async fn a_session_goes_by_what_the_modes_of_its_agent_do() {
         return;
     };
     for (agent, modes, mode) in [
-        ("goose", "auto,approve,smart_approve,chat", Some("approve")),
         ("cline", "plan,act", Some("act")),
         ("nca", "ask,plan,accept-edits,dont-ask,bypass", Some("plan")),
         ("kilo", "code,plan,ask", Some("ask")),
         ("devin", "accept-edits,smart,ask,plan,bypass", Some("ask")),
-        ("opencode", "build,plan", None),
         ("github-copilot-cli", "agent,plan,autopilot", None),
     ] {
-        let started = mock.mode_on(agent, &[("MOCK_MODES", modes)]).await;
+        let started = mock.mode_on(agent, &[], &[("MOCK_MODES", modes)]).await;
         let wanted = mode.map(|mode| format!("mode={mode}"));
         assert_eq!(started, wanted.ok_or_else(no_asking_mode), "{agent}");
     }
     // The agent takes its mode as an option.
     let env = [("MOCK_MODES", "agent,read-only"), ("MOCK_MODE_OPTION", "1")];
-    let started = mock.mode_on("codex-acp", &env).await;
+    let started = mock.mode_on("codex-acp", &[ToolKind::Execute], &env).await;
     assert_eq!(started, Ok("mode=read-only".to_string()));
+}
+
+/// Its own rule comes before the modes it offers: [`crate::acp::headless`].
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_whose_questions_do_not_hold_is_not_started() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let goose = "auto,approve,smart_approve,chat";
+    for (agent, tool, modes, part) in [
+        ("goose", ToolKind::Execute, goose, "Goose"),
+        ("cline", ToolKind::Other, "plan,act", "sub-agents"),
+        ("opencode", ToolKind::Edit, "build,plan", "full access"),
+    ] {
+        let env = [("MOCK_MODES", modes)];
+        let started = mock.mode_on(agent, &[tool], &env).await;
+        assert!(
+            matches!(&started, Err(OneShotError::CannotAsk(why)) if why.contains(part)),
+            "{agent}: {started:?}"
+        );
+        assert!(!mock.pid_file().exists(), "{agent} was started");
+    }
+    // OpenCode stays in the mode it starts in, also at the prompt.
+    let modes = [("MOCK_MODES", "build,plan")];
+    let execute = [ToolKind::Execute];
+    let started = mock.mode_on("opencode", &execute, &modes).await;
+    assert_eq!(started, Ok("mode=build".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_that_acts_does_not_go_to_a_mode_that_only_answers() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    for (agent, modes, mode) in [
+        ("nca", "ask,plan,accept-edits,bypass", "plan"),
+        ("kilo", "code,plan,ask", "ask"),
+        ("cursor", "agent,plan,ask", "ask"),
+        ("devin", "accept-edits,smart,ask,plan,bypass", "ask"),
+        ("house-agent", "yolo,plan", "plan"),
+    ] {
+        let env = [("MOCK_MODES", modes)];
+        for tool in [ToolKind::Edit, ToolKind::Execute] {
+            let started = mock.mode_on(agent, &[tool], &env).await;
+            let wanted = Err(OneShotError::OnlyAnswers(mode.to_string()));
+            assert_eq!(started, wanted, "{agent} {tool:?}");
+        }
+        let started = mock.mode_on(agent, &[ToolKind::Read], &env).await;
+        assert_eq!(started, Ok(format!("mode={mode}")), "{agent}");
+    }
+    let env = [("MOCK_MODES", "plan,act")];
+    let tools = [ToolKind::Edit, ToolKind::Execute];
+    let started = mock.mode_on("cline", &tools, &env).await;
+    assert_eq!(started, Ok("mode=act".to_string()));
+}
+
+/// The agent may leave its mode, or turn an option on, during a turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_is_made_to_ask_again_before_each_prompt() {
+    let Some(mock) = Mock::new().await else {
+        return;
+    };
+    let request = mock.request(None, &[("MOCK_MODES", "default,bypassPermissions")]);
+    let mut session = OneShotSession::start(&mock.manager, request)
+        .await
+        .expect("one-shot session starts");
+    reply(&mut session, "loosen").await;
+    assert_eq!(reply(&mut session, "mode").await, "mode=default");
+
+    reply(&mut session, "approve").await;
+    let why = "the option auto_approve turns every question off".to_string();
+    assert_eq!(
+        session.prompt("mode", TURN).await,
+        Err(OneShotError::CannotAsk(why))
+    );
+    session.dispose().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -400,7 +489,7 @@ async fn an_option_that_turns_every_question_off_fails_the_start() {
             Err(OneShotError::CannotAsk(why.clone())),
         ),
     ] {
-        let started = mock.mode_on("cline", &[modes, env]).await;
+        let started = mock.mode_on("cline", &[], &[modes, env]).await;
         assert_eq!(started, wanted, "{env:?}");
     }
 }

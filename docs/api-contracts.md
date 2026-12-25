@@ -2101,20 +2101,23 @@ The host does not change an approval option other than the mode. It refuses the 
 
 A headless session has no chat and nobody who answers a question. The host answers its permission requests from a list of allowed tools, so that list holds only while the agent asks. Two things run in one: an `agent` step of an automation, and a [look](#crew-initiative-c8) of a crew member.
 
-After the host selected the model, and before the first prompt, it puts the session in the best mode that asks about everything, by the same table and with the same check as for a member. The mode the agent starts in does not count. A mode that asks about some things only, or that the host does not know, is not enough here: the session has no view that could say so.
+After the host selected the model, and again before each prompt, it puts the session in the best mode that asks about everything, by the same table and with the same check as for a member. The mode the agent starts in does not count. A mode that asks about some things only, or that the host does not know, is not enough here: the session has no view that could say so.
 
-| Agent | Mode of a headless session |
-| --- | --- |
-| Codex | `read-only` |
-| Goose | `approve` |
-| Cline | `act` |
-| Claude, Antigravity | `default` |
-| Cursor, Devin, Kilo | `ask` |
-| nca | `plan`: it only answers |
-| GitHub Copilot, OpenCode | none: the session does not start |
-| Another agent | the best mode whose name says that it asks (`plan` when there is no other), else the session does not start |
+A list of allowed tools needs more than a member does: nobody reads the request, so the agent also has to name the right kind of tool in it. `acp/headless.rs` has the rule per agent, apart from the table for members.
 
-The session does not start either when the agent does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs, and the host cannot tell whether it asks.
+| Agent | Mode of a headless session | Tools of a step it runs with |
+| --- | --- | --- |
+| Claude, Antigravity | `default` | any |
+| Codex | `read-only` | any |
+| Cline | `act` | any but `other`. Its sub-agents ask about nothing, and it reports the start of one as `think` or `other` |
+| Cursor, Devin, Kilo | `ask`: it only answers | any but `edit` and `execute` |
+| nca | `plan`: it only answers | any but `edit` and `execute` |
+| OpenCode | the one it starts in, which asks about nothing | only with `execute`, which is full access |
+| Goose | none | none. It reports every tool as `other`, a command too, and does not ask about what was always allowed in an earlier chat |
+| GitHub Copilot | none | none |
+| Another agent | the best mode whose name says that it asks (`plan`, in which it only answers, when there is no other) | any; in `plan` and `dontAsk`, any but `edit` and `execute`; none when no name says that it asks |
+
+The agent gets no prompt either when it does not take the mode, when it then reports one that asks less, or when an option turns every question off, before the switch or after it. The step then fails with `agent_failed: the agent did not get the work, because it may use tools without asking: …` and the cause, or with `agent_failed: the agent did not get the work, because it only answers in its <mode> mode, …`; a look fails with `agent_cannot_ask`. An agent whose session names no modes runs as it is, and the host cannot tell whether it asks. An agent added by hand is judged by the names of its modes only, also when it is one of the agents above.
 
 ### Crew approvals (B9)
 
