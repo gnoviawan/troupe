@@ -22,7 +22,6 @@ use model::browser::{
     resolve_viewport_dimensions, step_control, step_session,
 };
 use model::workspace::Event as WorkspaceEvent;
-use rune::TextEdit;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsWatchName;
 use ui::browser::{decode_base64_jpeg_capped, frame_cap};
@@ -240,7 +239,7 @@ impl State {
             now_u64(),
         );
         if let Some(rt) = self.browser.panes.get_mut(tab_id) {
-            rt.url_edit = TextEdit::new(&url);
+            rt.url_edit.replace_text(&url);
             rt.url_dirty = false;
             rt.status_note = None;
         }
@@ -547,7 +546,7 @@ impl State {
                 rt.reload_view(&updated_url, epoch);
             }
             if !rt.url_dirty && !updated_url.is_empty() {
-                rt.url_edit = TextEdit::new(&updated_url);
+                rt.url_edit.replace_text(&updated_url);
             }
         }
     }

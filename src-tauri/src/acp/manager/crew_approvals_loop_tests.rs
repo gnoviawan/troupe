@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::acp::orchestrator::SubagentApprovals;
+use crate::acp::session::ClosingReservation;
 use crate::crew::MemberId;
 use crate::web::sink::{AcpEvent, EventSink};
 
@@ -18,7 +19,8 @@ mod crew_rooms_loop_tests;
 
 /// Asks for one tool per prompt, the one the prompt names, and ends the turn
 /// with `end_turn` when it was allowed. `held` ends its turn, and `late` asks
-/// after its turn, once the file `go` is in the folder of the session.
+/// after its turn, once the file `go` is in the folder of the session. A close
+/// or a delete waits for that file too.
 const MOCK_MEMBER: &str = r#"
 import json, os, sys, time
 
@@ -59,12 +61,16 @@ for line in sys.stdin:
     method, rid = msg.get("method"), msg.get("id")
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": rid, "result": {
-            "protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}})
+            "protocolVersion": 1, "authMethods": [],
+            "agentCapabilities": {"sessionCapabilities": {"close": {}, "delete": {}}}}})
     elif method == "session/new":
         home = msg["params"]["cwd"]
         session = home.rsplit("/", 1)[-1]
         homes[session] = home
         send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": session}})
+    elif method in ("session/close", "session/delete"):
+        wait(msg["params"]["sessionId"])
+        send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif method == "session/prompt":
         session = msg["params"]["sessionId"]
         tool = msg["params"]["prompt"][0]["text"]
@@ -369,4 +375,89 @@ async fn a_slow_disk_while_a_turn_is_stopped_does_not_hold_up_another_chat() {
     assert_eq!(member.ledger(), [json!([turn_id, "expired"])]);
     let _ = member.acp.kill(&member.agent).await;
     asking.abort();
+}
+
+/// The cleanup of a close or a delete waits for the ledger, and ends the turn
+/// marker of the chat. A prompt let in before that would run on as "idle".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_prompt_is_refused_until_a_close_or_delete_is_answered() {
+    if super::real_loop_tests::find_python().is_none() {
+        return;
+    }
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    for end in ["close", "delete"] {
+        let name = format!("loop-{end}");
+        let member = Member::start(&name).await;
+        let asks_first = crate::crew::test_member(&name);
+        crate::crew::installed_for_test()
+            .upsert_member(asks_first, None)
+            .expect("member asks first");
+        let go = member.dir.path().join(format!("{name}-chat")).join("go");
+        assert_eq!(
+            ended(member.prompt("late", "own-turn")).await,
+            StopReason::EndTurn
+        );
+
+        let (acp, agent, chat) = (
+            member.acp.clone(),
+            member.agent.clone(),
+            member.chat.clone(),
+        );
+        let ending = tokio::spawn(async move {
+            match end {
+                "close" => acp.close_session(&agent, chat).await,
+                _ => acp.delete_agent_session(&agent, chat).await,
+            }
+        });
+        let start = async || {
+            let (agent, chat) = (&member.agent, member.chat.clone());
+            let started = member
+                .acp
+                .start_prompt(agent, chat, said("edit"), None, None);
+            started.await.map(drop)
+        };
+        let refused = Err(format!("ACP_TURN_IN_PROGRESS: session {}", member.chat.0));
+        // Long enough for the driver to take the end before the agent asks.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        std::fs::write(&go, "").expect("go");
+        member.asked().await;
+        assert_eq!(start().await, refused, "{end}: the agent has not answered");
+
+        let disk = slow_disk();
+        std::fs::write(&go, "").expect("go");
+        // Long enough for the cleanup to reach the ledger.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(start().await, refused, "{end}: the ledger is not written");
+        assert!(!ending.is_finished(), "{end}");
+
+        drop(disk);
+        ending.await.expect("end task").expect(end);
+        let states: Vec<Value> = member.ledger().iter().map(|e| e[1].clone()).collect();
+        assert_eq!(states, [json!("expired")], "{end}");
+        assert_eq!(start().await, Ok(()), "{end}: free once it is answered");
+        let _ = member.acp.kill(&member.agent).await;
+    }
+}
+
+#[test]
+fn a_closing_session_starts_no_turn_and_no_reopen() {
+    let state = Arc::new(Mutex::new(DriverState::new()));
+    let closing = || ClosingReservation::new(state.clone(), "sess-1".to_string());
+    let starts = |session: &str| {
+        let mut driver = state.lock();
+        let turn = driver.try_begin_turn(session).is_some();
+        let _ = driver.finish_turn(session);
+        let reopen = driver.try_begin_reopen_reservation(session);
+        if reopen {
+            driver.finish_reopen_reservation(session);
+        }
+        (turn, reopen)
+    };
+    let (close, delete) = (closing(), closing());
+    assert_eq!(starts("sess-1"), (false, false));
+    assert_eq!(starts("sess-2"), (true, true));
+    drop(close);
+    assert_eq!(starts("sess-1"), (false, false), "the delete still runs");
+    drop(delete);
+    assert_eq!(starts("sess-1"), (true, true));
 }

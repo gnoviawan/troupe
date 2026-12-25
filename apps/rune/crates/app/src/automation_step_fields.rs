@@ -517,7 +517,7 @@ pub fn sync_schema_json(step: &mut StepFields, spec: &NodeSpec) {
     };
     let text = serde_json::to_string_pretty(output_schema).unwrap_or_default();
     if step.schema_json.text != text {
-        step.schema_json = TextEdit::new(text);
+        step.schema_json.replace_text(text);
     }
 }
 
