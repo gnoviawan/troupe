@@ -51,8 +51,12 @@ jobs:
         env:
           # A push compares against the previous tip of the branch.
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || 'dev' }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+          fi
 
           # A change to this workflow must still run these jobs.
           # CodeQL rust stays in its analyze matrix. Skipping that upload

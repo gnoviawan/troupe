@@ -34,6 +34,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
@@ -194,6 +195,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'crates/troupe-protocol/**'
       - 'crates/troupe-update/**'
@@ -293,6 +295,9 @@ jobs:
           ALL_OS: ${{ inputs.all_os }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+          fi
           # A push to dev runs every OS. The macOS and Windows legs a PR skipped
           # run there, one dev run at a time, so many merges share one run.
           if [ "$EVENT_NAME" = "push" ] || [ "$ALL_OS" = "true" ]; then
