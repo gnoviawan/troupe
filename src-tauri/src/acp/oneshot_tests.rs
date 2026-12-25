@@ -385,7 +385,6 @@ async fn a_session_goes_by_what_the_modes_of_its_agent_do() {
     for (agent, modes, mode) in [
         ("cline", "plan,act", Some("act")),
         ("nca", "ask,plan,accept-edits,dont-ask,bypass", Some("plan")),
-        ("kilo", "code,plan,ask", Some("ask")),
         ("devin", "accept-edits,smart,ask,plan,bypass", Some("ask")),
         ("github-copilot-cli", "agent,plan,autopilot", None),
     ] {
@@ -410,6 +409,8 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
         ("goose", ToolKind::Execute, goose, "Goose"),
         ("cline", ToolKind::Other, "plan,act", "sub-agents"),
         ("opencode", ToolKind::Edit, "build,plan", "full access"),
+        ("codex-acp", ToolKind::Other, "read-only,agent", "Codex"),
+        ("kilo", ToolKind::Read, "code,plan,ask", "Kilo"),
     ] {
         let env = [("MOCK_MODES", modes)];
         let started = mock.mode_on(agent, &[tool], &env).await;
@@ -424,6 +425,14 @@ async fn an_agent_whose_questions_do_not_hold_is_not_started() {
     let execute = [ToolKind::Execute];
     let started = mock.mode_on("opencode", &execute, &modes).await;
     assert_eq!(started, Ok("mode=build".to_string()));
+    // Kilo runs commands in `ask`, but edits nothing there.
+    let modes = [("MOCK_MODES", "code,plan,ask")];
+    let started = mock.mode_on("kilo", &execute, &modes).await;
+    assert_eq!(started, Ok("mode=ask".to_string()));
+    let tools = [ToolKind::Execute, ToolKind::Edit];
+    let started = mock.mode_on("kilo", &tools, &modes).await;
+    let (mode, acts) = ("ask".to_string(), "editing files");
+    assert_eq!(started, Err(OneShotError::OnlyAnswers { mode, acts }));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -433,7 +442,6 @@ async fn work_that_acts_does_not_go_to_a_mode_that_only_answers() {
     };
     for (agent, modes, mode) in [
         ("nca", "ask,plan,accept-edits,bypass", "plan"),
-        ("kilo", "code,plan,ask", "ask"),
         ("cursor", "agent,plan,ask", "ask"),
         ("devin", "accept-edits,smart,ask,plan,bypass", "ask"),
         ("house-agent", "yolo,plan", "plan"),

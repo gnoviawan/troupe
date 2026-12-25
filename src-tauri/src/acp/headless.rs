@@ -32,11 +32,23 @@ pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rul
     let any = |kinds: &[ToolKind]| kinds.iter().any(|kind| tools.allows(*kind));
     let edits = any(&[ToolKind::Edit, ToolKind::Delete, ToolKind::Move]);
     let runs = any(&[ToolKind::Execute]);
-    match registry_id(config_id.unwrap_or_default()) {
+    let agent = registry_id(config_id.unwrap_or_default());
+    match agent {
         // Its sub-agents ask about nothing. It asks before it starts one, but
         // as `think`, or as `other` for one the user configured.
         "cline" if any(&[ToolKind::Other, ToolKind::Think]) => Err(
             "Cline's sub-agents run every tool without asking, and a step that allows other tools lets it start them; turn off other tools for this step, or use another agent",
+        ),
+        // In `read-only` its commands read the whole disk unasked, which must not
+        // meet a way out, and one the user allowed for good in any session runs
+        // outside the sandbox. With `execute` the step has all of that.
+        "codex-acp" if !runs && any(&[ToolKind::Other, ToolKind::Think, ToolKind::Fetch]) => Err(
+            "Codex reads every file on this computer without asking, so a step that lets it fetch from the network or use other tools also has to allow running commands (full access); allow that, turn those tools off, or use another agent",
+        ),
+        // In `ask` it reads, searches, fetches and runs commands that only read,
+        // all unasked.
+        "kilo" if !runs => Err(
+            "Kilo reads files, fetches from the network and runs commands that only read without asking, so it runs only in a step that allows running commands (full access); allow that, or use another agent",
         ),
         // Every request is `other`, for a command too, and what the user always
         // allowed in any Goose chat is not asked about.
@@ -48,7 +60,8 @@ pub(crate) fn rule(config_id: Option<&str>, tools: &ToolAllowlist) -> Result<Rul
             "OpenCode runs commands without asking in every mode, so it runs only in a step that allows running commands (full access); allow that, or use another agent",
         ),
         _ => Ok(Rule::Asks {
-            acts: match (edits, runs) {
+            // Kilo runs its commands in the mode in which it only answers.
+            acts: match (edits, runs && agent != "kilo") {
                 (true, true) => Some("editing files and running commands"),
                 (true, false) => Some("editing files"),
                 (false, true) => Some("running commands"),

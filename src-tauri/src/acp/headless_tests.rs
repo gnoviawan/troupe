@@ -11,7 +11,7 @@ fn each_agent_runs_only_where_the_list_of_tools_holds() {
     let (edits, runs) = (asks(Some("editing files")), asks(Some("running commands")));
     let both = asks(Some("editing files and running commands"));
     let (none, execute): (&[ToolKind], &[ToolKind]) = (&[], &[ToolKind::Execute]);
-    let rows: [(&str, &[ToolKind], Result<Rule, &str>); 15] = [
+    let rows: [(&str, &[ToolKind], Result<Rule, &str>); 27] = [
         ("acp-registry:cline", none, asks(None)),
         ("acp-registry:cline", execute, runs),
         ("acp-registry:cline", &OTHER, Err("sub-agents")),
@@ -22,6 +22,26 @@ fn each_agent_runs_only_where_the_list_of_tools_holds() {
         ("acp-registry:opencode", &FILES, Err("full access")),
         ("acp-registry:opencode", &OTHER, Err("full access")),
         ("acp-registry:opencode", execute, Ok(Rule::Unasked)),
+        ("acp-registry:codex-acp", none, asks(None)),
+        ("acp-registry:codex-acp", &[ToolKind::Read], asks(None)),
+        ("acp-registry:codex-acp", &FILES, edits),
+        ("acp-registry:codex-acp", execute, runs),
+        ("acp-registry:codex-acp", &OTHER, Err("Codex reads")),
+        ("codex-acp", &[ToolKind::Fetch], Err("Codex reads")),
+        (
+            "acp-registry:codex-acp",
+            &[ToolKind::Execute, ToolKind::Other, ToolKind::Fetch],
+            runs,
+        ),
+        ("acp-registry:kilo", none, Err("Kilo reads")),
+        ("acp-registry:kilo", &[ToolKind::Read], Err("Kilo reads")),
+        ("acp-registry:kilo", &FILES, Err("Kilo reads")),
+        ("acp-registry:kilo", execute, asks(None)),
+        (
+            "acp-registry:kilo",
+            &[ToolKind::Execute, ToolKind::Edit],
+            edits,
+        ),
         ("acp-registry:claude-acp", none, asks(None)),
         ("acp-registry:claude-acp", &OTHER, asks(None)),
         ("acp-registry:claude-acp", &FILES, edits),

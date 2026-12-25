@@ -2110,9 +2110,10 @@ A list of allowed tools needs more than a member does: nobody reads the request,
 | Agent | Mode of a headless session | Tools of a step it runs with |
 | --- | --- | --- |
 | Claude, Antigravity | `default` | any |
-| Codex | `read-only` | any |
+| Codex | `read-only` | any, but `other` and `fetch` only together with `execute`. It runs commands that read unasked, over the whole disk, also with an empty list. What a user allowed with "Don't ask again for commands that start with…" counts here too, and runs outside the sandbox |
 | Cline | `act` | any but `other`. Its sub-agents ask about nothing, and it reports the start of one as `think` or `other` |
-| Cursor, Devin, Kilo | `ask`: it only answers | any but `edit` and `execute` |
+| Cursor, Devin | `ask`: it only answers | any but `edit` and `execute` |
+| Kilo | `ask`: it edits nothing | only with `execute`, and not with `edit`. It reads, searches, fetches and runs commands that only read unasked, whatever the list says |
 | nca | `plan`: it only answers | any but `edit` and `execute` |
 | OpenCode | the one it starts in, which asks about nothing | only with `execute`, which is full access |
 | Goose | none | none. It reports every tool as `other`, a command too, and does not ask about what was always allowed in an earlier chat |
