@@ -21,6 +21,7 @@ use model::editor::html_preview::{Effect, Session, Shown};
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::type_::{MONO_XS, TEXT_TOUCH, TEXT_XS};
 
 use crate::State;
@@ -394,7 +395,8 @@ impl State {
                     .fill(c.card)
                     .border_sides([1.0, 0.0, 0.0, 0.0], c.border)
                     .scroll(rune::ScrollSpec { stick_bottom: true })
-                    .child(body),
+                    .child(body)
+                    .thin_bar(t),
             );
         }
         root

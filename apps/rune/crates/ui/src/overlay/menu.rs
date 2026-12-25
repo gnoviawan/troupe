@@ -27,6 +27,7 @@ use std::time::Duration;
 use rune::{BoolHandler, El, KeyHandler, PointerPress, TxHandler, col, el, icon, row, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use super::floating::{Placement, anchor};
 use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
 use crate::type_::{LABEL_SECTION, TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS};
@@ -615,6 +616,12 @@ impl Menu {
             .role("menu")
             .focus_group()
             .min_w(self.min_width)
+            .items_stretch()
+            .shrink()
+            .min_h(0.0);
+        // The rows scroll inside the surface, so its bar lies over them and its shadow is not cut.
+        let mut rows = col()
+            .key("rows")
             .padding(if look.panel { PANEL_PAD } else { 5.0 })
             .items_stretch()
             .shrink()
@@ -650,7 +657,7 @@ impl Menu {
             })
             .collect();
         for (i, entry) in self.entries.into_iter().enumerate() {
-            frame = frame.child(match entry {
+            rows = rows.child(match entry {
                 MenuEntry::Label(l) if look.panel => panel_label(t, l, look.touch).key(format!("label{i}")),
                 MenuEntry::Label(l) => crate::paint::pad(row(), [8.0, 8.0, 4.0, 8.0])
                     .key(format!("label{i}"))
@@ -671,6 +678,7 @@ impl Menu {
                 MenuEntry::Custom(e) => e,
             });
         }
+        let frame = frame.child(rows.thin_bar(t));
         let frame = animate(popover_surface(t, frame, 12.0), OverlayMotion::Popper { anchor: placement_anchor(placement) }, t);
         match self.close {
             Some(close) if !nested => close.surface(frame),
