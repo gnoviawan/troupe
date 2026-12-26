@@ -30,6 +30,32 @@ fn zoom_out_stops_at_a_tenth_or_the_smaller_fit() {
 }
 
 #[test]
+fn zoom_in_disables_on_the_twentieth_click() {
+    let mut v = PanZoom::default();
+    for _ in 0..20 {
+        assert!(v.can_zoom_in());
+        assert!(v.apply(Action::ZoomIn));
+    }
+    assert_eq!(v.zoom, MAX_ZOOM);
+    assert!(!v.can_zoom_in(), "Zoom in is disabled without a twenty-first click");
+}
+
+#[test]
+fn zoom_out_disables_after_twenty_nine_clicks_from_maximum() {
+    let mut v = PanZoom::default();
+    for _ in 0..21 {
+        v.apply(Action::ZoomIn);
+    }
+    assert_eq!(v.zoom, MAX_ZOOM);
+    for _ in 0..29 {
+        assert!(v.can_zoom_out());
+        assert!(v.apply(Action::ZoomOut));
+    }
+    assert_eq!(v.zoom, MIN_ZOOM);
+    assert!(!v.can_zoom_out(), "Zoom out is disabled without a thirtieth click");
+}
+
+#[test]
 fn ten_steps_land_near_whole_numbers() {
     let mut v = PanZoom::default();
     for _ in 0..10 {

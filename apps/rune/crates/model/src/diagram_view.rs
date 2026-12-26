@@ -133,8 +133,18 @@ impl PanZoom {
         if delta < 0.0 && !self.can_zoom_out() {
             return;
         }
-        // The step is the reader's, unrounded: only the bounds apply.
-        self.zoom = (self.zoom + delta).clamp(self.min_zoom(), MAX_ZOOM);
+        // Snap only at the bound we are approaching, so accumulated f32 error does not
+        // leave a zoom button enabled for one more step. Intermediate zoom stays unrounded.
+        const BOUND_TOLERANCE: f32 = 16.0 * f32::EPSILON;
+        let min = self.min_zoom();
+        let next = self.zoom + delta;
+        self.zoom = if delta > 0.0 && next >= MAX_ZOOM - BOUND_TOLERANCE {
+            MAX_ZOOM
+        } else if delta < 0.0 && next <= min + BOUND_TOLERANCE {
+            min
+        } else {
+            next.clamp(min, MAX_ZOOM)
+        };
         self.touched = true;
     }
 }
