@@ -112,7 +112,7 @@ impl State {
     }
 
     pub(crate) fn set_config_option(
-        &self,
+        &mut self,
         session_id: String,
         config_id: String,
         value: Value,
@@ -128,13 +128,19 @@ impl State {
             option.get("id").and_then(Value::as_str) == Some(config_id.as_str())
                 && category(option) == Some(MODEL_CATEGORY)
         });
+        let agent_id = session.agent_id.clone();
+        let persist = PickOptions::saves(options.as_ref());
+        if persist {
+            // Before the agent answers: a restore's next value may go out meanwhile.
+            self.book.reopened.picked(&session_id, &config_id);
+        }
         fx.push(Effect::SetConfigOption {
-            agent_id: session.agent_id.clone(),
+            agent_id,
             model_at_request: self.current_model(&session_id),
             session_id,
             config_id,
             value,
-            persist: PickOptions::saves(options.as_ref()),
+            persist,
             is_model,
             run,
         });

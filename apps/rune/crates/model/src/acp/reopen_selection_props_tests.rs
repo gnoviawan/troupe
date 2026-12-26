@@ -1,0 +1,340 @@
+//! A chat opened again keeps its own model (#3632, #3012), against an agent that opens chats on
+//! its defaults, carries commands out in order, refuses some, and is answered for in any order.
+
+use proptest::prelude::*;
+use proptest::sample::Index;
+use proptest::test_runner::TestCaseError;
+use serde_json::{Value, json};
+
+use super::super::types::SessionStatus;
+use super::super::{Effect, Env, Event, OpenHistoryRequest, State, merge_picks, step};
+use crate::Ids;
+
+const MODELS: [&str; 3] = ["m1", "m2", "m3"];
+const EFFORTS: [&str; 2] = ["low", "high"];
+const OPEN: u64 = 7;
+
+struct Counter(u32);
+
+impl Ids for Counter {
+    fn next_id(&mut self) -> String {
+        self.0 += 1;
+        format!("id{}", self.0)
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Step {
+    /// The user picks a model, or an effort, in the chat.
+    Model(usize),
+    Effort(usize),
+    /// A model is picked in another chat of the agent.
+    Elsewhere(usize),
+    /// The agent sends its options.
+    Update,
+    /// The agent refuses the next command.
+    Refuse,
+    Answer(Index),
+}
+
+fn a_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        1 => (0..MODELS.len()).prop_map(Step::Model),
+        1 => (0..EFFORTS.len()).prop_map(Step::Effort),
+        2 => (0..MODELS.len()).prop_map(Step::Elsewhere),
+        3 => Just(Step::Update),
+        1 => Just(Step::Refuse),
+        6 => any::<Index>().prop_map(Step::Answer),
+    ]
+}
+
+#[derive(Clone, Debug)]
+struct Case {
+    /// The agent has native models instead of a model option.
+    native: bool,
+    /// The chat's turn still runs, so the agent keeps the chat as it is.
+    running: bool,
+    /// The chat's own model and effort.
+    own: (usize, usize),
+    /// How many of `MODELS` the agent still offers.
+    offered: usize,
+    saved: Option<usize>,
+}
+
+fn a_case() -> impl Strategy<Value = Case> {
+    (any::<bool>(), prop::bool::weighted(0.2), (0..MODELS.len(), 0..EFFORTS.len()), 2..=MODELS.len(), prop::option::of(0..MODELS.len())).prop_map(
+        |(native, running, own, offered, saved)| Case { native, running, own, offered: if running { MODELS.len() } else { offered }, saved },
+    )
+}
+
+/// A command on its way back, with its answer.
+enum Reply {
+    Event(Box<Event>),
+    Update,
+}
+
+struct World {
+    state: State,
+    case: Case,
+    model: String,
+    effort: String,
+    saved: Value,
+    replies: Vec<Reply>,
+    refuse: bool,
+    /// The user picked something in the chat, or the agent refused something.
+    touched: bool,
+    refused: bool,
+    /// The last model the user picked in the chat that the agent took.
+    picked: Option<String>,
+    /// The effort the user picked since.
+    picked_effort: Option<String>,
+    /// The agent's model and effort when the open ended.
+    opened: Option<(String, String)>,
+}
+
+fn select(id: &str, category: &str, current: &str, values: &[&str]) -> Value {
+    let values: Vec<Value> = values.iter().map(|v| json!({ "value": v, "name": v })).collect();
+    json!({ "id": id, "name": id, "category": category, "type": "select", "currentValue": current, "options": values })
+}
+
+impl World {
+    fn new(case: Case) -> Self {
+        let mut value = serde_json::to_value(State::default()).expect("a state");
+        value["agentConfigs"] = json!([{ "id": "cfg-1", "name": "Agent", "command": "agent" }]);
+        value["agents"] = json!({ "agent-1": { "id": "agent-1", "capabilities": { "loadSession": true }, "authMethods": [] } });
+        value["agentStatus"] = json!({ "agent-1": "connected" });
+        value["configToLiveAgent"] = json!({ "cfg-1\u{0}/work\u{0}project\u{0}p1": "agent-1" });
+        value["sessionIndex"] = json!([{ "id": "s1", "title": "Chat" }]);
+        let mut world = World {
+            state: serde_json::from_value(value).expect("a state"),
+            model: MODELS[case.own.0].into(),
+            effort: EFFORTS[case.own.1].into(),
+            saved: case.saved.map_or(Value::Null, picked_elsewhere),
+            case,
+            replies: Vec::new(),
+            refuse: false,
+            touched: false,
+            refused: false,
+            picked: None,
+            picked_effort: None,
+            opened: None,
+        };
+        world.apply(Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, OPEN)));
+        world
+    }
+
+    fn controls(&self, offered: usize) -> Value {
+        let effort = select("effort", "thought_level", &self.effort, &EFFORTS);
+        if self.case.native {
+            let list: Vec<Value> = MODELS[..offered].iter().map(|id| json!({ "modelId": id, "name": id })).collect();
+            return json!({ "models": { "currentModelId": self.model, "availableModels": list }, "configOptions": [effort] });
+        }
+        json!({ "configOptions": [select("model", "model", &self.model, &MODELS[..offered]), effort] })
+    }
+
+    fn apply(&mut self, event: Event) {
+        let mut ids = Counter(0);
+        let mut env = Env { now: 1_000.0, ids: &mut ids, server_history: true };
+        let effects = step(&mut self.state, event, &mut env);
+        for effect in effects {
+            self.carry_out(effect);
+        }
+    }
+
+    /// `true` when the agent takes the command.
+    fn takes(&mut self) -> bool {
+        let refuse = std::mem::take(&mut self.refuse);
+        self.refused |= refuse;
+        !refuse
+    }
+
+    fn set_model(&mut self, model: &str, persist: bool) {
+        self.model = model.into();
+        self.effort = EFFORTS[0].into();
+        if persist {
+            self.picked = Some(model.into());
+            self.picked_effort = None;
+        }
+    }
+
+    fn carry_out(&mut self, effect: Effect) {
+        let reply = match effect.clone() {
+            Effect::ReadSessionPayload { .. } => {
+                let mut payload = self.controls(MODELS.len());
+                payload["metadata"] = json!({
+                    "id": "s1", "agentId": "agent-1", "agentConfigId": "cfg-1", "cwd": "/work", "projectId": "p1",
+                    "title": "Chat", "status": "closed", "createdAt": 5, "lastSeq": 1,
+                });
+                payload["messages"] = json!([{ "id": "turn:t1", "role": "user", "blocks": [{ "type": "text", "text": "hi" }], "streaming": false, "timestamp": 1, "seq": 1 }]);
+                payload["toolCalls"] = json!([]);
+                Event::SessionPayloadRead(effect, Ok(Some(payload)))
+            }
+            Effect::LoadSession { .. } if self.case.running => {
+                Event::AgentCommandFailed(effect, "ACP_REOPEN_TURN_ACTIVE: running".into(), None)
+            }
+            Effect::LoadSession { .. } => {
+                (self.model, self.effort) = (MODELS[0].into(), EFFORTS[0].into());
+                Event::AgentCommandDone(effect, self.controls(self.case.offered))
+            }
+            Effect::SetModel { model_id, persist, .. } => {
+                if self.takes() {
+                    self.set_model(&model_id, persist);
+                    self.replies.push(Reply::Update);
+                    Event::ControlSet(effect, None)
+                } else {
+                    Event::ControlFailed(effect, "refused".into(), None)
+                }
+            }
+            Effect::SetConfigOption { config_id, value, persist, .. } => {
+                if self.takes() {
+                    let value = value.as_str().expect("a choice").to_owned();
+                    if config_id == "model" {
+                        self.set_model(&value, persist);
+                    } else {
+                        self.effort.clone_from(&value);
+                        if persist {
+                            self.picked_effort = Some(value);
+                        }
+                    }
+                    let options = self.controls(self.case.offered)["configOptions"].as_array().cloned();
+                    Event::ControlSet(effect, options)
+                } else {
+                    Event::ControlFailed(effect, "refused".into(), None)
+                }
+            }
+            Effect::ReadComposerOptions { .. } => Event::ComposerOptionsRead(effect, self.saved.clone()),
+            Effect::PersistComposerOptions { patch, .. } => {
+                self.saved = merge_picks(&self.saved, &patch);
+                return;
+            }
+            Effect::WaitForReadvertisedOptions { run, .. } => Event::ReadvertiseWaitOver(run),
+            Effect::EndReplay { .. } => Event::ReplayEnd(effect),
+            Effect::ActionResolved { request: OPEN, .. } => {
+                self.opened = Some((self.model.clone(), self.effort.clone()));
+                return;
+            }
+            _ => return,
+        };
+        self.replies.push(Reply::Event(Box::new(reply)));
+    }
+
+    fn update(&mut self) {
+        let options = self.controls(self.case.offered)["configOptions"].clone();
+        let update = json!({ "_onConfigOptionsUpdate": { "agentId": "agent-1", "sessionId": "s1", "configOptions": options } });
+        self.apply(serde_json::from_value(update).expect("an update"));
+    }
+
+    fn answer(&mut self, which: usize) {
+        match self.replies.remove(which) {
+            Reply::Event(event) => self.apply(*event),
+            Reply::Update => self.update(),
+        }
+    }
+
+    /// The chat takes picks once its agent has it.
+    fn live(&self) -> bool {
+        self.state.sessions["s1"].status == SessionStatus::Active
+    }
+
+    fn step(&mut self, step: &Step) {
+        match step {
+            Step::Elsewhere(at) => self.saved = merge_picks(&self.saved, &picked_elsewhere(*at)),
+            Step::Answer(which) => {
+                if !self.replies.is_empty() {
+                    self.answer(which.index(self.replies.len()));
+                }
+            }
+            _ if !self.state.sessions.contains_key("s1") || !self.live() => {}
+            Step::Model(at) => {
+                self.touched = true;
+                let pick = json!({ "pickModel": ["s1", MODELS[at % self.case.offered], null] });
+                self.apply(serde_json::from_value(pick).expect("a pick"));
+            }
+            Step::Effort(at) => {
+                self.touched = true;
+                let pick = json!({ "setConfigOption": ["s1", "effort", EFFORTS[*at]] });
+                self.apply(serde_json::from_value(pick).expect("a pick"));
+            }
+            Step::Update => self.update(),
+            Step::Refuse => self.refuse = true,
+        }
+    }
+
+    fn settle(&mut self) -> Result<(), TestCaseError> {
+        for _ in 0..200 {
+            if self.replies.is_empty() {
+                return Ok(());
+            }
+            self.answer(0);
+        }
+        Err(TestCaseError::fail("it never comes to rest"))
+    }
+}
+
+fn picked_elsewhere(at: usize) -> Value {
+    json!({ "modelId": MODELS[at], "configValues": { "model": MODELS[at] }, "modelValues": { MODELS[at]: { "effort": "high" } } })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    /// The chat runs on the model picked last in it, else on the one it last ran on, else on the
+    /// agent's default. A pick in another chat never reaches it.
+    #[test]
+    fn a_chat_opened_again_keeps_its_own_model(case in a_case(), steps in prop::collection::vec(a_step(), 0..40)) {
+        let mut world = World::new(case.clone());
+        for step in &steps {
+            world.step(step);
+        }
+        world.settle()?;
+        world.update();
+        world.settle()?;
+        let (own, effort) = (MODELS[case.own.0], EFFORTS[case.own.1]);
+        let offered = case.own.0 < case.offered;
+        prop_assert!(world.opened.is_some(), "the open never ended");
+        if let Some(picked) = &world.picked {
+            prop_assert_eq!(&world.model, picked);
+        } else if world.refused {
+            prop_assert!([own, MODELS[0]].contains(&world.model.as_str()), "it runs on {}", world.model);
+        } else {
+            prop_assert_eq!(world.model.as_str(), if offered { own } else { MODELS[0] });
+        }
+        // Without a saved record a heal can still undo a pick that isn't answered yet: #3637.
+        if let (Some(effort), false, true) = (&world.picked_effort, world.refused, case.saved.is_some()) {
+            prop_assert_eq!(&world.effort, effort, "the effort the user picked");
+        }
+        if !world.touched && !world.refused {
+            let own = if offered { (own.to_owned(), effort.to_owned()) } else { (MODELS[0].to_owned(), EFFORTS[0].to_owned()) };
+            prop_assert_eq!(world.opened.as_ref(), Some(&own), "when a message typed meanwhile goes out");
+            prop_assert_eq!((world.model, world.effort), own);
+        }
+    }
+}
+
+/// The user picks another model while the chat waits for the options of its own one: its own
+/// effort isn't for that model.
+#[test]
+fn a_model_picked_during_the_restore_does_not_get_the_chats_values() {
+    let mut world = World::new(Case { native: true, running: false, own: (1, 1), offered: 3, saved: None });
+    world.answer(0);
+    world.answer(0);
+    let answer = |world: &mut World, want: fn(&Event) -> bool| {
+        let at = world.replies.iter().rposition(|reply| matches!(reply, Reply::Event(event) if want(event))).expect("a reply");
+        world.answer(at);
+    };
+    answer(&mut world, |event| matches!(event, Event::ControlSet(..)));
+    world.step(&Step::Model(2));
+    answer(&mut world, |event| matches!(event, Event::ComposerOptionsRead(..)));
+    answer(&mut world, |event| matches!(event, Event::ControlSet(..)));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m3", "low"));
+}
+
+#[test]
+fn a_chat_that_is_removed_is_no_longer_marked() {
+    let mut world = World::new(Case { native: false, running: false, own: (1, 1), offered: 3, saved: None });
+    world.settle().expect("it comes to rest");
+    assert!(world.state.book.reopened.contains("s1"));
+    world.state.drop_session_bookkeeping("s1", false);
+    assert!(!world.state.book.reopened.contains("s1"));
+}

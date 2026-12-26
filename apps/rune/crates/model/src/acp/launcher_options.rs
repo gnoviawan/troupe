@@ -30,6 +30,11 @@ impl LauncherRun {
     pub(super) fn session_id(&self) -> &str {
         &self.session_id
     }
+
+    /// It puts a reopened chat back on its own values, and is nobody's pick.
+    pub(super) fn restores(&self) -> bool {
+        matches!(self.by, LauncherCaller::Reopen(_))
+    }
 }
 
 /// Who waits for the options to be applied.
@@ -39,6 +44,8 @@ pub(crate) enum LauncherCaller {
     Action(RequestId),
     /// The switch whose new session takes the armed picks.
     Switch(super::switch_run::SwitchId),
+    /// The open whose chat goes back to its own model and values.
+    Reopen(super::history::OpenId),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -176,6 +183,11 @@ impl State {
         let Some(picks) = picks.filter(|_| open(self.sessions.get(&session_id))) else {
             return self.launcher_done(by, fx);
         };
+        self.start_launcher(session_id, picks, by, fx);
+    }
+
+    /// Sets `picks` on an open chat, one command at a time.
+    pub(super) fn start_launcher(&mut self, session_id: String, picks: LauncherPicks, by: LauncherCaller, fx: &mut Vec<Effect>) {
         let run = self.book.next_run();
         let mode = picks.mode_id.clone().filter(|mode| !mode.is_empty());
         self.book.launchers.insert(
@@ -386,6 +398,9 @@ impl State {
     fn launcher_missed(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         if let Some(entry) = self.book.launchers.get_mut(&run) {
             entry.missed = true;
+            if entry.restores() {
+                return;
+            }
             fx.push(Effect::Toast {
                 level: "error".into(),
                 message: "Selected model is not available in this session".into(),
@@ -398,10 +413,13 @@ impl State {
         let Some(entry) = self.book.launchers.get_mut(&run) else {
             return;
         };
+        // A restored chat's values belong to its model.
+        let none = entry.restores() && entry.missed;
         let rest = entry
             .picks
             .config_values
             .clone()
+            .filter(|_| !none)
             .unwrap_or_else(Map::new)
             .into_iter()
             .collect();
@@ -429,8 +447,10 @@ impl State {
             }
             let session_id = entry.session_id.clone();
             let missed = entry.missed;
+            let restores = entry.restores();
+            let model = entry.picks.model_id.clone().filter(|_| restores);
             let session = self.sessions.get(&session_id);
-            if !open(session) {
+            if !open(session) || (model.is_some() && self.current_model(&session_id) != model) {
                 return self.finish_launcher(run, fx);
             }
             let skip = |what: &str, fx: &mut Vec<Effect>| {
@@ -451,6 +471,9 @@ impl State {
                 skip("option", fx);
                 continue;
             };
+            if restores && self.book.reopened.user_picked(&session_id, &id) {
+                continue;
+            }
             if missed && !matches!(category(&option), Some(MODEL_CATEGORY | MODE_CATEGORY)) {
                 skip("model", fx);
                 continue;
@@ -482,6 +505,10 @@ impl State {
 
     fn finish_launcher(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         if let Some(entry) = self.book.launchers.remove(&run) {
+            if entry.restores() {
+                self.reopened_restored(&entry.session_id, &entry.picks, fx);
+                return self.launcher_done(entry.by, fx);
+            }
             let agent = self.sessions.get(&entry.session_id).map(|session| session.agent_id.clone());
             let config = agent.and_then(|agent| self.config_id_for_agent(&agent));
             if self.book.heal_rerun.remove(&entry.session_id)
@@ -500,6 +527,7 @@ impl State {
                 value: Value::Null,
             }),
             LauncherCaller::Switch(id) => self.record_switch_marker(id, fx),
+            LauncherCaller::Reopen(id) => self.finish_open(id, None, fx),
         }
     }
 }

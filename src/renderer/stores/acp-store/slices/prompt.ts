@@ -1150,6 +1150,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
   setConfigOption: async (sessionId, configId, valueId, opts) => {
     const session = get().sessions[sessionId]
     if (!session) throw new Error(`unknown session ${sessionId}`)
+    // A restore running on this chat leaves a user's own pick alone, also
+    // while the agent hasn't answered it yet.
+    if (opts?.persist !== false) noteUserPick(sessionId, configId)
     // The model the value is set on: if it moved before the reply, the value's model is unknown.
     const modelAtRequest = currentSessionModel(session)
     const response = await withAuthRetry(
@@ -1209,8 +1212,6 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         message: `set_config_option response for session ${sessionId} re-asserted the creation default on '${optionId}'; kept the session's current value`
       })
     }
-    // A restore running on this chat leaves a user's own pick alone.
-    if (opts?.persist !== false) noteUserPick(sessionId, configId)
     const agentConfigId = configIdForAgentId(get(), session.agentId)
     if (agentConfigId) {
       writeAgentOptionsCache(set, agentConfigId, { configOptions: updated })
