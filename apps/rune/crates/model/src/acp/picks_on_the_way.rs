@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use super::restore::RunId;
 use super::{Effect, State};
 
 /// Numbers the user's picks in the order they are sent, in which the host also answers them.
@@ -51,12 +52,29 @@ impl State {
         if let Some(picks) = self.book.picks_on_the_way.chats.get_mut(session_id) {
             picks.remove(seq);
         }
-        if !self.book.picks_on_the_way.any(session_id)
-            && !self.healing(session_id)
-            && self.book.heal_rerun.remove(session_id)
-            && let Some(config_id) = self.config_id_for_agent(agent_id)
-        {
+        if let Some(config_id) = self.config_id_for_agent(agent_id) {
+            self.run_held_heal(session_id, config_id, fx);
+        }
+    }
+
+    /// Run the heal that was asked for while something else set the chat's options, once nothing
+    /// does any more. Until then it stays asked for.
+    pub(super) fn run_held_heal(&mut self, session_id: &str, config_id: String, fx: &mut Vec<Effect>) {
+        let busy = self.healing(session_id)
+            || self.book.picks_on_the_way.any(session_id)
+            || self.book.latest_model_pick.contains_key(session_id);
+        if !busy && self.book.heal_rerun.remove(session_id) {
             self.heal_composer_options(session_id, config_id, fx);
         }
+    }
+
+    /// The user picked something while the heal ran: it ends, and runs again after the answer.
+    pub(super) fn heal_gives_way(&mut self, run: RunId, session_id: &str, fx: &mut Vec<Effect>) -> bool {
+        let picking = self.book.picks_on_the_way.any(session_id);
+        if picking {
+            self.book.heal_rerun.insert(session_id.to_owned());
+            self.finish_run(run, fx);
+        }
+        picking
     }
 }

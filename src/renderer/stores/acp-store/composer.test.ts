@@ -1546,6 +1546,50 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(currentOf('s1', 'permission')).toBe('default')
   })
 
+  it('a newer model pick ends the values of the older one', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const answerFirst = answerLater()
+    const first = useAcpStore
+      .getState()
+      .pickModel('s1', 'opus', { effort: 'high', permission: 'bypass' })
+    await settleWrites()
+    const answerSecond = answerLater()
+    const second = useAcpStore.getState().pickModel('s1', 'sonnet')
+    await settleWrites()
+    expect(wire).toEqual(['effort=high', 'model=sonnet'])
+    // The chat still shows Opus when the first pick's effort is answered.
+    answerFirst()
+    await first
+    expect(wire).toEqual(['effort=high', 'model=sonnet'])
+    answerSecond()
+    await second
+    expect(wire).toEqual(['effort=high', 'model=sonnet'])
+  })
+
+  it('a heal held up by a pick waits for a model pick that started meanwhile', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const record = { configValues: { permission: 'bypass' } }
+    stored[RECORD_KEY] = record
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    agentSendsOptions()
+    // The model pick is still reading its saved values when the effort is answered.
+    const read = deferred<void>()
+    mockPersistenceApi.read.mockImplementationOnce(async () => {
+      await read.promise
+      return { success: true, data: record }
+    })
+    const model = useAcpStore.getState().pickModel('s1', 'sonnet')
+    answerEffort()
+    await effort
+    await settleWrites()
+    expect(wire).toEqual(['effort=low'])
+    read.resolve()
+    await model
+    await vi.waitFor(() => expect(wire).toContain('permission=bypass'))
+    expect(wire.slice(0, 2)).toEqual(['effort=low', 'model=sonnet'])
+  })
+
   it('an effort set before the agent confirms the model belongs to that model', async () => {
     seedChat('s1', 'opus', 'high')
     const answerModel = answerLater()

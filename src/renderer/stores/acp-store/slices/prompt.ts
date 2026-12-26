@@ -72,6 +72,7 @@ import {
   nextQueueId,
   plainLastError,
   recoverPromptToQueue,
+  runHeldReapply,
   SWITCH_SPLICE_ID_PREFIX,
   sendingUserPick,
   sessionProjectId,
@@ -1356,12 +1357,20 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
       if (latestModelPick.get(sessionId) !== seq) return
-      await applyOptionValues(get, sessionId, restore, { source: 'acp.pickModel', modelId, kept })
+      await applyOptionValues(get, sessionId, restore, {
+        source: 'acp.pickModel',
+        modelId,
+        kept,
+        superseded: () => latestModelPick.get(sessionId) !== seq
+      })
     }
     try {
       await keepingUserPicks(sessionId, run)
     } finally {
-      if (latestModelPick.get(sessionId) === seq) latestModelPick.delete(sessionId)
+      if (latestModelPick.get(sessionId) === seq) {
+        latestModelPick.delete(sessionId)
+        runHeldReapply(get, sessionId)
+      }
     }
   },
 

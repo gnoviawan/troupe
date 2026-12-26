@@ -694,6 +694,13 @@ impl State {
                 return;
             };
             let session_id = entry.session_id.clone();
+            // A newer model pick brings its own values.
+            if matches!(entry.kind, Kind::Pick { .. }) && !self.is_latest_pick(&session_id, run) {
+                return self.finish_run(run, fx);
+            }
+            let Some(entry) = self.book.runs.get(&run) else {
+                return;
+            };
             if matches!(entry.kind, Kind::Heal { .. }) && self.heal_gives_way(run, &session_id, fx) {
                 return;
             }
@@ -766,7 +773,7 @@ impl State {
         }
     }
 
-    fn finish_run(&mut self, run: RunId, fx: &mut Vec<Effect>) {
+    pub(super) fn finish_run(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         let Some(entry) = self.book.runs.remove(&run) else {
             return;
         };
@@ -774,12 +781,14 @@ impl State {
             Kind::Pick { .. } => {
                 if self.is_latest_pick(&entry.session_id, run) {
                     self.book.latest_model_pick.remove(&entry.session_id);
+                    let agent = self.sessions.get(&entry.session_id).map(|session| session.agent_id.clone());
+                    if let Some(config_id) = agent.and_then(|agent| self.config_id_for_agent(&agent)) {
+                        self.run_held_heal(&entry.session_id, config_id, fx);
+                    }
                 }
             }
             Kind::Heal { config_id, .. } => {
-                if self.book.heal_rerun.remove(&entry.session_id) {
-                    self.heal_composer_options(&entry.session_id, config_id, fx);
-                }
+                self.run_held_heal(&entry.session_id, config_id, fx);
                 if !self.healing(&entry.session_id) {
                     let (ready, waiting) = std::mem::take(&mut self.book.launcher_waiting)
                         .into_iter()
@@ -803,16 +812,6 @@ impl State {
                 rest.retain(|(id, _)| id != option);
             }
         }
-    }
-
-    /// The user picked something while the heal ran: it ends, and runs again after the answer.
-    fn heal_gives_way(&mut self, run: RunId, session_id: &str, fx: &mut Vec<Effect>) -> bool {
-        let picking = self.book.picks_on_the_way.any(session_id);
-        if picking {
-            self.book.heal_rerun.insert(session_id.to_owned());
-            self.finish_run(run, fx);
-        }
-        picking
     }
 
     fn is_latest_pick(&self, session_id: &str, run: RunId) -> bool {

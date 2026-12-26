@@ -1721,12 +1721,15 @@ export async function applyOptionValues(
     persist?: boolean
     /** Options the user set since; they stay. */
     kept?: ReadonlySet<string>
+    /** True once a newer model pick brings its own values. */
+    superseded?: () => boolean
   }
 ): Promise<void> {
   const { source } = opts
   const setOpts = opts.persist === false ? { persist: false } : undefined
   let baseline = opts.baseline ?? optionValueBaseline(get().sessions[sessionId])
   for (const [optionId, valueId] of Object.entries(values)) {
+    if (opts.superseded?.()) return
     if (opts.kept?.has(optionId)) continue
     if (opts.persist === false && reapplyGivesWay(sessionId)) return
     const session = get().sessions[sessionId]
@@ -1896,9 +1899,7 @@ export async function reapplyPersistedComposerOptions(
     )
   } finally {
     reapplyInFlight.delete(sessionId)
-    if (reapplyRerun.delete(sessionId)) {
-      void reapplyPersistedComposerOptions(get, sessionId, configId)
-    }
+    runHeldReapply(get, sessionId)
     ended()
   }
 }
@@ -1910,8 +1911,13 @@ function reapplyGivesWay(sessionId: SessionId): boolean {
   return true
 }
 
-/** Run the reapply that a launch or a pick held up. */
-function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
+/**
+ * Run the reapply that was asked for while something else set the chat's
+ * options, once nothing does any more. Until then it stays asked for.
+ */
+export function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
+  if (reapplyInFlight.has(sessionId) || pickOnTheWay(sessionId) || latestModelPick.has(sessionId))
+    return
   const session = get().sessions[sessionId]
   const configId = session ? configIdForAgentId(get(), session.agentId) : null
   if (reapplyRerun.delete(sessionId) && configId) {
@@ -1934,7 +1940,7 @@ export async function sendingUserPick(
     await send()
   } finally {
     answered()
-    if (!pickOnTheWay(sessionId) && !reapplyInFlight.has(sessionId)) runHeldReapply(get, sessionId)
+    runHeldReapply(get, sessionId)
   }
 }
 
