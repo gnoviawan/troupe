@@ -1,5 +1,8 @@
+use std::io::{BufRead, BufReader};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use client::DeviceAuth;
 use client::device::{MemoryDeviceStore, generate_device_key};
@@ -7,6 +10,7 @@ use client::host_pin::{Pin, pin};
 use client::http::HttpRequest;
 use client::link::Status;
 use client::ws::Output;
+use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource};
 
 use super::*;
 use crate::host::{Fetch, Host};
@@ -125,6 +129,73 @@ fn http_signs_for_the_computer_the_link_found_and_for_no_other() {
         let host = s.session.host.as_ref().expect("host");
         assert_eq!(pin(host.http()), Pin::Host(HOST.into()), "opened at {opened_at}");
     }
+}
+
+/// A program at a saved address that takes connections and never answers.
+struct Silent {
+    listener: TcpListener,
+    held: Vec<TcpStream>,
+}
+
+impl Silent {
+    fn new() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        Self { listener, held: Vec::new() }
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.listener.local_addr().unwrap())
+    }
+
+    /// The paths asked for here, from the first one on until none came for a while.
+    fn asked(&mut self) -> Vec<String> {
+        let mut paths = Vec::new();
+        let start = Instant::now();
+        let mut last = start;
+        while start.elapsed() < Duration::from_secs(10)
+            && (paths.is_empty() || last.elapsed() < Duration::from_millis(400))
+        {
+            let Ok((stream, _)) = self.listener.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request = String::new();
+            BufReader::new(&stream).read_line(&mut request).unwrap();
+            paths.push(request.split(' ').nth(1).unwrap_or_default().to_owned());
+            self.held.push(stream);
+            last = Instant::now();
+        }
+        paths
+    }
+}
+
+/// Another program can answer at the address the race tries first.
+#[test]
+fn the_terminal_link_dials_nothing_before_the_race_has_an_address() {
+    let mut program = Silent::new();
+    let mut s = loaded();
+    let host = AuthHost {
+        id: HOST.into(),
+        display_name: "Cloud Box".into(),
+        public_spki: "host-key".into(),
+        generation: 1,
+    };
+    let route = |url: &str, kind| Route { url: url.into(), kind, source: RouteSource::Advertised };
+    let routes = [route(&program.url(), RouteKind::Lan), route("http://127.0.0.1:9", RouteKind::Tunnel)];
+    s.remote_hosts.upsert_host(&host, &routes, crate::ids::now_ms() as u64).unwrap();
+    let mut config = session_config();
+    config.base_url = program.url();
+
+    crate::setup_host(&mut s, Arc::new(|| {}), config, Some(HOST), true);
+    let before = program.asked();
+    assert!(!before.is_empty() && before.iter().all(|path| path == "/ws"), "{before:?}");
+
+    s.route_adopted(HOST, &program.url());
+    let after = program.asked();
+    assert!(after.iter().any(|path| path == "/terminal/ws"), "{after:?}");
 }
 
 #[test]
