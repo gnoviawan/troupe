@@ -103,6 +103,7 @@ mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
 mod own_options;
+mod reopen_selection;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -180,6 +181,7 @@ use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use launcher_options::launch_picks;
 pub use own_options::merge_picks;
+pub use reopen_selection::shown_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,
@@ -423,6 +425,9 @@ pub struct Book {
     /// What each chat was set to itself (`own_options`).
     #[serde(skip)]
     pub(crate) own_options: own_options::OwnOptions,
+    /// The chats that were opened again (`reopen_selection`).
+    #[serde(skip)]
+    pub(crate) reopened: reopen_selection::Reopened,
     /// Launcher picks waiting for a heal of their chat to end.
     #[serde(skip)]
     pub(crate) launcher_waiting: Vec<(String, Option<switch::LauncherPicks>, launcher_options::LauncherCaller)>,

@@ -794,30 +794,11 @@ fn overlay_pending(mut models: Option<Value>, mut modes: Option<Value>, mut opti
     (models, modes, options)
 }
 
-/// `optionsToPending`: the displayed model, mode and option values.
+/// The displayed model, mode and option values as saved picks.
 fn picks_of(models: Option<&Value>, modes: Option<&Value>, options: &[Value]) -> Option<Value> {
-    let usable: Vec<Value> = options.iter().filter(|option| model::selector::is_usable_config_option(option)).cloned().collect();
-    let part = model::selector::partition_config_options(&usable);
-    let modes = modes.filter(|modes| modes.get("availableModes").and_then(Value::as_array).is_some_and(|list| !list.is_empty()));
-    let mut shown = Vec::new();
-    if let Some(model) = part.model.clone() {
-        shown.push(model);
-    }
-    if let Some(thought) = part.thought_level.clone() {
-        shown.push(thought);
-    }
-    shown.extend(model::selector::filter_duplicate_mode_config_options(part.rest, modes));
-    let mut config_values = serde_json::Map::new();
-    for option in &shown {
-        if let (Some(id), Some(stored)) = (option.get("id").and_then(Value::as_str), model::selector::stored_config_value(option)) {
-            config_values.insert(id.to_owned(), Value::String(stored));
-        }
-    }
-    let (model_option, _) = model::selector::resolve_model_option(part.model, models);
-    let model_id = model_option.as_ref().and_then(|option| option.get("currentValue")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    let mode_id = modes.and_then(|modes| modes.get("currentModeId")).and_then(Value::as_str).filter(|id| !id.is_empty());
-    if model_id.is_none() && mode_id.is_none() && config_values.is_empty() {
+    let picks = model::acp::shown_picks(models, modes, options);
+    if picks.model_id.is_none() && picks.mode_id.is_none() && picks.config_values.is_none() {
         return None;
     }
-    Some(json!({ "modelId": model_id, "modeId": mode_id, "configValues": config_values }))
+    Some(json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values.unwrap_or_default() }))
 }
