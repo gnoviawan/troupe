@@ -34,18 +34,7 @@ impl State {
         if target.is_empty() {
             return None;
         }
-        let current = self
-            .session.remote_host
-            .as_ref()
-            .map(|h| h.id.as_str())
-            .or_else(|| {
-                self.troupe_connect
-                    .model
-                    .host_status
-                    .as_ref()
-                    .map(|h| h.host_id.as_str())
-            });
-        (current != Some(target)).then(|| target.to_owned())
+        (self.shown_host_id().as_deref() != Some(target)).then(|| target.to_owned())
     }
 
     /// Whether this window's route forwards plaintext workspace HTTP (React's `E2EE_ONLY`

@@ -99,6 +99,8 @@ pub struct Workspace {
     pub computers: Vec<ComputerChoice>,
     pub computer: Option<String>,
     pub current_computer_label: String,
+    /// The shown computer's id in `computers`; its row is the "Current" one.
+    pub current_computer: Option<String>,
     pub repos: Vec<RepoChoice>,
     pub repo: Option<String>,
     pub current_project_label: Option<String>,
@@ -325,8 +327,9 @@ fn strip<'a, S: 'static>(t: &'a Tokens, key: &str, branch: Option<&str>, w: &Wor
             None => current,
         };
         let monitor = named("Monitor");
-        let mut items = vec![choice(current.to_owned(), w.computer.is_none(), false, WorkspaceAct::Computer(None)).icon(monitor).badge("Current")];
-        items.extend(w.computers.iter().map(|c| {
+        let is_here = w.computer.is_none() || w.computer == w.current_computer;
+        let mut items = vec![choice(current.to_owned(), is_here, false, WorkspaceAct::Computer(None)).icon(monitor).badge("Current")];
+        items.extend(w.computers.iter().filter(|c| w.current_computer.as_ref() != Some(&c.id)).map(|c| {
             choice(c.label.clone(), w.computer.as_ref() == Some(&c.id), !c.online, WorkspaceAct::Computer(Some(c.id.clone()))).icon(monitor).badge(c.status.clone())
         }));
         out.push(picker(StripMenu::Computer, "computer", "Target computer", 280.0, monitor, (shown, ""), items));
