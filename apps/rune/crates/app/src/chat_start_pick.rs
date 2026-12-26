@@ -536,6 +536,7 @@ impl State {
                 worktree: None,
                 handoff: None,
                 replaces: Some(session.to_owned()),
+                saved: None,
             });
             log::info!(
                 "[chat-start] preparing GitHub repository {} for empty chat (seq={seq})",
@@ -614,7 +615,7 @@ impl State {
             }
         }
         self.troupe_connect.launch_source_project_id = Some(project.clone());
-        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()) };
+        let launch = Launch { project_id: project, config_id, cwd, send, pane: None, spawn, worktree_progress: None, worktree, handoff: None, replaces: Some(session.to_owned()), saved: None };
         log::info!(
             "[chat-start] an empty chat starts again ({})",
             if new_base.is_some() { "new worktree" } else { "moved to the picked folder" }

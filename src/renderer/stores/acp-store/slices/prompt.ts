@@ -49,6 +49,7 @@ import {
   latestModelPick,
   modelValuesPatch,
   nextPickSeq,
+  noteOwnPick,
   noteUserPick,
   readComposerOptions,
   savedModelValues
@@ -1213,29 +1214,28 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     const agentConfigId = configIdForAgentId(get(), session.agentId)
     if (agentConfigId) {
       writeAgentOptionsCache(set, agentConfigId, { configOptions: updated })
-      if (opts?.persist === false) return
       const stored = typeof valueId === 'boolean' ? String(valueId) : valueId
       const isModel = session.configOptions.some(
         (option) => option.id === configId && option.category === MODEL_CATEGORY
       )
       // A model pick is the record's model; a scoped value also belongs to
       // the model the session runs, so that model brings it back.
-      persistComposerOptions(
-        agentConfigId,
-        isModel
-          ? { modelId: stored, configValues: { [configId]: stored } }
-          : {
-              configValues: { [configId]: stored },
-              ...(currentSessionModel(get().sessions[sessionId]) === modelAtRequest
-                ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
-                : {})
-            },
-        sessionId
-      )
+      const patch = isModel
+        ? { modelId: stored, configValues: { [configId]: stored } }
+        : {
+            configValues: { [configId]: stored },
+            ...(currentSessionModel(get().sessions[sessionId]) === modelAtRequest
+              ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
+              : {})
+          }
+      if (opts?.persist !== false) {
+        noteOwnPick(sessionId, patch)
+        persistComposerOptions(agentConfigId, patch, sessionId)
+      }
     }
   },
 
-  setMode: async (sessionId, modeId) => {
+  setMode: async (sessionId, modeId, opts) => {
     const session = get().sessions[sessionId]
     if (!session) throw new Error(`unknown session ${sessionId}`)
     await withAuthRetry(get, session.agentId, 'session/set_mode', 'text', () =>
@@ -1254,9 +1254,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
     })
+    if (opts?.persist !== false) noteOwnPick(sessionId, { modeId })
     cacheOptionsFromSession(set, get, sessionId)
     const configId = configIdForAgentId(get(), session.agentId)
-    if (configId) {
+    if (configId && opts?.persist !== false) {
       persistComposerOptions(configId, { modeId }, sessionId)
     }
   },
@@ -1293,13 +1294,14 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // Persist first: the reapply `cacheOptionsFromSession` starts reads the
     // record after queued writes, so it sees this pick, not the last one.
     const configId = configIdForAgentId(get(), session.agentId)
-    if (configId && opts?.persist !== false) {
-      const modelOption = session.configOptions.find((o) => o.category === MODEL_CATEGORY)
-      persistComposerOptions(
-        configId,
-        { modelId, ...(modelOption ? { configValues: { [modelOption.id]: modelId } } : {}) },
-        sessionId
-      )
+    const modelOption = session.configOptions.find((o) => o.category === MODEL_CATEGORY)
+    const patch = {
+      modelId,
+      ...(modelOption ? { configValues: { [modelOption.id]: modelId } } : {})
+    }
+    if (opts?.persist !== false) {
+      noteOwnPick(sessionId, patch)
+      if (configId) persistComposerOptions(configId, patch, sessionId)
     }
     cacheOptionsFromSession(set, get, sessionId)
   },

@@ -103,7 +103,7 @@ import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/wo
 import type { QueuedPrompt } from '../prompt-queue-orchestration'
 import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
-import { persistComposerOptions } from './composer-options'
+import { noteOwnPick, persistComposerOptions } from './composer-options'
 import {
   dropHiddenToolCalls,
   dropPlanForSession,
@@ -643,6 +643,7 @@ async function installTransportRecovery(
       useAcpStore.getState,
       recovery.sessionId
     )
+    noteOwnPick(recovery.sessionId, { modelId: recoveredModels.currentModelId })
     if (configId) {
       persistComposerOptions(
         configId,

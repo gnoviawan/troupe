@@ -158,6 +158,7 @@ import {
 } from '@/stores/acp-store'
 import {
   latestModelPick,
+  noteOwnPick,
   persistComposerOptions,
   readComposerOptions,
   reopenRestores
@@ -165,6 +166,7 @@ import {
 import { prepareChatKey, reapplyPersistedComposerOptions } from './helpers'
 import { dropSessionBookkeeping } from './slices/transcript'
 import {
+  deferred,
   FRESH,
   makeConfigOption,
   makeMode,
@@ -248,7 +250,9 @@ describe('acp-store: composer-selection persistence', () => {
     // This client's saved record still holds the model before the switch.
     const stored: Record<string, unknown> = { 'agents/composer-options/cfg-1': { modelId: 'm1' } }
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -305,7 +309,9 @@ describe('acp-store: composer-selection persistence', () => {
     }))
     const stored: Record<string, unknown> = { 'agents/composer-options/cfg-1': { modelId: 'm1' } }
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -993,7 +999,9 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     mockPersistenceApi.read.mockReset()
     mockPersistenceApi.writeDebounced.mockReset()
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -1392,11 +1400,85 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     seedChat('s1', 'opus', 'high')
 
     const first = reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
-    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'low' } } }
+    noteOwnPick('s1', { modelId: 'opus', modelValues: { opus: { effort: 'low' } } })
     await reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
     await first
 
     await vi.waitFor(() => expect(wire).toEqual(['effort=low']))
+  })
+
+  it("a pick for another chat of the agent leaves this chat's model and values alone", async () => {
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'high' } } }
+    seedChat('s1', 'opus', 'high')
+    const heal = () => reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    await heal()
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } }
+    await heal()
+    expect(wire).toEqual([])
+    // The agent fell back to its default: the chat gets its own effort back.
+    seedChat('s1', 'opus', 'low')
+    await heal()
+    expect(wire).toEqual(['effort=high'])
+  })
+
+  it('a launch takes its own picks and does not save them again', async () => {
+    seedChat('s1', 'opus', 'high')
+    stored[RECORD_KEY] = { modelId: 'sonnet' }
+    await useAcpStore
+      .getState()
+      .applyPendingLauncherOptions('s1', { modelId: 'opus', configValues: { effort: 'low' } })
+    await settleWrites()
+    expect(wire).toEqual(['effort=low'])
+    expect(stored[RECORD_KEY]).toEqual({ modelId: 'sonnet' })
+    await reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    expect(wire).toEqual(['effort=low'])
+  })
+
+  it('a record that could not be read is read again by the next heal', async () => {
+    seedChat('s1', 'opus', 'medium')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'high' } } }
+    const heal = () => reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    mockPersistenceApi.read.mockResolvedValueOnce({ success: false, code: 'NETWORK_ERROR' })
+    await heal()
+    expect(wire).toEqual([])
+    await heal()
+    expect(wire).toEqual(['effort=high'])
+  })
+
+  it("a launch's effort stands over an older one saved for its model", async () => {
+    seedChat('s1', 'opus', 'high')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'low' } } }
+    await useAcpStore
+      .getState()
+      .applyPendingLauncherOptions('s1', { modelId: 'opus', configValues: { effort: 'high' } })
+    await reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    expect(wire).toEqual([])
+  })
+
+  it('a launch waits for a heal that is moving the chat to another model', async () => {
+    seedChat('s1', 'opus', 'high')
+    stored[RECORD_KEY] = { modelId: 'sonnet' }
+    const moved = deferred<void>()
+    const answer = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementationOnce(async (command: string, args?: unknown) => {
+      await moved.promise
+      return answer?.(command, args as never)
+    })
+    const heal = reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalled())
+    let launched = false
+    const launch = useAcpStore
+      .getState()
+      .applyPendingLauncherOptions('s1', { modelId: 'opus', configValues: {} })
+      .then(() => {
+        launched = true
+      })
+    await settleWrites()
+    expect(launched).toBe(false)
+    moved.resolve()
+    await Promise.all([heal, launch])
+    await settleWrites()
+    expect(currentOf('s1', 'model')).toBe('opus')
   })
 
   it('an effort set while the model moves is not saved under either model', async () => {

@@ -102,6 +102,7 @@ mod restart;
 mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
+mod own_options;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -178,6 +179,7 @@ pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use launcher_options::launch_picks;
+pub use own_options::merge_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,
@@ -418,6 +420,12 @@ pub struct Book {
     /// The launcher picks being applied to a new session.
     #[serde(skip)]
     pub(crate) launchers: BTreeMap<RunId, launcher_options::LauncherRun>,
+    /// What each chat was set to itself (`own_options`).
+    #[serde(skip)]
+    pub(crate) own_options: own_options::OwnOptions,
+    /// Launcher picks waiting for a heal of their chat to end.
+    #[serde(skip)]
+    pub(crate) launcher_waiting: Vec<(String, Option<switch::LauncherPicks>, launcher_options::LauncherCaller)>,
     /// Sessions whose heal was asked for again while one ran.
     #[serde(skip)]
     pub(crate) heal_rerun: BTreeSet<String>,
@@ -707,6 +715,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.on_composer_options_read(run, saved, &mut fx);
             }
         }
+        Event::ComposerOptionsUnread(read) => {
+            if let Effect::ReadComposerOptions { run, .. } = read {
+                state.on_composer_options_unread(run, &mut fx);
+            }
+        }
         Event::ReadvertiseWaitOver(run) => state.poll_readvertise(Some(run), &mut fx),
         Event::SpawnAgent(config, project_id, session_id) => {
             state.spawn_agent(config, Some(project_id), session_id, None, &mut fx);
@@ -719,6 +732,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             state.claim_prepared_chat(&key, &project_id, request, &mut fx);
         }
         Event::AgentSwitch(event, seq) => state.on_agent_switch(event, seq, env),
+        Event::ChatStartsWith(session_id, record) => {
+            state.book.own_options.starts_with(&session_id, &record);
+            state.heal_again(&session_id);
+        }
+        Event::AbandonLauncherPicks(request) => state.abandon_launcher_picks(request, &mut fx),
         Event::ApplyPendingLauncherOptions(session_id, picks, request) => {
             let by = launcher_options::LauncherCaller::Action(request);
             state.apply_pending_launcher_options(session_id, picks, by, &mut fx);

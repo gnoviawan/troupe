@@ -286,12 +286,9 @@ impl State {
         if self.book.latest_model_pick.contains_key(session_id) {
             return;
         }
-        let healing = self
-            .book
-            .runs
-            .values()
-            .any(|run| run.session_id == session_id && matches!(run.kind, Kind::Heal { .. }));
-        if healing {
+        // Beside a launch that sets its picks, a heal would send them twice: it runs after it.
+        let launching = self.book.launchers.values().any(|launch| launch.session_id() == session_id);
+        if self.healing(session_id) || launching {
             self.book.heal_rerun.insert(session_id.to_owned());
             return;
         }
@@ -323,7 +320,34 @@ impl State {
                 phase: Phase::Reading,
             },
         );
-        fx.push(Effect::ReadComposerOptions { config_id, run });
+        // Known since the chat's first heal; until then the agent's record is what it starts with.
+        match self.book.own_options.record(session_id) {
+            Some(own) => self.heal_after_read(run, own, fx),
+            None => fx.push(Effect::ReadComposerOptions { config_id, run }),
+        }
+    }
+
+    /// A heal of the chat still under way looks again when it ends.
+    pub(crate) fn heal_again(&mut self, session_id: &str) {
+        if self.healing(session_id) {
+            self.book.heal_rerun.insert(session_id.to_owned());
+        }
+    }
+
+    /// The chat's heal ends where it is: what it didn't set yet stays unset.
+    pub(super) fn stop_heal(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
+        self.book.heal_rerun.remove(session_id);
+        let heals = |run: &Run| run.session_id == session_id && matches!(run.kind, Kind::Heal { .. });
+        if let Some(run) = self.book.runs.iter().find(|(_, run)| heals(run)).map(|(id, _)| *id) {
+            self.finish_run(run, fx);
+        }
+    }
+
+    pub(super) fn healing(&self, session_id: &str) -> bool {
+        self.book
+            .runs
+            .values()
+            .any(|run| run.session_id == session_id && matches!(run.kind, Kind::Heal { .. }))
     }
 
     /// The saved record a `ReadComposerOptions` asked for (null when none).
@@ -350,6 +374,16 @@ impl State {
                 self.pick_set_model(run, fx);
             }
             Kind::Heal { .. } => self.heal_after_read(run, saved, fx),
+        }
+    }
+
+    /// The saved record could not be read: a pick goes on without it, and a heal ends. The next
+    /// one reads it again, as the chat doesn't know yet what it started with.
+    pub(crate) fn on_composer_options_unread(&mut self, run: RunId, fx: &mut Vec<Effect>) {
+        match self.book.runs.get(&run).map(|entry| &entry.kind) {
+            Some(Kind::Pick { .. }) => self.on_composer_options_read(run, Value::Null, fx),
+            Some(Kind::Heal { .. }) => self.finish_run(run, fx),
+            None => {}
         }
     }
 
@@ -524,7 +558,8 @@ impl State {
         else {
             return;
         };
-        if !super::js::truthy(&saved) || self.book.latest_model_pick.contains_key(&session_id) {
+        let saved = self.book.own_options.read(&session_id, &saved);
+        if self.book.latest_model_pick.contains_key(&session_id) {
             return self.finish_run(run, fx);
         }
         let live = self.sessions.get(&session_id);
@@ -728,6 +763,15 @@ impl State {
                 if self.book.heal_rerun.remove(&entry.session_id) {
                     self.heal_composer_options(&entry.session_id, config_id, fx);
                 }
+                if !self.healing(&entry.session_id) {
+                    let (ready, waiting) = std::mem::take(&mut self.book.launcher_waiting)
+                        .into_iter()
+                        .partition(|(session, ..)| *session == entry.session_id);
+                    self.book.launcher_waiting = waiting;
+                    for (session, picks, by) in ready {
+                        self.apply_pending_launcher_options(session, picks, by, fx);
+                    }
+                }
             }
         }
     }
@@ -760,6 +804,7 @@ impl State {
     /// pick in flight stops at its next step.
     pub(crate) fn forget_composer_session(&mut self, session_id: &str) {
         self.book.latest_model_pick.remove(session_id);
+        self.book.own_options.forget(session_id);
         let prefix = format!("{session_id}\0");
         self.book
             .warned_once

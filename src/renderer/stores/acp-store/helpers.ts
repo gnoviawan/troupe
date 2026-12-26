@@ -84,10 +84,12 @@ import {
 import {
   latestModelPick,
   type OptionValues,
+  ownComposerOptions,
   readComposerOptions,
   reopenRestores,
   savedAgentWideValues,
   savedModelValues,
+  startOwnOptions,
   warnOnce
 } from './composer-options'
 import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
@@ -1652,7 +1654,7 @@ export function writeOptionsCacheFromSession(
 }
 
 /** Sessions with a reapply currently in flight (dedupes event storms). */
-const reapplyInFlight = new Set<SessionId>()
+const reapplyInFlight = new Map<SessionId, Promise<void>>()
 /** Sessions whose reapply was triggered while one ran: one more pass follows it. */
 const reapplyRerun = new Set<SessionId>()
 
@@ -1763,7 +1765,8 @@ export async function applyOptionValues(
 }
 
 /**
- * Heal a live chat from the agent's saved composer record (#1486/#1479):
+ * Heal a live chat from its own picks (#1486/#1479), which start as the
+ * agent's saved composer record and don't follow other chats:
  * the saved model first (the agent re-advertises effort choices on a model
  * switch), then that model's values and the agent-wide ones. A reopened chat
  * (`reopenRestores`) keeps its own model and values and gets only the
@@ -1777,8 +1780,8 @@ export async function reapplyPersistedComposerOptions(
   configId: string
 ): Promise<void> {
   if (latestModelPick.has(sessionId)) return
-  if (reapplyInFlight.has(sessionId)) {
-    // The pass in flight read the record before this trigger: run once more after it.
+  if (reapplyInFlight.has(sessionId) || launchesApplying.has(sessionId)) {
+    // Run once more after the pass in flight, or once the launch set its picks.
     reapplyRerun.add(sessionId)
     return
   }
@@ -1793,7 +1796,13 @@ export async function reapplyPersistedComposerOptions(
     (session.configOptions.length === 0 && (session.models?.availableModels.length ?? 0) === 0)
   )
     return
-  reapplyInFlight.add(sessionId)
+  let ended = (): void => {}
+  reapplyInFlight.set(
+    sessionId,
+    new Promise((resolve) => {
+      ended = resolve
+    })
+  )
   // Snapshot the live values when the read starts. The read is async; if the
   // user (or any event) changes a value while it is in flight, the change is
   // newer than the persisted record and must win — the saved value for that
@@ -1801,8 +1810,14 @@ export async function reapplyPersistedComposerOptions(
   let baseline = optionValueBaseline(session)
   const modelAtReadStart = currentSessionModel(session)
   try {
-    const saved = await readComposerOptions(configId)
-    if (!saved || latestModelPick.has(sessionId)) return
+    let saved = ownComposerOptions(sessionId)
+    if (!saved) {
+      const record = await readComposerOptions(configId)
+      // Unread, not empty: the next heal reads it again.
+      if (record === undefined) return
+      saved = startOwnOptions(sessionId, record)
+    }
+    if (latestModelPick.has(sessionId)) return
     const live = get().sessions[sessionId]
     const current = currentSessionModel(live)
     if (current !== modelAtReadStart) return // model changed during read
@@ -1872,7 +1887,40 @@ export async function reapplyPersistedComposerOptions(
     if (reapplyRerun.delete(sessionId)) {
       void reapplyPersistedComposerOptions(get, sessionId, configId)
     }
+    ended()
   }
+}
+
+/** Chats a launch is setting its picks on: a heal beside it would send them twice. */
+const launchesApplying = new Set<SessionId>()
+
+/** `apply` sets a launch's picks; a heal asked for meanwhile runs after it. */
+export async function applyingLaunch(
+  get: AcpGet,
+  sessionId: SessionId,
+  apply: () => Promise<void>
+): Promise<void> {
+  launchesApplying.add(sessionId)
+  try {
+    await apply()
+  } finally {
+    launchesApplying.delete(sessionId)
+    const session = get().sessions[sessionId]
+    const configId = session ? configIdForAgentId(get(), session.agentId) : null
+    if (reapplyRerun.delete(sessionId) && configId) {
+      void reapplyPersistedComposerOptions(get, sessionId, configId)
+    }
+  }
+}
+
+/**
+ * A launch takes the chat: a heal under way looks again when it ends, and the
+ * launch waits for it. Until its command settles, the chat's model isn't the
+ * one it shows.
+ */
+export async function settleReapply(sessionId: SessionId): Promise<void> {
+  if (reapplyInFlight.has(sessionId)) reapplyRerun.add(sessionId)
+  while (reapplyInFlight.has(sessionId)) await reapplyInFlight.get(sessionId)
 }
 
 /** Best-effort tear-down for a session created by a cancelled/stale prepare. */

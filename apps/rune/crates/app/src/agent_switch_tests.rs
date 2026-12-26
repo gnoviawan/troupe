@@ -33,6 +33,7 @@ fn claude_chat() -> Runtime<State> {
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
         s.session.workspace.step(model::workspace::Event::AddAgentChatTab(CHAT.into(), None));
@@ -146,6 +147,7 @@ fn two_chats_each_keep_their_own_cancel_then_switch() {
             config_id: "claude".into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat("chat-2", "agent-1", &launch);
         true

@@ -35,7 +35,7 @@ import { wireBlocksToDisplay } from '@/lib/skills-wire-reverse'
 import { parseSubagentUpdate } from '@/lib/subagent-update'
 import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { dismissSettledChildApprovals } from '../child-approvals'
-import { forgetComposerSession, persistComposerOptions } from '../composer-options'
+import { forgetComposerSession, noteOwnPick, persistComposerOptions } from '../composer-options'
 import {
   acceptsSessionTranscriptEvents,
   cacheOptionsFromSession,
@@ -2031,6 +2031,7 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       }
     })
     const configId = writeOptionsCacheFromSession(set, get, e.sessionId)
+    noteOwnPick(e.sessionId, { modelId: e.models.currentModelId })
     if (configId)
       persistComposerOptions(configId, { modelId: e.models.currentModelId }, e.sessionId)
   },

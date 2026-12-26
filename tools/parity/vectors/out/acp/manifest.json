@@ -2,8 +2,8 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "1b46ddde760062d34022cd0a4c83581e02b1561a",
-        "src/renderer/stores/acp-store/helpers.ts": "8c58077af405603832db69b77e7a6119d470b677",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "2165cba3157c9f120137d4f4601c6c84d6adba47",
+        "src/renderer/stores/acp-store/helpers.ts": "4f83aa44e53a068528bcdba66f8ac22107a2cac5",
         "src/renderer/stores/acp-store/shared-state.ts": "9ed690a8cabe3488ca08040c712b256cc2db11fe",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
@@ -16,7 +16,7 @@
         "src/renderer/stores/acp-store/older-tool-calls.ts": "b25ae26844a88ec2edcd72a2ab90525b94906d13",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
-        "src/renderer/stores/acp-store/slices/prompt.ts": "e5b687978bc683cba280ec72478404228d465e7c",
+        "src/renderer/stores/acp-store/slices/prompt.ts": "da5efa2e90f80802d5476cb5edd758baa8a596ac",
         "src/renderer/stores/acp-store/slices/agent.ts": "90d6b8833aafc24ff23a1659a81acb2ed3070ebf",
         "src/renderer/lib/browser-consent-api.ts": "653bc724d545e28af1b1a4b8e822138534f61acf",
         "src/renderer/stores/acp-store/host-session-reports.ts": "8ae4f30faff5eacf60c377f3e4913395e9d5ba3e",
@@ -34,7 +34,7 @@
         "src/renderer/lib/agents/acp-spawn-errors.ts": "2be11badb570f9d4d3e106fe8a391e937d37845f",
         "src/renderer/lib/acp-api.ts": "751d5d409bac92e4f187091e68dfe94fbe06ab68",
         "src/shared/types/web-protocol.types.ts": "2694807fb9569ed1bc713e1eeab3f9d73a9be150",
-        "src/renderer/stores/acp-store/composer-options.ts": "22aecb176e00687de1ee4fbeb06d05edc15246ee",
+        "src/renderer/stores/acp-store/composer-options.ts": "8dfee71b100a4df2580ca150c48001f51c5ea4c4",
         "src/renderer/stores/acp-store/chat-tab-prune.ts": "d71996dd7ade033932cd54eab92b0db45edcae62",
         "src/renderer/lib/acp-history-persistence.ts": "fc03949720a43d4e54f534e480c93250108b321a",
         "src/renderer/stores/acp-store/agent-roster-watch.ts": "5e03abacf09822c32bfcd055e661c2a63dfd3bef",
@@ -44,7 +44,7 @@
         "src/renderer/stores/acp-store/slices/mcp.ts": "b07ec6bf36d3d6fdd9461eabed0f306ca5c86b06",
         "src/renderer/lib/acp-mcp-persistence.ts": "bed8fcce03497836ea8c5d4ad6bfcb815fe70ec0",
         "src/renderer/lib/mcp-install-request.ts": "39fbc1fb23e5bf1a8704eaa8450de163df2c9647",
-        "src/renderer/stores/acp-store/slices/launch.ts": "4ed6e942c8e796cb6d149a8e04bec8fe36f2de43",
+        "src/renderer/stores/acp-store/slices/launch.ts": "954c7c8b403009977801be631b4ef77ec7cb2eea",
         "src/renderer/stores/acp-store/slices/config.ts": "305b933ba5d61c29a2bafdf345e7146bbc9ef335",
         "src/renderer/lib/env-parser.ts": "22f02e7cd11210b5c1065f38d37a9cd1f5434d75",
         "src/renderer/lib/agents/agent-aliases.ts": "0a5430d9172f39f34622ca50ba2459661ee0fa7a",
