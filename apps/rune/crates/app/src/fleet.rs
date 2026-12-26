@@ -504,6 +504,8 @@ impl State {
             return;
         };
         self.trade_window(&mut parked);
+        // The reply before this one can be a new sign-in.
+        parked.troupe_connect_sync_relay_auth();
         parked.troupe_connect_control_replied(ask, result);
         self.trade_window(&mut parked);
         self.fleet.parked.insert(id, parked);

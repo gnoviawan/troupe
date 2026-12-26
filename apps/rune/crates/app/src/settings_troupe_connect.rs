@@ -498,6 +498,7 @@ impl State {
         self.troupe_connect.model.bump_sign_in_generation();
         self.troupe_connect.model.loading = false;
         // A pending computer switch belonged to the session that is ending.
+        self.troupe_connect.show_next = None;
         self.troupe_connect_abort_switch("signed out");
         if !clear_persisted_session() {
             // The token would sign in again on restart: keep the session until the server
