@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 use rune_core::machine::Attempt;
 use tungstenite::Message;
 
-use super::{connect, run_socket};
-use crate::machine::SocketEvent;
+use super::{connect, http_send, run_socket};
+use crate::http::{HttpError, HttpRequest, Method};
+use crate::machine::{Config, SocketEvent};
 
 #[test]
 fn wss_to_an_ipv6_literal_starts_tls() {
@@ -184,4 +185,47 @@ fn two_http_requests_reuse_the_pooled_connection() {
     assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
     assert_eq!(super::http_send_raw(&url, Method::Get, &[], None).map(|(status, body)| (status, body.len())), Ok((200, 2)));
     assert!(server.join().unwrap(), "both requests came over one connection");
+}
+
+/// The link can move a computer's HTTP to a plain `http:` address on the local network. A typed
+/// key goes over `https:` or to this machine only, as in React.
+#[test]
+fn a_factory_key_never_crosses_the_network_unencrypted() {
+    let save = |base_url: &str| {
+        let config = Config {
+            base_url: base_url.to_owned(),
+            token: None,
+            device_id: "device".to_owned(),
+            client_instance_id: "tab".to_owned(),
+            seed: 1,
+            expected_host_id: None,
+            host_local: None,
+            device: None,
+        };
+        let request = HttpRequest {
+            method: Method::Post,
+            path: "/acp/factory-key".to_owned(),
+            body: Some(serde_json::json!({ "config": {}, "key": "fk-1" })),
+            command_id: None,
+        };
+        http_send(&config, &request).unwrap_err()
+    };
+
+    for plain in ["http://lan.invalid:4317", "http://localhost.invalid", "http://127.0.0.1@lan.invalid"] {
+        let error = save(plain);
+        assert!(
+            matches!(&error, HttpError::Refused { code, .. } if code == "INSECURE_TRANSPORT"),
+            "{plain}: {error:?}"
+        );
+    }
+
+    // A host that hangs up: the request was sent and failed on the network.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let here = format!("http://{}", listener.local_addr().unwrap());
+    let dialled = thread::spawn(move || listener.accept().is_ok());
+    for sent in [here.as_str(), "https://lan.invalid"] {
+        let error = save(sent);
+        assert!(matches!(error, HttpError::Network(_)), "{sent}: {error:?}");
+    }
+    assert!(dialled.join().unwrap());
 }
