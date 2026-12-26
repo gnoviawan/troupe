@@ -205,17 +205,20 @@ fn a_send_goes_on_after_the_user_leaves_its_computer() {
     assert_eq!(calls(there, WsRequestType::SpawnAgent).len(), 1);
 }
 
+/// It never lands on a third computer, where nobody typed it.
 #[test]
 fn a_send_that_waits_on_a_computer_you_remove_comes_back() {
     let mut s = aimed_at_a_ready_computer();
+    s.fleet.parked.insert("host-remote-4".into(), Box::new(connected("host-remote-4")));
     without_folder(s.fleet.parked.get_mut("host-remote-3").unwrap(), &["p-a"]);
     send_and_tick(&mut s, "p-a");
     s.troupe_connect_cross_host_tick(1.0);
-    s.switch_host(LOCAL_HOST_ID);
+    s.switch_host("host-remote-4");
 
     s.finish_host_removal("host-remote-3");
 
-    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "ship it");
+    assert_eq!(launcher_text(&s.fleet.parked[LOCAL_HOST_ID], "p-a"), "ship it");
+    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "");
 }
 
 #[test]
