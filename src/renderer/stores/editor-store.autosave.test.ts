@@ -10,10 +10,13 @@ vi.mock('@/lib/api', () => ({
   }
 }))
 
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { warning: vi.fn(), error: vi.fn() }) }))
+
 vi.mock('@/lib/editor-content-flush', () => ({
   flushEditorContent: vi.fn()
 }))
 
+import { toast } from 'sonner'
 import { filesystemApi } from '@/lib/api'
 import { cancelAllAutoSaves } from '@/lib/editor-auto-save'
 import { flushEditorContent } from '@/lib/editor-content-flush'
@@ -113,6 +116,56 @@ describe('editor-store auto-save wiring (GH-539)', () => {
       isDirty: false
     })
     expect(filesystemApi.writeFile).toHaveBeenCalledTimes(1)
+  })
+
+  it('says that the disk changed when a reopened file cannot be read again', async () => {
+    setAutoSave(true, 500)
+    let land: () => void = () => {}
+    vi.mocked(filesystemApi.writeFile).mockReturnValue(
+      new Promise((resolve) => {
+        land = () => resolve({ success: true, data: undefined })
+      })
+    )
+    useEditorStore.getState().updateContent(path, 'edited')
+    await vi.advanceTimersByTimeAsync(500)
+    seedOpenFile()
+    vi.mocked(filesystemApi.readFile).mockResolvedValue({
+      success: false,
+      error: 'gone',
+      code: 'READ_ERROR'
+    } as never)
+    land()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
+      content: 'original',
+      externalConflict: true
+    })
+    expect(toast).toHaveBeenCalledWith('File changed externally', expect.anything())
+  })
+
+  it('leaves an unresolved draft of a reopened file alone when the earlier save lands', async () => {
+    setAutoSave(true, 500)
+    let land: () => void = () => {}
+    vi.mocked(filesystemApi.writeFile).mockReturnValue(
+      new Promise((resolve) => {
+        land = () => resolve({ success: true, data: undefined })
+      })
+    )
+    useEditorStore.getState().updateContent(path, 'edited')
+    await vi.advanceTimersByTimeAsync(500)
+    seedOpenFile()
+    const draftConflict = { draftContent: 'draft', draftSavedAt: 1 }
+    useEditorStore.setState((state) => {
+      const file = state.openFiles.get(path)
+      return { openFiles: new Map(state.openFiles).set(path, { ...file, draftConflict } as never) }
+    })
+    vi.mocked(filesystemApi.readFile).mockClear()
+    vi.mocked(toast).mockClear()
+    land()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({ draftConflict })
+    expect(filesystemApi.readFile).not.toHaveBeenCalled()
+    expect(toast).not.toHaveBeenCalled()
   })
 
   it('does not auto-save when the setting is disabled', async () => {

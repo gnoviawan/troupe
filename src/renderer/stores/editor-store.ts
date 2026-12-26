@@ -475,11 +475,23 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         // The tab closed while this save was on the way, and the file is open
         // again: that tab has the text from before the save and nothing of its
         // own. The disk has the news.
-        if (current.operationStatus !== 'saving' && !current.isDirty && !bufferUnchanged) {
+        if (
+          current.operationStatus !== 'saving' &&
+          !fileNeedsAttention(current) &&
+          !bufferUnchanged
+        ) {
           markEditorSelfSave(path)
           scheduleGitStatusRefreshForPath(path)
           logSaveBoundary(path, snapshotContent.length, 'saved')
           await get().reloadFile(path)
+          const read = get().openFiles.get(path)
+          if (read?.kind === 'text' && !read.isDirty && read.content === current.content) {
+            // The read failed: nothing else says that this text is old.
+            set((state) => ({
+              openFiles: new Map(state.openFiles).set(path, { ...read, externalConflict: true })
+            }))
+            notifyExternalChange(path)
+          }
           return true
         }
         updatedFiles.set(path, {

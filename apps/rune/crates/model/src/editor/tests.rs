@@ -378,3 +378,30 @@ fn a_file_renamed_while_it_loads_is_read_at_its_new_path() {
     let fx = step(&mut docs, Event::Rename { from: "/p/b".into(), to: "/p/c".into() }, 0.0);
     assert_eq!(fx, [], "an open file keeps its buffer");
 }
+
+/// The save of an earlier tab of this file lands.
+fn earlier_save(docs: &mut Docs, content: &str) -> Vec<Effect> {
+    step(docs, Event::Written { path: PATH.into(), content: content.into(), result: Ok(()) }, 9.0)
+}
+
+#[test]
+fn a_reopened_file_that_cannot_be_read_again_says_that_the_disk_changed() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("old", 1.0));
+    assert!(earlier_save(&mut docs, "new").contains(&Effect::Read { path: PATH.into() }));
+    let lost = || Err(("READ_ERROR".to_owned(), "gone".to_owned()));
+    let fx = step(&mut docs, Event::Loaded { path: PATH.into(), result: lost() }, 10.0);
+    assert!(fx.contains(&Effect::ExternalChange { path: PATH.into() }), "{fx:?}");
+    let fx = step(&mut docs, Event::Refreshed { path: PATH.into(), result: lost() }, 11.0);
+    assert!(!fx.contains(&Effect::ExternalChange { path: PATH.into() }), "once is enough: {fx:?}");
+}
+
+#[test]
+fn an_earlier_save_leaves_an_unresolved_draft_alone() {
+    let mut docs = Docs::default();
+    open(&mut docs, Some(Draft { content: "draft".into(), saved_at: 1.0 }), read("old", 5.0));
+    assert!(docs.docs[PATH].draft_conflict.is_some());
+    let fx = earlier_save(&mut docs, "new");
+    assert!(!fx.contains(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "a clean save drops the kept draft: {fx:?}");
+    assert!(docs.docs[PATH].draft_conflict.is_some());
+}

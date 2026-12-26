@@ -379,5 +379,22 @@ fn a_file_reopened_while_its_save_is_on_the_way_shows_what_was_saved() {
     world.settle().expect("the host answers everything");
     let path = world.path(b);
     assert_eq!(world.text(b).as_deref(), Some(world.disk[&path].as_str()));
-    assert!(!world.s.session.editors.docs.docs[&path].is_dirty());
+    let doc = &world.s.session.editors.docs.docs[&path];
+    assert!(!doc.is_dirty() && !doc.external_conflict);
+}
+
+#[test]
+fn a_reopened_file_that_a_rename_moves_is_read_again_where_it_went() {
+    let mut world = World::new(false);
+    let b = 1;
+    for step in [Step::Open(0), Step::Open(b), Step::Discard(b), Step::Open(b)] {
+        world.step(&step).expect("two reads of b are on the way");
+    }
+    world.answer(1, true).expect("the first one");
+    for step in [Step::Type(b), Step::Save(b), Step::Rename, Step::Discard(b), Step::Open(b)] {
+        world.step(&step).expect("b is open again, with its save and a rename on the way");
+    }
+    world.settle().expect("the host answers everything");
+    let path = world.path(b);
+    assert_eq!(world.text(b).as_deref(), Some(world.disk[&path].as_str()));
 }
