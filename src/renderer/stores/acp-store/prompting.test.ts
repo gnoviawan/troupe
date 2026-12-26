@@ -1262,10 +1262,21 @@ describe('acp-store', () => {
       )
       const sent = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
       dropSessionBookkeeping('s1')
+      // It came back idle, with a message in its queue.
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, s1: { ...s.sessions.s1, activeTurn: false, openTurnId: null } },
+        promptQueues: {
+          ...s.promptQueues,
+          s1: [{ id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }]
+        }
+      }))
       expect(useAcpStore.getState().suppressQueueFlush.s1).toBe(true)
       answer({ outcome: 'injected' })
       await sent
       expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      )
     })
 
     it('a steer refused after the chat came back is not sent by a newer send-now', async () => {

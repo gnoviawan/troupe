@@ -1136,7 +1136,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
         }))
         // No-op while the turn still runs; its own end flushes then.
-        if (owner && calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
+        if (calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
       }
     }
   },
