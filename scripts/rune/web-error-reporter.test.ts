@@ -33,7 +33,7 @@ function openPage(
 ) {
   const stored = kept ?? new Map<string, string>()
   const page = new EventTarget() as EventTarget & {
-    troupeErrorReporter: { target: (base: string, headers: unknown) => void }
+    troupeErrorReporter: { target: (base: string, headers: unknown, computer?: string) => void }
   }
   const sent: Sent[] = []
   const timers: Array<() => void> = []
@@ -73,8 +73,8 @@ function openPage(
     retry: () => {
       for (const run of timers.splice(0)) run()
     },
-    target: (base: string, headers: unknown = HEADERS) =>
-      page.troupeErrorReporter.target(base, headers),
+    target: (base: string, headers: unknown = HEADERS, computer?: string) =>
+      page.troupeErrorReporter.target(base, headers, computer),
     panic: (message: string) =>
       raise('runepanic', { detail: { message, location: LOCATION, phase: 'view', island: null } }),
     error: (message: string) => raise('error', { error: new TypeError(message), message }),
@@ -226,6 +226,31 @@ describe('Rune web error reporter', () => {
     expect(next.sent.map(({ url, report }) => [url, report.message, report.ageMs])).toEqual([
       ['https://host.example/log/frontend-error', 'boom at boot', 5_000]
     ])
+  })
+
+  test('a report goes to its computer at any address, and to no other computer', async () => {
+    const page = openPage()
+    page.target('https://lan.example', null, 'box')
+    page.error('boom')
+    page.target('https://lan.example', HEADERS, 'other')
+    await page.settle()
+    expect(page.sent).toEqual([])
+
+    const next = openPage(page.stored)
+    next.target('https://relay.example/box', HEADERS, 'box')
+    await next.settle()
+    expect(next.sent.map((sent) => sent.url)).toEqual([
+      'https://relay.example/box/log/frontend-error'
+    ])
+  })
+
+  test('a report kept under an address goes to no computer known by its id', async () => {
+    const page = openPage()
+    page.target('https://lan.example', null)
+    page.error('boom')
+    page.target('https://lan.example', HEADERS, 'box')
+    await page.settle()
+    expect(page.sent).toEqual([])
   })
 
   test('a report older than a week is dropped', async () => {

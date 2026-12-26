@@ -369,6 +369,28 @@ fn two_relay_hosts_on_one_connect_origin_keep_separate_sessions() {
     );
 }
 
+/// An address can pass from one saved computer to another, as a DHCP lease does.
+#[test]
+fn two_computers_that_had_one_address_keep_separate_sessions() {
+    let (device, spki) = enrolled_on(&["host-a", "host-b"]);
+    let (a, b) = (FakeHost::new(A, &spki), FakeHost::new(A, &spki));
+    a.challenge_host.set("host-a");
+    b.challenge_host.set("host-b");
+    b.issued.set(100);
+    let config_a = config_for(A, Some(device.clone()), "host-a");
+    let config_b = config_for(A, Some(device), "host-b");
+    let sessions = Sessions::default();
+    get_status(&sessions, &config_a, &a).unwrap();
+
+    assert_eq!(get_status(&sessions, &config_b, &b), Ok(json!({"branch": "dev"})));
+    assert_eq!(b.headers(), vec![bearer("s101")], "host-b never gets host-a's session");
+
+    let sessions = Sessions::default();
+    assert!(get_status(&sessions, &config_a, &b).is_err(), "host-b's challenge is not signed for host-a");
+    let result = get_status(&sessions, &config_b, &b);
+    assert_eq!(result, Ok(json!({"branch": "dev"})), "that failure holds only host-a back");
+}
+
 #[test]
 fn legacy_token_and_host_local_configs_keep_their_own_headers() {
     let (device, spki) = enrolled_device();
@@ -413,15 +435,15 @@ fn a_failed_exchange_backs_off_instead_of_asking_on_every_request() {
 
 #[test]
 fn session_keys_and_refresh_points() {
-    assert_eq!(session_key("HTTPS://Host.Example:8443/x"), Some("https://host.example:8443/x".into()));
-    assert_eq!(session_key("http://127.0.0.1:3001"), Some("http://127.0.0.1:3001".into()));
-    assert_eq!(session_key("http://127.0.0.1:3001/"), Some("http://127.0.0.1:3001".into()));
+    assert_eq!(session_base("HTTPS://Host.Example:8443/x"), Some("https://host.example:8443/x".into()));
+    assert_eq!(session_base("http://127.0.0.1:3001"), Some("http://127.0.0.1:3001".into()));
+    assert_eq!(session_base("http://127.0.0.1:3001/"), Some("http://127.0.0.1:3001".into()));
     assert_eq!(
-        session_key("https://Connect.UseTroupe.dev/v1/relay/host-a/?x=1#y"),
+        session_base("https://Connect.UseTroupe.dev/v1/relay/host-a/?x=1#y"),
         Some("https://connect.usetroupe.dev/v1/relay/host-a".into())
     );
-    assert_eq!(session_key("https://u:p@host"), None);
-    assert_eq!(session_key("wss://host"), None);
+    assert_eq!(session_base("https://u:p@host"), None);
+    assert_eq!(session_base("wss://host"), None);
     assert_eq!(refresh_at(0, TTL), TTL - REFRESH_MARGIN_MS);
     assert_eq!(refresh_at(0, 50_000), 40_000, "a short session refreshes at four fifths of its life");
 }

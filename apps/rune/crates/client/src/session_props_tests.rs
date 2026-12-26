@@ -37,7 +37,7 @@ use proptest::prelude::*;
 use serde_json::{Value, json};
 
 use super::{
-    CHALLENGE_PATH, Exchange, LocalFlight, LocalFlights, SESSION_PATH, Sessions, send, session_key,
+    CHALLENGE_PATH, Exchange, LocalFlight, LocalFlights, SESSION_PATH, Sessions, send, session_base,
 };
 use crate::device::{DeviceKeyRecord, MemoryDeviceStore, generate_device_key};
 use crate::http::HttpError;
@@ -505,7 +505,7 @@ proptest! {
             host_local: None,
             device: Some(device.clone()),
         });
-        prop_assert!(session_key(&configs[0].base_url).is_some());
+        prop_assert!(session_base(&configs[0].base_url).is_some());
         let mut running: Vec<Running<'_>> = Vec::new();
         let mut next = 0;
         for (i, step) in steps.iter().enumerate() {
