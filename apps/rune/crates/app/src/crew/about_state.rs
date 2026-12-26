@@ -12,44 +12,11 @@ use troupe_protocol::ws::{WsError, WsRequestType};
 use crate::State;
 use crate::sync::{CLOSED, Pending};
 
+pub(crate) use super::about_tab::AboutTab;
 use super::members::Call;
 
 pub(crate) const ROLE_KEY: &str = "crew-about-role";
 pub(crate) const MEMORY_UNSUPPORTED: &str = "Memory needs a newer Troupe server";
-
-/// The About tabs.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AboutTab {
-    #[default]
-    Job,
-    Brain,
-    Abilities,
-    Routines,
-    Initiative,
-    Memory,
-}
-
-impl AboutTab {
-    pub(crate) const ALL: [AboutTab; 6] = [
-        AboutTab::Job,
-        AboutTab::Brain,
-        AboutTab::Abilities,
-        AboutTab::Routines,
-        AboutTab::Initiative,
-        AboutTab::Memory,
-    ];
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            AboutTab::Job => "Job",
-            AboutTab::Brain => "Brain",
-            AboutTab::Abilities => "Abilities",
-            AboutTab::Routines => "Routines",
-            AboutTab::Initiative => "Initiative",
-            AboutTab::Memory => "Memory and files",
-        }
-    }
-}
 
 /// The ROLE.md draft shown on the Job tab. `opened` is the host text the draft started from,
 /// so blur only writes when the user changed it.

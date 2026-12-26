@@ -127,6 +127,8 @@ pub(super) fn open_member_in_code(s: &mut State, id: &str) {
 
 /// The design's column on a desktop window, and its space from the rail.
 pub(super) const COLUMN: f32 = 900.0;
+/// The tab strip, which scrolls sideways on a phone.
+pub(super) const TABS: &str = "crew-about-tabs";
 pub(super) const PAD: f32 = 56.0;
 
 /// The room the sections have in a `pane` wide main pane. Before the first layout it is the
@@ -273,7 +275,7 @@ pub fn page(
 
 fn tabs(s: &State, t: &Tokens) -> El {
     let mut strip = row()
-        .key("crew-about-tabs")
+        .key(TABS)
         .role("tablist")
         .label("About")
         .w_full()
@@ -283,12 +285,8 @@ fn tabs(s: &State, t: &Tokens) -> El {
         .border_sides([0.0, 0.0, 0.5, 0.0], t.colors.border);
     for tab in AboutTab::ALL {
         let on = s.crew_ui.about_tab == tab;
-        let key = format!(
-            "crew-about-tab-{}",
-            tab.label().to_lowercase().replace(' ', "-")
-        );
         let mut item = row()
-            .key(key)
+            .key(tab.key())
             .role("tab")
             .label(tab.label())
             .checked(on)

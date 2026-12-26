@@ -250,8 +250,14 @@ impl State {
             return;
         }
         let queue = ui.queues.entry(member.to_owned()).or_default();
-        queue.waiting.retain(|(waits, _)| waits.field() != setting.field());
-        queue.waiting.push((setting, shown.revision));
+        let same = |other: &Setting| other.field() == setting.field();
+        let sent = queue.sent.as_ref().filter(|(sent, request)| !request.lost && same(sent));
+        let sent = sent.and_then(|(_, request)| request.payload["baseRevision"].as_i64());
+        let waits = queue.waiting.iter().find(|(waits, _)| same(waits)).map(|(_, over)| *over);
+        // While one of the same setting is on its way, the page shows that and not the host's.
+        let over = waits.or(sent).unwrap_or(shown.revision);
+        queue.waiting.retain(|(waits, _)| !same(waits));
+        queue.waiting.push((setting, over));
         self.send_setting(member);
     }
 

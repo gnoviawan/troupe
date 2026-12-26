@@ -259,6 +259,23 @@ fn only_a_rule_that_was_there_first_and_covers_the_kind_let_a_request_through() 
 }
 
 #[test]
+fn the_rule_the_host_names_wins_over_one_that_only_matches() {
+    let mut a = Approvals::default();
+    let mut auto = entry("auto", "auto_allowed", 10);
+    auto["ruleId"] = json!("second");
+    let mut gone = entry("gone", "auto_allowed", 10);
+    gone["ruleId"] = json!("deleted");
+    a.apply(&ledger(vec![auto, gone, entry("old", "auto_allowed", 10)])).unwrap();
+    let rule = |id: &str| json!({"id": id, "memberId": "leo", "label": id, "createdAt": 1, "match": {"mcpServer": "gmail", "kind": "other"}});
+    a.note_rules(&json!({"rules": [rule("first"), rule("second")]}));
+    let behind = |id: &str| a.rule_behind(a.get(id).unwrap()).map(|rule| rule.id.clone());
+    assert_eq!(behind("auto").as_deref(), Some("second"));
+    assert_eq!(behind("gone"), None, "another rule did not let it through");
+    assert_eq!(behind("old").as_deref(), Some("first"), "an older host names none");
+    assert_eq!(a.result_line(a.get("auto").unwrap()), "Allowed by rule second");
+}
+
+#[test]
 fn unknown_command_is_recognised_in_code_or_message() {
     assert!(unknown_command("not_implemented", ""));
     assert!(unknown_command("BAD_REQUEST", "Unknown command: crew_requests"));

@@ -21,6 +21,7 @@ mod approval_card;
 mod approval_scenes;
 pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, payment_scene as approval_payment_scene, shape_scene as approval_shape_scene, today_waiting_scene};
 pub(crate) mod about_state;
+mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod code_chat;
@@ -39,6 +40,8 @@ pub use code_scenes::{
     code_first_chat_scene, code_groups_scene, code_hire_profile_scene, code_home_empty_scene, code_home_scene,
     code_menu_scene,
 };
+pub(crate) mod done_alone;
+mod done_alone_view;
 mod editor;
 mod face_picker;
 mod form_rows;
@@ -68,6 +71,7 @@ mod group_turn;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
+mod hire_form;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{
@@ -94,6 +98,13 @@ pub(crate) mod look_dialog;
 mod member_view;
 pub(crate) mod members;
 mod notices;
+mod offer_scenes;
+pub use offer_scenes::{
+    done_alone_scene, done_menu_scene, done_page_scene, offers_answered_scene, offers_scene, offers_view_only_scene,
+    own_rules_scene,
+};
+pub(crate) mod offers;
+mod own_rules;
 pub(crate) mod page_swap;
 mod rail;
 mod room_scenes;
@@ -145,6 +156,7 @@ mod settings_rail;
 mod shell;
 mod today;
 mod today_ideas;
+mod today_offers;
 mod today_routines;
 mod transcript;
 mod transcript_hand_offs;
@@ -257,6 +269,7 @@ impl State {
         if close_about {
             self.close_crew_about();
         }
+        self.show_done_page(false);
         self.close_group_about();
         self.close_drawer_raw();
         self.persist_crew();

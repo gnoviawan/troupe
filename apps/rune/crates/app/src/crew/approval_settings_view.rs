@@ -27,6 +27,20 @@ fn words(phone: bool, weight: f32) -> rune::TextStyle {
     if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
 }
 
+/// What the rules are, and whom turning one off does not make ask everywhere.
+fn rules_note(s: &State) -> String {
+    let has_rule = |id: &str| s.crew_ui.approval_settings.shown_rules().any(|(rule, _)| rule.member_id == id);
+    let free: Vec<&str> =
+        s.crew.members.iter().filter(|m| m.just_does_it() && has_rule(&m.id)).map(|m| m.name.as_str()).collect();
+    let mut note = "Things you told a member to just do. Turn one off and they ask again next time.".to_owned();
+    if !free.is_empty() {
+        let names = model::crew_room_words::name_list(&free);
+        let (are, ask) = if free.len() == 1 { ("is", "asks") } else { ("are", "ask") };
+        note.push_str(&format!(" {names} {are} on \"Just do it\" and {ask} only in groups that ask first."));
+    }
+    note
+}
+
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let mut page = col().w_full().max_w(900.0);
@@ -47,7 +61,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             phone,
             "Without asking",
             count,
-            "Things you told a member to just do. Turn one off and they ask again next time.",
+            &rules_note(s),
             rules_card(s, t, phone),
         ))
         .child(section(
@@ -113,7 +127,7 @@ pub(super) fn section(t: &Tokens, phone: bool, title: &str, count: Option<usize>
     group.w_full().py(24.0).border_sides([if phone { 0.0 } else { 0.5 }, 0.0, 0.0, 0.0], c.border)
 }
 
-fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
+pub(super) fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -129,7 +143,7 @@ fn line(t: &Tokens, phone: bool, key: &str, words_: &str) -> El {
         )
 }
 
-fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
+pub(super) fn retry(t: &'static Tokens, phone: bool, key: &str, message: &str, again: impl Fn(&mut State) + 'static) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -182,22 +196,31 @@ fn rules_card(s: &State, t: &'static Tokens, phone: bool) -> El {
         }
         Support::Unknown => vec![line(t, phone, "crew-rules-loading", LOADING)],
         Support::Yes => {
-            let rows: Vec<El> = ui.shown_rules().map(|(rule, on)| rule_row(s, t, phone, rule, on)).collect();
+            let rows: Vec<El> = ui.shown_rules().map(|(rule, on)| rule_row(s, t, phone, rule, on, true)).collect();
             if rows.is_empty() { vec![line(t, phone, "crew-rules-empty", EMPTY)] } else { rows }
         }
     };
     card(t, "crew-rules-card", rows)
 }
 
-fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool) -> El {
+/// A rule: what it is for, what it covers, how it was used, and its switch. `face` names whose it
+/// is, where the page does not.
+pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool, face: bool) -> El {
     let ui = &s.crew_ui.approval_settings;
     let member = s.crew.members.iter().find(|m| m.id == rule.member_id);
-    let avatar = member.map_or_else(
-        || letter_tile(t, &rule.member_id, 24.0),
-        |m| super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still),
-    );
-    let since = rule.created_at.and_then(|at| day_month(at, crate::ids::now_ms() as u64));
-    let meta = crew_rules::meta(since.as_deref(), rule.uses, allowed_on(s, rule).as_deref());
+    let avatar = face.then(|| {
+        member.map_or_else(
+            || letter_tile(t, &rule.member_id, 24.0),
+            |m| super::member_view::avatar(s, m, 24.0, ui::crew_face::Motion::Still),
+        )
+    });
+    let now = crate::ids::now_ms();
+    let since = rule.created_at.and_then(|at| day_month(at, now as u64));
+    let last = rule.last_used_at.map(|at| super::local_time::ended(at, now as i64));
+    let meta = crew_rules::meta(since.as_deref(), rule.uses, last.as_deref(), allowed_on(s, rule).as_deref());
+    // The label can be one command, and the rule every command: say so.
+    let detail = rule.covers().into_iter().chain((!meta.is_empty()).then_some(meta)).collect::<Vec<_>>().join(" · ");
+    let title = rule.title();
     let mut out = row()
         .key(format!("crew-rule-{}", rule.id))
         .w_full()
@@ -207,15 +230,15 @@ fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool) -
         .gap(12.0)
         .items_center()
         .hover_group()
-        .child(avatar)
-        .child(label(t, phone, 400.0, &rule.label, Some(&meta), ui.rule_errors.get(&rule.id)));
+        .children(avatar)
+        .child(label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why)));
     if ui.rules_fixed {
         return out;
     }
     if !s.crew.read_only {
         let id = rule.id.clone();
         let side = if phone { 44.0 } else { 24.0 };
-        let remove = Button::icon_only(super::rail::glyph("X"), format!("Delete: {}", rule.label), ButtonSize::IconXs)
+        let remove = Button::icon_only(super::rail::glyph("X"), format!("Delete: {title}"), ButtonSize::IconXs)
             .variant(ButtonVariant::Ghost)
             .build(t)
             .key(format!("crew-rule-delete-{}", rule.id))
@@ -228,7 +251,7 @@ fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, on: bool) -
     }
     let toggle = Switch::new(on)
         .size(SwitchSize::Sm)
-        .label(rule.label.clone())
+        .label(title)
         .disabled(s.crew.read_only)
         .build(t)
         .key(format!("crew-rule-switch-{}", rule.id));

@@ -73,7 +73,7 @@ pub(super) fn hand_offs_failed(t: &'static Tokens, key: &str, phone: bool) -> El
     read_failed(t, key, "Could not read the hand-offs.", phone, State::retry_hand_offs)
 }
 
-fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: bool, retry: impl Fn(&mut State) + 'static) -> El {
+pub(super) fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: bool, retry: impl Fn(&mut State) + 'static) -> El {
     row()
         .key(key.to_owned())
         .role("status")

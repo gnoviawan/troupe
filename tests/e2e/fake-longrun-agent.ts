@@ -76,6 +76,9 @@
  *   agent-to-client request. When the client answers, the agent streams one
  *   chunk `[ANSWERED <kind> <outcome>]` (outcome: the chosen optionId, the
  *   chosen values, the elicitation action, or `cancelled`).
+ * - `[ASK:permission-read]` asks for the agent's own file tool instead, to
+ *   read ROLE.md in the session's folder. The host knows that tool as
+ *   harmless, so enough yeses make it offer a rule (Crew live E2E).
  *
  * Mobile approval edge states suite (additive): every `[ASK:<kind>]` accepts
  * an optional delay, `[ASK:<kind>:<seconds>]`, so the request can reach a chat
@@ -139,6 +142,7 @@
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, unlinkSync } from 'node:fs'
+import { join } from 'node:path'
 
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 interface JsonRpcMessage {
@@ -414,10 +418,16 @@ function reportUsage(sessionId: string): void {
   update(70_000, { cost: { amount: 0.0421, currency: 'USD' } })
 }
 
-type AskKind = 'permission' | 'permission-none' | 'question' | 'elicitation' | 'elicitation-boolean'
+type AskKind =
+  | 'permission'
+  | 'permission-none'
+  | 'permission-read'
+  | 'question'
+  | 'elicitation'
+  | 'elicitation-boolean'
 
 const ASK_MARKER =
-  /\[ASK:(permission-none|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
+  /\[ASK:(permission-none|permission-read|permission|question|elicitation-boolean|elicitation)(?::(\d+(?:\.\d+)?))?\]/
 
 /** The agent-to-client request an `[ASK:<kind>]` marker asks for, else null. */
 function askKind(prompt: JsonValue | undefined): AskKind | null {
@@ -435,6 +445,20 @@ function askDelaySeconds(prompt: JsonValue | undefined): number {
 const pendingAsks = new Map<string, { sessionId: string; kind: AskKind }>()
 let nextAskId = 1
 
+/** Working directory per session, as `session/new` or a reopen named it. */
+const cwdBySession = new Map<string, string>()
+
+/** What `[ASK:permission]` and its variants want to do. */
+function askedCall(sessionId: string, kind: AskKind): Record<string, JsonValue> {
+  if (kind !== 'permission-read') return { title: 'npm test -- auth', kind: 'execute' }
+  return {
+    title: 'Read ROLE.md',
+    kind: 'read',
+    _meta: { claudeCode: { toolName: 'Read' } },
+    rawInput: { file_path: join(cwdBySession.get(sessionId) ?? '', 'ROLE.md') }
+  }
+}
+
 function ask(sessionId: string, kind: AskKind): void {
   const id = `fake-ask-${nextAskId++}`
   pendingAsks.set(id, { sessionId, kind })
@@ -443,13 +467,13 @@ function ask(sessionId: string, kind: AskKind): void {
   switch (kind) {
     case 'permission':
     case 'permission-none':
+    case 'permission-read':
       send('session/request_permission', {
         sessionId,
         toolCall: {
           toolCallId: `fake-perm-${id}`,
-          title: 'npm test -- auth',
-          kind: 'execute',
-          status: 'pending'
+          status: 'pending',
+          ...askedCall(sessionId, kind)
         },
         // Reject first on purpose: the prompt orders allows before rejects.
         options:
@@ -1313,6 +1337,7 @@ function handle(msg: JsonRpcMessage): void {
     case 'newSession':
     case 'session/new': {
       const sid = `sess-${randomUUID().slice(0, 8)}`
+      cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
@@ -1353,6 +1378,7 @@ function handle(msg: JsonRpcMessage): void {
       // Reopen: keep the session id the host asked for; the server already
       // holds the transcript, so nothing else to replay here.
       const sid = String(p.sessionId ?? `sess-${randomUUID().slice(0, 8)}`)
+      cwdBySession.set(sid, String(p.cwd ?? ''))
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       respond(id, { sessionId: sid, modes: [], models: [] })

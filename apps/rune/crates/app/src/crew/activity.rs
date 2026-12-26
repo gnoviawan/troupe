@@ -4,6 +4,7 @@
 use model::crew::{CrewMemberView, CrewPage};
 use model::crew_activity::{self as activity, Filter, Row, What};
 use model::crew_handoffs::{self, placed};
+use model::crew_offers::plain_label;
 use model::crew_requests::ApprovalRequest;
 use model::crew_rooms::Turn;
 use model::crew_routines::{RoutineRun, Status, runs_cut};
@@ -86,8 +87,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
             Filter::All if cut || asked_cut || handed_cut => "Nothing to show from the latest runs and requests.",
             Filter::All => "Nothing in the last 7 days. What your crew does shows up here.",
             Filter::NeedsYou => "Nothing needs you right now.",
-            Filter::Sent if asked_cut => "Nothing went out under a rule in the latest requests.",
-            Filter::Sent => "Nothing went out under a rule in the last 7 days.",
+            Filter::Sent if asked_cut => "Nothing was done without asking in the latest requests.",
+            Filter::Sent => "Nothing was done without asking in the last 7 days.",
             Filter::Failed if handed_cut => "Nothing failed in the latest runs and hand-offs.",
             Filter::Failed if cut => "Nothing failed in the latest routine runs.",
             Filter::Failed => "Nothing failed in the last 7 days.",
@@ -297,8 +298,8 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
     match entry.what {
         What::Waiting(r) => (super::approval_card::muted_line(s, r), false),
         What::Auto(r) => {
-            let rule = approvals.saved_rules.iter().find(|rule| rule.let_through(r) && !rule.label.is_empty());
-            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", rule.label)), false)
+            let rule = approvals.rule_behind(r).filter(|rule| !rule.label.is_empty());
+            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", plain_label(&rule.label))), false)
         }
         What::Answered(r) => {
             if let Some(why) = approvals.failure(r, name) {

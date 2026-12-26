@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::crew_offers::plain_label;
+
 /// Host error code: an edit was answered (the tool rejected) but its replacement prompt was
 /// not sent because the chat's agent is not running.
 pub const FOLLOW_UP_NOT_DELIVERED: &str = "CREW_FOLLOW_UP_NOT_DELIVERED";
@@ -98,6 +100,9 @@ pub struct ApprovalRequest {
     /// does not say; `Some(None)` is a host that says no guard fired.
     #[serde(default, rename = "alwaysAsks", deserialize_with = "told")]
     pub always_asks_id: Option<Option<String>>,
+    /// The rule that let it through without a person.
+    #[serde(default)]
+    pub rule_id: Option<String>,
     #[serde(default)]
     pub state: RequestState,
     #[serde(default)]
@@ -403,7 +408,7 @@ fn plural(n: usize, word: &str) -> String {
 }
 
 /// `gmail_send` → "Gmail send"; `whatsapp` → "Whatsapp".
-fn humanize(name: &str) -> String {
+pub(crate) fn humanize(name: &str) -> String {
     let spaced = name.replace(['_', '-'], " ");
     let mut chars = spaced.trim().chars();
     chars
@@ -504,6 +509,17 @@ impl Approvals {
         self.errors.get(&r.request_id).cloned().or_else(|| undelivered.then(|| not_delivered_copy(name)))
     }
 
+    /// The rule the host says let `r` through, or the first that `fits` when it names none.
+    fn rule_named_or(&self, r: &ApprovalRequest, fits: impl Fn(&Rule) -> bool) -> Option<&Rule> {
+        self.saved_rules.iter().find(|rule| r.rule_id.as_ref().map_or_else(|| fits(rule), |id| rule.id == *id))
+    }
+
+    /// The rule that let `r` through.
+    #[must_use]
+    pub fn rule_behind(&self, r: &ApprovalRequest) -> Option<&Rule> {
+        self.rule_named_or(r, |rule| rule.let_through(r))
+    }
+
     /// One-line outcome: "Sent", "Edited", "Didn't send", "Allowed by rule <label>", plus
     /// "· from <device>".
     #[must_use]
@@ -511,8 +527,8 @@ impl Approvals {
         let sends = r.sends();
         let answer = r.answer.as_ref();
         let base = match r.state {
-            RequestState::AutoAllowed => match self.saved_rules.iter().find(|rule| rule.matches(r)) {
-                Some(rule) => format!("Allowed by rule {}", rule.label),
+            RequestState::AutoAllowed => match self.rule_named_or(r, |rule| rule.matches(r)) {
+                Some(rule) => format!("Allowed by rule {}", plain_label(&rule.label)),
                 // A member set to allow everything has no rule to name.
                 None => "Allowed without asking".to_owned(),
             },

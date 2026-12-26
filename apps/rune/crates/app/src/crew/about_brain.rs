@@ -312,7 +312,7 @@ fn account_menu(t: &'static Tokens, host: &Host, view: &AccountChipView, layer: 
 
 /// Mode: whether tool permission prompts wait for the user (`approvals`).
 fn mode_card(s: &State, t: &'static Tokens, m: &CrewMemberView, _phone: bool) -> El {
-    let allow = m.rest.get("approvals").and_then(Value::as_str) == Some("allowAll");
+    let allow = m.just_does_it();
     let chosen = usize::from(allow);
     let locked = s.crew.read_only || s.crew_ui.mutation_pending;
     let id = m.id.clone();
