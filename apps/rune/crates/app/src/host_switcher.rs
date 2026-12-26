@@ -460,9 +460,9 @@ impl State {
             .or_else(|| remote_hosts::native_device_auth(None));
         // The account's keys can hold more than these: the grant of a computer that has just let
         // this device in, or the key of one that Remove took off the disk.
-        let account = self.troupe_connect.remote_device_auth.clone();
+        let granted = self.troupe_connect.remote_device_auth.clone();
         let able = |keys: &client::DeviceAuth| keys.can_authenticate_route(host_id);
-        let device = device.clone().filter(able).or_else(|| account.filter(able)).or(device);
+        let device = device.clone().filter(able).or_else(|| granted.filter(able)).or(device);
         Some(client::Config {
             base_url,
             token: None,
