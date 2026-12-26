@@ -108,6 +108,9 @@ impl Chat {
             |_| async { Ok(ListSessionsResponse::new(vec![])) },
         )
         .await;
+        let request = CloseSessionRequest::new(&chat_id());
+        let request = async { cx.send_request(request).block_task().await };
+        close_overtaken_reopen(&reopen, &chat_id(), request).await;
         reopen.settle(result)
     }
 
@@ -123,6 +126,10 @@ impl Chat {
         self.state.lock().try_begin_turn(CHAT).is_some()
     }
 }
+
+/// More than any test here takes. A test that waits for a request that never
+/// comes fails with this at once, because the clock is paused.
+const HANGS: Duration = Duration::from_secs(600);
 
 /// Run `test` on a connection to an agent that hands every request over
 /// instead of answering it.
@@ -152,7 +159,9 @@ async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
         agent.abort();
         ran.expect("the connection holds");
     };
-    tokio::task::LocalSet::new().run_until(run).await;
+    let ran = tokio::task::LocalSet::new();
+    let ran = tokio::time::timeout(HANGS, ran.run_until(run)).await;
+    ran.expect("the test waits for something that does not come");
 }
 
 /// Answer what the agent still owes, and let the answer arrive.
@@ -257,7 +266,7 @@ async fn a_close_whose_turn_does_not_end_drops_the_chat_without_asking_the_agent
 }
 
 /// The agent takes one request at a time: it answers the load after 45
-/// seconds, and only then sees the close.
+/// seconds, and only then sees the close and the one after it.
 #[tokio::test(start_paused = true)]
 async fn a_reopen_answered_after_the_close_gave_up_does_not_bring_the_chat_back() {
     // The load has a limit that other tests change.
@@ -276,8 +285,10 @@ async fn a_reopen_answered_after_the_close_gave_up_does_not_bring_the_chat_back(
             let load = asked.recv().await.expect("the load");
             tokio::time::sleep(Duration::from_secs(45)).await;
             let _ = load.respond(json!({}));
-            let close = asked.recv().await.expect("the close");
-            let _ = close.respond(json!({}));
+            for _ in 0..2 {
+                let close = asked.recv().await.expect("a close");
+                let _ = close.respond(json!({}));
+            }
         };
         let (reopened, (), ()) = tokio::join!(chat.load(cx), closes, answers);
         assert_eq!(reopened, Err(ReopenRefused::Closing.message(CHAT)));
@@ -296,6 +307,39 @@ async fn a_reopen_answered_after_the_close_gave_up_does_not_bring_the_chat_back(
     .await;
 }
 
+/// The agent works on both at once: it answers the close, and then it has
+/// opened the chat. It would keep the chat's process until it stops.
+#[tokio::test(start_paused = true)]
+async fn a_chat_the_agent_opens_after_its_close_is_closed_again() {
+    // The load has a limit that other tests change.
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    with_agent(async |cx, mut asked| {
+        let chat = Chat::open();
+        chat.state.lock().remove_session_root(CHAT);
+        let answers = async {
+            let load = asked.recv().await.expect("the load");
+            let close = asked.recv().await.expect("the close");
+            let _ = close.respond(json!({}));
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            let _ = load.respond(json!({}));
+            let again = asked.recv().await.expect("another close");
+            assert_eq!(again.method(), "session/close");
+            let reopen = ReopenReservation::try_new(chat.state.clone(), CHAT.to_string());
+            assert_eq!(reopen.err(), Some(ReopenRefused::Closing));
+            let _ = again.respond(json!({}));
+        };
+        let (reopened, closed, ()) = tokio::join!(chat.load(cx), chat.close(cx), answers);
+        assert_eq!(closed, Ok(()));
+        assert_eq!(reopened, Err(ReopenRefused::Closing.message(CHAT)));
+        assert!(!chat.is_open());
+        assert_eq!(chat.closed_events(), 1);
+        drop(chat.begin_reopen());
+    })
+    .await;
+}
+
 /// Only the later one may say what happens to the chat and its writer.
 #[tokio::test]
 async fn a_close_ends_the_reopen_before_it_and_not_the_one_after() {
@@ -305,6 +349,7 @@ async fn a_close_ends_the_reopen_before_it_and_not_the_one_after() {
     assert_eq!(first.settle(Ok(())), Ok(()));
 
     let _ = chat.state.lock().begin_close_session(CHAT);
+    assert!(first.close_again().is_none(), "the agent did not take it");
     let closed = Err(ReopenRefused::Closing.message(CHAT));
     assert_eq!(first.settle(Ok(())), closed);
     assert!(!first.is_replaced(), "nobody else has the chat");
@@ -316,7 +361,16 @@ async fn a_close_ends_the_reopen_before_it_and_not_the_one_after() {
     assert!(first.unless_closed(ask).await.is_err());
     assert!(!asked, "the agent would open the chat again");
 
+    let accepted = chat.begin_reopen();
+    assert!(accepted.unless_closed(async { Ok(()) }).await.is_ok());
+    assert!(accepted.close_again().is_none(), "nobody closed it");
+    drop(first);
+    let first = accepted;
+    let _ = chat.state.lock().begin_close_session(CHAT);
+    assert!(first.close_again().is_some());
+
     let second = chat.begin_reopen();
+    assert!(first.close_again().is_none(), "the second one may have it");
     assert_eq!(first.settle(Ok(())), closed);
     assert!(first.is_replaced());
     assert_eq!(second.settle(Ok(())), Ok(()));

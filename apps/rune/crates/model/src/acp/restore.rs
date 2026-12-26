@@ -334,6 +334,25 @@ impl State {
         }
     }
 
+    /// The chat's model, mode and values as a saved record: a model already on its way counts.
+    pub(super) fn what_it_runs_on(&self, session_id: &str) -> Value {
+        let session = self.sessions.get(session_id);
+        let on_its_way = self.book.runs.values().find_map(|run| match (&run.kind, &run.phase) {
+            (Kind::Heal { saved, .. }, Phase::SettingModel { .. }) if run.session_id == session_id => saved.get("modelId").and_then(Value::as_str),
+            _ => None,
+        });
+        let model = on_its_way.map(str::to_owned).or_else(|| current_model(session));
+        let options = session.map(config_options).unwrap_or_default();
+        let values = options
+            .iter()
+            .filter(|option| category(option) != Some(MODEL_CATEGORY))
+            .filter_map(|option| Some((option_id(option)?.to_owned(), json!(super::js::string_of(option.get("currentValue"))))))
+            .collect::<Values>();
+        let mode = session.and_then(|session| session.rest.get("modes")?.get("currentModeId").cloned());
+        let scoped = super::switch::scoped_values(&values, options);
+        json!({ "modelId": model, "modeId": mode, "configValues": values, "modelValues": model.map(|model| json!({ model: scoped })) })
+    }
+
     pub(super) fn healing(&self, session_id: &str) -> bool {
         self.book
             .runs

@@ -55854,6 +55854,70 @@
        },
        "updatedAt": 1700000002000
       }
+     },
+     {
+      "kind": "setModel",
+      "agentId": "agent-1",
+      "sessionId": "s1",
+      "modelId": "m2"
+     },
+     {
+      "kind": "persistModelCatalog",
+      "configId": "cfg-1",
+      "catalog": {
+       "models": {
+        "currentModelId": "m2",
+        "availableModels": [
+         {
+          "modelId": "m1",
+          "name": "M1",
+          "description": null
+         },
+         {
+          "modelId": "m2",
+          "name": "M2",
+          "description": null
+         }
+        ]
+       },
+       "modelOption": {
+        "id": "model",
+        "name": "model",
+        "currentValue": "m2",
+        "options": [
+         {
+          "value": "m1",
+          "name": "M1",
+          "description": null
+         },
+         {
+          "value": "m2",
+          "name": "M2",
+          "description": null
+         }
+        ]
+       },
+       "modes": {
+        "currentModeId": "ask",
+        "availableModes": [
+         {
+          "id": "ask",
+          "description": null
+         },
+         {
+          "id": "code",
+          "description": null
+         }
+        ]
+       },
+       "updatedAt": 1700000002000
+      }
+     },
+     {
+      "kind": "log",
+      "level": "info",
+      "source": "acp.reapplyComposerOptions",
+      "message": "re-applied persisted model on session s1 (#1486/#1479)"
      }
     ],
     "state": {
@@ -55879,7 +55943,7 @@
         ]
        },
        "models": {
-        "currentModelId": "m1",
+        "currentModelId": "m2",
         "availableModels": [
          {
           "modelId": "m1",
@@ -55897,7 +55961,7 @@
          "name": "model",
          "category": "model",
          "type": "select",
-         "currentValue": "m1",
+         "currentValue": "m2",
          "options": [
           {
            "value": "m1",
@@ -55960,8 +56024,8 @@
       {
        "id": "s1",
        "title": "Chat",
-       "modelId": "m1",
-       "modelName": "M1"
+       "modelId": "m2",
+       "modelName": "M2"
       }
      ],
      "pendingPermissions": {},
@@ -55975,7 +56039,7 @@
      "agentOptionsCache": {
       "cfg-1": {
        "models": {
-        "currentModelId": "m1",
+        "currentModelId": "m2",
         "availableModels": [
          {
           "modelId": "m1",
@@ -56004,7 +56068,7 @@
          "name": "model",
          "category": "model",
          "type": "select",
-         "currentValue": "m1",
+         "currentValue": "m2",
          "options": [
           {
            "value": "m1",

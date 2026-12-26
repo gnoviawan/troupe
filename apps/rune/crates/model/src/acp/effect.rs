@@ -95,6 +95,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         mode_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
+        #[serde(skip_serializing)]
+        persist: bool,
         /// The run that sent it, which its outcome moves on.
         #[serde(skip_serializing)]
         run: Option<RunId>,

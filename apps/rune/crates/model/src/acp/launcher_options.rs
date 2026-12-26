@@ -205,8 +205,14 @@ impl State {
 
     pub(crate) fn abandon_launcher_picks(&mut self, request: RequestId) {
         let by = LauncherCaller::Action(request);
+        let waiting = self.book.launcher_waiting.iter().find(|(.., caller)| *caller == by).map(|(session, ..)| session);
+        let running = self.book.launchers.values().find(|run| run.by == by).map(|run| &run.session_id);
+        let Some(session_id) = waiting.or(running).cloned() else { return };
         self.book.launcher_waiting.retain(|(.., caller)| *caller != by);
         self.book.launchers.retain(|_, run| run.by != by);
+        // The message went to the chat as it is, so a heal must not bring the picks later either.
+        let record = self.what_it_runs_on(&session_id);
+        self.book.own_options.starts_with(&session_id, &record);
     }
 
     /// A set command the run sent settled; `failure` is its error message.

@@ -331,6 +331,7 @@ impl State {
                 let visible = shown_rows(rows);
                 if !visible.is_empty() {
                     self.prepend_older(session_id, &head.id, visible, None);
+                    self.land_page_calls(session_id, &head.id, payload, f64::INFINITY);
                 } else if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
                     if let Some(before) = head_seq.and_then(|head_seq| {
                         payload
@@ -403,7 +404,20 @@ impl State {
             }
             return self.newest_of_previous_band(session_id, count, &head.id, session_id, fx);
         }
+        let before = rows[oldest].seq.unwrap_or(f64::INFINITY);
         self.prepend_older(session_id, &head.id, page.to_vec(), seq_anchored);
+        self.land_page_calls(session_id, &head.id, payload, before);
+    }
+
+    /// The page landed in front of the old head `head_id`: its tool calls up to `before` go
+    /// with it. Nothing lands when the page did not.
+    fn land_page_calls(&mut self, session_id: &str, head_id: &str, payload: &Value, before: f64) {
+        let first = self.messages.get(session_id).and_then(|list| list.first());
+        let Some(from) = first.filter(|first| first.id != head_id).map(|first| first.seq) else {
+            return;
+        };
+        let calls = self.page_tool_calls(payload, from, before);
+        self.prepend_tool_calls(session_id, calls);
     }
 
     /// Paging found nothing older than the window head `head_id`.

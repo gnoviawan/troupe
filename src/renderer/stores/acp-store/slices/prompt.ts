@@ -1228,8 +1228,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
               ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
               : {})
           }
-      noteOwnPick(sessionId, patch)
-      if (opts?.persist !== false) persistComposerOptions(agentConfigId, patch, sessionId)
+      if (opts?.persist !== false) {
+        noteOwnPick(sessionId, patch)
+        persistComposerOptions(agentConfigId, patch, sessionId)
+      }
     }
   },
 
@@ -1252,7 +1254,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
     })
-    noteOwnPick(sessionId, { modeId })
+    if (opts?.persist !== false) noteOwnPick(sessionId, { modeId })
     cacheOptionsFromSession(set, get, sessionId)
     const configId = configIdForAgentId(get(), session.agentId)
     if (configId && opts?.persist !== false) {
@@ -1297,8 +1299,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       modelId,
       ...(modelOption ? { configValues: { [modelOption.id]: modelId } } : {})
     }
-    noteOwnPick(sessionId, patch)
-    if (configId && opts?.persist !== false) persistComposerOptions(configId, patch, sessionId)
+    if (opts?.persist !== false) {
+      noteOwnPick(sessionId, patch)
+      if (configId) persistComposerOptions(configId, patch, sessionId)
+    }
     cacheOptionsFromSession(set, get, sessionId)
   },
 

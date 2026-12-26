@@ -266,6 +266,35 @@ async fn reopen_records_returned_model_and_keeps_previous_when_absent() {
     assert_eq!(listed(&reloaded), some_model("m2", "Model Two"));
 }
 
+#[tokio::test]
+async fn a_reopen_does_not_wait_for_a_writer_that_hangs_to_record_its_model() {
+    let root = temp_dir("writer-hangs");
+    let persistence = open(&root).await;
+    register(&persistence, &root, Some(snapshot("m1", "Model One"))).await;
+    let (entered, _) = oneshot::channel();
+    let gate = WriterGate::new(entered);
+    persistence.set_writer_gate(Arc::clone(&gate));
+
+    tokio::time::pause();
+    let start = tokio::time::Instant::now();
+    let model = state("m2", &[("m2", "Model Two")]);
+    let recorded = tokio::time::timeout(
+        std::time::Duration::from_secs(60),
+        persistence.record_session_model("session-1", Some(&model)),
+    )
+    .await;
+    let took = start.elapsed();
+    gate.release();
+    tokio::time::resume();
+    recorded.expect("the reopen goes on");
+    assert_eq!(took.as_secs(), 5);
+    assert_eq!(listed(&persistence), some_model("m2", "Model Two"));
+
+    persistence.shutdown().await.unwrap();
+    let reloaded = open(&root).await;
+    assert_eq!(listed(&reloaded), some_model("m2", "Model Two"));
+}
+
 #[test]
 fn old_metadata_and_index_json_load_without_model_keys() {
     let entry: SessionIndexEntry = serde_json::from_value(json!({

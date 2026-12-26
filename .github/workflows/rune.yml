@@ -159,6 +159,7 @@ on:
       - 'src/renderer/stores/acp-store/slices/session.ts'
       - 'src/renderer/stores/acp-store/slices/transcript.ts'
       - 'src/renderer/stores/acp-store/subagent-lifecycle.ts'
+      - 'src/renderer/stores/acp-store/older-tool-calls.ts'
       - 'src/renderer/stores/acp-store/subagent-transcript.ts'
       - 'src/renderer/stores/keyboard-shortcuts-store.ts'
       - 'src/renderer/stores/overlay-stack-store.ts'

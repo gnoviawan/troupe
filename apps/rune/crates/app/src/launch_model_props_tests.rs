@@ -384,3 +384,29 @@ fn a_record_that_could_not_be_read_is_asked_for_again() {
     world.settle().unwrap();
     assert_eq!(world.models[&chat], "opus", "the saved model");
 }
+
+/// The warm chat's first read of the saved picks takes longer than the message waits: the message
+/// goes on the chat's model, and what the late read brings doesn't change that chat.
+#[test]
+fn a_late_read_does_not_change_a_chat_that_was_sent() {
+    let mut world = World::new(false, Some(1));
+    world.answer(0, true);
+    world.step(&Step::Frame);
+    world.answer(0, true);
+    world.answer(0, true);
+    let (read, kind, record) = world.calls.remove(0);
+    assert_eq!(kind, WsRequestType::StoreRead);
+    world.step(&Step::Pick(2));
+    world.step(&Step::Send);
+    for _ in 0..3 {
+        world.s.now += 40.0;
+        let now = world.s.now;
+        world.s.launch_holds_tick(now);
+        world.collect();
+    }
+    let (chat, model) = world.sent[0].ran_on.first().cloned().expect("the message went after the wait");
+    world.s.apply(Output::Reply { call: read, result: Ok(record) });
+    world.collect();
+    world.settle().unwrap();
+    assert_eq!(world.models[&chat], model);
+}

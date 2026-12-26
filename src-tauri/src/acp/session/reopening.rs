@@ -2,11 +2,12 @@
 //! what happens to a reopen whose session is closed before the agent answers.
 
 use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use super::{DriverState, ReopenRefused};
+use super::{ClosingReservation, DriverState, ReopenRefused};
 
 /// The reopens of one session that are in flight.
 #[derive(Debug, Default)]
@@ -40,6 +41,8 @@ pub(crate) struct ReopenReservation {
     session_id: String,
     /// [`Reopens::closes`] when this reopen began.
     closes: u64,
+    /// The agent answered that it has the session.
+    accepted: AtomicBool,
 }
 
 impl ReopenReservation {
@@ -58,15 +61,20 @@ impl ReopenReservation {
             state,
             session_id,
             closes,
+            accepted: AtomicBool::new(false),
         })
     }
 
-    /// Whether the session was closed or deleted since this reopen began. The
-    /// agent answers in order, so a close that waits behind a slow reopen can
-    /// reach its limit first. The answer to the reopen then says nothing: the
-    /// agent closes the session next.
+    /// Whether the session was closed or deleted since this reopen began. A
+    /// close that waits behind a slow reopen can reach its limit first, and an
+    /// agent that works on both at once can answer the close first. The agent
+    /// may then have the session although the host closed it, see
+    /// [`Self::close_again`].
     fn is_overtaken(&self) -> bool {
-        let driver = self.state.lock();
+        self.is_overtaken_in(&self.state.lock())
+    }
+
+    fn is_overtaken_in(&self, driver: &DriverState) -> bool {
         let reopens = driver.reopen_reservations.get(&self.session_id);
         reopens.is_some_and(|reopens| reopens.closes != self.closes)
     }
@@ -83,6 +91,7 @@ impl ReopenReservation {
             return closed();
         }
         let answer = answer.await;
+        self.accepted.store(answer.is_ok(), Ordering::Relaxed);
         if self.is_overtaken() {
             return closed();
         }
@@ -101,12 +110,35 @@ impl ReopenReservation {
     /// Whether a later reopen has the session now, so its writer is not this
     /// one's to give back.
     pub(crate) fn is_replaced(&self) -> bool {
-        self.is_overtaken() && {
-            let driver = self.state.lock();
-            let reopens = driver.reopen_reservations.get(&self.session_id);
-            driver.session_roots.contains_key(&self.session_id)
-                || reopens.is_some_and(|reopens| reopens.count > 1)
-        }
+        self.is_replaced_in(&self.state.lock())
+    }
+
+    fn is_replaced_in(&self, driver: &DriverState) -> bool {
+        let reopens = driver.reopen_reservations.get(&self.session_id);
+        self.is_overtaken_in(driver)
+            && (driver.session_roots.contains_key(&self.session_id)
+                || reopens.is_some_and(|reopens| reopens.count > 1))
+    }
+
+    /// `Some` when the agent took this reopen, but the session was closed
+    /// meanwhile and nobody has opened it since. The agent may have opened it
+    /// after it answered the close, and would keep it until it stops. No turn
+    /// and no reopen starts while the caller holds the reservation and asks for
+    /// another close.
+    ///
+    /// In two rare cases the agent still keeps the session until it stops: it
+    /// answers after the limit of the reopen (60 seconds by default), when
+    /// nobody listens any more, or a newer reopen is in flight now and fails
+    /// later.
+    pub(crate) fn close_again(&self) -> Option<ClosingReservation> {
+        let mut driver = self.state.lock();
+        let is_left = self.accepted.load(Ordering::Relaxed)
+            && self.is_overtaken_in(&driver)
+            && !self.is_replaced_in(&driver);
+        is_left.then(|| {
+            let state = Arc::clone(&self.state);
+            ClosingReservation::within(&mut driver, state, self.session_id.clone())
+        })
     }
 }
 

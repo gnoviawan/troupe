@@ -78,6 +78,7 @@ impl State {
             agent_id: session.agent_id.clone(),
             session_id,
             mode_id,
+            persist: run.is_none(),
             run,
             retried: false,
         });
@@ -153,7 +154,7 @@ impl State {
                 agent_id,
                 session_id,
                 mode_id,
-                run,
+                persist,
                 ..
             } => {
                 if let Some(modes) = self
@@ -165,11 +166,12 @@ impl State {
                     modes["currentModeId"] = json!(mode_id);
                 }
                 let patch = json!({ "modeId": mode_id });
-                self.book.own_options.picked(&session_id, &patch);
+                if persist {
+                    self.book.own_options.picked(&session_id, &patch);
+                }
                 self.cache_options_from_session(&session_id, env, fx);
-                let launch = run.is_some_and(|run| self.book.launchers.contains_key(&run));
                 if let Some(config_id) = self.config_id_for_agent(&agent_id)
-                    && !launch
+                    && persist
                 {
                     fx.push(Effect::PersistComposerOptions { config_id, patch });
                 }
@@ -202,7 +204,9 @@ impl State {
                     patch["configValues"] =
                         single(&super::js::string_of(Some(&option)), json!(model_id));
                 }
-                self.book.own_options.picked(&session_id, &patch);
+                if persist {
+                    self.book.own_options.picked(&session_id, &patch);
+                }
                 if let Some(config_id) = self.config_id_for_agent(&agent_id)
                     && persist
                 {
@@ -311,8 +315,8 @@ impl State {
             }
         }
         let patch = Value::Object(patch);
-        self.book.own_options.picked(&set.session_id, &patch);
         if set.persist {
+            self.book.own_options.picked(&set.session_id, &patch);
             fx.push(Effect::PersistComposerOptions { config_id, patch });
         }
     }
