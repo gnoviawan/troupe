@@ -11,6 +11,7 @@ use tokio_util::sync::CancellationToken;
 use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
+use super::offers::{rule_offers, RuleOffer};
 use super::post::{host_agent, start, StartError, Turn};
 use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
@@ -36,6 +37,7 @@ pub struct InitiativeView {
     pub members: Vec<MemberInitiative>,
     /// Newest first.
     pub ideas: Vec<CrewIdea>,
+    pub offers: Vec<RuleOffer>,
 }
 
 /// `member` as it was hired; `None` for an id no file could hold.
@@ -79,13 +81,14 @@ pub fn member_view(
 }
 
 /// What `only`, or everyone on the crew, looks at and suggests, in the crew's
-/// member order. Members who were let go are left out, whatever is left of
-/// them. An error means that nobody could be read.
+/// member order, and the rules to offer for them. Members who were let go are
+/// left out, whatever is left of them. An error means that nobody could be read.
 pub fn view(
     service: &AutomationService,
-    crew: &CrewState,
+    store: &CrewStore,
     only: Option<&MemberId>,
 ) -> ServiceResult<InitiativeView> {
+    let crew = &store.state();
     let mut members = Vec::new();
     let mut ideas = Vec::new();
     let mut unread = None;
@@ -110,11 +113,15 @@ pub fn view(
         return Err(error);
     }
     ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
-    Ok(InitiativeView { members, ideas })
+    Ok(InitiativeView {
+        members,
+        ideas,
+        offers: rule_offers(store, only.map(MemberId::as_str)),
+    })
 }
 
 /// The state and every delta of the `initiative` scope.
-pub fn watch_value(service: &AutomationService, crew: &CrewState) -> ServiceResult<Value> {
+pub fn watch_value(service: &AutomationService, crew: &CrewStore) -> ServiceResult<Value> {
     Ok(json!(view(service, crew, None)?))
 }
 

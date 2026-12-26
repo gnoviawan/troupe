@@ -1,6 +1,11 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAcpStore } from '@/stores/acp-store'
+import {
+  _resetHistoryHeadsForTesting,
+  noteDurableHistory,
+  noteHistoryHead
+} from '@/stores/acp-store/history-head'
 import { seedSession } from '@/stores/acp-store/testkit'
 import { useWorktreeProgressStore } from '@/stores/worktree-progress-store'
 import { ChatMessageList, FIRST_PAINT_TAIL_ROWS } from './ChatMessageList'
@@ -924,5 +929,121 @@ describe('ChatMessageList first paint', () => {
     )
     expect(screen.getByTestId('message-m-0')).toBeInTheDocument()
     expect(screen.getByTestId('message-m-29')).toBeInTheDocument()
+  })
+})
+
+describe('ChatMessageList older history', () => {
+  const realLoad = useAcpStore.getState().loadOlderMessages
+  const items = [userItem, finalAgentItem]
+  const window = [{ id: 'user-1' }, { id: 'agent-final' }] as never
+
+  beforeEach(() => {
+    _resetHistoryHeadsForTesting()
+    useAcpStore.setState({ messages: { 'session-1': window } })
+  })
+
+  afterEach(() => {
+    virtualizerOverride.current = null
+    vi.restoreAllMocks()
+    useAcpStore.setState({ loadOlderMessages: realLoad, messages: {} })
+  })
+
+  /** The list in a 600px viewport with `total` px of rows, the first one on screen. */
+  function showRows(total: number, result: 'loaded' | 'failed' = 'loaded') {
+    const load = vi.fn(async () => result)
+    useAcpStore.setState({ loadOlderMessages: load as never })
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
+    const instance = {
+      getVirtualItems: () => [
+        { index: 0, key: 'user-1', start: 24, end: 124, size: 100, lane: 0 },
+        { index: 1, key: 'agent-final', start: 124, end: 224, size: 100, lane: 0 }
+      ],
+      getTotalSize: () => total,
+      measureElement: () => undefined,
+      scrollToIndex: () => undefined,
+      scrollToEnd: () => undefined,
+      range: { startIndex: 0, endIndex: 1 }
+    }
+    virtualizerOverride.current = () => instance
+    const list = (rows: TimelineItem[]) => (
+      <ChatMessageList items={rows} sessionId="session-1" showRunningIndicator={false} />
+    )
+    const { rerender } = render(list(items))
+    return { load, show: (rows: TimelineItem[]) => rerender(list(rows)) }
+  }
+
+  it('pages older messages in when a cut history is too short to scroll', async () => {
+    noteDurableHistory('session-1')
+    const { load } = showRows(248)
+    await waitFor(() => expect(load).toHaveBeenCalledWith('session-1', 50))
+  })
+
+  it('asks for nothing when the short chat is whole or only ran live', async () => {
+    const live = showRows(248)
+    await act(async () => {})
+    expect(live.load).not.toHaveBeenCalled()
+
+    noteDurableHistory('session-1')
+    noteHistoryHead('session-1', 'user-1')
+    live.show([...items])
+    await act(async () => {})
+    expect(live.load).not.toHaveBeenCalled()
+  })
+
+  it('leaves a cut history that fills the viewport to the reader', async () => {
+    noteDurableHistory('session-1')
+    const { load } = showRows(2_000)
+    await act(async () => {})
+    expect(load).not.toHaveBeenCalled()
+  })
+
+  it('pages older messages in when the viewport grows past a cut history', async () => {
+    const resized: Array<(entries: unknown[]) => void> = []
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(callback: (entries: unknown[]) => void) {
+          resized.push(callback)
+        }
+        observe(): void {}
+        unobserve(): void {}
+        disconnect(): void {}
+      }
+    )
+    try {
+      noteDurableHistory('session-1')
+      const { load } = showRows(700)
+      await act(async () => {})
+      expect(load).not.toHaveBeenCalled()
+
+      vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(900)
+      await act(async () => {
+        for (const callback of resized) callback([])
+      })
+      expect(load).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('waits for Try again after a page of a short cut history fails', async () => {
+    noteDurableHistory('session-1')
+    const { load, show } = showRows(248, 'failed')
+    await screen.findByRole('button', { name: 'Try again' })
+    show([...items, { ...finalAgentItem, key: 'agent-next' } as TimelineItem])
+    await act(async () => {})
+    expect(load).toHaveBeenCalledTimes(1)
+  })
+
+  it('goes on filling once Try again brings a page, even one folded into the rows shown', async () => {
+    noteDurableHistory('session-1')
+    const { load } = showRows(248, 'failed')
+    const retry = await screen.findByRole('button', { name: 'Try again' })
+    load.mockImplementationOnce(async () => {
+      useAcpStore.setState({ messages: { 'session-1': [{ id: 'user-0' }, ...window] as never } })
+      return 'loaded'
+    })
+    fireEvent.click(retry)
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(3))
   })
 })

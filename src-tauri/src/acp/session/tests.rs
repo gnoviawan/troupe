@@ -135,6 +135,24 @@ fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
 }
 
 #[test]
+fn a_crew_call_is_judged_by_the_folder_of_its_chat() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut state = DriverState::new();
+    state.set_session_root("chat".into(), root.clone());
+    let call = serde_json::from_value(json!({ "toolCallId": "call" })).unwrap();
+    for (file, own) in [("notes.md", true), ("../notes.md", false)] {
+        state.note_crew_notification(&json!({ "sessionId": "chat", "update": {
+            "sessionUpdate": "tool_call", "toolCallId": "call", "kind": "edit", "title": "Edit",
+            "status": "pending", "rawInput": {}, "locations": [{ "path": root.join(file) }],
+        }}));
+        let context = state.crew_tool_details("chat", &call).3;
+        assert_eq!(context.in_own_folder, own, "{file}");
+    }
+}
+
+#[test]
 fn session_roots_track_and_clear() {
     let mut state = DriverState::new();
     assert!(state.session_root("sess-1").is_none());
@@ -427,6 +445,32 @@ fn activity_reports_turns_and_stamps_the_clock() {
     assert!(!after.has_evidence());
     assert!(after.last_active_at >= nudged.last_active_at);
     drop(handles);
+}
+
+/// A session is either in a turn or closed by the host, never both: a prompt
+/// that was accepted is not cut off, and one that comes later is refused.
+#[test]
+fn a_close_of_an_idle_session_and_a_turn_shut_each_other_out() {
+    let state = Arc::new(Mutex::new(DriverState::new()));
+    let close = || ClosingReservation::of_idle(state.clone(), "sess-1".to_string());
+    let turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    assert_eq!(close().err(), Some("a turn runs there"));
+    let _ = state.lock().finish_turn("sess-1");
+    drop(turn);
+
+    let closing = close().expect("idle now");
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    let reopen = state.lock().try_begin_reopen_reservation("sess-1");
+    assert_eq!(reopen, Err(ReopenRefused::Closing));
+    assert_eq!(close().err(), Some("it is already closing"));
+    let other = state.lock().try_begin_turn("sess-2");
+    assert!(other.is_some(), "another chat");
+
+    // A close by the user that fails meanwhile frees nothing.
+    drop(ClosingReservation::new(state.clone(), "sess-1".to_string()));
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    drop(closing);
+    assert!(state.lock().try_begin_turn("sess-1").is_some());
 }
 
 #[test]

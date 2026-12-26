@@ -389,6 +389,16 @@ pub fn router(
                 },
             },
         ))
+        .merge(crate::web::mcp_call_api::mcp_call_router(
+            crate::web::mcp_call_api::McpCallState {
+                tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
         .merge(crate::web::automation_api::automation_router(
             crate::web::automation_api::AutomationRouteState {
                 service: crate::automation::service::installed(),
@@ -709,6 +719,16 @@ pub fn router_with_static(
             crate::web::comu_api::ComuRouteState {
                 service: crate::comu::policy::installed(),
                 token_gated: web_auth.is_some(),
+                write_flags: crate::web::capabilities::WriteFlags {
+                    allow_remote_writes,
+                    shared_live_writes_denied,
+                },
+            },
+        ))
+        .merge(crate::web::mcp_call_api::mcp_call_router(
+            crate::web::mcp_call_api::McpCallState {
+                tools: crate::automation::service::installed().map(|service| service.engine().mcp().clone()),
+                chat_servers: crate::web::mcp_call_api::chat_servers(acp.clone()),
                 write_flags: crate::web::capabilities::WriteFlags {
                     allow_remote_writes,
                     shared_live_writes_denied,

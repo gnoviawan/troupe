@@ -4,7 +4,7 @@
 
 use rune::El;
 use theme::Tokens;
-use ui::settings::{Tone, card, described, empty_state, setting, toned_notice};
+use ui::settings::{Tone, card, described, setting, toned_notice};
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use crate::State;
@@ -61,13 +61,14 @@ pub(crate) fn about_group(s: &State, t: &'static Tokens) -> El {
     described(t, "experimental", "Experimental", "This client is still being built.", vec![], vec![notice, card(t, "experimental-card", vec![back])])
 }
 
-/// Settings → Experimental, the page React's Experimental mirrors: here the way back.
-pub(crate) fn experimental_page(t: &'static Tokens) -> El {
-    if !OFFERED {
-        return empty_state(t, "experimental-empty", "Zap", "Nothing to try yet", "Experiments show up here when this Troupe build offers them.", None);
-    }
-    let back = switch_back_row(t, "clients-switch-back");
-    described(t, "clients", "Clients", "Applies to this device only. Other devices keep their own choice.", vec![], vec![card(t, "clients-card", vec![back])])
+/// Settings → Experimental: the way back to the classic client (React's page mirrors it), and the
+/// experiments only this client has.
+pub(crate) fn experimental_page(s: &State, t: &'static Tokens) -> Vec<El> {
+    let clients = OFFERED.then(|| {
+        let back = switch_back_row(t, "clients-switch-back");
+        described(t, "clients", "Clients", "Applies to this device only. Other devices keep their own choice.", vec![], vec![card(t, "clients-card", vec![back])])
+    });
+    clients.into_iter().chain([crate::chat_cards::settings_group(s, t)]).collect()
 }
 
 #[cfg(target_arch = "wasm32")]

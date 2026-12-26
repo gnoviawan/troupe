@@ -7,6 +7,7 @@ use serde_json::Value;
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use crate::composer::dock::{self, Dock, Tone};
 use crate::type_::{MONO_TOUCH, MONO_XS};
 
@@ -116,6 +117,6 @@ fn detail_well(t: &Tokens, spec: &Spec) -> El {
         .fill(c.background)
         .children(spec.code.map(|code| text(format!("Code {code}")).font(font).color(c.muted_foreground)))
         .children(pretty.map(|pretty| {
-            col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(text(pretty).font(font).color(c.muted_foreground).wrap_anywhere())
+            col().max_h(160.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(text(pretty).font(font).color(c.muted_foreground).wrap_anywhere()).thin_bar(t)
         }))
 }

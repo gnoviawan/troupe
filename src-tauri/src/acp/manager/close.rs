@@ -3,6 +3,7 @@
 //! closing session ends with exactly one `prompt_complete` followed by
 //! `session_closed`.
 
+use super::launch::LeftCopy;
 use super::*;
 use crate::acp::session::{cancel_permissions, BackgroundCommandList, ClosingReservation};
 
@@ -20,6 +21,8 @@ pub(super) struct EndingSession {
     pub(super) sinks: Vec<Arc<dyn EventSink>>,
     pub(super) agent_id: AgentId,
     pub(super) session_id: SessionId,
+    /// Set when the host closes a copy of a chat that another agent took over.
+    pub(super) left_copy: Option<LeftCopy>,
     /// Released when [`Self::close`] or [`Self::delete`] returns, so before
     /// the caller hears the answer.
     pub(super) _reserved: ClosingReservation,
@@ -51,6 +54,11 @@ impl EndingSession {
                 Err(error)
             }
         };
+        // While the session is still reserved, so a reopen on this agent cannot
+        // record a new recipe or start a subagent first.
+        if let Some(copy) = &self.left_copy {
+            copy.closed(&self.session_id, &self.agent_id);
+        }
         // The ephemeral mark is captured BEFORE the cleanup clears it:
         // backend-ephemeral sessions have no durable record to finalize.
         let (was_ephemeral, cleared_commands) = close_session_locally(
@@ -78,6 +86,14 @@ impl EndingSession {
                 "[acp] session {} history finalization after forced close failed: {finalize_error}",
                 crate::logging::redact_session_id(&self.session_id.0)
             );
+        }
+        if self.left_copy.is_some() {
+            // The copy is gone whatever the answer or its history says: the
+            // agent that took the chat over may have ended that already.
+            if let Err(error) = finalized {
+                log::debug!("[acp] {error}");
+            }
+            return Ok(());
         }
         confirmed.and(finalized)
     }

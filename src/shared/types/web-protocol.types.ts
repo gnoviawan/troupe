@@ -370,6 +370,9 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_idea_start: ['command', 'payload'],
   crew_idea_answer: ['idempotent', null],
   crew_topic_unmute: ['idempotent', null],
+  crew_rule_offers: ['read', null],
+  crew_rule_offer_answer: ['command', 'payload'],
+  crew_done_alone: ['read', null],
   crew_list: ['read', null],
   crew_member_upsert: ['idempotent', null],
   crew_member_let_go: ['command', 'payload'],
@@ -622,6 +625,8 @@ export interface SessionSnapshotEvent {
   pendingQuestions?: unknown[]
   /** The session's still-pending elicitations, always present (see `SessionSubscribeReply`). */
   pendingElicitations?: unknown[]
+  /** The host's open browser and Computer Use requests; an older host leaves this out. */
+  pendingConsents?: unknown[]
 }
 
 /**

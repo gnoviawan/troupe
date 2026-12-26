@@ -30,6 +30,7 @@ use crate::acp::events::SessionModelState;
 use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
+mod ask_rules;
 mod background_commands;
 mod commands;
 mod drained;
@@ -44,6 +45,7 @@ mod turn_models;
 mod unprompted;
 pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
+pub(crate) use ask_rules::HeldReopen;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
 pub(crate) use drained::{
@@ -222,6 +224,10 @@ pub(crate) struct DriverState {
     quota_hits: quota_hits::QuotaHits,
     mode_switches: mode_switches::ModeSwitches,
     turn_models: turn_models::TurnModels,
+    /// What each session was opened to ask about.
+    ask_rules: HashMap<String, crate::acp::manager::AskRules>,
+    /// How many reopens of a live session are on their way (`HeldReopen`).
+    held_reopens: HashMap<String, usize>,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -598,15 +604,28 @@ impl DriverState {
         if !matches!(raw["update"]["sessionUpdate"].as_str(), Some("tool_call" | "tool_call_update")) { return; }
         let Ok(notification) = SessionNotification::deserialize(raw) else { return; };
         let session = notification.session_id.0.as_ref();
+        let paths = |locations: &[agent_client_protocol::schema::v1::ToolCallLocation]| locations.iter().map(|l| l.path.clone()).collect::<Vec<_>>();
         match &notification.update {
-            SessionUpdate::ToolCall(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref()),
-            SessionUpdate::ToolCallUpdate(call) => self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref()),
+            SessionUpdate::ToolCall(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), Some(call.kind), claude_tool_name(call.meta.as_ref()), Some(&call.title), call.raw_input.as_ref());
+                self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), Some(paths(&call.locations)));
+            }
+            SessionUpdate::ToolCallUpdate(call) => {
+                self.tool_policies.note_crew_call(session, call.tool_call_id.0.as_ref(), call.fields.kind, claude_tool_name(call.meta.as_ref()), call.fields.title.as_deref(), call.fields.raw_input.as_ref());
+                self.tool_policies.note_crew_paths(session, call.tool_call_id.0.as_ref(), call.fields.locations.as_deref().map(paths));
+            }
             _ => {}
         }
     }
 
     pub(crate) fn crew_tool_details(&self, session: &str, call: &agent_client_protocol::schema::v1::ToolCallUpdate) -> (Option<agent_client_protocol::schema::v1::ToolKind>, Option<String>, Option<String>, crate::crew::approvals::GuardContext) {
-        self.tool_policies.details(session, call)
+        let mut details = self.tool_policies.details(session, call);
+        details.3.in_own_folder = self.tool_policies.crew_paths_permitted(session, self.canonical_root(session).as_deref(), call);
+        details
+    }
+
+    fn canonical_root(&self, session_id: &str) -> Option<PathBuf> {
+        self.session_root(session_id).map(|root| root.canonicalize().unwrap_or(root))
     }
 
     /// The host's answer to a permission request, or `None` when the session
@@ -617,11 +636,9 @@ impl DriverState {
         tool_call: &agent_client_protocol::schema::v1::ToolCallUpdate,
         options: &[agent_client_protocol::schema::v1::PermissionOption],
     ) -> Option<ToolDecision> {
-        let root = self.session_root(session_id);
-        let root = root.map(|r| r.canonicalize().unwrap_or(r));
         self.tool_policies.answer(
             self.subagents.root_of(session_id),
-            root.as_deref(),
+            self.canonical_root(session_id).as_deref(),
             tool_call,
             options,
         )
@@ -668,9 +685,40 @@ impl DriverState {
         (pending, cleared_commands)
     }
 
+    /// Why the host may not close the session on its own: the agent works on
+    /// it, waits for an answer in it, or it is already closing.
+    fn busy_with(&self, session_id: &str) -> Option<&'static str> {
+        if self.active_turns.contains_key(session_id) {
+            return Some("a turn runs there");
+        }
+        if self.replay_windows.contains_key(session_id)
+            || self.reopen_reservations.contains_key(session_id)
+        {
+            return Some("it is being reopened there");
+        }
+        // Not the commands it left in the background: the chat that reopened
+        // elsewhere already records them as stopped.
+        let activity = self.activity(0);
+        if activity.running_subagents > 0 || self.subagent_records.working_in(session_id) {
+            return Some("its subagents still run");
+        }
+        if activity.unprompted_sessions > 0 {
+            return Some("it works on its own");
+        }
+        if activity.pending_permissions + activity.pending_questions + activity.pending_elicitations
+            > 0
+        {
+            return Some("it waits for an answer");
+        }
+        self.closing
+            .contains_key(session_id)
+            .then_some("it is already closing")
+    }
+
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
+        self.ask_rules.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);

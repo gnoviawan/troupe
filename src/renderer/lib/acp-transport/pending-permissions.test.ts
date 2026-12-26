@@ -113,6 +113,16 @@ describe('readPendingPrompts', () => {
     expect(readPendingPrompts(SID, reply).mcpInstalls).toEqual([card])
   })
 
+  it('reads the host requests of this session, which have no agent id', () => {
+    const consent = { sessionId: SID, requestId: 'host:1', options: [] }
+    const reply = {
+      pendingConsents: [consent, { ...consent, sessionId: 'other' }, request('perm-1'), null]
+    }
+    expect(readPendingPrompts(SID, reply).consents).toEqual([consent])
+    expect(readPendingPrompts(SID, { pendingConsents: [] }).consents).toEqual([])
+    expect(readPendingPrompts(SID, {}).consents).toBeUndefined()
+  })
+
   it('reads an empty list as authoritative and an absent one as no list', () => {
     expect(readPendingPrompts(SID, { pendingPermissions: [], pendingElicitations: [] })).toEqual({
       permissions: [],

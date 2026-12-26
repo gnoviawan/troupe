@@ -303,6 +303,12 @@ impl Button {
         self.wrap = true;
         self
     }
+    /// Only what [`Self::leading`] gives shows; the label stays the accessible name. For a glyph
+    /// that is not a bundled [`Icon`].
+    pub fn bare(mut self) -> Self {
+        self.show_label = false;
+        self
+    }
     /// Any element before the label. For a wait, prefer [`Self::loading`], which keeps the
     /// button one width whether it waits or not.
     pub fn leading(mut self, e: El) -> Self {

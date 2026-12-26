@@ -145,7 +145,7 @@ pub(super) fn handle_watch(id: String, payload: &Value, env: &HandlerEnv) -> WsR
             hub.try_subscribe(kind, &scope, &env.out_tx, || {
                 let read = match &service {
                     Some(service) if scope == crate::crew::initiative::INITIATIVE_SCOPE => {
-                        crate::crew::initiative::watch_value(service, &crew.state())
+                        crate::crew::initiative::watch_value(service, &crew)
                     }
                     Some(service) => {
                         crate::crew::routine_watch::watch_value(service, &crew.state())

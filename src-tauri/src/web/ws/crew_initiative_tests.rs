@@ -728,22 +728,51 @@ async fn a_watcher_gets_the_state_and_then_each_change() {
         host.env.relay.clone(),
     ));
     host.idea("in-watch").await;
-    // Other tests change the shared crew, which sends deltas of its own.
-    for _ in 0..50 {
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        while let Ok(event) = host.out.try_recv() {
-            let Outbound::Watch(delta) = event else {
-                continue;
-            };
-            let view = delta.delta_value().unwrap();
-            let ideas = view["ideas"].as_array().unwrap();
-            if ideas.iter().any(|idea| idea["memberId"] == "in-watch") {
-                assert_eq!(of_member(view)["level"], "suggest");
-                return;
+    let view = host.delta_with("in-watch", "ideas").await;
+    assert_eq!(of_member(&view)["level"], "suggest");
+    assert!(!lists(&view, "offers", "in-watch"));
+
+    // Answers in the approval ledger change what is offered.
+    let hired_at = host.crew.state().member("in-watch").unwrap().created_at;
+    for at in hired_at..hired_at + 5 {
+        let answered = json!({
+            "requestId": format!("in-watch-{at}"), "agentId": "watch-agent",
+            "sessionId": "watch-chat", "memberId": "in-watch", "createdAt": at,
+            "toolCallId": "call", "kind": "edit", "title": "Edit notes", "toolName": "Edit",
+            "options": [{ "kind": "allow_once", "optionId": "once" }],
+            "preview": "", "state": "answered", "resolvedAt": at,
+            "answer": { "optionId": "once", "at": at, "edited": false },
+        });
+        let answered = serde_json::from_value(answered).unwrap();
+        host.crew.requests.insert(answered).unwrap();
+    }
+    host.delta_with("in-watch", "offers").await;
+}
+
+/// Whether `view` has something of `member` in its list `of`.
+fn lists(view: &Value, of: &str, member: &str) -> bool {
+    let all = view[of].as_array().unwrap();
+    all.iter().any(|one| one["memberId"] == member)
+}
+
+impl Host {
+    /// The next delta that has something of `member` in its list `of`. Other
+    /// tests change the shared crew, which sends deltas of its own.
+    async fn delta_with(&mut self, member: &str, of: &str) -> Value {
+        for _ in 0..50 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            while let Ok(event) = self.out.try_recv() {
+                let Outbound::Watch(delta) = event else {
+                    continue;
+                };
+                let view = delta.delta_value().unwrap();
+                if lists(view, of, member) {
+                    return view.clone();
+                }
             }
         }
+        panic!("no delta had {of} of {member}");
     }
-    panic!("the change did not reach the watcher");
 }
 
 /// An empty view would say that nobody is on the crew.

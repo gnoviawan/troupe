@@ -425,13 +425,21 @@ async fn start_claimed_prompt(
         .await
         .map_err(PromptTurnError::Failed)?;
 
+    let ready = async {
+        // First: the crew goes by what the chat is set to, and may reopen it.
+        acp.options_restored(&agent_id, &session_id)
+            .await
+            .map_err(PromptTurnError::Failed)?;
+        let turn = turn_id.as_deref();
+        crate::crew::asking::before_turn(acp, &agent_id, &session_id, turn, origin)
+            .await
+            .map_err(PromptTurnError::CannotAsk)
+    };
     // Dropping the switch halfway is safe: the crew noted what it was doing.
     let _asks = tokio::select! {
         biased;
         () = starting.stopped() => return Err(starting.end_stopped()),
-        ready = crate::crew::asking::before_turn(
-            acp, &agent_id, &session_id, turn_id.as_deref(), origin,
-        ) => ready.map_err(PromptTurnError::CannotAsk)?,
+        ready = ready => ready?,
     };
     if starting.is_stopped() {
         return Err(starting.end_stopped());

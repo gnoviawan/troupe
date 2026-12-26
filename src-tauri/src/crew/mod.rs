@@ -33,6 +33,7 @@ pub mod follow_up;
 pub mod requests;
 pub mod chat;
 pub mod draft;
+mod harmless;
 pub mod host_tools;
 mod secrets;
 mod tool_name;
@@ -43,6 +44,7 @@ mod let_go;
 mod load;
 pub mod model;
 pub mod memory;
+pub mod offers;
 pub mod post;
 pub mod reopen;
 pub mod rooms;
@@ -151,6 +153,12 @@ pub(crate) fn installed_for_test() -> Arc<CrewStore> {
     }))
 }
 
+#[cfg(test)]
+#[path = "ask_rules_tests.rs"]
+mod ask_rules_tests;
+#[cfg(test)]
+#[path = "ask_options_tests.rs"]
+mod ask_options_tests;
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod watch_tests;

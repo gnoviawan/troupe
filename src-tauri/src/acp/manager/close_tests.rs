@@ -64,6 +64,7 @@ impl Chat {
             sinks: vec![self.closed.clone()],
             agent_id: AgentId("agent-1".to_string()),
             session_id: chat_id(),
+            left_copy: None,
             _reserved: ClosingReservation::new(self.state.clone(), CHAT.to_string()),
         }
     }

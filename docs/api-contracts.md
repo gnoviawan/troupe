@@ -620,13 +620,16 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_routine_ask` | command | Write access and `command_id`; `{memberId, text}` sends the sentence to the member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_app_checks` | read | Write access, because it starts the member's apps; `{memberId}` → `{apps}`, the tools a routine can check; see Event routines below. |
 | `crew_app_sample` | read | Write access, because it calls the app; `{memberId, serverId, tool, arguments, items?, key?, time?}` → `{lists}`; see Event routines below. |
-| `crew_initiative` | read | `{memberId?}` → `{members, ideas}`: what members may do unasked, their looks and their ideas (see Crew initiative). |
+| `crew_initiative` | read | `{memberId?}` → `{members, ideas, offers}`: what members may do unasked, their looks and their ideas, and the rules to offer (see Crew initiative). |
 | `crew_initiative_set` | command | Write access and `command_id`; changes one member's settings at `baseRevision` and returns `{member}`. |
 | `crew_look_save` | command | Write access and `command_id`; creates or changes a look and returns `{look}`. |
 | `crew_look_delete` | idempotent | Write access; `{lookId, revision}` cancels its run and returns `{}`, also when it was already deleted. |
 | `crew_idea_start` | command | Write access and `command_id`; `{ideaId, text?}` sends the idea to its member's home chat and returns `{chatId}`. `CREW_CANNOT_ASK_FIRST` and `TURN_STOPPED_BEFORE_SENT` as for `send_prompt`. |
 | `crew_idea_answer` | idempotent | Write access; `{ideaId, answer}` with `dismiss`, `mute` or `restore` returns `{idea}`. |
 | `crew_topic_unmute` | idempotent | Write access; `{memberId, topic}` returns `{member}`. |
+| `crew_rule_offers` | read | `{memberId?}` → `{offers}`: rules a person may want after allowing the same thing again and again (see Rule offers). |
+| `crew_rule_offer_answer` | command | Write access and `command_id`; `{offerId, answer}`: `accept` makes the rule and returns `{rule}`, `keep_asking` returns `{}`. `accept` also needs a device that may approve (`APPROVE_NOT_ALLOWED` before anything is saved). |
+| `crew_done_alone` | read | `{memberId?, since}` → `{total, groups}`: what members did without asking, at most 7 days back (see Done without asking). |
 | `crew_list` | read | The Crew view: `{ version, members, groups, rules, pausedUntil, pendingMoves?, retainedChats?, roles, truncatedRoles?, asks, readOnly, readOnlyReason? }`, where `asks` says how much "Ask me first" asks, for members and in groups (see [Members that ask first](#members-that-ask-first)), `retainedChats` lists let-go members' home chats as `{ chatId, memberId, home }` (`home` is the parked folder name under `.let-go/`, or `null` when the member had no folder), and `roles` maps each member id to its `ROLE.md` text (read up to 64 KiB; `truncatedRoles` lists members whose file is longer), `pendingMoves` lists let-go folder moves still to finish, and `readOnly` means the record is kept untouched: a newer Troupe saved it, or it could not be read or backed up (`readOnlyReason` says which). On boot a corrupt file is copied to `crew.json.corrupt-<ms>` before an empty crew loads, and loaded entries that break the upsert rules are dropped after the file is copied to `crew.json.invalid-<ms>`. `unsupported` on a host without Crew. |
 | `crew_member_upsert` | idempotent | Payload `{ member, role? }`. Adds or replaces the member with `member.id` (a lowercase slug); the first upsert creates its home folder `<data dir>/crew/<id>/` with `ROLE.md` and `MEMORY.md`, and `role` rewrites `ROLE.md`. The host keeps the stored `createdAt` and `chatId`. A new member may not take the id of a let-go member whose chat is still in `retainedChats`, whose folder move is still pending, or whose folder is still under `crew/.let-go/`: that is `VALIDATION_ERROR`, and the message names a free id to hire instead (`<id>-2`, `<id>-3` and so on; the display name can stay the same). So a path an earlier hire's chat, launch or role read still holds is that hire's parked folder or nothing, never a later hire's home. `canAsk` must name other existing members. Limits: id 48 characters, name and title 80, avatar and other keys 200, each `brain.configOptions` value 1 KiB, 32 entries per list, `role` 64 KiB, 100 members. The record saves before `ROLE.md`; a pre-rename `ROLE.md` failure keeps the old file, while a post-rename directory-sync failure leaves the new role visible. Both return `CREW_WRITE_FAILED`; landed record and role changes still reach watchers. A record that landed but could not be synced still gets its home and `ROLE.md`, then answers `CREW_WRITE_FAILED`. At start the host makes the missing home of a member on the crew, with an empty role. List/watch replies use a cached committed view refreshed by the writer, rather than reading files during snapshots. Replies the new view; a refused member is `VALIDATION_ERROR`. From a device that may not approve, a change that lets the member ask less is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). |
 | `crew_member_let_go` | command | Payload `{ memberId }`. Removes the member from the record, its groups and every `canAsk`, and moves its home folder to `crew/.let-go/<id>-<epoch ms>/`; no file is deleted and its chat stays, listed as a quick chat from then on. The same save records the chat in `retainedChats` with its parked folder: from then on the chat reopens there, never in a later hire's home (at most 1000 entries; past that the oldest is forgotten and its chat no longer reopens). The save that removes the member records the move in `pendingMoves` (at most 100; past that the removal of a member that has a home folder is refused with `VALIDATION_ERROR`). Destination names are at most 90 bytes including any numeric suffix. A visible but non-durable journal save returns `CREW_WRITE_FAILED` and retains removal plus intent without moving the folder. Both parent directories must sync before recovery clears an intent; metadata errors retain it. A move a crash or error interrupted is finished by the next write or boot. When a folder came back at the old place by then, both are kept: it is parked beside the first one as `<id>-<epoch ms>-<n>`. The move is refused, and stays pending, when `crew/.let-go/` is a link or not a folder directly in the crew folder. Hiring that id again is refused (see `crew_member_upsert`). Replies the new view; an unknown member is `not_found`. |
@@ -655,7 +658,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `subscribe` | read | Binds the connection to a session log. Takes an optional `lastSeq` and `logEpoch` cursor and replies `{sessionId, replayed, logEpoch, headSeq}`. |
 | `recover_session_snapshot` | read | Returns `{sessionId, watermark, headSeq, logEpoch, events}` so a client can rebuild a session after a `gap` or a `stale` cursor. |
 | `get_session_cursor` | read | Returns the durable `{sessionId, watermark}` and, for a known session, `logEpoch` and `headSeq`. |
-| `list_persisted_sessions` | read | Returns the durable session index. Empty without durable history. An entry has `startedBy`, the parent chat id, when an agent started the chat with the `start_chat` host tool. `kind` is `"quick"` for a quick chat, `"crew"` for a crew member's home chat, and absent otherwise. A `"crew"` entry has no `projectId`: it belongs to Crew, so no list of quick chats, older chats or project chats shows it. The chat of a member who was let go is a `"quick"` entry, and the let-go sends a `chat_history` delta that names it. `get_session_payload` still answers a crew chat as a quick chat. |
+| `list_persisted_sessions` | read | Returns the durable session index. Empty without durable history. An entry has `startedBy`, the parent chat id, when an agent started the chat with the `start_chat` host tool. `kind` is `"quick"` for a quick chat, `"crew"` for a crew member's home chat, and absent otherwise. A `"crew"` entry has no `projectId`: it belongs to Crew, so no list of quick chats, older chats or project chats shows it. The chat of a member who was let go is a `"quick"` entry, and the let-go sends a `chat_history` delta that names it. `get_session_payload` and `get_session_payload_tail` still answer a crew chat with `metadata.kind: "quick"`, and add `metadata.crew: true`. |
 | `open_persisted_session` | read | Subscribes to a persisted session like `subscribe`. `unsupported` when the host keeps no durable history. |
 | `get_session_payload` | read | Returns a session's full payload from the durable log. `not_found` for an unknown id. |
 | `get_session_payload_tail` | read | Returns the last `limit` messages of a session and their tool calls. |
@@ -785,7 +788,7 @@ A session log event has one of three delivery tiers (`tier_of` in `src-tauri/src
 | `acp:plan_update` | session | Session log event (lossy). Replaces the session plan. The host `plan` MCP tool emits it too. |
 | `acp:commands_update` | session | Session log event (lossy). The available slash commands changed. |
 | `acp:mode_update` | session | Session log event (reliable). |
-| `acp:config_options_update` | session | Session log event (reliable). |
+| `acp:config_options_update` | session | Session log event (reliable). Also sent when a reopened agent answers with another value of an option that decides when it asks, such as `auto_approve`; the other options in it are the recorded ones. |
 | `acp:models_update` | session | Session log event (reliable). A legacy-only session's model switch (`session/set_model`) with the whole model list. |
 | `acp:usage_update` | session | Session log event (reliable). Context-window use and optional cost. |
 | `acp:claude_limit_action` | session | Session log event (reliable). The host acted on a Claude chat at its Account's limit, `{sessionId, projectId, action}`. `action` is `switched` (`{from, to, fromAgentId, newAgentId}`), `resume_scheduled` (`{at}`, epoch ms), `resume_cancelled`, `resumed` (`{fromAgentId, newAgentId}`) or `failed` (`{reason}`). `switched` moves only that chat; other chats on the same agent keep running there. |
@@ -1129,6 +1132,14 @@ Every OAuth request carries a required `projectId` string. An empty string means
 - OAuth tokens stay keyed by server URL and are host-global (`acp/mcp_oauth.rs`): a token is the host's credential for that URL, not a project's. `status` and `disconnect` validate a non-empty `projectId` but read and delete the one URL-keyed token.
 - Automation `mcp_tool` steps read the same host list on every host. The desktop OAuth/probe commands (`acp_mcp_oauth_*`, `acp_probe_mcp_server`) read no server list and write none: they take the server URL / config only (a successful OAuth start still stores the token and a disconnect deletes it, in the host token store). `POST /mcp-servers/probe` is unchanged.
 
+#### MCP tool calls for chat cards
+
+`POST /mcp-servers/call` runs one tool of a project's enabled MCP servers for a card an agent wrote in a reply (`Query` and `Mutation` in an `openui` block). It takes `{projectId, chatId?, tool, arguments?, approved?}` and replies `{result}`: the tool's structured result, else its text, read as JSON when it is an object or a list. `tool` is `mcp__<server>__<tool>`, as agents see it, or `<server>.<tool>`. With a `chatId`, only the servers that chat has are reached: its saved list, every enabled one when it saved none, and none when the host has no record of the chat.
+
+- A tool its server marks as read-only (`readOnlyHint`) runs at once. Any other answers `NEEDS_APPROVAL` and is not called. The client then shows the user the tool and its arguments, and sends the same request with `approved: true` only after they allowed it. A device that may not approve cannot send `approved`.
+- The write guard is the one of `POST /mcp-servers/probe`, since a call can start a host command. A call gets 60 s and a result of at most 512 KB. Logs name the server, tool, outcome and duration, never arguments or results.
+- Errors: `FORBIDDEN` (the write guard), `APPROVE_NOT_ALLOWED`, `MCP_CALL_INVALID`, `MCP_UNAVAILABLE`, `MCP_SERVER_UNKNOWN`, `MCP_SERVER_UNAVAILABLE`, `MCP_AUTH_REQUIRED`, `MCP_TOOL_UNKNOWN`, `MCP_TOOL_ERROR` (the tool's own message), `MCP_TIMEOUT`, `MCP_INPUT_REQUIRED`, `MCP_TASK`, `MCP_RESULT_TOO_LARGE`.
+
 #### MCP server icons (gh-2533)
 
 `POST /mcp-servers/icons` and the desktop `mcp_server_icons_resolve` command take `{servers: [{id, type?, url?, catalogName?, serverInfo?}], theme?: 'light'|'dark'}` and reply `{icons: {<id>: {dataUri, source} | null}}`, one entry per id (at most 64 servers are resolved; the rest answer `null`). `null` means no icon was found and the client shows the letter tile. `source` is `declared`, `registry`, `website`, `origin` or `domain`.
@@ -1465,12 +1476,15 @@ the member's agent thinks about it once and leaves up to three **ideas**.
 | `crew_idea_start` | command | `{ideaId, text?}` | `{chatId}` |
 | `crew_idea_answer` | idempotent | `{ideaId, answer: "dismiss" \| "mute" \| "restore"}` | `{idea: CrewIdea}` |
 | `crew_topic_unmute` | idempotent | `{memberId, topic}` | `{member: MemberInitiative}` |
+| `crew_rule_offers` | read | `{memberId?}` | `{offers: RuleOffer[]}` |
+| `crew_rule_offer_answer` | command | `{offerId, answer: "accept" \| "keep_asking"}` | `{rule?: ApprovalRule}` |
+| `crew_done_alone` | read | `{memberId?, since}` | `{total, groups: DoneAlone[]}` |
 
-The read needs View access, the others need Write. A field that is not listed is
+The reads need View access, the others need Write. A field that is not listed is
 refused. Times are epoch ms.
 
 ```ts
-InitiativeView = { members: MemberInitiative[], ideas: CrewIdea[] }
+InitiativeView = { members: MemberInitiative[], ideas: CrewIdea[], offers?: RuleOffer[] }  // older hosts: no offers
 
 MemberInitiative = {
   memberId, revision,        // 0 = never set
@@ -1488,6 +1502,8 @@ CrewIdea = {
   state: "new" | "starting" | "started" | "dismissed" | "muted" | "expired",
   answeredAt?, edited?: true, chatId?
 }
+RuleOffer = { id, memberId, label, toolName?, mcpServer?, allFilesInFolder?: true, yeses, lastAt }
+DoneAlone = { memberId, ruleId?, label, count, lastAt }
 ```
 
 | Setting | Values | Default |
@@ -1565,8 +1581,8 @@ CrewIdea = {
   waits and those answered in the last 7 days, at most 20 per member, newest first.
 - **Start** sends `Idea · <title>`, a blank line and the text as a user turn with the id
   `idea-<ideaId>`. A start that a person stops before the agent got it never runs, so the
-  next one has another id: `idea-<ideaId>-<n>` after `n` stopped starts. `text` replaces the idea's own (1 to 2048 bytes, `edited`); one
-  with characters that do not show or that reorder others is `VALIDATION_ERROR`, and the
+  next one has another id: `idea-<ideaId>-<n>` after `n` stopped starts. `text` replaces the
+  idea's own (1 to 2048 bytes, `edited`); one with characters that do not show or that reorder others is `VALIDATION_ERROR`, and the
   idea stays as it was. `\r\n` becomes `\n`. The idea is
   `starting` until the member's agent took the turn, for up to 120 seconds while the chat
   is busy, and then `started` with its `chatId`. When it could not start it is `new`
@@ -1576,11 +1592,13 @@ CrewIdea = {
   person's own Stop it is `TURN_STOPPED_BEFORE_SENT`. Two starts send one turn: the second is
   `CREW_IDEA_CLOSED`. When the host stopped in between, the next one looks for the turn in
   the member's chat: the idea is `started` with the text that was sent when it is there,
-  and `new` when it is not. When the chat cannot be read the idea is `new`, and a start
-  that finds the turn sends nothing and shows the text that ran.
+  and `new` when it is not. A start that finds the turn sends nothing and shows the text that
+  ran. While the chat cannot be read nobody can tell, so the idea is `new` and a start is refused
+  with `CREW_CHAT_FAILED`: sending it could run it twice.
 - **Answers:** `dismiss` closes an idea, `mute` also mutes its topic, and `restore` undoes
   either for 10 minutes, but not after `expiresAt`. The same answer again changes nothing. An idea nobody answers
   is `expired` after 3 days, or a day after its last start that was not sent when that is later.
+- **Rule offers** are described below.
 - **Letting a member go** deletes its looks, settings, ideas and muted topics. A member
   hired again with the same id starts `quiet`.
 - **Rows that cannot be read**, as after a downgrade, are left out and stay stored. They
@@ -1598,8 +1616,63 @@ service). A replayed refusal keeps the code and message but not `err.details`.
 `watch {watch:"crew", scope:"initiative"}` sends the `InitiativeView` of all members
 as its initial state and as each replacement delta. Deltas follow a change by about
 500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
-none, so use its `until`. While the host can read no member, the watch is refused with
-`CREW_INITIATIVE_FAILED`; ask again. `crew_initiative` without a `memberId` then fails too.
+none, so use its `until`. An answered request changes the offers, so it sends one too.
+While the host can read no member, the watch is refused with `CREW_INITIATIVE_FAILED`; ask
+again. `crew_initiative` without a `memberId` then fails too.
+
+#### Rule offers
+
+When a person keeps allowing the same thing, `offers` asks whether the member should just do it
+from now on. Offers come from the answers of the last 7 days in the approval ledger, which
+keeps at most 500 of them. Older answers count for nothing, so an offer can also run out.
+
+- Requests are the same when a rule from one would match the other: member, tool, app and kind.
+  There is an offer when the newest 5 that were answered are all allow-once. A refusal, an
+  edit, an expiry or an always-asks guard ends the row. What a rule or the member's own
+  setting allowed is not counted.
+- There is no offer while the member has a rule for it, on or off, or for what a guard would
+  send to the person anyway.
+- Only calls the host recognises as harmless count, and only for those there is an offer:
+  - the agent's own `Read`, `Edit` and `Write`, for a file inside the folder of the chat, by
+    its absolute path. It is the check of a headless session: a link that leads outside or to
+    nothing counts as outside, and files there that can allow commands or hold secrets
+    (`.claude`, `.git`, `.mcp.json`, `.env*` and the rest of the lists in
+    `src-tauri/src/acp/session/tool_policy.rs`) ask. A `ROLE.md`, `CLAUDE.md`,
+    `CLAUDE.local.md` or `AGENTS.md` can be read, but a change to it asks: it steers later
+    turns. So a yes to a file elsewhere, such as `~/.bashrc`, does not count for an offer;
+  - an app's tool, when the host knows every word of its name and every argument, at any depth.
+    The name has to start with a plain verb and go on with a note, a draft, a label, a list, a
+    task, a ticket, an event or a mail (`label_mail`, `update_ticket`, but not `email_list`).
+    The app's own full name in front does not count (`notion_create_note` of the app `notion`).
+    Mails can only be read and marked, events only read and made, and to add to a ticket or a
+    task asks (`add_to_ticket`), because that comments. The arguments have to be content,
+    times, ids and the like. No value may be an address, a link, a path or packed JSON, a time
+    has to look like one, and a label has to be plain words that throw nothing away.
+
+  Everything else asks, also what is only unknown: sending, commands, clicks and typing,
+  queries, web addresses, an argument such as `attendees` or `send`, and names in another
+  language. The lists are in `src-tauri/src/crew/harmless.rs`. A tool whose arguments decide
+  what it does (`run_tool`, or any call with an `action`) gets no offer either: one yes says
+  nothing about the next call.
+- `label` is the plain name of the tool (`Label mail`), because the rule covers every use of
+  it. `allFilesInFolder: true` comes with the agent's own file tools. It means that the rule
+  covers all files in the folder of the chat but the protected ones above, not only those that
+  were allowed, and none outside; the client has to say so. `id` stays the same for one member,
+  hire and match.
+- `accept` makes a rule with `offered: true` from the newest of those requests, without
+  answering anything. Such a rule is narrower than one a person makes by hand: a call that
+  would not have counted for the offer still asks, judged for each call.
+  `crew_rule_from_request` for the same match makes it a rule by hand.
+- After `keep_asking`, and after a rule for it was deleted, also one made by hand, the same
+  offer comes back only after 10 more yeses in a row. An offer that is no longer there is
+  `not_found`: a late `accept` never turns on a rule that was turned off meanwhile.
+
+#### Done without asking
+
+`crew_done_alone` counts the requests that were allowed without a person since `since`, at most
+7 days back and as far as the ledger goes. They are grouped by the rule that allowed them, with
+the rule's label, or by tool when no rule did or an older host stored the entry. `total` is the
+sum, and the group with the newest one is first. What an agent never asks about is not in it.
 
 ### Edits from two devices
 
@@ -1944,6 +2017,7 @@ A signed full-control device whose approving is off keeps write access, but the 
 | Where | Refused | Still allowed |
 |---|---|---|
 | `crew_rule_set_enabled` | `enabled: true` | `enabled: false`, and `crew_rule_delete` |
+| `crew_rule_offer_answer` | `accept` | `keep_asking` |
 | `crew_member_upsert` | `approvals` becomes `allowAll`; the brain's mode or approval options ask less; a member that already allows everything loses its mode, or moves to another agent without one, where the host does not know the agent's start mode; a member moves to an agent whose start mode never asks and that mode is set by name; another entry in `mcpServers` for a member that already allows everything or has an enabled rule | every other edit, and `approvals: "ask"` |
 | `crew_group_upsert` | `approvals` becomes `allowAll`, also on a new group | every other edit, and `approvals: "ask"` |
 | `subagent_settings_set` | a profile becomes `allowAll`, or its mode or approval options ask less, compared with the profile it replaces (a disabled profile counts as asking; the start mode of another agent is no excuse when it never asks); `enabled: true` while an enabled profile is `allowAll` or its mode asks less than its agent's start mode | every other edit |
@@ -2039,42 +2113,63 @@ A turn that must ask is refused, and nothing is sent or recorded, in these cases
 - The agent does not take the mode within 10 seconds, or then reports that it is in a looser one, or in one the host does not know.
 - The chat reports an option that turns every question off, such as `auto_approve` of Cline, also when that option was chosen for the member. The message then says to turn it off in the member's settings too.
 - The modes cannot be read.
+- Claude's session has to be reopened with ask rules, and it still runs something or does not reopen (see [Claude's own settings](#claudes-own-settings)).
 
 A chat whose record names no modes still runs: some agents offer none. The host then does not say how much it asks. Who hears about a refusal:
 
 - `send_prompt`, `crew_idea_start` and `crew_routine_ask` answer `CREW_CANNOT_ASK_FIRST` with a message for the user.
-- A turn in a group and a routine fail with the reason `cannot_ask_first`.
-- When the host started the turn (a routine, a group, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message.
+- A turn in a group and a routine fail with the reason `cannot_ask_first`. For a group's turn that a person began, by a message or by letting the members go on after the hand-off limit, that reason is all: the member's chat gets no message, so the client says it at the turn.
+- When the host started the turn (a routine, a group's turn that a hand-off, its answers or the hand-off limit began, a continuation after an account move, a sub-agent wake), when it was an edited draft, or when the connection that sent it is gone, the chat gets an `acp:agent_error` with that message.
 - The updates of a refused wake are kept. The host sends them after the chat's next turn, or when another sub-agent of the chat reports.
-- An edited draft is not given up when the reason may pass: the agent did not switch, or its modes could not be read. The chat hears it once and the host tries again, at least once a minute, for the 24 hours an edit has.
+- An edited draft is not given up when the reason may pass: the agent did not switch, its modes could not be read, or Claude's session was not reopened. The chat hears it once and the host tries again, at least once a minute, for the 24 hours an edit has.
 
 `asks` in the Crew view:
 
 ```json
 {
-  "members": { "ana": { "level": "some", "mode": "acceptEdits" } },
+  "members": { "ana": { "level": "some", "mode": "acceptEdits", "hooksOff": true } },
   "agents": {
-    "claude-acp": { "level": "some", "mode": "default" },
+    "claude-acp": { "level": "some", "mode": "default", "hooksOff": true },
     "kilo": { "level": "first", "mode": "ask", "readOnly": true },
     "opencode": { "level": "never", "mode": "build" }
   },
   "groups": {
     "ops": {
-      "ana": { "level": "some", "mode": "default" },
+      "ana": { "level": "some", "mode": "default", "hooksOff": true },
       "dev": { "level": "some", "mode": "ask", "readOnly": true }
     }
   },
-  "ownModeNotSet": { "ben": { "mode": "default", "wanted": "bypassPermissions" } }
+  "ownModeNotSet": { "ben": { "mode": "default", "wanted": "bypassPermissions" } },
+  "hooksStillOff": ["ben"]
 }
 ```
 
-- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode.
+- `level` is `first` (it asks before it changes anything), `some` (it changes some things unasked, or only its own word says that it asks first) or `never`. What the user allowed in the agent's own settings still runs unasked in every mode, except on Claude (see [Claude's own settings](#claudes-own-settings)).
 - `readOnly` means the agent only answers or plans in this mode. It changes nothing, also when the user agrees. It is left out where only the agent's own word says so. It follows from the agent and the mode, not from the mode's name.
+- `hooksOff` means that the hooks from the user's own Claude settings do not run in a chat that asks, also hooks that refuse a command. Tell the user where they choose to be asked, and in such a chat. It is `true` or left out, and depends on the agent, not on the mode: when `agents` has it, it also holds for a member of that agent that is on `ask` and not in `members`. It says nothing about the member's turns on `allowAll`, where the hooks run.
+- `hooksStillOff` holds the ids of members on `allowAll` whose own turns run without those hooks for now: their chat asked before and could not be opened again, mostly because something it started still runs. The host tries again at each turn. It is left out when there is none.
 - `members` holds the members whose `approvals` is `ask`, by id: what the last turn showed, or before one since the host started, what the member's settings say. A member that is not there but is set to `ask` is not known: do not say that it asks.
 - `agents` holds what a new member with no mode chosen gets, by the agent's registry id without `acp-registry:`. `never` there means that its turns are refused. An agent that is not there is not known.
 - `groups` holds, by group id and member id, how much each member asks in the turns of a group whose `approvals` is `ask`, also a member that is on `allowAll` itself. A group on `allowAll` is not there. A member that is not there is not known: do not say that it asks. `never` means that the group's turns of that member are refused. `readOnly` is set here also where only the agent's own word says so: the member only answers in that group.
 - `ownModeNotSet` holds the members on `allowAll` whose chat did not get the member's own mode back. `mode` is the mode the chat stays in (left out when not known), `wanted` the one it should have. It is left out when there is none.
 - A host without `asks` does not set the mode, so on it "Ask me first" is not a promise. On a host without `asks.groups` the same holds for groups.
+
+#### Claude's own settings
+
+Claude asks the host only when it decides to ask. What the user allowed in Claude's own settings files (an allow rule, a hook that allows, a command in Claude's sandbox) runs without a request, so the host cannot ask the user, apply an approval rule or refuse.
+
+For a chat that has to ask, the host therefore sends ask rules in `_meta.claudeCode.options.settings`, the same on `session/new`, `session/load` and `session/resume`. They cover commands, web pages and searches, apps, tools that publish, send or remove something (`Artifact`, `Projects`, `ClaudeDesign`, `SendMessage`, `SendUserFile`, `SendFeedback`, `ShareOnboardingGuide`, `RemoteTrigger`, `ExitWorktree`), workflows and, unless the mode is `acceptEdits` or `auto`, edits of files. In Claude an ask rule wins over an allow rule and over a hook that allows the call. A `PermissionRequest` hook could still answer the question before the user does, so the user's hooks do not run in these chats. The user's instructions, skills, apps and rules that refuse still count, and the user's sandbox stays on. The CI job "Claude asks first" checks this with the pinned Claude adapter, and fails when Claude offers a tool that nobody has judged yet. Once a week it also runs the newest adapter, for information.
+
+- **Who gets them**: a chat of a member whose `approvals` is `ask`, the chat of any member for a turn of a group whose `approvals` is `ask`, and a sub-agent started with `subagent_start` in the work of such a group. A member's chat that is reopened while the host cannot tell what its work is for gets them too. A chat that is no member's is opened as before.
+- **Timers**: every chat of a member, also one on "Just do it", and the sub-agents it starts with `subagent_start` are opened without Claude's own timers (`CronCreate`, `ScheduleWakeup`, `/loop`). Work a timer starts later would count for the newest turn of the chat, whoever set it. Timers that were set before do not go off there either, also saved ones. A member uses routines.
+- **The mode `auto`**: Claude judges its own calls there, but an ask rule still wins, so commands, web pages and apps ask. Edits in the folder of the chat run unasked, as in `acceptEdits`.
+- **What it costs**: Claude asks before every command, also one that only reads, such as `ls`. An approval rule of the member can answer. No hook of the user runs, also none that would refuse a call.
+- **The rule changes while the chat is open**: Claude reads the rules only when a session starts. Before the next turn that has to ask, the host reopens the session in place with the new rules, and sets its model and other options again. The history stays. This also goes for a change from `acceptEdits` to `default`: an edit that the user allowed in Claude's own settings would run unasked otherwise, and the host cannot see whether there is such a rule. When something the agent started still runs in the background, a reopen would stop it, so the turn is refused with `CREW_CANNOT_ASK_FIRST` until that is done. The message names up to three running commands, says when a sub-agent runs, and tells the user to wait or to use "Reload this chat". The same code comes when Claude does not reopen the session; the next turn then reopens it whatever it needs. It also comes while the chat is being closed, or while an earlier reopen, of a turn that was stopped, is still on its way.
+- **Back to "Just do it"**: the user's hooks must run there, so the chat of such a member is opened without ask rules, also when the member is in a group that asks, and goes back to that before its next own turn. When that is not possible, the turn runs all the same, the host answers the requests itself, and `asks.hooksStillOff` says so.
+- **What a change costs**: a member on "Just do it" that takes turns with a group that asks is reopened at each change, once before the group's turn and once before its own. Claude starts a new process for it, the user's `SessionStart` hooks run again when hooks run, and apps connect again. The conversation, the model, the mode and the options stay.
+- **A sub-agent** started before the group asked is not reopened. It gets no work of that group; the member has to start a new one.
+
+Not covered: hooks that the administrator of the machine set in Claude's managed settings, edits of files in the modes `acceptEdits` and `auto`, and other agents, whose own settings may also allow things unasked and which may have timers.
 
 #### Groups that ask first
 
@@ -2096,7 +2191,7 @@ While a chat, or a sub-agent started with `subagent_start`, works for such a gro
 Not covered:
 
 - Outside such a group, sub-agents a member starts with `subagent_start` run in the mode of their own profile.
-- A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks.
+- A native sub-agent runs in the mode of its parent unless its agent definition names another one, as Claude's agent files can (`permissionMode`). The host does not see that, so such a sub-agent may act unasked in the work of a group that asks. On Claude the [ask rules](#claudes-own-settings) hold for what a sub-agent does too.
 - A member or a sub-agent whose session names no modes still runs, and the host cannot tell whether it asks.
 - The host goes by what the agent reports before it answers a switch. A switch with no report, or with a late one, counts as done, and a false report can keep a member in the asking mode or hide one that asks less.
 - Without the store of the groups the host cannot tell what a member's chat works for. A turn that goes on with earlier work then asks, also when that work was the member's own, and a device that may not approve cannot loosen the mode of any member's chat.
@@ -2141,7 +2236,8 @@ agent gets its answer, and without it the user is asked. A request that offers n
 `ApprovalRequest` has `requestId`, `agentId`, `sessionId` (chat root), optional
 `turnId`, nullable `memberId`, `createdAt` (epoch ms), `toolCallId`, nullable `kind`, `title`, nullable
 `toolName`, nullable `mcpServer`, ACP `options`, `preview`, nullable `draft`,
-nullable `alwaysAsks`, `state`, and nullable
+nullable `alwaysAsks`, optional `ruleId` (the rule that allowed an `auto_allowed` one; absent when
+the member's own setting did, and from older hosts), `state`, and nullable
 `answer`, and optional `resolvedAt` (expiry/answer ordering time). State is `pending | answered | expired | auto_allowed`. Answer is
 `{optionId: string|null, at, deviceId: string|null, deviceName: string|null,
 edited: boolean, followUp?: "queued" | "delivered" | "not_delivered"}`; `followUp`
@@ -2156,7 +2252,8 @@ name from the host registry. Answers without device identity remain supported.
 The list contains pending entries first, then at most 50 resolved entries,
 newest first. The separate schema 1 `crew-requests.json` ledger is readable by
 its owner only (Unix mode `0600`), uses atomic
-replacement and prunes old resolved entries; boot expires pending responders.
+replacement and keeps resolved entries for 7 days, at most 500 of them (the newest 50 also
+longer); boot expires pending responders.
 The ledger never gates a permission card: when a write
 fails the entry is kept in memory, still published to watchers, and the card is
 delivered. A ledger file that cannot be parsed or has an unknown version is
@@ -2233,8 +2330,9 @@ Hosts older than these fields omit `draft` and `alwaysAsks`.
 
 `ApprovalRule` has `id`, `memberId`, `label`, `match: {toolName?, mcpServer?,
 kind?}`, `createdAt`, nullable `createdByDevice`, `uses`, nullable `lastUsedAt`,
-and `enabled`. At least one of toolName or mcpServer is required. All supplied
-match fields and the member must match. Labels contain 1–512 UTF-8 bytes.
+`enabled`, and `offered: true` when it came from a [rule offer](#rule-offers).
+At least one of toolName or mcpServer is required. All supplied match fields and
+the member must match. Labels contain 1–512 UTF-8 bytes.
 Rule creation from a pending request saves the rule first (or re-enables an
 existing matching one) and only then answers `allow_once`; it never sends
 `allow_always`. If the rule cannot be saved (`CREW_READ_ONLY`, the 1000-rule

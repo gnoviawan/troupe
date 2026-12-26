@@ -12,6 +12,7 @@ use rune::{Color, El, Tx, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
 
+use crate::ThinBar as _;
 use super::agents_tray_parts::{ROW_PRESS, ring};
 use super::subagents::held;
 use super::tool_results::subagent_dispatch_id;
@@ -310,7 +311,8 @@ pub(super) fn event<S: 'static>(ctx: &Ctx<S>, state: &S, message_id: &str, updat
                     .border(1.0, c.border.alpha(0.6))
                     .fill(c.muted.alpha(0.4))
                     .scroll(rune::ScrollSpec { stick_bottom: false })
-                    .child(text(prompt.to_owned()).font(MONO_XS_RELAXED).color(c.muted_foreground).wrap().selectable(true)),
+                    .child(text(prompt.to_owned()).font(MONO_XS_RELAXED).color(c.muted_foreground).wrap().selectable(true))
+                    .thin_bar(t),
             );
         }
         frame = frame.child(body);

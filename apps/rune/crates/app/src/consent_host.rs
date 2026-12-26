@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 
 use model::acp::Event;
-use model::acp::approvals::PermissionRequestEvent;
+use model::acp::approvals::{HOST_TICKET_PREFIX, PermissionRequestEvent};
 use rune::{El, col};
 use serde_json::Value;
 use theme::Tokens;
@@ -149,13 +149,24 @@ impl State {
     /// `syncPendingPrompts` for `pendingPermissions` (`pending-permission-sync.ts`).
     ///
     /// A subscribe or snapshot list is the host's authority for that chat. Each request is
-    /// installed with no event seq, so the history watermark cannot hide a consent the log
-    /// does not carry (Computer Use, browser, or an agent approval). A request the host no
-    /// longer lists is dropped. One whose answer is still in flight stays gone
+    /// installed with no event seq, so the history watermark cannot hide a request the log
+    /// does not carry. An agent approval the host no longer lists is dropped. One whose answer is still in flight stays gone
     /// (`noteAnswering`). `None` means the reply carried no list, and the cards stay.
     pub(crate) fn replay_pending_permissions(&mut self, session_id: &str, pending: Option<Vec<Value>>) {
+        self.replay_requests(session_id, pending, false);
+    }
+
+    /// The same for `pendingConsents`: the host's browser and Computer Use requests, which ride
+    /// the same event but have a list of their own. An older host sends none.
+    pub(crate) fn replay_pending_consents(&mut self, session_id: &str, pending: Option<Vec<Value>>) {
+        self.replay_requests(session_id, pending, true);
+    }
+
+    fn replay_requests(&mut self, session_id: &str, pending: Option<Vec<Value>>, consents: bool) {
         let Some(pending) = pending else { return };
-        let answering = self.permission_answers_in_flight();
+        let mut answering = self.permission_answers_in_flight();
+        // An answer to a request of the other list says nothing here.
+        answering.retain(|id, _| id.starts_with(HOST_TICKET_PREFIX) == consents);
         let mut listed = BTreeSet::new();
         let mut events = Vec::new();
         for raw in pending {
@@ -166,8 +177,12 @@ impl State {
             if raw.get("sessionId").and_then(Value::as_str) != Some(session_id) {
                 continue;
             }
+            if id.starts_with(HOST_TICKET_PREFIX) != consents {
+                log::warn!("[consent] a pending request is in the wrong list");
+                continue;
+            }
             listed.insert(id.to_owned());
-            if answering.contains(id) {
+            if answering.contains_key(id) || self.request_settled(id) {
                 continue;
             }
             match serde_json::from_value::<PermissionRequestEvent>(raw) {
@@ -175,26 +190,47 @@ impl State {
                 Err(e) => log::warn!("[consent] a pending permission could not be read: {e}"),
             }
         }
-        self.drop_unlisted_permissions(session_id, &listed);
+        if consents {
+            self.drop_unlisted_consents(session_id, &listed);
+        } else {
+            self.drop_unlisted_permissions(session_id, &listed);
+        }
+        self.note_unlisted_closed(session_id, &answering, &listed);
         let restored = events.len();
         for event in events {
             self.acp_step(Event::PermissionRequest(event, None));
         }
         if restored > 0 {
-            log::info!("[consent] restored {restored} pending permission(s)");
+            log::info!("[consent] restored {restored} pending request(s), consents={consents}");
         }
     }
 
-    /// Drop this chat's consents and approvals the host list leaves out.
-    fn drop_unlisted_permissions(&mut self, session_id: &str, listed: &BTreeSet<String>) {
-        let keep = |id: &String, owner: Option<&str>| owner != Some(session_id) || listed.contains(id);
+    /// Whether a listed request needs no card: its card shows, or its close overtook the list.
+    /// The host never uses an id again.
+    pub(crate) fn request_settled(&self, id: &str) -> bool {
+        let acp = &self.session.chat.acp;
+        acp.closed_consents.iter().any(|closed| closed == id) || acp.pending_browser_consents.contains_key(id) || acp.pending_comu_consents.contains_key(id)
+    }
+
+    fn drop_unlisted_consents(&mut self, session_id: &str, listed: &BTreeSet<String>) {
         let acp = &mut self.session.chat.acp;
-        let before = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
-        acp.pending_comu_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
-        acp.pending_browser_consents.retain(|id, ticket| keep(id, ticket.get("sessionId").and_then(Value::as_str)));
-        acp.pending_permissions.retain(|id, pending| keep(id, Some(pending.session_id.as_str())));
-        let after = acp.pending_comu_consents.len() + acp.pending_browser_consents.len() + acp.pending_permissions.len();
-        let dropped = before.saturating_sub(after);
+        let before = acp.pending_browser_consents.len() + acp.pending_comu_consents.len();
+        let keeps = |id: &String, ticket: &mut Value| session_of(ticket) != Some(session_id) || listed.contains(id);
+        acp.pending_browser_consents.retain(keeps);
+        acp.pending_comu_consents.retain(keeps);
+        let dropped = before - acp.pending_browser_consents.len() - acp.pending_comu_consents.len();
+        if dropped > 0 {
+            log::info!("[consent] dropped {dropped} browser or Computer Use request(s) the host no longer holds");
+        }
+    }
+
+    /// Drop this chat's approvals the host list leaves out. It never has a browser or Computer
+    /// Use request: those have their own list.
+    fn drop_unlisted_permissions(&mut self, session_id: &str, listed: &BTreeSet<String>) {
+        let acp = &mut self.session.chat.acp;
+        let before = acp.pending_permissions.len();
+        acp.pending_permissions.retain(|id, pending| pending.session_id != session_id || listed.contains(id));
+        let dropped = before - acp.pending_permissions.len();
         if dropped > 0 {
             log::info!("[consent] dropped {dropped} pending permission(s) the host no longer holds");
         }

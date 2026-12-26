@@ -124,7 +124,11 @@ export function normalizeAgentConfigs(data: unknown): StoredAgentConfig[] {
 /** Load persisted agent configs (empty list when none stored). */
 export async function loadAgentConfigs(): Promise<StoredAgentConfig[]> {
   const res = await persistenceApi.read<StoredAgentConfig[]>(PersistenceKeys.acpAgents)
-  if (res.success) return normalizeAgentConfigs(res.data)
+  if (res.success) {
+    const configs = normalizeAgentConfigs(res.data)
+    persistenceApi.loadedAs?.(PersistenceKeys.acpAgents, configs)
+    return configs
+  }
   // A missing key is the normal empty state; any other failure is a real
   // storage/backend error and must not be silently collapsed to [].
   if (res.code === 'KEY_NOT_FOUND') return []

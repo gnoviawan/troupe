@@ -27,6 +27,7 @@ pub mod canvas_budget;
 pub mod canvas_policy;
 pub mod canvas_skill;
 pub mod canvas_tools;
+pub mod cards_guide;
 pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
@@ -83,6 +84,8 @@ pub const ENV_PORT: &str = "TERMUL_PLAN_PORT";
 pub const ENV_TOKEN: &str = "TERMUL_PLAN_TOKEN";
 pub const ENV_SESSION_ID: &str = "TERMUL_PLAN_SESSION_ID";
 pub const ENV_AGENT_ID: &str = "TERMUL_PLAN_AGENT_ID";
+/// Set to `1` when the chat may write cards (`cards_guide`).
+pub const ENV_CARDS: &str = "TERMUL_PLAN_CARDS";
 
 /// Opens the session `instructions`: names the host tools an agent should
 /// reach for. Claude Code defers MCP tools behind tool search and shows only
@@ -144,15 +147,16 @@ desktop apps on this machine, call `comu_guide` first, then use the `comu_*` too
 Prefer background window targets over foreground desktop actions; never target Troupe itself.";
 
 /// The full `instructions` of the child's `initialize` result: the host
-/// tools, delegation, the chat guidance, the repeatable-work offer, local
-/// computer use, then the design canvas guide. Agents surface it in model
+/// tools, delegation, the chat guidance, cards when the chat may write them,
+/// the repeatable-work offer, local computer use, then the design canvas guide. Agents surface it in model
 /// context, so it is the advertisement for the host tools and the chat
 /// renderer's markdown affordances. Most-needed first: Claude Code keeps only
 /// the first [`CLAUDE_INSTRUCTIONS_BUDGET`] code units.
 #[must_use]
-pub fn session_instructions() -> String {
+pub fn session_instructions(cards: bool) -> String {
+    let cards = if cards { format!("{}\n\n", cards_guide::INSTRUCTIONS) } else { String::new() };
     format!(
-        "{TERMUL_TOOL_INSTRUCTIONS}\n\n{DELEGATION_INSTRUCTIONS}\n\n{TERMUL_CHAT_INSTRUCTIONS}\n\n{AUTOMATION_SUGGESTION_INSTRUCTIONS}\n\n{COMU_INSTRUCTIONS}\n\n{}",
+        "{TERMUL_TOOL_INSTRUCTIONS}\n\n{DELEGATION_INSTRUCTIONS}\n\n{TERMUL_CHAT_INSTRUCTIONS}\n\n{cards}{AUTOMATION_SUGGESTION_INSTRUCTIONS}\n\n{COMU_INSTRUCTIONS}\n\n{}",
         canvas_tools::instructions()
     )
 }
