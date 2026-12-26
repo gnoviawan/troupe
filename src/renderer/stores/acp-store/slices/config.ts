@@ -89,6 +89,28 @@ function startSharedConfigSync(set: AcpSet, get: AcpGet): void {
   })
 }
 
+/**
+ * After a failed save: show what the host holds. The rollback before it is only
+ * the best guess, as another save may have failed or landed too. The read waits
+ * for the saves on their way; a change made meanwhile stays.
+ */
+async function showStoredConfigs(set: AcpSet, get: AcpGet): Promise<void> {
+  const shown = get().agentConfigs
+  try {
+    const stored = await loadAgentConfigsFromDisk()
+    if (get().agentConfigs !== shown) return
+    set(() => ({
+      agentConfigs: stored.map((config) => migrateRetiredCodexConfig(config) ?? config)
+    }))
+  } catch {
+    void logFrontendError({
+      level: 'warn',
+      source: 'acp.showStoredConfigs',
+      message: 'could not read the agent configs after a failed save; the rollback stays'
+    })
+  }
+}
+
 type ConfigSliceState = Pick<
   AcpState,
   | 'agentConfigs'
@@ -203,6 +225,7 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
       set((s) => ({
         agentConfigs: s.agentConfigs.flatMap((c) => (c === config ? (prev ? [prev] : []) : [c]))
       }))
+      void showStoredConfigs(set, get)
       throw err
     }
     // Invalidate options cache only on identity-changing fields (cmd/args/env).
@@ -231,6 +254,7 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
         const back = removed && !s.agentConfigs.some((c) => c.id === id)
         return back ? { agentConfigs: [...s.agentConfigs, removed] } : {}
       })
+      void showStoredConfigs(set, get)
       throw err
     }
     // Tear down every per-project warmed process for this config so none can be

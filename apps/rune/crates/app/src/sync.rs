@@ -272,8 +272,8 @@ pub struct Sync {
     pub(crate) agreed: HashMap<Shared, Value>,
     /// The agent list on its way to the host as it was sent, and the list it was made from.
     pub(crate) agents_sent: Option<(Value, Value)>,
-    /// Another device's version of an agent stood over a save whose reply was lost.
-    pub(crate) agents_superseded: bool,
+    /// The agents whose version from another device stood over a save whose reply was lost.
+    pub(crate) agents_superseded: BTreeSet<String>,
     /// The fields of `agreed` the host doesn't have: the loader filled them in.
     pub(crate) filled: HashMap<Shared, BTreeSet<String>>,
     /// The newest write to each shared key not read yet, held until a read lands

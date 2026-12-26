@@ -32,8 +32,8 @@ function fieldsOf(data: unknown): Fields | null {
   for (const item of data) {
     if (!isRecord(item) || typeof item.id !== 'string') return null
     // As stored: the page's items can carry `undefined` fields, which are no change. The
-    // prefix keeps ids that look like numbers in the order of the list.
-    out[`id:${item.id}`] = JSON.parse(JSON.stringify(item))
+    // prefix keeps ids that look like numbers in the order of the list, and the loader trims ids.
+    out[`id:${item.id.trim()}`] = JSON.parse(JSON.stringify(item))
   }
   return out
 }
@@ -197,13 +197,19 @@ export class SharedLwwBook {
   }
 
   /**
-   * The host answered a write of the list `sent` with `stored`. Returns what to
-   * write next when it kept another device's list, without this page's changes.
+   * For a write of the list `sent`: what to write next when the host answered
+   * with `stored`, another device's list without this page's changes. They
+   * count from the list the page showed and from what the host held before, so
+   * each round starts from the same two.
    */
-  listAgain(key: string, sent: unknown, stored: unknown): unknown {
-    if (!Array.isArray(sent) || deepEqual(sent, stored)) return undefined
-    const next = merge(this.held.get(key) ?? [], stored, sent)
-    return next && !deepEqual(next, stored) ? next : undefined
+  listAgain(key: string, write: LwwWrite, sent: unknown): (stored: unknown) => unknown {
+    const held = this.held.get(key) ?? []
+    return (stored) => {
+      if (!Array.isArray(sent)) return undefined
+      const under = merge(held, stored, sent)
+      const next = under && merge(write.from ?? [], under, write.data)
+      return next && !deepEqual(next, stored) ? next : undefined
+    }
   }
 
   /** The host answered a write; it holds `stored` now. */

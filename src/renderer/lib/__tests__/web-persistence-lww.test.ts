@@ -450,6 +450,48 @@ describe('shared/lww writes', () => {
       expect(page).toEqual([agent('a', 'mine')])
     })
 
+    it.each([
+      ['removes', [agent('a'), agent('x')], [agent('a')], [agent('a')]],
+      ['adds back', [agent('b')], [agent('b'), agent('a')], [agent('b'), agent('a')]]
+    ])('%s an agent as the page showed it', async (_, shownNow, wanted, result) => {
+      // Another device's change is on this page, but its revision isn't known yet.
+      const frames = watched()
+      theirs(shownNow.length === 2 ? [agent('a')] : [agent('a'), agent('b')])
+      const api = createApi()
+      api.watchShared(AGENTS, () => undefined)
+      await readFirst(api, AGENTS)
+      theirs(shownNow)
+      frames.show()
+      const saved = api.write(AGENTS, wanted)
+      await settle()
+      expect((await saved).success).toBe(true)
+      expect(host.list).toEqual(result)
+    })
+
+    it('leaves out an agent that is removed between two rounds', async () => {
+      theirs([agent('a')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      theirs([agent('a'), agent('x')])
+      void api.write(AGENTS, [agent('a', 'mine')])
+      await onTheWire()
+      host.answer()
+      await onTheWire()
+      theirs([agent('a')])
+      await settle()
+      expect(host.list).toEqual([agent('a', 'mine')])
+    })
+
+    it('removes an agent whose stored id has spaces around it', async () => {
+      theirs([agent(' a '), agent('b')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      api.loadedAs(AGENTS, [agent('a'), agent('b')])
+      void api.write(AGENTS, [agent('b')])
+      await settle()
+      expect(host.list).toEqual([agent('b')])
+    })
+
     it('says so when the second write fails', async () => {
       theirs([agent('a')])
       const api = createApi()

@@ -97,6 +97,16 @@ fn merge_configs(agreed: &Value, theirs: &Value, ours: &Value) -> Option<Value> 
     Some(Value::Array(out))
 }
 
+/// The ids of the agents that aren't the same in both lists.
+fn differing(a: &Value, b: &Value) -> Vec<String> {
+    let of = |list: &Value| -> Vec<Value> { list.as_array().cloned().unwrap_or_default() };
+    let (a, b) = (of(a), of(b));
+    let only = |a: &[Value], b: &[Value]| -> Vec<String> {
+        a.iter().filter(|config| !b.contains(config)).filter_map(config_id).map(str::to_owned).collect()
+    };
+    [only(&a, &b), only(&b, &a)].concat()
+}
+
 /// Whether two lists hold the same agent configs, in any order.
 fn same_configs(a: &Value, b: &Value) -> bool {
     let (Some(a), Some(b)) = (a.as_array(), b.as_array()) else { return false };
@@ -147,7 +157,7 @@ impl State {
         let sent = sync.writing.remove(&shared)?;
         let landed = read == Some(&sent);
         let queued = sync.queued.remove(&shared);
-        let agents_sent = sync.agents_sent.take();
+        let agents_sent = if shared == Shared::AcpAgents { sync.agents_sent.take() } else { None };
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
         // The list with this client's version of every agent, to tell whether one was given up.
@@ -167,7 +177,7 @@ impl State {
         });
         if let (Some(own), Some(merged)) = (own, &merged) {
             let own = queued.as_ref().map_or(Some(own.clone()), |newest| merge(&sent, &own, newest, &filled));
-            sync.agents_superseded |= own.is_some_and(|own| !same_configs(&own, merged));
+            sync.agents_superseded.extend(own.iter().flat_map(|own| differing(own, merged)));
         }
         let by_field = merged.is_some();
         let next = merged.or(queued).unwrap_or(sent);
@@ -199,14 +209,19 @@ impl State {
     /// The host holds the agent list with every change made here, unless another device's
     /// version of an agent stood over one: then that is said instead.
     pub(crate) fn agents_all_saved(&mut self) {
-        let result = if std::mem::take(&mut self.session.sync.agents_superseded) {
-            log::warn!("[app] another device's version of an agent stood over a lost save");
-            Err("Another device changed this agent at the same time. Its version was kept.".to_owned())
-        } else {
-            Ok(())
-        };
-        self.selector_agents_saved(result.clone());
-        self.agents_saved(result);
+        let own = self.session.composer.selector.setup_save.as_ref().map(|save| save.config_id.clone());
+        let result = self.agent_kept_here(own.as_deref());
+        self.selector_agents_saved(result);
+        self.agents_saved(Ok(()));
+    }
+
+    /// Whether the host has this client's version of the agent `id`.
+    pub(crate) fn agent_kept_here(&self, id: Option<&str>) -> Result<(), String> {
+        if id.is_none_or(|id| !self.session.sync.agents_superseded.contains(id)) {
+            return Ok(());
+        }
+        log::warn!("[app] another device's version of an agent stood over a lost save");
+        Err("Another device changed this agent at the same time. Its version was kept.".to_owned())
     }
 
     /// A read of `shared` failed: true when it was asked after a lost write, whose value stays

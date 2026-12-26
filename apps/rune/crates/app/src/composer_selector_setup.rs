@@ -127,7 +127,7 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
 /// The config list a setup save replaced, kept to roll back when the write fails.
 pub(crate) struct SetupSave {
     host: Host,
-    config_id: String,
+    pub(crate) config_id: String,
     previous: Vec<Value>,
     installed_name: Option<String>,
 }

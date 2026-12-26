@@ -37,6 +37,16 @@ pub(crate) enum Save {
     Onboarding { name: String, sign_in: bool },
 }
 
+impl Save {
+    /// The agent it changes, unless it is a new one.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Save::Update(id) | Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => Some(id),
+            Save::Custom { .. } | Save::Onboarding { .. } => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AgentsUi {
     pub registry: Registry,
@@ -288,8 +298,8 @@ impl State {
         if self.shared_writing(Shared::AcpAgents) {
             return;
         }
-        self.session.sync.agents_superseded = false;
         if self.agents_ui.saves.is_empty() {
+            self.session.sync.agents_superseded.clear();
             return;
         }
         let before = self.agents_ui.before.take().map(Value::Array);
@@ -300,8 +310,10 @@ impl State {
             self.agents_edited(Some(before));
         }
         for save in std::mem::take(&mut self.agents_ui.saves) {
-            self.agents_settle(save, result.clone());
+            let kept = self.agent_kept_here(save.id());
+            self.agents_settle(save, result.clone().and(kept));
         }
+        self.session.sync.agents_superseded.clear();
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {

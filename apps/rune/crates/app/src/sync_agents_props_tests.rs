@@ -325,7 +325,7 @@ fn another_devices_version_of_an_agent_stands_over_a_lost_save() {
 }
 
 /// The other device's version stood over one agent of a lost save, and the host refuses the write
-/// of the rest. The next save has nothing to do with that and is called done.
+/// of the rest. The next save of that same agent is called done.
 #[test]
 fn another_devices_version_is_not_mentioned_for_a_later_save() {
     let mut world = World::new();
@@ -338,12 +338,49 @@ fn another_devices_version_is_not_mentioned_for_a_later_save() {
         world.answer();
     }
     let call = world.wire.pop_front().expect("the other agent is written again");
-    assert!(world.s.session.sync.agents_superseded);
+    assert!(world.s.session.sync.agents_superseded.contains("a"));
     let error = WsError { code: "STORE".into(), message: "disk full".into(), details: None };
     world.s.apply(Output::Reply { call: call.id, result: Err(error) });
-    world.step(&Step::Set(2));
+    world.step(&Step::Set(0));
     world.settle().unwrap();
     let titles: Vec<String> = world.s.toasts.visible().iter().map(|t| t.title.clone()).collect();
-    assert!(titles.iter().any(|t| t == "c path updated"), "{titles:?}");
+    assert!(titles.iter().any(|t| t == "a path updated"), "{titles:?}");
     assert!(!titles.iter().any(|t| t.starts_with("Another device")), "{titles:?}");
+}
+
+/// The reply to a save is lost while a second one waits. The other device's version stands over
+/// the first; the second is done, and says so.
+#[test]
+fn only_the_save_that_gave_way_is_called_failed() {
+    let mut world = World::new();
+    world.settle().unwrap();
+    world.step(&Step::Set(1));
+    world.settle().unwrap();
+    world.s.toasts = Default::default();
+    world.step(&Step::Remove(0));
+    world.step(&Step::Remove(1));
+    world.other(0, true);
+    world.step(&Step::Lose { carried_out: 0, replaced: false });
+    world.settle().unwrap();
+    let titles: Vec<String> = world.s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert_eq!(by_id(&world.host).into_keys().collect::<Vec<_>>(), ["a", "x"]);
+    assert!(titles.iter().any(|t| t == "b removed"), "{titles:?}");
+    assert!(!titles.iter().any(|t| t == "a removed"), "{titles:?}");
+    assert!(titles.iter().any(|t| t.starts_with("Another device changed")), "{titles:?}");
+}
+
+/// A settings save and an agent save lose their replies together, and the settings are settled
+/// first: the agent save still knows what it was made from.
+#[test]
+fn a_lost_settings_save_leaves_the_agent_save_alone() {
+    let mut world = World::new();
+    world.settle().unwrap();
+    world.step(&Step::Set(0));
+    let sent = world.s.session.sync.agents_sent.clone();
+    assert!(sent.is_some());
+    let sync = &mut world.s.session.sync;
+    sync.lost_writes.insert(Shared::AppSettings);
+    sync.writing.insert(Shared::AppSettings, json!({ "terminalFontSize": 12 }));
+    world.s.own_change_over_read(Shared::AppSettings, 3, Some(&json!({ "terminalFontSize": 12 })));
+    assert_eq!(world.s.session.sync.agents_sent, sent);
 }

@@ -329,6 +329,7 @@ export function createWebPersistenceApi(opts?: {
   }
 
   function notifyShared(logicalKey: string, data: unknown, revision: number): void {
+    if (listeners.get(logicalKey)?.size) lww.shown(logicalKey, data)
     for (const listener of Array.from(listeners.get(logicalKey) ?? [])) {
       try {
         listener(data, revision)
@@ -549,10 +550,11 @@ export function createWebPersistenceApi(opts?: {
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
       let result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      const listAgain = lww.listAgain(logicalKey, write, sent)
       let again = false
       while (scope === 'sharedLww' && result.success && result.data?.value !== undefined) {
         const stored = unwrap(result.data.value)
-        const next = lww.listAgain(logicalKey, sent, stored)
+        const next = listAgain(stored)
         if (next === undefined) break
         // The host kept another device's list: this page's changes go over that one. Another
         // round needs yet another device to write first, so this has no limit.
