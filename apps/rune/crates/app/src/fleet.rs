@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::settings_troupe_connect::TroupeConnectUi;
+use crate::settings_troupe_connect_api::{ConnectControlAsk, ConnectControlReply};
 
 /// Where this device keeps the background sync setting, and its two values.
 const BACKGROUND_SYNC_KEY: &str = "troupe.rune.backgroundSync";
@@ -29,6 +30,9 @@ pub(crate) struct Fleet {
     /// While Settings edits a computer it switched to: the computer shown before,
     /// shown again when Back or Escape closes Settings, and the one Settings switched to.
     pub(crate) settings_return: Option<(String, String)>,
+    /// The computer shown before this one, or behind the Settings that opened this one. Cancel
+    /// on an approval page goes back to it.
+    pub(crate) shown_before: Option<String>,
     /// The saved chat the read-only dialog shows, copied when it opened, so the
     /// cache evicting it meanwhile does not take the dialog away.
     pub(crate) reading: Option<SavedChatRead>,
@@ -101,6 +105,7 @@ impl State {
         if !id.is_empty() && id != self.host_switcher.active_host_id {
             let mut outgoing = outgoing;
             outgoing.shed_window_copies();
+            self.fleet.shown_before = Some(id.clone());
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
     }
@@ -360,10 +365,89 @@ impl State {
         }
     }
 
-    /// Disconnects and forgets a parked computer.
+    /// Shows the computer `host_id` on the next tick, in its own `State`, as its row in the
+    /// Projects list does. Not at once: a Send that waited for a read asks for it too, and what
+    /// resumed that Send still writes to the computer it leaves. False in a browser, which has one
+    /// `State`, and for the computer shown now without a live link, which connects again in place.
+    pub(crate) fn open_computer(&mut self, host_id: &str) -> bool {
+        let Some(wake) = self.waker.clone() else { return false };
+        let lost = host_id == self.host_switcher.active_host_id && self.session.status != client::link::Status::Live;
+        if !self.host_switcher.is_desktop || lost {
+            return false;
+        }
+        self.troupe_connect.show_next = Some(host_id.to_owned());
+        wake();
+        true
+    }
+
+    /// Shows the computer `open_computer` asked for, with Settings closed as in `open_chat_on`.
+    /// One not connected yet connects. A link that gave up, or that started before the computer
+    /// allowed this device, connects again.
+    fn show_opened(&mut self, now: f64) -> bool {
+        let Some(host_id) = self.troupe_connect.show_next.take() else { return false };
+        let keys = &self.troupe_connect.remote_device_auth;
+        let granted = keys.as_ref().is_some_and(|keys| keys.has_connect_grant(&host_id));
+        let again = self.fleet.parked.get(&host_id).is_some_and(|parked| {
+            parked_offline(parked) || (granted && parked.session.status != client::link::Status::Live)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.connect_parked(&host_id);
+        let behind_settings = self.settings_back_to().filter(|id| *id != host_id);
+        self.close_preferences();
+        self.switch_host(&host_id);
+        self.close_preferences();
+        if behind_settings.is_some() {
+            self.fleet.shown_before = behind_settings;
+        }
+        self.route = Route::Workspace;
+        self.now = now;
+        if again {
+            // The answer to the last attempt, such as "not approved", is not this one's.
+            self.device_trust.gate = Default::default();
+            self.first_run_leave_token_gate();
+            self.reconnect_host(&host_id);
+            // The first sign-in there is not a computer that was lost: no offline page.
+            self.host_switcher.offline_reconnecting &= !granted;
+        }
+        // This poll drained the link of the computer left, not of the one shown now.
+        if let Some(wake) = &self.waker {
+            wake();
+        }
+        true
+    }
+
+    /// Leaves the shown computer after Cancel on its approval page: for the computer whose Send
+    /// asked for it, which gets the prompt back, else for the one shown before it, else for this
+    /// computer. A browser stays.
+    pub(crate) fn leave_unapproved(&mut self) {
+        let here = self.host_switcher.active_host_id.clone();
+        if !self.host_switcher.is_desktop || here == model::remote_cache::LOCAL_HOST_ID {
+            return;
+        }
+        if self.troupe_connect.show_next.as_ref() == Some(&here) {
+            self.troupe_connect.show_next = None;
+        }
+        let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == here);
+        let is_sent = sent.is_some();
+        let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());
+        let from = from.or_else(|| self.fleet.shown_before.clone());
+        let from = from.filter(|id| self.fleet.parked.contains_key(id));
+        self.switch_host(from.as_deref().unwrap_or(model::remote_cache::LOCAL_HOST_ID));
+        // Cancel on the computer shown now must not come back to the one just cancelled.
+        self.fleet.shown_before = None;
+        if is_sent {
+            self.troupe_connect_abort_switch("its approval was cancelled");
+        }
+    }
+
+    /// Disconnects and forgets a parked computer. A Send that still waits there goes back to the
+    /// composer it left.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
-        if self.fleet.parked.remove(host_id).is_some() {
+        if let Some(mut dropped) = self.fleet.parked.remove(host_id) {
             log::info!("[fleet] dropped parked host {host_id}");
+            if let Some((_, intent)) = dropped.troupe_connect_take_intent_launch() {
+                self.troupe_connect_return_send(&intent);
+            }
         }
         self.fleet.opened.remove(host_id);
         if self.fleet.reading.as_ref().is_some_and(|read| read.host_id == host_id) {
@@ -371,14 +455,15 @@ impl State {
         }
     }
 
-    /// Keeps every parked computer's links drained and reconnecting. Returns
-    /// whether any of them changed and when one next needs a frame.
+    /// Shows the computer asked for since the last tick, then keeps every parked
+    /// computer's links drained and reconnecting. Returns whether any of them
+    /// changed and when one next needs a frame.
     pub(crate) fn tick_parked(&mut self, now: f64) -> (bool, Option<f64>) {
+        let opened = self.show_opened(now);
         if self.fleet.parked.is_empty() {
-            return (false, None);
+            return (opened, None);
         }
-        let mut changed = self.drop_parked_self();
-        changed |= self.route_parked_repo_tokens();
+        let mut changed = opened | self.drop_parked_self();
         let mut parked = std::mem::take(&mut self.fleet.parked);
         let mut next: Option<f64> = None;
         for state in parked.values_mut() {
@@ -408,47 +493,26 @@ impl State {
         true
     }
 
-    /// Hands each repository-token reply to the parked computer whose launch asked
-    /// for it. The Connect inbox travels with the window, so the shown computer's
-    /// `troupe_connect_tick` would drain it and drop a reply for another computer.
-    /// The shown computer keeps any reply its own launch matches: launch numbers
-    /// count per computer, so two computers can use the same one.
-    fn route_parked_repo_tokens(&mut self) -> bool {
-        use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox, push_inbox};
-        let replies = drain_inbox(&self.troupe_connect.inbox);
-        let mut routed = false;
-        for reply in replies {
-            let owner = match &reply.0 {
-                ConnectControlAsk::MintRepoToken { seq, repo_full_name, .. }
-                    if !self.awaits_repo_token(*seq, repo_full_name) =>
-                {
-                    self.fleet
-                        .parked
-                        .iter()
-                        .find(|(_, p)| p.awaits_repo_token(*seq, repo_full_name))
-                        .map(|(id, _)| id.clone())
-                }
-                _ => None,
-            };
-            let Some(id) = owner else {
-                push_inbox(&self.troupe_connect.inbox, None, reply);
-                continue;
-            };
-            let Some(mut parked) = self.fleet.parked.remove(&id) else { continue };
-            self.trade_window(&mut parked);
-            parked.troupe_connect_control_replied(reply.0, reply.1);
-            self.trade_window(&mut parked);
-            self.fleet.parked.insert(id, parked);
-            routed = true;
-        }
-        routed
-    }
-
-    fn awaits_repo_token(&self, seq: u64, repo: &str) -> bool {
-        self.troupe_connect
-            .pending_repo_prep
-            .as_ref()
-            .is_some_and(|p| p.seq == seq && p.repo_full_name == repo)
+    /// Handles a Connect reply on the computer it is for. The Connect inbox travels with the
+    /// window, so a repository token that a parked computer's launch asked for arrives here.
+    pub(crate) fn route_connect_reply(&mut self, (ask, result): ConnectControlReply) {
+        let asker = match &ask {
+            ConnectControlAsk::MintRepoToken { prep } => {
+                let waits = |s: &State| s.troupe_connect.pending_repo_prep.as_ref().is_some_and(|p| p.id == *prep);
+                self.fleet.parked.iter().find(|(_, parked)| waits(parked)).map(|(id, _)| id.clone())
+            }
+            _ => None,
+        };
+        let Some((id, mut parked)) = asker.and_then(|id| self.fleet.parked.remove_entry(&id)) else {
+            self.troupe_connect_control_replied(ask, result);
+            return;
+        };
+        self.trade_window(&mut parked);
+        // The reply before this one can be a new sign-in.
+        parked.troupe_connect_sync_relay_auth();
+        parked.troupe_connect_control_replied(ask, result);
+        self.trade_window(&mut parked);
+        self.fleet.parked.insert(id, parked);
     }
 
     /// The part of `poll` a computer that is not shown still needs: its links,
@@ -496,7 +560,7 @@ fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.pending_repo_prep, &mut b.pending_repo_prep);
     std::mem::swap(&mut a.waiting_workspace_launch, &mut b.waiting_workspace_launch);
     std::mem::swap(&mut a.launch_source_project_id, &mut b.launch_source_project_id);
-    std::mem::swap(&mut a.intent_launch_seq, &mut b.intent_launch_seq);
+    std::mem::swap(&mut a.intent_launch, &mut b.intent_launch);
     std::mem::swap(&mut a.intent_launch_repo_pending, &mut b.intent_launch_repo_pending);
-    std::mem::swap(&mut a.intent_launch_attachments, &mut b.intent_launch_attachments);
+    std::mem::swap(&mut a.recovery_toasts, &mut b.recovery_toasts);
 }
