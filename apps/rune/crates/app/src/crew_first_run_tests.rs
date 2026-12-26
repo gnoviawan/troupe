@@ -308,7 +308,8 @@ fn a_hire_waits_for_another_crew_write() {
     assert!(hires(&s).is_empty());
     assert_eq!(s.first_run.crew.people[0].hire, Hire::Waiting);
     s.crew_ui.mutation_pending = false;
-    s.first_run_tick(1.0);
+    let (changed, _) = s.first_run_tick(1.0);
+    assert!(changed, "the poll that sends the next hire draws the page again");
     assert_eq!(hired_ids(&s), ["nina"]);
 }
 

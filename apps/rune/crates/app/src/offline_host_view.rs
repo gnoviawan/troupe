@@ -7,6 +7,7 @@ use model::remote_cache::{
 };
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::type_::{TEXT_XS, TEXT_XS_MEDIUM, TITLE};
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -99,7 +100,7 @@ pub fn offline_screen(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
             .py(32.0)
             .items_center()
             .child(content)
-            .scroll(ScrollSpec { stick_bottom: false }),
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t),
     )
 }
 
@@ -214,7 +215,7 @@ pub(crate) fn offline_chats_section(
             .max_h(192.0)
             .gap(2.0)
             .children(chats.iter().map(|chat| offline_chat_row(t, chat, now_ms)))
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
 
     let mut section = col()
@@ -380,6 +381,6 @@ pub(crate) fn saved_messages(t: &Tokens, chat: &OfflineCachedChat) -> El {
                             .wrap(),
                     )
             }))
-            .scroll(ScrollSpec { stick_bottom: false })
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t)
     }
 }

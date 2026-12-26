@@ -24,6 +24,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
     let expanded = s.layout.record.rail_expanded;
     let rail_w = if expanded { width } else { COLLAPSED_RAIL };
     s.crew_ui.pane_width.set((window - rail_w).max(0.0));
+    let curve = ui::motion::panel_layout(t, true);
     let toggle = shell::rail_button(
         t,
         if expanded {
@@ -37,7 +38,8 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
         false,
     )
     .key("crew-rail-toggle")
-    .on_press(move |s: &mut State| {
+    .on_press(move |s: &mut State, tx: &mut rune::Tx| {
+        tx.motion_curve(curve);
         s.layout_step(model::shell_layout::Event::SetRailExpanded(
             serde_json::json!(!expanded),
         ));

@@ -5,6 +5,7 @@ use model::crew::{self, CrewPage, TodayRow};
 use model::workspace::Tab;
 use rune::{El, col, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::type_::sans;
 
 use super::apps::SettingsPage;
@@ -151,7 +152,8 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .min_h(0.0)
                     .scroll(rune::ScrollSpec {
                         stick_bottom: false,
-                    }),
+                    })
+                    .thin_bar(t),
             );
     }
 
@@ -209,15 +211,14 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
+                .thin_bar(t)
         } else {
             row()
                 .w_full()
                 .grow(1.0)
                 .min_h(0.0)
                 // The design's 640 px column, 48 px from the routine columns.
-                .child(body.pr(48.0).max_w(760.0).scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                }))
+                .child(body.pr(48.0).max_w(760.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t))
                 .child(super::today_routines::columns(s, t, false))
         })
 }

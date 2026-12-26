@@ -4,6 +4,7 @@ use crate::State;
 use model::crew_face::{FaceState, Part};
 use rune::{El, col, el, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::crew_face::Motion;
 use ui::overlay::{Placement, Popover};
 use ui::type_::sans;
@@ -95,7 +96,8 @@ pub(super) fn overlay(s: &State, t: &'static Tokens, phone: bool, layer: &mut Ve
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 })
-                .child(controls(s, t, phone)),
+                .child(controls(s, t, phone))
+                .thin_bar(t),
         );
     Popover::new(FACE_POPOVER, rune::el())
         .label("Choose a face")

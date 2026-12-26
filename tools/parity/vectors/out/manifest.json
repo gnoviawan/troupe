@@ -2,10 +2,10 @@
   "stores": {
     "workspace": {
       "sources": {
-        "src/renderer/stores/workspace-store/tree.ts": "f9b68ef60a19be48a31612c7fbb44ceea805187a",
-        "src/renderer/stores/workspace-store/slices/pane.ts": "e05bd7c274370dca74f6202593de29436027c0c8",
+        "src/renderer/stores/workspace-store/tree.ts": "9bc407e6894af5401efcc1b913e77e6fd93f43e3",
+        "src/renderer/stores/workspace-store/slices/pane.ts": "f2daf5316c44371e8e175b955efa2e133fe9a6b8",
         "src/renderer/stores/workspace-store/slices/projects.ts": "e1bfbf9a8bd00e4f0ab182d7c993ef25a9c97215",
-        "src/renderer/stores/workspace-store/slices/sync.ts": "ad3c4538050c7c608965243b9aed175eb5929b7f",
+        "src/renderer/stores/workspace-store/slices/sync.ts": "12a374844a2220726c2d7629841e7c161f7fffa8",
         "src/renderer/stores/workspace-store/slices/tabs.ts": "8bbb39a1610902154155dbd71926e176b7f3fad8",
         "src/renderer/lib/diff-tab-identity.ts": "0747a66f3e793b31939459bd57f2870ded43dff9",
         "src/renderer/lib/working-copy.ts": "8082eeb15148d033bd421c2e360de8937438ab4e"
@@ -19,6 +19,7 @@
         "move_tab_between_panes",
         "move_tab_to_new_split",
         "move_tab_to_stale_pane",
+        "move_only_tab_to_own_edge",
         "move_tab_to_new_split_same_direction",
         "close_tab_collapses_empty_pane",
         "close_active_middle_tab",
@@ -43,8 +44,11 @@
         "sync_terminal_tabs",
         "clear_pane_and_reset",
         "load_project_workspace_normalizes",
+        "load_project_workspace_flattens_an_unwrapped_split",
         "sync_editor_tabs",
+        "sync_editor_tabs_with_stale_focus",
         "remap_terminal_tabs",
+        "remap_terminal_tabs_overlapping",
         "next_tab_and_active_tab_queries",
         "project_trees"
       ]
@@ -130,7 +134,7 @@
     },
     "git-status": {
       "sources": {
-        "src/renderer/stores/git-status-store.ts": "bef0766c3cc0ec8de0add3846d74efce8c1dc0fd"
+        "src/renderer/stores/git-status-store.ts": "14a87c7e69408fdd1e0485da42fcce3668174e8f"
       },
       "vectors": [
         "fetch_commit_context_stores_it_with_its_head",
@@ -209,7 +213,7 @@
       "sources": {
         "src/renderer/stores/recent-commands-store.ts": "8cb3a560de957bd4eab9ed77aa764fdbefc3c49f",
         "src/renderer/stores/pinned-commands-store.ts": "ee65cf14413418dd352e14a4f39a6fc8baf4f763",
-        "src/renderer/components/CommandPalette.tsx": "0d824a4bdea0c2bd7551d231a99f5fe57d135fcb",
+        "src/renderer/components/CommandPalette.tsx": "53b80cbe7bd756a36f99a22035179a12c0761797",
         "src/renderer/components/CommandPaletteChats.tsx": "b9540dcbd37b5ce74f5b848f9304a3a4bb9605b9",
         "src/renderer/components/CommandPaletteQuickChats.tsx": "b4042eb74883fe407379a5e2e85491789092de01",
         "src/renderer/components/shell/chat-cards.ts": "ed06f4a1aeb10580de0fb63e3f0d5310b4472e6b"

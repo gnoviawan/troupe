@@ -120,15 +120,15 @@ pub async fn install(
     Ok(())
 }
 
-/// The session's project, as the desktop resolves it.
+/// The session's project, as the desktop resolves it: a failed lookup is the
+/// empty id, which no policy is read or saved for.
 fn project_of(persistence: &Arc<SessionPersistence>) -> ProjectResolver {
     let persistence = Arc::clone(persistence);
-    Arc::new(move |session_id| {
-        persistence
-            .metadata(session_id)
-            .ok()
-            .and_then(|meta| meta.project_id)
-            .unwrap_or_else(|| UNASSIGNED_PROJECT_ID.to_string())
+    Arc::new(move |session_id| match persistence.metadata(session_id) {
+        Ok(meta) => meta
+            .project_id
+            .unwrap_or_else(|| UNASSIGNED_PROJECT_ID.to_string()),
+        Err(_) => String::new(),
     })
 }
 

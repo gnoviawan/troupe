@@ -6,7 +6,7 @@
 //!
 //! Tool calls draw as `ToolCallCard`s and thought runs as `ThoughtGroup`s; a subagent dispatch
 //! draws nothing here, its row is in the agents tray above the composer (`agents_tray*.rs`). Scrolling up to the first row pages older messages in
-//! (`loadOlderMessages`); the virtual rows keep the reader's row in place across the prepend.
+//! (`loadOlderMessages`), and so does a cut history too short to fill the viewport; the virtual rows keep the reader's row in place across the prepend.
 //! Back at the end, the window drops its backfill allowance (`clearSessionBackfill`).
 
 pub mod agents_tray;
@@ -20,7 +20,7 @@ pub mod page;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;
-mod question_card;
+pub(crate) mod question_card;
 pub mod background;
 mod cache;
 pub mod comu_consent;
@@ -124,9 +124,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use model::acp;
-use rune::{El, GrowthSpec, ScrollSpec, col, el, text};
+use rune::{El, GrowthSpec, ScrollPos, ScrollSpec, col, el, text};
 use theme::Tokens;
 
+use crate::ThinBar as _;
 use crate::markdown::Hooks;
 use crate::type_::TEXT_SM;
 pub use timeline::{Activity, Item, Row, RowKind, message_text, rows};
@@ -173,6 +174,8 @@ pub struct Reader {
     /// A fixed clock (ms) for the enter window in place of the wall clock; tests step it.
     pub enter_clock: Option<f64>,
     away: BTreeSet<String>,
+    /// Chats whose whole transcript fits its viewport, as last laid out.
+    fits: BTreeSet<String>,
     /// Sub-agent update events the reader folded or opened by hand, by message id.
     update_folds: BTreeMap<String, bool>,
     /// Sub-agent update events that opened by themselves for a waiting question.
@@ -620,6 +623,11 @@ impl Reader {
     pub fn set_at_end(&mut self, session_id: &str, at_end: bool) -> bool {
         if at_end { self.away.remove(session_id) } else { self.away.insert(session_id.to_owned()) }
     }
+
+    /// Records whether the session's whole transcript fits its viewport; true when that changed.
+    fn set_fits(&mut self, session_id: &str, fits: bool) -> bool {
+        if fits { self.fits.insert(session_id.to_owned()) } else { self.fits.remove(session_id) }
+    }
 }
 
 /// How the transcript reaches the app's state.
@@ -968,9 +976,14 @@ pub fn transcript_mode_on<S: 'static>(
             },
         )
         .on_visible_rows(move |s: &mut S, range| {
-            // Reverse infinite scroll on the reader's intent only: scrolled up off the end to
-            // the first row. The model loads one page at a time and stops at the head.
-            if range.start == 0 && !range.is_empty() && (lenses.reader)(s).is_away(&visible.session) {
+            // The first row shows: page older messages in for a reader who scrolled up to it,
+            // and for a reader still at the end of a cut history. The newest messages of one
+            // long turn fold into a row or two, too short to scroll up from, so waiting for the
+            // scroll would leave everything before them out of reach. The model loads one page
+            // at a time and stops at the head.
+            let reader = (lenses.reader)(s);
+            let wanted = reader.is_away(&visible.session) || (reader.fits.contains(&visible.session) && fills_itself((lenses.acp)(s), &visible.session));
+            if range.start == 0 && !range.is_empty() && wanted {
                 (lenses.step)(s, acp::Event::LoadOlderMessages(visible.session.clone(), OLDER_PAGE));
             }
             let open: Vec<bool> = visible
@@ -1008,6 +1021,7 @@ pub fn transcript_mode_on<S: 'static>(
         if top { e.pin(Some(0.0), Some(0.0), Some(0.0), None) } else { e.pin(Some(0.0), None, Some(0.0), Some(0.0)) }
     };
     let session = session_id.to_owned();
+    let measured = session.clone();
     let frame = el()
         .key(format!("chat-transcript-{session_id}"))
         .w_full()
@@ -1031,7 +1045,17 @@ pub fn transcript_mode_on<S: 'static>(
                     }
                     changed
                 })
-                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list)),
+                .on_scroll_offset_state(move |s: &mut S, at: ScrollPos, tx: &mut rune::Tx| {
+                    let fits = at.max[1] < 1.0;
+                    let changed = (lenses.reader_mut)(s).set_fits(&measured, fits);
+                    if changed && fits && fills_itself((lenses.acp)(s), &measured) {
+                        (lenses.step)(s, acp::Event::LoadOlderMessages(measured.clone(), OLDER_PAGE));
+                    } else {
+                        tx.live_only();
+                    }
+                })
+                .child(col().w_full().pt(LIST_PADDING_Y).pb(LIST_PADDING_Y).child(list))
+                .thin_bar(t),
         )
         .child(fade(true))
         .child(fade(false));
@@ -1040,6 +1064,12 @@ pub fn transcript_mode_on<S: 'static>(
         Some(kind) => frame.child(older_status::banner(t, kind, session_id, step)),
         None => frame,
     }
+}
+
+/// Whether a chat too short to scroll pages older messages in by itself: its history is cut, and
+/// no page failed, which waits for Try again.
+fn fills_itself(acp_state: &acp::State, session_id: &str) -> bool {
+    acp_state.history_cut(session_id) && !acp_state.older_failed(session_id)
 }
 
 /// `ChatEmptyState`, reduced: a chat with no messages yet.

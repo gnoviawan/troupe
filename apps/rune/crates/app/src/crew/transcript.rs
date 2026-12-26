@@ -6,6 +6,7 @@ use model::crew_posts::{self, Kind, Post};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::type_::sans;
 
 pub fn view(
@@ -183,7 +184,8 @@ pub fn view(
         .px(if phone { 16.0 } else { 24.0 })
         .scroll(rune::ScrollSpec { stick_bottom: true })
         .on_at_bottom_if(move |s: &mut State, at_end| s.session.chat.reader.set_at_end(&id, at_end))
-        .child(content);
+        .child(content)
+        .thin_bar(t);
     // The waiting card is the last thing here: scrolled up from it, the way back shows.
     let jump = (waiting && s.session.chat.reader.is_away(session))
         .then(|| ui::chat::latest::scroll_to_latest::<State>(t, session, 1));

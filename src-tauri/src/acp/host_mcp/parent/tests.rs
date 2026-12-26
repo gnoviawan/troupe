@@ -1363,8 +1363,12 @@ fn an_agent_closing_its_copy_cancels_only_its_own_calls() {
         server.cancel_agent_asks("agent-it-left", "sess-real");
         assert_eq!(server.open_ask_ids(), [question_id]);
         assert_eq!(server.open_mcp_install_ids(), ["mcp-1".to_string()]);
+        assert!(server.waits_for_user("agent-1", "sess-real"));
+        assert!(!server.waits_for_user("agent-it-left", "sess-real"));
+        assert!(!server.waits_for_user("agent-1", "another-chat"));
 
         server.cancel_agent_asks("agent-1", "sess-real");
+        assert!(!server.waits_for_user("agent-1", "sess-real"));
         let reply = call.await.unwrap();
         assert_eq!(reply["result"]["cancelled"], true);
         assert!(install.recv().await.is_some(), "the install card is told");

@@ -34,6 +34,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'tools/parity/vectors/**'
       # The TypeScript sources the store vectors pin (both manifests in
@@ -194,6 +195,7 @@ on:
       - 'apps/rune/**'
       - 'scripts/rune/**'
       - 'scripts/ci/native-legs*'
+      - 'scripts/ci/pr-base.sh'
       - 'crates/troupe-fuzzy/**'
       - 'crates/troupe-protocol/**'
       - 'crates/troupe-update/**'
@@ -293,6 +295,9 @@ jobs:
           ALL_OS: ${{ inputs.all_os }}
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            BASE_SHA=$(bash scripts/ci/pr-base.sh "$BASE_SHA")
+          fi
           # A push to dev runs every OS. The macOS and Windows legs a PR skipped
           # run there, one dev run at a time, so many merges share one run.
           if [ "$EVENT_NAME" = "push" ] || [ "$ALL_OS" = "true" ]; then
@@ -352,10 +357,18 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
           shared-key: native
           save-if: false
 
@@ -391,10 +404,19 @@ jobs:
         with:
           toolchain: 1.99.1
 
+      # Both jobs that restore the `native` cache need the same profile, or the
+      # cached crates do not match and compile again.
+      - name: Optimize the layout and paint crates (Linux)
+        if: runner.os == 'Linux'
+        run: cat scripts/rune/test-profile.toml >> "$HOME/.cargo/config.toml"
+
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: apps/rune
+          # v1: scripts/rune/test-profile.toml optimizes some dependencies. A new prefix keeps the
+          # unoptimized copies in v0 caches from being restored and saved again.
+          prefix-key: v1-rust
           shared-key: native
           cache-on-failure: true
           # PR-scoped caches are invisible to other PRs and crowd the 10 GB cap.
@@ -402,7 +424,12 @@ jobs:
           # every PR restores, to speed up legs that run a few times a day.
           save-if: ${{ github.ref == 'refs/heads/dev' && runner.os == 'Linux' }}
 
-      - name: Build hello (release)
+      # Linux only. macOS and Windows have no saved cache, so a release build there
+      # compiles Rune a second time, for 12 minutes, to draw one frame. They
+      # snapshot the debug binary the Test step builds. The nightly's archive
+      # jobs build and run release binaries on both.
+      - name: Build hello (release, Linux)
+        if: runner.os == 'Linux'
         working-directory: apps/rune
         run: cargo build --release -p hello --features tooling
 
@@ -460,14 +487,20 @@ jobs:
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/examples/theme-swatches --scene termul --snap theme-swatches-Linux.png
 
-      # `cargo test` builds troupe-dev's libraries but not its binary (it has no
-      # integration tests). With no TROUPE_SERVER_URL it draws the shell frame
-      # unconnected.
+      # `cargo test` builds the libraries of troupe-dev and troupe-rune but not their
+      # binaries (they have no integration tests). The same package and feature
+      # selection only links them; `-p troupe-dev` resolves other features and
+      # compiles the shell again.
+      - name: Build the snapshot binaries (Linux)
+        if: runner.os == 'Linux'
+        working-directory: apps/rune
+        run: cargo build --workspace --all-features --bins
+
+      # With no TROUPE_SERVER_URL it draws the shell frame unconnected.
       - name: Snapshot the Troupe shell (Linux)
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-dev
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           VK_ICD_FILENAMES="$icd" ./target/debug/troupe-dev --snap troupe-dev-Linux.png
 
@@ -502,7 +535,6 @@ jobs:
         if: runner.os == 'Linux'
         working-directory: apps/rune
         run: |
-          cargo build -p troupe-desktop
           icd=$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -1)
           TROUPE_RUNE_DATA_DIR="$RUNNER_TEMP/troupe-rune" VK_ICD_FILENAMES="$icd" \
             ./target/debug/troupe-rune --snap troupe-rune-Linux.png
@@ -519,12 +551,12 @@ jobs:
       - name: Snapshot hello (macOS)
         if: runner.os == 'macOS'
         working-directory: apps/rune
-        run: ./target/release/hello --snap "hello-snap-${{ runner.os }}.png"
+        run: ./target/debug/hello --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Snapshot hello (Windows)
         if: runner.os == 'Windows'
         working-directory: apps/rune
-        run: .\target\release\hello.exe --snap "hello-snap-${{ runner.os }}.png"
+        run: .\target\debug\hello.exe --snap "hello-snap-${{ runner.os }}.png"
 
       - name: Upload snapshot
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
@@ -620,10 +652,24 @@ jobs:
       - name: Install wasm-bindgen-cli (Cargo.lock version)
         run: bash scripts/rune/install-wasm-bindgen.sh apps/rune/Cargo.lock
 
+      # The bundle Troupe ships. The script fails when app_bg.wasm is over its budget.
+      - name: Build the Troupe web bundle
+        run: bash scripts/rune/web-bundle.sh apps/rune/target/web-troupe
+
+      - name: Upload the Troupe web bundle
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: troupe-web
+          path: apps/rune/target/web-troupe/
+
+      # The demo bundles, on dev and by dispatch only. They use other release flags than
+      # the bundle above, so they compile every dependency a second time. On a PR
+      # the checks above still compile both crates for wasm32.
       # Rune's build script lives in the git checkout Cargo made of the pinned
       # rev; `cargo metadata` reports it, and the script writes a static folder
       # (app.js, app_bg.wasm, index.html, Inter faces) under target/web.
-      - name: Build the web bundle
+      - name: Build the hello and gallery web bundles
+        if: github.event_name != 'pull_request'
         working-directory: apps/rune
         run: |
           rune_root=$(node -e "
@@ -635,25 +681,21 @@ jobs:
           ")
           bash "$rune_root/scripts/web-build.sh" hello --out target/web
           bash "$rune_root/scripts/web-build.sh" gallery --out target/web-gallery
-          bash ../../scripts/rune/web-bundle.sh target/web-troupe
-
-      - name: Upload the Troupe web bundle
-        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
-        with:
-          name: troupe-web
-          path: apps/rune/target/web-troupe/
 
       # The CJK and emoji faces the gallery loads after its first frame, pinned by SHA-256.
       - name: Fetch the gallery's web fonts
+        if: github.event_name != 'pull_request'
         run: node scripts/rune/fetch-web-fonts.mjs --out apps/rune/target/web-gallery/fonts
 
       - name: Upload the gallery web bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: gallery-web
           path: apps/rune/target/web-gallery/
 
       - name: Upload web bundle
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:
           name: hello-web
@@ -684,7 +726,13 @@ jobs:
       - name: Cache Rust
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: src-tauri
+          # Same list, in the same order, as the Rust Checks job that saves this cache.
+          # The paths are part of the cache's identity: a different list finds nothing.
+          # scripts/ci/rust-cache-paths.test.ts checks it.
+          workspaces: |
+            src-tauri
+            crates/troupe-update
+            crates/troupe-fuzzy
           shared-key: rust-checks
           cache-on-failure: true
           save-if: false

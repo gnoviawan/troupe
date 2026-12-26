@@ -31,17 +31,26 @@ pub fn roving_target(key: &Key, at: usize, n: usize) -> Option<usize> {
 
 pub struct AccordionItem {
     title: String,
-    body: String,
+    body: Body,
     open: bool,
+}
+
+enum Body {
+    Words(String),
+    Holds(El),
 }
 
 impl AccordionItem {
     pub fn new(title: impl Into<String>, body: impl Into<String>) -> AccordionItem {
         AccordionItem {
             title: title.into(),
-            body: body.into(),
+            body: Body::Words(body.into()),
             open: false,
         }
+    }
+    /// An item whose content is `body` instead of a line of text.
+    pub fn holding(title: impl Into<String>, body: El) -> AccordionItem {
+        AccordionItem { title: title.into(), body: Body::Holds(body), open: false }
     }
     pub fn open(mut self, o: bool) -> Self {
         self.open = o;
@@ -81,7 +90,8 @@ impl Accordion {
             // `hover:underline`: a 1 px rule under the title, shown while the trigger is hovered;
             // pinned, so the row's layout doesn't move.
             let title = el()
-                .child(text(item.title.clone()).font(sans(16.0, 500.0, 24.0)).color(c.foreground))
+                .shrink()
+                .child(text(item.title.clone()).font(sans(16.0, 500.0, 24.0)).color(c.foreground).wrap().shrink())
                 .child(
                     el().h(1.0)
                         .fill(c.foreground)
@@ -98,6 +108,7 @@ impl Accordion {
                 .py(16.0)
                 .items_center()
                 .justify_between()
+                .gap(8.0)
                 .focusable(true)
                 .focus_ring(2.0, 0.0, c.focus_ring)
                 .hover_group_pointer()
@@ -129,10 +140,11 @@ impl Accordion {
                 .border_sides([0.0, 0.0, 1.0, 0.0], c.border)
                 .child(row().role("heading").w_full().child(trigger));
             if item.open {
-                let body = col()
-                    .w_full()
-                    .pb(16.0)
-                    .child(text(item.body).font(TEXT_SM).color(c.foreground).wrap());
+                let body = match item.body {
+                    Body::Words(words) => text(words).font(TEXT_SM).color(c.foreground).wrap(),
+                    Body::Holds(body) => body,
+                };
+                let body = col().w_full().pb(16.0).child(body);
                 // `animate-accordion-down` / `-up`: the body fades in place while its slot opens
                 // and, on the way out, holds its slot as it closes.
                 let body = if reduced {

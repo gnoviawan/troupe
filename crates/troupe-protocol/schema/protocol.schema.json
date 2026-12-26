@@ -1518,6 +1518,25 @@
       },
       "type": "object"
     },
+    "PromptOrigin": {
+      "description": "What a turn the host sent to a crew member's chat is for.",
+      "properties": {
+        "id": {
+          "description": "The id of the routine, the idea or the group; of a hand-off, that of\nits turn.",
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/PromptOriginKind"
+        }
+      },
+      "required": ["kind", "id"],
+      "type": "object"
+    },
+    "PromptOriginKind": {
+      "description": "Why the host sent a turn to a crew member's chat.",
+      "enum": ["routine", "idea", "group", "handoff"],
+      "type": "string"
+    },
     "PushConfigPayload": {
       "type": "object"
     },
@@ -1744,6 +1763,11 @@
         "logEpoch": {
           "type": "string"
         },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
+        },
         "pendingElicitations": {
           "items": true,
           "type": "array"
@@ -1786,6 +1810,11 @@
         },
         "logEpoch": {
           "type": "string"
+        },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
         },
         "pendingElicitations": {
           "items": true,
@@ -2478,6 +2507,10 @@
         "content": {
           "items": true,
           "type": "array"
+        },
+        "origin": {
+          "$ref": "#/$defs/PromptOrigin",
+          "description": "Only on a turn the host sent for a routine, an idea, a group or a\nhand-off; never on one a person sent from the chat. Records of older\nhosts have none."
         },
         "sessionId": {
           "type": "string"
@@ -3517,6 +3550,9 @@
         "crew_idea_start",
         "crew_idea_answer",
         "crew_topic_unmute",
+        "crew_rule_offers",
+        "crew_rule_offer_answer",
+        "crew_done_alone",
         "crew_member_upsert",
         "crew_member_let_go",
         "crew_group_upsert",

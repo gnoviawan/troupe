@@ -431,6 +431,7 @@ impl State {
                 })
                 .unwrap_or_default();
             creation_option_defaults(
+                &created.agent_id,
                 created.modes.clone().or_else(|| carried("modes")).as_ref(),
                 created
                     .models

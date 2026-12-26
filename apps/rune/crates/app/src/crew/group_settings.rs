@@ -6,6 +6,7 @@ use model::crew_groups::{Change, CrewGroupView, DEFAULT_HOPS, MAX_BRIEF_BYTES, M
 use rune::{El, Key, TextEdit, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::base::panel_styles::panel_field_state;
 use ui::overlay::{ConfirmDialog, ConfirmVariant, FieldMenu, Menu, MenuItem};
 use ui::settings::{self, Stepper, card};
@@ -67,7 +68,8 @@ pub(super) fn page(s: &State, t: &'static Tokens, group: &CrewGroupView, phone: 
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .child(content),
+                .child(content)
+                .thin_bar(t),
         )
 }
 

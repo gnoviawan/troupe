@@ -162,9 +162,9 @@ impl Dialog {
             let button = close.press(super::close_button(t, "Close", 32.0));
             panel = panel.child(row().key("corner").absolute(0.0, 9.0).w_full().pr(9.0).justify_end().child(button));
         }
-        let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        let panel = close.surface(shadows(panel, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(wash)));
-        layer.push(centred_layer(format!("{}-layer", self.key), panel, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), panel, self.max_h.or_else(window_height)));
     }
 }
 
@@ -345,9 +345,9 @@ impl ConfirmDialog {
             .fill(c.card)
             .border(1.0, c.border);
         let card = clipped(card, 8.0, col().padding(1.0).child(lead).child(footer));
-        let card = cancel.surface(animate(shadows(card, &t.shadows.elevation_lg), OverlayMotion::Dialog, t));
+        let card = cancel.surface(shadows(card, &t.shadows.elevation_lg));
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(centred_layer(format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
+        layer.push(centred_layer(t, format!("{}-layer", self.key), card, self.max_h.or_else(window_height)));
     }
 
     /// [`ConfirmDialog::phone`]'s card.
@@ -388,8 +388,9 @@ impl ConfirmDialog {
             .child(words)
             .child(row().key("footer").w_full().gap(8.0).child(cancel_button).child(confirm_button));
         let card = shadows(card, &[Shadow { spread: 0.5, color: c.popover_edge, ..Shadow::default() }, Shadow { y: 12.0, blur: 32.0, color: rune::Color::BLACK.alpha(0.6), ..Shadow::default() }]);
-        let card = cancel.surface(animate(card, OverlayMotion::Dialog, t));
+        let card = cancel.surface(card);
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.6)).backdrop_blur(4.0));
-        layer.push(col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().px(32.0).center().child(card));
+        let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().px(32.0).center().child(card);
+        layer.push(animate(place, OverlayMotion::Dialog, t));
     }
 }

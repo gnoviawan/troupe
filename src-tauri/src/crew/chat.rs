@@ -19,6 +19,7 @@
 
 use agent_client_protocol::schema::v1::SessionConfigOption;
 
+use super::asking::opening_ask_rules;
 use super::model::{CrewError, CrewMember, MemberId};
 use super::store::CrewStore;
 use crate::acp::chat_turn::{live_owner, open_host_chat_resolving, OpenChatError, OpenedChat};
@@ -128,6 +129,7 @@ pub async fn open_member_chat(
         SessionCreationContext {
             project_id: Some(UNASSIGNED_PROJECT_ID.to_string()),
             home_chat: Some(home),
+            ask_rules: opening_ask_rules(&member),
             ..SessionCreationContext::default()
         },
         "crew",

@@ -3,6 +3,7 @@ use crate::State;
 use rune::{El, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::overlay::{Dialog, FieldMenu, Menu, MenuItem, Sheet, SheetSide};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Input, Textarea};
@@ -424,7 +425,7 @@ pub(super) fn form(s: &State, t: &'static Tokens, phone: bool) -> (El, El) {
             .child(field(t, "Title", phone, title_input(s, t, "Title", phone)))
             .child(field(t, "Model", phone, model_input(s, t, phone)));
     }
-    body = body.children(problems(s, t, phone));
+    let body = body.children(problems(s, t, phone)).thin_bar(t);
     let foot = if phone { ButtonSize::Touch } else { ButtonSize::Sm };
     let footer = row()
         .w_full()

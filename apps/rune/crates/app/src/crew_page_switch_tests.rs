@@ -376,3 +376,18 @@ fn a_phones_crew_tab_covers_the_page_in_one_frame_and_a_member_opens_from_it() {
         lands(&mut rt, |s| s.open_crew_member("mia"), "crew-member-chat", "crew-drawer");
     }
 }
+
+#[test]
+fn a_chat_in_its_own_window_is_no_page_of_the_main_one() {
+    let mut main = State::default();
+    on_today(&mut main);
+    let mut main = runtime_with(main, DESKTOP);
+    let mut popped = State::default();
+    popped.route = crate::Route::ThreadWindow("s1".into());
+    let mut popped = runtime_with(popped, DESKTOP);
+    main.frame(0.016);
+    popped.update(|_, _| {});
+    popped.frame(0.016);
+    let place = || crate::crew::page_swap::place(&main.state);
+    assert!(!ui::workspace::swapped("crew-place", place()), "both windows draw on one thread");
+}

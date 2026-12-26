@@ -431,7 +431,7 @@ pub(super) fn tab_chrome<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, l
 
 /// `TabContextMenu`: every kind has Close, kind-scoped Close Other/Close All, pane-scoped
 /// Close Other Tabs/Close All Tabs, plus Rename/Kill on terminals, Copy Path on editors and
-/// Reload this chat on agent chats. Items carry no shortcut labels.
+/// Reload this chat and Open in new window on agent chats. Items carry no shortcut labels.
 fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome: El, layer: &mut Vec<El>) -> El {
     let lens = ctx.lens;
     let at = ctx.ws.tab_menu.as_ref().filter(|menu| menu.tab == tab.id() && menu.pane == leaf.id).map(|menu| menu.at);
@@ -462,6 +462,14 @@ fn tab_context_menu<S: 'static>(ctx: &Ctx<'_, S>, leaf: &Leaf, tab: &Tab, chrome
             item = item.help(reason);
         }
         menu = menu.item(item);
+        if ctx.pop_out {
+            let session = session_id.clone();
+            menu = menu.item(MenuItem::new("Open in new window").icon(&i::POP_OUT).on_select(move |s: &mut S| {
+                let ws = lens(s);
+                ws.tab_menu = None;
+                ws.requests.push(Request::PopOutChat { session_id: session.clone() });
+            }));
+        }
     }
 
     let close_tab = tab.id().to_owned();

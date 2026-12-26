@@ -145,6 +145,10 @@ pub struct SessionSubscribeReply {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,
@@ -168,6 +172,10 @@ pub struct SessionSnapshotEvent {
     /// MCP install approvals still waiting. The hand-written type lacks it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_mcp_installs: Option<Vec<Value>>,
+    /// The host's own browser and Computer Use requests still waiting. A host
+    /// that leaves this out doesn't list them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_consents: Option<Vec<Value>>,
     /// The session's Computer Use activity and Stop latch: `{ active, stopped, seq }`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comu_state: Option<Value>,
@@ -265,6 +273,26 @@ pub struct PersistedSessionSummary {
     pub kind: Option<ListedChatKind>,
 }
 
+wire_enum! {
+    /// Why the host sent a turn to a crew member's chat.
+    pub enum PromptOriginKind {
+        Routine = "routine",
+        Idea = "idea",
+        Group = "group",
+        Handoff = "handoff",
+    }
+}
+
+/// What a turn the host sent to a crew member's chat is for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptOrigin {
+    pub kind: PromptOriginKind,
+    /// The id of the routine, the idea or the group; of a hand-off, that of
+    /// its turn.
+    pub id: String,
+}
+
 /// The payload of a `user_prompt` event: the user input the host recorded.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -274,6 +302,11 @@ pub struct UserPromptEvent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn_id: Option<String>,
     pub content: Vec<Value>,
+    /// Only on a turn the host sent for a routine, an idea, a group or a
+    /// hand-off; never on one a person sent from the chat. Records of older
+    /// hosts have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PromptOrigin>,
 }
 
 /// The payload of a `user_steer` event: user input the agent took into its

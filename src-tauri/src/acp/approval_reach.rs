@@ -19,9 +19,9 @@ use super::session_payload::SessionControls;
 /// Every action the agent would ask about still asks.
 pub const ASKS: u8 = 0;
 /// A fixed kind of action, such as workspace edits, runs without asking.
-const PARTLY: u8 = 1;
+pub(crate) const PARTLY: u8 = 1;
 /// The agent judges its own requests and asks only about some of them.
-const SELF_REVIEW: u8 = 2;
+pub(crate) const SELF_REVIEW: u8 = 2;
 /// The agent asks about nothing.
 pub(crate) const NEVER_ASKS: u8 = 3;
 
@@ -254,7 +254,7 @@ pub(crate) fn is_mode_id(id: &str) -> bool {
 }
 
 /// Whether a config option of this id decides when the agent asks.
-fn is_approval_option(id: &str) -> bool {
+pub(crate) fn is_approval_option(id: &str) -> bool {
     let id = normalized(id);
     ["permission", "approv", "sandbox"].iter().any(|word| id.contains(word))
 }
@@ -263,17 +263,30 @@ fn is_approval_option(id: &str) -> bool {
 /// what the option names: a safeguard (`sandbox`) asks less when it is off, a
 /// shortcut (`auto_approval`, `skip_permissions`) when it is on.
 fn option_reach(id: &str, value: &str) -> u8 {
+    known_option_reach(id, value).unwrap_or(ASKS)
+}
+
+/// The same; `None` for a value the table does not know.
+fn known_option_reach(id: &str, value: &str) -> Option<u8> {
     if is_mode_id(id) {
-        return mode_reach(value);
+        return known_reach(value);
     }
     let on = match normalized(value).as_str() {
         "true" | "on" | "enabled" => true,
         "false" | "off" | "disabled" | "none" => false,
-        _ => return mode_reach(value),
+        _ => return known_reach(value),
     };
     let id = normalized(id);
     let shortcut = ["auto", "skip", "bypass", "allow", "disable"].iter().any(|word| id.contains(word));
-    if on == shortcut { NEVER_ASKS } else { ASKS }
+    Some(if on == shortcut { NEVER_ASKS } else { ASKS })
+}
+
+/// Whether the agent surely asks more with the approval option `id` at `value`
+/// than at `now`.
+pub(crate) fn surely_asks_more(id: &str, value: &Value, now: &Value) -> bool {
+    let reach = |value| known_option_reach(id, value_text(value));
+    let least = reach(now).unwrap_or(PARTLY);
+    reach(value).is_some_and(|reach| reach < least)
 }
 
 /// The option among `options`, as an agent reports them, that turns every
@@ -344,8 +357,10 @@ pub fn unsets_a_known_mode(stored: StartSetup<'_>, new: StartSetup<'_>) -> bool 
         && (stored.sets_mode() || registry_id(stored.agent) != registry_id(new.agent))
 }
 
-/// Whether `new` asks less than both `stored` and a new chat of its agent.
-/// Call it only for a device that may not approve: it logs an unknown mode.
+/// Whether `new` asks less than both `stored` and a new chat of its agent. The
+/// start mode of another agent than that of `stored` is no excuse when it never
+/// asks: then the change of agent is what asks less. Call it only for a device
+/// that may not approve: it logs an unknown mode.
 #[must_use]
 pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> bool {
     if new.mode != stored.and_then(|stored| stored.mode) {
@@ -353,7 +368,12 @@ pub fn setup_asks_less(stored: Option<StartSetup<'_>>, new: StartSetup<'_>) -> b
             note_unknown_mode(new.agent, mode);
         }
     }
-    let start = if new.asks_when_unset { ASKS } else { start_baseline(new.agent) };
+    let moves = stored.is_some_and(|stored| registry_id(stored.agent) != registry_id(new.agent));
+    let start = match start_baseline(new.agent) {
+        _ if new.asks_when_unset => ASKS,
+        NEVER_ASKS if moves => ASKS,
+        start => start,
+    };
     let allowed = stored.map_or(ASKS, |stored| stored.reach()).max(start);
     new.reach() > allowed
 }

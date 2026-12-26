@@ -292,5 +292,8 @@ fn base64(text: &str) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
+#[path = "chat_images_props_tests.rs"]
+mod props_tests;
+#[cfg(test)]
 #[path = "chat_images_tests.rs"]
 mod tests;

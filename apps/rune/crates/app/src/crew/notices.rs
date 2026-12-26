@@ -54,6 +54,11 @@ impl State {
         if loaded.and_then(|s| s.rest.get("projectId")).and_then(Value::as_str).is_some_and(|project| !project.is_empty()) {
             return true;
         }
+        // The user looks at the chat in its own window.
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::thread_window::native::watched(self).as_deref() == Some(session) {
+            return true;
+        }
         self.crew_lists_requests() || (self.window_watched() && self.crew_viewed_chat().as_deref() == Some(session))
     }
 

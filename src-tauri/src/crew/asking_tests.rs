@@ -147,11 +147,14 @@ fn ask_for_mode(
     }
 }
 
+/// Only Claude has these two modes in the tests, and only it loses its hooks.
 fn asks(level: AskLevel, mode: &str) -> Option<Asks> {
+    let is_claude = matches!(mode, "default" | "acceptEdits");
     Some(Asks {
         level,
         mode: mode.to_string(),
         read_only: false,
+        hooks_off: is_claude && level != AskLevel::Never,
     })
 }
 
@@ -507,7 +510,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         agents,
         json!({
             "antigravity-acp": { "level": "some", "mode": "default" },
-            "claude-acp": { "level": "some", "mode": "default" },
+            "claude-acp": { "level": "some", "mode": "default", "hooksOff": true },
             "cline": { "level": "first", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask" },
@@ -585,7 +588,7 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
     assert_eq!(
         view["groups"],
         json!({ "asks": {
-            "claude": { "level": "some", "mode": "default" },
+            "claude": { "level": "some", "mode": "default", "hooksOff": true },
             "codex": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask", "readOnly": true },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },
@@ -975,6 +978,8 @@ fn accept_edit(store: &CrewStore, id: &str, chat: &SessionId) {
         preview: String::new(),
         draft: None,
         always_asks: None,
+        rule_id: None,
+        beyond_offer: false,
         state: RequestState::Pending,
         answer: None,
         resolved_at: None,
@@ -1097,4 +1102,19 @@ fn an_option_that_lets_the_agent_skip_questions_is_said() {
         asks_of(&member, None, may_ask),
         asks(AskLevel::Never, "default")
     );
+}
+
+/// An option turned off only in the chat comes back with the next chat when
+/// the member's record turns it on.
+#[test]
+fn a_refusal_knows_an_option_the_member_keeps_from_one_of_the_chat() {
+    let mut member = crate::crew::test_member("asking-option");
+    assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
+    let options = &mut member.brain.config_options;
+    options.insert("auto_approve".to_string(), "true".to_string());
+    assert!(saves_an_option_that_never_asks(&member, "auto_approve"));
+    assert!(!saves_an_option_that_never_asks(&member, "sandbox_mode"));
+    let options = &mut member.brain.config_options;
+    options.insert("auto_approve".to_string(), "false".to_string());
+    assert!(!saves_an_option_that_never_asks(&member, "auto_approve"));
 }

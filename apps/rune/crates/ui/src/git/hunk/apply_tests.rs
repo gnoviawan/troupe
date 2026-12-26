@@ -116,3 +116,12 @@ fn staging_a_crlf_line_keeps_its_carriage_return() {
     let repo = Repo::new("crlf", "a\r\nb\r\n", "a\r\nb\r\n", "a\r\nB\r\nc\r\n");
     assert_eq!(repo.apply_selected(false, new(3), new(3)).as_deref(), Some("a\r\nb\r\nc\r\n"));
 }
+
+/// Git writes `-two`, `+one`, `+two`. The view shows the new `one` first, so that `two` stands
+/// beside `two`.
+#[test]
+fn a_selected_line_is_staged_where_the_view_shows_it() {
+    let repo = || Repo::new("shown-order", "one\ntwo\n", "one\ntwo\n", "one\none\nTwo\n");
+    assert_eq!(repo().apply_selected(false, new(2), new(2)).as_deref(), Some("one\none\ntwo\n"));
+    assert_eq!(repo().apply_selected(false, old(2), old(2)).as_deref(), Some("one\n"));
+}

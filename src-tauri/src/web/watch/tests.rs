@@ -124,6 +124,20 @@ async fn a_publish_with_no_subscriber_never_builds_its_delta() {
 }
 
 #[tokio::test]
+async fn a_delta_that_cannot_be_read_sends_nothing() {
+    let hub = WatchHub::new();
+    let (out, mut rx) = connection(16);
+    let kind = WatchKind::Projects;
+    hub.subscribe(kind, "", &out, || json!(["a"]))
+        .expect("subscribe");
+    assert_eq!(hub.try_publish(kind, "", || Err("unread")), Err("unread"));
+    let sent = hub.try_publish(kind, "", || Ok::<_, &str>(json!(["a", "b"])));
+    assert_eq!(sent, Ok(()));
+    let numbers: Vec<u64> = drain(&mut rx).iter().map(|f| f.revision().n).collect();
+    assert_eq!(numbers, [1, 2], "no gap for the one that was not sent");
+}
+
+#[tokio::test]
 async fn unsubscribe_and_connection_close_release_subscriptions() {
     let hub = WatchHub::new();
     let (out, mut rx) = connection(16);

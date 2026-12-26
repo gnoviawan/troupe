@@ -40,6 +40,12 @@ import {
   liveInlineKeyAuthPolicy
 } from '../helpers'
 import { useAcpStore } from '../index'
+import {
+  closedWhileAnswering,
+  forgetAnswering,
+  noteAnswering,
+  noteRequestClosed
+} from '../pending-permission-sync'
 import { isAdapterPlanLimit, rejectedRateLimit, withRateLimit } from '../rate-limit'
 import { sessionAgentConfigId } from '../session-agent-config'
 import {
@@ -48,6 +54,7 @@ import {
   commitMessageCollectors,
   echoedWirePromptTurns,
   ephemeralSessionIds,
+  otherPromptTurns,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
@@ -584,6 +591,7 @@ function endPromptTrackingForAgentFailure(
     clearPromptReconcile(id)
     activeWirePromptTurns.delete(id)
     echoedWirePromptTurns.delete(id)
+    otherPromptTurns.delete(id)
   }
 }
 
@@ -1399,6 +1407,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
 
   _onBrowserTicketClosed: (e) => {
     if (typeof e.requestId !== 'string') return
+    noteRequestClosed('consents', e.requestId)
     useComuControlStore.getState().removePendingConsent(e.requestId)
     set((s) => {
       if (!s.pendingBrowserConsents[e.requestId]) return s
@@ -1424,6 +1433,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
     // A refused answer restores the entry so the user can answer again; an
     // answer that lost to another surface (or a withdrawn ticket) stays gone.
     const restore = (message: string): void => {
+      if (closedWhileAnswering(requestId)) return
       set((s) =>
         s.pendingBrowserConsents[requestId]
           ? s
@@ -1432,6 +1442,8 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
       toast.error(message)
     }
     const agentId = get().sessions[original.sessionId]?.agentId ?? ''
+    // The host may close it before the answer fails.
+    noteAnswering('consents', requestId, original.sessionId)
     void answerBrowserConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return
@@ -1447,5 +1459,6 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
         })
       })
       .catch(() => restore('Could not send the browser consent answer. Try again.'))
+      .finally(() => forgetAnswering('consents', requestId))
   }
 })

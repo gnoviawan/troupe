@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use tokio::sync::{watch, OwnedMutexGuard};
 
 use super::AcpManager;
-use crate::acp::config::SessionId;
+use crate::acp::config::{AgentId, SessionId};
 
 /// A listing waits at most this long for a host move. A move that takes
 /// longer (a wedged spawn) must not stall every client that lists agents.
@@ -28,6 +28,39 @@ pub(super) struct ReopenGates {
     host_moves: watch::Sender<usize>,
     /// The chats a host move holds.
     moving: Mutex<HashSet<String>>,
+    /// The agents that get a chat's saved options back, by agent and chat.
+    restoring: watch::Sender<HashMap<(AgentId, SessionId), Restore>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Restore {
+    /// The agent still opens the chat.
+    Opening,
+    /// The agent has the chat and takes its options one by one.
+    Setting,
+}
+
+/// Keeps prompts out of a chat until its options are back, ended on drop.
+pub(super) struct Restoring {
+    key: (AgentId, SessionId),
+    gates: Arc<ReopenGates>,
+}
+
+impl Restoring {
+    /// The agent opened the chat; its options come next.
+    pub(super) fn opened(&self) {
+        self.gates.restoring.send_modify(|chats| {
+            chats.insert(self.key.clone(), Restore::Setting);
+        });
+    }
+}
+
+impl Drop for Restoring {
+    fn drop(&mut self) {
+        self.gates.restoring.send_modify(|chats| {
+            chats.remove(&self.key);
+        });
+    }
 }
 
 impl Default for ReopenGates {
@@ -36,18 +69,14 @@ impl Default for ReopenGates {
             gates: Mutex::new(HashMap::new()),
             host_moves: watch::Sender::new(0),
             moving: Mutex::default(),
+            restoring: watch::Sender::default(),
         }
     }
 }
 
 impl ReopenGates {
     async fn hold(self: &Arc<Self>, session_id: &str) -> HeldChat {
-        let gate = Arc::clone(
-            self.gates
-                .lock()
-                .entry(session_id.to_string())
-                .or_default(),
-        );
+        let gate = Arc::clone(self.gates.lock().entry(session_id.to_string()).or_default());
         let guard = gate.lock_owned().await;
         HeldChat {
             session_id: session_id.to_string(),
@@ -105,6 +134,36 @@ impl Drop for HostMove {
 }
 
 impl AcpManager {
+    /// Called before the reopen is sent, so no prompt fits between the end of
+    /// the reopen in the driver and the first option.
+    pub(super) fn begin_restoring(&self, agent_id: &AgentId, session_id: &SessionId) -> Restoring {
+        let key = (agent_id.clone(), session_id.clone());
+        self.reopen_gates.restoring.send_modify(|chats| {
+            chats.insert(key.clone(), Restore::Opening);
+        });
+        Restoring {
+            key,
+            gates: Arc::clone(&self.reopen_gates),
+        }
+    }
+
+    /// Wait until the chat's options are back on the agent. While the agent
+    /// still opens the chat a prompt is refused, as the driver does then.
+    pub(crate) async fn options_restored(
+        &self,
+        agent_id: &AgentId,
+        session_id: &SessionId,
+    ) -> Result<(), String> {
+        let key = (agent_id.clone(), session_id.clone());
+        let mut restoring = self.reopen_gates.restoring.subscribe();
+        if restoring.borrow().get(&key) == Some(&Restore::Opening) {
+            return Err(format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0));
+        }
+        // The sender lives in `self`, so this cannot fail.
+        let _ = restoring.wait_for(|chats| !chats.contains_key(&key)).await;
+        Ok(())
+    }
+
     /// The chat's gate, unless `moving` already holds it.
     pub(super) async fn hold_unless_moving(
         &self,

@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use theme::Tokens;
 use troupe_protocol::ws::WsError;
+use ui::ThinBar as _;
 use ui::overlay::{Dialog, MobileSheet};
 use ui::settings::card;
 use ui::type_::sans;
@@ -224,7 +225,8 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .pt(4.0)
                 .pb(16.0)
                 .scroll(ScrollSpec { stick_bottom: false })
-                .children(body);
+                .children(body)
+                .thin_bar(t);
             // Under the form, not in it: a long one scrolls and these stay in reach.
             let foot = row().w_full().px(28.0).pt(12.0).gap(8.0).items_center().justify_end().child(cancel).child(save);
             let rule = el().h(0.5).w_full().fill(t.colors.border).a11y_hidden();
@@ -241,7 +243,7 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
             Dialog::new("crew-look", title)
                 .width(560.0)
                 .header(header(s, t, m, title))
-                .child(form.scroll(ScrollSpec { stick_bottom: false }).children(body))
+                .child(form.scroll(ScrollSpec { stick_bottom: false }).children(body).thin_bar(t))
                 .footer(cancel)
                 .footer(save)
                 .open(true)

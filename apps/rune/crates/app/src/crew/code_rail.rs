@@ -6,6 +6,7 @@ use crate::State;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use rune::{El, col, icon, row, text};
 use theme::{Tokens, icons as i};
+use ui::ThinBar as _;
 use ui::type_::sans;
 
 /// The way back from a Crew page that was opened from Code.
@@ -176,6 +177,8 @@ pub fn section(s: &State, t: &'static Tokens, narrow: bool, phone: bool) -> Opti
                 .on_press(move |s: &mut State| s.open_group_from_code(&id)),
         );
     }
+    // The folded rail's narrow column scrolls with no bar, as its own list does.
+    let rows = if narrow { rows.no_bar() } else { rows.thin_bar(t) };
     Some(section.child(rows).children(opening(s, t, phone)))
 }
 

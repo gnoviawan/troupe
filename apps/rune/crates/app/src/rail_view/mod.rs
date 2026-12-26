@@ -7,6 +7,7 @@ use client::link::Status;
 use model::projects::{Group, Project};
 use rune::{El, col, el, row};
 use theme::Tokens;
+use ui::ThinBar as _;
 use theme::icons as i;
 use ui::shell;
 
@@ -164,6 +165,9 @@ pub fn body(
         .key("rail-shortcuts")
         .on_press(|s: &mut State| s.overlays.open(keys::MENU)),
     ];
+    let body = body
+        .scroll(rune::ScrollSpec { stick_bottom: false })
+        .on_layout_tx(crate::rail_project_drag::watch_rail);
     let footer = if collapsed {
         // The column keeps the expanded row's order, top to bottom (React's `RailFooter` uses
         // `flex-col-reverse`): collapsing the rail moves no icon to the other end of the list.
@@ -185,10 +189,19 @@ pub fn body(
         .w_full()
         .h_full()
         .child(crate::crew::code_rail_header(s, t, collapsed, toggle, lights, layer))
-        .child(body.scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        }).on_layout_tx(crate::rail_project_drag::watch_rail))
+        // The collapsed rail is icons in a narrow column: it scrolls with no bar, as in React.
+        .child(rail_bar(body, t, collapsed))
         .child(footer)
+}
+
+/// How wide `shell::resize_handle` is.
+const RESIZE_HANDLE: f32 = 4.0;
+
+/// The rail's scroll bar, clear of the handle that resizes the rail from the same edge. One call site for both states, which keys the viewport the same in
+/// each: collapsing the rail keeps its rows mounted.
+fn rail_bar(body: El, t: &Tokens, collapsed: bool) -> El {
+    let body = body.key("rail-scroll");
+    if collapsed { body.no_bar() } else { body.thin_bar_inset(t, RESIZE_HANDLE) }
 }
 
 /// The region key of the rail's cached lists.

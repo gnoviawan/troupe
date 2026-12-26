@@ -42,8 +42,11 @@ impl State {
         if let Answer::Permission { pending, .. } = &answer {
             self.crew_answer_refused(&pending.request_id, &e);
         }
+        // The host closed the request while the answer was out: there is nothing to try again.
+        let closed = self.session.chat.acp.closed_consents.iter().any(|id| id == answer.request().0);
         if let Answer::Question { pending, .. } = &answer
             && !resolved
+            && !closed
         {
             self.turn_answer_refused(&pending.question_id);
         }
@@ -53,6 +56,9 @@ impl State {
             Answer::Elicitation { .. } => None,
         };
         self.acp_step(Event::AnswerFailed(answer, e.message.clone(), Some(e.code.clone())));
+        if closed && !resolved {
+            return;
+        }
         if resolved && is_permission {
             let msg = if e.message.is_empty() {
                 "This permission request was already answered."
@@ -103,6 +109,10 @@ impl State {
             "TICKET_TOO_EARLY" | "rate_limited" => "That was too quick. Check the request, then choose again.",
             _ => "Could not send the browser consent answer. Try again.",
         };
+        // The host closed the ticket while the answer was out: it stays gone.
+        if self.session.chat.acp.closed_consents.contains(&request_id) {
+            return;
+        }
         self.session.chat.acp.pending_browser_consents.entry(request_id).or_insert(ticket);
         self.toast_error(message, "");
     }

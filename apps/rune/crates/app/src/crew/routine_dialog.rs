@@ -6,6 +6,7 @@ use model::crew_routine_when::{Repeat, WEEK, WEEKDAYS};
 use model::crew_routines::{MAX_MESSAGE_BYTES, MAX_NAME_CHARS, Missed};
 use rune::{El, ScrollSpec, TextEdit, col, el, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::base::panel_styles::{panel_field_h, panel_field_state, pressed_toggle};
 use ui::overlay::{DateTimeField, Dialog, FieldMenu, Minute, MobileSheet};
 use ui::settings::card;
@@ -62,7 +63,8 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 .scroll(ScrollSpec { stick_bottom: false })
                 // The sheet's own title already says "New routine", and Who names the member.
                 .children((!draft.fresh).then(|| header(s, t, draft, member, true)))
-                .children(body);
+                .children(body)
+                .thin_bar(t);
             // Under the form, not in it: a long one scrolls and these stay in reach.
             let foot = col()
                 .w_full()
@@ -94,7 +96,7 @@ pub(super) fn build(s: &State, t: &'static Tokens, phone: Option<(f32, f32)>, la
                 // Taller than most windows: it scrolls between the title and the buttons.
                 let window = rune::memo::layout_size("overlay-root").map_or(900.0, |[_, h]| h);
                 let form = col().key("crew-routine-form").w_full().max_h((window - AROUND).max(240.0)).gap(16.0);
-                dialog = dialog.child(form.scroll(ScrollSpec { stick_bottom: false }).children(body));
+                dialog = dialog.child(form.scroll(ScrollSpec { stick_bottom: false }).children(body).thin_bar(t));
             } else {
                 for part in body {
                     dialog = dialog.child(part);

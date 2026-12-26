@@ -6,6 +6,7 @@ use model::settings::mcp::{self as rules, Tone};
 use rune::{El, col, el, row, text};
 use serde_json::Value;
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::settings::{StatusTone, card, letter_tile, status_word};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch};
@@ -108,7 +109,8 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
                     })
                     .child(jobs)
                     .child(bar(t, job, "crew-hire-job-bar"))
-                    .child(details.grow(0.0)),
+                    .child(details.grow(0.0))
+                    .thin_bar(t),
             );
     }
     row()
@@ -122,9 +124,7 @@ pub fn page(s: &State, t: &'static Tokens, phone: bool) -> El {
                 .min_w(0.0)
                 .h_full()
                 .child(bar(t, "Hire someone", "crew-hire-bar"))
-                .child(jobs.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec {
-                    stick_bottom: false,
-                })),
+                .child(jobs.grow(1.0).min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)),
         )
         .child(
             col()

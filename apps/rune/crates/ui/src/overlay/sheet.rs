@@ -9,6 +9,7 @@ use rune::{Edge, El, col, el, row, text};
 use theme::Tokens;
 
 use super::{Close, OverlayMotion, animate, scrim_animated};
+use crate::ThinBar as _;
 use crate::paint::shadows;
 use crate::type_::{TEXT_SM, TEXT_XS_MEDIUM, TITLE_LG};
 
@@ -132,9 +133,10 @@ impl Sheet {
                 .key(format!("{}-dialog", self.key))
                 .role("dialog")
                 .label(self.title)
+                // Pinned like the sheets below, so it slides out by its own size too.
+                .pin(None, Some(0.0), Some(0.0), Some(0.0))
                 .w_full()
                 .max_w(width)
-                .h_full()
                 .fill(c.background)
                 .border_sides([0.0, 0.0, 0.0, 1.0], c.border)
                 .child(bar)
@@ -145,7 +147,8 @@ impl Sheet {
                         .grow(1.0)
                         .min_h(0.0)
                         .scroll(rune::ScrollSpec { stick_bottom: false })
-                        .children(self.body),
+                        .children(self.body)
+                        .thin_bar(t),
                 );
             if !self.footer.is_empty() {
                 panel = panel.child(
@@ -169,9 +172,7 @@ impl Sheet {
                 }
                 None => scrim_animated(t, key, c.overlay.alpha(0.5)),
             });
-            layer.push(
-                row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end().child(panel),
-            );
+            layer.push(panel);
             return;
         }
         let mut header = col()
@@ -204,21 +205,16 @@ impl Sheet {
         }
         let button = close.press(super::close_button(t, "Close", 28.0));
         panel = panel.child(row().key("corner").absolute(0.0, 10.0).w_full().pr(10.0).justify_end().child(button));
+        // Pinned to its edge with no wrapper around it, so it slides out by its own size too.
         let panel = match self.side {
-            SheetSide::Left | SheetSide::Right => panel.h_full().w_frac(0.75).max_w(384.0),
-            SheetSide::Top => panel.w_full(),
-            SheetSide::Bottom => panel.w_full().corners([12.0, 12.0, 0.0, 0.0]),
+            SheetSide::Left => panel.pin(Some(0.0), Some(0.0), None, Some(0.0)).w_frac(0.75).max_w(384.0),
+            SheetSide::Right => panel.pin(None, Some(0.0), Some(0.0), Some(0.0)).w_frac(0.75).max_w(384.0),
+            SheetSide::Top => panel.pin(Some(0.0), Some(0.0), Some(0.0), None),
+            SheetSide::Bottom => panel.pin(Some(0.0), None, Some(0.0), Some(0.0)).corners([12.0, 12.0, 0.0, 0.0]),
         };
         let slide = OverlayMotion::Sheet { edge: self.side.edge() };
         let panel = close.surface(animate(shadows(panel, &t.shadows.elevation_lg), slide, t));
-        let place = col().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full();
-        let place = match self.side {
-            SheetSide::Top => place.justify_start(),
-            SheetSide::Bottom => place.justify_end(),
-            SheetSide::Left => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_start(),
-            SheetSide::Right => row().key(format!("{}-layer", self.key)).absolute(0.0, 0.0).w_full().h_full().justify_end(),
-        };
         layer.push(scrim_animated(t, format!("{}-scrim", self.key), c.overlay.alpha(0.8)));
-        layer.push(place.child(panel));
+        layer.push(panel);
     }
 }

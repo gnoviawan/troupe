@@ -7,6 +7,7 @@ use model::crew_routines::{CrewRoutine, RUNS_LISTED, RoutineRun, RunStatus, Stat
 use model::crew_schedule::{self as schedule, Day, Slot, Went};
 use rune::{El, col, el, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::settings::{card, empty_state};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
@@ -86,7 +87,8 @@ pub(super) fn frame(t: &'static Tokens, key: &str, title: &str, side: Option<El>
             .grow(1.0)
             .min_h(0.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
-            .child(content.pb(24.0).children(body)),
+            .child(content.pb(24.0).children(body))
+            .thin_bar(t),
     )
 }
 

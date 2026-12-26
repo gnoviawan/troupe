@@ -22,7 +22,7 @@ use std::time::Duration;
 use rune::{Align, El, Side, Tx, col, row, text};
 use theme::Tokens;
 
-use super::{Close, OverlayMotion, animate, placement_anchor, popover_surface};
+use super::{Close, OverlayMotion, animate, grow, placement_anchor, popover_surface};
 use crate::type_::TEXT_SM;
 
 /// The radius of a popover and a hover card: the menus' 12 with their 4 px of padding.
@@ -220,7 +220,7 @@ impl Popover {
         if let Some(l) = self.label {
             surface = surface.label(l);
         }
-        let surface = popover_surface(t, surface, 6.0);
+        let surface = grow(popover_surface(t, surface, 6.0), self.placement, t);
         layer.push(anchor(close.surface(surface), anchor_to, self.placement, 4.0));
     }
 }

@@ -4,6 +4,7 @@
 //! `settings/keyboard-shortcuts` record, so a rebinding survives a reload and reaches the React
 //! client too.
 
+use ui::ThinBar as _;
 use ui::overlay::ModalSurface;
 use model::shortcuts::{
     self, Event, KeyEvent as Chord, Platform, Shortcuts, find_conflicting_shortcut,
@@ -155,15 +156,17 @@ pub fn on_key(s: &mut State, key: &KeyEvent, tx: &mut Tx) -> bool {
         s.fire(&id, tx);
         return true;
     }
-    if crate::keys_route::workspace_digit(s, key) {
+    // A thread window hides the workspace: its switch to Crew, projects and browser tabs take no key.
+    let workspace = !matches!(s.route, crate::Route::ThreadWindow(_));
+    if workspace && crate::keys_route::workspace_digit(s, key) {
         return true;
     }
-    if crate::keys_route::project_digit(s, key) {
+    if workspace && crate::keys_route::project_digit(s, key) {
         return true;
     }
     // Cmd/Ctrl+L focuses the address bar when the active tab is a browser tab
     // (`BrowserControls`). A chat selection keeps the key on every other tab.
-    if s.browser_address_key(key, tx) {
+    if workspace && s.browser_address_key(key, tx) {
         return true;
     }
     // Cmd+L (Ctrl+L) adds a transcript selection to the chat's composer, when no app
@@ -258,15 +261,21 @@ impl State {
         if let Some(fixed) = QUICK.iter().chain(OTHER.iter()).find(|q| **q == id) {
             self.keys.fired.push(fixed);
         }
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return self.thread_window_shortcut(id, tx);
+        }
         if self.ssh_workspace_shortcut(id) {
             return Dispatch::Handled;
         }
         match id {
+            // A shortcut moves the shell at once; only a pointer toggle animates.
             "sidebarToggle" => {
+                tx.instant();
                 let expanded = self.layout.record.rail_expanded;
                 self.layout_step(Layout::SetRailExpanded(json!(!expanded)));
             }
             "toggleFileExplorer" => {
+                tx.instant();
                 let visible = self.layout.record.side_panel_visible;
                 self.layout_step(Layout::SetSidePanelVisible(json!(!visible)));
             }
@@ -542,30 +551,12 @@ pub fn build(s: &State, t: &'static Tokens, height: f32, layer: &mut Vec<El>) {
                 .child(list)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
-                }),
+                }).thin_bar(t),
         )
         .modal_surface(true, |s: &mut State| s.close(MENU));
-    layer.push(
-        rune::el()
-            .key("shortcut-menu-scrim")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .fill(c.overlay.alpha(0.4))
-            .backdrop_blur(4.0)
-            .a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("shortcut-menu-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.07).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("shortcut-menu-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("shortcut-menu-layer", (height * 0.07).max(16.0), card, t));
 }
 
 #[cfg(test)]

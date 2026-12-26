@@ -179,6 +179,7 @@ impl PtyManager {
 
             // Start reader + flusher threads
             let pending_buf = Arc::new(Mutex::new(Vec::with_capacity(READ_BUF)));
+            let pending_ready = Arc::new(Condvar::new());
             let done_flag = Arc::new(AtomicBool::new(false));
 
             let reader_instance = instance.clone();
@@ -188,6 +189,7 @@ impl PtyManager {
 
             // Spawn flusher thread first (it references pending_buf and done_flag)
             let flusher_pending = pending_buf.clone();
+            let flusher_ready = pending_ready.clone();
             let flusher_done = done_flag.clone();
             let flusher_channel = on_data.clone();
             let flusher_id = id.clone();
@@ -200,6 +202,7 @@ impl PtyManager {
                 log::info!("[PTY {}] Flusher thread starting", flusher_id);
                 Self::flusher_loop(
                     flusher_pending,
+                    flusher_ready,
                     flusher_done,
                     flusher_broadcast,
                     flusher_output_log,
@@ -223,6 +226,7 @@ impl PtyManager {
                     exit_code_tracker,
                     terminal_id,
                     pending_buf,
+                    pending_ready,
                     done_flag,
                 );
             });
@@ -352,10 +356,12 @@ impl PtyManager {
 
             // Start reader + flusher threads
             let pending_buf = Arc::new(Mutex::new(Vec::with_capacity(READ_BUF)));
+            let pending_ready = Arc::new(Condvar::new());
             let done_flag = Arc::new(AtomicBool::new(false));
 
             // Spawn flusher thread first
             let flusher_pending = pending_buf.clone();
+            let flusher_ready = pending_ready.clone();
             let flusher_done = done_flag.clone();
             let flusher_channel = on_data.clone();
             let flusher_id = id.clone();
@@ -368,6 +374,7 @@ impl PtyManager {
                 log::info!("[PTY {}] Flusher thread starting", flusher_id);
                 Self::flusher_loop(
                     flusher_pending,
+                    flusher_ready,
                     flusher_done,
                     flusher_broadcast,
                     flusher_output_log,
@@ -392,6 +399,7 @@ impl PtyManager {
                     exit_code_tracker,
                     terminal_id,
                     pending_buf,
+                    pending_ready,
                     done_flag,
                 );
             });
@@ -429,6 +437,7 @@ impl PtyManager {
     /// Pushes raw bytes to pending_buf, handles overflow protection.
     /// Sets done_flag to true on EOF or error so flusher can finalize.
     /// ADR-002.5: Intercepts DA queries via DaFilter and responds directly to PTY writer.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn reader_loop(
         instance: Arc<TerminalInstance>,
         mut reader: Box<dyn Read + Send>,
@@ -436,6 +445,7 @@ impl PtyManager {
         exit_code_tracker: Arc<ExitCodeTracker>,
         terminal_id: String,
         pending_buf: Arc<Mutex<Vec<u8>>>,
+        pending_ready: Arc<Condvar>,
         done_flag: Arc<AtomicBool>,
     ) {
         let mut buffer = [0u8; READ_BUF];
@@ -486,6 +496,7 @@ impl PtyManager {
                     ) {
                         break;
                     }
+                    pending_ready.notify_one();
                 }
                 Err(e) => {
                     log::error!("[PTY {}] Error reading from PTY: {}", id, e);
@@ -494,8 +505,13 @@ impl PtyManager {
             }
         }
 
-        // Signal flusher that reader is done
-        done_flag.store(true, Ordering::Release);
+        // Signal flusher that reader is done. The store happens under the buffer
+        // lock: between the flusher's check and its wait, the notify would be lost.
+        {
+            let _pending = pending_buf.lock();
+            done_flag.store(true, Ordering::Release);
+        }
+        pending_ready.notify_one();
         instance.mark_exited();
 
         let exit_code = Self::child_exit_code(&instance, &id);
@@ -537,7 +553,9 @@ impl PtyManager {
     }
 
     /// ADR-002.3: Flusher thread — batched Channel output at FLUSH_INTERVAL.
-    /// Takes pending buffer via std::mem::take every 4ms and sends via binary channel.
+    /// Parks until the reader has output, takes it via std::mem::take and sends it
+    /// via binary channel, then waits FLUSH_INTERVAL so batches stay that far apart.
+    /// An idle terminal costs no wakeups.
     /// If on_data is None, skips sending (just drains).
     ///
     /// broadcast_tx: per-terminal broadcast channel. When present, each flushed
@@ -549,6 +567,7 @@ impl PtyManager {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn flusher_loop(
         pending_buf: Arc<Mutex<Vec<u8>>>,
+        pending_ready: Arc<Condvar>,
         done_flag: Arc<AtomicBool>,
         broadcast_tx: Arc<tokio::sync::broadcast::Sender<TerminalOutputChunk>>,
         output_log: Arc<RwLock<std::collections::VecDeque<TerminalOutputChunk>>>,
@@ -590,54 +609,39 @@ impl PtyManager {
         }
 
         loop {
-            std::thread::sleep(FLUSH_INTERVAL);
-
-            let chunk = match pending_buf.lock() {
-                Ok(mut guard) if !guard.is_empty() => Some(std::mem::take(&mut *guard)),
-                _ => None,
+            let data = {
+                let guard = pending_buf.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut guard = pending_ready
+                    .wait_while(guard, |pending| {
+                        pending.is_empty() && !done_flag.load(Ordering::Acquire)
+                    })
+                    .unwrap_or_else(PoisonError::into_inner);
+                std::mem::take(&mut *guard)
             };
 
-            if let Some(data) = chunk {
-                publish(
-                    data.clone(),
-                    &broadcast_tx,
-                    &output_log,
-                    &output_log_bytes,
-                    &next_output_seq,
-                );
+            // The wait ends with an empty buffer only once the reader is done,
+            // and the reader adds nothing after that.
+            if data.is_empty() {
+                break;
+            }
 
-                // Forward to Tauri frontend channel (may be None for detached terminals)
-                if let Some(ch) = channel_ref {
-                    if let Err(e) = ch.send(Response::new(data)) {
-                        log::error!("[PTY {}] Failed to send data via channel: {}", id, e);
-                    }
+            // The Tauri frontend channel may be None for detached terminals.
+            let for_channel = channel_ref.map(|ch| (ch, data.clone()));
+            publish(
+                data,
+                &broadcast_tx,
+                &output_log,
+                &output_log_bytes,
+                &next_output_seq,
+            );
+            if let Some((ch, data)) = for_channel {
+                if let Err(e) = ch.send(Response::new(data)) {
+                    log::error!("[PTY {}] Failed to send data via channel: {}", id, e);
                 }
             }
 
-            if done_flag.load(Ordering::Acquire) {
-                // One final broadcast of anything still buffered
-                if let Ok(mut guard) = pending_buf.lock() {
-                    if !guard.is_empty() {
-                        let final_data = std::mem::take(&mut *guard);
-                        publish(
-                            final_data.clone(),
-                            &broadcast_tx,
-                            &output_log,
-                            &output_log_bytes,
-                            &next_output_seq,
-                        );
-                        if let Some(ch) = channel_ref {
-                            if let Err(e) = ch.send(Response::new(final_data)) {
-                                log::error!(
-                                    "[PTY {}] Failed to send final data via channel: {}",
-                                    id,
-                                    e
-                                );
-                            }
-                        }
-                    }
-                }
-                break;
+            if !done_flag.load(Ordering::Acquire) {
+                std::thread::sleep(FLUSH_INTERVAL);
             }
         }
 

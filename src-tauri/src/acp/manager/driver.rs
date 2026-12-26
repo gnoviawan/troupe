@@ -92,11 +92,7 @@ pub(super) fn run_agent(
     for session_id in &active_sessions {
         host_plan_server.unregister_session(&agent_id.0, session_id);
     }
-    for permission in leaked {
-        let _ = permission.responder.respond(RequestPermissionResponse::new(
-            RequestPermissionOutcome::Cancelled,
-        ));
-    }
+    leaked.cancel_now();
     // Issue #411: resolve leaked questions as cancelled too (the connection is
     // gone, so responding may fail silently — the point is to not hold the
     // responders forever).
@@ -866,6 +862,8 @@ pub(super) async fn drive_connection(
                     preview: guard_context.preview.clone(),
                     draft: None,
                     always_asks: None,
+                    rule_id: None,
+                    beyond_offer: false,
                     state: crate::crew::requests::RequestState::Pending,
                     answer: None,
                     resolved_at: None,

@@ -353,6 +353,15 @@ fn a_question_goes_out_as_every_chats_answer_does_and_comes_back_when_refused() 
     let (call, payload) = sent.expect("the answer went out");
     assert_eq!(payload, json!({"agentId": "assistant", "questionId": "q1", "values": ["Rp 145.000, so Rp 116.000 on promo"]}));
     let error = WsError { code: "failed".into(), message: "no".into(), details: None };
+    // The host withdrew the question while the answer was out: a refusal does not bring it back.
+    let mut withdrawn = runtime_with(scene(crew::group_limit_scene), DESKTOP);
+    tap(&mut withdrawn, "crew-group-choice-q1-0");
+    update(&mut withdrawn, |s| {
+        s.session.chat.acp.note_request_closed("q1");
+        s.apply(Output::Reply { call, result: Err(error.clone()) });
+    });
+    assert!(!present(&withdrawn, "crew-group-question-q1"));
+
     update(&mut rt, |s| s.apply(Output::Reply { call, result: Err(error) }));
     assert!(present(&rt, "crew-group-question-q1"));
 }

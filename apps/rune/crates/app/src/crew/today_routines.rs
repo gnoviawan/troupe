@@ -6,6 +6,7 @@ use model::crew_handoffs::finished;
 use model::crew_routines::done_since;
 use rune::{El, col, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
@@ -37,6 +38,7 @@ pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
             .pt(140.0)
             .pb(24.0)
             .scroll(rune::ScrollSpec { stick_bottom: false })
+            .thin_bar(t)
     }
 }
 

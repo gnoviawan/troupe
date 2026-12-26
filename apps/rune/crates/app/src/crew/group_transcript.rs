@@ -16,6 +16,7 @@ use model::crew_rooms::{self, Item, Message, Reading, Turn};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
+use ui::ThinBar as _;
 use ui::markdown::{Hooks, LinkTarget, Mentions};
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
@@ -229,7 +230,8 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             let failed = s.crew_ui.rooms.group(&top).is_some_and(|room| room.older_failed);
             near && !failed && s.read_older_messages(&top)
         })
-        .child(content);
+        .child(content)
+        .thin_bar(t);
     let jump = s.session.chat.reader.is_away(&session).then(|| ui::chat::latest::scroll_to_latest::<State>(t, &session, 0));
     el().key("crew-group-transcript").w_full().grow(1.0).min_h(0.0).child(list).children(jump)
 }
