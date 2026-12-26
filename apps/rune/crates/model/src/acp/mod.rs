@@ -88,6 +88,7 @@ mod oneshot_reply;
 #[cfg(test)]
 mod oneshot_tests;
 mod picks;
+mod picks_on_the_way;
 mod plan;
 pub mod prompt;
 pub mod queries;
@@ -428,6 +429,9 @@ pub struct Book {
     /// The chats that were opened again (`reopen_selection`).
     #[serde(skip)]
     pub(crate) reopened: reopen_selection::Reopened,
+    /// The user's picks that wait for their answer (`picks_on_the_way`).
+    #[serde(skip)]
+    pub(crate) picks_on_the_way: picks_on_the_way::PicksOnTheWay,
     /// Launcher picks waiting for a heal of their chat to end.
     #[serde(skip)]
     pub(crate) launcher_waiting: Vec<(String, Option<switch::LauncherPicks>, launcher_options::LauncherCaller)>,
@@ -696,7 +700,8 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::ControlSet(command, reply) => {
             auth_retry::note_retry_succeeded(&command, &mut fx);
             let run = command.run();
-            state.on_control_set(command, reply, env, &mut fx);
+            state.on_control_set(command.clone(), reply, env, &mut fx);
+            state.pick_answered(&command, &mut fx);
             if let Some(run) = run {
                 state.on_run_command(run, None, &mut fx);
             }

@@ -286,6 +286,67 @@ fn a_heal_stops_when_the_launch_behind_it_gives_up() {
     assert_eq!(sets(&apply(&mut state, update("low", "dry"))), ["tone=\"warm\""]);
 }
 
+fn effort_and_tone(effort: &str, tone: &str) -> Value {
+    json!([select("effort", "thought_level", effort, &["low", "high"]), select("tone", "other", tone, &["dry", "warm"])])
+}
+
+/// The user picks a tone while a heal has set the effort and is about to set the tone (#3637): the
+/// heal ends there, and the one that runs after the answer starts from the pick.
+#[test]
+fn a_heal_under_way_gives_way_to_a_pick() {
+    let update = |effort: &str, tone: &str| {
+        event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": effort_and_tone(effort, tone) } }))
+    };
+    let mut state = chat(Value::Null, effort_and_tone("low", "dry"));
+    let read = find(&apply(&mut state, update("low", "dry")), |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("a read");
+    let healing = apply(&mut state, Event::ComposerOptionsRead(read, json!({ "configValues": { "effort": "high", "tone": "warm" } })));
+    assert_eq!(sets(&healing), ["effort=\"high\""]);
+    let picked = find(&apply(&mut state, event(json!({ "setConfigOption": ["s1", "tone", "dry"] }))), set_option).expect("the pick");
+    let set = find(&healing, set_option).expect("the heal's set");
+    assert_eq!(sets(&apply(&mut state, Event::ControlSet(set, None))), Vec::<String>::new(), "the pick is on its way");
+    assert_eq!(sets(&apply(&mut state, update("low", "dry"))), Vec::<String>::new(), "still");
+    assert_eq!(sets(&apply(&mut state, Event::ControlSet(picked, None))), ["effort=\"high\""], "the tone stays");
+}
+
+/// A favorite sets its model's effort and tone, and the user picks another tone in between.
+#[test]
+fn a_model_pick_leaves_an_option_set_meanwhile() {
+    let models = json!({ "currentModelId": "m1", "availableModels": [{ "modelId": "m1", "name": "M1" }] });
+    let mut state = chat(models, effort_and_tone("low", "dry"));
+    let picking = apply(&mut state, event(json!({ "pickModel": ["s1", "m1", { "effort": "high", "tone": "warm" }] })));
+    let set = find(&picking, set_option).expect("the effort");
+    apply(&mut state, event(json!({ "setConfigOption": ["s1", "tone", "dry"] })));
+    assert_eq!(sets(&apply(&mut state, Event::ControlSet(set, None))), Vec::<String>::new());
+}
+
+/// Two models are picked one after the other. The first one's values stop there, and don't count
+/// as set by hand for the second. The heal asked for meanwhile runs once the second is through.
+#[test]
+fn a_newer_model_pick_ends_the_older_ones_values_and_holds_the_heal() {
+    let models = |current: &str| json!({ "currentModelId": current, "availableModels": [{ "modelId": "m1", "name": "M1" }, { "modelId": "m2", "name": "M2" }] });
+    let mut state = chat(models("m1"), effort_and_tone("low", "dry"));
+    let first = apply(&mut state, event(json!({ "pickModel": ["s1", "m1", { "effort": "high", "tone": "warm" }] })));
+    let second = apply(&mut state, event(json!({ "pickModel": ["s1", "m2"] })));
+    let read = find(&second, |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("its values are read");
+    let update = event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": effort_and_tone("high", "dry") } }));
+    apply(&mut state, update);
+    // As an options update leaves it that came while a heal ran.
+    state.book.heal_rerun.insert("s1".into());
+    let asked = apply(&mut state, Event::ControlSet(find(&first, set_option).expect("the effort"), None));
+    assert_eq!(sets(&asked), Vec::<String>::new(), "the first pick is over");
+    assert!(state.book.heal_rerun.contains("s1"), "the heal still waits");
+
+    let saved = json!({ "modelValues": { "m2": { "tone": "warm" } } });
+    let setting = apply(&mut state, Event::ComposerOptionsRead(read, saved));
+    let model = find(&setting, |e| matches!(e, Effect::SetModel { .. })).expect("the second model");
+    apply(&mut state, Event::ControlSet(model, None));
+    let run = *state.book.latest_model_pick.get("s1").expect("the second pick runs");
+    let tone = apply(&mut state, Event::ReadvertiseWaitOver(run));
+    assert_eq!(sets(&tone), ["tone=\"warm\""]);
+    let over = apply(&mut state, Event::ControlSet(find(&tone, set_option).expect("the tone"), None));
+    assert!(find(&over, |e| matches!(e, Effect::ReadComposerOptions { .. })).is_some(), "the heal runs: {over:?}");
+}
+
 #[test]
 fn a_legacy_model_switch_from_the_host_is_not_healed_back() {
     let mut state = native();
