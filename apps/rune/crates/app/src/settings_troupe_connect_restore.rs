@@ -21,6 +21,7 @@ const LAUNCH_EXPIRED: &str = "The chat launch timed out and was not started.";
 
 /// React's `COPY_HINT`: the toast carries the Copy prompt action.
 pub(crate) const COPY_HINT: &str = "Your prompt could not be saved; use Copy prompt to keep it.";
+const CONTEXT_LOST: &str = "Its attached context could not be kept; add it again.";
 const COPY_PROMPT: &str = "Copy prompt";
 
 /// What an aborted launch put back (React's `KeptLaunch`): its text, its attachments
@@ -44,7 +45,7 @@ pub(crate) fn send_display_text(send: &ui::composer::Send) -> String {
 
 /// The prompt carried context besides its text (`intent.contextBlocks`): a block that is not
 /// text.
-pub(crate) fn send_had_context(send: &ui::composer::Send) -> bool {
+fn send_had_context(send: &ui::composer::Send) -> bool {
     match send {
         ui::composer::Send::Text { .. } => false,
         ui::composer::Send::Blocks { wire, display } => display
@@ -52,6 +53,22 @@ pub(crate) fn send_had_context(send: &ui::composer::Send) -> bool {
             .unwrap_or(wire)
             .iter()
             .any(|b| b["type"] != "text"),
+    }
+}
+
+/// Whether `intent`'s prompt carries context besides its text.
+pub(crate) fn intent_had_context(intent: &CrossHostLaunchIntent) -> bool {
+    send_had_context(&intent.send) || intent.source.as_ref().is_some_and(|s| !s.attachments.is_empty())
+}
+
+/// What the user has to copy or add again. None when nothing was lost.
+fn lost_message(kept: &KeptPrompt, had_context: bool) -> Option<String> {
+    let context_lost = had_context && !kept.context;
+    match (kept.recovery.is_some(), context_lost) {
+        (true, true) => Some(format!("{COPY_HINT} {CONTEXT_LOST}")),
+        (true, false) => Some(COPY_HINT.to_owned()),
+        (false, true) => Some(CONTEXT_LOST.to_owned()),
+        (false, false) => None,
     }
 }
 
@@ -65,18 +82,11 @@ pub(crate) fn expired_launch_message(kept: &KeptPrompt, had_context: bool) -> St
     if kept.text {
         return format!("{base} Your prompt was kept.");
     }
-    if kept.recovery.is_some() {
-        return if context_lost {
-            format!("{base} {COPY_HINT} Its attached context could not be kept; add it again.")
-        } else {
-            format!("{base} {COPY_HINT}")
-        };
+    if let Some(lost) = lost_message(kept, had_context) {
+        return format!("{base} {lost}");
     }
     if kept.context {
         return format!("{base} Its attached context was kept.");
-    }
-    if context_lost {
-        return format!("{base} Its attached context could not be kept; add it again.");
     }
     base.to_owned()
 }
@@ -165,8 +175,8 @@ impl State {
         };
         log::warn!("[troupe-connect] cross-computer switch ended before the launch: {why}");
         let kept = self.troupe_connect_put_back(&intent);
-        if kept.recovery.is_some() {
-            self.troupe_connect_abort_toast(COPY_HINT, &kept, true);
+        if let Some(lost) = lost_message(&kept, intent_had_context(&intent)) {
+            self.troupe_connect_abort_toast(&lost, &kept, true);
         }
     }
 
@@ -264,18 +274,23 @@ impl State {
         self.toasts.push(self.now, ui::overlay::ToastKind::Success, "Prompt copied", None);
     }
 
+    /// Forgets that a cross-computer intent started the current launch: the launch ends or its
+    /// chat opens. Whether its repository still has no project, and its attachments. None for any
+    /// other launch.
+    pub(crate) fn troupe_connect_take_intent_launch(&mut self) -> Option<(bool, Vec<Attachment>)> {
+        let seq = self.troupe_connect.intent_launch_seq.take()?;
+        let repo_pending = std::mem::take(&mut self.troupe_connect.intent_launch_repo_pending);
+        let attachments = std::mem::take(&mut self.troupe_connect.intent_launch_attachments);
+        (seq == self.session.composer.launch_seq).then_some((repo_pending, attachments))
+    }
+
     /// The prompt and attachments of the current launch when a cross-computer intent started
     /// it, with the project it goes back to: if the launch ends without a chat, they go back
     /// to a launcher here.
     pub(crate) fn troupe_connect_take_intent_launch_send(
         &mut self,
     ) -> Option<(ui::composer::Send, Option<String>, Vec<Attachment>)> {
-        let seq = self.troupe_connect.intent_launch_seq.take()?;
-        let repo_pending = std::mem::take(&mut self.troupe_connect.intent_launch_repo_pending);
-        let attachments = std::mem::take(&mut self.troupe_connect.intent_launch_attachments);
-        if seq != self.session.composer.launch_seq {
-            return None;
-        }
+        let (repo_pending, attachments) = self.troupe_connect_take_intent_launch()?;
         let launch = self.session.composer.launching.as_ref()?;
         let project = if repo_pending {
             None

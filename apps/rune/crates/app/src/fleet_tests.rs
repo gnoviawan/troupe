@@ -279,6 +279,7 @@ fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
         None,
         (
             ConnectControlAsk::MintRepoToken {
+                computer: LOCAL_HOST_ID.into(),
                 seq,
                 repo_full_name: "acme/new-service".into(),
                 base_branch: Some("main".into()),

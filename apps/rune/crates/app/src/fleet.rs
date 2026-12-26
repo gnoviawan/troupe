@@ -477,30 +477,19 @@ impl State {
     /// Hands each repository-token reply to the parked computer whose launch asked
     /// for it. The Connect inbox travels with the window, so the shown computer's
     /// `troupe_connect_tick` would drain it and drop a reply for another computer.
-    /// The shown computer keeps any reply its own launch matches: launch numbers
-    /// count per computer, so two computers can use the same one.
     fn route_parked_repo_tokens(&mut self) -> bool {
         use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox, push_inbox};
         let replies = drain_inbox(&self.troupe_connect.inbox);
         let mut routed = false;
         for reply in replies {
-            let owner = match &reply.0 {
-                ConnectControlAsk::MintRepoToken { seq, repo_full_name, .. }
-                    if !self.awaits_repo_token(*seq, repo_full_name) =>
-                {
-                    self.fleet
-                        .parked
-                        .iter()
-                        .find(|(_, p)| p.awaits_repo_token(*seq, repo_full_name))
-                        .map(|(id, _)| id.clone())
-                }
+            let asker = match &reply.0 {
+                ConnectControlAsk::MintRepoToken { computer, .. } => self.fleet.parked.remove_entry(computer),
                 _ => None,
             };
-            let Some(id) = owner else {
+            let Some((id, mut parked)) = asker else {
                 push_inbox(&self.troupe_connect.inbox, None, reply);
                 continue;
             };
-            let Some(mut parked) = self.fleet.parked.remove(&id) else { continue };
             self.trade_window(&mut parked);
             parked.troupe_connect_control_replied(reply.0, reply.1);
             self.trade_window(&mut parked);
@@ -508,13 +497,6 @@ impl State {
             routed = true;
         }
         routed
-    }
-
-    fn awaits_repo_token(&self, seq: u64, repo: &str) -> bool {
-        self.troupe_connect
-            .pending_repo_prep
-            .as_ref()
-            .is_some_and(|p| p.seq == seq && p.repo_full_name == repo)
     }
 
     /// The part of `poll` a computer that is not shown still needs: its links,

@@ -11,7 +11,7 @@ use crate::settings_troupe_connect::{
     ConnectFetch, PendingRepoPrep, WaitingWorkspaceLaunch,
 };
 use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox};
-use crate::settings_troupe_connect_restore::{expired_launch_message, send_had_context};
+use crate::settings_troupe_connect_restore::{expired_launch_message, intent_had_context};
 #[cfg(target_arch = "wasm32")]
 use crate::settings_troupe_connect_api::{
     ConnectApiError, parse_connect_response, push_inbox,
@@ -429,7 +429,6 @@ impl State {
     ) {
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
             seq,
-            repo_full_name: repo_full_name.to_owned(),
             base_branch: base_branch.map(str::to_owned),
             make_worktree,
             worktree_base,
@@ -443,6 +442,7 @@ impl State {
             )];
             self.troupe_connect_control_send(
                 ConnectControlAsk::MintRepoToken {
+                    computer: self.host_switcher.active_host_id.clone(),
                     seq,
                     repo_full_name: repo_full_name.to_owned(),
                     base_branch: base_branch.map(str::to_owned),
@@ -674,16 +674,15 @@ impl State {
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
-            let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
-            let had_context = send_had_context(&intent.send) || !attachments.is_empty();
             // A browser's one `State` is the destination by now, not the computer the Send left.
             let kept = if self.host_switcher.is_desktop {
                 self.troupe_connect_put_back(&intent)
             } else {
                 let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
+                let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
                 self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments)
             };
-            let message = expired_launch_message(&kept, had_context);
+            let message = expired_launch_message(&kept, intent_had_context(&intent));
             self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);
         }

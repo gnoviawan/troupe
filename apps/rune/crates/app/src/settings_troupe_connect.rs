@@ -63,7 +63,6 @@ pub enum ConnectFetch {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingRepoPrep {
     pub seq: u64,
-    pub repo_full_name: String,
     pub base_branch: Option<String>,
     pub make_worktree: bool,
     pub worktree_base: Option<String>,

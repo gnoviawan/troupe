@@ -427,11 +427,15 @@ impl State {
                 }
             }
             ConnectControlAsk::MintRepoToken {
+                computer,
                 seq,
                 repo_full_name,
                 base_branch,
             } => {
-                if seq != self.session.composer.launch_seq || self.session.composer.launching.is_none() {
+                if computer != self.host_switcher.active_host_id
+                    || seq != self.session.composer.launch_seq
+                    || self.session.composer.launching.is_none()
+                {
                     return;
                 }
                 let clone_token = result.ok().and_then(|v| {
