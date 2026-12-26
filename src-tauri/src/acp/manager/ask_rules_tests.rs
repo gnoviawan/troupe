@@ -141,6 +141,7 @@ fn a_session_that_is_closing_did_not_refuse_the_rules() {
         why("ACP_REOPEN_TURN_ACTIVE: session s"),
         NoAskRules::Reopening
     );
+    assert_eq!(why("ACP_CHAT_MOVING: session s"), NoAskRules::Reopening);
     let failed = "the agent did not answer";
     assert_eq!(why(failed), NoAskRules::NotReopened(failed.to_string()));
 }

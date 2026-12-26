@@ -45,10 +45,11 @@ def chunk(text, sid="mock-1"):
 # the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
 # no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
 # starts with the first mode and those values again, and while the file
-# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
-# the first resume a second after the next one, and with MOCK_LOAD_LATE=1 so
-# each load. With MOCK_REQUEST_LOG each request that opens or closes a session,
-# or sets its mode or an option, is added to that file, one per line.
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=<n> it
+# answers resume number <n> a second after the next one, or refuses it when that
+# file exists by then, and with MOCK_LOAD_LATE=1 so each load. With
+# MOCK_REQUEST_LOG each request that opens or closes a session, or sets its mode
+# or an option, is added to that file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -89,7 +90,7 @@ auth = None
 client_caps = {}
 sessions = 0
 late_resumes = []
-resumes_late = os.environ.get("MOCK_RESUME_LATE") == "1"
+until_late = int(os.environ.get("MOCK_RESUME_LATE", "0"))
 elicit_prompt = None
 for line in sys.stdin:
     line = line.strip()
@@ -410,8 +411,8 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
     elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
           and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
-        if resumes_late:
-            resumes_late = False
+        until_late -= 1
+        if until_late == 0:
             late_resumes.append(rid)
             continue
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
@@ -421,7 +422,10 @@ for line in sys.stdin:
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
         if late_resumes:
             time.sleep(1)
-            send({"jsonrpc": "2.0", "id": late_resumes.pop(), "result": controls()})
+            refused = {"error": {"code": -32603, "message": "mock resume refused"}}
+            if not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", "")):
+                refused = {"result": controls()}
+            send(dict({"jsonrpc": "2.0", "id": late_resumes.pop()}, **refused))
     elif method == "session/load" and os.environ.get("MOCK_LOAD_LATE") == "1":
         late_resumes.append(rid)
     elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":

@@ -27,6 +27,7 @@ use agent_client_protocol::schema::v1::Meta;
 use serde_json::{json, Value};
 
 use super::gates::{summarized_thinking_meta, with_headless_options, AgentRuntimeProfile};
+use super::reopen_gate::{Picks, ACP_CHAT_MOVING};
 use super::*;
 use crate::acp::approval_reach::{is_mode_id, is_mode_option, mode_reach_on, PARTLY, SELF_REVIEW};
 use crate::acp::session::ToolAllowlist;
@@ -184,17 +185,17 @@ impl std::fmt::Debug for BackgroundWork {
 pub(crate) enum NoAskRules {
     /// It still does this in the background, and a reopen would stop it.
     Working(BackgroundWork),
-    /// It is being closed, or another reopen of it, which a stopped turn began,
-    /// ends after this one.
+    /// It is being closed, another agent takes its chat, or another reopen of it,
+    /// which a stopped turn began, ends after this one.
     Reopening,
     NotReopened(String),
 }
 
 impl From<String> for NoAskRules {
     fn from(error: String) -> Self {
-        // The driver takes no reopen of a session that is closing or busy.
+        // No reopen of a session that is closing, busy or goes to another agent.
         let is = |code: &str| error.starts_with(code);
-        if is("ACP_SESSION_CLOSING") || is("ACP_REOPEN_TURN_ACTIVE") {
+        if is("ACP_SESSION_CLOSING") || is("ACP_REOPEN_TURN_ACTIVE") || is(ACP_CHAT_MOVING) {
             Self::Reopening
         } else {
             Self::NotReopened(error)
@@ -215,6 +216,22 @@ struct LostOption {
     id: String,
     is_model: bool,
     value: ConfigOptionValue,
+}
+
+impl Lost {
+    /// Someone set `value` for the option `id`, which the reopen may undo.
+    fn replace(&mut self, id: &str, value: &ConfigOptionValue) {
+        let kept = self.options.iter_mut().filter(|option| option.id == id);
+        kept.for_each(|option| option.value = value.clone());
+    }
+
+    fn replace_picked(&mut self, picks: &Picks) {
+        for (id, value) in picks.all() {
+            if let Ok(value) = ConfigOptionValue::from_json(&value) {
+                self.replace(&id, &value);
+            }
+        }
+    }
 }
 
 impl AcpManager {
@@ -271,11 +288,16 @@ impl AcpManager {
         let mut rules = has;
         let mut starts_with = None;
         if has != wanted {
+            let mark = self.begin_in_place(agent, chat)?;
+            let picks = mark.picks.clone();
             let kept = self.lost_in_reopen.lock().get(chat).cloned();
             self.note_lost(chat).await?;
+            // It may have read the options before the latest pick.
+            self.change_lost(chat, |lost| lost.replace_picked(&picks));
             let started = std::time::Instant::now();
-            match self.reopen_with(agent, chat, wanted).await {
+            match self.reopen_with(agent, chat, wanted, mark).await {
                 Ok(outcome) => {
+                    self.change_lost(chat, |lost| lost.replace_picked(&picks));
                     log::info!(
                         "[acp] session {} reopened in {} ms to ask about {wanted:?}, was {has:?}",
                         crate::logging::redact_session_id(&chat.0),
@@ -289,6 +311,10 @@ impl AcpManager {
                 }
                 Err(error) => {
                     // The record still has what the session had.
+                    let kept = kept.map(|mut lost| {
+                        lost.replace_picked(&picks);
+                        lost
+                    });
                     self.put_lost(chat, kept);
                     if !error.starts_with(ACP_SESSION_WORKING) {
                         return Err(error.into());
@@ -316,9 +342,8 @@ impl AcpManager {
         agent: &AgentId,
         chat: &SessionId,
         ask_rules: AskRules,
+        mark: ReopenMark,
     ) -> Result<SessionReopenOutcome, String> {
-        // Not behind the chat's reopen gate: an account move holds that until
-        // the turn this is for has started.
         let recipe = self
             .launch_recipe(chat)
             .ok_or("the host has no launch recipe for this chat")?;
@@ -337,7 +362,7 @@ impl AcpManager {
             additional_directories,
             mcp_servers,
             ask_rules,
-            reopen_held: true,
+            mark: Arc::new(mark),
             reply,
         })
         .await;
@@ -406,38 +431,54 @@ impl AcpManager {
         };
     }
 
-    /// Something of `chat` was set, so a reopen no longer brings back what it
-    /// was before.
-    fn forget_lost(&self, chat: &SessionId, forget: impl FnOnce(&mut Lost)) {
+    fn change_lost(&self, chat: &SessionId, change: impl FnOnce(&mut Lost)) {
         let mut all = self.lost_in_reopen.lock();
         let Some(lost) = all.get_mut(chat) else {
             return;
         };
-        forget(lost);
+        change(lost);
         if lost.mode.is_none() && lost.options.is_empty() {
             all.remove(chat);
         }
     }
 
     pub(super) fn mode_was_set(&self, chat: &SessionId) {
-        self.forget_lost(chat, |lost| lost.mode = None);
+        self.change_lost(chat, |lost| lost.mode = None);
     }
 
-    pub(super) fn option_was_set(&self, chat: &SessionId, id: &str) {
+    /// The option `id` of `chat` was set, so a reopen no longer brings back what
+    /// it was before. It brings back `undone`, a value that was set while the
+    /// host reopens the chat.
+    pub(super) fn option_was_set(
+        &self,
+        chat: &SessionId,
+        id: &str,
+        undone: Option<&ConfigOptionValue>,
+    ) {
         if is_mode_id(id) {
             self.mode_was_set(chat);
         }
-        self.forget_lost(chat, |lost| lost.options.retain(|option| option.id != id));
+        self.change_lost(chat, |lost| match undone {
+            Some(value) => lost.replace(id, value),
+            None => lost.options.retain(|option| option.id != id),
+        });
     }
 
-    pub(super) fn model_was_set(&self, chat: &SessionId) {
-        self.forget_lost(chat, |lost| lost.options.retain(|option| !option.is_model));
+    /// The same for the model.
+    pub(super) fn model_was_set(&self, chat: &SessionId, undone: Option<&str>) {
+        self.change_lost(chat, |lost| match undone {
+            Some(model) => {
+                let kept = lost.options.iter_mut().filter(|option| option.is_model);
+                kept.for_each(|option| option.value = ConfigOptionValue::Text(model.to_string()));
+            }
+            None => lost.options.retain(|option| !option.is_model),
+        });
     }
 
     /// Another agent process has `chat` and gets its options from
     /// `option_restore`, which knows the lost ones ([`Self::controls_of`]).
     pub(super) fn options_moved(&self, chat: &SessionId) {
-        self.forget_lost(chat, |lost| lost.options.clear());
+        self.change_lost(chat, |lost| lost.options.clear());
     }
 
     /// Set the options a reopen in place lost. `now` is what the session starts
@@ -468,7 +509,7 @@ impl AcpManager {
                     ),
                 }
             }
-            self.option_was_set(chat, &id);
+            self.option_was_set(chat, &id, None);
         }
     }
 }

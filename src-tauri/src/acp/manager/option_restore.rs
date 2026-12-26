@@ -131,35 +131,43 @@ impl AcpManager {
     }
 }
 
-/// The options `session_id` is recorded with. `None` also when the disk takes
-/// too long: then all that the agent reports is news.
+/// The options `session_id` is recorded with. While the disk is too slow to
+/// write out the newest ones, those it has. `None` also when they cannot be
+/// read: then all that the agent reports is news.
 pub(super) async fn recorded_options(
     persistence: Option<&Arc<SessionPersistence>>,
     session_id: &str,
 ) -> Option<Value> {
     let persistence = persistence?;
-    let read = async {
-        let _ = persistence.flush_session(session_id).await;
-        persistence.last_controls_async(session_id).await
-    };
-    let controls = timeout(RECORD_WAIT, read).await.ok()?;
-    controls.ok().flatten()?.config_options
+    let _ = timeout(RECORD_WAIT, persistence.flush_session(session_id)).await;
+    let read = persistence.last_controls_async(session_id);
+    match timeout(RECORD_WAIT, read).await {
+        Ok(Ok(controls)) => controls?.config_options,
+        Ok(Err(SessionPersistenceError::SessionNotFound)) => None,
+        _ => {
+            let chat = crate::logging::redact_session_id(session_id);
+            log::warn!("[acp] chat {chat} reopens although its options could not be read");
+            None
+        }
+    }
 }
 
 /// The agent answered a reopen. Where it has other approval options than
 /// `recorded` before, publish them, so that nobody goes by the old ones. The
-/// other options stay as recorded: they come back ([`AcpManager::restore_options`]).
+/// other options stay as recorded, or as set during the reopen (`picks`): they
+/// come back ([`AcpManager::restore_options`]).
 pub(super) fn publish_approval_options(
     sinks: &[Arc<dyn EventSink>],
     agent_id: &AgentId,
     session_id: &SessionId,
     recorded: Option<Value>,
+    picks: &[(String, Value)],
     reported: Option<&[SessionConfigOption]>,
 ) {
     let Some(reported) = reported else {
         return;
     };
-    let Some(options) = with_approval_of(&json!(reported), recorded) else {
+    let Some(options) = with_approval_of(&json!(reported), recorded, picks) else {
         return;
     };
     let options = serde_json::from_value(options);
@@ -176,12 +184,23 @@ pub(super) fn publish_approval_options(
     );
 }
 
-/// `recorded` with the approval options of `reported`; `None` when it has them.
-fn with_approval_of(reported: &Value, recorded: Option<Value>) -> Option<Value> {
+/// `recorded` with the `picks` and the approval options of `reported`; `None`
+/// when it has those.
+fn with_approval_of(
+    reported: &Value,
+    recorded: Option<Value>,
+    picks: &[(String, Value)],
+) -> Option<Value> {
     let approval = reported.as_array()?.iter();
     let approval: Vec<&Value> = approval.filter(|now| decides_approval(now)).collect();
-    let Some(Value::Array(mut options)) = recorded else {
+    let Some(mut recorded) = recorded.filter(Value::is_array) else {
         return (!approval.is_empty()).then(|| reported.clone());
+    };
+    for (id, value) in picks {
+        set_current(&mut recorded, id, value.clone());
+    }
+    let Value::Array(mut options) = recorded else {
+        return None;
     };
     let mut differs = false;
     for now in approval {
