@@ -238,14 +238,32 @@ fn a_launch_target_stays_with_the_computer_it_was_picked_on() {
 }
 
 #[test]
-fn signing_out_forgets_a_launch_target_picked_on_a_parked_computer() {
+fn a_launch_target_that_left_the_account_while_its_computer_was_parked_is_dropped() {
     let mut s = with_launch_target();
     s.focus(fresh("host-b"));
 
-    s.troupe_connect_clear_session_state();
+    s.troupe_connect.model.fleet_hosts.clear();
+    s.troupe_connect.remote_connect_repos.clear();
     assert!(s.focus_parked(LOCAL_HOST_ID));
 
     assert_eq!(s.launch_workspace("p-a", None), None, "no computer or repository left to pick");
+}
+
+#[test]
+fn signing_out_forgets_a_launch_target_picked_on_a_parked_computer() {
+    let mut s = with_launch_target();
+    let hosts = s.troupe_connect.model.fleet_hosts.clone();
+    let repos = s.troupe_connect.remote_connect_repos.clone();
+    s.focus(fresh("host-b"));
+
+    s.troupe_connect_clear_session_state();
+    // Signing in again lists the same computer and repository.
+    s.troupe_connect.model.fleet_hosts = hosts;
+    s.troupe_connect.remote_connect_repos = repos;
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+
+    let strip = launcher_strip(&s);
+    assert_eq!((strip.computer, strip.repo), (None, None));
 }
 
 #[test]
