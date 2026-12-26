@@ -491,11 +491,10 @@ impl State {
                 session_id: id.clone(),
             });
         }
-        let keep_transcript = self
-            .sessions
-            .get(&id)
-            .is_some_and(|session| session.status != SessionStatus::Error)
-            && self.book.open_chat_tabs.contains(&id);
+        // A crashed chat keeps it too (#3570): emptied, it showed only the
+        // error, and its next prompt counted as its first and renamed it.
+        let keep_transcript =
+            self.sessions.contains_key(&id) && self.book.open_chat_tabs.contains(&id);
         if keep_transcript {
             self.drop_session_bookkeeping(&id, true);
         } else if self.sessions.contains_key(&id) {

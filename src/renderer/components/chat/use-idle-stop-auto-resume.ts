@@ -10,6 +10,10 @@ import { isResumeFailureError } from '@/stores/acp-store/helpers'
 export const AUTO_RESUME_FAILED_QUEUED_TOAST =
   'Could not resume this chat. Your message is still queued — use Resume chat.'
 
+/** The same for a crashed chat, which has no Resume chat button. */
+export const CRASH_RESUME_FAILED_QUEUED_TOAST =
+  'Could not reopen this chat. Your message is still queued and goes out once the chat reopens.'
+
 /**
  * Reason recorded (as `Resume failed: <reason>`) when the automatic resume
  * settles without reconnecting and the store wrote no resume error itself.
@@ -34,6 +38,8 @@ interface UseIdleStopAutoResumeArgs {
   session: AcpSession | null | undefined
   hasHistoryEntry: boolean
   hasDiscoveredReopenContext: boolean
+  /** The chat's agent crashed or was retired: a prompt cannot reach it. */
+  isAgentGone: boolean
   isOpeningHistory: boolean
   isRestoringChat: boolean
   isLaunchingSession: boolean
@@ -60,7 +66,8 @@ interface IdleStopAutoResume {
   autoResumeActive: boolean
   /**
    * Start the automatic resume (first keystroke into an empty draft, or a
-   * send). One automatic attempt per stop; never on view alone.
+   * send). One automatic attempt per stop; never on view alone. A crashed
+   * chat keeps its error notice and resumes on a send only (#3570).
    */
   startAutoResume: () => void
 }
@@ -84,6 +91,7 @@ export function useIdleStopAutoResume({
   session,
   hasHistoryEntry,
   hasDiscoveredReopenContext,
+  isAgentGone,
   isOpeningHistory,
   isRestoringChat,
   isLaunchingSession,
@@ -116,6 +124,14 @@ export function useIdleStopAutoResume({
     lastError !== CODEX_CLI_SIGNED_OUT_MESSAGE &&
     !isResumeFailureError(lastError) &&
     !autoResumeFailed
+  // A failed launch has its own Retry, which relaunches it.
+  const isCrashed =
+    status === 'error' &&
+    isAgentGone &&
+    !session?.launchConfigId &&
+    hasHistoryEntry &&
+    !hasDiscoveredReopenContext &&
+    !isLaunchingSession
   // A failed attempt keeps the bypass only for the tail of its own restore
   // mark (the store holds it ≥400 ms); a manual Resume chat after that shows
   // the normal preload.
@@ -150,7 +166,11 @@ export function useIdleStopAutoResume({
           storeRecorded ? 'resume error' : 'no live agent'
         }; ${queuedCount} queued); manual Resume chat offered`
       })
-      if (queuedCount > 0) toast.error(AUTO_RESUME_FAILED_QUEUED_TOAST)
+      if (queuedCount > 0) {
+        toast.error(
+          status === 'error' ? CRASH_RESUME_FAILED_QUEUED_TOAST : AUTO_RESUME_FAILED_QUEUED_TOAST
+        )
+      }
       return
     }
     if (live.restoreTail && !isRestoringChat) commit({ ...live, restoreTail: false })
@@ -167,9 +187,11 @@ export function useIdleStopAutoResume({
   ])
 
   const startAutoResume = useCallback(() => {
-    if (!isResumableStop) return
-    // One automatic attempt per stop.
-    if (attemptRef.current?.sessionId === sessionId) return
+    if (!isResumableStop && !isCrashed) return
+    // One automatic attempt per stop. Only a send resumes a crashed chat, so
+    // the next one tries again: without an open it would go to the dead agent.
+    const last = attemptRef.current
+    if (last?.sessionId === sessionId && !(isCrashed && last.phase === 'failed')) return
     const token = ++nextTokenRef.current
     if (isOpeningHistory) {
       // An open is already in flight (e.g. a sidebar click): track it instead
@@ -196,7 +218,7 @@ export function useIdleStopAutoResume({
     // A rejection already lands in `lastError` (store) and keeps any queued
     // prompt queued; the effect above derives the failure.
     void openHistorySession(sessionId).then(settle, settle)
-  }, [isResumableStop, isOpeningHistory, openHistorySession, sessionId, commit])
+  }, [isResumableStop, isCrashed, isOpeningHistory, openHistorySession, sessionId, commit])
 
   return { isResumableStop, autoResumeActive, startAutoResume }
 }

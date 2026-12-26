@@ -642,6 +642,15 @@ impl State {
                 self.resolve_create(create, session_id, env, fx);
             }
             for session_id in std::mem::take(&mut self.book.history.flush) {
+                // Still in error: the open failed before the chat got a new agent, so it
+                // names its dead one and the prompt waits for the next open.
+                if self
+                    .sessions
+                    .get(&session_id)
+                    .is_some_and(|s| s.status == SessionStatus::Error)
+                {
+                    continue;
+                }
                 self.flush_next_queued_prompt(&session_id, env, fx);
             }
             let redirected = std::mem::take(&mut self.book.history.redirected);
