@@ -333,3 +333,25 @@ fn requests_held_for_one_relay_are_asked_again_when_the_route_moves_to_another()
     host.fetched();
     assert_eq!(host.asked("/a"), [SECOND]);
 }
+
+#[test]
+fn a_relay_the_link_left_cannot_refuse_the_direct_address() {
+    use crate::host::Host;
+    const RELAY: &str = "https://relay.example.com/v1/relay/host-1";
+    const LAN: &str = "http://192.168.1.20:8080";
+    let mut host = Host::quiet_for("host-1", RELAY);
+    host.set_plaintext_http(PlaintextHttp::Unknown);
+    host.request(HttpRequest::get("/a"), Fetch::FolderEmpty("/a".into()));
+    let probe = host.probe_tag();
+
+    host.move_to(LAN);
+    host.set_plaintext_http(PlaintextHttp::Allowed);
+    // The relay answers the probe and a request sent to it only now.
+    for late in [probe, Fetch::FolderEmpty("/b".into())] {
+        host.answer((late, refused(403, E2EE_ONLY_CODE)));
+    }
+    host.fetched();
+
+    host.request(HttpRequest::get("/c"), Fetch::FolderEmpty("/c".into()));
+    assert_eq!(host.asked("/c"), [LAN]);
+}

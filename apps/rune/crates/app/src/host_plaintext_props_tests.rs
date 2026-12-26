@@ -24,7 +24,8 @@
 //!
 //! One consequence is also checked on the output alone: no workspace request is sent while an
 //! `E2EE_ONLY` refusal from the relay stands, that is within 30 s of it with nothing since that
-//! allowed the route.
+//! allowed the route. A route set `Allowed` is no relay, so such a refusal there comes from a
+//! relay that the link left, and changes nothing.
 
 use client::http::{HttpError, HttpRequest};
 use proptest::prelude::*;
@@ -209,6 +210,7 @@ enum Did {
 /// The documented rules.
 struct Model {
     verdict: PlaintextHttp,
+    is_direct: bool,
     held: Vec<String>,
     probing: bool,
     allowed_until: Option<f64>,
@@ -224,6 +226,7 @@ impl Model {
     fn new() -> Self {
         Self {
             verdict: PlaintextHttp::Allowed,
+            is_direct: false,
             held: Vec::new(),
             probing: false,
             allowed_until: None,
@@ -253,6 +256,7 @@ impl Model {
 
     fn set(&mut self, verdict: PlaintextHttp) -> Vec<String> {
         self.verdict = verdict;
+        self.is_direct = verdict == PlaintextHttp::Allowed;
         self.refused_by_edge = false;
         self.refused_until = None;
         self.allowed_until = None;
@@ -263,7 +267,7 @@ impl Model {
     }
 
     fn learn(&mut self, answer: Answer, now: f64) {
-        if answer == Answer::E2eeOnly {
+        if answer == Answer::E2eeOnly && !self.is_direct {
             self.verdict = PlaintextHttp::Refused;
             self.refused_by_edge = true;
             self.refused_until = Some(now + TTL_MS);
@@ -457,7 +461,11 @@ proptest! {
             match step {
                 Step::Learn(Answer::E2eeOnly)
                 | Step::Stale(Answer::E2eeOnly)
-                | Step::Settle(Answer::E2eeOnly) => refused_at = Some(now),
+                | Step::Settle(Answer::E2eeOnly)
+                    if !model.is_direct =>
+                {
+                    refused_at = Some(now);
+                }
                 Step::Settle(Answer::Ok) if gate.verdict() == PlaintextHttp::Allowed => {
                     refused_at = None;
                 }
