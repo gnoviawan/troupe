@@ -132,7 +132,7 @@ impl Host {
     /// Where the page's error reporter sends its reports (`client::report_target`).
     pub fn publish_report_target(&self) {
         let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
-        client::report_target::publish(self.address(), plaintext);
+        client::report_target::publish(&self.config.base_url, self.address(), plaintext);
     }
 
     /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,

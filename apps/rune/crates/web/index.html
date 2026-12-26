@@ -1551,8 +1551,8 @@ function installErrorReporter(page) {
         try {
             finish(unsent().filter((report) => !datable(report)));
             while (host?.headers) {
-                const { base, headers } = host;
-                const report = unsent().find((kept) => kept.base === null || kept.base === base);
+                const { base, headers, computer } = host;
+                const report = unsent().find((kept) => kept.base === null || kept.base === computer);
                 if (!report) break;
                 const { at, openedAt: opened, base: _, ...error } = report;
                 const { status, body } = await send(`${base}/log/frontend-error`, headers, {
@@ -1596,7 +1596,7 @@ function installErrorReporter(page) {
             // After Back or in a restored tab the browser shows its stored copy, which can be from
             // before an update of the host.
             openedAt: loadType === 'back_forward' ? undefined : openedAt,
-            base: host?.base ?? null,
+            base: host?.computer ?? null,
         }];
         while (reports.length > maxUnsent) {
             const oldest = reports.findIndex((kept) => kept.source !== 'rune.panic');
@@ -1654,9 +1654,12 @@ function installErrorReporter(page) {
         uncaught('unhandledrejection', event.reason, 'unhandled rejection')));
 
     global.troupeErrorReporter = {
-        // `headers` is null while the host has not accepted a request yet.
-        target(base, headers) {
-            host = { base: base.replace(/\/+$/, ''), headers };
+        // `headers` is null while the host has not accepted a request yet. `computer` is the
+        // address the computer was opened at: its reports are kept under it, so they still go when
+        // the computer is reached at another one.
+        target(base, headers, computer = base) {
+            const trimmed = (url) => url.replace(/\/+$/, '');
+            host = { base: trimmed(base), headers, computer: trimmed(computer) };
             if (unsent().length > 0) void flush();
         },
     };
