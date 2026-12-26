@@ -157,6 +157,38 @@ async fn an_agent_takes_a_chat_once_a_reopen_in_place_is_over() {
     assert_eq!(start.elapsed().as_secs(), 60);
 }
 
+#[tokio::test]
+async fn a_closed_chat_is_free_although_its_reopen_still_runs() {
+    let manager = AcpManager::new(vec![]);
+    let (old, new, s1) = (agent("old"), agent("new"), chat());
+    let _late = manager.begin_in_place(&old, &s1).unwrap();
+    manager.reopen_gates.closed_on(&new, &s1);
+    assert!(manager.is_reopening(&s1), "another agent closed its copy");
+    manager.reopen_gates.closed_on(&old, &s1);
+    let takes = tokio::time::timeout(SETTLE, manager.begin_taking(&new, &s1));
+    assert!(takes.await.is_ok(), "nothing to wait for");
+}
+
+#[tokio::test]
+async fn what_is_set_counts_from_the_start_of_a_reopen_in_place() {
+    let manager = AcpManager::new(vec![]);
+    let (one, two, s1) = (agent("one"), agent("two"), chat());
+    let note = |agent: &AgentId, value: &str| {
+        let value = serde_json::json!(value);
+        manager.reopen_gates.note_pick(agent, &s1, "effort", &value)
+    };
+    assert!(!note(&one, "low"));
+    let first = manager.begin_in_place(&one, &s1).unwrap();
+    assert!(note(&one, "medium"));
+    let second = manager.begin_in_place(&one, &s1).unwrap();
+    assert!(note(&one, "high") && !note(&two, "low"));
+    let picked = |value: &str| ("effort".to_string(), serde_json::json!(value));
+    assert_eq!(first.picks.all(), [picked("medium"), picked("high")]);
+    assert_eq!(second.picks.all(), [picked("high")]);
+    drop((first, second));
+    assert!(!note(&one, "low"));
+}
+
 /// A caller may go away while it waits.
 #[tokio::test]
 async fn a_dropped_wait_leaves_no_mark() {

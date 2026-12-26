@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use parking_lot::Mutex;
-use serde_json::Value;
 
 use super::background_commands::CommandState;
 use super::DriverState;
@@ -14,27 +13,14 @@ use crate::acp::manager::{AskRules, BackgroundWork, ACP_SESSION_WORKING};
 pub(crate) struct HeldReopen {
     state: Arc<Mutex<DriverState>>,
     session_id: String,
-    picks: Picks,
-}
-
-/// The options that were set in a session while the host reopens it, the oldest
-/// first, each by its id. The agent may start the session anew without them.
-#[derive(Clone, Default)]
-pub(crate) struct Picks(Arc<Mutex<Vec<(String, Value)>>>);
-
-impl Picks {
-    pub(crate) fn all(&self) -> Vec<(String, Value)> {
-        self.0.lock().clone()
-    }
 }
 
 impl HeldReopen {
     /// Refused with [`ACP_SESSION_WORKING`] while the agent does something that
-    /// a reopen would stop. What is set meanwhile goes to `picks`.
+    /// a reopen would stop.
     pub(crate) fn try_new(
         state: Arc<Mutex<DriverState>>,
         session_id: String,
-        picks: Picks,
     ) -> Result<Self, String> {
         {
             let mut state = state.lock();
@@ -46,23 +32,18 @@ impl HeldReopen {
             if !state.background_work(&session_id).is_none() {
                 return Err(format!("{ACP_SESSION_WORKING}: session {session_id}"));
             }
-            let reopens = state.held_reopens.entry(session_id.clone()).or_default();
-            reopens.push(picks.clone());
+            *state.held_reopens.entry(session_id.clone()).or_default() += 1;
         }
-        Ok(Self {
-            state,
-            session_id,
-            picks,
-        })
+        Ok(Self { state, session_id })
     }
 }
 
 impl Drop for HeldReopen {
     fn drop(&mut self) {
         let mut state = self.state.lock();
-        if let Some(reopens) = state.held_reopens.get_mut(&self.session_id) {
-            reopens.retain(|picks| !Arc::ptr_eq(&picks.0, &self.picks.0));
-            if reopens.is_empty() {
+        if let Some(count) = state.held_reopens.get_mut(&self.session_id) {
+            *count -= 1;
+            if *count == 0 {
                 state.held_reopens.remove(&self.session_id);
             }
         }
@@ -70,18 +51,6 @@ impl Drop for HeldReopen {
 }
 
 impl DriverState {
-    /// The agent took `value` for the option `id`. Answers whether the host
-    /// reopens the session now, which may undo that.
-    pub(crate) fn note_pick(&self, session_id: &str, id: &str, value: &Value) -> bool {
-        let Some(reopens) = self.held_reopens.get(session_id) else {
-            return false;
-        };
-        for picks in reopens {
-            picks.0.lock().push((id.to_string(), value.clone()));
-        }
-        true
-    }
-
     pub(crate) fn set_ask_rules(&mut self, session_id: &str, rules: AskRules) {
         self.ask_rules.insert(session_id.to_string(), rules);
     }

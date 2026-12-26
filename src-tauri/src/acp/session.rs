@@ -45,7 +45,7 @@ mod turn_models;
 mod unprompted;
 pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
-pub(crate) use ask_rules::{HeldReopen, Picks};
+pub(crate) use ask_rules::HeldReopen;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
 pub(crate) use drained::{
@@ -226,8 +226,8 @@ pub(crate) struct DriverState {
     turn_models: turn_models::TurnModels,
     /// What each session was opened to ask about.
     ask_rules: HashMap<String, crate::acp::manager::AskRules>,
-    /// The reopens of a live session that are on their way (`HeldReopen`).
-    held_reopens: HashMap<String, Vec<Picks>>,
+    /// How many reopens of a live session are on their way (`HeldReopen`).
+    held_reopens: HashMap<String, usize>,
 }
 
 /// State of one session's replay window: how many reopens are in flight and

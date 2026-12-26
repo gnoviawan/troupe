@@ -735,8 +735,7 @@ pub(super) async fn run_command_loop(
                 // Likewise here, so that nobody relies on the old rules once this
                 // reopen is admitted.
                 let held_reopen = if reopen_held {
-                    let (state, picks) = (driver_state.clone(), mark.picks.clone());
-                    match HeldReopen::try_new(state, session_id.0.to_string(), picks) {
+                    match HeldReopen::try_new(driver_state.clone(), session_id.0.to_string()) {
                         Ok(held) => Some(held),
                         Err(refused) => {
                             drop(reopen_reservation);
@@ -1828,6 +1827,7 @@ pub(super) async fn run_command_loop(
             AcpCommand::SetModel {
                 session_id,
                 model_id,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1910,7 +1910,8 @@ pub(super) async fn run_command_loop(
                                     &session_id.0,
                                     &serde_json::json!(response.config_options),
                                 );
-                                state.note_pick(&session_id.0, &option, &Value::from(model_id))
+                                let model = Value::from(model_id);
+                                reopens.note_pick(&req_agent_id, &session_id, &option, &model)
                             };
                             let event = ConfigOptionsUpdateEvent {
                                 agent_id: req_agent_id,
@@ -1937,6 +1938,7 @@ pub(super) async fn run_command_loop(
                 session_id,
                 config_id,
                 value,
+                reopens,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -1989,8 +1991,8 @@ pub(super) async fn run_command_loop(
                     };
                     let (during_reopen, reported) = {
                         let mut state = req_state.lock();
-                        let during_reopen =
-                            result.is_ok() && state.note_pick(&session_id.0, &option, &asked);
+                        let during_reopen = result.is_ok()
+                            && reopens.note_pick(&req_agent_id, &session_id, &option, &asked);
                         let (switches, session) = (state.mode_switches(), &session_id.0);
                         let reported = match &result {
                             Ok(Some(options)) => {

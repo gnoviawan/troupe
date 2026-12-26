@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{timeout, Instant};
 
-use super::{recorded_options, value_to_set, with_approval_of, Recorded};
+use super::{recorded_options, value_to_set, with_approval_of};
 use crate::acp::claude_limit::real_loop_tests::{
     actions, eventually, has_config_dir_chunk, texts, Host, OpenChat,
 };
@@ -202,7 +202,7 @@ async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
         agent_id: old,
         session_id: chat,
     } = host.open_chat().await;
-    let new = host.spawn_agent(&[]).await;
+    let new = host.spawn_agent(&[("MOCK_RESUME_DELAY", "1")]).await;
     let restoring = host.acp.begin_restoring(&old, &chat);
     restoring.opened();
 
@@ -215,8 +215,16 @@ async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
         turn_id: Some("turn-1".to_string()),
         origin: TurnOrigin::User,
     };
-    // Polled first, so the old agent still says that it has the chat.
-    let turn = run_prompt_turn(&host.acp, &host.relay, request);
+    // The reopen would be refused after the turn began. The old agent still
+    // says that it has the chat.
+    let turn = async {
+        eventually("the reopen in flight", || async {
+            let activity = host.acp.agent_activity(&new).await.ok()?;
+            (activity.reopens_in_flight > 0).then_some(())
+        })
+        .await;
+        run_prompt_turn(&host.acp, &host.relay, request).await
+    };
     let moves = async {
         let (acp, chat) = (&host.acp, chat.clone());
         let opens = acp.resume_session(&new, chat, host.cwd(), Vec::new(), None);
@@ -429,11 +437,8 @@ async fn a_reopen_goes_on_with_the_last_record_when_the_disk_hangs() {
         payload: json!({"agentId": "a", "sessionId": "chat", "configOptions": options}),
     };
     store.enqueue_event(record).unwrap();
-    let has = Recorded::Options;
     let recorded = recorded_options(Some(&store), "chat").await;
-    assert_eq!(recorded, has(Some(options.clone())));
-    let unknown = recorded_options(Some(&store), "another").await;
-    assert_eq!(unknown, has(None), "nothing to lose");
+    assert_eq!(recorded, Some(options.clone()));
 
     let (entered, _) = oneshot::channel();
     let gate = WriterGate::new(entered);
@@ -447,7 +452,7 @@ async fn a_reopen_goes_on_with_the_last_record_when_the_disk_hangs() {
     .await;
     let took = start.elapsed();
     gate.release();
-    assert_eq!(read.expect("the reopen goes on"), has(Some(options)));
+    assert_eq!(read.expect("the reopen goes on"), Some(options));
     assert_eq!(took.as_secs(), 5);
 }
 
@@ -499,7 +504,7 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
         options.extend(approve.map(|on| json!({"id": "auto_approve", "currentValue": on})));
         json!(options)
     };
-    let recorded = |approve| Recorded::Options(Some(options("plan", "high", approve)));
+    let recorded = |approve| Some(options("plan", "high", approve));
     let with_approval_of = |reported: &Value, recorded| with_approval_of(reported, recorded, &[]);
     let reported = |approve| options("act", "low", approve);
     let kept = |approve| Some(options("plan", "high", Some(approve)));
@@ -519,13 +524,8 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
         kept(false)
     );
     let all = reported(Some(true));
-    let none = || Recorded::Options(None);
-    assert_eq!(with_approval_of(&all, none()), Some(all.clone()));
-    assert_eq!(with_approval_of(&reported(None), none()), None);
-    // The user may have picked another mode and effort.
-    let approval = json!([{"id": "auto_approve", "currentValue": true}]);
-    assert_eq!(with_approval_of(&all, Recorded::Unread), Some(approval));
-    assert_eq!(with_approval_of(&reported(None), Recorded::Unread), None);
+    assert_eq!(with_approval_of(&all, None), Some(all.clone()));
+    assert_eq!(with_approval_of(&reported(None), None), None);
 }
 
 /// What the user set while the agent reopened the chat is newer than the
@@ -541,7 +541,7 @@ fn a_reopened_agent_is_recorded_with_what_was_set_meanwhile() {
     let effort = ("effort".to_string(), json!("high"));
     let approve = ("auto_approve".to_string(), json!(true));
     let merged = |reported: bool, picks: &[(String, Value)]| {
-        let recorded = Recorded::Options(Some(options("low", false)));
+        let recorded = Some(options("low", false));
         with_approval_of(&options("medium", reported), recorded, picks)
     };
     let picks = [effort, approve];

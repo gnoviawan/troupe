@@ -283,7 +283,7 @@ pub(crate) async fn accept_turn_for(
     let turns = acp.starting_turns();
     let named = turn_id.as_deref();
     let first_try = named.and_then(|turn| turns.find(&session_id.0, turn));
-    let starting = turns.begin(&session_id.0, named);
+    let starting = turns.begin(&agent_id, &session_id.0, named);
 
     // After a host restart the completed turns exist only on disk: restore
     // them before claiming, or a resend of a completed turn would run again.

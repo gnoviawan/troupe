@@ -19,11 +19,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
+use serde_json::Value;
 use tokio::sync::{watch, OwnedMutexGuard};
 
 use super::{session_reopen_timeout, AcpManager};
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::session::Picks;
 
 /// A listing waits at most this long for a host move. A move that takes
 /// longer (a wedged spawn) must not stall every client that lists agents.
@@ -55,6 +55,19 @@ struct MarkedReopen {
     chat: SessionId,
     /// On the agent that has the chat. Otherwise the agent takes the chat.
     in_place: bool,
+    picks: Picks,
+}
+
+/// The options that were set in a chat while its agent reopens it in place, the
+/// oldest first, each by its id. The agent may start the session anew without
+/// them.
+#[derive(Clone, Default)]
+pub(super) struct Picks(Arc<Mutex<Vec<(String, Value)>>>);
+
+impl Picks {
+    pub(super) fn all(&self) -> Vec<(String, Value)> {
+        self.0.lock().clone()
+    }
 }
 
 impl Reopening {
@@ -74,7 +87,7 @@ pub(super) struct ReopenMark {
     id: u64,
     in_place: bool,
     gates: Arc<ReopenGates>,
-    /// What was set in the chat during a reopen in place.
+    /// Those of a reopen in place.
     pub(super) picks: Picks,
 }
 
@@ -155,6 +168,7 @@ impl ReopenGates {
         in_place: bool,
     ) -> Result<ReopenMark, String> {
         let mut marked = None;
+        let picks = Picks::default();
         self.reopening.send_modify(|reopening| {
             if in_place && reopening.elsewhere(agent, chat, false) {
                 return;
@@ -165,6 +179,7 @@ impl ReopenGates {
                 agent: agent.clone(),
                 chat: chat.clone(),
                 in_place,
+                picks: picks.clone(),
             });
             marked = Some(reopening.last_id);
         });
@@ -173,8 +188,41 @@ impl ReopenGates {
             id: marked.ok_or_else(refused)?,
             in_place,
             gates: Arc::clone(self),
-            picks: Picks::default(),
+            picks,
         })
+    }
+
+    /// `agent` took `value` for the option `id` of `chat`. Answers whether the
+    /// host reopens the chat there now, which may undo that. The driver asks, in
+    /// one step with the agent's answer.
+    pub(super) fn note_pick(
+        &self,
+        agent: &AgentId,
+        chat: &SessionId,
+        id: &str,
+        value: &Value,
+    ) -> bool {
+        let reopening = self.reopening.borrow();
+        let mut found = false;
+        for reopen in &reopening.all {
+            if reopen.in_place && reopen.agent == *agent && reopen.chat == *chat {
+                let mut picks = reopen.picks.0.lock();
+                picks.push((id.to_string(), value.clone()));
+                found = true;
+            }
+        }
+        found
+    }
+
+    /// `agent` closed `chat`, so its reopen in place, if one still runs, keeps
+    /// no other agent from the chat. The driver closes the chat again should the
+    /// agent finish it.
+    pub(super) fn closed_on(&self, agent: &AgentId, chat: &SessionId) {
+        self.reopening.send_modify(|reopening| {
+            reopening.all.retain(|reopen| {
+                !(reopen.in_place && reopen.agent == *agent && reopen.chat == *chat)
+            });
+        });
     }
 }
 

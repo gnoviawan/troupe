@@ -27,10 +27,10 @@ use agent_client_protocol::schema::v1::Meta;
 use serde_json::{json, Value};
 
 use super::gates::{summarized_thinking_meta, with_headless_options, AgentRuntimeProfile};
-use super::reopen_gate::ACP_CHAT_MOVING;
+use super::reopen_gate::{Picks, ACP_CHAT_MOVING};
 use super::*;
 use crate::acp::approval_reach::{is_mode_id, is_mode_option, mode_reach_on, PARTLY, SELF_REVIEW};
-use crate::acp::session::{Picks, ToolAllowlist};
+use crate::acp::session::ToolAllowlist;
 use crate::acp::session_payload::SessionControls;
 
 /// The tools that change something outside the chat, send something out of it
@@ -292,6 +292,8 @@ impl AcpManager {
             let picks = mark.picks.clone();
             let kept = self.lost_in_reopen.lock().get(chat).cloned();
             self.note_lost(chat).await?;
+            // It may have read the options before the latest pick.
+            self.change_lost(chat, |lost| lost.replace_picked(&picks));
             let started = std::time::Instant::now();
             match self.reopen_with(agent, chat, wanted, mark).await {
                 Ok(outcome) => {

@@ -95,6 +95,43 @@ async fn an_agent_takes_a_chat_after_the_reopen_where_it_was() {
     crew.stop_agents().await;
 }
 
+/// The turn that the reopen is for has not reached the agent when the reopen
+/// ends. Both agents would have the chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_does_not_take_a_chat_whose_turn_begins_after_a_reopen() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let env = [("MOCK_RESUME_DELAY", "1")];
+    let chat = crew.hire("order-turn", &env, just_does_it).await;
+    let old = crew.agent(&chat).await;
+    let log = crew.log.to_string_lossy().to_string();
+    let env = [("MOCK_REQUEST_LOG", log.as_str())];
+    let new = crew.host.spawn_agent(&env).await;
+    let acp = &crew.host.acp;
+    let resume = || acp.resume_session(&new, chat.clone(), crew.host.cwd(), Vec::new(), None);
+    // Without the groups the host takes it for a turn that asks.
+    let turn = crew.turn_on(old.clone(), &chat, "hang", "crew");
+    let opens = async {
+        soon(async || crew.opened().len() == 2).await;
+        let refused = resume().await.expect_err("the old agent has a turn");
+        assert!(
+            refused.starts_with("ACP_SESSION_OWNED_BY_OTHER"),
+            "{refused}"
+        );
+        soon(async || acp.is_turn_active(&old, chat.clone()).await == Ok(true)).await;
+        acp.cancel_prompt(&old, chat.clone()).await.unwrap();
+    };
+    let (ran, ()) = tokio::join!(turn, opens);
+    ran.expect("the turn runs where it began");
+    let resumed = [request("new", "noTimers"), request("resume", "all")];
+    assert_eq!(crew.opened(), resumed, "the new agent was not asked");
+
+    resume().await.expect("the old agent is idle");
+    assert_eq!(acp.owns_session(&old, chat.clone()).await, Ok(false));
+    crew.stop_agents().await;
+}
+
 /// The agent starts the session anew after the pick, and answers with its own
 /// options.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

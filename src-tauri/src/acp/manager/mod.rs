@@ -131,7 +131,7 @@ use command_loop::*;
 use driver::*;
 use exit::{ExitIntent, ExitSignal};
 use gates::*;
-use reopen_gate::ReopenMark;
+use reopen_gate::{ReopenGates, ReopenMark};
 use stderr_ring::*;
 use turn::*;
 use wire::*;
@@ -517,6 +517,7 @@ enum AcpCommand {
     SetModel {
         session_id: SessionId,
         model_id: String,
+        reopens: Arc<ReopenGates>,
         /// Answers [`OptionSet::during_reopen`].
         reply: oneshot::Sender<Result<bool, String>>,
     },
@@ -524,6 +525,7 @@ enum AcpCommand {
         session_id: SessionId,
         config_id: String,
         value: ConfigOptionValue,
+        reopens: Arc<ReopenGates>,
         reply: oneshot::Sender<Result<OptionSet, String>>,
     },
     RespondPermission {
@@ -2445,6 +2447,8 @@ impl AcpManager {
             }
         }
         closed?;
+        self.reopen_gates
+            .closed_on(agent_id, &SessionId(closed_session.clone()));
         self.release_session_tickets(&closed_session, moved.then_some(agent_id));
         Ok(())
     }
@@ -2769,7 +2773,8 @@ impl AcpManager {
 
     /// Issue #837 split-brain guard: reject a reopen (`session/load` /
     /// `session/resume`) when a DIFFERENT live agent owns the session and its
-    /// driver still has a prompt turn in flight for it. Reusing the same
+    /// driver still has a prompt turn in flight for it, or the host still gets
+    /// one ready there. Reusing the same
     /// agent, an owner that went idle, or an unowned session all pass. The
     /// conservative rejection keeps the original agent as the sole prompt
     /// receiver instead of transferring ownership silently.
@@ -2779,10 +2784,12 @@ impl AcpManager {
         session_id: &SessionId,
     ) -> Result<(), String> {
         for owner in self.other_holders(agent_id, session_id).await {
-            let turn_active = self
-                .is_turn_active(&owner, session_id.clone())
-                .await
-                .unwrap_or(false);
+            // First: a turn is no longer starting once the driver has it.
+            let turn_active = self.starting_turns.any_on(&owner, &session_id.0)
+                || self
+                    .is_turn_active(&owner, session_id.clone())
+                    .await
+                    .unwrap_or(false);
             if turn_active {
                 log::warn!(
                     "[acp] session {} reopen rejected: owned by live agent {} with a turn in \
@@ -2889,6 +2896,7 @@ impl AcpManager {
         let during_reopen = send_command(&tx, |reply| AcpCommand::SetModel {
             session_id: session_id.clone(),
             model_id: model_id.clone(),
+            reopens: Arc::clone(&self.reopen_gates),
             reply,
         })
         .await?;
@@ -2924,6 +2932,7 @@ impl AcpManager {
             session_id: session_id.clone(),
             config_id: config_id.clone(),
             value: value.clone(),
+            reopens: Arc::clone(&self.reopen_gates),
             reply,
         })
         .await?;

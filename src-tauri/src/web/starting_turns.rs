@@ -16,6 +16,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use super::prompt_turn::PromptTurnError;
+use crate::acp::AgentId;
 
 /// How far a try is.
 enum Progress {
@@ -27,6 +28,7 @@ enum Progress {
 
 struct Entry {
     id: u64,
+    agent: AgentId,
     chat: String,
     turn: Option<String>,
     stop: CancellationToken,
@@ -45,13 +47,20 @@ pub struct StartingTurns {
 }
 
 impl StartingTurns {
-    /// `turn` of `chat` is being made ready until the answer is dropped.
-    pub(super) fn begin(self: &Arc<Self>, chat: &str, turn: Option<&str>) -> StartingTurn {
+    /// `turn` of `chat` is being made ready for `agent` until the answer is
+    /// dropped.
+    pub(super) fn begin(
+        self: &Arc<Self>,
+        agent: &AgentId,
+        chat: &str,
+        turn: Option<&str>,
+    ) -> StartingTurn {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let stop = CancellationToken::new();
         let (progress, receiver) = watch::channel(Progress::Preparing);
         self.entries.lock().push(Entry {
             id,
+            agent: agent.clone(),
             chat: chat.to_string(),
             turn: turn.map(str::to_string),
             stop: stop.clone(),
@@ -77,6 +86,15 @@ impl StartingTurns {
             }
         }
         found
+    }
+
+    /// Whether a turn of `chat` is being made ready for `agent`. It counts until
+    /// the driver has it, so another agent cannot take the chat in between.
+    pub(crate) fn any_on(&self, agent: &AgentId, chat: &str) -> bool {
+        let entries = self.entries.lock();
+        entries
+            .iter()
+            .any(|entry| entry.chat == chat && entry.agent == *agent)
     }
 
     /// Whether `turn` was stopped before the agent got it.
