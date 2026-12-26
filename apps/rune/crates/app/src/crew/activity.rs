@@ -298,7 +298,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
         What::Waiting(r) => (super::approval_card::muted_line(s, r), false),
         What::Auto(r) => {
             let rule = approvals.rule_behind(r).filter(|rule| !rule.label.is_empty());
-            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", rule.label)), false)
+            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", rule.title())), false)
         }
         What::Answered(r) => {
             if let Some(why) = approvals.failure(r, name) {

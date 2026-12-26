@@ -326,6 +326,7 @@ fn a_members_own_rules_say_what_they_cover_and_share_their_switch_with_settings(
         assert!(says(&rt, "On Leo's own"));
         assert!(says(&rt, "Covers every command"), "the label names one command");
         assert!(says(&rt, "Covers changing files in the folder of the chat"));
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Changing files")), "as Today names it");
         assert!(!present(&rt, "crew-rule-rows"), "that is Bima's");
         tap(&mut rt, "crew-rule-switch-label");
         assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "label", "enabled": false}));

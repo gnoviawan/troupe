@@ -104,7 +104,18 @@ fn runs_commands(tool: &str) -> bool {
     matches!(tool.to_lowercase().as_str(), "bash" | "shell" | "terminal" | "powershell" | "exec" | "exec_command")
 }
 
+/// "Changing files" for the agent's own `Edit`; every other label as it is.
+fn plain_label(label: &str) -> String {
+    file_work(label).map_or_else(|| label.to_owned(), humanize)
+}
+
 impl Rule {
+    /// The rule's name, in the words Today has for what was done under it.
+    #[must_use]
+    pub fn title(&self) -> String {
+        plain_label(&self.label)
+    }
+
     /// What the rule lets through, whatever its label says: a label made by hand is the title of
     /// the one request it came from. None when the host did not say what the rule matches.
     #[must_use]
@@ -151,7 +162,7 @@ impl DoneAlone {
     /// "Label mail", "Reading files".
     #[must_use]
     pub fn title(&self) -> String {
-        file_work(&self.label).map_or_else(|| self.label.clone(), humanize)
+        plain_label(&self.label)
     }
 
     /// "8 times".

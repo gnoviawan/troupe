@@ -526,7 +526,7 @@ impl Approvals {
         let answer = r.answer.as_ref();
         let base = match r.state {
             RequestState::AutoAllowed => match self.rule_named_or(r, |rule| rule.matches(r)) {
-                Some(rule) => format!("Allowed by rule {}", rule.label),
+                Some(rule) => format!("Allowed by rule {}", rule.title()),
                 // A member set to allow everything has no rule to name.
                 None => "Allowed without asking".to_owned(),
             },

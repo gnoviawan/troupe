@@ -206,6 +206,7 @@ pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, 
     let meta = crew_rules::meta(since.as_deref(), rule.uses, last.as_deref(), allowed_on(s, rule).as_deref());
     // The label can be one command, and the rule every command: say so.
     let detail = rule.covers().into_iter().chain((!meta.is_empty()).then_some(meta)).collect::<Vec<_>>().join(" · ");
+    let title = rule.title();
     let mut out = row()
         .key(format!("crew-rule-{}", rule.id))
         .w_full()
@@ -216,14 +217,14 @@ pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, 
         .items_center()
         .hover_group()
         .children(avatar)
-        .child(label(t, phone, 400.0, &rule.label, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why)));
+        .child(label(t, phone, 400.0, &title, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why)));
     if ui.rules_fixed {
         return out;
     }
     if !s.crew.read_only {
         let id = rule.id.clone();
         let side = if phone { 44.0 } else { 24.0 };
-        let remove = Button::icon_only(super::rail::glyph("X"), format!("Delete: {}", rule.label), ButtonSize::IconXs)
+        let remove = Button::icon_only(super::rail::glyph("X"), format!("Delete: {title}"), ButtonSize::IconXs)
             .variant(ButtonVariant::Ghost)
             .build(t)
             .key(format!("crew-rule-delete-{}", rule.id))
@@ -236,7 +237,7 @@ pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, 
     }
     let toggle = Switch::new(on)
         .size(SwitchSize::Sm)
-        .label(rule.label.clone())
+        .label(title)
         .disabled(s.crew.read_only)
         .build(t)
         .key(format!("crew-rule-switch-{}", rule.id));
