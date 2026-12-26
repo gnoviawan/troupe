@@ -828,6 +828,7 @@ impl State {
         if self.first_run.gate != Gate::Off {
             self.first_run.auth = AuthGate::Unauthorized;
         }
+        self.leave_unapproved();
     }
 
     /// Leave the rejected screen and clear the rejected credential so the user can pair again.

@@ -62,6 +62,9 @@ pub enum ConnectFetch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingRepoPrep {
+    /// Unique, unlike `seq`: every computer counts its own launches, and starts over when it
+    /// is linked again.
+    pub id: String,
     pub seq: u64,
     pub repo_full_name: String,
     pub base_branch: Option<String>,
@@ -89,6 +92,8 @@ pub struct WaitingWorkspaceLaunch {
 /// restores.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SourceDraft {
+    /// The computer the composer is on, by the id it is shown under.
+    pub computer: String,
     pub host: crate::composer::Host,
     pub edit: TextEdit,
     pub attachments: Vec<ui::composer::Attachment>,
@@ -137,6 +142,9 @@ pub struct TroupeConnectUi {
     /// and an aborted launch must not put the prompt in that unrelated launcher.
     pub intent_launch_repo_pending: bool,
     pub cross_host_intent: Option<CrossHostLaunchIntent>,
+    /// The computer the next tick shows (`open_computer`). It goes with the window: a Send that
+    /// waited for a read can ask for it after its own computer left the screen.
+    pub(crate) show_next: Option<String>,
     /// A prompt whose Copy prompt action was pressed: copied to the clipboard on the next
     /// tick (`settings_troupe_connect_restore`).
     pub pending_copy: Option<String>,
@@ -205,6 +213,7 @@ impl Default for TroupeConnectUi {
             intent_launch_seq: None,
             intent_launch_repo_pending: false,
             cross_host_intent: None,
+            show_next: None,
             pending_copy: None,
             recovery_toasts: BTreeMap::new(),
             switch_seq: 0,
@@ -494,6 +503,7 @@ impl State {
         self.troupe_connect.model.bump_sign_in_generation();
         self.troupe_connect.model.loading = false;
         // A pending computer switch belonged to the session that is ending.
+        self.troupe_connect.show_next = None;
         self.troupe_connect_abort_switch("signed out");
         if !clear_persisted_session() {
             // The token would sign in again on restart: keep the session until the server

@@ -151,8 +151,10 @@ impl State {
                     _ => (false, None),
                 },
             };
+            let computer = self.host_switcher.active_host_id.clone();
             let draft = self.draft_mut(host);
             let source = crate::settings_troupe_connect::SourceDraft {
+                computer,
                 host: host.clone(),
                 edit: draft.edit.clone(),
                 attachments: draft.attachments.clone(),
@@ -572,6 +574,8 @@ impl State {
 
     /// A launch's chat exists: the launcher's picks apply, its tab opens and the first prompt goes.
     fn open_launched_chat(&mut self, session_id: String, launch: Launch) {
+        // A Send from another computer used no launcher here: this one keeps its picks and draft.
+        let used_launcher = self.troupe_connect_take_intent_launch().is_none();
         let source_project = self
             .troupe_connect
             .launch_source_project_id
@@ -610,7 +614,7 @@ impl State {
         // The model and options the launcher shows: its own picks over the agent's saved record.
         // A saved-picks read still out holds them, and the first prompt, until it lands; React
         // would start on the launcher's displayed model instead (`launchPending`).
-        let pending = self.take_launcher_picks(&source_project, &launch.config_id);
+        let pending = if used_launcher { self.take_launcher_picks(&source_project, &launch.config_id) } else { None };
         let request = self.hold_launch(&session_id);
         if matches!(self.session.chat.saved_picks.get(&launch.config_id), Some(crate::controls::SavedPicks::Reading(_))) {
             log::info!("[launch] the launcher's picks wait for the agent's saved picks");
@@ -641,11 +645,12 @@ impl State {
             // project, as the web client's route to the new chat does.
             self.select_project(&launch.project_id);
         }
-        let host = Host::Launcher(source_project);
-        let draft = self.draft_mut(&host);
-        draft.edit.clear();
-        let sent = std::mem::take(&mut draft.attachments);
-        self.register_sent_temps(&session_id, &sent);
+        if used_launcher {
+            let draft = self.draft_mut(&Host::Launcher(source_project));
+            draft.edit.clear();
+            let sent = std::mem::take(&mut draft.attachments);
+            self.register_sent_temps(&session_id, &sent);
+        }
         if self.session.workspace.project() == Some(launch.project_id.as_str()) {
             self.session.workspace
                 .step(model::workspace::Event::AddAgentChatTab(session_id.clone(), launch.pane.clone()));
@@ -692,6 +697,10 @@ impl State {
                 Send::Blocks { wire, display } => Some(Send::Blocks { wire: swap(wire), display: display.as_deref().map(swap) }),
                 Send::Text { .. } => None,
             });
+        }
+        if self.troupe_connect.intent_launch_seq.is_some() {
+            // A Send from another computer is in no launcher here.
+            return Ok(None);
         }
         let source_project = self
             .troupe_connect
