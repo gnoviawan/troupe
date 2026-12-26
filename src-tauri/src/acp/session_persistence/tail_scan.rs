@@ -420,6 +420,7 @@ impl LiteRecord {
                 locations: tool.locations.as_ref(),
                 diff_stat: tool.diff_stat.as_ref(),
                 title: tool.title.as_ref(),
+                plan_tool: tool.plan_tool,
                 content: tool
                     .content_is_array
                     .then_some(SummaryContent::Line { offset, len, key }),
@@ -455,6 +456,7 @@ struct LiteTool {
     locations: Option<Value>,
     diff_stat: Option<Value>,
     title: Option<Value>,
+    plan_tool: bool,
     /// The last `content` key holds an array.
     content_is_array: bool,
     meta: Option<Value>,
@@ -561,6 +563,9 @@ impl<'de> de::Deserialize<'de> for MaybeTool {
                         "locations" => tool.locations = Some(map.next_value()?),
                         "diffStat" => tool.diff_stat = Some(map.next_value()?),
                         "title" => tool.title = Some(map.next_value()?),
+                        "planTool" => {
+                            tool.plan_tool = map.next_value::<Value>()?.as_bool() == Some(true);
+                        }
                         "_meta" => tool.meta = Some(map.next_value()?),
                         "content" => tool.content_is_array = map.next_value::<IsArray>()?.0,
                         _ => {
