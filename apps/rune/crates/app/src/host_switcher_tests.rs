@@ -689,6 +689,35 @@ fn remove_deletes_cache_and_credential_before_removing_saved_host_record() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// The account and the state of every computer keep their own copy of the keys in memory.
+#[test]
+fn remove_forgets_the_key_in_every_copy() {
+    let (mut s, store) = seeded_state(true, LOCAL_HOST_ID);
+    let copy = || {
+        let keys = DeviceAuth::new(store.clone());
+        assert!(keys.restore("host-beta"));
+        Some(keys)
+    };
+    let mut parked = loaded();
+    parked.host_switcher.device_auth = copy();
+    s.fleet.parked.insert("host-alpha".into(), Box::new(parked));
+    s.troupe_connect.remote_device_auth = copy();
+    let mut first = s.config_for_host("host-alpha").expect("alpha config");
+    first.device = copy();
+    s.first_run.config = Some(first);
+
+    s.request_remove_host("host-beta");
+    s.confirm_remove_host();
+
+    let parked = &s.fleet.parked["host-alpha"].host_switcher.device_auth;
+    let first = &s.first_run.config.as_ref().unwrap().device;
+    for keys in [&s.host_switcher.device_auth, &s.troupe_connect.remote_device_auth, parked, first] {
+        let keys = keys.as_ref().unwrap();
+        assert!(!keys.can_authenticate_route("host-beta"), "Open has to ask that computer again");
+        assert!(keys.can_authenticate_route("host-alpha"));
+    }
+}
+
 #[test]
 fn mixed_content_blocked_host_shows_secure_address_guidance_and_cached_chats() {
     let (mut s, _store) = seeded_state(false, "host-lan");

@@ -206,6 +206,19 @@ fn a_send_goes_on_after_the_user_leaves_its_computer() {
 }
 
 #[test]
+fn a_send_that_waits_on_a_computer_you_remove_comes_back() {
+    let mut s = aimed_at_a_ready_computer();
+    without_folder(s.fleet.parked.get_mut("host-remote-3").unwrap(), &["p-a"]);
+    send_and_tick(&mut s, "p-a");
+    s.troupe_connect_cross_host_tick(1.0);
+    s.switch_host(LOCAL_HOST_ID);
+
+    s.finish_host_removal("host-remote-3");
+
+    assert_eq!(launcher_text(&s, crate::new_chat::QUICK), "ship it");
+}
+
+#[test]
 fn a_send_to_a_computer_that_never_comes_up_returns_to_the_composer_it_left() {
     let mut s = aimed_at_an_offline_computer();
 
