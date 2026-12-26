@@ -22,6 +22,8 @@ const SET_WAIT: Duration = Duration::from_secs(10);
 /// All of them together. The chat is open already, so a wedged agent must not
 /// hold the reopen's answer for longer.
 const RESTORE_WAIT: Duration = Duration::from_secs(30);
+/// An agent that leaves this many in a row unanswered takes none of them.
+const MAX_UNANSWERED: usize = 2;
 /// How long a reopen waits for a slow disk before it goes on without the record.
 const RECORD_WAIT: Duration = Duration::from_secs(5);
 
@@ -61,6 +63,7 @@ impl AcpManager {
         let chat = crate::logging::redact_session_id(&session_id.0);
         let mut restored = 0;
         let deadline = Instant::now() + RESTORE_WAIT;
+        let mut unanswered = 0;
         // First what makes the agent ask, whatever becomes of the others. Then
         // the model: a switch resets the values that belong to it.
         let mut in_order: Vec<&Value> = saved.iter().collect();
@@ -80,7 +83,9 @@ impl AcpManager {
             };
             let set = self.set_config_option(agent_id, session_id.clone(), id.clone(), wire);
             let until = deadline.min(Instant::now() + SET_WAIT);
-            match timeout_at(until, set).await {
+            let set = timeout_at(until, set).await;
+            unanswered = if set.is_err() { unanswered + 1 } else { 0 };
+            match set {
                 Ok(Ok(Some(options))) => reported = json!(options),
                 Ok(Ok(None)) => set_current(&mut reported, &id, value),
                 Ok(Err(error)) => {
@@ -96,7 +101,10 @@ impl AcpManager {
                     log::warn!(
                         "[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} in time"
                     );
-                    if is_model(option) || Instant::now() >= deadline {
+                    if is_model(option)
+                        || unanswered == MAX_UNANSWERED
+                        || Instant::now() >= deadline
+                    {
                         break;
                     }
                     continue;

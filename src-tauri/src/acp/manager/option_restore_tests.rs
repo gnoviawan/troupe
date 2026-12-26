@@ -304,11 +304,23 @@ async fn an_option_that_takes_too_long_does_not_keep_the_others_back() {
     assert_eq!(took.as_secs(), 10);
 }
 
-/// The caller waits for the reopen, so many such options do not add up.
+/// The caller waits for the reopen, so an agent that takes none is not asked for
+/// all of them, and one that takes some gets half a minute.
 #[tokio::test(start_paused = true)]
-async fn an_agent_that_takes_no_option_holds_the_reopen_for_half_a_minute() {
-    let all = |value| json!(["a", "b", "c", "d", "e"].map(|id| select(id, value)));
-    let (_, took) = restore_with(&["a", "b", "c", "d", "e"], all("true"), all("false")).await;
+async fn a_restore_ends_when_the_agent_leaves_too_many_options_unanswered() {
+    let all = |value| json!(["a", "b", "c", "d", "e", "f"].map(|id| select(id, value)));
+    let restored = |options: &Value| -> Vec<Value> {
+        let options = options.as_array().unwrap().iter();
+        let options = options.filter(|option| option["currentValue"] == "true");
+        options.map(|option| option["id"].clone()).collect()
+    };
+
+    let (options, took) = restore_with(&["b", "c"], all("true"), all("false")).await;
+    assert_eq!(restored(&options), ["a"], "two in a row");
+    assert_eq!(took.as_secs(), 20);
+
+    let (options, took) = restore_with(&["a", "c", "e"], all("true"), all("false")).await;
+    assert_eq!(restored(&options), ["b", "d"], "not in a row");
     assert_eq!(took.as_secs(), 30);
 }
 
