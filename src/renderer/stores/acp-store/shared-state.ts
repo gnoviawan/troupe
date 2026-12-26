@@ -669,6 +669,11 @@ export function claimPromptTurnEnd(turnId: string): boolean {
   return true
 }
 
+/** Whether the turn's `prompt_complete` already arrived here. */
+export function hasPromptTurnEnded(turnId: string): boolean {
+  return endedPromptTurnIds.has(turnId)
+}
+
 /** Test-only: reset command engine + journal + definite-rejection + turn-end tracking between tests. */
 export function _resetPromptReconcileForTesting(): void {
   __resetCommandEngineForTesting()

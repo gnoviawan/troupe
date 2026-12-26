@@ -4,7 +4,7 @@
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "1b46ddde760062d34022cd0a4c83581e02b1561a",
         "src/renderer/stores/acp-store/helpers.ts": "8c58077af405603832db69b77e7a6119d470b677",
-        "src/renderer/stores/acp-store/shared-state.ts": "9ed690a8cabe3488ca08040c712b256cc2db11fe",
+        "src/renderer/stores/acp-store/shared-state.ts": "52093b587935aa0859696b869b79f307bbfd4b77",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
@@ -27,7 +27,7 @@
         "src/renderer/stores/acp-store/model-catalog.ts": "26e2e5288c84945e77daba0f08fc419050d2e1bc",
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
-        "src/renderer/stores/acp-store/slices/session.ts": "c41a67a949226150201c6fc6786bef20926a9d41",
+        "src/renderer/stores/acp-store/slices/session.ts": "a2fa4fede6084d9eac57f82632a63a39548992fa",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
         "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",

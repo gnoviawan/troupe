@@ -129,6 +129,7 @@ import {
   commitMessageCollectors,
   ensureLiveAgent,
   ephemeralSessionIds,
+  hasPromptTurnEnded,
   invalidateSessionReopen,
   isCurrentSessionReopen,
   liveSwitchSources,
@@ -271,13 +272,16 @@ function scheduleReplayEnd(
   }, 0)
 }
 
+/** The id of a running turn whose prompt this client has not seen. */
+const UNNAMED_LIVE_TURN = 'turn:live'
+
 /**
  * Attach to a turn the host is still running (issue #882). `session/load` and
  * `session/resume` are rejected by the single-owner guard while that turn is
  * active; the second-client path is subscribe/replay (web) or accepting the
  * already-broadcast events (desktop, which has no `subscribeSession`).
  *
- * With `running` false the chat follows its agent without a turn; a prompt that
+ * With `openTurn` null the chat follows its agent without a turn; a prompt that
  * the agent gets then opens the turn.
  */
 async function attachLiveTurn(
@@ -286,7 +290,7 @@ async function attachLiveTurn(
   agentId: AgentId,
   payload: SessionPayload | null,
   reopenGeneration: number,
-  running = true
+  openTurn: string | null = UNNAMED_LIVE_TURN
 ): Promise<void> {
   const watermark = payload ? Math.max(payload.metadata.lastSeq ?? 0, maxPayloadSeq(payload)) : 0
   // The payload only summarizes the open turn's tool calls, while the relay
@@ -315,12 +319,12 @@ async function attachLiveTurn(
           ...session,
           agentId,
           status: 'active',
-          ...(running
+          ...(openTurn
             ? {
                 ...plainLastError(null),
                 replaying: 'streaming' as const,
                 activeTurn: true,
-                openTurnId: session.openTurnId ?? 'turn:live'
+                openTurnId: session.openTurnId ?? openTurn
               }
             : // A prompt replayed in a replay window would not open its turn.
               { replaying: null })
@@ -332,13 +336,13 @@ async function attachLiveTurn(
   void logFrontendError({
     level: 'info',
     source: 'acp.attachLiveTurn',
-    message: `Attaching to ${running ? 'live turn for' : 'the agent of'} session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
+    message: `Attaching to ${openTurn ? 'live turn for' : 'the agent of'} session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
   })
   try {
     if (transport.subscribeSession) {
       await transport.subscribeSession(id, cursor, true)
     }
-    if (!running || !isCurrentSessionReopen(id, reopenGeneration)) return
+    if (!openTurn || !isCurrentSessionReopen(id, reopenGeneration)) return
     set((s) => ({ sessions: withSessionActive(s.sessions, id) }))
     scheduleReplayEnd(set, id, reopenGeneration)
   } catch (err) {
@@ -358,14 +362,26 @@ async function attachLiveTurn(
 }
 
 /**
- * Whether the host's log of the chat ends on an open turn now. True when it
- * cannot be read: the caller was refused because of a turn.
+ * The turn that is open in the host's log of the chat now, or `null`. When the
+ * log cannot be read there is one: the caller was refused because of a turn.
  */
-async function hostLogHasOpenTurn(id: SessionId): Promise<boolean> {
-  const now = await loadSessionPayloadTail(id).catch(() => null)
-  if (!now) return true
-  const { status, turnActive } = now.metadata
-  return status === 'active' && deriveOpenTurn(now.messages, turnActive) !== null
+async function openTurnInHostLog(id: SessionId): Promise<string | null> {
+  const isSteer = (message: ChatMessage): boolean => message.steered === true
+  let log = await loadSessionPayloadTail(id).catch(() => null)
+  // The tail also says "no turn" when a long turn began before it. Only the
+  // whole log then tells that from a turn that ended.
+  if (
+    log?.metadata.turnActive === false &&
+    !log.messages.some((message) => message.role === 'user' && !isSteer(message))
+  ) {
+    log = await loadSessionPayload(id).catch(() => null)
+  }
+  if (!log) return UNNAMED_LIVE_TURN
+  if (log.metadata.turnActive === false) return null
+  const prompts = log.messages.filter((message) => !isSteer(message))
+  const turn = deriveOpenTurn(prompts, true) ?? UNNAMED_LIVE_TURN
+  // Its end can overtake the answer to the read.
+  return hasPromptTurnEnded(turn.slice('turn:'.length)) ? null : turn
 }
 
 /**
@@ -887,14 +903,14 @@ async function openHistorySessionInner(
       const live = { ...session, agentId: adopted, status: 'active' as const, replaying: null }
       return { sessions: { ...s.sessions, [id]: live } }
     })
-    const running = await hostLogHasOpenTurn(id)
+    const openTurn = await openTurnInHostLog(id)
     if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
     void logFrontendError({
       level: 'info',
       source: 'acp.openHistorySession',
-      message: `Session ${id} is owned by live agent ${adopted} with a turn ${running ? 'in flight' : 'not yet in its log'}; attaching instead of failing the reopen`
+      message: `Session ${id} is owned by live agent ${adopted} with a turn ${openTurn ? 'in flight' : 'not yet in its log'}; attaching instead of failing the reopen`
     })
-    await attachLiveTurn(set, id, adopted, payload, reopenGeneration, running)
+    await attachLiveTurn(set, id, adopted, payload, reopenGeneration, openTurn)
     return true
   }
 
