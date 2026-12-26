@@ -95,24 +95,21 @@ pub(crate) fn redact_line(line: &str) -> String {
     };
     let masked = NAMED_SECRET.replace_all(&masked, mask_named);
     let masked = FLAG_SECRET.replace_all(&masked, mask_named);
-    let container = masked.contains("docker") || masked.contains("podman");
     let masked = USER_FLAG.replace_all(&masked, |caps: &Captures| {
-        format!("{}{}", &caps[1], mask_user_password(&caps[2], container))
+        format!("{}{}", &caps[1], mask_user_password(&caps[2]))
     });
     TOKEN_SHAPE.replace_all(&masked, MASK).into_owned()
 }
 
 /// `word`, the value of a `-u` flag, with the password of `user:password`
-/// masked. In a `container` command `1000:1000` names a user and a group.
-fn mask_user_password(word: &str, container: bool) -> String {
+/// masked. The `1000:1000` of a container command is masked too, because a
+/// password can be all digits.
+fn mask_user_password(word: &str) -> String {
     let quotes = ['"', '\''];
     let Some((user, password)) = word.split_once(':') else {
         return word.to_string();
     };
-    let password = password.trim_matches(quotes);
-    let numeric = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    let ids = container && numeric(user.trim_matches(quotes)) && numeric(password);
-    if password.is_empty() || ids {
+    if password.trim_matches(quotes).is_empty() {
         return word.to_string();
     }
     let close = match user.chars().next() {

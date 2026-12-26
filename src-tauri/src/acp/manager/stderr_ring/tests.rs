@@ -192,7 +192,6 @@ fn token_counts_are_not_secrets() {
     assert_eq!(redact_line("maxTokens=4096"), "maxTokens=4096");
     assert_eq!(redact_line("auth_tokens=abc123def"), "auth_tokens=[redacted]");
     assert_eq!(redact_line("run --max-tokens 4096"), "run --max-tokens 4096");
-    assert_eq!(redact_line("docker run -u 1000:1000 x"), "docker run -u 1000:1000 x");
 }
 
 #[test]
@@ -203,7 +202,8 @@ fn the_whole_password_of_a_user_flag_is_masked() {
         ("curl -u bob:'hello world' x", "curl -u bob:[redacted] x"),
         (r"curl -u bob:hello\ world x", "curl -u bob:[redacted] x"),
         ("curl -u bob:123456 x", "curl -u bob:[redacted] x"),
-        ("curl -u 1000:123456 x", "curl -u 1000:[redacted] x"),
+        ("curl -u 1000:123456 https://docker.com", "curl -u 1000:[redacted] https://docker.com"),
+        ("docker run -u 1000:1000 x", "docker run -u 1000:[redacted] x"),
         ("docker login -u bob:123456 x", "docker login -u bob:[redacted] x"),
         ("curl -u 'bob:cut off", "curl -u 'bob:[redacted] off"),
         ("git push -u origin main", "git push -u origin main"),
