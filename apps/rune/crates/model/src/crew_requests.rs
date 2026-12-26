@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::crew_offers::plain_label;
+
 /// Host error code: an edit was answered (the tool rejected) but its replacement prompt was
 /// not sent because the chat's agent is not running.
 pub const FOLLOW_UP_NOT_DELIVERED: &str = "CREW_FOLLOW_UP_NOT_DELIVERED";
@@ -526,7 +528,7 @@ impl Approvals {
         let answer = r.answer.as_ref();
         let base = match r.state {
             RequestState::AutoAllowed => match self.rule_named_or(r, |rule| rule.matches(r)) {
-                Some(rule) => format!("Allowed by rule {}", rule.title()),
+                Some(rule) => format!("Allowed by rule {}", plain_label(&rule.label)),
                 // A member set to allow everything has no rule to name.
                 None => "Allowed without asking".to_owned(),
             },

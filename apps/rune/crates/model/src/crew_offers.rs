@@ -105,7 +105,8 @@ fn runs_commands(tool: &str) -> bool {
 }
 
 /// "Changing files" for the agent's own `Edit`; every other label as it is.
-fn plain_label(label: &str) -> String {
+#[must_use]
+pub fn plain_label(label: &str) -> String {
     file_work(label).map_or_else(|| label.to_owned(), humanize)
 }
 

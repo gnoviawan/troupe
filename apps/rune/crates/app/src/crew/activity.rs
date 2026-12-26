@@ -4,6 +4,7 @@
 use model::crew::{CrewMemberView, CrewPage};
 use model::crew_activity::{self as activity, Filter, Row, What};
 use model::crew_handoffs::{self, placed};
+use model::crew_offers::plain_label;
 use model::crew_requests::ApprovalRequest;
 use model::crew_rooms::Turn;
 use model::crew_routines::{RoutineRun, Status, runs_cut};
@@ -298,7 +299,7 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
         What::Waiting(r) => (super::approval_card::muted_line(s, r), false),
         What::Auto(r) => {
             let rule = approvals.rule_behind(r).filter(|rule| !rule.label.is_empty());
-            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", rule.title())), false)
+            (rule.map_or_else(|| "Without asking".to_owned(), |rule| format!("Under your rule {}", plain_label(&rule.label))), false)
         }
         What::Answered(r) => {
             if let Some(why) = approvals.failure(r, name) {
