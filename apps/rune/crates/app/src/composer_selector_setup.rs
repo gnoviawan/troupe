@@ -127,7 +127,7 @@ pub(crate) fn installed_config(install: &SelectorInstall, outcome: Option<&Value
 /// The config list a setup save replaced, kept to roll back when the write fails.
 pub(crate) struct SetupSave {
     host: Host,
-    config_id: String,
+    pub(crate) config_id: String,
     previous: Vec<Value>,
     installed_name: Option<String>,
 }
@@ -314,7 +314,8 @@ impl State {
             }
             Err(message) => {
                 log::warn!("[composer] saving an agent config failed");
-                self.agents_edited(Some(Value::Array(save.previous)));
+                let held = self.session.sync.agreed.get(&Shared::AcpAgents).cloned();
+                self.agents_edited(Some(held.unwrap_or(Value::Array(save.previous))));
                 if let Some(draft) = self.session.composer.drafts.get_mut(&save.host) {
                     draft.selector.setup_save = SaveState::Failed { message: message.clone() };
                 }

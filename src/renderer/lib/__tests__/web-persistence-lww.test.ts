@@ -159,7 +159,10 @@ function watched(): { show: () => void } {
   }
   return {
     show: () =>
-      handlers?.onDelta?.({ exists: true, value: { _version: 1, data: host.record } } as never)
+      handlers?.onDelta?.({
+        exists: true,
+        value: { _version: 1, data: host.list ?? host.record }
+      } as never)
   }
 }
 
@@ -381,6 +384,177 @@ describe('shared/lww writes', () => {
     void api.write('settings/pinned-commands', ['a', 'b', 'c'])
     await settle()
     expect(host.list).toEqual(['theirs'])
+  })
+
+  describe('the agent list', () => {
+    const AGENTS = 'acp/agents'
+    type Agent = { id: string; command: string; icon?: string }
+    const agent = (id: string, command = id): Agent => ({ id, command })
+    /** As the page holds it. */
+    const shown = (list: Agent[]): Agent[] => list.map((a) => ({ ...a, icon: a.icon }))
+    const theirs = (list: Agent[]): void => {
+      host.list = list
+      host.revision += 1
+    }
+
+    it("puts this page's change over a list another device changed", async () => {
+      theirs([agent('a'), agent('b')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      const changes: unknown[] = []
+      api.onSharedChange?.(AGENTS, (data) => changes.push(data))
+      theirs([agent('a'), agent('b', 'moved'), agent('x')])
+      let done = false
+      const saved = api.write(AGENTS, shown([agent('b')])).then((result) => {
+        done = true
+        return result
+      })
+      await onTheWire()
+      host.answer()
+      await onTheWire()
+      expect(done).toBe(false)
+      await settle()
+      expect((await saved).success).toBe(true)
+      expect(host.list).toEqual([agent('b', 'moved'), agent('x')])
+      expect(changes).toEqual([[agent('b', 'moved'), agent('x')]])
+    })
+
+    it('does not take what the loader filled in for an edit', async () => {
+      theirs([agent('a'), agent('b')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      const filled = (id: string, command = id) => ({ ...agent(id, command), args: [] })
+      api.loadedAs(AGENTS, [filled('a'), filled('b')])
+      theirs([agent('a'), agent('b', 'moved')])
+      void api.write(AGENTS, [filled('a', 'mine'), filled('b')])
+      await settle()
+      expect(host.list).toEqual([filled('a', 'mine'), agent('b', 'moved')])
+    })
+
+    it('shows this page its own change again when it won over one shown meanwhile', async () => {
+      const frames = watched()
+      theirs([agent('a')])
+      const api = createApi()
+      let page: unknown
+      api.watchShared(AGENTS, (change) => {
+        page = change.exists ? change.data : undefined
+      })
+      await readFirst(api, AGENTS)
+      theirs([agent('a', 'theirs')])
+      void api.write(AGENTS, [agent('a', 'mine')])
+      await onTheWire()
+      frames.show()
+      expect(page).toEqual([agent('a', 'theirs')])
+      await settle()
+      expect(host.list).toEqual([agent('a', 'mine')])
+      expect(page).toEqual([agent('a', 'mine')])
+    })
+
+    it.each([
+      ['removes', [agent('a'), agent('x')], [agent('a')], [agent('a')]],
+      ['adds back', [agent('b')], [agent('b'), agent('a')], [agent('b'), agent('a')]]
+    ])('%s an agent as the page showed it', async (_, shownNow, wanted, result) => {
+      // Another device's change is on this page, but its revision isn't known yet.
+      const frames = watched()
+      theirs(shownNow.length === 2 ? [agent('a')] : [agent('a'), agent('b')])
+      const api = createApi()
+      api.watchShared(AGENTS, () => undefined)
+      await readFirst(api, AGENTS)
+      theirs(shownNow)
+      frames.show()
+      const saved = api.write(AGENTS, wanted)
+      await settle()
+      expect((await saved).success).toBe(true)
+      expect(host.list).toEqual(result)
+    })
+
+    it('leaves out an agent that is removed between two rounds', async () => {
+      theirs([agent('a')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      theirs([agent('a'), agent('x')])
+      void api.write(AGENTS, [agent('a', 'mine')])
+      await onTheWire()
+      host.answer()
+      await onTheWire()
+      theirs([agent('a')])
+      await settle()
+      expect(host.list).toEqual([agent('a', 'mine')])
+    })
+
+    it('removes an agent whose stored id has spaces around it', async () => {
+      theirs([agent(' a '), agent('b')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      api.loadedAs(AGENTS, [agent('a'), agent('b')])
+      void api.write(AGENTS, [agent('b')])
+      await settle()
+      expect(host.list).toEqual([agent('b')])
+    })
+
+    it('says so when the second write fails', async () => {
+      theirs([agent('a')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      theirs([agent('a'), agent('x')])
+      const saved = api.write(AGENTS, [])
+      await onTheWire()
+      host.answer()
+      await onTheWire()
+      host.drop(0)
+      expect((await saved).success).toBe(false)
+      expect(host.list).toEqual([agent('a'), agent('x')])
+    })
+
+    it('keeps what both devices changed, whichever replies are lost', async () => {
+      let seed = 7
+      const random = (below: number): number => {
+        seed = (seed * 48271) % 2147483647
+        return seed % below
+      }
+      for (let run = 0; run < 150; run++) {
+        host = new Host()
+        theirs([agent('a'), agent('x')])
+        const api = createApi()
+        await readFirst(api, AGENTS)
+        let page: Agent[] = [agent('a'), agent('x')]
+        api.onSharedChange?.(AGENTS, (data) => {
+          page = data as Agent[]
+        })
+        const put = (list: Agent[], id: string, command: string | null): Agent[] => {
+          const rest = list.filter((a) => a.id !== id)
+          return command === null ? rest : [...rest, agent(id, command)]
+        }
+        const want: Record<string, string | null> = {}
+        for (let step = 0; step < 6; step++) {
+          const command = random(4) === 0 ? null : `v${run}.${step}`
+          if (random(3) === 0) {
+            const id = ['x', 'y'][random(2)]
+            theirs(put(host.list as Agent[], id, command))
+            want[id] = command
+            continue
+          }
+          const id = ['a', 'b'][random(2)]
+          page = put(page, id, command)
+          want[id] = command
+          const saved = api.write(AGENTS, shown(page))
+          if (random(4) === 0) {
+            await onTheWire()
+            host.drop(random(2))
+          }
+          await settle()
+          await saved
+        }
+        page = put(page, 'last', 'v')
+        const saved = api.write(AGENTS, shown(page))
+        await settle()
+        expect((await saved).success).toBe(true)
+        const held = new Map((host.list as Agent[]).map((a) => [a.id, a.command]))
+        for (const [id, command] of Object.entries(want)) {
+          expect([run, id, held.get(id) ?? null]).toEqual([run, id, command])
+        }
+      }
+    })
   })
 
   it("shows another device's change that a write's reply told of first", async () => {

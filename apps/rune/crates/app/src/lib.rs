@@ -574,6 +574,8 @@ mod sync_replaced_tests;
 mod sync_lost_write;
 #[cfg(test)]
 mod sync_lost_write_props_tests;
+#[cfg(test)]
+mod sync_agents_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
