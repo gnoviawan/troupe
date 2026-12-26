@@ -67,7 +67,7 @@ impl Host {
     }
 
     fn route(&mut self, base_url: &str) {
-        self.step(Event::Command(Command::Route { base_url: base_url.into() }));
+        self.step(Event::Command(Command::Route { host_id: "host-1".into(), base_url: base_url.into() }));
     }
 
     fn attach(&mut self) -> Value {
@@ -460,9 +460,10 @@ mod relay {
         assert!(!fx.iter().any(|e| matches!(e, Effect::Send { .. })), "{fx:?}");
     }
 
-    /// Move the client to `base_url`; the socket it dials there, the URL and the sockets it closed.
+    /// Move the client to [`HOST`] at `base_url`; the socket it dials there, the URL and the
+    /// sockets it closed.
     fn reroute(client: &mut TerminalClient, base_url: &str) -> (Attempt, String, Vec<Attempt>) {
-        let route = crate::terminal::Command::Route { base_url: base_url.into() };
+        let route = crate::terminal::Command::Route { host_id: HOST.into(), base_url: base_url.into() };
         let (mut dialed, mut closed) = (None, Vec::new());
         for effect in effects(client, Event::Command(route)) {
             match effect {

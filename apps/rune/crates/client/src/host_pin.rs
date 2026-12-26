@@ -12,7 +12,8 @@
 //! The pin lives on the config, not on the shared device layer: what one host advertises (its
 //! routes) never changes which host another config signs for. A config with no pin signs as
 //! before (React's `expectedHostId: null`): the first sign-in on a fresh route has nothing to
-//! compare against.
+//! compare against. A config that follows the `/ws` link to another address takes the host that
+//! link reached along as its pin ([`Config::move_to`]).
 
 use crate::machine::Config;
 
@@ -34,6 +35,15 @@ pub fn relay_host_id(base_url: &str) -> Option<String> {
     let rest = path.split_once("/v1/relay/")?.1;
     let id = rest.split('/').next()?;
     (!id.is_empty()).then(|| id.to_owned())
+}
+
+impl Config {
+    /// Go to `base_url`, where the host `host_id` proved who it is. A direct address can come to
+    /// belong to another host, so from here on this config signs for `host_id` only.
+    pub fn move_to(&mut self, host_id: &str, base_url: &str) {
+        self.expected_host_id = Some(host_id.to_owned());
+        self.base_url = base_url.to_owned();
+    }
 }
 
 /// The host `config` may sign challenges for.

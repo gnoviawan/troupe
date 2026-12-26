@@ -150,9 +150,9 @@ mod imp {
             &self.http.base_url
         }
 
-        /// Sends the requests from here on to `base_url`.
-        pub fn move_to(&mut self, base_url: &str) {
-            self.http.base_url = base_url.to_owned();
+        /// Sends the requests from here on to `base_url`, an address of the computer `host_id`.
+        pub fn move_to(&mut self, host_id: &str, base_url: &str) {
+            self.http.move_to(host_id, base_url);
         }
 
         /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.

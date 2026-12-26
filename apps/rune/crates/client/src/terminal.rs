@@ -49,9 +49,11 @@ pub enum Command {
     },
     /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
     RetryHost,
-    /// The `/ws` link moved to `base_url`: dial there from the next socket on. A
-    /// socket still connecting is given up for it; a live one stays.
+    /// The `/ws` link reached the computer `host_id` at `base_url`: dial there from
+    /// the next socket on, and sign for that computer only. A socket still
+    /// connecting is given up for it; a live one stays.
     Route {
+        host_id: String,
         base_url: String,
     },
 }
@@ -484,7 +486,8 @@ impl TerminalClient {
                     self.link_step(LinkEvent::Start, now, fx);
                 }
             }
-            Command::Route { base_url } => {
+            Command::Route { host_id, base_url } => {
+                self.config.expected_host_id = Some(host_id);
                 let dials = self.next_base.as_ref().unwrap_or(&self.config.base_url);
                 if *dials == base_url {
                     return;

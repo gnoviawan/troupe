@@ -1032,7 +1032,7 @@ impl State {
                     self.fs_ended(&scope);
                 }
             }
-            Output::Route { base_url } => self.route_adopted(&base_url),
+            Output::Route { host_id, base_url } => self.route_adopted(&host_id, &base_url),
             Output::Authenticated(reply) => {
                 self.adopt_host_device_id(&reply);
                 self.device_trust_authenticated(&reply);

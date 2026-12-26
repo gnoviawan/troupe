@@ -19,15 +19,16 @@ pub(crate) fn follows_race(config: &Config, raced: bool, page_origin: Option<&st
 }
 
 impl State {
-    /// The `/ws` link moved to the socket at `base_url`. A terminal socket that works stays where
-    /// it is; its next dial goes to the new address.
-    pub(crate) fn route_adopted(&mut self, base_url: &str) {
+    /// The `/ws` link moved to the socket at `base_url`, where it reached the computer `host_id`.
+    /// A terminal socket that works stays where it is; its next dial goes to the new address.
+    pub(crate) fn route_adopted(&mut self, host_id: &str, base_url: &str) {
         let Some(host) = self.session.host.as_mut().filter(|host| host.follows_route()) else {
             return;
         };
-        if host.address() != base_url {
+        let moved = host.address() != base_url;
+        host.move_to(host_id, base_url);
+        if moved {
             log::info!("[app] the /ws link is on {base_url}; HTTP and terminals follow it");
-            host.move_to(base_url);
             self.session.server = base_url.to_owned();
             let (auth, verdict) = (self.relay_connect_auth(), self.relay_plaintext_http());
             if let Some(host) = &mut self.session.host {
@@ -37,7 +38,10 @@ impl State {
             }
         }
         if let Some(terms) = &mut self.session.terms.host {
-            terms.send(client::terminal::Command::Route { base_url: base_url.to_owned() });
+            terms.send(client::terminal::Command::Route {
+                host_id: host_id.to_owned(),
+                base_url: base_url.to_owned(),
+            });
         }
     }
 }

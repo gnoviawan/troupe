@@ -671,6 +671,7 @@ impl RacingWsClient {
         fx: &mut Effects<Effect<Output>>,
     ) {
         fx.push(Effect::Output(Output::Route {
+            host_id: success.host_id.clone(),
             base_url: route_base(&route, &success.host_id),
         }));
         self.winner = Some(RaceWinner {

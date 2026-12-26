@@ -64,9 +64,9 @@ fn sent_to<'a>(s: &'a State, path: &str) -> Vec<&'a str> {
     s.session.host.as_ref().expect("host").asked(path)
 }
 
-/// The link goes live at `base_url`.
+/// The link goes live at `base_url`, where it reached [`HOST`].
 fn go_live_at(s: &mut State, link: &Sender<Output>, base_url: &str) {
-    link.send(Output::Route { base_url: base_url.into() }).unwrap();
+    link.send(Output::Route { host_id: HOST.into(), base_url: base_url.into() }).unwrap();
     link.send(Output::Status(Status::Live)).unwrap();
     s.pump(1.0);
 }
