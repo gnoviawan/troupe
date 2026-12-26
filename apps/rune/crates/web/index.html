@@ -1552,7 +1552,7 @@ function installErrorReporter(page) {
             finish(unsent().filter((report) => !datable(report)));
             while (host?.headers) {
                 const { base, headers, computer } = host;
-                const report = unsent().find((kept) => kept.base === null || kept.base === computer);
+                const report = unsent().find((kept) => [null, computer, base].includes(kept.base));
                 if (!report) break;
                 const { at, openedAt: opened, base: _, ...error } = report;
                 const { status, body } = await send(`${base}/log/frontend-error`, headers, {
@@ -1654,9 +1654,9 @@ function installErrorReporter(page) {
         uncaught('unhandledrejection', event.reason, 'unhandled rejection')));
 
     global.troupeErrorReporter = {
-        // `headers` is null while the host has not accepted a request yet. `computer` is the
-        // address the computer was opened at: its reports are kept under it, so they still go when
-        // the computer is reached at another one.
+        // `headers` is null while the host has not accepted a request yet. Reports are kept under
+        // `computer`, its id or else the address it was opened at, so they still go when it is
+        // reached at another address.
         target(base, headers, computer = base) {
             const trimmed = (url) => url.replace(/\/+$/, '');
             host = { base: trimmed(base), headers, computer: trimmed(computer) };

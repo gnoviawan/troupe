@@ -18,9 +18,8 @@ pub(crate) fn accepted(base_url: &str, headers: Headers) {
     ACCEPTED.with_borrow_mut(|hosts| hosts.insert(base_url.to_owned(), headers));
 }
 
-/// Tells the page that its reports go to `base_url`, where the computer opened at the address
-/// `computer` is reached now. With `plaintext` false they wait: a relay that takes only end-to-end
-/// encrypted traffic must not see one.
+/// Tells the page that its reports for `computer` go to `base_url`. With `plaintext` false they
+/// wait: a relay that takes only end-to-end encrypted traffic must not see one.
 pub fn publish(computer: &str, base_url: &str, plaintext: bool) {
     let headers = ACCEPTED.with_borrow(|hosts| hosts.get(base_url).filter(|_| plaintext).cloned());
     let target = Some((computer.to_owned(), base_url.to_owned(), headers));

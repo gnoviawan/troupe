@@ -129,10 +129,12 @@ impl Host {
         self.relay_auth.as_ref()
     }
 
-    /// Where the page's error reporter sends its reports (`client::report_target`).
+    /// Where the page's error reporter sends its reports (`client::report_target`). It keeps them
+    /// under the computer's id, else under the address this host was opened at.
     pub fn publish_report_target(&self) {
         let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
-        client::report_target::publish(&self.config.base_url, self.address(), plaintext);
+        let computer = client::host_pin::expected_host_id(&self.config).unwrap_or_else(|| self.config.base_url.clone());
+        client::report_target::publish(&computer, self.address(), plaintext);
     }
 
     /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,
