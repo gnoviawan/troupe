@@ -1,5 +1,5 @@
 //! Watches on the `/ws` machine: request, continuity of revisions, and the
-//! bounded retry of a watch the host refused for a passing reason.
+//! retry of a watch the host refused for a passing reason.
 
 use rune_core::machine::Attempt;
 use serde_json::{Value, json};
@@ -8,10 +8,11 @@ use troupe_protocol::ws::{WsError, WsErrorCode, WsRequestType, WsWatchFrame};
 use super::{Fx, Output, Purpose, WatchKey, WatchSync, WsClient};
 use crate::machine::Effect;
 
-/// Retries of a watch the host refused for a passing reason (`rate_limited`),
-/// waiting `WATCH_RETRY_S * 2^n` before retry `n`.
-pub const WATCH_RETRIES: u32 = 4;
+/// A watch the host refused for a passing reason (`rate_limited`, a state it
+/// could not read) is asked for again for as long as it is wanted: after
+/// `WATCH_RETRY_S`, then twice as long each time, up to `WATCH_RETRY_MAX_S`.
 pub const WATCH_RETRY_S: f64 = 1.0;
+pub const WATCH_RETRY_MAX_S: f64 = 30.0;
 
 impl WsClient {
     /// Ask again for every watch whose retry came due.
@@ -46,19 +47,18 @@ impl WsClient {
         if let Some(sync) = self.watches.get_mut(&key) {
             let tries = match sync {
                 WatchSync::Requesting { tries } => *tries,
-                _ => WATCH_RETRIES,
+                _ => 0,
             };
             *sync = if refused {
                 WatchSync::Refused
-            } else if tries < WATCH_RETRIES {
-                let due = now + WATCH_RETRY_S * 2f64.powi(tries as i32);
+            } else {
+                let delay = WATCH_RETRY_S * 2f64.powf(f64::from(tries));
+                let due = now + delay.min(WATCH_RETRY_MAX_S);
                 fx.push(Effect::WakeAt(due));
                 WatchSync::Retrying {
-                    tries: tries + 1,
+                    tries: tries.saturating_add(1),
                     due,
                 }
-            } else {
-                WatchSync::Offline
             };
         }
         log::warn!("[client] watch {:?} refused: {}", key.0, error.code);
