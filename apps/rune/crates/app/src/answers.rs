@@ -42,13 +42,14 @@ impl State {
         if let Answer::Permission { pending, .. } = &answer {
             self.crew_answer_refused(&pending.request_id, &e);
         }
+        // The host closed the request while the answer was out: there is nothing to try again.
+        let closed = self.session.chat.acp.closed_consents.iter().any(|id| id == answer.request().0);
         if let Answer::Question { pending, .. } = &answer
             && !resolved
+            && !closed
         {
             self.turn_answer_refused(&pending.question_id);
         }
-        // The host closed the request while the answer was out: there is nothing to try again.
-        let closed = self.session.chat.acp.closed_consents.iter().any(|id| id == answer.request().0);
         let title = match &answer {
             Answer::Permission { .. } => Some("Could not send the permission response. Try again."),
             Answer::Question { .. } => Some("Could not send your answer. Try again."),

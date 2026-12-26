@@ -175,7 +175,8 @@ fn screen(s: &State, t: &'static Tokens, cx: &mut Cx<State>, caption: Caption, l
     s.rail.drag.desktop.set(!phone);
     // A switch of a Crew page, of first run's step, or between Crew and Code shows the new page
     // whole in this frame. Rune would cross-fade every element that joins or leaves.
-    let whole = ui::workspace::swapped("crew-place", crate::crew::page_swap::place(s));
+    // A chat's own window never changes pages, and the slot belongs to the main window.
+    let whole = !matches!(s.route, Route::ThreadWindow(_)) && ui::workspace::swapped("crew-place", crate::crew::page_swap::place(s));
     let frame = || {
         let root = row().key(ROOT).w_full().h_full();
         if whole { root.instant_changes() } else { root }

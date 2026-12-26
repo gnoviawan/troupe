@@ -4,6 +4,7 @@
 use client::ws::Command;
 use model::crew::{CrewPage, MemberChat, WorkspaceMode};
 use model::notify::Target;
+use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::WsRequestType;
 
@@ -159,6 +160,23 @@ fn a_loaded_chat_does_not_tell_what_the_list_on_screen_shows() {
     leo_asks(&mut s, "perm-other");
     s.notify_tick(2.0, true);
     assert_eq!(s.notify.sent.len(), 1);
+}
+
+#[test]
+fn a_request_in_a_chat_the_user_watches_in_its_own_window_does_not_ping() {
+    let mut s = waiting();
+    s.apply(requests_frame(ledger(&s)));
+    let mut popped = State::default();
+    popped.route = crate::Route::ThreadWindow("crew-leo".into());
+    (popped.notify.focused, popped.notify.visible) = (true, true);
+    let mut popped = Runtime::new(popped, |_: &State, _: &mut rune::Cx<State>| rune::el(), (400.0, 400.0), rune::Env::default());
+    popped.update(|s, tx| s.thread_window_tick(tx));
+    // The user looks at that window, so not at this one.
+    s.notify.focused = false;
+    let more = one_more(&s);
+    s.apply(requests_frame(more));
+    assert!(bodies(&s).is_empty());
+    popped.update(|s, _| s.thread_window_blurred());
 }
 
 #[test]
