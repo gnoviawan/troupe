@@ -121,6 +121,9 @@ pub enum LinkEvent {
         fatal: bool,
     },
     Tick,
+    /// The address to dial changed: a link that is dialing or waiting to dial
+    /// starts over now. A live link, or one that stopped, stays as it is.
+    Redial,
     /// The page was hidden (`true`) or shown again (`false`).
     Visibility {
         hidden: bool,
@@ -334,6 +337,15 @@ impl LinkMachine {
                     LinkEffect::Status(Status::Halted { code, message }),
                 )
             }
+            (
+                Link::Opening { socket, .. } | Link::Authenticating { socket, .. },
+                LinkEvent::Redial,
+            ) => {
+                let mut fx = Effects::one(LinkEffect::Close(*socket));
+                fx.extend(self.open(0, now, false));
+                fx
+            }
+            (Link::Backoff { .. }, LinkEvent::Redial) => self.open(0, now, false),
             (_, LinkEvent::Tick) => self.tick(now, previous),
             (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
             _ => Effects::none(),

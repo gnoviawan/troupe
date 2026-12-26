@@ -123,10 +123,14 @@ impl State {
     #[cfg(not(target_arch = "wasm32"))]
     fn connect_terminals(&mut self) {
         let host_id = self.host_switcher.active_host_id.clone();
-        let (Some(wake), Some(config)) = (self.waker.clone(), self.config_for_host(&host_id)) else {
+        let (Some(wake), Some(mut config)) = (self.waker.clone(), self.config_for_host(&host_id)) else {
             log::warn!("[fleet] no terminal link for {host_id}: no waker or route");
             return;
         };
+        // The computer is connected already: start where its `/ws` link is.
+        if !self.session.server.is_empty() {
+            config.base_url = self.session.server.clone();
+        }
         log::info!("[fleet] connect terminals of {host_id}");
         self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake));
     }

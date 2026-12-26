@@ -308,3 +308,28 @@ fn a_401_probe_answers_unauthorized_until_the_connect_session_changes() {
         Admit::Hold { probe: true }
     ));
 }
+
+#[test]
+fn requests_held_for_one_relay_are_asked_again_when_the_route_moves_to_another() {
+    use crate::host::Host;
+    const FIRST: &str = "https://relay-1.example.com/v1/relay/host-1";
+    const SECOND: &str = "https://relay-2.example.com/v1/relay/host-1";
+    let ok = || Ok(json!({ "status": "ok" }));
+    let mut host = Host::quiet_for("host-1", FIRST);
+    host.set_plaintext_http(PlaintextHttp::Unknown);
+    host.request(HttpRequest::get("/a"), Fetch::FolderEmpty("/a".into()));
+    let first_probe = host.probe_tag();
+
+    host.move_to(SECOND);
+    host.set_plaintext_http(PlaintextHttp::Unknown);
+    assert_eq!(host.asked("/health"), [FIRST, SECOND]);
+
+    // The first relay's answer says nothing about the second.
+    host.answer((first_probe, ok()));
+    host.fetched();
+    assert!(host.asked("/a").is_empty());
+
+    host.answer((host.probe_tag(), ok()));
+    host.fetched();
+    assert_eq!(host.asked("/a"), [SECOND]);
+}

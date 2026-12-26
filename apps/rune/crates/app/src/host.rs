@@ -50,7 +50,7 @@ mod imp {
     /// How long the link thread waits for an output before it takes new commands.
     const SLICE: Duration = Duration::from_millis(15);
 
-    type PreviewJob = (HttpRequest, Fetch, Vec<(String, String)>);
+    type PreviewJob = (Config, HttpRequest, Fetch, Vec<(String, String)>);
     type PreviewShared = Arc<(Mutex<PreviewQueue>, Condvar)>;
 
     #[derive(Default)]
@@ -67,7 +67,7 @@ mod imp {
 
     /// One of a small fixed pool. Jobs wait in the shared queue instead of each
     /// becoming its own OS thread.
-    fn preview_worker(shared: PreviewShared, config: Config, wake: Waker, done: Sender<Fetched>) {
+    fn preview_worker(shared: PreviewShared, wake: Waker, done: Sender<Fetched>) {
         let (jobs, notify) = &*shared;
         loop {
             let job = {
@@ -84,7 +84,7 @@ mod imp {
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                 }
             };
-            let Some((request, tag, extra)) = job else {
+            let Some((config, request, tag, extra)) = job else {
                 return;
             };
             let result = client::native::http_send_with(&config, &request, &extra);
@@ -119,6 +119,13 @@ mod imp {
         link_live: bool,
         /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
         session_wait: crate::host_session_wait::SessionWait,
+        /// What `session_wait` let go, for [`Host::send_released`].
+        released: Vec<Held>,
+        /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+        follows_route: bool,
+        /// The address and path of each request a quiet host was asked to send.
+        #[cfg(test)]
+        asked: Vec<(String, String)>,
     }
 
     impl Host {
@@ -129,6 +136,16 @@ mod imp {
         /// The computer and route this link was made for.
         pub fn config(&self) -> &Config {
             &self.config
+        }
+
+        /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+        pub fn follows_route(&self) -> bool {
+            self.follows_route
+        }
+
+        /// Sends the requests from here on to `base_url`.
+        pub fn move_to(&mut self, base_url: &str) {
+            self.config.base_url = base_url.to_owned();
         }
 
         /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
@@ -173,6 +190,10 @@ mod imp {
             let (commands, inbox) = mpsc::channel::<ws::Command>();
             let (outbox, outputs) = mpsc::channel();
             let url = config.base_url.clone();
+            let page_origin = crate::first_run_direct::page_origin();
+            let follows_route =
+                crate::host_route::follows_race(&config, race.is_some(), page_origin.as_deref());
+            let may_move = follows_route && race.as_ref().is_some_and(|race| race.routes.len() > 1);
             let (link_config, link_wake) = (config.clone(), wake.clone());
             thread::Builder::new()
                 .name("troupe-ws".into())
@@ -211,15 +232,11 @@ mod imp {
             let previews = PreviewShared::default();
             let mut workers = 0;
             for n in 0..crate::link_previews::MAX_INFLIGHT {
-                let (shared, worker_config, worker_wake, worker_done) = (
-                    previews.clone(),
-                    config.clone(),
-                    wake.clone(),
-                    fetched.0.clone(),
-                );
+                let (shared, worker_wake, worker_done) =
+                    (previews.clone(), wake.clone(), fetched.0.clone());
                 match thread::Builder::new()
                     .name(format!("troupe-link-preview-{n}"))
-                    .spawn(move || preview_worker(shared, worker_config, worker_wake, worker_done))
+                    .spawn(move || preview_worker(shared, worker_wake, worker_done))
                 {
                     Ok(_) => workers += 1,
                     Err(e) => log::warn!("[app] could not start a link preview worker: {e}"),
@@ -229,7 +246,7 @@ mod imp {
                 lock(&(previews.0)).closed = true;
             }
             log::info!("[app] connecting to {url}");
-            let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
+            let session_wait = crate::host_session_wait::SessionWait::for_link(&config, may_move);
             Host {
                 commands,
                 outputs,
@@ -246,6 +263,10 @@ mod imp {
                 refused: mpsc::channel(),
                 link_live: false,
                 session_wait,
+                released: Vec::new(),
+                follows_route,
+                #[cfg(test)]
+                asked: Vec::new(),
             }
         }
 
@@ -280,6 +301,9 @@ mod imp {
                 refused: mpsc::channel(),
                 link_live: false,
                 session_wait: Default::default(),
+                released: Vec::new(),
+                follows_route: false,
+                asked: Vec::new(),
             }
         }
 
@@ -290,6 +314,28 @@ mod imp {
             host.config.expected_host_id = Some(host_id.to_owned());
             host.config.base_url = base_url.to_owned();
             host
+        }
+
+        /// A quiet host whose link races `routes` saved routes, and the end that feeds the link's
+        /// outputs.
+        #[cfg(test)]
+        pub fn quiet_racing(config: Config, routes: usize) -> (Host, Sender<ws::Output>) {
+            let (link, outputs) = mpsc::channel();
+            let mut host = Self::quiet();
+            host.outputs = outputs;
+            host.follows_route = crate::host_route::follows_race(&config, true, None);
+            host.session_wait = crate::host_session_wait::SessionWait::for_link(
+                &config,
+                host.follows_route && routes > 1,
+            );
+            host.config = config;
+            (host, link)
+        }
+
+        /// The addresses a quiet host was asked to send `path` to, in order.
+        #[cfg(test)]
+        pub fn asked(&self, path: &str) -> Vec<&str> {
+            self.asked.iter().filter(|(_, p)| p == path).map(|(address, _)| address.as_str()).collect()
         }
 
         /// Hands `fetched` to the next [`Host::fetched`], as a reply would. Tests answer a quiet
@@ -416,7 +462,7 @@ mod imp {
         pub fn drain(&mut self, now: f64) -> Vec<ws::Output> {
             let outputs: Vec<ws::Output> = self.outputs.try_iter().collect();
             crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
-            crate::host_session_wait::follow(self, &outputs, now);
+            self.released.extend(self.session_wait.follow(&outputs, now));
             // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
             let (outputs, replies) = self.socket.intercept(outputs);
             for frame in replies.streamed {
@@ -433,6 +479,14 @@ mod imp {
             }
             outputs
         }
+
+        /// Sends what the last [`Host::drain`] released, once its outputs are applied: one of
+        /// them may have moved this host to another address.
+        pub fn send_released(&mut self) {
+            for held in std::mem::take(&mut self.released) {
+                crate::host_plaintext::admit(self, held);
+            }
+        }
     }
 
     impl crate::host_plaintext::GatedHost for Host {
@@ -444,6 +498,8 @@ mod imp {
         }
         fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
             if !self.live {
+                #[cfg(test)]
+                self.asked.push((self.config.base_url.clone(), request.path));
                 return;
             }
             if matches!(&tag, Fetch::LinkPreview(_)) {
@@ -456,7 +512,7 @@ mod imp {
                     ));
                     (self.wake)();
                 } else {
-                    queue.jobs.push_back((request, tag, self.extra_headers()));
+                    queue.jobs.push_back((self.config.clone(), request, tag, self.extra_headers()));
                     notify.notify_all();
                 }
                 return;

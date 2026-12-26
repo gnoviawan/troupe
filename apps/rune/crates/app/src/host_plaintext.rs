@@ -178,20 +178,17 @@ impl PlaintextGate {
         self.verdict
     }
 
-    /// Set before anything is sent on the route. Requests held under `Unknown` go by the new
-    /// verdict when one is known.
+    /// Set before anything is sent on the route. Requests held under `Unknown` are handed back to
+    /// go by the new verdict; under `Unknown` again, they ask the relay again.
     pub(crate) fn set(&mut self, verdict: PlaintextHttp) -> Vec<Held> {
         self.verdict = verdict;
         self.refused_by_edge = false;
         self.refused_until_ms = None;
         self.allowed_until_ms = None;
-        // A probe still out was asked under the old evidence.
+        // A probe still out was asked under the old evidence, so its answer settles nothing.
         self.probe_generation += 1;
-        self.clear_backoff();
-        if verdict == PlaintextHttp::Unknown {
-            return Vec::new();
-        }
         self.probing = false;
+        self.clear_backoff();
         std::mem::take(&mut self.held)
     }
 

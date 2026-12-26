@@ -163,6 +163,56 @@ fn direct_routes_start_first_and_the_session_opens_on_the_authenticated_winner()
 }
 
 
+/// The addresses `outputs` say the session moved to.
+fn addresses(outputs: &[Output]) -> Vec<&str> {
+    outputs
+        .iter()
+        .filter_map(|output| match output {
+            Output::Route { base_url } => Some(base_url.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_address_a_race_chose_is_reported_before_the_session_goes_live_on_it() {
+    let lan = route("http://192.168.1.20:8080", RouteKind::Lan);
+    let tunnel = route("https://tunnel.example.com", RouteKind::Tunnel);
+    let mut host = Harness::new(vec![lan, tunnel]);
+    host.step(Event::Start);
+    host.now = 0.250;
+    host.step(Event::Tick);
+    host.probe_text(challenge());
+
+    let outputs = host.probe_text(auth_ok());
+
+    assert_eq!(addresses(&outputs), ["https://tunnel.example.com"]);
+    let at = |found: fn(&Output) -> bool| outputs.iter().position(found).unwrap_or_else(|| panic!("{outputs:?}"));
+    let moved = at(|o| matches!(o, Output::Route { .. }));
+    assert!(moved < at(|o| matches!(o, Output::Authenticated(_))));
+    assert!(moved < at(|o| matches!(o, Output::Status(crate::link::Status::Live))));
+}
+
+#[test]
+fn a_switch_to_a_standby_route_reports_its_address() {
+    let mut h = Harness::new(vec![route("http://lan.local", RouteKind::Lan), route("https://tunnel.example.com", RouteKind::Tunnel)]);
+    h.step(Event::Start);
+    h.now = 0.250;
+    h.step(Event::Tick);
+    h.authenticate_probe();
+    assert_eq!(h.client.winner().unwrap().route.kind, RouteKind::Tunnel);
+    // The LAN route answers a standby probe, stays healthy for 10 s and takes over.
+    h.step(Event::Tick);
+    assert_eq!(h.opens.last().unwrap().1, "ws://lan.local/ws");
+    h.authenticate_probe();
+    h.now = 10.250;
+    let mut outputs = h.step(Event::Tick);
+    h.now = 20.0;
+    outputs.extend(h.step(Event::Tick));
+
+    assert_eq!(addresses(&outputs), ["http://lan.local"]);
+}
+
 #[test]
 fn a_signed_device_session_is_ready_immediately_on_the_adopted_route() {
     let lan = route("http://192.168.1.20:8080", RouteKind::Lan);
@@ -667,11 +717,12 @@ fn e2ee_relay_switches_mid_chat_to_healthy_lan_without_losing_events() {
         relay_socket,
         seal_h2c(pinned_challenge.clone()),
     )));
-    h.step(Event::Socket(SocketEvent::Text(
+    let adopted = h.step(Event::Socket(SocketEvent::Text(
         relay_socket,
         seal_h2c(pinned_auth_ok.clone()),
     )));
     assert_eq!(h.client.winner().unwrap().route.kind, RouteKind::Relay);
+    assert_eq!(addresses(&adopted), ["https://connect.example.com/v1/relay/host-1"]);
 
     // 3. Subscribe chat "s1" and send a prompt over E2EE relay; assert zero plaintext on relay wire.
     h.step(Event::Command(Command::Subscribe {

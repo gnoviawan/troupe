@@ -40,6 +40,10 @@ pub struct Host {
     _visibility: Option<VisibilityListener>,
     /// Requests waiting for the `/ws` sign-in (`host_session_wait`).
     session_wait: crate::host_session_wait::SessionWait,
+    /// What `session_wait` let go, for [`Host::send_released`].
+    released: Vec<Held>,
+    /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+    follows_route: bool,
 }
 
 /// Wakes the page on `visibilitychange`, so the link hears a hide while the
@@ -80,6 +84,16 @@ impl Host {
     /// The computer and route this link was made for.
     pub fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Whether HTTP moves to the address the `/ws` link's race chooses (`host_route`).
+    pub fn follows_route(&self) -> bool {
+        self.follows_route
+    }
+
+    /// Sends the requests from here on to `base_url`.
+    pub fn move_to(&mut self, base_url: &str) {
+        self.config.base_url = base_url.to_owned();
     }
 
     /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
@@ -145,7 +159,11 @@ impl Host {
         log::info!("[app] connecting to {}", config.base_url);
         let notify = wake.clone();
         let visibility = VisibilityListener::install(wake.clone());
-        let session_wait = crate::host_session_wait::SessionWait::for_config(&config);
+        let page_origin = crate::first_run_direct::page_origin();
+        let follows_route =
+            crate::host_route::follows_race(&config, race.is_some(), page_origin.as_deref());
+        let may_move = follows_route && race.as_ref().is_some_and(|race| race.routes.len() > 1);
+        let session_wait = crate::host_session_wait::SessionWait::for_link(&config, may_move);
         Host {
             driver: WebDriver::new(
                 client::raced_ws::RacingWsClient::new(ws::WsClient::new(config.clone()), race),
@@ -167,6 +185,8 @@ impl Host {
             hidden: false,
             _visibility: visibility,
             session_wait,
+            released: Vec::new(),
+            follows_route,
         }
     }
 
@@ -266,7 +286,7 @@ impl Host {
         outputs.extend(self.driver.pump(None, now));
         self.arm(now);
         crate::host_session_backstop::track_link(&mut self.link_live, &outputs);
-        crate::host_session_wait::follow(self, &outputs, now);
+        self.released.extend(self.session_wait.follow(&outputs, now));
         // Bridged workspace replies (`host_socket_http`) join the HTTP queues.
         let (outputs, replies) = self.socket.intercept(outputs);
         self.fetched.borrow_mut().extend(replies.fetched);
@@ -276,6 +296,14 @@ impl Host {
             crate::host_plaintext::GatedHost::send_socket_call(self, call, payload);
         }
         outputs
+    }
+
+    /// Sends what the last [`Host::drain`] released, once its outputs are applied: one of them
+    /// may have moved this host to another address.
+    pub fn send_released(&mut self) {
+        for held in std::mem::take(&mut self.released) {
+            crate::host_plaintext::admit(self, held);
+        }
     }
 
     /// Wakes the page when the machine's next timer comes due.

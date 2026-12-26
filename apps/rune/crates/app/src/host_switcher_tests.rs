@@ -1219,3 +1219,24 @@ fn a_computer_with_only_a_relay_is_dialed_at_its_relay_path() {
 
     assert_eq!(config.base_url, "https://connect.example.com/v1/relay/host-gamma");
 }
+
+#[test]
+fn a_reconnect_leaves_the_relay_address_of_the_old_link_behind() {
+    let (mut s, _store) = seeded_state(true, "host-gamma");
+    s.remote_hosts
+        .upsert_host(
+            &auth_host("host-gamma", "Relay Box", "spki-gamma"),
+            &[tunnel_route("http://127.0.0.1:9")],
+            NOW - 60_000,
+        )
+        .unwrap();
+    s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
+    s.session.server = "https://connect.usetroupe.dev/v1/relay/host-gamma".into();
+    s.waker = Some(Arc::new(|| {}));
+
+    s.reconnect_host("host-gamma");
+
+    assert_eq!(s.session.server, "http://127.0.0.1:9");
+    let host = s.session.host.as_ref().expect("host");
+    assert_eq!(host.relay_auth(), None, "the Connect bearer stays off the tunnel");
+}

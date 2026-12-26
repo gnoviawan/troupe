@@ -55,13 +55,10 @@ impl State {
     /// listing alone is never lasting evidence of admission: the owner can turn E2EE-only on.
     pub(crate) fn relay_plaintext_http(&self) -> crate::host_plaintext::PlaintextHttp {
         use crate::host_plaintext::PlaintextHttp;
-        if !self.on_connect_relay() {
-            return PlaintextHttp::Allowed;
-        }
-        let Some(saved) = &self.session.remote_host else {
+        let Some(host_id) = client::host_pin::relay_host_id(&self.session.server) else {
             return PlaintextHttp::Allowed;
         };
-        match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == saved.id) {
+        match self.troupe_connect.model.fleet_hosts.iter().find(|h| h.host_id == host_id) {
             Some(listed) if listed.e2ee_only => PlaintextHttp::Refused,
             _ => PlaintextHttp::Unknown,
         }
@@ -309,19 +306,11 @@ impl State {
         }
         let now_ms = crate::ids::now_ms() as u64;
         let saved = self.remote_hosts.get(host_id, now_ms)?;
-        let page_proto = crate::remote_hosts::page_protocol();
-        let last_ok =
-            model::remote::last_successful_route_url(&saved, self.session.remote_epoch.current());
-        let planned =
-            model::remote::plan_route_race(&saved.routes, page_proto.as_deref(), last_ok.as_deref());
-        let chosen_route = planned
-            .candidates
-            .first()
-            .map(|c| &c.route)
-            .or_else(|| saved.routes.first());
-        let base_url = chosen_route.and_then(|r| {
-            model::remote::route_endpoint_base(r, host_id).or_else(|| Some(r.url.clone()))
-        })?;
+        let base_url = model::remote::planned_endpoint(
+            &saved,
+            crate::remote_hosts::page_protocol().as_deref(),
+            self.session.remote_epoch.current(),
+        )?;
         Some(SwitchTarget { base_url, remote_host: Some(saved) })
     }
 

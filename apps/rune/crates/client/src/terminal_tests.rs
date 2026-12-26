@@ -11,6 +11,7 @@ struct Host {
     client: TerminalClient,
     now: f64,
     socket: Option<Attempt>,
+    opens: Vec<String>,
     sent: Vec<Value>,
     closed: Vec<Attempt>,
 }
@@ -21,6 +22,7 @@ impl Host {
             client: TerminalClient::new(config()),
             now: 0.0,
             socket: None,
+            opens: Vec::new(),
             sent: Vec::new(),
             closed: Vec::new(),
         }
@@ -31,7 +33,7 @@ impl Host {
         for effect in self.client.step(event, self.now) {
             match effect {
                 Effect::Open { socket, url } => {
-                    assert_eq!(url, "ws://127.0.0.1:8190/terminal/ws");
+                    self.opens.push(url);
                     self.socket = Some(socket);
                 }
                 Effect::Send { text, .. } => self.sent.push(serde_json::from_str(&text).unwrap()),
@@ -62,6 +64,10 @@ impl Host {
         self.step(Event::Socket(SocketEvent::Opened(self.socket.unwrap())));
         let id = self.request("authenticate")["id"].clone();
         self.frame(json!({ "id": id, "success": true, "data": {} }));
+    }
+
+    fn route(&mut self, base_url: &str) {
+        self.step(Event::Command(Command::Route { base_url: base_url.into() }));
     }
 
     fn attach(&mut self) -> Value {
@@ -167,6 +173,50 @@ fn a_call_handle_already_in_use_is_refused() {
         matches!(&out[..], [Output::Reply { call: 2, result: Err(e) }] if e.code == "DUPLICATE_CALL"),
         "{out:?}"
     );
+}
+
+const FIRST: &str = "ws://127.0.0.1:8190/terminal/ws";
+const SECOND: &str = "ws://192.168.1.20:8190/terminal/ws";
+
+#[test]
+fn a_new_route_while_dialing_gives_up_that_socket_and_dials_the_new_address() {
+    let mut host = Host::new();
+    host.step(Event::Start);
+    let dialing = host.socket.unwrap();
+
+    host.route("http://192.168.1.20:8190");
+
+    assert_eq!(host.closed, [dialing]);
+    assert_eq!(host.opens, [FIRST, SECOND]);
+}
+
+#[test]
+fn a_new_route_leaves_a_live_socket_and_the_next_dial_uses_it() {
+    let mut host = Host::new();
+    host.connect();
+
+    host.route("http://192.168.1.20:8190");
+
+    assert_eq!(host.closed, vec![]);
+    assert_eq!(host.opens, [FIRST]);
+
+    host.step(Event::Socket(SocketEvent::Closed { socket: host.socket.unwrap(), code: Some(1006) }));
+    host.now = 10.0;
+    host.step(Event::Tick);
+    assert_eq!(host.opens, [FIRST, SECOND]);
+}
+
+#[test]
+fn a_route_the_next_dial_already_uses_changes_nothing() {
+    let mut host = Host::new();
+    host.step(Event::Start);
+
+    host.route("http://127.0.0.1:8190");
+    assert_eq!(host.opens, [FIRST]);
+
+    host.route("http://192.168.1.20:8190");
+    host.route("http://192.168.1.20:8190");
+    assert_eq!(host.opens, [FIRST, SECOND]);
 }
 
 /// The host side of a relay `/terminal/ws` channel: signs the E2EE hello with
@@ -385,6 +435,100 @@ mod relay {
         let fx = effects(&mut client, Event::Socket(SocketEvent::Text(socket, hello)));
         assert!(fx.iter().any(|e| matches!(e, Effect::Close { .. })));
         assert!(!fx.iter().any(|e| matches!(e, Effect::Send { .. })), "{fx:?}");
+    }
+
+    /// Move the client to `base_url`; the socket it dials there, the URL and the sockets it closed.
+    fn reroute(client: &mut TerminalClient, base_url: &str) -> (Attempt, String, Vec<Attempt>) {
+        let route = crate::terminal::Command::Route { base_url: base_url.into() };
+        let (mut dialed, mut closed) = (None, Vec::new());
+        for effect in effects(client, Event::Command(route)) {
+            match effect {
+                Effect::Open { socket, url } => dialed = Some((socket, url)),
+                Effect::Close { socket } => closed.push(socket),
+                _ => {}
+            }
+        }
+        let (socket, url) = dialed.expect("the client dials the new address");
+        (socket, url, closed)
+    }
+
+    /// Open `socket` and run the host's side of the E2EE handshake on it.
+    fn handshake(host: &RelayHost, client: &mut TerminalClient, socket: Attempt) -> Keys {
+        effects(client, Event::Socket(SocketEvent::Opened(socket)));
+        let (eph, hello) = host.hello();
+        let fx = effects(client, Event::Socket(SocketEvent::Text(socket, hello)));
+        let Some(Effect::Send { text: reply, .. }) = fx.first() else {
+            panic!("expected the e2ee_client reply, got {fx:?}");
+        };
+        keys(eph, reply)
+    }
+
+    fn challenge(host: &RelayHost) -> String {
+        json!({
+            "type": "authChallenge",
+            "payload": {
+                "version": 2,
+                "hostId": HOST,
+                "publicSpki": host.spki,
+                "nonce": "nonce-1",
+                "expiresAt": u64::MAX,
+                "carrier": "terminal/ws",
+            }
+        })
+        .to_string()
+    }
+
+    /// The one frame the client sends when `text` arrives on `socket`.
+    fn answer(client: &mut TerminalClient, socket: Attempt, text: String) -> String {
+        let fx = effects(client, Event::Socket(SocketEvent::Text(socket, text)));
+        match &fx[..] {
+            [Effect::Send { socket: on, text }] if *on == socket => text.clone(),
+            _ => panic!("expected one frame on {socket:?}, got {fx:?}"),
+        }
+    }
+
+    #[test]
+    fn a_route_onto_a_relay_and_off_it_changes_how_the_terminal_authenticates() {
+        let host = RelayHost::new();
+        let relay = relay_config(enrolled_device(&host.spki));
+        let relay_url = relay.base_url.clone();
+        let mut client = TerminalClient::new(crate::machine::Config {
+            base_url: "http://192.168.1.20:8190".into(),
+            ..relay
+        });
+        client.step(Event::Start, 0.0);
+
+        let (on_relay, url, _) = reroute(&mut client, &relay_url);
+        assert_eq!(url, format!("wss://connect.example.com/v1/relay/{HOST}/terminal/ws"));
+        let keys = handshake(&host, &mut client, on_relay);
+        let sealed = answer(&mut client, on_relay, keys.seal(0, &challenge(&host)));
+        assert_eq!(keys.open(&sealed)["type"], "authenticate");
+
+        let (direct, url, closed) = reroute(&mut client, "http://192.168.1.20:8190");
+        assert_eq!(url, "ws://192.168.1.20:8190/terminal/ws");
+        assert_eq!(closed, [on_relay]);
+        effects(&mut client, Event::Socket(SocketEvent::Opened(direct)));
+        let plain: Value = serde_json::from_str(&answer(&mut client, direct, challenge(&host))).unwrap();
+        assert_eq!(plain["type"], "authenticate");
+    }
+
+    #[test]
+    fn a_given_up_socket_that_opens_late_does_not_disturb_the_relay_socket() {
+        let host = RelayHost::new();
+        let mut client = TerminalClient::new(relay_config(enrolled_device(&host.spki)));
+        let given_up = client.step(Event::Start, 0.0).into_iter().find_map(|e| match e {
+            Effect::Open { socket, .. } => Some(socket),
+            _ => None,
+        });
+        let (socket, _, closed) =
+            reroute(&mut client, &format!("https://relay-2.example.com/v1/relay/{HOST}"));
+        assert_eq!(Some(closed), given_up.map(|socket| vec![socket]));
+        let keys = handshake(&host, &mut client, socket);
+
+        effects(&mut client, Event::Socket(SocketEvent::Opened(given_up.unwrap())));
+
+        let sealed = answer(&mut client, socket, keys.seal(0, &challenge(&host)));
+        assert_eq!(keys.open(&sealed)["type"], "authenticate");
     }
 
     /// #2844 review: a late signature for an earlier attempt must not consume

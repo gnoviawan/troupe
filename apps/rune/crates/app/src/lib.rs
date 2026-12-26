@@ -322,6 +322,7 @@ mod host;
 mod host_motion;
 mod host_fetch;
 mod host_plaintext;
+mod host_route;
 mod host_session_backstop;
 mod host_session_wait;
 mod host_socket_http;

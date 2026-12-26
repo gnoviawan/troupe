@@ -257,11 +257,8 @@ impl Model {
         self.refused_until = None;
         self.allowed_until = None;
         self.generation += 1;
-        self.clear_backoff();
-        if verdict == PlaintextHttp::Unknown {
-            return Vec::new();
-        }
         self.probing = false;
+        self.clear_backoff();
         std::mem::take(&mut self.held)
     }
 
