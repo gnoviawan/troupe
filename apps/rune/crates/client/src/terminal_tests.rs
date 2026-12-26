@@ -333,12 +333,16 @@ mod relay {
 
     fn enrolled_device(host_spki: &str) -> DeviceAuth {
         let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        enroll(&store, host_spki);
+        DeviceAuth::new(store)
+    }
+
+    fn enroll(store: &MemoryDeviceStore, host_spki: &str) {
         let mut record = generate_device_key().unwrap();
         record.host_public_spki = Some(host_spki.to_owned());
         record.credential = Some("device-credential".into());
         record.device_id = Some("registry-device".into());
         store.try_save(HOST, &record).unwrap();
-        DeviceAuth::new(store)
     }
 
     fn effects(client: &mut TerminalClient, event: Event<crate::terminal::Command>) -> Vec<Effect<crate::terminal::Output>> {
@@ -410,14 +414,33 @@ mod relay {
         assert!(auth["payload"].get("token").is_none());
     }
 
-    /// The terminal never redeems a pairing code: an unenrolled device closes the
-    /// relay socket at the hello and retries once `/ws` has enrolled it.
+    /// The terminal never redeems a pairing code or a grant: `/ws` enrolls the device. Until then
+    /// it stays off the relay, which counts each socket against this device's address.
     #[test]
-    fn an_unenrolled_device_sends_nothing_on_a_relay_terminal_socket() {
+    fn an_unenrolled_device_dials_the_relay_once_ws_has_enrolled_it() {
+        let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        let mut client = TerminalClient::new(relay_config(DeviceAuth::new(store.clone())));
+        let mut dials = |event, now| {
+            client.step(event, now).into_iter().filter(|e| matches!(e, Effect::Open { .. })).count()
+        };
+        assert_eq!(dials(Event::Start, 0.0), 0);
+        let before: usize = (1..60).map(|second| dials(Event::Tick, f64::from(second))).sum();
+        assert_eq!(before, 0);
+
+        enroll(&store, &RelayHost::new().spki);
+
+        let after: usize = (60..72).map(|second| dials(Event::Tick, f64::from(second))).sum();
+        assert_eq!(after, 1);
+    }
+
+    /// A key refused on `/ws` while this socket was opening is gone by the hello.
+    #[test]
+    fn a_key_dropped_while_the_relay_socket_opened_sends_nothing() {
         let host = RelayHost::new();
-        let device = DeviceAuth::new(std::sync::Arc::new(MemoryDeviceStore::default()));
-        let mut client = TerminalClient::new(relay_config(device));
+        let device = enrolled_device(&host.spki);
+        let mut client = TerminalClient::new(relay_config(device.clone()));
         let socket = open(&mut client);
+        device.refused(HOST, "DEVICE_REVOKED");
         let (_, hello) = host.hello();
         let fx = effects(&mut client, Event::Socket(SocketEvent::Text(socket, hello)));
         assert!(fx.iter().any(|e| matches!(e, Effect::Close { socket: s } if *s == socket)));

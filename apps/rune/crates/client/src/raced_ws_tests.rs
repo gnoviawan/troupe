@@ -435,6 +435,31 @@ fn a_race_with_no_key_left_halts_before_opening_any_route() {
     assert!(h.opens.is_empty(), "{:?}", h.opens);
 }
 
+/// A saved computer this device was never allowed on has no race. Only a race signs in over a
+/// relay's encrypted channel, and the relay counts each socket against this device's address:
+/// asking there again and again kept the first approval out.
+#[test]
+fn a_relay_address_with_no_key_halts_before_opening_it() {
+    let config = Config {
+        base_url: "https://connect.example.com/v1/relay/host-1".into(),
+        token: None,
+        device: Some(DeviceAuth::new(Arc::new(MemoryDeviceStore::new()))),
+        ..config()
+    };
+    let client = RacingWsClient::new(WsClient::new(config), None);
+    let mut h = Harness { client, ..Harness::new(Vec::new()) };
+    let outputs = h.step(Event::Start);
+    assert!(
+        outputs.iter().any(|o| matches!(o, Output::Status(crate::link::Status::Halted { code, .. }) if code == "AUTH_UNKNOWN_CREDENTIAL")),
+        "{outputs:?}"
+    );
+    for at in [61.0, 600.0] {
+        h.now = at;
+        h.step(Event::Tick);
+    }
+    assert!(h.opens.is_empty(), "{:?}", h.opens);
+}
+
 #[test]
 fn pending_probe_keeps_the_key() {
     let (store, config) = enrolled_device();
