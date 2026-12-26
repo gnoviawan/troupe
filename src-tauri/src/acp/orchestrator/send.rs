@@ -21,7 +21,14 @@ use crate::acp::orchestrator::sinks::{RerouteFilter, RunWatcher};
 use crate::acp::subagents::{SubagentAgent, SubagentWorkspaceMode};
 use crate::acp::work_turn::WorkTurn;
 use crate::crew::child_asking::ask_first;
+use crate::crew::rooms::{asks_first, installed_work_for};
 use crate::web::EventSink;
+
+/// Whether the work of both turns has a sub-agent ask first, but for different
+/// things. It counts for one turn at a time, so it cannot do both at once.
+fn ask_apart(doing: &str, asking: &str) -> bool {
+    asks_first(doing) && installed_work_for(doing) != installed_work_for(asking)
+}
 
 impl OrchestratorEngine {
     pub async fn send(
@@ -90,6 +97,15 @@ impl OrchestratorEngine {
         }
 
         let resume_meta = loop {
+            // What the run does now, also read before the lock below.
+            let doing = {
+                let ledger = self.ledger.lock();
+                ledger.runs.get(&run).and_then(|entry| entry.work.get())
+            };
+            let is_other_work = asking
+                .as_deref()
+                .zip(doing.as_deref())
+                .is_some_and(|(asking, doing)| ask_apart(doing, asking));
             let decision = {
                 let mut ledger = self.ledger.lock();
                 if ledger.starting.contains_key(&run) {
@@ -132,6 +148,16 @@ impl OrchestratorEngine {
                         session,
                         awaiting_permission,
                     } => {
+                        // Another message gave it other work meanwhile.
+                        if entry.work.get() != doing {
+                            continue;
+                        }
+                        if is_other_work {
+                            return Err(SendError::Busy(
+                                "the subagent still does other work; \
+                                 wait until it is done or start a new one",
+                            ));
+                        }
                         if entry.queued_prompts.len() >= MAX_QUEUED_PROMPTS {
                             return Err(SendError::Busy(
                                 "too many follow-up messages are already queued for this subagent",
@@ -522,10 +548,8 @@ impl OrchestratorEngine {
         )
         .await;
 
-        if meta.work.asking().is_some() {
-            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
-            asks.await.map_err(SendError::SpawnFailed)?;
-        }
+        let asks = ask_first(&self.manager, &child_agent, &meta.session_id, &meta.work);
+        asks.await.map_err(SendError::SpawnFailed)?;
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(

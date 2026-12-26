@@ -493,13 +493,9 @@ impl CrewStore {
         // Nobody asked for this work, so the mode that asks most is not enough,
         // and neither is a mode of an unknown agent that is only named `ask`.
         let has_to_be_known = asks_for == Some(AsksFor::Alone);
-        let is_known = |mode: Option<&String>| {
-            is_listed(&modes.agent) && mode.is_some_and(|mode| modes.reach(mode) == Some(ASKS))
-        };
+        let is_known = |mode: Option<&str>| !has_to_be_known || modes.is_known_to_ask(mode);
         let decision = match decision {
-            Ok(decision) if has_to_be_known && !is_known(decision.mode.as_ref()) => {
-                Err(CannotAskWhy::NotKnownToAsk)
-            }
+            Ok(decision) if !is_known(decision.mode.as_deref()) => Err(CannotAskWhy::NotKnownToAsk),
             Ok(decision) => Ok(decision),
             Err(_) if modes.offers_unknown() => Err(CannotAskWhy::UnclearModes),
             Err(_) => Err(CannotAskWhy::NoAskingMode),

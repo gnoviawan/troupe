@@ -286,12 +286,8 @@ impl OrchestratorEngine {
                     )];
                     // It may have come from a group that asks, to a run that
                     // had other work until now.
-                    let ready = if work.asking().is_some() {
-                        ask_first(&self.manager, &child_agent, &session).await
-                    } else {
-                        Ok(())
-                    };
-                    let next = match ready {
+                    let ready = ask_first(&self.manager, &child_agent, &session, &work);
+                    let next = match ready.await {
                         Ok(()) => {
                             self.manager
                                 .start_prompt(&child_agent, session.clone(), content, None, None)
