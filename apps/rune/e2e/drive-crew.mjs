@@ -1372,7 +1372,9 @@ async function run() {
         contains: "every file in the folder of Ana's"
       }
       await poll('what a yes covers', covers, 5_000)
-      // A press right after the row came is taken for one meant for another row.
+      // The line for the fifth answer leaves a moment later and the offer slides up. A press on a
+      // row that just moved is taken for one meant for another row.
+      await pollGone('the line for the last answer', { key: 'crew-waiting' }, 30_000)
       await sleep(1_000)
       const offered = await snapSettled('offer')
       await clickKey(yes.key)
