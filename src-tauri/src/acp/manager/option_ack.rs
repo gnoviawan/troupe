@@ -8,7 +8,8 @@ use super::*;
 /// The whole list after the agent of `session_id` took `value` for `option`.
 /// The list the agent sent last counts, else the one in the record of the
 /// chat: an agent that reopened it may have named none. `None` when neither is
-/// a list a client can read.
+/// a list a client can read, or when the session closed before the answer: the
+/// chat may be open elsewhere by now, with options of its own.
 pub(super) async fn options_after_ack(
     state: &Mutex<DriverState>,
     persistence: Option<&Arc<SessionPersistence>>,
@@ -16,8 +17,8 @@ pub(super) async fn options_after_ack(
     option: &str,
     value: &Value,
 ) -> Option<Vec<SessionConfigOption>> {
-    let reported = state.lock().mode_switches().controls_of(session_id);
-    if let Some(options) = reported.and_then(readable) {
+    let reported = state.lock().mode_switches().controls_of(session_id)?;
+    if let Some(options) = readable(reported) {
         return Some(options);
     }
     let persistence = persistence?;
@@ -34,3 +35,7 @@ pub(super) async fn options_after_ack(
 fn readable(controls: ReportedControls) -> Option<Vec<SessionConfigOption>> {
     serde_json::from_value(controls.options?).ok()
 }
+
+#[cfg(test)]
+#[path = "option_ack_tests.rs"]
+mod tests;
