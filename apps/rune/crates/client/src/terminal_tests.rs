@@ -333,16 +333,16 @@ mod relay {
 
     fn enrolled_device(host_spki: &str) -> DeviceAuth {
         let store = std::sync::Arc::new(MemoryDeviceStore::default());
-        enroll(&store, host_spki);
+        enroll(&store, HOST, host_spki);
         DeviceAuth::new(store)
     }
 
-    fn enroll(store: &MemoryDeviceStore, host_spki: &str) {
+    fn enroll(store: &MemoryDeviceStore, host_id: &str, host_spki: &str) {
         let mut record = generate_device_key().unwrap();
         record.host_public_spki = Some(host_spki.to_owned());
         record.credential = Some("device-credential".into());
         record.device_id = Some("registry-device".into());
-        store.try_save(HOST, &record).unwrap();
+        store.try_save(host_id, &record).unwrap();
     }
 
     fn effects(client: &mut TerminalClient, event: Event<crate::terminal::Command>) -> Vec<Effect<crate::terminal::Output>> {
@@ -427,7 +427,7 @@ mod relay {
         let before: usize = (1..60).map(|second| dials(Event::Tick, f64::from(second))).sum();
         assert_eq!(before, 0);
 
-        enroll(&store, &RelayHost::new().spki);
+        enroll(&store, HOST, &RelayHost::new().spki);
 
         let after: usize = (60..72).map(|second| dials(Event::Tick, f64::from(second))).sum();
         assert_eq!(after, 1);
@@ -487,11 +487,15 @@ mod relay {
     }
 
     fn challenge(host: &RelayHost) -> String {
+        challenge_of(HOST, host)
+    }
+
+    fn challenge_of(host_id: &str, host: &RelayHost) -> String {
         json!({
             "type": "authChallenge",
             "payload": {
                 "version": 2,
-                "hostId": HOST,
+                "hostId": host_id,
                 "publicSpki": host.spki,
                 "nonce": "nonce-1",
                 "expiresAt": u64::MAX,
@@ -533,6 +537,25 @@ mod relay {
         effects(&mut client, Event::Socket(SocketEvent::Opened(direct)));
         let plain: Value = serde_json::from_str(&answer(&mut client, direct, challenge(&host))).unwrap();
         assert_eq!(plain["type"], "authenticate");
+    }
+
+    /// The relay's path names the computer. A direct address does not, and it can come to belong
+    /// to another computer this device is enrolled with.
+    #[test]
+    fn a_terminal_moved_off_the_relay_signs_for_no_other_computer() {
+        let (host, other) = (RelayHost::new(), RelayHost::new());
+        let store = std::sync::Arc::new(MemoryDeviceStore::default());
+        enroll(&store, HOST, &host.spki);
+        enroll(&store, "host-other", &other.spki);
+        let mut client = TerminalClient::new(relay_config(DeviceAuth::new(store)));
+        client.step(Event::Start, 0.0);
+        let (direct, _, _) = reroute(&mut client, "http://192.168.1.20:8190");
+        effects(&mut client, Event::Socket(SocketEvent::Opened(direct)));
+
+        let sent = answer(&mut client, direct, challenge_of("host-other", &other));
+
+        let payload = &serde_json::from_str::<Value>(&sent).unwrap()["payload"];
+        assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
     }
 
     #[test]

@@ -3,6 +3,7 @@ use std::sync::mpsc::Sender;
 
 use client::DeviceAuth;
 use client::device::{MemoryDeviceStore, generate_device_key};
+use client::host_pin::{Pin, pin};
 use client::http::HttpRequest;
 use client::link::Status;
 use client::ws::Output;
@@ -107,6 +108,23 @@ fn a_later_route_moves_later_requests() {
     ask(&mut s, "/files");
 
     assert_eq!(sent_to(&s, "/files"), [TUNNEL, LAN]);
+}
+
+/// A page opened on a saved computer knows its address only, and an address can come to belong to
+/// another computer this device is enrolled with.
+#[test]
+fn http_signs_for_the_computer_the_link_found_and_for_no_other() {
+    for opened_at in [RELAY, LAN] {
+        let mut config = session_config();
+        config.expected_host_id = None;
+        config.base_url = opened_at.into();
+        let (mut s, link) = racing(config, 2);
+
+        go_live_at(&mut s, &link, LAN);
+
+        let host = s.session.host.as_ref().expect("host");
+        assert_eq!(pin(host.http()), Pin::Host(HOST.into()), "opened at {opened_at}");
+    }
 }
 
 #[test]

@@ -350,6 +350,12 @@ mod imp {
             self.asked.iter().filter(|(_, p)| p == path).map(|(address, _)| address.as_str()).collect()
         }
 
+        /// The config HTTP is sent with now.
+        #[cfg(test)]
+        pub fn http(&self) -> &Config {
+            &self.http
+        }
+
         /// Hands `fetched` to the next [`Host::fetched`], as a reply would. Tests answer a quiet
         /// host's requests with it.
         #[cfg(test)]
