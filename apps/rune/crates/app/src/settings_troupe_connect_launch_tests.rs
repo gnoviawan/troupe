@@ -227,3 +227,22 @@ fn signing_out_before_a_send_starts_returns_it_to_the_composer_it_left() {
     assert_eq!(launcher_text(&s.fleet.parked[LOCAL_HOST_ID], "p-a"), "ship it");
     assert_eq!(launcher_text(&s, "p-a"), "");
 }
+
+#[test]
+fn cancelling_the_approval_of_a_send_goes_back_to_the_composer_it_left() {
+    let mut s = aimed_at_a_ready_computer();
+    s.fleet.parked.insert("host-remote-4".into(), Box::new(connected("host-remote-4")));
+    s.switch_host("host-remote-4");
+    s.troupe_connect.model.composer_target_host_id = Some("host-remote-3".into());
+    let host = Host::Launcher("p-b".into());
+    s.draft_mut(&host).edit.insert("ship it");
+    s.composer_send(&host);
+    s.tick_parked(1.0);
+    assert_eq!(s.host_switcher.active_host_id, "host-remote-3");
+    s.apply(client::ws::Output::DeviceWaiting { approval_code: None });
+
+    s.cancel_pending_device();
+
+    assert_eq!(s.host_switcher.active_host_id, "host-remote-4");
+    assert_eq!(launcher_text(&s, "p-b"), "ship it");
+}

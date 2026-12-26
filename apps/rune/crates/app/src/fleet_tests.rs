@@ -544,6 +544,20 @@ fn opening_this_computer_from_another_shows_it_again() {
 }
 
 #[test]
+fn cancelling_a_computers_approval_shows_this_computer_again() {
+    let mut s = with_host_b_live();
+    let local_projects = project_ids(&s);
+    s.switch_host("host-b");
+    s.session.status = client::link::Status::Connecting;
+    s.apply(client::ws::Output::DeviceWaiting { approval_code: Some("904217".into()) });
+
+    s.cancel_pending_device();
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert_eq!(project_ids(&s), local_projects);
+}
+
+#[test]
 fn a_parked_host_starts_with_the_windows_notification_preference() {
     let mut s = shown(LOCAL_HOST_ID);
     s.waker = Some(std::sync::Arc::new(|| {}));
