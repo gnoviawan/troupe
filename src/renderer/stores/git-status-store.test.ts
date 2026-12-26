@@ -1115,6 +1115,19 @@ describe('git-status-store answers out of order', () => {
     expect(Object.values(store().stashes)).toEqual([stash('new')])
   })
 
+  it('takes the older stash list when the newer read failed', async () => {
+    const answers: Array<{ take: (value: unknown) => void; fail: (error: Error) => void }> = []
+    gitApi.stashList.mockImplementation(
+      () => new Promise((take, fail) => answers.push({ take, fail }))
+    )
+    const reads = [store().fetchStashes(CWD), store().fetchStashes(CWD)]
+    answers[1].fail(new Error('no'))
+    await reads[1]
+    answers[0].take(stash('only'))
+    await reads[0]
+    expect(Object.values(store().stashes)).toEqual([stash('only')])
+  })
+
   it('keeps the newer branch list', async () => {
     const read = () => store().fetchBranches(CWD)
     await oldAnswerLast(gitApi.branchList, read, ['old'], ['new'])

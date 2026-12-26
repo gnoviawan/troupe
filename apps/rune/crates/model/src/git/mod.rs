@@ -143,15 +143,36 @@ pub struct State {
     book: Book,
 }
 
+/// The reads of one kind, by working copy: how many started, and the newest that brought a value.
+#[derive(Clone, Debug, Default)]
+struct Requests(HashMap<String, (u64, u64)>);
+
+impl Requests {
+    fn start(&mut self, key: &str) -> u64 {
+        let entry = self.0.entry(key.to_owned()).or_default();
+        entry.0 += 1;
+        entry.0
+    }
+
+    /// Whether a newer read already brought its value: this answer is old then.
+    fn outdated(&self, key: &str, token: u64) -> bool {
+        self.0.get(key).is_some_and(|(_, brought)| *brought > token)
+    }
+
+    fn brought(&mut self, key: &str, token: u64) {
+        self.0.entry(key.to_owned()).or_default().1 = token;
+    }
+}
+
 /// What the store keeps outside its state: request tokens, the HEAD each commit expects,
 /// the diff-stat watchers and throttle, and the running tasks.
 #[derive(Clone, Debug, Default)]
 struct Book {
     status_requests: HashMap<String, u64>,
     context_requests: HashMap<String, u64>,
-    diff_stat_requests: HashMap<String, u64>,
-    stash_requests: HashMap<String, u64>,
-    branch_requests: HashMap<String, u64>,
+    diff_stat_requests: Requests,
+    stash_requests: Requests,
+    branch_requests: Requests,
     diff_versions: HashMap<String, u64>,
     /// `Some("")`: unborn branch. `None`: HEAD could not be read.
     known_heads: HashMap<String, Option<String>>,

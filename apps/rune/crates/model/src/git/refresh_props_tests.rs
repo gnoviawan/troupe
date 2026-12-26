@@ -245,3 +245,24 @@ proptest! {
         world.check()?;
     }
 }
+
+/// Two reads of one list: the newer one fails, and the older answer comes last.
+#[test]
+fn an_older_answer_counts_when_the_newer_read_failed() {
+    let mut world = World::default();
+    world.op(&Op::ReadLists);
+    world.op(&Op::ReadLists);
+    world.repo.insert(Part::Stashes, 1);
+    world.repo.insert(Part::Branches, 1);
+    let calls = std::mem::take(&mut world.calls);
+    let (older, newer) = calls.split_at(2);
+    for (task, _) in newer {
+        world.event(Event::Reply(*task, Err(Failure::new("no"))));
+    }
+    for (task, call) in older {
+        let answer = world.run(call, true);
+        world.event(Event::Reply(*task, answer));
+    }
+    assert_eq!(world.state.stashes(CWD)[0].message, "v1");
+    assert_eq!(world.state.branches(CWD), ["v1"]);
+}
