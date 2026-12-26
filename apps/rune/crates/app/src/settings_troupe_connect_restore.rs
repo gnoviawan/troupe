@@ -224,7 +224,8 @@ impl State {
     }
 
     /// A launch an intent started was cancelled (another computer opened): its prompt and
-    /// attachments go to the quick chat launcher, which survives the switch, else its toast.
+    /// attachments go to the quick chat launcher, which survives the switch. When that launcher
+    /// is in use, a toast keeps the text and says that the attachments are lost.
     pub(crate) fn troupe_connect_keep_cancelled_handoff(
         &mut self,
         send: &ui::composer::Send,
@@ -243,8 +244,8 @@ impl State {
             recovery: (!text.is_empty()).then(|| text.to_owned()),
             ..KeptPrompt::default()
         };
-        if kept.recovery.is_some() {
-            self.troupe_connect_abort_toast(COPY_HINT, &kept, true);
+        if let Some(lost) = lost_message(&kept, send_had_context(send) || !attachments.is_empty()) {
+            self.troupe_connect_abort_toast(&lost, &kept, true);
         }
     }
 
