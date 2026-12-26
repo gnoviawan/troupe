@@ -1,4 +1,4 @@
-use rune::Runtime;
+use rune::{Key, KeyEvent, Mods, Runtime};
 
 use crate::State;
 
@@ -138,4 +138,29 @@ fn a_second_launcher_holding_focus_at_the_first_poll_is_left_alone_once_it_chang
     // (the leaving one let go), and a further change to the user's launcher is a move.
     assert!(!follow_focus(&mut baseline, &mut leaving, &None, FIELD));
     assert!(follow_focus(&mut baseline, &mut leaving, &key("composer-launcher-p-b-field"), FIELD));
+}
+
+/// A Send to another computer leaves this one while the launcher's field has the focus.
+#[test]
+fn a_launcher_left_with_the_focus_does_not_take_it_again_under_settings() {
+    let mut rt = launcher_at((1280.0, 800.0));
+    rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
+    rt.update_if(|s, _| {
+        let mut other = crate::tests::loaded();
+        other.host_switcher.active_host_id = "host-b".into();
+        other.waker = Some(std::sync::Arc::new(|| {}));
+        s.waker = other.waker.clone();
+        s.fleet.parked.insert("host-b".into(), Box::new(other));
+        s.switch_host("host-b");
+        true
+    });
+    rt.frame(0.1);
+
+    crate::tests::tap(&mut rt, "rail-settings");
+    assert_eq!(rt.state.host_switcher.active_host_id, model::remote_cache::LOCAL_HOST_ID, "shown under Settings");
+    assert_ne!(focused(&mut rt).as_deref(), Some(LAUNCHER));
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(0.2);
+
+    assert!(!rt.state.overlays.is_open(crate::settings_view::APP), "the first Escape closes Settings");
 }
