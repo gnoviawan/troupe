@@ -742,6 +742,9 @@ impl State {
             self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
+        // The chat opens in the tabs of its project, which these views cover.
+        self.leave_ssh_workspace_if_open();
+        self.leave_quick_view("cross-computer-launch");
         self.session.composer.launch_seq += 1;
         let seq = self.session.composer.launch_seq;
         self.troupe_connect.intent_launch_seq = Some(seq);

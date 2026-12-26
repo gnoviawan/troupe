@@ -29,7 +29,8 @@ pub(crate) struct Fleet {
     /// While Settings edits a computer it switched to: the computer shown before,
     /// shown again when Back or Escape closes Settings, and the one Settings switched to.
     pub(crate) settings_return: Option<(String, String)>,
-    /// The computer shown before this one. Cancel on an approval page goes back to it.
+    /// The computer shown before this one, or behind the Settings that opened this one. Cancel
+    /// on an approval page goes back to it.
     pub(crate) shown_before: Option<String>,
     /// The saved chat the read-only dialog shows, copied when it opened, so the
     /// cache evicting it meanwhile does not take the dialog away.
@@ -390,9 +391,13 @@ impl State {
         });
         #[cfg(not(target_arch = "wasm32"))]
         self.connect_parked(&host_id);
+        let behind_settings = self.settings_back_to().filter(|id| *id != host_id);
         self.close_preferences();
         self.switch_host(&host_id);
         self.close_preferences();
+        if behind_settings.is_some() {
+            self.fleet.shown_before = behind_settings;
+        }
         self.route = Route::Workspace;
         self.now = now;
         if again {
