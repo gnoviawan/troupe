@@ -736,6 +736,7 @@ impl State {
         }
         self.suppress_queue_flush
             .insert(session_id.to_owned(), json!(true));
+        self.book.reconcile.send_now_refused.remove(session_id);
         if steers {
             // The agent takes it into the running turn; the host's
             // `user_steer` draws the bubble.
@@ -761,7 +762,6 @@ impl State {
             queued_origin: Some(item),
         };
         let dispatches = self.book.dispatches.len();
-        self.book.reconcile.send_now_refused.remove(session_id);
         self.run_prompt_turn(session_id, turn, env, fx);
         if self.book.dispatches.len() == dispatches {
             // Queued again behind something else: nothing waits on an answer.

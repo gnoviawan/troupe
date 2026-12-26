@@ -1118,20 +1118,25 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }))
       // It heads the queue now and waits for the user.
+      // A chat that came back meanwhile can have newer calls.
       calls.failed = true
+      const newer = sendNowCalls.get(sessionId)
+      if (newer) newer.failed = true
       throw err
     } finally {
       // Another send-now still out holds the queue too: the last one lets it go.
       calls.out -= 1
       calls.flush ||= steered || sent
-      // A chat that went away meanwhile took its hold with it.
-      if (calls.out === 0 && sendNowCalls.get(sessionId) === calls) {
+      // A chat that went away meanwhile dropped these calls: its hold goes too,
+      // unless it came back and newer ones own it.
+      const owner = sendNowCalls.get(sessionId)
+      if (calls.out === 0 && (!owner || owner === calls)) {
         sendNowCalls.delete(sessionId)
         set((s) => ({
           suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
         }))
         // No-op while the turn still runs; its own end flushes then.
-        if (calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
+        if (owner && calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
       }
     }
   },

@@ -64,7 +64,7 @@ pub(crate) struct ReconcileBook {
     /// until the host answers.
     pub(crate) others: BTreeMap<String, String>,
     /// Chats where a "Send now" was refused while another one was out: its prompt heads the
-    /// queue and waits for the user.
+    /// queue and waits for the user, whose next "Send now" clears this.
     pub(crate) send_now_refused: BTreeSet<String>,
     /// A transport reconnect is in flight: a ladder tick waits for it.
     pub(crate) reconnecting: bool,

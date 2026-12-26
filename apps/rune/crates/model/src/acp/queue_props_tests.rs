@@ -388,3 +388,22 @@ fn a_failed_steer_waits_for_the_user_whichever_reply_comes_last() {
         assert_eq!(world.prompts.len(), 1, "who can send it again");
     }
 }
+
+#[test]
+fn a_refused_steer_waits_although_another_one_falls_back_to_a_prompt() {
+    let mut world = World::new(true);
+    for text in ["first", "second", "third"] {
+        world.apply(Event::SendPrompt("s1".into(), text.into()));
+    }
+    world.step(&Step::Answer { refuse: false, late: false }).expect("first runs");
+    for _ in 0..2 {
+        let next = world.state.prompt_queues["s1"][0]["id"].clone();
+        world.apply(Event::SendQueuedPromptNow("s1".into(), next));
+    }
+    world.step(&Step::Finish).expect("first is over");
+    world.step(&Step::Steer(1, Steer::Fail)).expect("third is refused");
+    world.step(&Step::Steer(0, Steer::Take)).expect("no turn runs: second goes as a prompt");
+    world.step(&Step::Answer { refuse: false, late: true }).expect("second is over before its reply");
+    assert!(world.prompts.is_empty(), "third waits for the user");
+    assert_eq!(world.state.prompt_queues["s1"].len(), 1);
+}
