@@ -287,7 +287,7 @@ impl State {
             return;
         }
         // Beside a launch that sets its picks, a heal would send them twice: it runs after it.
-        let launching = self.book.launchers.values().any(|launch| launch.session_id() == session_id);
+        let launching = self.book.launchers.values().any(|launch| launch.session_id() == session_id && !launch.restores());
         if self.healing(session_id) || launching {
             self.book.heal_rerun.insert(session_id.to_owned());
             return;
@@ -569,6 +569,10 @@ impl State {
         }
         let options = live.map(config_options).unwrap_or_default();
         let agent_wide = saved_agent_wide_values(&saved, options);
+        // A reopened chat keeps its own model and values.
+        if self.book.reopened.contains(&session_id) {
+            return self.start_apply(run, agent_wide, baseline, current, fx);
+        }
         let target = saved
             .get("modelId")
             .and_then(Value::as_str)
@@ -805,6 +809,7 @@ impl State {
     pub(crate) fn forget_composer_session(&mut self, session_id: &str) {
         self.book.latest_model_pick.remove(session_id);
         self.book.own_options.forget(session_id);
+        self.book.reopened.forget(session_id);
         let prefix = format!("{session_id}\0");
         self.book
             .warned_once

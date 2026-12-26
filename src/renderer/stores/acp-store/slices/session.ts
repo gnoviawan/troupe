@@ -58,6 +58,7 @@ import { pendingRestartVersionsAfterSpawn } from '../../agent-update-orchestrati
 import { dropPromptQueueForSession, moveQueuedPrompts } from '../../prompt-queue-orchestration'
 import { readReuseScope } from '../chat-reuse-scope'
 import { pruneRestoredChatTabs } from '../chat-tab-prune'
+import { reopenRestores } from '../composer-options'
 import {
   addAdvertisedOptionsKeepingCurrent,
   adoptIndexTitles,
@@ -320,6 +321,8 @@ async function attachLiveTurn(
     }
   })
   if (missing) throw new Error(`no session record to attach for ${id}`)
+  // It runs on its own model, which no heal may change under its turn.
+  reopenRestores.set(id, 'restored')
   void logFrontendError({
     level: 'info',
     source: 'acp.attachLiveTurn',
