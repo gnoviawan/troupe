@@ -606,7 +606,7 @@ mod direct {
 
     use crate::device::{DeviceAuth, DeviceCredentialStore, MemoryDeviceStore, generate_device_key, transcript};
     use crate::machine::{Effect, Event, Machine, SocketEvent};
-    use crate::terminal::TerminalClient;
+    use crate::terminal::{Command, TerminalClient};
 
     const HOST: &str = "host-1";
     const HOST_SPKI: &str = "host-key";
@@ -728,6 +728,23 @@ mod direct {
         assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
         assert!(!fx.iter().any(|e| matches!(e, Effect::Sign { .. })), "no signature asked for");
         assert_eq!(payload["token"], "t0ken", "only this route's own token goes");
+    }
+
+    /// A page knows only its address. The `/ws` link says whose it is, also when nothing moves.
+    #[test]
+    fn a_direct_terminal_learns_from_the_link_which_host_it_is_for() {
+        let (device, _) = device(true);
+        let mut client = TerminalClient::new(direct_config(device));
+        let (socket, _) = open(&mut client);
+        let route = Command::Route { host_id: "host-x".into(), base_url: "http://127.0.0.1:8190".into() };
+        let fx: Vec<_> = client.step(Event::Command(route), 0.05).into_iter().collect();
+        assert!(fx.is_empty(), "the socket is at that address already: {fx:?}");
+
+        let fx: Vec<_> =
+            client.step(Event::Socket(SocketEvent::Text(socket, challenge_frame())), 0.1).into_iter().collect();
+
+        let payload = &sends(&fx)[0]["payload"];
+        assert!(payload.get("credential").is_none() && payload.get("signature").is_none(), "{payload}");
     }
 
     #[test]
