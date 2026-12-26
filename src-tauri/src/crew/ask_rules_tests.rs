@@ -243,7 +243,7 @@ impl Crew {
     pub(super) fn opened(&self) -> Vec<(String, Value)> {
         let requests = self.requests().into_iter();
         requests
-            .filter(|(method, _)| !method.starts_with("session/set_"))
+            .filter(|(method, _)| !method.starts_with("session/set_") && method != "session/close")
             .map(|(method, params)| (method, params["_meta"]["claudeCode"]["options"].clone()))
             .collect()
     }
@@ -579,7 +579,8 @@ async fn a_turn_does_not_start_before_an_older_reopen_is_over() {
     crew.stop_agents().await;
 }
 
-/// The agent closes the chat first and answers the host's own reopen after it.
+/// The agent closes the chat first and answers the host's own reopen after it,
+/// so it may have the chat again and is asked to close it once more.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chat_closed_during_a_reopen_stays_closed() {
     let Some(crew) = Crew::start().await else {
@@ -601,6 +602,11 @@ async fn a_chat_closed_during_a_reopen_stays_closed() {
     let reopens = acp.hold_ask_rules(&agent, &chat, AskRules::NoTimers);
     let (held, ()) = tokio::join!(reopens, closes);
     assert_eq!(held, Err(NoAskRules::Reopening));
+    let closes = crew.requests().into_iter();
+    let closes = closes.filter(|(method, params)| {
+        method == "session/close" && params["sessionId"] == json!(chat.0)
+    });
+    assert_eq!(closes.count(), 2);
     assert_eq!(acp.owns_session(&agent, chat.clone()).await, Ok(false));
     crew.stop_agents().await;
 }

@@ -98,7 +98,7 @@ for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
     if "MOCK_REQUEST_LOG" in os.environ and method in (
-            "session/new", "session/load", "session/resume",
+            "session/new", "session/load", "session/resume", "session/close",
             "session/set_mode", "session/set_config_option"):
         with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
             requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
