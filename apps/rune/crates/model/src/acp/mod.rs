@@ -736,7 +736,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             state.book.own_options.starts_with(&session_id, &record);
             state.heal_again(&session_id);
         }
-        Event::AbandonLauncherPicks(request) => state.abandon_launcher_picks(request),
+        Event::AbandonLauncherPicks(request) => state.abandon_launcher_picks(request, &mut fx),
         Event::ApplyPendingLauncherOptions(session_id, picks, request) => {
             let by = launcher_options::LauncherCaller::Action(request);
             state.apply_pending_launcher_options(session_id, picks, by, &mut fx);

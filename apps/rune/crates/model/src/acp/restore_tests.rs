@@ -258,6 +258,34 @@ fn a_launchs_effort_stands_over_an_older_one_saved_for_its_model() {
     assert_eq!(sets(&apply(&mut state, Event::ComposerOptionsRead(read, saved))), Vec::<String>::new());
 }
 
+/// A launch gave up waiting for a heal that has set one of two values: the message is out, and the
+/// second value doesn't follow it. A pick made in the chat after that is kept as always.
+#[test]
+fn a_heal_stops_when_the_launch_behind_it_gives_up() {
+    let options = |effort: &str, tone: &str| {
+        json!([select("effort", "thought_level", effort, &["low", "high"]), select("tone", "other", tone, &["dry", "warm"])])
+    };
+    let update = |effort: &str, tone: &str| {
+        event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": options(effort, tone) } }))
+    };
+    let mut state = chat(Value::Null, options("low", "dry"));
+    let read = find(&apply(&mut state, update("low", "dry")), |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("a read");
+    let saved = json!({ "configValues": { "effort": "high", "tone": "warm" } });
+    let healing = apply(&mut state, Event::ComposerOptionsRead(read, saved));
+    assert_eq!(sets(&healing), ["effort=\"high\""]);
+    let picks = serde_json::from_value(json!({ "configValues": { "tone": "warm" } })).expect("picks");
+    apply(&mut state, Event::ApplyPendingLauncherOptions("s1".into(), Some(picks), 7));
+    apply(&mut state, Event::AbandonLauncherPicks(7));
+
+    let set = find(&healing, set_option).expect("the heal's set");
+    assert_eq!(sets(&apply(&mut state, Event::ControlSet(set, None))), Vec::<String>::new(), "nothing follows");
+    assert_eq!(sets(&apply(&mut state, update("low", "dry"))), Vec::<String>::new(), "nothing is put back");
+
+    let picked = find(&apply(&mut state, event(json!({ "setConfigOption": ["s1", "tone", "warm"] }))), set_option).expect("the pick");
+    apply(&mut state, Event::ControlSet(picked, None));
+    assert_eq!(sets(&apply(&mut state, update("low", "dry"))), ["tone=\"warm\""]);
+}
+
 #[test]
 fn a_legacy_model_switch_from_the_host_is_not_healed_back() {
     let mut state = native();
