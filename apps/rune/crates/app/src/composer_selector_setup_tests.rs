@@ -809,3 +809,44 @@ fn a_quick_chats_setup_ends_with_the_save_as_it_has_no_folder_to_start_in() {
     assert!(s.selector_setup_tick());
     assert_eq!(s.shown_agent_id(&host).as_deref(), Some(AGY));
 }
+
+/// Another device changed the list first: the install ends once the host has its agent, and a
+/// refusal then leaves that device's agents on screen.
+#[test]
+fn an_install_over_another_devices_list_ends_when_the_host_has_it() {
+    for refused in [false, true] {
+        let (mut s, host) = with_install_required();
+        let mut tx = rune::Tx::default();
+        let read = s.raw_agents();
+        s.session.sync.agreed.insert(crate::sync::Shared::AcpAgents, json!(read));
+        s.selector_act(&host, SelectorAct::Open(true), &mut tx);
+        s.selector_act(&host, SelectorAct::Install(AGY.into()), &mut tx);
+        let install_call = install_calls(&s)[0].0;
+        s.apply(Output::Reply {
+            call: install_call,
+            result: Ok(Some(json!({ "command": "/data/agy", "args": ["--acp"] }))),
+        });
+        let mut theirs = read.clone();
+        theirs.push(json!({ "id": "theirs", "name": "Theirs", "command": "theirs" }));
+        let first = agents_writes(&s).last().unwrap().0;
+        s.apply(Output::Reply {
+            call: first,
+            result: Ok(Some(json!({ "revision": 9, "merged": true, "value": model::persistence::stored(json!(theirs)) }))),
+        });
+        assert!(s.session.composer.selector.setup_save.is_some(), "the host doesn't have the agent yet");
+        assert!(!s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"));
+        let second = agents_writes(&s).last().unwrap().0;
+        assert_ne!(second, first);
+        let ids = |s: &crate::State| s.raw_agents().iter().map(|a| a["id"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+        let result = if refused {
+            Err(WsError { code: "STORE".into(), message: "disk full".into(), details: None })
+        } else {
+            Ok(Some(json!({ "revision": 10, "merged": false })))
+        };
+        s.apply(Output::Reply { call: second, result });
+        assert!(s.session.composer.selector.setup_save.is_none());
+        assert_eq!(s.toasts.visible().iter().any(|t| t.title == "Agy Test installed"), !refused);
+        assert!(ids(&s).contains(&"theirs".to_owned()));
+        assert_eq!(ids(&s).contains(&AGY.to_owned()), !refused);
+    }
+}
