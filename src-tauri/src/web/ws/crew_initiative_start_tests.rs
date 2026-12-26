@@ -11,7 +11,7 @@ use super::*;
 use crate::acp::events::{fan_out, ModeUpdateEvent, EVENT_MODE_UPDATE};
 use crate::acp::orchestrator::SubagentApprovals;
 use crate::acp::session_persistence::{SessionPersistence, SessionRegistration};
-use crate::automation::initiative::StartOutcome;
+use crate::automation::initiative::{KeptIdea, StartOutcome};
 use crate::crew::asking::{CannotAsk, CannotAskWhy};
 use crate::crew::follow_up::queue_edit;
 use crate::crew::initiative::find_turn;
@@ -267,4 +267,182 @@ async fn an_idea_is_not_sent_while_nobody_can_read_whether_it_ran() {
         .await;
     assert!(started.ok, "{started:?}");
     assert_eq!(prompts.lock().len(), 1);
+}
+
+impl Host {
+    /// Lets `member` act by one rule, and gives it `idea` to start.
+    async fn acts_on(&self, member: &str, idea: &str) {
+        let rule = self.rule(member, "Edit");
+        self.set_level(member, "act").await;
+        let named = KeptIdea {
+            id: idea.to_string(),
+            rules: vec![rule],
+        };
+        self.acts(member, vec![named]).await;
+    }
+
+    fn refusals(&self, member: &str) -> u32 {
+        let hire = hired(&self.crew, &MemberId::parse(member).unwrap()).unwrap();
+        let stored = self.service.engine().store().initiative(&hire);
+        stored.unwrap().act_refusals
+    }
+}
+
+#[tokio::test]
+async fn an_idea_a_member_starts_runs_in_a_turn_that_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (host, idea, history) = asking(dir.path(), "in-act", "default", &["default"]).await;
+    let acp = &host.env.acp;
+    let prompts = acp.install_approval_test_agent(agent_of("in-act"), &chat_of("in-act"));
+    host.acts_on("in-act", &idea).await;
+    assert_eq!(host.state(&idea), IdeaState::Started);
+    assert_eq!(prompts.lock().len(), 1);
+    let chat = Some(chat_of("in-act"));
+    assert_eq!(
+        find_turn(Some(history), chat, format!("idea-{idea}-self")).await,
+        StartOutcome::Found(chat_of("in-act"))
+    );
+}
+
+#[tokio::test]
+async fn a_member_that_is_stopped_or_cannot_ask_leaves_its_idea_to_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let modes = ["default", "bypassPermissions"];
+    let member = "in-act-stop";
+    let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
+    let acp = &host.env.acp;
+    let (mut asked, prompts) =
+        acp.install_agent_that_never_switches(agent_of(member), &chat_of(member));
+    tokio::join!(host.acts_on(member, &idea), async {
+        let mode = tokio::time::timeout(Duration::from_secs(5), asked.recv()).await;
+        assert!(mode.expect("the host sets the mode").is_some());
+        assert!(acp.starting_turns().stop(&chat_of(member), None));
+    });
+    assert_eq!((host.state(&idea), *prompts.lock()), (IdeaState::New, 0));
+    let shown = &host.view(member).await["ideas"][0];
+    assert!(shown.get("byMember").is_none());
+    assert_eq!(host.refusals(member), 1, "a stop is a no");
+
+    let dir = tempfile::tempdir().unwrap();
+    let (member, modes) = ("in-act-cannot", ["bypassPermissions"]);
+    let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
+    let acp = &host.env.acp;
+    let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+    host.acts_on(member, &idea).await;
+    assert!(prompts.lock().is_empty());
+    assert_eq!(host.state(&idea), IdeaState::New);
+    assert_eq!(host.refusals(member), 0);
+}
+
+/// Opening the chat can take long, and a person may change their mind then.
+#[tokio::test]
+async fn a_member_that_may_not_act_any_more_leaves_the_idea_it_claimed() {
+    let dir = tempfile::tempdir().unwrap();
+    let member = "in-act-late";
+    let (host, idea, _history) = asking(dir.path(), member, "default", &["default"]).await;
+    let acp = &host.env.acp;
+    let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+    host.set_level(member, "act").await;
+    let claimed = host.service.claim_act(&idea).unwrap().unwrap();
+    host.set_level(member, "suggest").await;
+    let idea_host = IdeaHost {
+        acp: Arc::clone(acp),
+        relay: Arc::clone(&host.env.relay),
+        crew: Arc::clone(&host.crew),
+        service: Arc::clone(&host.service),
+        busy_wait: Duration::ZERO,
+    };
+    let sent = crate::crew::initiative::send_idea(
+        &idea_host,
+        claimed,
+        crate::web::prompt_turn::TurnOrigin::Host,
+    )
+    .await;
+    let why = StartError::Unavailable("not_wanted_any_more");
+    assert_eq!(sent.err(), Some(why));
+    assert!(prompts.lock().is_empty());
+    assert_eq!(host.state(&idea), IdeaState::New);
+}
+
+/// Setting the mode, or opening the chat again, comes after the first check.
+#[tokio::test]
+async fn a_change_while_the_chat_gets_ready_takes_the_start_back() {
+    let modes = ["default", "bypassPermissions"];
+    for (member, change) in [
+        ("in-act-same", "none"),
+        ("in-act-lowered", "suggest"),
+        ("in-act-paused", "pause"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
+        let (service, crew) = (Arc::clone(&host.service), Arc::clone(&host.crew));
+        let on_switch = move || {
+            if change == "pause" {
+                let mut stored = crew.state().member(member).unwrap().clone();
+                stored.paused = true;
+                crew.upsert_member(stored, None).unwrap();
+            }
+            if change == "suggest" {
+                let hire = hired(&crew, &MemberId::parse(member).unwrap()).unwrap();
+                let stored = service.engine().store().initiative(&hire).unwrap();
+                let lower = SettingsChange {
+                    level: Some(Level::Suggest),
+                    ..SettingsChange::default()
+                };
+                let saved = service.set_initiative(&hire, stored.revision, lower);
+                saved.unwrap();
+            }
+            Ok(Vec::new())
+        };
+        let acp = &host.env.acp;
+        let (agent, chat) = (agent_of(member), chat_of(member));
+        let prompts = acp.install_agent_that_tells_of_switches(agent, &chat, on_switch);
+        host.acts_on(member, &idea).await;
+        let (sent, state) = match change {
+            "none" => (1, IdeaState::Started),
+            _ => (0, IdeaState::New),
+        };
+        assert_eq!(prompts.lock().len(), sent, "{member}");
+        assert_eq!(host.state(&idea), state, "{member}");
+        assert_eq!(host.refusals(member), 0, "{member}: nobody said no to it");
+    }
+}
+
+/// The host stopped between the claim and the end of the member's own start.
+#[tokio::test]
+async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {
+    for (member, ran) in [("in-act-ran", true), ("in-act-lost", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, idea, history) = asking(dir.path(), member, "default", &["default"]).await;
+        let (acp, relay) = (&host.env.acp, &host.env.relay);
+        let prompts = acp.install_approval_test_agent(agent_of(member), &chat_of(member));
+        host.set_level(member, "act").await;
+        assert!(host.service.claim_act(&idea).unwrap().is_some());
+        let own_turn = format!("idea-{idea}-self");
+        if ran {
+            relay.record_user_prompt(
+                &chat_of(member),
+                json!({
+                    "agentId": agent_of(member),
+                    "sessionId": chat_of(member),
+                    "turnId": own_turn,
+                    "content": [{ "type": "text", "text": "Idea · Answer Sam" }],
+                }),
+            );
+            relay.flush_prompt_record(&chat_of(member)).await.unwrap();
+        }
+        host.service
+            .end_start(&idea, StartOutcome::Unknown)
+            .unwrap();
+
+        let start = json!({ "ideaId": idea });
+        let reply = host.send("crew_idea_start", Some(member), start).await;
+        assert!(reply.ok, "{reply:?}");
+        assert_eq!(prompts.lock().len(), usize::from(!ran), "{member}");
+        let shown = &host.view(member).await["ideas"][0];
+        assert_eq!(shown["state"], "started");
+        assert_eq!(shown["byMember"] == true, ran, "{member}");
+        let theirs = find_turn(Some(history), Some(chat_of(member)), format!("idea-{idea}"));
+        assert_eq!(theirs.await == StartOutcome::NotSent, ran, "{member}");
+    }
 }

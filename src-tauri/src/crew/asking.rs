@@ -490,16 +490,29 @@ impl CrewStore {
         let chosen = chosen_mode(&member.brain, modes.option.as_deref());
         let memory = self.asking.modes.get(&chat.0);
         let decision = decide(&modes, chosen.as_deref(), memory.as_ref(), needs, opened);
-        let Ok(decision) = decision else {
-            // Seen, so that a mode chosen for the member meanwhile counts as
-            // new once it may act without asking.
-            let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
-            self.asking.modes.put(&chat.0, seen.unwrap_or_default());
-            return Err(refuse(if modes.offers_unknown() {
-                CannotAskWhy::UnclearModes
-            } else {
-                CannotAskWhy::NoAskingMode
-            }));
+        // Nobody asked for this work, so the mode that asks most is not enough,
+        // and neither is a mode of an unknown agent that is only named `ask`.
+        let has_to_be_known = asks_for == Some(AsksFor::Alone);
+        let is_known = |mode: Option<&String>| {
+            is_listed(&modes.agent) && mode.is_some_and(|mode| modes.reach(mode) == Some(ASKS))
+        };
+        let decision = match decision {
+            Ok(decision) if has_to_be_known && !is_known(decision.mode.as_ref()) => {
+                Err(CannotAskWhy::NotKnownToAsk)
+            }
+            Ok(decision) => Ok(decision),
+            Err(_) if modes.offers_unknown() => Err(CannotAskWhy::UnclearModes),
+            Err(_) => Err(CannotAskWhy::NoAskingMode),
+        };
+        let decision = match decision {
+            Ok(decision) => decision,
+            Err(why) => {
+                // Seen, so that a mode chosen for the member meanwhile counts
+                // as new once it may act without asking.
+                let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
+                self.asking.modes.put(&chat.0, seen.unwrap_or_default());
+                return Err(refuse(why));
+            }
         };
         if must_ask {
             let rules = AskRules::for_mode(&modes.agent, decision.mode.as_deref());
@@ -797,6 +810,17 @@ pub async fn before_turn(
         .prepare_chat(acp, &member, agent, chat, modes, turn)
         .await?;
     Ok(starts)
+}
+
+#[cfg(test)]
+impl CrewStore {
+    /// Has `chat` offer `mode` of `agent` alone, on a host that keeps no
+    /// history.
+    pub(crate) fn chat_offers(&self, chat: &str, agent: &str, mode: &str) {
+        let modes = json!({ "currentModeId": mode, "availableModes": [{ "id": mode }] });
+        let modes = Modes::read(agent, Some(&modes), None);
+        self.asking.opened.lock().insert(chat.to_string(), modes);
+    }
 }
 
 #[cfg(test)]

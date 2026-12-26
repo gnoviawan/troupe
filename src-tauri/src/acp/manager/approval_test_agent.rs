@@ -61,6 +61,21 @@ impl AcpManager {
         session: &str,
         mut refusals: usize,
     ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
+        self.install_agent_that_tells_of_switches(agent, session, move || {
+            let refuses = refusals > 0;
+            refusals = refusals.saturating_sub(1);
+            if refuses { Err("not now".to_string()) } else { Ok(Vec::new()) }
+        })
+    }
+
+    /// An agent that owns `session` and answers each switch of its mode with
+    /// what `on_switch` says. Answers the content of every prompt it got.
+    pub(crate) fn install_agent_that_tells_of_switches(
+        &self,
+        agent: AgentId,
+        session: &str,
+        mut on_switch: impl FnMut() -> Result<Vec<String>, String> + Send + 'static,
+    ) -> Arc<Mutex<Vec<Vec<ContentBlock>>>> {
         let (session, prompts) = (session.to_string(), Arc::new(Mutex::new(Vec::new())));
         let driver = FakeDriver::new(self.sinks.clone(), agent.clone(), Vec::new(), false);
         let (command_tx, mut command_rx) = mpsc::unbounded_channel();
@@ -70,11 +85,7 @@ impl AcpManager {
                 match command {
                     AcpCommand::OwnsSession { session_id, reply } => { let _ = reply.send(Ok(session_id.0 == session)); }
                     AcpCommand::IsEphemeralSession { reply, .. } => { let _ = reply.send(Ok(false)); }
-                    AcpCommand::SetMode { reply, .. } => {
-                        let refuses = refusals > 0;
-                        refusals = refusals.saturating_sub(1);
-                        let _ = reply.send(if refuses { Err("not now".to_string()) } else { Ok(Vec::new()) });
-                    }
+                    AcpCommand::SetMode { reply, .. } => { let _ = reply.send(on_switch()); }
                     AcpCommand::SendPrompt { session_id, content, turn_id, on_accept, accepted, reply } => {
                         got.lock().push(content);
                         driver.send_prompt(session_id, turn_id, on_accept, accepted, reply);
@@ -85,7 +96,7 @@ impl AcpManager {
         });
         self.agents.lock().insert(agent, AgentEntry {
             command_tx, capabilities: AgentCapabilities::default(), stable_namespace: None,
-            name: "switches-late".into(), config_id: None, join_handle: None,
+            name: "tells-of-switches".into(), config_id: None, join_handle: None,
             exit: Default::default(), stamp: SpawnStamp::default(),
         });
         prompts

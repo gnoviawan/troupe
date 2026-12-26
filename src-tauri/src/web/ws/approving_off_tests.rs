@@ -495,3 +495,51 @@ async fn a_rule_offer_can_be_turned_down_but_not_accepted() {
     assert_eq!(send(&phone.env, kind, "gate-offer-no", keep).await, None);
     assert!(offers().is_empty());
 }
+
+#[tokio::test]
+async fn a_member_can_be_let_act_less_but_not_more() {
+    use crate::automation::service::AutomationService;
+    use crate::automation::test_support::{no_history, test_engine_with_chats, test_install, FakeChats};
+    let phone = phone();
+    let store = crate::crew::installed_for_test();
+    store.upsert_member(crate::crew::test_member("gate-acts"), None).unwrap();
+    let te = test_engine_with_chats(Some(FakeChats::delivering()));
+    let service = Arc::new(AutomationService::new(te.engine.clone(), no_history()));
+    let _installed = test_install::install(service);
+    let kind = "crew_initiative_set";
+    let set = |revision: u64, more: Value| {
+        let mut payload = json!({ "memberId": "gate-acts", "baseRevision": revision });
+        for (name, value) in more.as_object().unwrap() { payload[name] = value.clone(); }
+        payload
+    };
+    let env = &phone.env;
+    let act = set(0, json!({ "level": "act" }));
+    assert!(refused(send(env, kind, "gate-act", act.clone()).await));
+    assert!(approve_before_ledger(&frame(kind, "x", &act), env).is_some());
+    let more = set(0, json!({ "level": "suggest", "maxActsPerDay": 11 }));
+    assert!(refused(send(env, kind, "gate-more", more).await));
+    // Over another revision nothing is saved, so the form says so.
+    let stale = set(7, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-stale", stale).await.as_deref(), Some("REVISION_CONFLICT"));
+
+    let fewer = set(0, json!({ "level": "suggest", "maxActsPerDay": 5 }));
+    assert_eq!(send(env, kind, "gate-fewer", fewer).await, None);
+    let back = set(1, json!({ "maxActsPerDay": 6 }));
+    assert!(refused(send(env, kind, "gate-back", back).await));
+
+    // Allowed by the owner: this device may leave it, and lower it.
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", true).unwrap();
+    let act = set(1, json!({ "level": "act" }));
+    assert_eq!(send(env, kind, "gate-owner", act).await, None);
+    phone.auth.registry.write().set_can_approve(phone.auth.dir(), "off-phone", false).unwrap();
+    // In another zone the day begins again, and what it counts with it.
+    let zone = |zone: &str| json!({ "days": ["mon"], "from": "08:00", "to": "20:00", "timezone": zone });
+    let moved = set(2, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert!(refused(send(env, kind, "gate-zone", moved).await));
+    let same = set(2, json!({ "level": "act", "maxActsPerDay": 5, "maxLooksPerDay": 3 }));
+    assert_eq!(send(env, kind, "gate-same", same).await, None);
+    let quiet = set(3, json!({ "level": "quiet", "maxActsPerDay": 1 }));
+    assert_eq!(send(env, kind, "gate-quiet", quiet).await, None);
+    let moved = set(4, json!({ "hours": zone("Pacific/Kiritimati") }));
+    assert_eq!(send(env, kind, "gate-zone-quiet", moved).await, None);
+}

@@ -135,14 +135,35 @@ impl Crew {
         text: &str,
         kind: &str,
     ) -> Result<(), PromptTurnError> {
+        let turn_id = format!("{kind}-{}", uuid::Uuid::new_v4());
+        self.run_turn(agent, chat, text, turn_id, TurnOrigin::User)
+            .await
+    }
+
+    /// The turn of an idea the member starts by itself.
+    async fn turn_alone(&self, chat: &SessionId, text: &str) -> Result<(), PromptTurnError> {
+        let agent = owner_for_send(&self.host.acp, chat).await.unwrap();
+        let turn_id = format!("idea-{}-self", uuid::Uuid::new_v4());
+        self.run_turn(agent, chat, text, turn_id, TurnOrigin::Host)
+            .await
+    }
+
+    async fn run_turn(
+        &self,
+        agent: AgentId,
+        chat: &SessionId,
+        text: &str,
+        turn_id: String,
+        origin: TurnOrigin,
+    ) -> Result<(), PromptTurnError> {
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let request = PromptTurnRequest {
             agent_id: agent,
             session_id: chat.clone(),
             content: content.clone(),
             record_content: content,
-            turn_id: Some(format!("{kind}-{}", uuid::Uuid::new_v4())),
-            origin: TurnOrigin::User,
+            turn_id: Some(turn_id),
+            origin,
         };
         let ran = run_prompt_turn(&self.host.acp, &self.host.relay, request).await;
         ran.map(|_| ())
@@ -449,6 +470,27 @@ async fn a_group_takes_the_hooks_of_a_member_only_for_its_own_turns() {
     opened = crew.opened();
     assert_eq!(opened.last(), Some(&request("resume", "noTimers")));
     assert!(!crew.hooks_still_off(id));
+    crew.stop_agents().await;
+}
+
+/// Nobody asked for that work, so Claude's settings allow nothing in it. Claude
+/// is only known to ask by its own word, which is enough.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn work_a_member_begins_alone_runs_with_the_rules_that_make_claude_ask() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let chat = crew.hire("rules-alone", &[], just_does_it).await;
+    crew.turn_alone(&chat, "mode").await.unwrap();
+    crew.turn(&chat, "mode").await.unwrap();
+    assert_eq!(
+        crew.opened(),
+        [
+            request("new", "noTimers"),
+            request("resume", "all"),
+            request("resume", "noTimers")
+        ]
+    );
     crew.stop_agents().await;
 }
 

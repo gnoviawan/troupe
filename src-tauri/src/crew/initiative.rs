@@ -1,6 +1,7 @@
 //! What crew members suggest by themselves, as the crew sees it: whose looks
 //! and ideas belong to a member who is on the crew now, the `initiative`
-//! scope of the `crew` watch, and Start, the one way an idea becomes work.
+//! scope of the `crew` watch, and the start of an idea, by a person here or by
+//! the member itself in `super::act`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -22,11 +23,11 @@ use crate::acp::codex_agent::{CODEX_ACP_CONFIG_ID, CODEX_HOME_ENV};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::acp::AcpManager;
-use crate::automation::initiative::{Hire, Idea, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, Idea, Level, PlanReading, StartOutcome};
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
-use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
+use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, StillWanted, TurnOrigin};
 use crate::web::WsRelaySink;
 
 /// The watch scope, next to `""`, `"requests"` and `"routines"`.
@@ -213,11 +214,101 @@ async fn earlier_start(host: &IdeaHost, idea: &Idea) -> StartOutcome {
     find_turn(host.acp.persistence(), chat, idea.turn_id()).await
 }
 
-/// Sends the idea `id` to its member's home chat, with `text` when the person
-/// edited it, and answers the chat once the member's agent accepted it. The
-/// turn id is the idea's, so a start that is repeated after a crash finds the
-/// turn that already ran (see [`Idea::turn_id`]).
-/// Goes on when the caller stops waiting.
+/// Sends the claimed `idea` to its member's home chat and ends its start:
+/// answers the chat and, unless that held the turn already, the turn that runs.
+/// The turn id is the idea's, so a start that is repeated after a crash finds
+/// the turn that already ran (see [`Idea::turn_id`]).
+pub(crate) async fn send_idea(
+    host: &IdeaHost,
+    mut idea: Idea,
+    origin: TurnOrigin,
+) -> Result<(String, Option<RunningPrompt>), StartError> {
+    let started = reach_chat(host, &mut idea, origin).await;
+    let outcome = match &started {
+        Ok((chat, Some(_))) => StartOutcome::Sent(chat.clone()),
+        Ok((chat, None)) => StartOutcome::Found(chat.clone()),
+        // Nothing else cancels it.
+        Err(StartError::Cancelled) => StartOutcome::Stopped,
+        Err(_) => StartOutcome::NotSent,
+    };
+    match host.service.end_start(&idea.id, outcome) {
+        // Not found: let go meanwhile, and its ideas with it.
+        Ok(_) | Err(IdeaRefusal::NotFound) => {}
+        Err(error) => log::error!(
+            "[crew-initiative] the start of idea {} not stored: {error:?}",
+            idea.id
+        ),
+    }
+    if started.is_ok() {
+        log::info!(
+            "[crew-initiative] idea {} went to {} ({origin:?})",
+            idea.id,
+            idea.hire.member
+        );
+    }
+    started
+}
+
+/// Whether the member of `idea` may still act: a person can lower its level
+/// while its chat gets ready.
+fn still_acts(host: &IdeaHost, idea: &Idea) -> StillWanted {
+    let (service, hire) = (host.service.clone(), idea.hire.clone());
+    Arc::new(move || {
+        let stored = service.engine().store().initiative(&hire);
+        stored.is_ok_and(|stored| stored.settings.level == Level::Act)
+    })
+}
+
+async fn reach_chat(
+    host: &IdeaHost,
+    idea: &mut Idea,
+    origin: TurnOrigin,
+) -> Result<(String, Option<RunningPrompt>), StartError> {
+    match earlier_start(host, idea).await {
+        StartOutcome::Found(chat) => return Ok((chat, None)),
+        // Sending it could run it twice.
+        StartOutcome::Unknown => return Err(StartError::Unavailable("chat_unavailable")),
+        _ => {}
+    }
+    if origin == TurnOrigin::User && idea.body.by_member {
+        *idea = host.service.take_over_start(&idea.id).map_err(|error| {
+            log::error!(
+                "[crew-initiative] idea {} not taken over: {error:?}",
+                idea.id
+            );
+            StartError::Unavailable("start_failed")
+        })?;
+    }
+    let text = idea_text(&idea.body.title, &idea.body.text);
+    let turn = Turn {
+        content: text.clone(),
+        record: text,
+        turn_id: idea.turn_id(),
+        origin,
+        sent_for: Some(PromptOrigin {
+            kind: PromptOriginKind::Idea,
+            id: idea.id.clone(),
+        }),
+        max_wait: host.busy_wait,
+        still_wanted: idea.body.by_member.then(|| still_acts(host, idea)),
+    };
+    let never = CancellationToken::new();
+    let started = start(
+        &host.acp,
+        &host.relay,
+        &host.crew,
+        &idea.hire.member,
+        &host_agent,
+        turn,
+        &never,
+    )
+    .await?;
+    Ok((started.chat.0, started.running))
+}
+
+/// Sends the idea `id` to its member's home chat for a person, with `text`
+/// when the person edited it, and answers the chat once the member's agent
+/// accepted it. Goes on when the caller stops waiting.
 pub async fn start_idea(
     host: IdeaHost,
     id: &str,
@@ -229,52 +320,7 @@ pub async fn start_idea(
         .map_err(IdeaStartError::Refused)?;
     let service = Arc::clone(&host.service);
     let started = tokio::spawn(async move {
-        let text = idea_text(&idea.body.title, &idea.body.text);
-        let turn = Turn {
-            content: text.clone(),
-            record: text,
-            turn_id: idea.turn_id(),
-            origin: TurnOrigin::User,
-            sent_for: Some(PromptOrigin {
-                kind: PromptOriginKind::Idea,
-                id: idea.id.clone(),
-            }),
-            max_wait: host.busy_wait,
-        };
-        let member = &idea.hire.member;
-        let never = CancellationToken::new();
-        let started = match earlier_start(&host, &idea).await {
-            StartOutcome::Found(chat) => Ok((chat, None)),
-            // Sending it could run it twice.
-            StartOutcome::Unknown => Err(StartError::Unavailable("chat_unavailable")),
-            _ => start(
-                &host.acp,
-                &host.relay,
-                &host.crew,
-                member,
-                &host_agent,
-                turn,
-                &never,
-            )
-            .await
-            .map(|started| (started.chat.0, started.running)),
-        };
-        let outcome = match &started {
-            Ok((chat, Some(_))) => StartOutcome::Sent(chat.clone()),
-            Ok((chat, None)) => StartOutcome::Found(chat.clone()),
-            // Nothing else cancels it.
-            Err(StartError::Cancelled) => StartOutcome::Stopped,
-            Err(_) => StartOutcome::NotSent,
-        };
-        match host.service.end_start(&idea.id, outcome) {
-            // Not found: let go meanwhile, and its ideas with it.
-            Ok(_) | Err(IdeaRefusal::NotFound) => {}
-            Err(error) => log::error!(
-                "[crew-initiative] the start of idea {} not stored: {error:?}",
-                idea.id
-            ),
-        }
-        let (chat, running) = started?;
+        let (chat, running) = send_idea(&host, idea, TurnOrigin::User).await?;
         if let Some(running) = running {
             let acp = Arc::clone(&host.acp);
             tokio::spawn(async move {
@@ -283,7 +329,6 @@ pub async fn start_idea(
                 }
             });
         }
-        log::info!("[crew-initiative] idea {} went to {member}", idea.id);
         Ok::<_, StartError>(chat)
     });
     let started = started.await.unwrap_or_else(|_| {

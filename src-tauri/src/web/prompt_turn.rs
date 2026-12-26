@@ -96,7 +96,8 @@ pub enum PromptTurnError {
     /// The turn must ask first, and the agent of the crew member could not be
     /// put in a mode that does.
     CannotAsk(crate::crew::asking::CannotAsk),
-    /// Someone stopped the turn before the agent got the prompt.
+    /// Someone stopped the turn before the agent got the prompt, or the host
+    /// did not want its own any more ([`StillWanted`]).
     Stopped,
     /// The driver/manager rejected or failed the prompt (carries the manager
     /// error string, e.g. `ACP_TURN_IN_PROGRESS: …` or an RPC failure).
@@ -183,6 +184,10 @@ pub struct PromptTurnRequest {
     pub origin: TurnOrigin,
 }
 
+/// Whether the host still wants a turn it starts, asked right before the agent
+/// gets it: getting the chat ready can take many seconds.
+pub(crate) type StillWanted = Arc<dyn Fn() -> bool + Send + Sync>;
+
 /// Holds the session turn claim while the prompt runs.
 pub struct PromptClaim {
     relay: Arc<WsRelaySink>,
@@ -249,6 +254,18 @@ pub(crate) async fn accept_turn_for(
     relay: &Arc<WsRelaySink>,
     request: PromptTurnRequest,
     sent_for: Option<PromptOrigin>,
+) -> Result<PromptAdmission, PromptTurnError> {
+    accept_turn_while(acp, relay, request, sent_for, None).await
+}
+
+/// [`accept_turn_for`] for a turn that ends as [`PromptTurnError::Stopped`]
+/// when it is not `still_wanted` once the chat is ready for it.
+pub(crate) async fn accept_turn_while(
+    acp: &Arc<AcpManager>,
+    relay: &Arc<WsRelaySink>,
+    request: PromptTurnRequest,
+    sent_for: Option<PromptOrigin>,
+    still_wanted: Option<StillWanted>,
 ) -> Result<PromptAdmission, PromptTurnError> {
     let PromptTurnRequest {
         agent_id,
@@ -374,6 +391,7 @@ pub(crate) async fn accept_turn_for(
             turn_id,
             origin,
             sent_for,
+            still_wanted,
         )
         .await;
         let refused = outcome.as_ref().err().cloned();
@@ -419,6 +437,7 @@ async fn start_claimed_prompt(
     turn_id: Option<String>,
     origin: TurnOrigin,
     sent_for: Option<PromptOrigin>,
+    still_wanted: Option<StillWanted>,
 ) -> Result<RunningPrompt, PromptTurnError> {
     let ephemeral = acp
         .is_ephemeral_session(&agent_id, session_id.clone())
@@ -443,6 +462,15 @@ async fn start_claimed_prompt(
     };
     if starting.is_stopped() {
         return Err(starting.end_stopped());
+    }
+    // Again: the chat may just have been reopened, and a person may have paused
+    // the member or lowered its level meanwhile.
+    if let Some(crew) = crate::crew::installed() {
+        crew.admit_turn_at(&session_id.0, origin, super::store::unix_ms())
+            .map_err(PromptTurnError::Paused)?;
+    }
+    if still_wanted.is_some_and(|wanted| !wanted()) {
+        return Err(PromptTurnError::Stopped);
     }
     starting.hand_over();
 

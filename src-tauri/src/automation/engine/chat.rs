@@ -14,7 +14,7 @@ use super::nodes::{render_text, NodeError, NodeScope};
 use super::Engine;
 use crate::acp::config::AgentConfig;
 use crate::automation::events::arrived_text;
-use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
 use crate::automation::model::{
     AutomationChanged, AutomationId, Node, NodeId, NodeKind, Run, RunId, Template,
 };
@@ -54,6 +54,14 @@ pub trait MemberChats: Send + Sync {
     /// holds the turn `turn_id`: never [`StartOutcome::Sent`].
     fn find_turn(&self, hire: &Hire, turn_id: String) -> BoxFuture<'static, StartOutcome>;
 
+    /// The rules that let the member of `hire` do something without asking.
+    fn rules(&self, hire: &Hire) -> Vec<LookRule>;
+
+    /// Has `hire`, which may act, start one of the `ideas` a look just left,
+    /// if a rule covers it. Nothing else ever starts them unasked. Answers
+    /// once the member's agent has the turn.
+    fn act(&self, hire: Hire, ideas: Vec<KeptIdea>) -> BoxFuture<'static, ()>;
+
     /// Starts one turn in the member's home chat, opening the chat first
     /// when needed, and waits for the turn to end. `started` gets the chat
     /// once the member's agent took the turn. `cancel` stops the wait and
@@ -73,6 +81,13 @@ pub struct Looker {
     pub hire: Hire,
     pub name: String,
     pub agent_id: String,
+}
+
+/// A rule an idea can name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LookRule {
+    pub id: String,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default)]

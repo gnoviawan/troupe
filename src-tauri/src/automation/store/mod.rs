@@ -5,6 +5,7 @@
 //! automation is armed and has a schedule with a future slot.
 
 mod events;
+mod acts;
 mod initiative;
 mod readable;
 mod runs;
@@ -174,6 +175,10 @@ CREATE TABLE crew_topic_muted (
     topic TEXT NOT NULL,
     PRIMARY KEY (member_id, hire, topic)
 );
+"#, r#"
+ALTER TABLE crew_idea ADD COLUMN acted_at INTEGER;
+ALTER TABLE crew_initiative ADD COLUMN act_refusals INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE crew_initiative ADD COLUMN dropped_back_at INTEGER;
 "#];
 
 #[derive(Debug)]

@@ -66,6 +66,219 @@ fn call(tool: &str) -> ApprovalRequest {
     }
 }
 
+/// A request to run a command, as agents name their shell.
+fn command(tool: &str, kind: &str) -> ApprovalRequest {
+    ApprovalRequest {
+        kind: Some(kind.into()),
+        title: "ls".into(),
+        tool_name: Some(tool.into()),
+        mcp_server: None,
+        ..request()
+    }
+}
+
+#[test]
+fn in_work_a_member_began_alone_only_a_rule_for_what_is_harmless_passes() {
+    use SubagentApprovals::{AllowAll, Ask};
+    // (the request, the arguments, whether a guard fires, whether it asks in
+    // such work also with a rule)
+    let ls = json!({ "command": "ls" });
+    let tools = [
+        (call("create_draft"), json!({}), false, false),
+        (
+            call("label_mail"),
+            json!({ "action": "archive" }),
+            false,
+            false,
+        ),
+        (call("send_mail"), json!({}), false, true),
+        (call("forward_mail"), json!({}), false, true),
+        (
+            call("manage_mail"),
+            json!({ "action": "send" }),
+            false,
+            true,
+        ),
+        (call("delete_draft"), json!({}), true, false),
+        (call("create_post"), json!({}), true, true),
+        (command("Bash", "execute"), ls.clone(), false, true),
+        (command("shell", "other"), ls.clone(), false, true),
+        // Only the kind tells, or only the arguments.
+        (command("Go", "execute"), json!({}), false, true),
+        (call("label_mail"), ls.clone(), false, true),
+        (call("run_command"), ls, false, true),
+        (
+            call("manage_mail"),
+            json!({ "action": "run_script" }),
+            false,
+            true,
+        ),
+        (call("browser_click"), json!({ "ref": "e1" }), false, true),
+        (
+            call("computer"),
+            json!({ "action": "left_click" }),
+            false,
+            true,
+        ),
+        (call("create_event"), json!({}), false, false),
+        (
+            call("create_event"),
+            json!({ "attendees": ["mia@x"] }),
+            false,
+            true,
+        ),
+        // A web address can carry text out.
+        (command("WebFetch", "fetch"), json!({}), false, true),
+        (
+            call("load_page"),
+            json!({ "url": "https://x" }),
+            false,
+            true,
+        ),
+        (call("save_note"), json!({ "path": "a.md" }), false, true),
+        // Not in the folder of the chat, as far as the host knows.
+        (
+            command("Edit", "edit"),
+            json!({ "file_path": "/a.md" }),
+            false,
+            true,
+        ),
+        (
+            command("NotebookEdit", "other"),
+            json!({ "notebook_path": "/a.ipynb" }),
+            false,
+            true,
+        ),
+        (
+            call("save_note"),
+            json!({ "output_file": "/root/.claude/settings.json" }),
+            false,
+            true,
+        ),
+        // Other names for who gets it, flags that send, packed arguments.
+        (
+            call("create_event"),
+            json!({ "attendee_emails": ["mia@x"] }),
+            false,
+            true,
+        ),
+        (
+            call("create_permission"),
+            json!({ "user_email": "mia@x" }),
+            false,
+            true,
+        ),
+        (
+            call("update_event"),
+            json!({ "sendUpdates": "all" }),
+            false,
+            true,
+        ),
+        (call("create_draft"), json!({ "send": true }), false, true),
+        (
+            call("create_event"),
+            json!({ "payload": "{\"attendees\": [\"mia\"]}" }),
+            false,
+            true,
+        ),
+        (call("get_share_link"), json!({}), false, true),
+        (call("shortcut"), json!({}), false, true),
+        // The arguments of a hub have to say something harmless.
+        (
+            call("run_tool"),
+            json!({ "slug": "GITHUB_CREATE_ISSUE_COMMENT", "payload": {} }),
+            false,
+            true,
+        ),
+        (
+            call("run_tool"),
+            json!({ "tool": "create_note", "arguments": { "title": "Hello" } }),
+            false,
+            false,
+        ),
+    ];
+    for approvals in [Ask, AllowAll] {
+        for rule in [false, true] {
+            for asks_first in [false, true] {
+                for (asked, arguments, guard, asks) in &tools {
+                    let tool = asked.tool_name.as_deref().unwrap();
+                    let case = format!("{approvals:?}, rule {rule}, {tool}, group {asks_first}");
+                    let (_dir, store) = store(approvals);
+                    if rule {
+                        store.rule_from_request(asked, None, None).unwrap();
+                    }
+                    let decide = |began_alone: bool| {
+                        let mut entry = asked.clone();
+                        let context = GuardContext {
+                            began_alone,
+                            ..GuardContext::from_raw(Some(arguments))
+                        };
+                        let option = store
+                            .approve_request(&mut entry, &context, &registry(), asks_first)
+                            .unwrap();
+                        assert_eq!(entry.always_asks.is_some(), *guard, "{case}");
+                        assert_eq!(entry.rule_id.is_some(), option.is_some() && rule, "{case}");
+                        option.is_some()
+                    };
+                    assert_eq!(decide(true), rule && !guard && !asks, "{case}");
+                    // The same call in work a person asked for.
+                    let all = approvals == AllowAll && !asks_first;
+                    assert_eq!(decide(false), (rule || all) && !guard, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_rule_for_a_file_tool_covers_only_the_chats_own_folder_in_work_begun_alone() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let edit = command("Edit", "edit");
+    store.rule_from_request(&edit, None, None).unwrap();
+    for (began_alone, in_own_folder, allowed) in [
+        (true, true, true),
+        (true, false, false),
+        (false, false, true),
+    ] {
+        let context = GuardContext {
+            began_alone,
+            in_own_folder,
+            ..GuardContext::from_raw(Some(&json!({ "file_path": "notes.md" })))
+        };
+        let option = store.approve_request(&mut edit.clone(), &context, &registry(), false);
+        let case = format!("alone {began_alone}, own folder {in_own_folder}");
+        assert_eq!(option.unwrap().is_some(), allowed, "{case}");
+    }
+}
+
+#[test]
+fn a_rule_that_is_off_or_another_members_does_not_count_in_work_begun_alone() {
+    let (_dir, store) = store(SubagentApprovals::AllowAll);
+    let mut ben = member();
+    ben.id = "ben".into();
+    store.upsert_member(ben, None).unwrap();
+    let mut of_ben = call("create_draft");
+    of_ben.member_id = Some("ben".into());
+    store.rule_from_request(&of_ben, None, None).unwrap();
+    let own = store
+        .rule_from_request(&call("create_draft"), None, None)
+        .unwrap();
+    let alone = GuardContext {
+        began_alone: true,
+        ..plain()
+    };
+    let decide = || {
+        let mut entry = call("create_draft");
+        let option = store.approve_request(&mut entry, &alone, &registry(), false);
+        (option.unwrap(), entry.rule_id)
+    };
+    assert_eq!(decide(), (Some("once".into()), Some(own.id.clone())));
+    store.change_rule(&own.id, Some(false)).unwrap();
+    assert_eq!(decide(), (None, None));
+    store.change_rule(&own.id, None).unwrap();
+    assert_eq!(decide(), (None, None));
+}
+
 #[test]
 fn a_rule_from_an_offer_never_covers_a_call_that_may_do_more_than_it_says() {
     // (the tool, the arguments, whether a rule from an offer covers the call)
@@ -268,4 +481,36 @@ fn an_entry_keeps_its_turn_and_one_without_a_turn_loads() {
     };
     assert_eq!(turn_of("permission-one"), Some(json!("crew-turn-1")));
     assert_eq!(turn_of("older"), None);
+}
+
+#[test]
+fn a_no_is_a_refusal_in_its_turn_and_an_edit_is_not() {
+    let (_dir, store) = store(SubagentApprovals::Ask);
+    let requests = &store.requests;
+    let ask = |id: &str, turn: &str| {
+        let mut entry = request();
+        (entry.request_id, entry.turn_id) = (id.into(), Some(turn.into()));
+        requests.insert(entry).unwrap();
+    };
+    let answer = |id: &str, option: Option<&str>, edit: Option<&str>| {
+        let option = option.map(str::to_string);
+        requests.answer(id, option, None, edit).unwrap();
+    };
+    for id in ["allowed", "edited", "ran-out"] {
+        ask(id, "idea-1-self");
+    }
+    answer("allowed", Some("once"), None);
+    answer("edited", Some("no"), Some("Another text"));
+    requests.expire(&["ran-out".into()]).unwrap();
+    assert!(!requests.refused_in("idea-1-self"));
+
+    ask("refused", "idea-1-self");
+    answer("refused", Some("no"), None);
+    ask("closed", "idea-2-self");
+    assert!(!requests.refused_in("idea-2-self"), "it still waits");
+    answer("closed", None, None);
+    for turn in ["idea-1-self", "idea-2-self"] {
+        assert!(requests.refused_in(turn), "{turn}");
+    }
+    assert!(!requests.refused_in("idea-3-self"));
 }

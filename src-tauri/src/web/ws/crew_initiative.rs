@@ -6,6 +6,7 @@ use futures::future::BoxFuture;
 use serde::Deserializer;
 
 use super::crew_routines::{on_crew, unavailable, Refusal};
+use super::dispatch::approve_capability_refusal;
 use super::*;
 use crate::automation::events::{AppItems, EventTrigger};
 use crate::automation::initiative::{
@@ -16,11 +17,11 @@ use crate::automation::looks::CrewIdea;
 use crate::automation::model::AutomationId;
 use crate::automation::routines::{RoutineRef, RoutineWhen};
 use crate::automation::service::{AutomationService, ServiceError};
-use crate::automation::store::IdeaRefusal;
+use crate::automation::store::{IdeaRefusal, StoredInitiative};
 use crate::crew::initiative::{hire, member_view, start_idea, view, IdeaHost, IdeaStartError};
 use crate::crew::post::StartError;
 use crate::crew::routine_chat::ASK_BUSY_WAIT;
-use crate::crew::{CrewStore, MemberId};
+use crate::crew::{CrewError, CrewStore, MemberId};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -42,6 +43,26 @@ struct SetPayload {
     /// `null` is the agent's default; left out keeps what is stored.
     #[serde(default, deserialize_with = "sent")]
     model: Option<Option<String>>,
+}
+
+impl SetPayload {
+    fn may_let_act(&self) -> bool {
+        self.level == Some(Level::Act) || self.max_acts_per_day.is_some() || self.hours.is_some()
+    }
+
+    /// Whether the member could do more by itself than with `stored`.
+    fn raises(&self, stored: &StoredInitiative) -> bool {
+        let before = &stored.settings;
+        let acts = self.level == Some(Level::Act) && before.level != Level::Act;
+        let more = self
+            .max_acts_per_day
+            .is_some_and(|most| most > before.max_acts_per_day);
+        // The day it counts for would begin again in another zone.
+        let hours = self.hours.as_ref();
+        let moves_day = hours.is_some_and(|hours| hours.timezone != before.hours.timezone)
+            && self.level.unwrap_or(before.level) == Level::Act;
+        acts || more || moves_day
+    }
 }
 
 /// Tells a field that was sent as `null` from one that was left out.
@@ -185,7 +206,7 @@ async fn reply_to(id: String, request: &str, payload: &Value, env: &HandlerEnv) 
     };
     let answered = match request {
         "crew_initiative" => read(payload, &service, &crew),
-        "crew_initiative_set" => set(payload, &service, &crew),
+        "crew_initiative_set" => set(payload, env, &service, &crew),
         "crew_look_save" => save_look(payload, &service, &crew).await,
         "crew_look_delete" => delete_look(payload, &service),
         "crew_idea_start" => start(payload, env, &service, &crew).await,
@@ -214,15 +235,53 @@ fn read(payload: &Value, service: &AutomationService, crew: &CrewStore) -> Resul
     Ok(json!(view))
 }
 
-fn set(payload: &Value, service: &AutomationService, crew: &CrewStore) -> Result<Value, Refusal> {
+fn stored(service: &AutomationService, hire: &Hire) -> Result<StoredInitiative, Refusal> {
+    let stored = service.engine().store().initiative(hire);
+    stored.map_err(|error| failed(&error))
+}
+
+/// Whether the settings in `payload` need the approving right. What is not
+/// valid, or is over another revision, saves nothing: the handler says so.
+pub(super) fn lets_act(payload: &Value) -> bool {
+    let asked = parse::<SetPayload>(payload).ok();
+    let Some(asked) = asked.filter(SetPayload::may_let_act) else {
+        return false;
+    };
+    let installed = (
+        crate::automation::service::installed(),
+        crate::crew::installed(),
+    );
+    let (Some(service), Some(crew)) = installed else {
+        return false;
+    };
+    MemberId::parse(&asked.member_id)
+        .ok()
+        .and_then(|member| hired(&crew, &member).ok())
+        .and_then(|hire| stored(&service, &hire).ok())
+        .is_some_and(|stored| stored.revision == asked.base_revision && asked.raises(&stored))
+}
+
+fn set(
+    payload: &Value,
+    env: &HandlerEnv,
+    service: &AutomationService,
+    crew: &CrewStore,
+) -> Result<Value, Refusal> {
     let asked: SetPayload = parse(payload)?;
-    if asked.level == Some(Level::Act) {
-        return Err(Refusal::new(
-            "CREW_ACT_UNAVAILABLE",
-            "members cannot start work by themselves yet",
-        ));
-    }
     let hire = hired(crew, &on_crew(crew, &asked.member_id)?)?;
+    if asked.may_let_act() {
+        let stored = stored(service, &hire)?;
+        // The save checks it again, so it is made over what this looked at.
+        if stored.revision != asked.base_revision {
+            return Err(refusal(ServiceError::RevisionConflict {
+                current: stored.revision,
+            }));
+        }
+        if asked.raises(&stored) && approve_capability_refusal("", env).is_some() {
+            let refused = CrewError::ApproveNotAllowed;
+            return Err(Refusal::new(refused.code(), refused.to_string()));
+        }
+    }
     let change = SettingsChange {
         level: asked.level,
         every_ms: asked.every_ms,

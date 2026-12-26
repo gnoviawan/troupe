@@ -5227,6 +5227,9 @@
             "mutedTopics": ["newsletters"],
             "holding": {
               "reason": "agent_not_supported"
+            },
+            "droppedBack": {
+              "at": 1766021300000
             }
           },
           {
@@ -5264,6 +5267,21 @@
             "answeredAt": 1766020000000,
             "edited": true,
             "chatId": "sess-crew-ana"
+          },
+          {
+            "id": "idea-2",
+            "memberId": "ana",
+            "title": "Draft the weekly digest",
+            "text": "Draft the weekly digest from this week's messages.",
+            "why": "",
+            "topic": "digests",
+            "source": "Mail · search_mail",
+            "createdAt": 1766019660000,
+            "expiresAt": 1766278860000,
+            "state": "started",
+            "answeredAt": 1766019670000,
+            "chatId": "sess-crew-ana",
+            "byMember": true
           }
         ],
         "offers": [

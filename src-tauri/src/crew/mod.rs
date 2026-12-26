@@ -24,6 +24,7 @@
 //! A group has a conversation but no agent: [`rooms`] keeps its transcript
 //! and has its members answer in their own home chats.
 
+mod act;
 pub mod approvals;
 pub mod asking;
 mod cannot_ask;

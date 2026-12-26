@@ -13,6 +13,7 @@ use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::asking::CannotAsk;
 use super::chat::AgentResolver;
+use super::initiative::IdeaHost;
 use super::model::MemberId;
 use super::post::{host_agent, paused, start, OwnedResolver, StartError, Turn};
 use super::store::CrewStore;
@@ -20,9 +21,9 @@ use super::turns::escape_troupe_tags;
 use crate::acp::config::AgentConfig;
 use crate::acp::AcpManager;
 use crate::automation::engine::{
-    Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
+    LookRule, Looker, MemberChats, Notes, RoutinePost, RoutinePostError, RoutineTurn, TurnStarted,
 };
-use crate::automation::initiative::{Hire, PlanReading, StartOutcome};
+use crate::automation::initiative::{Hire, KeptIdea, PlanReading, StartOutcome};
 use crate::web::prompt_turn::{complete_prompt_turn, TurnOrigin};
 use crate::web::WsRelaySink;
 
@@ -76,6 +77,7 @@ pub async fn ask(
         origin: TurnOrigin::User,
         sent_for: None,
         max_wait,
+        still_wanted: None,
     };
     let never = CancellationToken::new();
     let started = start(acp, relay, store, member, resolve, turn, &never).await?;
@@ -128,6 +130,7 @@ impl HostMemberChats {
                 id: post.routine_id.to_string(),
             }),
             max_wait: ROUTINE_BUSY_WAIT,
+            still_wanted: None,
         };
         let started = start(
             &self.acp,
@@ -270,6 +273,25 @@ impl MemberChats for HostMemberChats {
         };
         let chat = super::initiative::home_chat(&crew, hire);
         super::initiative::find_turn(self.acp.persistence(), chat, turn_id).boxed()
+    }
+
+    fn rules(&self, hire: &Hire) -> Vec<LookRule> {
+        super::installed().map_or_else(Vec::new, |crew| super::act::rules(&crew.state(), hire))
+    }
+
+    fn act(&self, hire: Hire, ideas: Vec<KeptIdea>) -> BoxFuture<'static, ()> {
+        let installed = (super::installed(), crate::automation::service::installed());
+        let (Some(crew), Some(service)) = installed else {
+            return futures::future::ready(()).boxed();
+        };
+        let host = IdeaHost {
+            acp: Arc::clone(&self.acp),
+            relay: Arc::clone(&self.relay),
+            crew,
+            service,
+            busy_wait: Duration::ZERO,
+        };
+        super::act::start_one(host, hire, ideas).boxed()
     }
 
     fn post(

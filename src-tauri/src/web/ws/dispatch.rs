@@ -43,6 +43,9 @@ pub(super) fn approve_before_ledger(request: &WsRequest, env: &HandlerEnv) -> Op
         "crew_rule_offer_answer" if !super::crew_offers::keeps_asking(&request.payload) => {
             approve_capability_refusal(&request.id, env)
         }
+        "crew_initiative_set" if super::crew_initiative::lets_act(&request.payload) => {
+            approve_capability_refusal(&request.id, env)
+        }
         _ => None,
     }
 }

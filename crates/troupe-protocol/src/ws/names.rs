@@ -265,7 +265,9 @@ wire_enum! {
         // → `{ look }`, `look_delete` `{ lookId, revision }` → `{}`,
         // `idea_start` `{ ideaId, text? }` → `{ chatId }`, `idea_answer`
         // `{ ideaId, answer }` → `{ idea }`. Errors as `crew_routine_save`, and
-        // `CREW_IDEA_CLOSED` (`err.details.state`), `CREW_ACT_UNAVAILABLE`.
+        // `CREW_IDEA_CLOSED` (`err.details.state`). `set` that lets the member do
+        // more by itself (`act`, a higher `maxActsPerDay`) needs the approving
+        // right: `APPROVE_NOT_ALLOWED`.
         CrewInitiative = "crew_initiative",
         CrewInitiativeSet = "crew_initiative_set",
         CrewLookSave = "crew_look_save",
