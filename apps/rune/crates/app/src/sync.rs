@@ -588,6 +588,8 @@ impl State {
         groups.relink();
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
         rooms.relink();
+        let mut hand_offs = if kept { std::mem::take(&mut self.crew_ui.hand_offs) } else { Default::default() };
+        hand_offs.relink();
         let feeds = if kept { std::mem::take(&mut self.crew_ui.feeds) } else { Default::default() };
         let intro = std::mem::take(&mut self.crew_ui.intro);
         // Half-typed edits, switches and the last ledger stay while the link comes back.
@@ -616,6 +618,7 @@ impl State {
             initiative,
             groups,
             rooms,
+            hand_offs,
             feeds,
             intro,
             approvals,

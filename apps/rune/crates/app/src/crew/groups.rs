@@ -19,6 +19,8 @@ use crate::sync::{CLOSED, Pending};
 
 const UPSERT: &str = "crew_group_upsert";
 const DELETE: &str = "crew_group_delete";
+/// Another device changed the group since this one read it.
+const CONFLICT: &str = "REVISION_CONFLICT";
 const CANNOT_CHANGE: &str = "This device can't change groups";
 const CANNOT_ALLOW: &str = "This device can't turn that on";
 const NOT_ANSWERED: &str = "The connection dropped before this finished. Try again.";
@@ -114,7 +116,9 @@ impl Brief {
         if self.edit.text.trim() == host.trim() {
             self.opened = host.to_owned();
         } else if !self.dirty() {
-            *self = Self::of(host);
+            // In place: the field may have the keyboard.
+            self.edit.replace_text(host);
+            self.opened = host.to_owned();
         }
     }
 
@@ -159,6 +163,9 @@ pub(crate) struct GroupsUi {
     /// goes after it, so quick presses never send a group without the press before.
     sending: Vec<(String, Change)>,
     waiting: Vec<(String, Change)>,
+    /// A group another device changed first, and the revision this device's edit was made over.
+    /// Its changes wait until the newer group is here.
+    behind: Option<(String, i64)>,
     /// Groups whose delete the host has not answered. The host adds a group it is sent and does
     /// not have, so a change after the delete would bring one back.
     deleting: BTreeSet<String>,
@@ -296,21 +303,35 @@ impl State {
         self.send_group_changes();
     }
 
-    /// Send every waiting change of one group as one save, once the last save is answered.
+    /// Send every waiting change of one group as one save, once the last save is answered. A
+    /// change another device was quicker than goes out over the group as it is now.
     fn send_group_changes(&mut self) {
         while self.crew_ui.groups.sending.is_empty() {
+            let stored = |id: &String| self.crew.groups.iter().find(|group| group.id == *id);
             let ui = &mut self.crew_ui.groups;
-            let Some((id, _)) = ui.waiting.first().cloned() else { return };
-            let (now, later) = std::mem::take(&mut ui.waiting).into_iter().partition(|(of, _)| *of == id);
+            let newer = ui.behind.take_if(|(id, over)| stored(id).and_then(CrewGroupView::revision) != Some(*over));
+            let held = |id: &String| ui.behind.as_ref().is_some_and(|(behind, _)| behind == id);
+            let Some((id, _)) = ui.waiting.iter().find(|(id, _)| !held(id)).cloned() else { return };
+            let (mut now, later): (Vec<_>, _) = std::mem::take(&mut ui.waiting).into_iter().partition(|(of, _)| *of == id);
             ui.waiting = later;
-            let Some(stored) = self.crew.groups.iter().find(|group| group.id == id) else { continue };
+            let Some(stored) = stored(&id) else { continue };
+            // Words typed over someone else's go out only once the user has seen those: the field
+            // says so, and Save sends them again.
+            let elsewhere = ui.briefs.get(&id).is_some_and(|brief| brief.changed_elsewhere(&stored.brief));
+            if elsewhere && newer.is_some_and(|(behind, _)| behind == id) {
+                now.retain(|(_, change)| !matches!(change, Change::Brief(_)));
+            }
             let mut group = stored.clone();
             for (_, change) in &now {
                 group.apply(change);
             }
             if group != *stored {
+                let mut payload = json!({ "group": group });
+                if let Some(revision) = stored.revision() {
+                    payload["baseRevision"] = json!(revision);
+                }
                 self.crew_ui.groups.sending = now;
-                self.send_group(UPSERT, json!({ "group": group }), GroupCall::Change);
+                self.send_group(UPSERT, payload, GroupCall::Change);
             }
         }
     }
@@ -338,12 +359,23 @@ impl State {
 
     pub(crate) fn crew_group_reply(&mut self, call: GroupCall, result: Result<Option<Value>, WsError>) {
         let closed = matches!(&result, Err(e) if e.code == CLOSED);
+        let conflict = matches!(&result, Err(e) if e.code == CONFLICT);
         let ui = &mut self.crew_ui.groups;
+        let sent = ui.unanswered.iter().find(|(sent, ..)| *sent == call);
+        let over = sent.and_then(|(_, payload, _)| payload["baseRevision"].as_i64()).filter(|_| conflict);
         if !closed {
             ui.unanswered.retain(|(sent, ..)| *sent != call);
         }
         if call == GroupCall::Change {
-            ui.sending.clear();
+            let mut sent = std::mem::take(&mut ui.sending);
+            if let (Some(over), Some((id, _))) = (over, sent.first().cloned()) {
+                log::info!("[crew.groups] another device changed the group first; the edit goes over the newer one");
+                sent.append(&mut ui.waiting);
+                ui.waiting = sent;
+                ui.behind = Some((id, over));
+                self.send_group_changes();
+                return;
+            }
         }
         if let GroupCall::Delete(id) = &call {
             ui.deleting.remove(id);
@@ -375,6 +407,7 @@ impl State {
         // What was pressed after it was built on a change that did not land.
         if *call == GroupCall::Change {
             ui.waiting.clear();
+            ui.behind = None;
         }
         if let GroupCall::Create(id) = call
             && let Some(draft) = ui.draft.as_mut().filter(|draft| draft.id.as_ref() == Some(id))
@@ -435,6 +468,7 @@ impl State {
             self.crew_ui.groups.archived_open = false;
         }
         self.leave_gone_group();
+        self.send_group_changes();
     }
 
     /// Every group surface over the page: the form, the archived list, the delete question, then

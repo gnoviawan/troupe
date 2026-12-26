@@ -192,11 +192,12 @@ impl State {
     }
 
     /// [`State::chat_open_asked`] for a crew member. One whose chat was never opened has none to
-    /// time yet.
+    /// time yet, and the chat asked for before is not on its way any more.
     pub(crate) fn member_chat_asked(&mut self, member: &str) {
         let chat = self.crew.members.iter().find(|m| m.id == member).and_then(|m| m.chat_id.clone());
-        if let Some(chat) = chat {
-            self.chat_open_asked(&chat);
+        match chat {
+            Some(chat) => self.chat_open_asked(&chat),
+            None => self.session.chat.opens.forget(),
         }
     }
 

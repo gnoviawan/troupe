@@ -1,7 +1,8 @@
-//! Today's routine columns (mockup 11): what runs next, and what finished today. A host without
-//! routines keeps the quiet lines.
+//! Today's routine columns (mockup 11): what runs next, and what finished today, hand-offs too. A
+//! host without routines keeps the quiet lines.
 
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, CrewPage};
+use model::crew_handoffs::finished;
 use model::crew_routines::done_since;
 use rune::{El, col, row, text};
 use theme::Tokens;
@@ -9,8 +10,9 @@ use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::handoffs::Of;
 use super::local_time;
-use super::routine_parts::{FADE, held, runs_failed, time};
+use super::routine_parts::{FADE, hand_offs_failed, held, runs_failed, time};
 use super::routines::RunsOf;
 use crate::State;
 
@@ -125,33 +127,66 @@ pub(super) fn coming_up_rows(s: &State, t: &'static Tokens, phone: bool) -> Vec<
     rows
 }
 
+/// A line of Done today.
+struct Done<'a> {
+    at: i64,
+    id: &'a str,
+    member: &'a CrewMemberView,
+    words: String,
+    /// The group it was done in. Else a press opens the member's chat.
+    group: Option<&'a str>,
+}
+
+fn done_rows(s: &State, now: f64) -> Vec<Done<'_>> {
+    let midnight = crate::ids::day_start(now) as i64;
+    let runs = s.crew_ui.routines.runs(&RunsOf::Today).map_or(&[][..], |runs| runs.rows.as_slice());
+    // Work of a member who left has no row here, so it does not count or fill the list.
+    let ran = done_since(runs, midnight).into_iter().filter_map(|run| {
+        let member = member(s, &run.member_id)?;
+        let words = match run.summary.as_deref().map(str::trim).filter(|words| !words.is_empty()) {
+            Some(summary) => summary.to_owned(),
+            None => format!("{} ran {}", member.name, run.routine_name),
+        };
+        Some(Done { at: run.at(), id: &run.run_id, member, words, group: None })
+    });
+    // What a routine's run handed off is part of that run's own line.
+    let ran_turn = |turn: &str| turn.strip_prefix("routine-").is_some_and(|id| runs.iter().any(|run| run.run_id == id));
+    let handed = finished(s.crew_ui.hand_offs.rows(&Of::Everyone), midnight, ran_turn).into_iter().filter_map(|done| {
+        let member = member(s, done.member())?;
+        let group = done.group_id().filter(|id| s.group_named(id).is_some());
+        Some(Done { at: done.at, id: done.id(), member, words: done.title(), group })
+    });
+    let mut rows: Vec<Done<'_>> = ran.chain(handed).collect();
+    rows.sort_by_key(|done| std::cmp::Reverse(done.at));
+    rows
+}
+
 fn done_today(s: &State, t: &'static Tokens, phone: bool) -> El {
     let ui = &s.crew_ui.routines;
-    let now = crate::ids::now_ms();
-    let read = ui.runs(&RunsOf::Today);
-    let runs = read.map_or(&[][..], |runs| runs.rows.as_slice());
-    let mut done = done_since(runs, crate::ids::day_start(now) as i64);
-    // Runs of a member who left have no row here, so they do not count or fill the list.
-    done.retain(|run| member(s, &run.member_id).is_some());
+    let done = done_rows(s, crate::ids::now_ms());
     let mut out = section(t, "crew-today-done", "Done today", done.len(), phone);
-    if read.is_some_and(|runs| runs.failed) {
+    let runs_missing = ui.runs(&RunsOf::Today).is_some_and(|runs| runs.failed);
+    let handed_missing = s.crew_ui.hand_offs.failed(&Of::Everyone);
+    if runs_missing {
         out = out.child(runs_failed(t, "crew-today-done-failed", RunsOf::Today, phone));
-    } else if done.is_empty() {
+    }
+    if handed_missing {
+        out = out.child(hand_offs_failed(t, "crew-today-done-hand-offs-failed", phone));
+    }
+    if done.is_empty() && !runs_missing && !handed_missing {
         return out.child(quiet(t, "Nothing yet. What your crew finishes shows up here.", phone));
     }
     let shown = if ui.done_all { done.len() } else { DONE };
-    for run in done.iter().take(shown) {
-        let Some(m) = member(s, &run.member_id) else { continue };
-        let words = match run.summary.as_deref().map(str::trim).filter(|words| !words.is_empty()) {
-            Some(summary) => summary.to_owned(),
-            None => format!("{} ran {}", m.name, run.routine_name),
-        };
-        let id = m.id.clone();
-        let key = format!("crew-today-done-{}", run.run_id);
-        out = out.child(
-            line(s, t, key, m, words, local_time::clock(run.at()), phone)
-                .on_press(move |s: &mut State| s.open_crew_member(&id)),
-        );
+    for row in done.iter().take(shown) {
+        let key = format!("crew-today-done-{}", row.id);
+        let line = line(s, t, key, row.member, row.words.clone(), local_time::clock(row.at), phone);
+        out = out.child(match row.group.map(str::to_owned) {
+            Some(id) => line.on_press(move |s: &mut State| s.open_crew_page(CrewPage::Group { id: id.clone() })),
+            None => {
+                let id = row.member.id.clone();
+                line.on_press(move |s: &mut State| s.open_crew_member(&id))
+            }
+        });
     }
     let more = done.len().saturating_sub(shown);
     if more > 0 {

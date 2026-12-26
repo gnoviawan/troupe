@@ -161,6 +161,8 @@ fn every_stop_reason_has_plain_words() {
         ("routines_unavailable", "Routines weren't running on this computer"),
         ("not_a_routine", "It was changed outside Crew"),
         ("overlap", "Still running from last time"),
+        ("cannot_ask_first", "Not sent, Mia's agent can't ask you first"),
+        ("account_move_failed", "Mia couldn't go on after an account change"),
         ("node exploded", "Didn't finish"),
     ] {
         assert_eq!(reason_words(reason, "Mia"), words);

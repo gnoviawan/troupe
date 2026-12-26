@@ -334,7 +334,15 @@ fn teammates_section(s: &State, t: &'static Tokens, m: &CrewMemberView) -> El {
         t,
         "crew-about-teammates",
         "Teammates",
-        &format!("{} can hand part of a job to these members and wait for the answer.", m.name),
-        vec![card(t, "crew-about-teammates-card", rows)],
+        &format!("{} can hand part of a job to these members and get the answer back.", m.name),
+        vec![
+            card(t, "crew-about-teammates-card", rows),
+            // The switches do not hold in a group.
+            text("In a group, anyone can ask anyone.")
+                .key("crew-about-teammates-groups")
+                .font(sans(12.0, 400.0, 16.0))
+                .color(t.colors.muted_foreground)
+                .wrap(),
+        ],
     )
 }

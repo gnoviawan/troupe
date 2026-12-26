@@ -2,10 +2,12 @@
 
 use crate::crew_rooms::{Cause, Turn, TurnState, Waiting};
 
-/// The word at the end of a plan card's row. `needs` says the turn waits for the user.
+/// The word at the end of a plan card's row. `needs` says the turn waits for the user. Once a turn is
+/// done the host says that only of the member's chat, which can be about something newer.
 #[must_use]
 pub fn state_word(turn: &Turn, needs: bool) -> &'static str {
     match turn.state {
+        TurnState::Done if needs => "Chat needs you",
         _ if needs => "Needs you",
         TurnState::Queued => "Waiting",
         TurnState::Running => "Writing",
@@ -41,9 +43,25 @@ pub fn waiting_words(turn: &Turn) -> String {
     }
 }
 
-/// Why a turn did not finish, in one sentence or two.
+/// "Raka needs you", at the turn that waits, with [`state_word`]'s care for one that is done.
 #[must_use]
-pub fn failure_words(turn: &Turn) -> String {
+pub fn needs_words(turn: &Turn) -> String {
+    let name = &turn.member_name;
+    if turn.state == TurnState::Done { format!("{name}'s chat needs you") } else { format!("{name} needs you") }
+}
+
+/// Whose "Ask me first" is on where a turn ran. Each alone makes the turn ask.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AskedBy<'a> {
+    /// The member's own.
+    pub member: bool,
+    /// The name of the turn's group, when it is the group's.
+    pub group: Option<&'a str>,
+}
+
+/// Why a turn did not finish, in one sentence or two. `asked_by` is None when a setting is not known.
+#[must_use]
+pub fn failure_words(turn: &Turn, asked_by: Option<AskedBy<'_>>) -> String {
     let name = &turn.member_name;
     match turn.reason.as_deref() {
         Some("member_gone") => format!("{name} isn't on the crew any more."),
@@ -60,6 +78,20 @@ pub fn failure_words(turn: &Turn) -> String {
         Some("agent_did_not_start") => format!("The agent {name} runs on didn't start."),
         Some("chat_did_not_open" | "chat_unavailable") => format!("{name}'s chat didn't open."),
         Some("chat_refused_the_turn") => format!("{name}'s chat didn't take this."),
+        Some("account_move_failed") => format!("{name}'s work couldn't go on after an account change."),
+        Some("cannot_ask_first") => {
+            // The reason does not say who has them ask, and nothing else on screen does. With both
+            // settings on, changing one of them only gets the turn refused again. With both off,
+            // a sub-agent that still works for a group shares the mode of the member's chat.
+            let next = asked_by.map(|by| {
+                let who: Vec<&str> = by.member.then_some(name.as_str()).into_iter().chain(by.group).collect();
+                if who.is_empty() {
+                    return format!(" A sub-agent of {name} may still work for a group that asks. Try again when it is done.");
+                }
+                format!(" Give {name} another agent, or set {} to \"Just do it\".", name_list(&who))
+            });
+            format!("Nothing was sent: {name}'s agent couldn't be set to ask you first.{}", next.unwrap_or_default())
+        }
         Some("crew_unavailable") => "Your crew couldn't be read on this computer.".to_owned(),
         // "turn_failed", none, and what a newer host may add.
         _ => format!("Something went wrong while {name} was working."),
@@ -105,6 +137,16 @@ pub fn cause_words(turn: &Turn, leads: bool, detailed: bool) -> Option<String> {
             let asker = turn.from_member_id.as_ref().filter(|id| **id != turn.member_id).and(turn.from_member_name.as_ref());
             asker.map(|name| format!("for {name}"))
         }
+    }
+}
+
+/// "Bima", "Bima and Raka", "Bima, Raka and Mia".
+#[must_use]
+pub fn name_list(names: &[&str]) -> String {
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
     }
 }
 

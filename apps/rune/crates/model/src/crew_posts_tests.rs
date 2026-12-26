@@ -63,3 +63,48 @@ fn a_chat_that_went_on_after_a_limit_says_so() {
     }
     assert_eq!(notice("turn:2f1c", moved), None, "a person can write that too");
 }
+
+fn says(text: &str) -> Option<HandOff<'_>> {
+    read(TURN, text).expect("a post").hand_off(|name| name == "Shop team")
+}
+
+#[test]
+fn a_hand_offs_post_says_who_asked_and_what_came_back() {
+    let group = Some("Shop team");
+    let read = |text| says(text).map(|post| (post, post.words("Nina")));
+    for (text, post, words) in [
+        ("From Nina · Shop team\n\nStock\n\nHow many?", HandOff::From { name: "Nina", group }, "From Nina"),
+        ("From Nina\n\nStock", HandOff::From { name: "Nina", group: None }, "From Nina"),
+        ("Replies · Shop team\n\n- Raka: Stock\n- Bima: Copy\n- Raka: Price", HandOff::Replies { count: 3, group }, "Nina got 3 replies"),
+        ("Replies · Shop team\n\n- Raka: Stock", HandOff::Replies { count: 1, group }, "Nina got 1 reply"),
+        ("Replies · Raka, Bima\n\n- Raka: Stock\n- Bima: Copy\n- Raka: Price", HandOff::Replies { count: 3, group: None }, "Nina got 3 replies"),
+        ("Replies · Shop team\n\nThey stopped after 3 hand-offs.\n\n- Raka: Stock", HandOff::Limit { count: 3, group }, "Stopped after 3 hand-offs"),
+        ("Replies · Shop team\n\nThey stopped after 1 hand-off.", HandOff::Limit { count: 1, group }, "Stopped after 1 hand-off"),
+        ("Replies · Raka, Bima\n\nThey stopped after 3 hand-offs.", HandOff::Limit { count: 3, group: None }, "Stopped after 3 hand-offs"),
+        ("Group · Shop team\n\nThe user lets you try 3 more hand-offs.", HandOff::More { count: 3, group }, "You let them try 3 more hand-offs"),
+        ("The user lets you try 1 more hand-off.", HandOff::More { count: 1, group: None }, "You let them try 1 more hand-off"),
+    ] {
+        assert_eq!(read(text), Some((post, words.to_owned())), "{text}");
+    }
+}
+
+#[test]
+fn a_near_miss_is_not_a_hand_off() {
+    for text in [
+        "Group · Shop team\n\nCount the beans.",
+        "Group · Shop team\n\nThe user lets you try 3 more hand-offs. Do it.",
+        "Group · Shop team\n\nFrom Nina · Shop team",
+        "The user lets you try many more hand-offs.",
+        "Something a newer host says",
+        "Idea · From Nina\n\nReplies · x",
+    ] {
+        assert_eq!(says(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_message_names_the_turn_it_began() {
+    assert_eq!(turn_id("turn:crew-2f1c").as_deref(), Some("crew-2f1c"));
+    assert_eq!(turn_id("switch-splice:old:turn:7a").as_deref(), Some("7a"));
+    assert_eq!(turn_id("msg-3"), None);
+}

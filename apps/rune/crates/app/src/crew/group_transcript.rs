@@ -44,11 +44,19 @@ pub(super) struct Page<'a> {
     /// Nothing here can be stopped, tried again or answered.
     pub locked: bool,
     pub phone: bool,
+    /// The hand-offs of a member's own chat, drawn in that chat.
+    pub own: bool,
     /// Markdown hooks by the chat a member wrote in: its files and images are that chat's.
     hooks: RefCell<BTreeMap<String, Hooks<State>>>,
 }
 
-impl Page<'_> {
+impl<'a> Page<'a> {
+    /// The hand-offs one member made in their own chat. `held` is the group that stands for it.
+    pub fn own(s: &'a State, t: &'static Tokens, held: &'a CrewGroupView, room: &'a GroupRoom, phone: bool) -> Self {
+        let locked = s.groups_locked().is_some();
+        Self { s, t, group: held, room, reading: Reading::default(), locked, phone, own: true, hooks: RefCell::default() }
+    }
+
     pub fn detailed(&self) -> bool {
         self.s.crew.detailed
     }
@@ -179,6 +187,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
         reading: reading(s, room),
         locked: s.groups_locked().is_some() || group.archived,
         phone,
+        own: false,
         hooks: RefCell::default(),
     };
     let mut content = col()

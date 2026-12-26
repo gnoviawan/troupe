@@ -68,6 +68,8 @@ pub struct Ui {
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
+    /// What the members handed to each other.
+    pub(crate) hand_offs: super::handoffs::HandOffsUi,
     /// What Schedule and Activity show of the week.
     pub(crate) feeds: Feeds,
     /// The first message a member's chat gets, and Today's field.
@@ -208,6 +210,8 @@ pub(crate) enum Call {
     Group(super::groups::GroupCall),
     /// A request about a group's conversation, with a command's fingerprint.
     Room(super::rooms::RoomCall, u64),
+    /// A read of hand-offs, with the host's number of changes when it was sent.
+    HandOffs(super::handoffs::Of, i64),
     /// A read for picking something to check in an app, with its call id.
     Source(super::app_source::Read, u64),
 }
@@ -645,6 +649,10 @@ impl State {
             }
             Call::Room(room, print) => {
                 self.crew_room_reply(room.clone(), *print, result);
+                return;
+            }
+            Call::HandOffs(of, rev) => {
+                self.hand_offs_read(of.clone(), *rev, result);
                 return;
             }
             Call::Profiles => {

@@ -37,7 +37,7 @@ const NOT_ANSWERED: &str = "The connection dropped before this finished. Try aga
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RoomCall {
     Older { group: String, before: i64 },
-    Steps { group: String, turn: String, open: bool },
+    Steps { group: String, turn: String, rev: i64 },
     Send(String),
     Act(String, Act),
 }
@@ -55,18 +55,24 @@ pub(crate) enum Act {
 pub(crate) struct Steps {
     pub rows: Vec<Step>,
     reading: bool,
-    /// Whether the turn still ran when it was last read.
-    read: Option<bool>,
+    /// The turn's `rev` when they were last read.
+    read: Option<i64>,
     /// Reads that failed since the last good one, and when the next may go.
     failed: u8,
     again_at: f64,
 }
 
 impl Steps {
-    /// Nothing was read yet, or the turn has ended since.
-    fn due(&self, open: bool, now: f64) -> bool {
-        let stale = self.read.is_none() || (self.read == Some(true) && !open);
-        stale && !self.reading && self.failed < STEP_TRIES && now >= self.again_at
+    /// Nothing was read yet, or the turn has changed since.
+    fn due(&self, rev: i64, now: f64) -> bool {
+        self.read != Some(rev) && !self.reading && self.failed < STEP_TRIES && now >= self.again_at
+    }
+
+    /// What was read stays until a newer read is here.
+    fn read_again(&mut self) {
+        self.read = None;
+        self.failed = 0;
+        self.again_at = 0.0;
     }
 }
 
@@ -120,6 +126,18 @@ impl GroupRoom {
 
     pub fn reading_older(&self) -> bool {
         self.older.is_some()
+    }
+
+    /// Open or close a hand-off's row. Opening reads its steps again: a member goes on with a turn
+    /// that is done when a sub-agent reports.
+    pub fn toggle_row(&mut self, turn: &str) {
+        if self.open_rows.remove(turn) {
+            return;
+        }
+        self.open_rows.insert(turn.to_owned());
+        if let Some(steps) = self.steps.get_mut(turn) {
+            steps.read_again();
+        }
     }
 
     pub fn steps(&self, turn: &str) -> &[Step] {
@@ -259,7 +277,9 @@ impl State {
         }
         // Crew's page in Code lists the groups too.
         let listed = self.in_crew() || self.code_page_on().is_some_and(|page| page.kind == super::code_home::Kind::Home);
-        if !self.crew_ui.rooms.watching_all && listed && !self.crew.groups.is_empty() {
+        // Members hand work to each other without a group too, and this scope tells of that.
+        let any = !self.crew.groups.is_empty() || self.crew.members.len() > 1;
+        if !self.crew_ui.rooms.watching_all && listed && any {
             self.crew_ui.rooms.watching_all = true;
             self.send(client::ws::Command::Watch { watch: WsWatchName::Crew, scope: GROUPS_SCOPE.to_owned() });
         }
@@ -280,8 +300,11 @@ impl State {
             self.crew_ui.rooms.watching.clone_from(&shown);
             changed = true;
         }
+        changed |= self.hand_offs_tick();
         if let Some(id) = shown {
-            self.read_shown_steps(&id);
+            self.read_shown_steps(&id, self.crew.detailed);
+        } else if let Some(own) = self.own_chat_on_screen().map(super::handoffs::own_room) {
+            self.read_shown_steps(&own, false);
         }
         changed
     }
@@ -299,6 +322,7 @@ impl State {
     pub(crate) fn crew_rooms_activity(&mut self, value: &Value) {
         let rows = crew_rooms::parse_activity(value);
         self.crew_ui.rooms.running = rows.into_iter().map(|row| (row.group_id, row.running)).collect();
+        self.hand_offs_changed(value);
     }
 
     /// A frame of one group's conversation: its newest page, or with `delta` what changed.
@@ -356,10 +380,9 @@ impl State {
         true
     }
 
-    /// Detailed shows every turn's steps, Simple only those of an open hand-off. Each is read
-    /// when it shows, and again once its turn ended.
-    fn read_shown_steps(&mut self, id: &str) {
-        let detailed = self.crew.detailed;
+    /// The steps of `every` turn, as a group shows them in Detailed, or only those of an open
+    /// hand-off. Each is read when it shows, and again when its turn changed.
+    fn read_shown_steps(&mut self, id: &str, every: bool) {
         let rooms = &mut self.crew_ui.rooms;
         if rooms.no_steps || rooms.unsupported {
             return;
@@ -369,17 +392,17 @@ impl State {
         let now = now_ms();
         let due = |turn: &&Turn| {
             turn.started_at.is_some()
-                && (detailed || group.open_rows.contains(&turn.id))
-                && group.steps.get(&turn.id).is_none_or(|steps| steps.due(turn.open(), now))
+                && (every || group.open_rows.contains(&turn.id))
+                && group.steps.get(&turn.id).is_none_or(|steps| steps.due(turn.rev, now))
         };
-        let reads: Vec<(String, bool)> =
-            group.room.turns().filter(due).take(free).map(|turn| (turn.id.clone(), turn.open())).collect();
+        let reads: Vec<(String, i64)> =
+            group.room.turns().filter(due).take(free).map(|turn| (turn.id.clone(), turn.rev)).collect();
         for (turn, _) in &reads {
             group.steps.entry(turn.clone()).or_default().reading = true;
         }
-        for (turn, open) in reads {
+        for (turn, rev) in reads {
             let payload = json!({"turnId": turn});
-            let call = RoomCall::Steps { group: id.to_owned(), turn, open };
+            let call = RoomCall::Steps { group: id.to_owned(), turn, rev };
             self.raw_call_with("crew_turn_steps", payload, |_| Pending::Crew(Call::Room(call, 0)));
         }
     }
@@ -499,7 +522,7 @@ impl State {
         }
         match call {
             RoomCall::Older { group, before } => self.older_read(&group, before, result, closed),
-            RoomCall::Steps { group, turn, open } => self.steps_read(&group, &turn, open, result, closed),
+            RoomCall::Steps { group, turn, rev } => self.steps_read(&group, &turn, rev, result, closed),
             RoomCall::Send(group) => self.group_message_sent(&group, result),
             RoomCall::Act(group, act) => match result {
                 Ok(value) => {
@@ -549,7 +572,7 @@ impl State {
         }
     }
 
-    fn steps_read(&mut self, id: &str, turn: &str, open: bool, result: Result<Option<Value>, WsError>, closed: bool) {
+    fn steps_read(&mut self, id: &str, turn: &str, rev: i64, result: Result<Option<Value>, WsError>, closed: bool) {
         let rooms = &mut self.crew_ui.rooms;
         // A host without the command shows no steps, and no error.
         rooms.no_steps |= matches!(&result, Err(e) if unknown(e) || e.code == "forbidden");
@@ -558,7 +581,7 @@ impl State {
         steps.reading = false;
         match result {
             Ok(value) => {
-                steps.read = Some(open);
+                steps.read = Some(rev);
                 steps.failed = 0;
                 steps.rows = value.as_ref().map(crew_rooms::parse_steps).unwrap_or_default();
             }
@@ -603,19 +626,35 @@ impl State {
 
     /// Requests of this group's turns that no loaded entry holds. The host does not say which
     /// group a request is from, so one is only taken here when it can be nowhere else: this page
-    /// lacks older entries, and more turns of the group run than it shows running.
+    /// lacks older entries, and the crew's hand-offs say that it is this group's, or more turns of
+    /// the group run than it shows running, or its member is in no other group and every hand-off
+    /// between two members is known.
     pub(super) fn stray_requests<'a>(&'a self, group: &'a CrewGroupView) -> impl Iterator<Item = &'a ApprovalRequest> {
         let rooms = &self.crew_ui.rooms;
-        let known = move |id: &str| rooms.groups.values().any(|room| room.room.turn(id).is_some());
-        let missing = rooms.group(&group.id).is_some_and(|shown| {
+        let known = move |id: &str| {
+            rooms.groups.iter().any(|(room, held)| !super::handoffs::is_own_room(room) && held.room.turn(id).is_some())
+        };
+        let shown = rooms.group(&group.id);
+        let older = shown.is_some_and(|shown| shown.room.has_more);
+        let missing = shown.is_some_and(|shown| {
             let here = shown.room.turns().filter(|turn| turn.state == TurnState::Running).count();
-            shown.room.has_more && rooms.running(&group.id) as usize > here
+            rooms.running(&group.id) as usize > here
         });
+        let hand_offs = &self.crew_ui.hand_offs;
+        let only_here = move |member: &str| {
+            hand_offs.complete() && !self.crew.groups.iter().any(|g| g.id != group.id && g.members.iter().any(|id| id == member))
+        };
         self.crew_ui.approvals.pending().filter(move |r| {
-            let turn = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-"));
-            missing
-                && turn.is_some_and(|id| !known(id))
-                && self.crew_approval_member(r).is_some_and(|m| group.members.contains(&m.id))
+            let Some(turn) = r.turn_id.as_deref().and_then(|id| id.strip_prefix("crew-")) else { return false };
+            if !older || known(turn) {
+                return false;
+            }
+            match hand_offs.group_of(turn) {
+                Some(listed) => listed == Some(group.id.as_str()),
+                None => self
+                    .crew_approval_member(r)
+                    .is_some_and(|m| group.members.contains(&m.id) && (missing || only_here(&m.id))),
+            }
         })
     }
 
@@ -632,12 +671,23 @@ impl State {
         turn.question.as_ref().is_none_or(|asks| asks.question_id == *id).then_some(words.as_str())
     }
 
-    /// The turn's chat waits for something only that chat can show.
+    /// The turn's chat waits for something only that chat can show. A member can also ask once
+    /// their turn is done, when a sub-agent reported and they went on. The host says that only of
+    /// the chat, so it stands by the last turn of that chat. It can also be about something the person
+    /// asked there since, so the words for a turn that is done name the chat.
     pub(super) fn turn_blocked(&self, turn: &Turn) -> bool {
-        let asked = turn.question.is_some() || self.turn_requests(turn).any(ApprovalRequest::is_pending);
-        turn.state == TurnState::Running
-            && !asked
-            && turn.chat_id.as_deref().is_some_and(|chat| self.chat_needs_you(chat, false))
+        let Some(chat) = turn.chat_id.as_deref().filter(|chat| self.chat_needs_you(chat, false)) else { return false };
+        match turn.state {
+            TurnState::Running => turn.question.is_none() && !self.turn_requests(turn).any(ApprovalRequest::is_pending),
+            TurnState::Done => {
+                let rooms = &self.crew_ui.rooms;
+                let same = |other: &&Turn| other.chat_id.as_deref() == Some(chat) && other.id != turn.id;
+                let newer = |other: &Turn| other.started_at > turn.started_at;
+                let asked = self.crew_ui.approvals.pending().any(|request| request.session_id == chat);
+                !asked && !rooms.groups.values().flat_map(|room| room.room.turns()).filter(same).any(newer)
+            }
+            _ => false,
+        }
     }
 
     /// Whether a turn waits for the user, in whatever way.
