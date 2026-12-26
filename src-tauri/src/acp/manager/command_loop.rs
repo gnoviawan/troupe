@@ -664,6 +664,11 @@ pub(super) async fn run_command_loop(
                                 .await;
                         }
                     }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
+                    }
                     let result = reopen_reservation.settle(result);
                     let is_replaced = reopen_reservation.is_replaced();
                     // Release both guards before waking the caller so an
@@ -850,6 +855,11 @@ pub(super) async fn run_command_loop(
                         persistence
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
+                    }
+                    if supports_session_close {
+                        let request = CloseSessionRequest::new(&session_id);
+                        let request = async { req_cx.send_request(request).block_task().await };
+                        close_overtaken_reopen(&reopen_reservation, &session_id, request).await;
                     }
                     let result = reopen_reservation.settle(result);
                     let is_replaced = reopen_reservation.is_replaced();
