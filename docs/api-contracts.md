@@ -2349,7 +2349,9 @@ in the group. It stays that turn:
 - for what the agent still does in its chat after the turn ended, until other work begins there;
 - for a sub-agent, native or `subagent_start`, that was started in the turn, whatever the
   chat does by then. One that gets more to do from a turn that has it ask counts for that
-  turn from then on, and so does a `subagent_start` one that was done, from any turn. When
+  turn from then on, and so does a `subagent_start` one that was done, from any turn. A
+  `subagent_start` one that still works does not take it (`busy`) when its own work has it ask
+  too, but for something else: another group, or work a member began [by itself](#act). When
   the member is let go meanwhile, one of a group that asks keeps asking, also with a profile
   that approves everything;
 - in the turn that delivers an edited draft (`crew_request_edit`).
