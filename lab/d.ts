@@ -14,6 +14,7 @@ while (a.length) {
     else if (c === 'clickxy') { const x = +a.shift()!, y = +a.shift()!; await s.must({ cmd: 'click', x, y }) }
     else if (c === 'type') await s.must({ cmd: 'type', text: a.shift()! })
     else if (c === 'key') { const name = a.shift()!; const mods = a[0]?.startsWith('+') ? a.shift()!.slice(1).split('+') : []; await s.must({ cmd: 'key', name, mods } as any) }
+    else if (c === 'until') { const g = a.shift()!, re = new RegExp(g, 'i'), t0 = Date.now(); for (;;) { const es = (await s.must({ cmd: 'tree' })).elements as any[]; if (es.some((e) => re.test(`${e.key ?? '-'} | ${e.role} | ${e.label ?? ''} | ${e.text ?? ''}`))) break; if (Date.now() - t0 > 10000) throw new Error(`${g} is not there after 10 s`); await Bun.sleep(40) } console.log('until', g, Date.now() - t0, 'ms') }
     else if (c === 'wait') await Bun.sleep(+a.shift()!)
     else throw new Error(`? ${c}`)
   } catch (e) { console.log('ERR', c, (e as Error).message) }
