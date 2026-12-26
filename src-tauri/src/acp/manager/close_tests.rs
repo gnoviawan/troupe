@@ -308,6 +308,13 @@ async fn a_close_ends_the_reopen_before_it_and_not_the_one_after() {
     let closed = Err(ReopenRefused::Closing.message(CHAT));
     assert_eq!(first.settle(Ok(())), closed);
     assert!(!first.is_replaced(), "nobody else has the chat");
+    let mut asked = false;
+    let ask = async {
+        asked = true;
+        Ok(())
+    };
+    assert!(first.unless_closed(ask).await.is_err());
+    assert!(!asked, "the agent would open the chat again");
 
     let second = chat.begin_reopen();
     assert_eq!(first.settle(Ok(())), closed);

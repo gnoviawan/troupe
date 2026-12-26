@@ -72,14 +72,19 @@ impl ReopenReservation {
     }
 
     /// The agent's `answer`, or an error when the session was closed
-    /// meanwhile, so the host does not record it as live again.
+    /// meanwhile, so the host does not record it as live again. After a close
+    /// the agent is not even asked.
     pub(crate) async fn unless_closed<T>(
         &self,
         answer: impl Future<Output = Result<T, agent_client_protocol::Error>>,
     ) -> Result<T, agent_client_protocol::Error> {
+        let closed = || Err(agent_client_protocol::Error::internal_error());
+        if self.is_overtaken() {
+            return closed();
+        }
         let answer = answer.await;
         if self.is_overtaken() {
-            return Err(agent_client_protocol::Error::internal_error());
+            return closed();
         }
         answer
     }
