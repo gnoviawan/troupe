@@ -219,19 +219,31 @@ fn a_reload_drops_folds() {
 #[test]
 fn an_earlier_tabs_save_that_replaces_the_text_opens_the_folds() {
     let path = "/p/src/app.ts";
-    let mut e = loaded(path, TWO);
-    let written = |content: &str| Event::Written {
+    let read = || Event::Loaded {
         path: path.to_owned(),
-        content: content.to_owned(),
-        result: Ok(()),
+        result: Ok(Read {
+            content: TWO.to_owned(),
+            modified_at: 1.0,
+            content_hash: Some(sha256_hex(TWO)),
+        }),
     };
+    let mut e = loaded(path, TWO);
+    e.apply(path, troupe_editor::Command::Insert("// new\n".into()));
+    let saved = e.docs.docs[path].editor.text();
+    e.save(path);
+    e.step(Event::Close {
+        path: path.to_owned(),
+    });
+    e.open(path, None);
+    e.step(read());
     e.toggle_fold(path, 3);
-    e.step(written(TWO));
-    assert!(
-        e.panes[path].closed.contains(&3),
-        "the text stays, and so does the fold"
-    );
-    e.step(written("fn b() {\n  y\n}\n"));
+    assert!(e.panes[path].closed.contains(&3));
+    e.step(Event::Written {
+        path: path.to_owned(),
+        content: saved.clone(),
+        result: Ok(()),
+    });
+    assert_eq!(e.docs.docs[path].editor.text(), saved);
     assert!(
         e.panes[path].closed.is_empty(),
         "line 3 is another line now"

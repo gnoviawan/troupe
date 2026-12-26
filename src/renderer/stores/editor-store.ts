@@ -21,6 +21,16 @@ import { type EditorFileState, loadEditorFile, type TextFileState } from './edit
 /** Saves currently in flight, by file path (in-flight guard, QA r2 story 4). */
 const savesInFlight = new Map<string, Promise<boolean>>()
 
+/** A save that landed: the text it replaced and what the disk holds since. */
+interface LandedSave {
+  base: string
+  content: string
+  hash: string | undefined
+}
+
+/** Files being read to open, each with a save that landed meanwhile. */
+const opening = new Map<string, { reads: number; landed?: LandedSave }>()
+
 interface RenameHold {
   from: string
   to: string
@@ -214,7 +224,26 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       return
     }
 
-    const fileState = await loadEditorFile(path)
+    const reading = opening.get(path) ?? { reads: 0 }
+    reading.reads += 1
+    opening.set(path, reading)
+    let fileState: EditorFileState
+    try {
+      fileState = await loadEditorFile(path)
+    } finally {
+      reading.reads -= 1
+      if (reading.reads === 0) opening.delete(path)
+    }
+    // The read can be from before a save of an earlier tab that landed meanwhile.
+    const { landed } = reading
+    if (landed && fileState.kind === 'text' && fileState.originalContent === landed.base) {
+      fileState = {
+        ...fileState,
+        content: landed.content,
+        originalContent: landed.content,
+        ...(landed.hash ? { contentHash: landed.hash } : {})
+      }
+    }
 
     // Another open of this file finished first. Its edits, a save on the way, or
     // a save that landed since are newer than this read.
@@ -466,9 +495,19 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         // save's precondition.
         const savedHash = file.tracksHash ? sha256Hex(snapshotContent) : undefined
 
-        // The tab closed while this save was on the way, and the file is open
-        // again: that tab has the text from before the save. The mounted editor
-        // hands over what was typed there since.
+        // The tab closed while this save was on the way, and the file is being
+        // opened again: that read can still bring the text from before the save.
+        const reading = opening.get(path)
+        if (reading) {
+          reading.landed = {
+            base: file.originalContent,
+            content: snapshotContent,
+            hash: savedHash
+          }
+        }
+
+        // Or it is open again, with the text from before the save. The mounted
+        // editor hands over what was typed there since.
         const reopened = get().openFiles.get(path)?.operationStatus === 'idle'
         const handedOver =
           reopened &&
@@ -481,11 +520,17 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         const current = updatedFiles.get(path)
         if (current?.kind !== 'text') return false
 
-        // Only mark clean if buffer hasn't changed since the snapshot
-        const bufferUnchanged =
-          current.content === snapshotContent ||
-          // Nothing of its own: it takes what the disk holds now.
-          (handedOver && current.operationStatus === 'idle' && !fileNeedsAttention(current))
+        const untouched =
+          handedOver && current.operationStatus === 'idle' && !fileNeedsAttention(current)
+        // It read the file since another program changed it again: nothing to add.
+        if (untouched && current.content !== file.originalContent) {
+          logSaveBoundary(path, snapshotContent.length, 'saved')
+          return true
+        }
+
+        // Only mark clean if buffer hasn't changed since the snapshot. A tab with
+        // nothing of its own takes what the disk holds now.
+        const bufferUnchanged = current.content === snapshotContent || untouched
         updatedFiles.set(path, {
           ...current,
           ...(bufferUnchanged ? { content: snapshotContent } : {}),
