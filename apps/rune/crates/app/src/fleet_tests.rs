@@ -312,21 +312,18 @@ fn a_repository_token_goes_to_the_computer_that_asked_for_it() {
     assert_eq!(ensured_with(&s), ["for this computer"], "host-b's launch was called off");
 }
 
-/// A computer that is linked again counts its launches from the start.
+/// A computer that is linked again counts its launches from the start, so two launches of one
+/// repository can have the same number.
 #[test]
-fn a_late_repository_token_never_starts_a_launch_of_another_repository() {
-    let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
+fn a_late_repository_token_never_goes_to_the_next_launch() {
+    let (replaced, _) = launching_repo_prep(LOCAL_HOST_ID);
+    let late = token_ask(&replaced);
+    let (mut s, _) = launching_repo_prep(LOCAL_HOST_ID);
     s.focus(fresh("host-b"));
-    let late = ConnectControlAsk::MintRepoToken {
-        computer: LOCAL_HOST_ID.into(),
-        seq,
-        repo_full_name: "acme/old-service".into(),
-        base_branch: None,
-    };
 
     tokens_arrive(&mut s, &[(late, "ghs_ephemeral_clone_1")]);
 
-    assert!(ensured_with(&s).is_empty(), "acme/new-service still waits for its own token");
+    assert!(ensured_with(&s).is_empty(), "the second launch still waits for its own token");
 }
 
 #[test]
