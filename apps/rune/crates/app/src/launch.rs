@@ -698,7 +698,7 @@ impl State {
                 Send::Text { .. } => None,
             });
         }
-        if self.troupe_connect.intent_launch_seq.is_some() {
+        if self.troupe_connect.intent_launch.is_some() {
             // A Send from another computer is in no launcher here.
             return Ok(None);
         }

@@ -134,9 +134,10 @@ pub struct TroupeConnectUi {
     pub pending_repo_prep: Option<PendingRepoPrep>,
     pub waiting_workspace_launch: Option<WaitingWorkspaceLaunch>,
     pub launch_source_project_id: Option<String>,
-    /// The launch a cross-computer intent started: if it ends without a chat, its prompt goes
-    /// back to a launcher here (`restorePromptOnAbort`).
-    pub intent_launch_seq: Option<u64>,
+    /// The number of the launch a cross-computer intent started, and that intent: if the launch
+    /// ends without a chat, its prompt and attachments go back to a launcher here
+    /// (`restorePromptOnAbort`).
+    pub intent_launch: Option<(u64, CrossHostLaunchIntent)>,
     /// The intent launch targets a repository whose project is not resolved yet: until the
     /// ensure-repo reply names it, the launch's project id is only the fallback project's,
     /// and an aborted launch must not put the prompt in that unrelated launcher.
@@ -160,9 +161,6 @@ pub struct TroupeConnectUi {
     /// current one the list has not been read for this session (a failed read does not count),
     /// so the lobby shows a loading row instead of "No computers linked yet".
     pub fleet_read_generation: Option<u64>,
-    /// The attachments of the launch an intent started (`intent_launch_seq`): an aborted
-    /// launch puts them back with its prompt.
-    pub intent_launch_attachments: Vec<ui::composer::Attachment>,
     /// Sign-out could not delete the saved session: it stays until the server confirms the
     /// logout, so a retained token is never left valid.
     pub sign_out_unconfirmed: bool,
@@ -210,7 +208,7 @@ impl Default for TroupeConnectUi {
             pending_repo_prep: None,
             waiting_workspace_launch: None,
             launch_source_project_id: None,
-            intent_launch_seq: None,
+            intent_launch: None,
             intent_launch_repo_pending: false,
             cross_host_intent: None,
             show_next: None,
@@ -220,7 +218,6 @@ impl Default for TroupeConnectUi {
             fleet_seq: 0,
             fleet_floor: 0,
             fleet_read_generation: None,
-            intent_launch_attachments: Vec::new(),
             sign_out_unconfirmed: false,
             notice_host_writes: None,
             full_control_saving: false,

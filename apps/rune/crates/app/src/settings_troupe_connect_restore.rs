@@ -4,11 +4,11 @@
 //!
 //! The prompt is never dropped. A switch that fails before the destination takes the launch
 //! puts the source composer back as it was (text and attachments), on the computer it is on, and
-//! so does one that never came up while that computer is parked. A launch that ends without
-//! a chat goes back to its launcher, else the quick chat launcher, with its attachments; when
-//! both already hold something of their own, the abort toast shows the text and stays until
-//! closed, with React's Copy prompt action (the copy lands on the next tick, which has the
-//! clipboard).
+//! so does one that never came up while that computer is parked, or whose destination is removed
+//! before the chat starts. A launch that ends without a chat goes back to its launcher, else the
+//! quick chat launcher, with its attachments; when both already hold something of their own, the
+//! abort toast shows the text and stays until closed, with React's Copy prompt action (the copy
+//! lands on the next tick, which has the clipboard).
 
 use ui::composer::{Attachment, field};
 
@@ -174,8 +174,13 @@ impl State {
             return;
         };
         log::warn!("[troupe-connect] cross-computer switch ended before the launch: {why}");
-        let kept = self.troupe_connect_put_back(&intent);
-        if let Some(lost) = lost_message(&kept, intent_had_context(&intent)) {
+        self.troupe_connect_return_send(&intent);
+    }
+
+    /// Puts back a Send that never started, and says what found no composer.
+    pub(crate) fn troupe_connect_return_send(&mut self, intent: &CrossHostLaunchIntent) {
+        let kept = self.troupe_connect_put_back(intent);
+        if let Some(lost) = lost_message(&kept, intent_had_context(intent)) {
             self.troupe_connect_abort_toast(&lost, &kept, true);
         }
     }
@@ -276,13 +281,12 @@ impl State {
     }
 
     /// Forgets that a cross-computer intent started the current launch: the launch ends or its
-    /// chat opens. Whether its repository still has no project, and its attachments. None for any
+    /// chat opens. Whether its repository still has no project, and the intent. None for any
     /// other launch.
-    pub(crate) fn troupe_connect_take_intent_launch(&mut self) -> Option<(bool, Vec<Attachment>)> {
-        let seq = self.troupe_connect.intent_launch_seq.take()?;
+    pub(crate) fn troupe_connect_take_intent_launch(&mut self) -> Option<(bool, CrossHostLaunchIntent)> {
+        let (seq, intent) = self.troupe_connect.intent_launch.take()?;
         let repo_pending = std::mem::take(&mut self.troupe_connect.intent_launch_repo_pending);
-        let attachments = std::mem::take(&mut self.troupe_connect.intent_launch_attachments);
-        (seq == self.session.composer.launch_seq).then_some((repo_pending, attachments))
+        (seq == self.session.composer.launch_seq).then_some((repo_pending, intent))
     }
 
     /// The prompt and attachments of the current launch when a cross-computer intent started
@@ -291,7 +295,7 @@ impl State {
     pub(crate) fn troupe_connect_take_intent_launch_send(
         &mut self,
     ) -> Option<(ui::composer::Send, Option<String>, Vec<Attachment>)> {
-        let (repo_pending, attachments) = self.troupe_connect_take_intent_launch()?;
+        let (repo_pending, intent) = self.troupe_connect_take_intent_launch()?;
         let launch = self.session.composer.launching.as_ref()?;
         let project = if repo_pending {
             None
@@ -300,6 +304,7 @@ impl State {
         } else {
             Some(launch.project_id.clone())
         };
+        let attachments = intent.source.map(|s| s.attachments).unwrap_or_default();
         Some((launch.send.clone(), project, attachments))
     }
 }

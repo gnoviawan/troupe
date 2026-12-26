@@ -440,13 +440,13 @@ impl State {
         }
     }
 
-    /// Disconnects and forgets a parked computer. The prompt of a Send that still waits there comes
-    /// back to this one.
+    /// Disconnects and forgets a parked computer. A Send that still waits there goes back to the
+    /// composer it left.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
         if let Some(mut dropped) = self.fleet.parked.remove(host_id) {
             log::info!("[fleet] dropped parked host {host_id}");
-            if let Some((send, _, attachments)) = dropped.troupe_connect_take_intent_launch_send() {
-                self.troupe_connect_keep_cancelled_handoff(&send, attachments);
+            if let Some((_, intent)) = dropped.troupe_connect_take_intent_launch() {
+                self.troupe_connect_return_send(&intent);
             }
         }
         self.fleet.opened.remove(host_id);
@@ -560,8 +560,7 @@ fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.pending_repo_prep, &mut b.pending_repo_prep);
     std::mem::swap(&mut a.waiting_workspace_launch, &mut b.waiting_workspace_launch);
     std::mem::swap(&mut a.launch_source_project_id, &mut b.launch_source_project_id);
-    std::mem::swap(&mut a.intent_launch_seq, &mut b.intent_launch_seq);
+    std::mem::swap(&mut a.intent_launch, &mut b.intent_launch);
     std::mem::swap(&mut a.intent_launch_repo_pending, &mut b.intent_launch_repo_pending);
-    std::mem::swap(&mut a.intent_launch_attachments, &mut b.intent_launch_attachments);
     std::mem::swap(&mut a.recovery_toasts, &mut b.recovery_toasts);
 }

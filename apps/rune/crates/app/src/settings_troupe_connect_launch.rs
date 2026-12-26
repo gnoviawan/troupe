@@ -744,10 +744,8 @@ impl State {
         self.leave_quick_view("cross-computer-launch");
         self.session.composer.launch_seq += 1;
         let seq = self.session.composer.launch_seq;
-        self.troupe_connect.intent_launch_seq = Some(seq);
+        self.troupe_connect.intent_launch = Some((seq, intent.clone()));
         self.troupe_connect.intent_launch_repo_pending = intent.repo.is_some();
-        self.troupe_connect.intent_launch_attachments =
-            intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
             let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
