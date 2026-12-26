@@ -1405,7 +1405,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
 
   _onBrowserTicketClosed: (e) => {
     if (typeof e.requestId !== 'string') return
-    noteRequestClosed('permissions', e.requestId)
+    noteRequestClosed('consents', e.requestId)
     useComuControlStore.getState().removePendingConsent(e.requestId)
     set((s) => {
       if (!s.pendingBrowserConsents[e.requestId]) return s
@@ -1441,7 +1441,7 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
     }
     const agentId = get().sessions[original.sessionId]?.agentId ?? ''
     // The host may close it before the answer fails.
-    noteAnswering('permissions', requestId)
+    noteAnswering('consents', requestId, original.sessionId)
     void answerBrowserConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return
@@ -1457,6 +1457,6 @@ export const createAgentSlice: StateCreator<AcpState, [], [], AgentSliceState> =
         })
       })
       .catch(() => restore('Could not send the browser consent answer. Try again.'))
-      .finally(() => forgetAnswering('permissions', requestId))
+      .finally(() => forgetAnswering('consents', requestId))
   }
 })

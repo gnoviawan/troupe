@@ -423,7 +423,17 @@ fn approval(session: &str, request: &str) -> Value {
     })
 }
 
-fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscribeReply {
+/// The host's two lists of `requests`: the agent's approvals, and the host's own consents. Without
+/// a consent the second is absent, as an older host has it.
+fn lists(requests: Option<Vec<Value>>) -> (Option<Vec<Value>>, Option<Vec<Value>>) {
+    let Some(requests) = requests else { return (None, None) };
+    let own = |request: &Value| request["requestId"].as_str().is_some_and(|id| id.starts_with("host:"));
+    let (consents, approvals): (Vec<Value>, Vec<Value>) = requests.into_iter().partition(own);
+    (Some(approvals), Some(consents).filter(|consents| !consents.is_empty()))
+}
+
+fn subscribed(session: &str, requests: Option<Vec<Value>>) -> SessionSubscribeReply {
+    let (permissions, consents) = lists(requests);
     SessionSubscribeReply {
         session_id: session.into(),
         replayed: 0,
@@ -433,11 +443,13 @@ fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscrib
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
 
-fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEvent {
+fn snapshot(session: &str, requests: Option<Vec<Value>>) -> SessionSnapshotEvent {
+    let (permissions, consents) = lists(requests);
     SessionSnapshotEvent {
         session_id: session.into(),
         watermark: 40,
@@ -448,6 +460,7 @@ fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEv
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
@@ -480,7 +493,7 @@ fn a_snapshot_restores_a_computer_use_consent_into_the_corner_when_its_chat_is_h
     assert!(!present(&rt, "comu-consent-host:comu-7"), "no in-chat copy");
 }
 
-/// The host's list has agent approvals only.
+/// An older host lists agent approvals only.
 #[test]
 fn a_resubscribe_keeps_open_consents_and_drops_an_approval_the_host_no_longer_holds() {
     let mut rt = chat();

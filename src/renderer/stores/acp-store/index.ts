@@ -119,6 +119,7 @@ import {
   writeOptionsCacheFromSession
 } from './helpers'
 import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from './live-turn'
+import { syncPendingConsents } from './pending-consent-sync'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
   historySeqWatermarks,
@@ -705,6 +706,9 @@ export function initAcpEventListeners(): () => void {
       }),
     installPendingPrompts: (sessionId, prompts) => {
       syncPendingPrompts(useAcpStore.getState, useAcpStore.setState, sessionId, prompts)
+      if (prompts.consents) {
+        syncPendingConsents(useAcpStore.getState, useAcpStore.setState, sessionId, prompts.consents)
+      }
       if (prompts.comuState) {
         useComuControlStore.getState().installSessionState(sessionId, prompts.comuState)
       }

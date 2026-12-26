@@ -38,7 +38,7 @@ import type {
 import type { PendingPrompts } from '@/lib/acp-transport/pending-permissions'
 import type { McpInstallRequestEvent, McpInstallResolvedEvent } from '@/lib/mcp-install-request'
 import { useAcpStore } from '@/stores/acp-store'
-import { syncPendingPrompts } from './pending-permission-sync'
+import { resetClosedRequestsForTesting, syncPendingPrompts } from './pending-permission-sync'
 import { historySeqWatermarks } from './shared-state'
 import { FRESH } from './testkit'
 
@@ -127,6 +127,7 @@ const elicitationIds = () => Object.keys(useAcpStore.getState().pendingElicitati
 beforeEach(() => {
   useAcpStore.setState({ ...FRESH, pendingMcpInstalls: {} })
   historySeqWatermarks.clear()
+  resetClosedRequestsForTesting()
   respondPermissionMock.mockReset()
   answerQuestionMock.mockReset()
   respondElicitationMock.mockReset()
@@ -145,6 +146,14 @@ describe('syncPendingPrompts: approvals', () => {
     const pending = useAcpStore.getState().pendingPermissions['perm-1']
     expect(pending).toMatchObject({ requestId: 'perm-1', sessionId: SID, agentId: 'agent-1' })
     expect(pending.options).toEqual(request('perm-1').options)
+  })
+
+  it('leaves an approval and a question gone whose close overtook the list', () => {
+    useAcpStore.getState()._onPermissionResolved({ requestId: 'perm-1' } as never)
+    useAcpStore.getState()._onQuestionCancelled({ questionId: 'q-1' } as never)
+    syncPrompts(SID, { permissions: [request('perm-1')], questions: [question('q-1')] })
+    expect(pendingIds()).toEqual([])
+    expect(questionIds()).toEqual([])
   })
 
   it('drops an approval of the session the host no longer holds and keeps other sessions', () => {
