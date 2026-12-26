@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::settings_troupe_connect::TroupeConnectUi;
+use crate::settings_troupe_connect_api::{ConnectControlAsk, ConnectControlReply};
 
 /// Where this device keeps the background sync setting, and its two values.
 const BACKGROUND_SYNC_KEY: &str = "troupe.rune.backgroundSync";
@@ -419,11 +420,14 @@ impl State {
     /// asked for it, which gets the prompt back, else for the one shown before it, else for this
     /// computer. A browser stays.
     pub(crate) fn leave_unapproved(&mut self) {
-        let here = &self.host_switcher.active_host_id;
+        let here = self.host_switcher.active_host_id.clone();
         if !self.host_switcher.is_desktop || here == model::remote_cache::LOCAL_HOST_ID {
             return;
         }
-        let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == *here);
+        if self.troupe_connect.show_next.as_ref() == Some(&here) {
+            self.troupe_connect.show_next = None;
+        }
+        let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == here);
         let is_sent = sent.is_some();
         let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());
         let from = from.or_else(|| self.fleet.shown_before.clone());
@@ -470,9 +474,6 @@ impl State {
             };
         }
         self.fleet.parked = parked;
-        // After the loop, which gave each computer the account's current relay authorization: a
-        // reply sends that computer's next request.
-        changed |= self.route_parked_repo_tokens();
         (changed, next)
     }
 
@@ -488,29 +489,21 @@ impl State {
         true
     }
 
-    /// Hands each repository-token reply to the parked computer whose launch asked
-    /// for it. The Connect inbox travels with the window, so the shown computer's
-    /// `troupe_connect_tick` would drain it and drop a reply for another computer.
-    fn route_parked_repo_tokens(&mut self) -> bool {
-        use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox, push_inbox};
-        let replies = drain_inbox(&self.troupe_connect.inbox);
-        let mut routed = false;
-        for reply in replies {
-            let asker = match &reply.0 {
-                ConnectControlAsk::MintRepoToken { computer, .. } => self.fleet.parked.remove_entry(computer),
-                _ => None,
-            };
-            let Some((id, mut parked)) = asker else {
-                push_inbox(&self.troupe_connect.inbox, None, reply);
-                continue;
-            };
-            self.trade_window(&mut parked);
-            parked.troupe_connect_control_replied(reply.0, reply.1);
-            self.trade_window(&mut parked);
-            self.fleet.parked.insert(id, parked);
-            routed = true;
-        }
-        routed
+    /// Handles a Connect reply on the computer it is for. The Connect inbox travels with the
+    /// window, so a repository token that a parked computer's launch asked for arrives here.
+    pub(crate) fn route_connect_reply(&mut self, (ask, result): ConnectControlReply) {
+        let asker = match &ask {
+            ConnectControlAsk::MintRepoToken { computer, .. } => self.fleet.parked.remove_entry(computer),
+            _ => None,
+        };
+        let Some((id, mut parked)) = asker else {
+            self.troupe_connect_control_replied(ask, result);
+            return;
+        };
+        self.trade_window(&mut parked);
+        parked.troupe_connect_control_replied(ask, result);
+        self.trade_window(&mut parked);
+        self.fleet.parked.insert(id, parked);
     }
 
     /// The part of `poll` a computer that is not shown still needs: its links,

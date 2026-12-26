@@ -639,8 +639,8 @@ impl State {
         let replies = drain_inbox(&self.troupe_connect.inbox);
         if !replies.is_empty() {
             changed = true;
-            for (ask, outcome) in replies {
-                self.troupe_connect_control_replied(ask, outcome);
+            for reply in replies {
+                self.route_connect_reply(reply);
             }
         }
         let next_oauth = self.troupe_connect_poll_oauth_tick(now);
