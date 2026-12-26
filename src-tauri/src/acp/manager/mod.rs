@@ -131,6 +131,7 @@ use command_loop::*;
 use driver::*;
 use exit::{ExitIntent, ExitSignal};
 use gates::*;
+use reopen_gate::ReopenMark;
 use stderr_ring::*;
 use turn::*;
 use wire::*;
@@ -343,6 +344,9 @@ enum AcpCommand {
         /// succeeds (after replayed history is dropped).
         child_origin: Option<ChildOrigin>,
         ask_rules: AskRules,
+        /// Held until the driver is done with it. `None` for a sub-agent, which
+        /// no other agent has.
+        mark: Option<Arc<ReopenMark>>,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     ResumeSession {
@@ -352,11 +356,11 @@ enum AcpCommand {
         /// See [`AcpCommand::LoadSession`].
         mcp_servers: Option<Vec<McpServer>>,
         ask_rules: AskRules,
-        /// Ask the agent also when it holds the session live, to give it other
-        /// ask rules. Refused with [`ACP_SESSION_WORKING`] while it still does
-        /// something there, and with a plain message when it no longer holds
-        /// the session.
-        reopen_held: bool,
+        /// Held until the driver is done with it. One in place asks the agent
+        /// also when it holds the session live, to give it other ask rules. That
+        /// is refused with [`ACP_SESSION_WORKING`] while it still does something
+        /// there, and with a plain message when it no longer holds the session.
+        mark: Arc<ReopenMark>,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     DeleteSession {
@@ -513,7 +517,8 @@ enum AcpCommand {
     SetModel {
         session_id: SessionId,
         model_id: String,
-        reply: oneshot::Sender<Result<(), String>>,
+        /// Answers [`OptionSet::during_reopen`].
+        reply: oneshot::Sender<Result<bool, String>>,
     },
     SetConfigOption {
         session_id: SessionId,
@@ -556,6 +561,9 @@ pub(crate) struct OptionSet {
     pub(crate) options: Option<Vec<SessionConfigOption>>,
     /// The modes it reported meanwhile.
     pub(crate) reported: Vec<String>,
+    /// The host reopens the session now, and the agent may start it anew without
+    /// this value.
+    pub(crate) during_reopen: bool,
 }
 
 pub(crate) struct StartedPrompt {
@@ -2040,6 +2048,8 @@ impl AcpManager {
         moving: Option<&HostMove>,
     ) -> Result<SessionReopenOutcome, String> {
         let _held = self.hold_unless_moving(moving, &session_id).await;
+        // Until the other agents gave up their copies.
+        let mark = self.begin_taking(agent_id, &session_id).await?;
         self.reject_session_owned_by_other_mid_turn(agent_id, &session_id)
             .await?;
         let caps = self.capabilities(agent_id)?;
@@ -2074,6 +2084,7 @@ impl AcpManager {
             import_history,
             child_origin: None,
             ask_rules,
+            mark: Some(Arc::clone(&mark)),
             reply,
         })
         .await;
@@ -2144,6 +2155,7 @@ impl AcpManager {
             import_history: false,
             child_origin: Some(origin),
             ask_rules,
+            mark: None,
             reply,
         })
         .await;
@@ -2228,6 +2240,8 @@ impl AcpManager {
         moving: Option<&HostMove>,
     ) -> Result<SessionReopenOutcome, String> {
         let _held = self.hold_unless_moving(moving, &session_id).await;
+        // Until the other agents gave up their copies.
+        let mark = self.begin_taking(agent_id, &session_id).await?;
         self.reject_session_owned_by_other_mid_turn(agent_id, &session_id)
             .await?;
         let caps = self.capabilities(agent_id)?;
@@ -2260,7 +2274,7 @@ impl AcpManager {
             additional_directories: directories,
             mcp_servers,
             ask_rules,
-            reopen_held: false,
+            mark: Arc::clone(&mark),
             reply,
         })
         .await;
@@ -2872,13 +2886,13 @@ impl AcpManager {
         model_id: String,
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetModel {
+        let during_reopen = send_command(&tx, |reply| AcpCommand::SetModel {
             session_id: session_id.clone(),
-            model_id,
+            model_id: model_id.clone(),
             reply,
         })
         .await?;
-        self.model_was_set(&session_id);
+        self.model_was_set(&session_id, during_reopen.then_some(model_id.as_str()));
         Ok(())
     }
 
@@ -2909,11 +2923,11 @@ impl AcpManager {
         let set = send_command(&tx, |reply| AcpCommand::SetConfigOption {
             session_id: session_id.clone(),
             config_id: config_id.clone(),
-            value,
+            value: value.clone(),
             reply,
         })
         .await?;
-        self.option_was_set(&session_id, &config_id);
+        self.option_was_set(&session_id, &config_id, set.during_reopen.then_some(&value));
         Ok(set)
     }
 

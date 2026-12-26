@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{timeout, Instant};
 
-use super::{recorded_options, value_to_set, with_approval_of};
+use super::{recorded_options, value_to_set, with_approval_of, Recorded};
 use crate::acp::claude_limit::real_loop_tests::{
     actions, eventually, has_config_dir_chunk, texts, Host, OpenChat,
 };
@@ -284,6 +284,7 @@ async fn restore_with(
             let _ = reply.send(Ok(OptionSet {
                 options: None,
                 reported: Vec::new(),
+                during_reopen: false,
             }));
             if config_id == late {
                 tokio::time::advance(super::RESTORE_WAIT).await;
@@ -404,8 +405,9 @@ async fn a_stop_does_not_wait_for_an_agent_that_does_not_say_whether_it_has_the_
     assert!(matches!(refused, PromptTurnError::Stopped), "{refused:?}");
 }
 
+/// It goes by what the disk has, not by the agent's own options.
 #[tokio::test]
-async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
+async fn a_reopen_goes_on_with_the_last_record_when_the_disk_hangs() {
     let root = tempfile::tempdir().unwrap();
     let cwd = root.path().join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
@@ -427,7 +429,11 @@ async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
         payload: json!({"agentId": "a", "sessionId": "chat", "configOptions": options}),
     };
     store.enqueue_event(record).unwrap();
-    assert_eq!(recorded_options(Some(&store), "chat").await, Some(options));
+    let has = Recorded::Options;
+    let recorded = recorded_options(Some(&store), "chat").await;
+    assert_eq!(recorded, has(Some(options.clone())));
+    let unknown = recorded_options(Some(&store), "another").await;
+    assert_eq!(unknown, has(None), "nothing to lose");
 
     let (entered, _) = oneshot::channel();
     let gate = WriterGate::new(entered);
@@ -441,7 +447,7 @@ async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
     .await;
     let took = start.elapsed();
     gate.release();
-    assert_eq!(read.expect("the reopen goes on"), None);
+    assert_eq!(read.expect("the reopen goes on"), has(Some(options)));
     assert_eq!(took.as_secs(), 5);
 }
 
@@ -493,7 +499,8 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
         options.extend(approve.map(|on| json!({"id": "auto_approve", "currentValue": on})));
         json!(options)
     };
-    let recorded = |approve| Some(options("plan", "high", approve));
+    let recorded = |approve| Recorded::Options(Some(options("plan", "high", approve)));
+    let with_approval_of = |reported: &Value, recorded| with_approval_of(reported, recorded, &[]);
     let reported = |approve| options("act", "low", approve);
     let kept = |approve| Some(options("plan", "high", Some(approve)));
     assert_eq!(with_approval_of(&reported(None), recorded(None)), None);
@@ -512,6 +519,37 @@ fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
         kept(false)
     );
     let all = reported(Some(true));
-    assert_eq!(with_approval_of(&all, None), Some(all.clone()));
-    assert_eq!(with_approval_of(&reported(None), None), None);
+    let none = || Recorded::Options(None);
+    assert_eq!(with_approval_of(&all, none()), Some(all.clone()));
+    assert_eq!(with_approval_of(&reported(None), none()), None);
+    // The user may have picked another mode and effort.
+    let approval = json!([{"id": "auto_approve", "currentValue": true}]);
+    assert_eq!(with_approval_of(&all, Recorded::Unread), Some(approval));
+    assert_eq!(with_approval_of(&reported(None), Recorded::Unread), None);
+}
+
+/// What the user set while the agent reopened the chat is newer than the
+/// record. Whether the agent asks is what the agent says.
+#[test]
+fn a_reopened_agent_is_recorded_with_what_was_set_meanwhile() {
+    let options = |effort: &str, approve: bool| {
+        json!([
+            {"id": "effort", "currentValue": effort},
+            {"id": "auto_approve", "currentValue": approve},
+        ])
+    };
+    let effort = ("effort".to_string(), json!("high"));
+    let approve = ("auto_approve".to_string(), json!(true));
+    let merged = |reported: bool, picks: &[(String, Value)]| {
+        let recorded = Recorded::Options(Some(options("low", false)));
+        with_approval_of(&options("medium", reported), recorded, picks)
+    };
+    let picks = [effort, approve];
+    assert_eq!(merged(true, &picks[..1]), Some(options("high", true)));
+    assert_eq!(merged(false, &picks), Some(options("high", false)));
+    assert_eq!(
+        merged(true, &picks),
+        None,
+        "each was recorded when it was set"
+    );
 }

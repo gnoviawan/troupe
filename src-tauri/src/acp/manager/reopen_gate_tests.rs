@@ -4,6 +4,14 @@ use std::time::Duration;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::AcpManager;
 
+fn agent(id: &str) -> AgentId {
+    AgentId(id.to_string())
+}
+
+fn chat() -> SessionId {
+    SessionId("s1".to_string())
+}
+
 const SETTLE: Duration = Duration::from_millis(200);
 
 #[tokio::test]
@@ -101,4 +109,62 @@ async fn a_chat_moves_until_its_host_move_drops() {
     assert!(!manager.is_host_moving("s1"));
     let over = tokio::time::timeout(Duration::from_secs(5), manager.host_move_over("s1")).await;
     assert!(over.is_ok(), "the move is over");
+}
+
+#[tokio::test]
+async fn a_chat_is_not_reopened_in_place_while_another_agent_takes_it() {
+    let manager = AcpManager::new(vec![]);
+    let taking = manager.begin_taking(&agent("new"), &chat()).await.unwrap();
+    let refused = manager.begin_in_place(&agent("old"), &chat()).err();
+    let refused = refused.expect("both would have the chat");
+    assert!(refused.starts_with(super::ACP_CHAT_MOVING), "{refused}");
+    let another = SessionId("s2".to_string());
+    assert!(manager.begin_in_place(&agent("old"), &another).is_ok());
+    assert!(manager.begin_in_place(&agent("new"), &chat()).is_ok());
+
+    // The driver may still have the other half.
+    let driver = Arc::clone(&taking);
+    drop(taking);
+    assert!(manager.begin_in_place(&agent("old"), &chat()).is_err());
+    drop(driver);
+    assert!(manager.begin_in_place(&agent("old"), &chat()).is_ok());
+    assert!(!manager.is_reopening(&chat()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_takes_a_chat_once_a_reopen_in_place_is_over() {
+    // The limit is one that other tests change.
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let manager = AcpManager::new(vec![]);
+    let start = tokio::time::Instant::now();
+    let reopen = manager.begin_in_place(&agent("old"), &chat()).unwrap();
+    let ends = async {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        drop(reopen);
+    };
+    let (new, old) = (agent("new"), agent("old"));
+    let s1 = chat();
+    let (taking, ()) = tokio::join!(manager.begin_taking(&new, &s1), ends);
+    assert_eq!(start.elapsed().as_secs(), 10);
+    drop(taking);
+
+    // One that hangs keeps nobody from the chat for longer than its limit.
+    let _hangs = manager.begin_in_place(&old, &s1).unwrap();
+    let start = tokio::time::Instant::now();
+    assert!(manager.begin_taking(&new, &s1).await.is_ok());
+    assert_eq!(start.elapsed().as_secs(), 60);
+}
+
+/// A caller may go away while it waits.
+#[tokio::test]
+async fn a_dropped_wait_leaves_no_mark() {
+    let manager = AcpManager::new(vec![]);
+    let reopen = manager.begin_in_place(&agent("old"), &chat()).unwrap();
+    let (new, s1) = (agent("new"), chat());
+    let waits = manager.begin_taking(&new, &s1);
+    assert!(tokio::time::timeout(SETTLE, waits).await.is_err());
+    drop(reopen);
+    assert!(!manager.is_reopening(&s1));
 }

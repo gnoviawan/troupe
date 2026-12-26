@@ -123,13 +123,24 @@ fn nobody_knows_the_rules_while_the_host_reopens_a_session() {
     let opens = ReopenReservation::try_new(state.clone(), "chat".to_string()).unwrap();
     assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
 
-    let reopen = || HeldReopen::try_new(state.clone(), "chat".to_string()).unwrap();
-    let (first, second) = (reopen(), reopen());
+    assert!(!state.lock().note_pick("chat", "effort", &json!("low")));
+    let reopen = |picks: &Picks| {
+        HeldReopen::try_new(state.clone(), "chat".to_string(), picks.clone()).unwrap()
+    };
+    let picks = [Picks::default(), Picks::default()];
+    let (first, second) = (reopen(&picks[0]), reopen(&picks[1]));
+    assert!(state.lock().note_pick("chat", "effort", &json!("high")));
     drop((opens, second));
+    assert!(state.lock().note_pick("chat", "fast", &json!(true)));
+    assert!(!state.lock().note_pick("another", "effort", &json!("low")));
+    let effort = ("effort".to_string(), json!("high"));
+    assert_eq!(picks[1].all(), [effort.clone()]);
+    assert_eq!(picks[0].all(), [effort, ("fast".to_string(), json!(true))]);
     assert_eq!(state.lock().ask_rules("chat"), AskRules::None);
     // One that never reached the agent changed nothing.
     drop(first);
     assert_eq!(state.lock().ask_rules("chat"), AskRules::All);
+    assert!(!state.lock().note_pick("chat", "effort", &json!("low")));
 }
 
 #[test]
@@ -141,6 +152,7 @@ fn a_session_that_is_closing_did_not_refuse_the_rules() {
         why("ACP_REOPEN_TURN_ACTIVE: session s"),
         NoAskRules::Reopening
     );
+    assert_eq!(why("ACP_CHAT_MOVING: session s"), NoAskRules::Reopening);
     let failed = "the agent did not answer";
     assert_eq!(why(failed), NoAskRules::NotReopened(failed.to_string()));
 }
