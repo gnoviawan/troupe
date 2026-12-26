@@ -54,6 +54,7 @@ import {
   commitMessageCollectors,
   echoedWirePromptTurns,
   ephemeralSessionIds,
+  otherPromptTurns,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
@@ -590,6 +591,7 @@ function endPromptTrackingForAgentFailure(
     clearPromptReconcile(id)
     activeWirePromptTurns.delete(id)
     echoedWirePromptTurns.delete(id)
+    otherPromptTurns.delete(id)
   }
 }
 

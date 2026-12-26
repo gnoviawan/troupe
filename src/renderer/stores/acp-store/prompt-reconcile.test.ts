@@ -969,6 +969,83 @@ describe('prompt pending-reconcile (AD-6)', () => {
     expect(useAcpStore.getState().promptCommandStates.s1).toBeUndefined()
   })
 
+  describe('a prompt that meets the turn of another device', () => {
+    const theirs = { sessionId: 's1', turnId: 'theirs', agentId: 'agent-1' }
+    const start = () =>
+      useAcpStore
+        .getState()
+        ._onUserPrompt({ ...theirs, content: [{ type: 'text', text: 'theirs' }] } as never)
+    const finish = () =>
+      useAcpStore.getState()._onPromptComplete({ ...theirs, stopReason: 'end_turn' } as never)
+    const session = () => useAcpStore.getState().sessions.s1
+
+    it.each([
+      'ACP_TURN_IN_PROGRESS',
+      'refused'
+    ])('stays busy after %s until that turn ends', async (code) => {
+      seedSession('s1', 'agent-1', false)
+      let calls = 0
+      const send = installTransport(async () => {
+        calls += 1
+        if (calls > 1) return { receipt: 'accepted' }
+        start()
+        throw new Error(code)
+      })
+      await useAcpStore
+        .getState()
+        .sendPrompt('s1', 'mine')
+        .catch(() => {})
+      expect(session().activeTurn).toBe(true)
+      expect(session().openTurnId).toBe('turn:theirs')
+      expect(send).toHaveBeenCalledTimes(1)
+
+      finish()
+      await vi.waitFor(() => expect(session().openTurnId).not.toBe('turn:theirs'))
+      if (code === 'refused') expect(session().activeTurn).toBe(false)
+      else await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    })
+
+    it('is idle after a refusal once that turn has ended', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        start()
+        finish()
+        throw new Error('refused')
+      })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'mine')).rejects.toThrow()
+      expect(session().activeTurn).toBe(false)
+    })
+
+    it('follows what a snapshot says about it', async () => {
+      seedSession('s1', 'agent-1', false)
+      const log = [
+        { sid: 's1', seq: 1, type: 'user_prompt', payload: { turnId: 'theirs', content: [] } },
+        { sid: 's1', seq: 2, type: 'prompt_complete', payload: { turnId: 'theirs' } }
+      ]
+      const recover = (events: unknown[]) =>
+        _installTransportRecoveryForTesting({ sessionId: 's1', watermark: 2, events } as never)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await recover(log.slice(0, 1))
+      await useAcpStore
+        .getState()
+        .sendPrompt('s1', 'mine')
+        .catch(() => {})
+      expect(session().openTurnId).toBe('turn:theirs')
+
+      useAcpStore.setState((s) => ({
+        sessions: { ...s.sessions, s1: { ...s.sessions.s1, activeTurn: false, openTurnId: null } }
+      }))
+      await recover(log)
+      await useAcpStore
+        .getState()
+        .sendPrompt('s1', 'again')
+        .catch(() => {})
+      expect(session().activeTurn).toBe(false)
+    })
+  })
+
   describe('a snapshot whose log lacks a prompt', () => {
     const logged = (turnId: string, seq: number, text: string) => [
       {

@@ -93,6 +93,8 @@ import {
   inFlightPromotions,
   isHistoryCoveredEvent,
   nextSeq,
+  otherOpenTurn,
+  otherPromptTurns,
   PROMOTE_SLOW_WARNING_MS,
   persistComposerOptions,
   persistSession,
@@ -624,14 +626,15 @@ export async function runPromptTurn(
     set((s) => {
       const current = s.sessions[sessionId]
       if (!current) return { messages: finalizeStreaming(s.messages, sessionId) }
+      const other = agentDead ? null : otherOpenTurn(sessionId)
       return {
         messages: finalizeStreaming(s.messages, sessionId),
         sessions: {
           ...s.sessions,
           [sessionId]: {
             ...current,
-            activeTurn: false,
-            openTurnId: null,
+            activeTurn: other !== null,
+            openTurnId: other,
             ...(agentDead ? {} : { lastError: String(err) })
           }
         }
@@ -709,7 +712,7 @@ export async function runPromptTurn(
         recoverable,
         userBlocks,
         options?.displayBlocks,
-        previousOpenTurnId,
+        previousOpenTurnId ?? otherOpenTurn(sessionId),
         openTurnId,
         queuedOrigin
       )
@@ -1600,6 +1603,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // notes and re-finalize restored messages on a reopened chat.
     if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
     if (e.turnId) {
+      if (otherPromptTurns.get(e.sessionId) === e.turnId) otherPromptTurns.delete(e.sessionId)
       // A terminator citing a turn other than the one this client has open is
       // a stale replay of an earlier turn — it must not end the current one.
       const openWireTurn = activeWirePromptTurns.get(e.sessionId)

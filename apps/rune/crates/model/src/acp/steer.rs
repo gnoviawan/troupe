@@ -11,7 +11,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::prompt::SendNow;
 use super::types::{ChatMessage, Object, Role};
 use super::wire_display::wire_blocks_to_display_with_skills;
 use super::{Effect, Env, State, clamp};
@@ -167,16 +166,7 @@ impl State {
                         session_id: session_id.clone(),
                     });
                 }
-                if self.book.send_now.contains_key(&session_id) {
-                    // Another send-now already waits on this turn: this one
-                    // goes first in the queue, flushed at the turn end.
-                    self.prompt_queues
-                        .entry(session_id.clone())
-                        .or_default()
-                        .insert(0, item);
-                } else {
-                    self.book.send_now.insert(session_id.clone(), SendNow { item });
-                }
+                self.hold_send_now(&session_id, item);
                 // Waits while another steer is still out (`resume_send_now`).
                 self.resume_send_now(&session_id, env, fx);
                 return;

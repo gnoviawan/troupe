@@ -275,6 +275,9 @@ impl State {
             return;
         }
         if let Some(turn_id) = event.turn_id.as_deref().filter(|id| !id.is_empty()) {
+            if self.book.reconcile.others.get(session_id).is_some_and(|other| other == turn_id) {
+                self.book.reconcile.others.remove(session_id);
+            }
             // A terminator for another turn than the one this client opened
             // is a stale replay of an earlier turn.
             if self

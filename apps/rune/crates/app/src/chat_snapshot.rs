@@ -242,6 +242,8 @@ impl State {
                 session.open_turn_id = None;
             }
         }
+        let running = events.iter().rev().find(|event| event.kind == WsEventType::UserPrompt).filter(|_| open);
+        self.session.chat.acp.set_other_turn(session_id, running.and_then(|event| event.payload.get("turnId")).and_then(Value::as_str));
         // This client's turn is over and another device started one since: the chat stays busy.
         if completed && open {
             self.session.chat.acp.follow_other_turn(session_id);

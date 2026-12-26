@@ -600,6 +600,23 @@ export const activeWirePromptTurns = new Map<SessionId, string>()
  */
 export const echoedWirePromptTurns = new Map<SessionId, string>()
 
+/**
+ * Per session, the `turnId` of another device's turn that runs. This client's
+ * own prompt can cover it until the host answers.
+ */
+export const otherPromptTurns = new Map<SessionId, string>()
+
+/** The host told of a prompt: unless this client sent it, another device's turn runs. */
+export function noteOtherPromptTurn(sessionId: SessionId, turnId: string): void {
+  if (activeWirePromptTurns.get(sessionId) !== turnId) otherPromptTurns.set(sessionId, turnId)
+}
+
+/** The open turn a chat goes back to when its own prompt did not start one. */
+export function otherOpenTurn(sessionId: SessionId): string | null {
+  const turnId = otherPromptTurns.get(sessionId)
+  return turnId === undefined ? null : `turn:${turnId}`
+}
+
 /** Wire `turnId`s the host refused: it never logged their prompts. */
 export const refusedPromptTurns = new Set<string>()
 
@@ -648,6 +665,7 @@ export function _resetPromptReconcileForTesting(): void {
   activeWirePromptTurns.clear()
   echoedWirePromptTurns.clear()
   refusedPromptTurns.clear()
+  otherPromptTurns.clear()
   endedPromptTurnIds.clear()
 }
 

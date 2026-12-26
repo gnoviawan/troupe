@@ -431,3 +431,19 @@ fn a_message_to_send_now_waits_for_the_turn_the_snapshot_shows() {
     s.flush_chat();
     assert_eq!(prompt_turns(&s).len(), 2, "now it goes out");
 }
+
+#[test]
+fn a_turn_the_log_no_longer_has_does_not_keep_the_chat_busy() {
+    let (mut s, host) = prompt_chat();
+    s.apply(Output::Event(event(1, WsEventType::UserPrompt, json!({
+        "agentId": "agent-1", "sessionId": CHAT, "turnId": "theirs", "content": [{ "type": "text", "text": "theirs" }]
+    }))));
+    s.apply(Output::Snapshot(snapshot(earlier(), 2)));
+    assert!(!s.session.chat.acp.sessions[CHAT].active_turn, "the new log has no open turn");
+    s.draft_mut(&host).edit.insert("hello");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    let refused = WsError { code: "refused".into(), message: "no".into(), details: None };
+    s.prompt_settled(CHAT.into(), turn, Err(refused));
+    assert!(!s.session.chat.acp.sessions[CHAT].active_turn);
+}

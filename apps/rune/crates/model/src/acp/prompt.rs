@@ -483,9 +483,10 @@ impl State {
         }
         self.forget_prompt_turn(session_id);
         super::turn::finalize_streaming(self.messages.get_mut(session_id));
+        let other = self.other_open_turn(session_id).filter(|_| !agent_dead);
         if let Some(session) = self.sessions.get_mut(session_id) {
-            session.active_turn = false;
-            session.open_turn_id = None;
+            session.active_turn = other.is_some();
+            session.open_turn_id = other;
             if !agent_dead {
                 session.last_error = Some(Some(message));
             }
@@ -498,7 +499,7 @@ impl State {
         let session_id = dispatch.session_id.as_str();
         let restored = self.sessions.get(session_id).map(|session| {
             if session.open_turn_id.as_deref() == Some(dispatch.open_turn_id.as_str()) {
-                dispatch.previous_open_turn_id.clone()
+                dispatch.previous_open_turn_id.clone().or_else(|| self.other_open_turn(session_id))
             } else {
                 session.open_turn_id.clone()
             }
@@ -740,9 +741,7 @@ impl State {
                 agent_id,
                 session_id: session_id.to_owned(),
             });
-            self.book
-                .send_now
-                .insert(session_id.to_owned(), SendNow { item });
+            self.hold_send_now(session_id, item);
             return;
         }
         self.send_now(session_id, item, env, fx);
@@ -760,6 +759,16 @@ impl State {
         if self.book.dispatches.len() == dispatches {
             // Queued again behind something else: nothing waits on an answer.
             self.suppress_queue_flush.remove(session_id);
+        }
+    }
+
+    /// `item` goes out once the running turn has cleared. Behind another one that waits for
+    /// that, it goes first in the queue, flushed at the turn end.
+    pub(super) fn hold_send_now(&mut self, session_id: &str, item: Value) {
+        if self.book.send_now.contains_key(session_id) {
+            self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, item);
+        } else {
+            self.book.send_now.insert(session_id.to_owned(), SendNow { item });
         }
     }
 
