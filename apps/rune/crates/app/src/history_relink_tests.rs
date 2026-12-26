@@ -4,6 +4,7 @@
 
 use client::ws::{Command, Output};
 use model::acp::Effect;
+use model::acp::window::HISTORY_TAIL_MESSAGES;
 use rune::Runtime;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType};
@@ -80,6 +81,24 @@ fn ended_history() -> Value {
         "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7, "logEpoch": "epoch-1", "turnActive": false },
         "messages": [row("m1", "user", 6), row("m2", "agent", 7)],
     })
+}
+
+/// A tail cut out of a longer chat: a full page of messages, so older ones can be before `m1`.
+fn cut_history() -> Value {
+    let rest = (2..=HISTORY_TAIL_MESSAGES as u64).map(|n| row(&format!("m{n}"), "agent", n + 5));
+    let rows: Vec<Value> = std::iter::once(row("m1", "user", 6)).chain(rest).collect();
+    json!({
+        "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": CUT_LAST_SEQ, "logEpoch": "epoch-1", "turnActive": false },
+        "messages": rows,
+    })
+}
+
+const CUT_LAST_SEQ: u64 = HISTORY_TAIL_MESSAGES as u64 + 5;
+
+/// The page before the head of `cut_history`.
+fn older_page() -> Value {
+    json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": CUT_LAST_SEQ }, "exhausted": true,
+        "messages": [row("m0", "user", 2), row("m1", "user", 6)] })
 }
 
 fn owners() -> Value {
@@ -284,17 +303,16 @@ fn an_older_page_still_loads_after_the_link_is_replaced() {
     let mut rt = opening();
     let s = &mut rt.state;
     let call = tail_call(s);
-    answer(s, call, Ok(Some(ended_history())));
+    answer(s, call, Ok(Some(cut_history())));
     s.acp_step(model::acp::Event::LoadOlderMessages("chat-1".into(), 50));
     let page = |s: &State| reads(s, WsRequestType::GetSessionPayloadBefore).last().expect("the older page is read").0;
     let old = page(s);
     relink(s);
     let asked = page(s);
     assert_ne!(asked, old, "the new link is asked for the page");
-    let older = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7 }, "exhausted": true, "messages": [row("m0", "user", 2), row("m1", "user", 6)] });
-    answer(s, asked, Ok(Some(older)));
+    answer(s, asked, Ok(Some(older_page())));
     let ids: Vec<&str> = s.session.chat.acp.messages["chat-1"].iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["m0", "m1", "m2"]);
+    assert_eq!((ids.len(), &ids[..3]), (HISTORY_TAIL_MESSAGES + 1, &["m0", "m1", "m2"][..]));
     assert!(!s.session.chat.acp.loading_older("chat-1"), "the reader can scroll up again");
 }
 
@@ -303,16 +321,15 @@ fn an_older_page_still_loads_after_pairing_with_the_same_computer_again() {
     let mut rt = opening();
     let s = &mut rt.state;
     let call = tail_call(s);
-    answer(s, call, Ok(Some(ended_history())));
+    answer(s, call, Ok(Some(cut_history())));
     s.acp_step(model::acp::Event::LoadOlderMessages("chat-1".into(), 50));
     let page = |s: &State| reads(s, WsRequestType::GetSessionPayloadBefore).last().expect("the older page is read").0;
     s.reset_for_host_switch();
     assert!(reads(s, WsRequestType::GetSessionPayloadBefore).is_empty(), "only what the new link is asked is listed");
     relink(s);
     let asked = page(s);
-    let older = json!({ "metadata": { "id": "chat-1", "agentId": "agent-1", "lastSeq": 7 }, "exhausted": true, "messages": [row("m0", "user", 2), row("m1", "user", 6)] });
-    answer(s, asked, Ok(Some(older)));
+    answer(s, asked, Ok(Some(older_page())));
     let ids: Vec<&str> = s.session.chat.acp.messages["chat-1"].iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["m0", "m1", "m2"]);
+    assert_eq!((ids.len(), &ids[..3]), (HISTORY_TAIL_MESSAGES + 1, &["m0", "m1", "m2"][..]));
     assert!(!s.session.chat.acp.loading_older("chat-1"), "the reader can scroll up again");
 }
