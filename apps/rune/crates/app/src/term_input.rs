@@ -106,29 +106,17 @@ impl State {
         true
     }
 
-    /// The keys that copy, paste and select in terminal `id`: true when `key` is one. ⌘ (Ctrl off
-    /// macOS) with C copies a selection, with V pastes and with A selects everything, as React's
-    /// clipboard keys do, also with Shift held as in other terminals. Ctrl+C without a selection
-    /// is left to interrupt. Off macOS, Shift+Insert pastes and Ctrl+Insert copies, which a
-    /// browser does for React.
+    /// The keys that copy, paste and select in terminal `id`: true when `key` did one. Ctrl+C
+    /// without a selection is left to interrupt.
     pub(crate) fn terminal_clipboard_key(&mut self, id: &str, key: &rune::KeyEvent, tx: &mut Tx) -> bool {
-        let m = key.mods;
-        if m.alt {
-            return false;
+        use ui::terminal::keys::{Clip, clip};
+        match clip(key) {
+            Some(Clip::Copy) => return self.terminal_copy(id, tx),
+            Some(Clip::Paste) => self.terminal_paste_clipboard(id, tx),
+            Some(Clip::SelectAll) => self.terminal_select_all(id),
+            None => return false,
         }
-        let insert = key.key == rune::Key::Insert && !cfg!(target_os = "macos") && !m.logo;
-        if key.is_command('c') || (insert && m.ctrl && !m.shift) {
-            return self.terminal_copy(id, tx);
-        }
-        if key.is_command('v') || (insert && m.shift && !m.ctrl) {
-            self.terminal_paste_clipboard(id, tx);
-            return true;
-        }
-        if key.is_command('a') {
-            self.terminal_select_all(id);
-            return true;
-        }
-        false
+        true
     }
 
     /// Reads the clipboard and pastes it into terminal `id` (Ctrl+V, ⌘V on macOS).

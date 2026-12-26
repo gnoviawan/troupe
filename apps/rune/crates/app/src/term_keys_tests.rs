@@ -154,9 +154,10 @@ fn the_other_copy_and_paste_keys_never_reach_the_program() {
     for (key, mods) in [(Key::Command('c'), ctrl_shift), (Key::Insert, ctrl)] {
         clipboard.set_text("old");
         rt.update_if(|s, _| {
-            s.terminal_select_all("pty-1");
+            s.session.terms.views.get_mut("pty-1").unwrap().selection = None;
             true
         });
+        press(&mut rt, Key::Command('a'), ctrl);
         press(&mut rt, key.clone(), mods);
         let copied = clipboard.text().map(|text| text.to_string()).unwrap_or_default();
         assert!(copied.contains("some output"), "{key:?} copies: {copied:?}");

@@ -3,17 +3,12 @@
 //! cursor, editing and function keys as their VT sequences, in application mode where the
 //! program asked for it (`DECCKM`). `keys_xterm_tests.rs` compares every key with xterm.js.
 
-use rune::{Key, KeyEvent};
-
-/// ⌘ on macOS, the Windows or Super key elsewhere: xterm.js's `metaKey`.
-fn meta(e: &KeyEvent, mac: bool) -> bool {
-    e.mods.logo || (mac && e.mods.cmd)
-}
+use rune::{Key, KeyEvent, KeyPlatform};
 
 /// The xterm modifier parameter (`1 + shift + 2*alt + 4*ctrl + 8*meta`), or None with none held.
-fn modifier(e: &KeyEvent, mac: bool) -> Option<u8> {
+fn modifier(e: &KeyEvent) -> Option<u8> {
     let m = e.mods;
-    let n = u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.ctrl) + 8 * u8::from(meta(e, mac));
+    let n = u8::from(m.shift) + 2 * u8::from(m.alt) + 4 * u8::from(m.ctrl) + 8 * u8::from(m.logo);
     (n > 0).then_some(n + 1)
 }
 
@@ -75,15 +70,53 @@ fn control_chord(c: char, shift: bool, alt: bool, mac: bool) -> Option<Vec<u8>> 
     }
 }
 
+/// What a key does with the clipboard or the selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clip {
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// ⌘ (Ctrl off macOS) with C copies, with V pastes and with A selects everything, as React's
+/// clipboard keys do, also with Shift held as in other terminals. On macOS, Ctrl with them is the
+/// program's. Off macOS, Shift+Insert pastes and Ctrl+Insert copies, which a browser does for React.
+pub fn clip(e: &KeyEvent) -> Option<Clip> {
+    clip_on(e, KeyPlatform::current() == KeyPlatform::Mac)
+}
+
+pub(super) fn clip_on(e: &KeyEvent, mac: bool) -> Option<Clip> {
+    let m = e.mods;
+    if m.alt {
+        return None;
+    }
+    match e.key {
+        Key::Command(c) if (if mac { m.logo } else { m.ctrl }) => match c.to_ascii_lowercase() {
+            'c' => Some(Clip::Copy),
+            'v' => Some(Clip::Paste),
+            'a' => Some(Clip::SelectAll),
+            _ => None,
+        },
+        Key::Insert if !mac && !m.logo => match (m.shift, m.ctrl) {
+            (true, false) => Some(Clip::Paste),
+            (false, true) => Some(Clip::Copy),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The bytes `e` sends, or None for a key the terminal leaves to the app.
 pub fn encode(e: &KeyEvent, application_cursor: bool) -> Option<Vec<u8>> {
-    encode_on(e, application_cursor, cfg!(target_os = "macos"))
+    encode_on(e, application_cursor, KeyPlatform::current() == KeyPlatform::Mac)
 }
 
 pub(super) fn encode_on(e: &KeyEvent, application_cursor: bool, mac: bool) -> Option<Vec<u8>> {
     let m = e.mods;
-    let meta = meta(e, mac);
-    let held = modifier(e, mac);
+    // ⌘ on macOS, the Windows or Super key elsewhere. Not `cmd`: a browser reports that for Ctrl
+    // too, also on a Mac.
+    let meta = m.logo;
+    let held = modifier(e);
     let esc = |mut bytes: Vec<u8>| {
         if m.alt {
             bytes.insert(0, 0x1b);
