@@ -440,10 +440,14 @@ impl State {
         }
     }
 
-    /// Disconnects and forgets a parked computer.
+    /// Disconnects and forgets a parked computer. The prompt of a Send that still waits there comes
+    /// back to this one.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
-        if self.fleet.parked.remove(host_id).is_some() {
+        if let Some(mut dropped) = self.fleet.parked.remove(host_id) {
             log::info!("[fleet] dropped parked host {host_id}");
+            if let Some((send, _, attachments)) = dropped.troupe_connect_take_intent_launch_send() {
+                self.troupe_connect_keep_cancelled_handoff(&send, attachments);
+            }
         }
         self.fleet.opened.remove(host_id);
         if self.fleet.reading.as_ref().is_some_and(|read| read.host_id == host_id) {

@@ -459,7 +459,7 @@ impl State {
             .clone()
             .or_else(|| remote_hosts::native_device_auth(None));
         // The account's keys can hold more than these: the grant of a computer that has just let
-        // this device in, or the key of one that Remove took off the disk.
+        // this device in, and the key it then got there.
         let granted = self.troupe_connect.remote_device_auth.clone();
         let able = |keys: &client::DeviceAuth| keys.can_authenticate_route(host_id);
         let device = device.clone().filter(able).or_else(|| granted.filter(able)).or(device);
@@ -712,9 +712,6 @@ impl State {
             for outcome in outcomes {
                 match outcome {
                     Ok(host_id) => {
-                        if let Some(device_auth) = &self.host_switcher.device_auth {
-                            device_auth.clear_host_memory(&host_id);
-                        }
                         self.offline_chats.delete_host(&host_id);
                         self.remote_hosts.remove_host(&host_id);
                         self.finish_host_removal(&host_id);
@@ -735,6 +732,14 @@ impl State {
 
     pub(crate) fn finish_host_removal(&mut self, host_id: &str) {
         self.drop_parked(host_id);
+        // The key is off the disk. The account and every computer's state can still hold a copy.
+        let states = self.fleet.parked.values().map(|parked| &**parked).chain([&*self]);
+        let copies = states.flat_map(|s| {
+            [s.host_switcher.device_auth.as_ref(), s.first_run.config.as_ref().and_then(|c| c.device.as_ref())]
+        });
+        for keys in copies.chain([self.troupe_connect.remote_device_auth.as_ref()]).flatten() {
+            keys.clear_host_memory(host_id);
+        }
         self.host_switcher.removing = false;
         self.host_switcher.remove_error = None;
         self.host_switcher.pending_remove = None;

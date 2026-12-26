@@ -514,9 +514,9 @@ fn no_keys() -> Option<client::DeviceAuth> {
     Some(client::DeviceAuth::new(std::sync::Arc::new(client::device::MemoryDeviceStore::new())))
 }
 
-/// Remove takes a computer's key off the disk, not out of the account's copy.
+/// A computer that lets this device in gives the key to the account's copy.
 #[test]
-fn opening_a_computer_signs_in_with_a_key_only_the_account_still_holds() {
+fn opening_a_computer_signs_in_with_a_key_only_the_account_holds() {
     let mut s = two_hosts_sharing_routes();
     s.troupe_connect.remote_device_auth = std::mem::replace(&mut s.host_switcher.device_auth, no_keys());
 
