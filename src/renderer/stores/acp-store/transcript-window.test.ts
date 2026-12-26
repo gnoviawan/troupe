@@ -616,6 +616,92 @@ describe('acp-store live window + lazy-load + coalescing', () => {
     ])
   })
 
+  it('(c0a) a host page brings its tool calls, and they survive the next flush', async () => {
+    const sid = 's-page-calls'
+    seedSession(sid, 'agent-1', false)
+    const live = buildMessages(8).slice(5)
+    const at = (index: number): number => buildMessages(8)[index].seq as number
+    const call = (toolCallId: string, seq: number, more: object = {}): ToolCall => ({
+      toolCallId,
+      kind: 'execute',
+      status: 'completed',
+      title: toolCallId,
+      seq,
+      timestamp: seq,
+      ...more
+    })
+    const edited = { kind: 'edit' as const, locations: [{ path: '/w/a.ts' }] }
+    // The window is at the live bound already, and knows the older edit as a summary.
+    const shown = Array.from({ length: 500 }, (_, i) => call(`live-${i}`, at(7) + 0.5))
+    useAcpStore.setState({
+      messages: { [sid]: live },
+      toolCalls: {
+        [sid]: [
+          call('edit', at(3) + 0.2, { ...edited, title: undefined, restoredSummary: true }),
+          ...shown
+        ]
+      }
+    })
+    const { loadSessionPayloadBefore } = await import('@/lib/acp-history-persistence')
+    const page = buildMessages(8).slice(2, 6)
+    vi.mocked(loadSessionPayloadBefore).mockResolvedValueOnce({
+      metadata: { ...fakeMetadata(sid, page.length), lastSeq: live[0].seq },
+      messages: page,
+      toolCalls: [
+        call('next-page', at(2) + 0.5),
+        call('edit', at(3) + 0.2, edited),
+        call('run', at(4) + 0.5)
+      ],
+      exhausted: false
+    })
+    await useAcpStore.getState().loadOlderMessages(sid, 2)
+
+    const ids = (): string[] => useAcpStore.getState().toolCalls[sid].map((c) => c.toolCallId)
+    expect(ids().slice(0, 3)).toEqual(['edit', 'run', 'live-0'])
+    expect(useAcpStore.getState().toolCalls[sid][0]).toMatchObject({ title: 'edit' })
+    expect(useAcpStore.getState().toolCalls[sid][0].restoredSummary).toBeUndefined()
+
+    useAcpStore.getState()._onToolCallUpdate({
+      agentId: 'agent-1',
+      sessionId: sid,
+      update: { toolCallId: 'live-0', title: 'renamed' }
+    })
+    _flushCoalescedForTesting()
+    expect(ids()).toContain('run')
+  })
+
+  it('(c0g) back at the live edge a trimmed page takes its tool calls along', async () => {
+    const sid = 's-page-calls-trim'
+    seedSession(sid, 'agent-1', false)
+    const rows = buildMessages(310)
+    const call = (toolCallId: string, index: number, more: object = {}): ToolCall => ({
+      toolCallId,
+      kind: 'execute',
+      status: 'completed',
+      seq: (rows[index].seq as number) + 0.5,
+      timestamp: 1,
+      ...more
+    })
+    const { setCachedSessionPayload } = await import('@/lib/acp-history-persistence')
+    setCachedSessionPayload(sid, { metadata: fakeMetadata(sid, rows.length), messages: rows })
+    useAcpStore.setState({
+      messages: { [sid]: rows },
+      toolCalls: {
+        [sid]: [
+          call('old-run', 1),
+          call('old-edit', 2, { kind: 'edit', locations: [{ path: '/w/a.ts' }] }),
+          call('kept-run', 200)
+        ]
+      }
+    })
+    useAcpStore.getState().clearSessionBackfill(sid)
+    const kept = useAcpStore.getState().toolCalls[sid]
+    expect(kept.map((c) => [c.toolCallId, c.restoredSummary === true])).toEqual([
+      ['old-edit', true],
+      ['kept-run', false]
+    ])
+  })
+
   it('(c0d) a page that starts on a prompt is followed by the page before it', async () => {
     const sid = 's-prompt-head'
     seedSession(sid, 'agent-1', false)

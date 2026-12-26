@@ -2,6 +2,7 @@
 
 use super::tail_scan::FULL_PARSES;
 use super::*;
+use crate::acp::session_payload::MaterializedSessionPayload;
 use serde_json::json;
 use std::io::Write;
 
@@ -147,6 +148,53 @@ async fn before_page_at_the_first_message_is_exhausted() {
     assert_eq!(page.exhausted, Some(true));
     let wire = serde_json::to_value(&page).unwrap();
     assert_eq!(wire.get("exhausted"), Some(&serde_json::json!(true)));
+    let _ = fs::remove_dir_all(root);
+}
+
+/// Tail and page split one chat's calls at the tail's first message: each call
+/// comes once as a card, with the messages around it.
+#[tokio::test]
+async fn a_tail_and_the_page_before_it_carry_each_tool_call_once() {
+    let (root, persistence, session_id) = long_chat("calls", 0).await;
+    let turns = 12u64;
+    for turn in 0..turns {
+        let base = turn * 4;
+        for (at, type_, payload) in [
+            (1, "user_prompt", json!({ "turnId": format!("turn-{turn}"),
+                "content": [{ "type": "text", "text": format!("prompt {turn}") }] })),
+            (2, "tool_call", json!({ "toolCall": { "toolCallId": format!("call-{turn}"),
+                "kind": "execute", "status": "completed", "title": format!("run {turn}") } })),
+            (3, "message_chunk", json!({ "role": "agent",
+                "content": { "type": "text", "text": format!("reply {turn}") } })),
+            (4, "prompt_complete", json!({ "turnId": format!("turn-{turn}"),
+                "stopReason": "end_turn" })),
+        ] {
+            persistence
+                .enqueue_event(record(&session_id, base + at, type_, payload))
+                .unwrap();
+        }
+    }
+    persistence.flush_session(&session_id).await.unwrap();
+    // Odd, so the tail starts at a reply: its turn's call is before the window.
+    let tail = persistence
+        .session_payload_tail_async(&session_id, 5)
+        .await
+        .unwrap();
+    let page = persistence
+        .session_payload_before_async(&session_id, tail.messages[0].seq, 50)
+        .await
+        .unwrap();
+    let cards = |payload: &MaterializedSessionPayload| -> Vec<String> {
+        payload
+            .tool_calls
+            .iter()
+            .filter(|call| !call.restored_summary)
+            .map(|call| call.title.clone().unwrap())
+            .collect()
+    };
+    assert_eq!(cards(&tail), ["run 10", "run 11"]);
+    let older: Vec<String> = (0..10).map(|turn| format!("run {turn}")).collect();
+    assert_eq!(cards(&page), older);
     let _ = fs::remove_dir_all(root);
 }
 

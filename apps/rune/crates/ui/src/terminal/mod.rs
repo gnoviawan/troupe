@@ -17,6 +17,8 @@ mod rows;
 #[cfg(test)]
 mod keys_tests;
 #[cfg(test)]
+mod keys_xterm_tests;
+#[cfg(test)]
 mod rows_tests;
 
 use std::cell::RefCell;

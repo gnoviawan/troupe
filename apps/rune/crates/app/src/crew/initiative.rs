@@ -477,7 +477,8 @@ impl State {
     /// The host refused the watch. The plain read says why: an older host does not know it.
     pub(crate) fn crew_initiative_refused(&mut self, error: &WsError) {
         log::warn!("[crew.initiative] watch refused: {}", error.code);
-        // The link asks a refused watch again a few times; one answer is enough.
+        // The link asks for a refused watch again for as long as it is wanted. Each refusal is
+        // read once, so the page says what is wrong now, until the host turns out to be too old.
         if error.code != "rate_limited" && self.crew_ui.initiative.list.status != Status::Unsupported {
             self.read_initiative();
         }
@@ -491,6 +492,8 @@ impl State {
     fn initiative_read(&mut self, result: Result<Option<Value>, WsError>) {
         match result {
             Ok(value) => self.crew_initiative_watched(&value.unwrap_or(Value::Null)),
+            // The next link watches again.
+            Err(e) if e.code == CLOSED => {}
             Err(e) => {
                 log::warn!("[crew.initiative] read refused: {}", e.code);
                 if unknown_read(&e) {

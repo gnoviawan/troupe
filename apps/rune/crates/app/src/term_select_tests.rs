@@ -112,11 +112,15 @@ fn a_drag_on_the_screen_selects_and_the_modifier_c_copies() {
         view.selection.and_then(|h| h.current(&term)).map(|s| s.text(term.lines()))
     };
     assert_eq!(selected(&rt).as_deref(), Some("hello world\nsecond"));
-    // Ctrl+C off macOS arrives as a command key with `cmd` set: it copies and keeps the selection.
-    let mods = rune::Mods { cmd: true, ctrl: true, ..rune::Mods::default() };
+    // ⌘C on macOS and Ctrl+C elsewhere, as a window sends them: it copies and keeps the selection.
+    let mac = cfg!(target_os = "macos");
+    let mods = rune::Mods { cmd: true, ctrl: !mac, logo: mac, ..rune::Mods::default() };
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
     rt.key(rune::KeyEvent { key: rune::Key::Command('c'), mods });
     rt.frame(0.064);
     assert_eq!(selected(&rt).as_deref(), Some("hello world\nsecond"), "a copy is not input");
+    assert_eq!(clipboard.text().as_deref().map(String::as_str), Some("hello world\nsecond"));
 }
 
 fn click_url(rt: &mut rune::Runtime<crate::State>, x: f32, y: f32, mods: Option<rune::Mods>) {

@@ -162,7 +162,7 @@ impl State {
     }
 
     /// The host refused the `requests` watch. Only an older host has no ledger; any other
-    /// refusal leaves what is known alone until the next link.
+    /// refusal leaves what is known alone; the client asks again by itself.
     pub(crate) fn crew_requests_refused(&mut self, error: &WsError) {
         log::warn!("[crew.approvals] requests watch refused: {}", error.code);
         if error.code == "unsupported" || unknown_command(&error.code, &error.message) {
