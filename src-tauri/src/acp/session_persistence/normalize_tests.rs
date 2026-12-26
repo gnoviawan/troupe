@@ -197,7 +197,7 @@ fn the_durable_tool_dto_admits_only_the_subagent_meta() {
         "tool_call_update",
         json!({ "claudeCode": { "toolName": "Read" } }),
     );
-    assert_eq!(update, json!({ "toolCallId": "toolu_1" }));
+    assert_eq!(update, json!({ "toolCallId": "toolu_1", "title": "Agent" }));
 }
 
 #[test]
