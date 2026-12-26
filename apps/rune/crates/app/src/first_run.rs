@@ -502,6 +502,10 @@ impl State {
         self.session.server = config.base_url.clone();
         self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = self.route_race_config(&config);
+        #[cfg(test)]
+        {
+            self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
+        }
         self.connect(crate::Host::connect_with_race(config, wake, race));
     }
 

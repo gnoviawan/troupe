@@ -1257,3 +1257,43 @@ fn a_reconnect_of_the_web_app_leaves_the_relay_address_of_the_old_link_behind() 
     s.first_run_connect();
     assert_left_the_relay(&s);
 }
+
+const RELAY: &str = "http://127.0.0.1:9";
+
+/// Hosts alpha and beta, each with this device's key, saved with one relay and no other route.
+/// The page starts at `base_url`.
+fn page_with_two_computers_on_one_relay(active_host_id: &str, base_url: &str) -> State {
+    let (mut s, _store) = seeded_state(false, active_host_id);
+    let relay = Route { url: RELAY.into(), kind: RouteKind::Relay, source: RouteSource::Advertised };
+    for name in ["alpha", "beta"] {
+        let host = auth_host(&format!("host-{name}"), name, &format!("spki-{name}"));
+        s.remote_hosts.upsert_host(&host, std::slice::from_ref(&relay), crate::ids::now_ms() as u64).unwrap();
+    }
+    let mut config = s.config_for_host("host-alpha").expect("alpha config");
+    config.base_url = base_url.into();
+    config.expected_host_id = None;
+    s.first_run_start(config, Arc::new(|| {}));
+    s
+}
+
+/// Every computer on a relay has the relay's address, so it does not say which one is meant.
+#[test]
+fn a_page_opened_for_a_computer_races_the_routes_of_that_computer() {
+    let mut picked = page_with_two_computers_on_one_relay("host-beta", RELAY);
+    picked.first_run_connect();
+    assert_eq!(picked.session.race_host.as_deref(), Some("host-beta"), "picked in the computer picker");
+
+    let mut opened = page_with_two_computers_on_one_relay("host-alpha", RELAY);
+    opened.first_run.config.as_mut().unwrap().expected_host_id = Some("host-beta".into());
+    opened.first_run_connect();
+    assert_eq!(opened.session.race_host.as_deref(), Some("host-beta"), "opened from Settings");
+}
+
+#[test]
+fn a_page_that_its_computer_serves_does_not_go_over_the_relay() {
+    const ORIGIN: &str = "http://127.0.0.2:9";
+    let mut s = page_with_two_computers_on_one_relay("host-beta", ORIGIN);
+    s.first_run.page_origin = Some(ORIGIN.into());
+    s.first_run_connect();
+    assert_eq!(s.session.race_host, None);
+}
