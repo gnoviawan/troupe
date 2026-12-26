@@ -443,6 +443,7 @@ impl State {
                     Caller::Switch(_) => failure = Some(raw),
                     Caller::User | Caller::Resend => fx.push(Effect::ActionRejected { message, request: None }),
                     Caller::SendNow => {
+                        self.book.reconcile.send_now_refused.insert(session_id.clone());
                         if let Some(origin) = dispatch.queued_origin.clone() {
                             self.prompt_queues
                                 .entry(session_id.clone())
@@ -471,7 +472,7 @@ impl State {
         // A steer still out holds the queue too: its reply lets it go (`steers_back`).
         if caller == Caller::SendNow && !self.book.steers.contains_key(&session_id) {
             self.suppress_queue_flush.remove(&session_id);
-            if !self.book.reconcile.send_now_refused.remove(&session_id) && sent {
+            if sent && !self.book.reconcile.send_now_refused.contains(&session_id) {
                 // Its turn can have ended before this reply, and that flush was held back.
                 self.flush_next_queued_prompt(&session_id, env, fx);
             }

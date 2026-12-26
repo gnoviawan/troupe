@@ -1313,6 +1313,38 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().suppressQueueFlush.s1).toBeUndefined()
     })
 
+    it('an old send-now that settles late leaves a newer refused one in the queue', async () => {
+      steerable()
+      const replies: Array<{ take: (reply: unknown) => void; refuse: (e: Error) => void }> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((take, refuse) => replies.push({ take, refuse }))
+          : Promise.resolve('end_turn')
+      )
+      const old = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      dropSessionBookkeeping('s1')
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          ...s.promptQueues,
+          s1: [{ id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 }]
+        }
+      }))
+      const newer = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[1].refuse(new Error('refused'))
+      await expect(newer).rejects.toThrow()
+      replies[0].take({ outcome: 'injected' })
+      await old
+      await flushTurnEnd()
+
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+      expect(useAcpStore.getState().promptQueues.s1.map((item) => item.id)).toEqual(['q-2'])
+    })
+
     it('sends a prompt when the turn already ended on the host', async () => {
       steerable()
       ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {

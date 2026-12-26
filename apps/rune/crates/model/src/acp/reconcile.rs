@@ -63,8 +63,8 @@ pub(crate) struct ReconcileBook {
     /// Per session, the turn of another device that runs. This client's own prompt can cover it
     /// until the host answers.
     pub(crate) others: BTreeMap<String, String>,
-    /// Chats where a "Send now" was refused while another one was out: its prompt heads the
-    /// queue and waits for the user, whose next "Send now" clears this.
+    /// Chats whose last "Send now" was refused: its prompt heads the queue. A late reply to
+    /// another one leaves it there; the user's next "Send now" clears this.
     pub(crate) send_now_refused: BTreeSet<String>,
     /// A transport reconnect is in flight: a ladder tick waits for it.
     pub(crate) reconnecting: bool,

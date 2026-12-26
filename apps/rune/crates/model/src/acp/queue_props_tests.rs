@@ -407,3 +407,28 @@ fn a_refused_steer_waits_although_another_one_falls_back_to_a_prompt() {
     assert!(world.prompts.is_empty(), "third waits for the user");
     assert_eq!(world.state.prompt_queues["s1"].len(), 1);
 }
+
+#[test]
+fn a_late_reply_leaves_a_later_refused_prompt_in_the_queue() {
+    let mut world = World::new(false);
+    for text in ["first", "second", "third"] {
+        world.apply(Event::SendPrompt("s1".into(), text.into()));
+    }
+    let send_now = |world: &mut World| {
+        let next = world.state.prompt_queues["s1"][0]["id"].clone();
+        world.apply(Event::SendQueuedPromptNow("s1".into(), next));
+    };
+    world.step(&Step::Answer { refuse: false, late: false }).expect("first runs");
+    send_now(&mut world);
+    world.step(&Step::Finish).expect("first is over");
+    // The turn of second runs and ends before its reply, and third is refused meanwhile.
+    let (turn, blocks) = world.prompts.pop_front().expect("second");
+    world.start(&turn, &blocks);
+    world.finish();
+    world.close();
+    send_now(&mut world);
+    world.step(&Step::Answer { refuse: true, late: false }).expect("third is refused");
+    world.settle("promptSettled", ("turnId", &turn), json!({ "answered": { "receipt": "accepted" } }));
+    assert!(world.prompts.is_empty(), "third waits");
+    assert_eq!(world.state.prompt_queues["s1"].len(), 1);
+}

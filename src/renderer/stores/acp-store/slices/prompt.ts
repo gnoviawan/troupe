@@ -99,6 +99,7 @@ import {
   persistComposerOptions,
   persistSession,
   refusedPromptTurns,
+  refusedSendNow,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
@@ -1046,9 +1047,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       },
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
-    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false, failed: false }
+    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false }
     calls.out += 1
     sendNowCalls.set(sessionId, calls)
+    refusedSendNow.delete(sessionId)
 
     // A steer the agent took leaves the rest of the queue to the turn end;
     // when the turn ended while the steer was out, that flush was suppressed.
@@ -1118,10 +1120,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }))
       // It heads the queue now and waits for the user.
-      // A chat that came back meanwhile can have newer calls.
-      calls.failed = true
-      const newer = sendNowCalls.get(sessionId)
-      if (newer) newer.failed = true
+      refusedSendNow.add(sessionId)
       throw err
     } finally {
       // Another send-now still out holds the queue too: the last one lets it go.
@@ -1136,7 +1135,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
         }))
         // No-op while the turn still runs; its own end flushes then.
-        if (calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
+        if (calls.flush && !refusedSendNow.has(sessionId)) flushNextQueuedPrompt(set, sessionId)
       }
     }
   },

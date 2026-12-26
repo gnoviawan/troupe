@@ -619,10 +619,15 @@ export function otherOpenTurn(sessionId: SessionId): string | null {
 
 /**
  * Per session, the `sendQueuedPromptNow` calls still out, which hold the
- * queue; whether one that settled wants it to go on; and whether one failed,
- * whose prompt then waits for the user.
+ * queue, and whether one that settled wants it to go on.
  */
-export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean; failed: boolean }>()
+export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean }>()
+
+/**
+ * Chats whose last "Send now" was refused: its prompt heads the queue. A late
+ * reply to another one leaves it there; the user's next "Send now" clears this.
+ */
+export const refusedSendNow = new Set<SessionId>()
 
 /** Wire `turnId`s the host refused: it never logged their prompts. */
 export const refusedPromptTurns = new Set<string>()
@@ -674,6 +679,7 @@ export function _resetPromptReconcileForTesting(): void {
   refusedPromptTurns.clear()
   otherPromptTurns.clear()
   sendNowCalls.clear()
+  refusedSendNow.clear()
   endedPromptTurnIds.clear()
 }
 
