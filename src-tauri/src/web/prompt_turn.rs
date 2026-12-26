@@ -436,14 +436,21 @@ async fn start_claimed_prompt(
             .map_err(PromptTurnError::CannotAsk)
     };
     // Dropping the switch halfway is safe: the crew noted what it was doing.
-    let _asks = tokio::select! {
+    let ready = tokio::select! {
         biased;
         () = starting.stopped() => return Err(starting.end_stopped()),
-        ready = ready => ready?,
+        ready = ready => ready,
     };
+    let owns = acp.owns_session(&agent_id, session_id.clone()).await;
     if starting.is_stopped() {
         return Err(starting.end_stopped());
     }
+    // The chat went to another agent meanwhile. What kept this one from getting
+    // ready then says nothing about the chat.
+    if owns == Ok(false) {
+        return Err(PromptTurnError::NotOwned);
+    }
+    let _asks = ready?;
     starting.hand_over();
 
     // Durable `user_prompt`: sequenced + fanned out on the driver thread the

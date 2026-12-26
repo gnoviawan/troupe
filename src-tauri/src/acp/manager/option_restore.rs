@@ -10,15 +10,20 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::time::{timeout, timeout_at, Instant};
 
 use super::*;
 use crate::acp::approval_reach::{
     is_approval_option, is_mode_id, is_mode_option, surely_asks_more,
 };
 
-/// One option's switch. The chat is open already, so a wedged agent must not
-/// hold the reopen's answer for longer.
+/// One option's switch.
 const SET_WAIT: Duration = Duration::from_secs(10);
+/// All of them together. The chat is open already, so a wedged agent must not
+/// hold the reopen's answer for longer.
+const RESTORE_WAIT: Duration = Duration::from_secs(30);
+/// How long a reopen waits for a slow disk before it goes on without the record.
+const RECORD_WAIT: Duration = Duration::from_secs(5);
 
 impl AcpManager {
     /// The options the chat ran with, from its history. Read before a reopen:
@@ -55,6 +60,7 @@ impl AcpManager {
         self.options_moved(session_id);
         let chat = crate::logging::redact_session_id(&session_id.0);
         let mut restored = 0;
+        let deadline = Instant::now() + RESTORE_WAIT;
         // First what makes the agent ask, whatever becomes of the others. Then
         // the model: a switch resets the values that belong to it.
         let mut in_order: Vec<&Value> = saved.iter().collect();
@@ -73,7 +79,8 @@ impl AcpManager {
                 continue;
             };
             let set = self.set_config_option(agent_id, session_id.clone(), id.clone(), wire);
-            match tokio::time::timeout(SET_WAIT, set).await {
+            let until = deadline.min(Instant::now() + SET_WAIT);
+            match timeout_at(until, set).await {
                 Ok(Ok(Some(options))) => reported = json!(options),
                 Ok(Ok(None)) => set_current(&mut reported, &id, value),
                 Ok(Err(error)) => {
@@ -86,8 +93,13 @@ impl AcpManager {
                     continue;
                 }
                 Err(_) => {
-                    log::warn!("[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} within {SET_WAIT:?}");
-                    break;
+                    log::warn!(
+                        "[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} in time"
+                    );
+                    if is_model(option) || Instant::now() >= deadline {
+                        break;
+                    }
+                    continue;
                 }
             }
             restored += 1;
@@ -109,14 +121,18 @@ impl AcpManager {
     }
 }
 
-/// The options `session_id` is recorded with.
+/// The options `session_id` is recorded with. `None` also when the disk takes
+/// too long: then all that the agent reports is news.
 pub(super) async fn recorded_options(
     persistence: Option<&Arc<SessionPersistence>>,
     session_id: &str,
 ) -> Option<Value> {
     let persistence = persistence?;
-    let _ = persistence.flush_session(session_id).await;
-    let controls = persistence.last_controls_async(session_id).await;
+    let read = async {
+        let _ = persistence.flush_session(session_id).await;
+        persistence.last_controls_async(session_id).await
+    };
+    let controls = timeout(RECORD_WAIT, read).await.ok()?;
     controls.ok().flatten()?.config_options
 }
 
