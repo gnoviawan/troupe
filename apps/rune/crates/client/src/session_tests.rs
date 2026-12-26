@@ -369,6 +369,28 @@ fn two_relay_hosts_on_one_connect_origin_keep_separate_sessions() {
     );
 }
 
+/// An address can pass from one saved computer to another, as a DHCP lease does.
+#[test]
+fn two_computers_that_had_one_address_keep_separate_sessions() {
+    let (device, spki) = enrolled_on(&["host-a", "host-b"]);
+    let (a, b) = (FakeHost::new(A, &spki), FakeHost::new(A, &spki));
+    a.challenge_host.set("host-a");
+    b.challenge_host.set("host-b");
+    b.issued.set(100);
+    let config_a = config_for(A, Some(device.clone()), "host-a");
+    let config_b = config_for(A, Some(device), "host-b");
+    let sessions = Sessions::default();
+    get_status(&sessions, &config_a, &a).unwrap();
+
+    assert_eq!(get_status(&sessions, &config_b, &b), Ok(json!({"branch": "dev"})));
+    assert_eq!(b.headers(), vec![bearer("s101")], "host-b never gets host-a's session");
+
+    let sessions = Sessions::default();
+    assert!(get_status(&sessions, &config_a, &b).is_err(), "host-b's challenge is not signed for host-a");
+    let result = get_status(&sessions, &config_b, &b);
+    assert_eq!(result, Ok(json!({"branch": "dev"})), "that failure holds only host-a back");
+}
+
 #[test]
 fn legacy_token_and_host_local_configs_keep_their_own_headers() {
     let (device, spki) = enrolled_device();
