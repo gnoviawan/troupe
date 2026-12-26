@@ -329,7 +329,9 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                         && doc.saving.is_none()
                         && doc.disk_text() == base
                     {
-                        fx.extend(take_saved(doc, content, now));
+                        // With the time of the read, so that a later one still counts as newer.
+                        let read_at = doc.modified_at;
+                        fx.extend(take_saved(doc, content, read_at));
                     }
                     fx
                 }
@@ -349,7 +351,9 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             })
             .unwrap_or_default(),
         Event::Written { path, content, result } => {
-            let base = if result.is_ok() { docs.replaced.remove(&path) } else { None };
+            // An unknown outcome is read back first.
+            let unknown = result.as_ref().is_err_and(|(code, _)| UNCERTAIN.contains(&code.as_str()));
+            let base = if unknown { None } else { docs.replaced.remove(&path) };
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
@@ -359,7 +363,9 @@ fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                 // what was saved. Text it read since, or typed, stays.
                 Ok(()) if doc.saving.is_none() && doc.load == Load::Loading && base.is_some() => {
                     doc.landed = base.map(|base| (content, base));
-                    vec![Effect::Saved { path, clean: true, wrote: true }]
+                    // A draft or a save of its own waits for the read: the file is not clean yet.
+                    let clean = doc.pending_draft.is_none() && !doc.queued;
+                    if clean { vec![Effect::Saved { path, clean, wrote: true }] } else { Vec::new() }
                 }
                 Ok(()) if doc.saving.is_none() && doc.load == Load::Ready && !doc.needs_attention() && doc.disk_text() != content => {
                     let mut fx = if base.is_some_and(|base| doc.disk_text() == base) { take_saved(doc, content, now) } else { Vec::new() };
@@ -492,11 +498,11 @@ fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
 }
 
 /// The buffer still shows the version an earlier tab's save replaced: it takes the saved text.
-fn take_saved(doc: &mut Doc, content: String, now: f64) -> Vec<Effect> {
+fn take_saved(doc: &mut Doc, content: String, modified_at: f64) -> Vec<Effect> {
     doc.load = Load::Loading;
     doc.external_conflict = false;
     let content_hash = Some(sha256_hex(&content));
-    load(doc, Read { content, modified_at: now, content_hash })
+    load(doc, Read { content, modified_at, content_hash })
 }
 
 const BOM: char = '\u{feff}';

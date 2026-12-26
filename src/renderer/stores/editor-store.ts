@@ -524,6 +524,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
           handedOver && current.operationStatus === 'idle' && !fileNeedsAttention(current)
         // It read the file since another program changed it again: nothing to add.
         if (untouched && current.content !== file.originalContent) {
+          markEditorSelfSave(path)
+          scheduleGitStatusRefreshForPath(path)
           logSaveBoundary(path, snapshotContent.length, 'saved')
           return true
         }
