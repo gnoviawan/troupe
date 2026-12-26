@@ -475,6 +475,16 @@ fn opening_a_computer_signs_in_with_a_key_only_the_account_still_holds() {
     assert_eq!(s.session.race_host.as_deref(), Some("host-b"), "a link with no key races no route");
 }
 
+/// The account's copy of a key can outlive the computer's refusal of that key.
+#[test]
+fn a_computer_signs_in_with_its_own_key_before_the_accounts() {
+    let mut s = two_hosts_sharing_routes();
+    let own = s.host_switcher.device_auth.clone();
+    s.troupe_connect.remote_device_auth = two_hosts_sharing_routes().host_switcher.device_auth;
+
+    assert_eq!(s.config_for_host("host-b").unwrap().device, own);
+}
+
 #[test]
 fn opening_the_computer_shown_keeps_it_and_closes_settings() {
     let mut s = with_host_b_live();
