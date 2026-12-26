@@ -124,10 +124,14 @@ async fn a_publish_with_no_subscriber_never_builds_its_delta() {
 }
 
 #[tokio::test]
-async fn a_delta_that_cannot_be_read_sends_nothing() {
+async fn a_delta_or_a_state_that_cannot_be_read_sends_nothing() {
     let hub = WatchHub::new();
     let (out, mut rx) = connection(16);
     let kind = WatchKind::Projects;
+    let refused = hub.try_subscribe(kind, "", &out, || None);
+    assert_eq!(refused, Err(SubscribeError::StateUnread));
+    assert_eq!(hub.subscriber_count(kind, ""), 0);
+
     hub.subscribe(kind, "", &out, || json!(["a"]))
         .expect("subscribe");
     assert_eq!(hub.try_publish(kind, "", || Err("unread")), Err("unread"));

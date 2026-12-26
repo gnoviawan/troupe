@@ -531,6 +531,28 @@ fn a_host_that_fails_is_asked_again() {
 }
 
 #[test]
+fn a_watch_refused_for_long_says_so_until_the_ideas_come() {
+    let mut s = today();
+    let error = WsError { code: "CREW_INITIATIVE_FAILED".into(), message: "no".into(), details: None };
+    let failed = Status::Error("no".into());
+    for asked in 1..=6 {
+        s.crew_initiative_refused(&error);
+        assert_eq!(calls(&s, "crew_initiative").len(), asked, "one read for each refusal");
+        assert!(asked == 1 || s.crew_ui.initiative.list.status == failed, "no flicker while it is read");
+        answer(&mut s, "crew_initiative", Err(("CREW_INITIATIVE_FAILED", "no")));
+        assert_eq!(s.crew_ui.initiative.list.status, failed);
+    }
+    assert_eq!(watches(&s), 1, "the client asks again, not the page");
+    frame(&mut s, &[idea("a")]);
+    assert_eq!(rows(&s), ["a"]);
+    // The watch is refused again, and the link goes while the host is asked why.
+    s.crew_initiative_refused(&error);
+    answer(&mut s, "crew_initiative", Err((CLOSED, "")));
+    assert_eq!(rows(&s), ["a"], "what is known stays");
+    assert_eq!(s.crew_ui.initiative.list.status, Status::Ready);
+}
+
+#[test]
 fn looking_around_leaves_quiet_members_out_and_opens_about() {
     let mut s = State::default();
     crew::looking_around_scene(&mut s);

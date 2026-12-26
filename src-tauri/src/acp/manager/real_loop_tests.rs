@@ -46,9 +46,9 @@ def chunk(text, sid="mock-1"):
 # no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
 # starts with the first mode and those values again, and while the file
 # MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
-# the first resume a second after the next one. With MOCK_REQUEST_LOG each
-# request that opens a session, or sets its mode or an option, is added to that
-# file, one per line.
+# the first resume a second after the next one, and with MOCK_LOAD_LATE=1 so
+# each load. With MOCK_REQUEST_LOG each request that opens or closes a session,
+# or sets its mode or an option, is added to that file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
 start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
@@ -98,7 +98,7 @@ for line in sys.stdin:
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
     if "MOCK_REQUEST_LOG" in os.environ and method in (
-            "session/new", "session/load", "session/resume",
+            "session/new", "session/load", "session/resume", "session/close",
             "session/set_mode", "session/set_config_option"):
         with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
             requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
@@ -422,6 +422,8 @@ for line in sys.stdin:
         if late_resumes:
             time.sleep(1)
             send({"jsonrpc": "2.0", "id": late_resumes.pop(), "result": controls()})
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_LATE") == "1":
+        late_resumes.append(rid)
     elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):

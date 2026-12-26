@@ -46,7 +46,7 @@ does nothing and passes.
 
 ### 0002: the web mirror drops a terminal grid's text
 
-At `6e57ad7`, `emit_web_a11y_node` (`rune-runtime-a11y`, `runtime/web/a11y/tree.rs`) has no case for
+At `6069225`, `emit_web_a11y_node` (`rune-runtime-a11y`, `runtime/web/a11y/tree.rs`) has no case for
 an element with `vis.grid`. A `grid` has no `TextSpec` of its own, so the mirror emits nothing for
 it: a terminal's screen never reaches a screen reader or the browser's Find on the web, while the
 native tree reads each row as a `TextRun`. Repro: a `grid(20, 8.0, 19.0, rows)` with rows `"$ ls"`
@@ -57,7 +57,7 @@ mirror each non-blank row the grid shows as a `text` item at its row's rect in t
 
 ### 0003: a single-line text field draws its line at the top of its box
 
-At `6e57ad7`, a `text_input(...).single_line()` with a fixed height taller than its line draws the
+At `6069225`, a `text_input(...).single_line()` with a fixed height taller than its line draws the
 line at the top of its content box. `NodeGeom::inset` (`rune-runtime`, `runtime/types/geom.rs`)
 returns the padding-plus-border insets from layout, and the caret, selection, hit testing and paint
 place the line at `top + inset[1]`. A web `<input>` centres its line, so every app has to pad each

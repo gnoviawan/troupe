@@ -1015,7 +1015,7 @@ Every ending of an agent is announced to every connected client, never only to t
 
 `close_session` during a running turn cancels the turn, waits for its terminator, then closes the session, so the turn still ends with exactly one `acp:prompt_complete` followed by `acp:session_closed`. If the agent does not confirm the cancel in time, or does not answer the close within 30 seconds, the host drops the session locally, emits `acp:session_closed`, and replies with an error. A turn that ends only after a later turn of that session began has no `acp:prompt_complete`: the `acp:session_closed` ended it. `delete_agent_session` has the same 30 seconds; without an answer it replies with an error and the session stays.
 
-Until a close or a delete is answered, the session starts no turn (`ACP_TURN_IN_PROGRESS`) and no reopen. `load_session` and `resume_session` fail with `ACP_SESSION_CLOSING: …`, not with `ACP_REOPEN_TURN_ACTIVE: …`: no turn runs, so a client must not attach to one.
+Until a close or a delete is answered, the session starts no turn (`ACP_TURN_IN_PROGRESS`) and no reopen. `load_session` and `resume_session` fail with `ACP_SESSION_CLOSING: …`, not with `ACP_REOPEN_TURN_ACTIVE: …`: no turn runs, so a client must not attach to one. A reopen that is still waiting for the agent when the session is closed fails with the same code.
 
 The host reaps an agent only after `--agent-idle-window-secs` (default 1800) with no host-observed activity: no running turn, no unanswered approval, question or elicitation, no running agent-owned terminal and no reopen in flight. Connections, subscriptions and presence never keep an agent alive, and a disconnect never stops one.
 
@@ -1321,7 +1321,8 @@ refusal keeps the code and message but not `err.details`.
 initial state and as each replacement delta. A run that starts, reaches its chat or
 ends also sends one, so read `crew_routine_runs` again on a delta. Deltas follow a
 change by about 500 ms, and a burst of changes sends one. A member with routines that
-gets another name sends one too, because `proposedBy` holds the name.
+gets another name sends one too, because `proposedBy` holds the name. While the host
+cannot read the routines, the watch is refused with `CREW_ROUTINES_FAILED`; ask again.
 
 #### Event routines (B11b)
 
@@ -1616,6 +1617,8 @@ service). A replayed refusal keeps the code and message but not `err.details`.
 as its initial state and as each replacement delta. Deltas follow a change by about
 500 ms, and a burst of changes sends one. A `holding` that ends by the clock sends
 none, so use its `until`. An answered request changes the offers, so it sends one too.
+While the host can read no member, the watch is refused with `CREW_INITIATIVE_FAILED`; ask
+again. `crew_initiative` without a `memberId` then fails too.
 
 #### Rule offers
 

@@ -354,7 +354,8 @@ enum AcpCommand {
         ask_rules: AskRules,
         /// Ask the agent also when it holds the session live, to give it other
         /// ask rules. Refused with [`ACP_SESSION_WORKING`] while it still does
-        /// something there, and when it no longer holds the session.
+        /// something there, and with a plain message when it no longer holds
+        /// the session.
         reopen_held: bool,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },

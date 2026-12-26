@@ -264,7 +264,7 @@ impl State {
     /// Boot never watches a group.
     pub(crate) fn crew_rooms_tick(&mut self) -> bool {
         if self.session.status != client::link::Status::Live {
-            // The host may come back newer. The client does not repeat a watch that was refused.
+            // The host may come back newer. The client does not repeat a watch the host does not know.
             let rooms = &mut self.crew_ui.rooms;
             let lacks = rooms.unsupported || rooms.no_steps;
             if lacks {

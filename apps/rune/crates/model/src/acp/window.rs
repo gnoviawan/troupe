@@ -122,10 +122,11 @@ impl State {
         }
         // Measured before borrowing mutably: a mutable borrow moves the revision the
         // transcript view caches its rows by.
-        if self.tool_calls.get(session_id).is_some_and(|calls| calls.len() > MAX_LIVE_TOOL_CALLS)
+        let bound = self.tool_call_bound(session_id);
+        if self.tool_calls.get(session_id).is_some_and(|calls| calls.len() > bound)
             && let Some(calls) = self.tool_calls.get_mut(session_id)
         {
-            trim_live_tool_calls(calls);
+            trim_tool_calls(calls, bound);
         }
     }
 
@@ -242,7 +243,11 @@ impl State {
     /// window drops what scrolling up paged in.
     pub(crate) fn clear_session_backfill(&mut self, session_id: &str, fx: &mut Vec<Effect>) {
         self.book.backfill_counts.remove(session_id);
+        let held = self.messages.get(session_id).map(Vec::len);
         self.trim_live_window(session_id, fx);
+        if self.messages.get(session_id).map(Vec::len) != held {
+            self.drop_calls_before_head(session_id);
+        }
     }
 }
 
@@ -250,12 +255,16 @@ impl State {
 /// in-flight call and a subagent dispatch stay; a dropped file-changing call
 /// leaves a summary, and summaries never count toward the bound.
 pub(crate) fn trim_live_tool_calls(calls: &mut Vec<Object>) {
+    trim_tool_calls(calls, MAX_LIVE_TOOL_CALLS);
+}
+
+fn trim_tool_calls(calls: &mut Vec<Object>, bound: usize) {
     let is_summary = |call: &Object| call.get("restoredSummary").is_some_and(super::js::truthy);
     let live = calls.iter().filter(|call| !is_summary(call)).count();
-    if live <= MAX_LIVE_TOOL_CALLS {
+    if live <= bound {
         return;
     }
-    let mut drop = live - MAX_LIVE_TOOL_CALLS;
+    let mut drop = live - bound;
     let mut survivors = Vec::with_capacity(calls.len());
     let mut live_survivors: usize = 0;
     for call in calls.drain(..) {
@@ -278,7 +287,7 @@ pub(crate) fn trim_live_tool_calls(calls: &mut Vec<Object>) {
         live_survivors += 1;
     }
     // More in-flight calls than the bound: keep the newest.
-    let mut excess = live_survivors.saturating_sub(MAX_LIVE_TOOL_CALLS);
+    let mut excess = live_survivors.saturating_sub(bound);
     survivors.retain(|call| {
         if excess == 0 || is_summary(call) {
             return true;
@@ -291,7 +300,7 @@ pub(crate) fn trim_live_tool_calls(calls: &mut Vec<Object>) {
 
 /// `fileChangeSummary`: what the changed files list reads of a dropped
 /// file-changing call, without its diff text.
-fn file_change_summary(call: &Object) -> Option<Object> {
+pub(super) fn file_change_summary(call: &Object) -> Option<Object> {
     let kind = call.get("kind").and_then(Value::as_str)?;
     if !matches!(kind, "edit" | "delete" | "move") {
         return None;
