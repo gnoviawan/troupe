@@ -156,6 +156,6 @@ proptest! {
 /// The bounds are the specified 512 title characters and 8,000 result characters.
 #[test]
 fn the_subagent_bounds_are_512_and_8000_chars() {
-    assert_eq!(super::MAX_DURABLE_CHILD_TITLE_CHARS, SPEC_TITLE_CHARS);
+    assert_eq!(super::MAX_DURABLE_TITLE_CHARS, SPEC_TITLE_CHARS);
     assert_eq!(super::MAX_DURABLE_SUBAGENT_TEXT_CHARS, SPEC_RESULT_CHARS);
 }
