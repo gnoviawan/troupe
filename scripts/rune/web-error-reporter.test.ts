@@ -244,13 +244,13 @@ describe('Rune web error reporter', () => {
     ])
   })
 
-  test('a report kept under an address goes to that address once its computer has a name', async () => {
+  test('a report kept under an address goes to no computer known by its id', async () => {
     const page = openPage()
     page.target('https://lan.example', null)
     page.error('boom')
     page.target('https://lan.example', HEADERS, 'box')
     await page.settle()
-    expect(page.sent.map((sent) => sent.url)).toEqual(['https://lan.example/log/frontend-error'])
+    expect(page.sent).toEqual([])
   })
 
   test('a report older than a week is dropped', async () => {
