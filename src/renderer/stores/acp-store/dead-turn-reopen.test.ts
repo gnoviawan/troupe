@@ -104,6 +104,8 @@ vi.mock('@/lib/api', async (importActual) => {
   }
 })
 
+import type { UserPromptEvent } from '@/lib/acp-api'
+import { loadSessionPayloadTail, type SessionPayload } from '@/lib/acp-history-persistence'
 import type { AcpTransport } from '@/lib/acp-transport'
 import {
   _resetAcpTransportForTests,
@@ -668,6 +670,85 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
     expect(session?.status).toBe('active')
     expect(session?.activeTurn).toBe(true)
     expect(session?.lastError).toBeNull()
+  })
+
+  /** Open `id` while another agent has it; the host's log then reads `log`. */
+  async function openOwnedByOther(
+    id: string,
+    log: Record<string, unknown>,
+    onSubscribe?: () => void
+  ): Promise<FakeTransport> {
+    const idle = trailingUserPayload(id, { turnActive: false })
+    const transport = fakeWebTransport([], { [id]: idle })
+    transport.listAgentDetails = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([ownerSummary(id)])
+    transport.loadSession.mockRejectedValue(
+      new AcpTransportError(
+        'not_implemented',
+        `ACP_SESSION_OWNED_BY_OTHER: session ${id} is owned by live agent agent-owner with a turn in flight`
+      )
+    )
+    transport.subscribeSession.mockImplementation(async () => onSubscribe?.())
+    vi.mocked(loadSessionPayloadTail)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...idle, ...log } as unknown as SessionPayload)
+    _setAcpTransportForTests(transport)
+    await useAcpStore.getState().openHistorySession(id)
+    return transport
+  }
+
+  function promptEvent(sessionId: string): UserPromptEvent {
+    const content = [{ type: 'text' as const, text: 'from the other device' }]
+    return { agentId: 'agent-owner', sessionId, turnId: `${sessionId}-turn`, content }
+  }
+
+  it('a chat whose turn the host still gets ready follows the owner without a turn', async () => {
+    // The turn can be stopped or refused before the agent has it, and nothing
+    // would then end it here.
+    const transport = await openOwnedByOther('s-ready', {})
+
+    const opened = useAcpStore.getState().sessions['s-ready']
+    expect(transport.subscribeSession).toHaveBeenCalledWith('s-ready', 10, true)
+    expect(opened).toMatchObject({ agentId: 'agent-owner', status: 'active', lastError: null })
+    expect(opened?.activeTurn).toBe(false)
+    expect(opened?.openTurnId).toBeNull()
+
+    // The agent has the prompt: now the turn runs, and ends like any other.
+    useAcpStore.getState()._onUserPrompt(promptEvent('s-ready'), 11)
+    expect(useAcpStore.getState().sessions['s-ready']?.activeTurn).toBe(true)
+    useAcpStore.getState()._onPromptComplete(
+      {
+        agentId: 'agent-owner',
+        sessionId: 's-ready',
+        stopReason: 'end_turn',
+        turnId: 's-ready-turn'
+      },
+      12
+    )
+    await flushTurnEnd()
+    expect(useAcpStore.getState().sessions['s-ready']?.activeTurn).toBe(false)
+  })
+
+  it('a prompt that the subscribe replays opens its turn', async () => {
+    await openOwnedByOther('s-replayed', {}, () =>
+      useAcpStore.getState()._onUserPrompt(promptEvent('s-replayed'), 11)
+    )
+    await flushTurnEnd()
+
+    const session = useAcpStore.getState().sessions['s-replayed']
+    expect(session?.activeTurn).toBe(true)
+    expect(session?.openTurnId).toBe('turn:s-replayed-turn')
+  })
+
+  it("a turn that is open in the host's log shows as running", async () => {
+    const { metadata } = trailingUserPayload('s-running', { turnActive: true })
+    await openOwnedByOther('s-running', { metadata })
+
+    const session = useAcpStore.getState().sessions['s-running']
+    expect(session?.agentId).toBe('agent-owner')
+    expect(session?.activeTurn).toBe(true)
   })
 
   it('owner dying during the capability wait clears the turn instead of attaching to a corpse', async () => {

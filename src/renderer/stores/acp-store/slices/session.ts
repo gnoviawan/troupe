@@ -276,13 +276,17 @@ function scheduleReplayEnd(
  * `session/resume` are rejected by the single-owner guard while that turn is
  * active; the second-client path is subscribe/replay (web) or accepting the
  * already-broadcast events (desktop, which has no `subscribeSession`).
+ *
+ * With `running` false the chat follows its agent without a turn; a prompt that
+ * the agent gets then opens the turn.
  */
 async function attachLiveTurn(
   set: TurnEndSetter,
   id: SessionId,
   agentId: AgentId,
   payload: SessionPayload | null,
-  reopenGeneration: number
+  reopenGeneration: number,
+  running = true
 ): Promise<void> {
   const watermark = payload ? Math.max(payload.metadata.lastSeq ?? 0, maxPayloadSeq(payload)) : 0
   // The payload only summarizes the open turn's tool calls, while the relay
@@ -311,10 +315,15 @@ async function attachLiveTurn(
           ...session,
           agentId,
           status: 'active',
-          ...plainLastError(null),
-          replaying: 'streaming',
-          activeTurn: true,
-          openTurnId: session.openTurnId ?? 'turn:live'
+          ...(running
+            ? {
+                ...plainLastError(null),
+                replaying: 'streaming' as const,
+                activeTurn: true,
+                openTurnId: session.openTurnId ?? 'turn:live'
+              }
+            : // A prompt replayed in a replay window would not open its turn.
+              { replaying: null })
         }
       }
     }
@@ -323,13 +332,13 @@ async function attachLiveTurn(
   void logFrontendError({
     level: 'info',
     source: 'acp.attachLiveTurn',
-    message: `Attaching to live turn for session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
+    message: `Attaching to ${running ? 'live turn for' : 'the agent of'} session ${id} via subscribe/replay instead of resume/load (cursor ${cursor}, history watermark ${watermark})`
   })
   try {
     if (transport.subscribeSession) {
       await transport.subscribeSession(id, cursor, true)
     }
-    if (!isCurrentSessionReopen(id, reopenGeneration)) return
+    if (!running || !isCurrentSessionReopen(id, reopenGeneration)) return
     set((s) => ({ sessions: withSessionActive(s.sessions, id) }))
     scheduleReplayEnd(set, id, reopenGeneration)
   } catch (err) {
@@ -346,6 +355,17 @@ async function attachLiveTurn(
     }
     throw err
   }
+}
+
+/**
+ * Whether the host's log of the chat ends on an open turn now. True when it
+ * cannot be read: the caller was refused because of a turn.
+ */
+async function hostLogHasOpenTurn(id: SessionId): Promise<boolean> {
+  const now = await loadSessionPayloadTail(id).catch(() => null)
+  if (!now) return true
+  const { status, turnActive } = now.metadata
+  return status === 'active' && deriveOpenTurn(now.messages, turnActive) !== null
 }
 
 /**
@@ -841,11 +861,14 @@ async function openHistorySessionInner(
   // restored transcript sort after it (nextSeq() returns > max restored seq).
   rebaseSeqCounter(payloadSeqFloor(payload))
 
-  // The host refused a reopen naming a DIFFERENT live owner mid-turn
-  // (`ACP_SESSION_OWNED_BY_OTHER` — in-band proof the turn lives). The
-  // adoption listing above raced the owner's registration; re-list now,
-  // adopt the named owner, and attach. Only a still-unlisted owner falls
-  // through to the caller's resume-error surface.
+  // The host refused a reopen naming a DIFFERENT live owner with a turn
+  // (`ACP_SESSION_OWNED_BY_OTHER`). The adoption listing above raced the
+  // owner's registration; re-list now, adopt the named owner, and attach. Only
+  // a still-unlisted owner falls through to the caller's resume-error surface.
+  //
+  // The host also refuses while it still gets the turn ready, and that turn can
+  // be stopped or refused before the agent has it. Nothing says so here, so the
+  // chat shows a turn only once the host's log has its prompt.
   const attachAfterOwnedByOther = async (err: unknown): Promise<boolean> => {
     if (!isSessionOwnedByOtherError(err) || !meta.agentConfigId || !meta.cwd) return false
     const { adopted } = await adoptHostOwnedAgent(set, id, meta.agentConfigId, meta.cwd, {
@@ -856,12 +879,22 @@ async function openHistorySessionInner(
     })
     if (!adopted) return false
     if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
+    // Before the log is read: a prompt event that lands after the read must
+    // find a live chat, or it opens no turn.
+    set((s) => {
+      const session = s.sessions[id]
+      if (!session) return {}
+      const live = { ...session, agentId: adopted, status: 'active' as const, replaying: null }
+      return { sessions: { ...s.sessions, [id]: live } }
+    })
+    const running = await hostLogHasOpenTurn(id)
+    if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
     void logFrontendError({
       level: 'info',
       source: 'acp.openHistorySession',
-      message: `Session ${id} is owned by live agent ${adopted} with a turn in flight; attaching instead of failing the reopen`
+      message: `Session ${id} is owned by live agent ${adopted} with a turn ${running ? 'in flight' : 'not yet in its log'}; attaching instead of failing the reopen`
     })
-    await attachLiveTurn(set, id, adopted, payload, reopenGeneration)
+    await attachLiveTurn(set, id, adopted, payload, reopenGeneration, running)
     return true
   }
 
