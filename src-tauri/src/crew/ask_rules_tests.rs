@@ -579,6 +579,32 @@ async fn a_turn_does_not_start_before_an_older_reopen_is_over() {
     crew.stop_agents().await;
 }
 
+/// The agent closes the chat first and answers the host's own reopen after it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_closed_during_a_reopen_stays_closed() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let late = [("MOCK_RESUME_LATE", "1")];
+    let chat = crew.hire("rules-closed", &late, |_| {}).await;
+    let agent = crew.agent(&chat).await;
+    let acp = &crew.host.acp;
+    let closes = async {
+        soon(async || crew.opened().len() == 2).await;
+        acp.close_session(&agent, chat.clone()).await.unwrap();
+        assert_eq!(acp.owns_session(&agent, chat.clone()).await, Ok(false));
+        // The mock answers the first reopen once it has answered another one.
+        let other = SessionId("another-chat".to_string());
+        let opens = acp.resume_session(&agent, other, crew.host.cwd(), Vec::new(), None);
+        opens.await.unwrap();
+    };
+    let reopens = acp.hold_ask_rules(&agent, &chat, AskRules::NoTimers);
+    let (held, ()) = tokio::join!(reopens, closes);
+    assert_eq!(held, Err(NoAskRules::Reopening));
+    assert_eq!(acp.owns_session(&agent, chat.clone()).await, Ok(false));
+    crew.stop_agents().await;
+}
+
 /// The reopen of a stopped turn leaves the chat in the agent's own mode. The
 /// next turn sets the one it had, also when it cannot reopen the chat itself.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
