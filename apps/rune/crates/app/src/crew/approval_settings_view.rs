@@ -27,6 +27,20 @@ fn words(phone: bool, weight: f32) -> rune::TextStyle {
     if phone { sans(15.0, weight, 20.0) } else { sans(12.0, weight, 16.0) }
 }
 
+/// What the rules are, and whom turning one off does not make ask everywhere.
+fn rules_note(s: &State) -> String {
+    let has_rule = |id: &str| s.crew_ui.approval_settings.shown_rules().any(|(rule, _)| rule.member_id == id);
+    let free: Vec<&str> =
+        s.crew.members.iter().filter(|m| m.just_does_it() && has_rule(&m.id)).map(|m| m.name.as_str()).collect();
+    let mut note = "Things you told a member to just do. Turn one off and they ask again next time.".to_owned();
+    if !free.is_empty() {
+        let names = model::crew_room_words::name_list(&free);
+        let (are, ask) = if free.len() == 1 { ("is", "asks") } else { ("are", "ask") };
+        note.push_str(&format!(" {names} {are} on \"Just do it\" and {ask} only in groups that ask first."));
+    }
+    note
+}
+
 pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
     let mut page = col().w_full().max_w(900.0);
@@ -47,7 +61,7 @@ pub(super) fn pane(s: &State, t: &'static Tokens, phone: bool) -> El {
             phone,
             "Without asking",
             count,
-            "Things you told a member to just do. Turn one off and they ask again next time.",
+            &rules_note(s),
             rules_card(s, t, phone),
         ))
         .child(section(

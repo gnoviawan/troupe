@@ -55,8 +55,10 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
     };
     let mut note = format!("What {name} does without asking. Turn one off and they ask again next time.");
     if m.just_does_it() {
-        note = format!("What {name} does without asking. While \"Just do it\" is on, turning one off does not make them ask.");
-        let words = format!("\"Just do it\" lets {name} act without asking, with a rule or without");
+        note = format!(
+            "What {name} does without asking. Turn one off and {name} asks again in groups that ask first. Elsewhere \"Just do it\" still lets them act."
+        );
+        let words = format!("\"Just do it\" lets {name} act without asking, except in groups that ask first");
         let brain = button("Open Brain", "crew-own-brain", |s| s.select_about_tab(AboutTab::Brain));
         rows.insert(0, form_rows::line(t, &words, phone).key("crew-own-just-do-it").child(brain));
     }

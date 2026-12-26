@@ -58,6 +58,9 @@ fn offer_row(s: &State, t: &'static Tokens, offered: &OfferRow, m: &CrewMemberVi
     let said = match &offered.stand {
         Stand::Open { .. } | Stand::Sending(..) => offer.question(name),
         Stand::Allowed => format!("Done. You can stop this in About {name}."),
+        Stand::Asking if m.just_does_it() => {
+            format!("With \"Just do it\" on, {name} asks only in groups that ask first.")
+        }
         Stand::Asking => format!("{name} goes on asking."),
         Stand::Gone if allowed => {
             format!("{name} does this without asking now. You can stop it in About {name}.")

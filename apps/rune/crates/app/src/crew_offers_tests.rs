@@ -377,15 +377,15 @@ fn a_member_on_just_do_it_is_never_said_to_ask_again() {
         update(&mut rt, |s| s.stop_allowing("r"));
         update(&mut rt, |s| answer(s, ENABLE, Ok(json!({"rules": [rule(false)]}))));
         let toast = rt.state.toasts.visible()[0].clone();
-        assert_eq!(toast.title, "Leo still acts without asking");
-        assert!(toast.description.is_some_and(|words| words.contains("under Brain")));
+        assert_eq!(toast.title, "Leo may still act without asking");
+        assert!(toast.description.is_some_and(|words| words.contains("under Brain. Leo now asks only in groups that ask first")));
         tap_settled(&mut rt, "crew-done-more-r");
-        assert!(says(&rt, "Stopped, but \"Just do it\" still lets Leo act.") && !says(&rt, "asks again"));
+        assert!(says(&rt, "Stopped. With \"Just do it\" on, Leo asks only in groups that ask first.") && !says(&rt, "asks again"));
         tap_settled(&mut rt, "crew-done-menu-item3");
         assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
 
         update(&mut rt, |s| s.open_member_initiative("leo"));
-        assert!(!says(&rt, "they ask again next time") && says(&rt, "turning one off does not make them ask"));
+        assert!(!says(&rt, "they ask again next time") && says(&rt, "Leo asks again in groups that ask first"));
         update(&mut rt, |s| {
             s.crew_rules_learned(&json!({"rules": []}));
         });
@@ -432,4 +432,33 @@ fn the_same_computer_keeps_an_answer_on_its_way_and_another_one_starts_empty() {
     s.crew.host = Some("another-computer".into());
     s.begin();
     assert!(s.crew_ui.offers.rows.is_empty() && s.crew_ui.done.groups.is_empty());
+}
+
+#[test]
+fn keep_asking_and_settings_say_where_a_member_on_just_do_it_still_asks() {
+    let mut s = today(&[offer("a", 9)]);
+    just_does_it(&mut s);
+    s.crew_rules_learned(&json!({"rules": [rule(true)]}));
+    let mut rt = open(s, TALL[0]);
+    tap(&mut rt, "crew-offer-keep-a");
+    update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
+    assert_eq!(title(&rt, "a"), "With \"Just do it\" on, Leo asks only in groups that ask first.");
+    let words = "Leo is on \"Just do it\" and asks only in groups that ask first.";
+    update(&mut rt, State::open_crew_approvals);
+    assert!(says(&rt, words));
+    update(&mut rt, |s| s.crew.members.iter_mut().for_each(|m| drop(m.rest.remove("approvals"))));
+    assert!(!says(&rt, words) && says(&rt, "they ask again next time"));
+}
+
+#[test]
+fn another_computer_is_not_opened_over_a_yes_without_a_word() {
+    let mut s = today(&[offer("a", 9)]);
+    assert!(!s.crew_has_unanswered());
+    s.answer_offer("a", Answer::Accept);
+    assert!(s.crew_has_unanswered(), "on its way");
+    answer(&mut s, ANSWER, Err((CLOSED, "")));
+    assert!(s.crew_has_unanswered(), "lost, so it may have arrived");
+    s.answer_offer("a", Answer::Accept);
+    answer(&mut s, ANSWER, Ok(json!({"rule": rule(true)})));
+    assert!(!s.crew_has_unanswered());
 }

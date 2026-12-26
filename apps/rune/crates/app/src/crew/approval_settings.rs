@@ -287,8 +287,10 @@ impl State {
         let Some(m) = rule.and_then(|rule| self.crew.members.iter().find(|m| m.id == rule.member_id)) else { return };
         let name = &m.name;
         let (words, detail) = if m.just_does_it() {
-            let detail = format!("\"Just do it\" is on in About {name}, under Brain. Pick \"Ask me first\" there.");
-            (format!("{name} still acts without asking"), Some(detail))
+            let detail = format!(
+                "\"Just do it\" is on in About {name}, under Brain. {name} now asks only in groups that ask first."
+            );
+            (format!("{name} may still act without asking"), Some(detail))
         } else {
             (format!("{name} asks again from now on"), None)
         };

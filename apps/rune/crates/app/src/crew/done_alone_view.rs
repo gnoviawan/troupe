@@ -153,7 +153,9 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
     // The row has the rule's label, which can be the one request it was made from.
     let covers = || settings.rules.iter().find(|rule| Some(&rule.id) == group.rule_id.as_ref())?.covers();
     let note = match (&group.rule_id, &stops) {
-        (Some(_), None) if m.just_does_it() => Some(format!("Stopped, but \"Just do it\" still lets {} act.", m.name)),
+        (Some(_), None) if m.just_does_it() => {
+            Some(format!("Stopped. With \"Just do it\" on, {} asks only in groups that ask first.", m.name))
+        }
         (Some(_), None) => Some(format!("Stopped. {} asks again.", m.name)),
         _ => covers(),
     };

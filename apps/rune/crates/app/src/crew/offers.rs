@@ -66,6 +66,11 @@ pub(crate) struct OffersUi {
 }
 
 impl OffersUi {
+    /// An answer is on the wire, or the link lost it.
+    pub fn unanswered(&self) -> bool {
+        self.rows.iter().any(|row| matches!(row.stand, Stand::Sending(..) | Stand::Open { lost: Some(_), .. }))
+    }
+
     fn row(&mut self, id: &str) -> Option<&mut OfferRow> {
         self.rows.iter_mut().find(|row| row.offer.id == id)
     }
