@@ -11,7 +11,7 @@ use crate::State;
 use crate::composer::Host;
 use crate::launch_claim_tests::{calls, ready};
 use crate::settings_troupe_connect::{CROSS_HOST_INTENT_TTL_S, WaitingWorkspaceLaunch};
-use crate::settings_troupe_connect_tests::{launcher_text, toast_titles, with_remote_fleet_target};
+use crate::settings_troupe_connect_tests::{launcher_text, toast_titles, with_remote_fleet_target, without_folder};
 use crate::tests::read_reply;
 
 fn waiting_launch_into(s: &mut State, project: &str, path: &str, deadline: f64) {
@@ -147,6 +147,46 @@ fn a_send_to_another_computer_starts_there_and_leaves_this_one_as_it_was() {
     let here = &s.fleet.parked[LOCAL_HOST_ID];
     assert!(calls(here, WsRequestType::SpawnAgent).is_empty());
     assert_eq!(here.active_project().map(|p| p.id.as_str()), Some("p-a"));
+}
+
+#[test]
+fn a_send_from_another_computer_leaves_the_launcher_there_as_it_was() {
+    let mut s = aimed_at_a_ready_computer();
+    let launcher = Host::Launcher("p-a".into());
+    let picks = ("cfg-a".to_owned(), json!({ "modelId": "opus" }));
+    let there = s.fleet.parked.get_mut("host-remote-3").unwrap();
+    there.draft_mut(&launcher).edit.insert("not sent yet");
+    there.session.composer.selector.launcher_picks.insert(launcher.clone(), picks.clone());
+
+    send_and_tick(&mut s, "p-a");
+    s.troupe_connect_cross_host_tick(1.0);
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));
+    s.launch_created("agent-1".into(), Vec::new(), Ok(Some(json!({ "sessionId": "chat-new" }))));
+    s.flush_chat();
+
+    assert_eq!(launcher_text(&s, "p-a"), "not sent yet");
+    assert_eq!(s.session.composer.selector.launcher_picks.get(&launcher), Some(&picks));
+    let (_, prompt) = calls(&s, WsRequestType::SendPrompt).pop().expect("the new chat's first prompt");
+    assert!(prompt.to_string().contains("ship it"), "{prompt}");
+}
+
+/// The chat starts in a project whose workspace is still being read when the user goes back.
+#[test]
+fn a_send_goes_on_after_the_user_leaves_its_computer() {
+    let mut s = aimed_at_a_ready_computer();
+    without_folder(s.fleet.parked.get_mut("host-remote-3").unwrap(), &["p-a"]);
+    send_and_tick(&mut s, "p-a");
+    s.troupe_connect_cross_host_tick(1.0);
+    assert!(calls(&s, WsRequestType::SpawnAgent).is_empty(), "the launch waits for its workspace");
+
+    s.switch_host(LOCAL_HOST_ID);
+    let there = s.fleet.parked.get_mut("host-remote-3").unwrap();
+    for _ in 0..2 {
+        let (read, _) = calls(there, WsRequestType::StoreRead).pop().expect("a workspace read");
+        there.apply(read_reply(read, Value::Null));
+    }
+
+    assert_eq!(calls(there, WsRequestType::SpawnAgent).len(), 1);
 }
 
 #[test]

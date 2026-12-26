@@ -1127,7 +1127,7 @@ pub(crate) fn arrived_with(s: &mut crate::State, intent: crate::settings_troupe_
     s.troupe_connect.cross_host_intent = Some(intent);
 }
 
-fn without_folder(s: &mut crate::State, ids: &[&str]) {
+pub(crate) fn without_folder(s: &mut crate::State, ids: &[&str]) {
     for p in s.session.projects.store.projects.iter_mut().filter(|p| ids.contains(&p.id.as_str())) {
         p.path = None;
     }

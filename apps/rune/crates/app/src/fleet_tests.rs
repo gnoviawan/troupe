@@ -239,11 +239,11 @@ fn a_parked_relay_host_drops_its_connect_header_after_a_sign_out_elsewhere() {
     assert_eq!(s.session.host.as_ref().unwrap().relay_auth(), None);
 }
 
-/// This computer, ready to launch, with a Send to `acme/new-service` waiting for
+/// The computer `host_id`, ready to launch, with a Send to `acme/new-service` waiting for
 /// its repository token.
-fn launching_repo_prep() -> (State, u64) {
+fn launching_repo_prep(host_id: &str) -> (State, u64) {
     let mut s = crate::launch_claim_tests::ready();
-    s.host_switcher.active_host_id = LOCAL_HOST_ID.to_owned();
+    s.host_switcher.active_host_id = host_id.to_owned();
     s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
     s.troupe_connect.model.composer_target_repo =
         Some(crate::settings_troupe_connect_tests::sample_repo("acme/new-service"));
@@ -257,7 +257,7 @@ fn launching_repo_prep() -> (State, u64) {
 
 #[test]
 fn a_repository_launch_stays_with_the_computer_that_started_it() {
-    let (mut s, seq) = launching_repo_prep();
+    let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
 
     s.focus(fresh("host-b"));
 
@@ -270,7 +270,7 @@ fn a_repository_launch_stays_with_the_computer_that_started_it() {
 fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
     use crate::settings_troupe_connect::ConnectFetch;
     use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
-    let (mut s, seq) = launching_repo_prep();
+    let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
     s.focus(fresh("host-b"));
     let sent_before = s.troupe_connect.sent.len();
 
@@ -292,6 +292,27 @@ fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
     let (tag, _) = s.troupe_connect.sent[sent_before..].last().expect("ensure-repo request");
     assert_eq!(*tag, ConnectFetch::EnsureRepoLaunch { seq });
     assert!(crate::settings_troupe_connect_api::drain_inbox(&s.troupe_connect.inbox).is_empty());
+}
+
+/// Launch numbers count per computer, so two computers can launch one repository under the same.
+#[test]
+fn a_repository_token_goes_to_the_computer_that_asked_for_it() {
+    use crate::settings_troupe_connect_api::{drain_inbox, push_inbox};
+    let asked = |s: &State| s.troupe_connect.sent_control.last().expect("a token request").ask.clone();
+    let (mut s, _) = launching_repo_prep(LOCAL_HOST_ID);
+    let (there, _) = launching_repo_prep("host-b");
+    let (here_asked, there_asked) = (asked(&s), asked(&there));
+    s.focus(there);
+    for (ask, token) in [(here_asked, "for this computer"), (there_asked.clone(), "for host-b")] {
+        push_inbox(&s.troupe_connect.inbox, None, (ask, Ok(serde_json::json!({ "token": token }))));
+    }
+
+    s.tick_parked(1.0);
+
+    let (_, ensure) = s.troupe_connect.sent.last().expect("the parked computer's ensure-repo request");
+    assert_eq!(ensure.body.as_ref().map(|b| b["ephemeralCloneToken"].clone()), Some("for this computer".into()));
+    let left: Vec<_> = drain_inbox(&s.troupe_connect.inbox).into_iter().map(|(ask, _)| ask).collect();
+    assert_eq!(left, [there_asked], "the shown computer's own tick takes its reply");
 }
 
 #[test]
