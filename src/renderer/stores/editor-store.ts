@@ -466,37 +466,30 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         // save's precondition.
         const savedHash = file.tracksHash ? sha256Hex(snapshotContent) : undefined
 
+        // The tab closed while this save was on the way, and the file is open
+        // again: that tab has the text from before the save. The mounted editor
+        // hands over what was typed there since.
+        const reopened = get().openFiles.get(path)?.operationStatus === 'idle'
+        const handedOver =
+          reopened &&
+          (await flushEditorContent(path).then(
+            () => true,
+            () => false
+          ))
+
         const updatedFiles = new Map(get().openFiles)
         const current = updatedFiles.get(path)
         if (current?.kind !== 'text') return false
 
         // Only mark clean if buffer hasn't changed since the snapshot
-        const bufferUnchanged = current.content === snapshotContent
-        // The tab closed while this save was on the way, and the file is open
-        // again: that tab has the text from before the save and nothing of its
-        // own. The disk has the news.
-        if (
-          current.operationStatus !== 'saving' &&
-          !fileNeedsAttention(current) &&
-          !bufferUnchanged
-        ) {
-          markEditorSelfSave(path)
-          scheduleGitStatusRefreshForPath(path)
-          logSaveBoundary(path, snapshotContent.length, 'saved')
-          await get().reloadFile(path)
-          const read = get().openFiles.get(path)
-          if (read?.kind === 'text' && !read.isDirty && read.content === current.content) {
-            // The read failed: nothing else says that this text is old.
-            set((state) => ({
-              openFiles: new Map(state.openFiles).set(path, { ...read, externalConflict: true })
-            }))
-            notifyExternalChange(path)
-          }
-          return true
-        }
+        const bufferUnchanged =
+          current.content === snapshotContent ||
+          // Nothing of its own: it takes what the disk holds now.
+          (handedOver && current.operationStatus === 'idle' && !fileNeedsAttention(current))
         updatedFiles.set(path, {
           ...current,
-          originalContent: current.content,
+          ...(bufferUnchanged ? { content: snapshotContent } : {}),
+          originalContent: bufferUnchanged ? snapshotContent : current.content,
           isDirty: !bufferUnchanged,
           lastModified: Date.now(),
           operationStatus: 'saved',

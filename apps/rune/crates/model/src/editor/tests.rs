@@ -385,22 +385,35 @@ fn earlier_save(docs: &mut Docs, content: &str) -> Vec<Effect> {
 }
 
 #[test]
-fn a_reopened_file_that_cannot_be_read_again_says_that_the_disk_changed() {
-    let mut docs = Docs::default();
-    open(&mut docs, None, read("old", 1.0));
-    assert!(earlier_save(&mut docs, "new").contains(&Effect::Read { path: PATH.into() }));
-    let lost = || Err(("READ_ERROR".to_owned(), "gone".to_owned()));
-    let fx = step(&mut docs, Event::Loaded { path: PATH.into(), result: lost() }, 10.0);
-    assert!(fx.contains(&Effect::ExternalChange { path: PATH.into() }), "{fx:?}");
-    let fx = step(&mut docs, Event::Refreshed { path: PATH.into(), result: lost() }, 11.0);
-    assert!(!fx.contains(&Effect::ExternalChange { path: PATH.into() }), "once is enough: {fx:?}");
+fn a_reopened_file_takes_what_an_earlier_save_put_on_the_disk() {
+    for lost_reply in [false, true] {
+        let mut docs = Docs::default();
+        open(&mut docs, None, read("old", 1.0));
+        let fx = if lost_reply {
+            let result = Err(("NETWORK_ERROR".to_owned(), "lost".to_owned()));
+            step(&mut docs, Event::Written { path: PATH.into(), content: "new".into(), result }, 9.0);
+            step(&mut docs, Event::ReadBack { path: PATH.into(), content: "new".into(), disk: Some("new".into()) }, 9.0)
+        } else {
+            earlier_save(&mut docs, "new")
+        };
+        assert!(fx.contains(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "{fx:?}");
+        let doc = &docs.docs[PATH];
+        assert_eq!((doc.editor.text().as_str(), doc.is_dirty()), ("new", false));
+        assert_eq!(doc.hash.as_deref(), Some(sha256_hex("new").as_str()), "the next save checks against it");
+    }
 }
 
 #[test]
-fn an_earlier_save_leaves_an_unresolved_draft_alone() {
+fn an_earlier_save_leaves_edits_and_an_unresolved_draft_alone() {
+    let mut docs = Docs::default();
+    open(&mut docs, None, read("old", 1.0));
+    type_text(&mut docs, "er");
+    earlier_save(&mut docs, "new");
+    let doc = &docs.docs[PATH];
+    assert_eq!((doc.editor.text().as_str(), doc.is_dirty()), ("older", true));
+
     let mut docs = Docs::default();
     open(&mut docs, Some(Draft { content: "draft".into(), saved_at: 1.0 }), read("old", 5.0));
-    assert!(docs.docs[PATH].draft_conflict.is_some());
     let fx = earlier_save(&mut docs, "new");
     assert!(!fx.contains(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "a clean save drops the kept draft: {fx:?}");
     assert!(docs.docs[PATH].draft_conflict.is_some());

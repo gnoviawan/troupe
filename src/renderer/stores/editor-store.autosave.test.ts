@@ -10,13 +10,10 @@ vi.mock('@/lib/api', () => ({
   }
 }))
 
-vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { warning: vi.fn(), error: vi.fn() }) }))
-
 vi.mock('@/lib/editor-content-flush', () => ({
   flushEditorContent: vi.fn()
 }))
 
-import { toast } from 'sonner'
 import { filesystemApi } from '@/lib/api'
 import { cancelAllAutoSaves } from '@/lib/editor-auto-save'
 import { flushEditorContent } from '@/lib/editor-content-flush'
@@ -108,7 +105,7 @@ describe('editor-store auto-save wiring (GH-539)', () => {
     await useEditorStore.getState().openFile(path)
     expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({ content: 'original' })
 
-    read('edited')
+    vi.mocked(filesystemApi.readFile).mockClear()
     land()
     await vi.advanceTimersByTimeAsync(10_000)
     expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
@@ -116,9 +113,10 @@ describe('editor-store auto-save wiring (GH-539)', () => {
       isDirty: false
     })
     expect(filesystemApi.writeFile).toHaveBeenCalledTimes(1)
+    expect(filesystemApi.readFile).not.toHaveBeenCalled()
   })
 
-  it('says that the disk changed when a reopened file cannot be read again', async () => {
+  it('keeps what is being typed in a reopened file when the earlier save lands', async () => {
     setAutoSave(true, 500)
     let land: () => void = () => {}
     vi.mocked(filesystemApi.writeFile).mockReturnValue(
@@ -129,18 +127,38 @@ describe('editor-store auto-save wiring (GH-539)', () => {
     useEditorStore.getState().updateContent(path, 'edited')
     await vi.advanceTimersByTimeAsync(500)
     seedOpenFile()
-    vi.mocked(filesystemApi.readFile).mockResolvedValue({
-      success: false,
-      error: 'gone',
-      code: 'READ_ERROR'
-    } as never)
+    setAutoSave(false)
+    // The mounted editor hands its text to the store a moment after the keys.
+    vi.mocked(flushEditorContent).mockImplementation(async () => {
+      useEditorStore.getState().updateContent(path, 'original and more')
+    })
+    land()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
+      content: 'original and more',
+      isDirty: true
+    })
+  })
+
+  it('keeps a reopened file as it is when its editor cannot hand over its text', async () => {
+    setAutoSave(true, 500)
+    let land: () => void = () => {}
+    vi.mocked(filesystemApi.writeFile).mockReturnValue(
+      new Promise((resolve) => {
+        land = () => resolve({ success: true, data: undefined })
+      })
+    )
+    useEditorStore.getState().updateContent(path, 'edited')
+    await vi.advanceTimersByTimeAsync(500)
+    seedOpenFile()
+    setAutoSave(false)
+    vi.mocked(flushEditorContent).mockRejectedValue(new Error('not ready'))
     land()
     await vi.advanceTimersByTimeAsync(10_000)
     expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
       content: 'original',
-      externalConflict: true
+      isDirty: true
     })
-    expect(toast).toHaveBeenCalledWith('File changed externally', expect.anything())
   })
 
   it('leaves an unresolved draft of a reopened file alone when the earlier save lands', async () => {
@@ -160,12 +178,13 @@ describe('editor-store auto-save wiring (GH-539)', () => {
       return { openFiles: new Map(state.openFiles).set(path, { ...file, draftConflict } as never) }
     })
     vi.mocked(filesystemApi.readFile).mockClear()
-    vi.mocked(toast).mockClear()
     land()
     await vi.advanceTimersByTimeAsync(10_000)
-    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({ draftConflict })
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
+      content: 'original',
+      draftConflict
+    })
     expect(filesystemApi.readFile).not.toHaveBeenCalled()
-    expect(toast).not.toHaveBeenCalled()
   })
 
   it('does not auto-save when the setting is disabled', async () => {

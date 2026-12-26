@@ -215,3 +215,25 @@ fn a_reload_drops_folds() {
     });
     assert!(e.panes[path].closed.is_empty());
 }
+
+#[test]
+fn an_earlier_tabs_save_that_replaces_the_text_opens_the_folds() {
+    let path = "/p/src/app.ts";
+    let mut e = loaded(path, TWO);
+    let written = |content: &str| Event::Written {
+        path: path.to_owned(),
+        content: content.to_owned(),
+        result: Ok(()),
+    };
+    e.toggle_fold(path, 3);
+    e.step(written(TWO));
+    assert!(
+        e.panes[path].closed.contains(&3),
+        "the text stays, and so does the fold"
+    );
+    e.step(written("fn b() {\n  y\n}\n"));
+    assert!(
+        e.panes[path].closed.is_empty(),
+        "line 3 is another line now"
+    );
+}

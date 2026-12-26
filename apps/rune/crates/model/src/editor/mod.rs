@@ -125,8 +125,6 @@ pub struct Doc {
     pub load: Load,
     /// A write is in flight with this content.
     pub saving: Option<String>,
-    /// The disk has newer text than this buffer, and a read for it is on the way.
-    stale: bool,
     /// A save asked for while a write was in flight or the read was loading: it runs once
     /// that lands, against the buffer as it is then (`savesInFlight`).
     pub queued: bool,
@@ -160,7 +158,6 @@ impl Doc {
             modified_at: 0.0,
             load: Load::Loading,
             saving: None,
-            stale: false,
             queued: false,
             draft_conflict: None,
             external_conflict: false,
@@ -324,14 +321,15 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             };
             match result {
                 // A tab closed while its save was on the way and opened again: this one has the
-                // text from before that save, and nothing of its own. The disk has the news.
+                // text from before that save, and nothing of its own. It takes what the disk
+                // holds now.
                 Ok(()) if doc.load == Load::Ready && doc.saving.is_none() && !doc.needs_attention() && doc.disk_text() != content => {
-                    doc.stale = true;
-                    vec![
-                        log(Level::Info, format!("editor reads {} again: an earlier tab's save landed", name(&path))),
-                        Effect::Saved { path: path.clone(), clean: true, wrote: true },
-                        Effect::Read { path },
-                    ]
+                    doc.load = Load::Loading;
+                    doc.external_conflict = false;
+                    let content_hash = Some(sha256_hex(&content));
+                    let mut fx = load(doc, Read { content, modified_at: now, content_hash });
+                    fx.push(Effect::Saved { path, clean: true, wrote: true });
+                    fx
                 }
                 Ok(()) => written(doc, &content, now),
                 // The host may or may not have applied it (`UNCERTAIN_WRITE_CODES`): a checked
@@ -357,7 +355,7 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                 return Vec::new();
             };
             if disk.as_deref() == Some(content.as_str()) {
-                written(doc, &content, now)
+                step(docs, Event::Written { path, content, result: Ok(()) }, now)
             } else {
                 // The disk may have changed since the user chose Overwrite, so the next save
                 // checks it again.
@@ -399,13 +397,7 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                     load(doc, read)
                 }
                 Err((code, message)) => {
-                    let mut fx = vec![log(Level::Warn, format!("editor refresh of {} failed ({code}): {message}", name(&path)))];
-                    // Nothing else says that this text is old.
-                    if std::mem::take(&mut doc.stale) {
-                        doc.external_conflict = true;
-                        fx.push(Effect::ExternalChange { path });
-                    }
-                    fx
+                    vec![log(Level::Warn, format!("editor refresh of {} failed ({code}): {message}", name(&path)))]
                 }
             }
         }
@@ -419,7 +411,7 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             };
             doc.path.clone_from(&to);
             // Its read answers for the old path, where no file is open any more.
-            let loading = doc.load == Load::Loading || doc.stale;
+            let loading = doc.load == Load::Loading;
             docs.docs.insert(to.clone(), doc);
             if loading { vec![Effect::Read { path: to }] } else { Vec::new() }
         }
@@ -437,7 +429,6 @@ fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
     if reloading {
         doc.editor.apply(troupe_editor::Command::Select(caret), 0.0);
     }
-    doc.stale = false;
     doc.saved = doc.editor.rope().clone();
     doc.hash = read.content_hash;
     doc.overwrite = false;
