@@ -614,6 +614,24 @@ fn cancelling_an_approval_goes_back_to_the_computer_shown_before() {
     assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID, "never back to an approval that was cancelled");
 }
 
+/// Settings, where Open is, shows This computer over the computer it was opened on.
+#[test]
+fn cancelling_an_approval_asked_for_in_settings_goes_back_to_the_computer_behind_it() {
+    for (opened, back) in [("host-b", "host-a"), ("host-a", LOCAL_HOST_ID)] {
+        let mut s = with_host_b_live();
+        s.connect_parked("host-a");
+        s.switch_host("host-a");
+        s.open_settings(None);
+        assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+        open(&mut s, opened);
+        assert_eq!(s.host_switcher.active_host_id, opened);
+
+        s.cancel_pending_device();
+
+        assert_eq!(s.host_switcher.active_host_id, back);
+    }
+}
+
 #[test]
 fn a_parked_host_starts_with_the_windows_notification_preference() {
     let mut s = shown(LOCAL_HOST_ID);

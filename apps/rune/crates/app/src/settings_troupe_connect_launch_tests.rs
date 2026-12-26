@@ -170,6 +170,22 @@ fn a_send_from_another_computer_leaves_the_launcher_there_as_it_was() {
     assert!(prompt.to_string().contains("ship it"), "{prompt}");
 }
 
+/// A quick chat and the SSH workspace cover the project's tabs, where the chat of a Send opens.
+#[test]
+fn a_send_leaves_the_view_that_was_open_on_its_computer() {
+    let mut s = aimed_at_a_ready_computer();
+    let there = s.fleet.parked.get_mut("host-remote-3").unwrap();
+    there.open_new_quick_chat("test");
+    there.ssh.model.workspace_open = true;
+
+    send_and_tick(&mut s, "p-a");
+    s.troupe_connect_cross_host_tick(1.0);
+
+    assert!(s.session.composer.launching.is_some(), "the launch started");
+    assert_eq!(s.new_chat.quick, None);
+    assert!(!s.ssh.model.workspace_open);
+}
+
 /// The chat starts in a project whose workspace is still being read when the user goes back.
 #[test]
 fn a_send_goes_on_after_the_user_leaves_its_computer() {
