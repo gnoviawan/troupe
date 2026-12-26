@@ -49,6 +49,14 @@ pub enum Command {
     },
     /// Ask again after the host stopped (`Close` 1001). No-op in any other state.
     RetryHost,
+    /// The `/ws` link reached the computer `host_id` at `base_url`: dial there from
+    /// the next socket on, and sign for that computer only. A socket still
+    /// connecting is given up for it; a live one stays. The first one starts a
+    /// client that waits for it ([`TerminalClient::awaiting_route`]).
+    Route {
+        host_id: String,
+        base_url: String,
+    },
 }
 
 /// A failed `/terminal/ws` request.
@@ -117,6 +125,10 @@ enum Purpose {
 
 pub struct TerminalClient {
     config: Config,
+    /// The address the next dial moves `config` to ([`Command::Route`]).
+    next_base: Option<String>,
+    /// Nothing is dialed before the first [`Command::Route`].
+    awaits_route: bool,
     link: LinkMachine,
     next_request: u64,
     inflight: BTreeMap<String, Purpose>,
@@ -136,6 +148,12 @@ pub struct TerminalClient {
     /// The host the last `authenticate` was signed for with this device's key, so a
     /// device-trust refusal of it drops that host's key.
     signed_host: Option<String>,
+}
+
+/// #2844 review: a relay endpoint needs E2EE and signed device auth; a direct
+/// endpoint keeps the plain token path, unchanged.
+fn relay_host(config: &Config) -> Option<String> {
+    crate::host_pin::relay_host_id(&config.base_url).filter(|_| config.device.is_some())
 }
 
 /// E2EE state of the relay socket (#2844 review): the host refuses plaintext
@@ -171,6 +189,7 @@ impl TerminalClient {
     fn step_plain(&mut self, event: Event<Command>, now: f64) -> Fx {
         let mut fx = Effects::none();
         match event {
+            Event::Start if self.awaits_route => {}
             Event::Start => self.link_step(LinkEvent::Start, now, &mut fx),
             Event::Stop => self.link_step(LinkEvent::Stop, now, &mut fx),
             Event::Tick => {
@@ -214,9 +233,12 @@ impl TerminalClient {
         let mut out = Effects::none();
         let event = match event {
             Event::Socket(SocketEvent::Opened(socket)) => {
-                self.relay = Some(RelayChannel::AwaitHello(socket));
-                self.awaiting_challenge = None;
-                self.signing = None;
+                // A socket closed while it was connecting can still report that it opened.
+                if self.link.socket() == Some(socket) {
+                    self.relay = Some(RelayChannel::AwaitHello(socket));
+                    self.awaiting_challenge = None;
+                    self.signing = None;
+                }
                 return out;
             }
             Event::Socket(SocketEvent::Text(socket, text)) => {
@@ -289,11 +311,10 @@ impl TerminalClient {
 impl TerminalClient {
     #[must_use]
     pub fn new(config: Config) -> Self {
-        // #2844 review: a relay endpoint needs E2EE and signed device auth; a
-        // direct endpoint keeps the plain token path, unchanged.
-        let relay_host = crate::host_pin::relay_host_id(&config.base_url).filter(|_| config.device.is_some());
         Self {
-            relay_host,
+            relay_host: relay_host(&config),
+            next_base: None,
+            awaits_route: false,
             link: LinkMachine::new(config.seed ^ 0x7465_726d, Liveness::CloseOnly),
             ledger: Ledger::new(&config, Carrier::Terminal),
             config,
@@ -308,6 +329,13 @@ impl TerminalClient {
         }
     }
 
+    /// With `awaits`, dial nothing before the first [`Command::Route`]: until the `/ws` link has
+    /// reached the computer, the address in the config is a guess.
+    #[must_use]
+    pub fn awaiting_route(self, awaits: bool) -> Self {
+        Self { awaits_route: awaits, ..self }
+    }
+
     /// The claim held for a terminal (it changes on `rotate_claim`).
     #[must_use]
     pub fn claim(&self, terminal_id: &str) -> Option<&str> {
@@ -317,10 +345,28 @@ impl TerminalClient {
     fn link_step(&mut self, event: LinkEvent, now: f64, fx: &mut Fx) {
         for effect in self.link.step(event, now) {
             match effect {
-                LinkEffect::Open(socket) => fx.push(Effect::Open {
-                    socket,
-                    url: self.config.socket_url(Self::PATH),
-                }),
+                LinkEffect::Open(socket) => {
+                    if let Some(base_url) = self.next_base.take() {
+                        self.config.base_url = base_url;
+                        self.relay_host = relay_host(&self.config);
+                        self.relay = None;
+                        self.awaiting_challenge = None;
+                        self.signing = None;
+                    }
+                    if self.relay_host.is_some() && self.relay_host_key().is_none() {
+                        // The relay counts each socket against this device's address, so none
+                        // opens: the link waits out its backoff as if this one was refused.
+                        if matches!(self.link.state, crate::link::Link::Opening { tries: 0, .. }) {
+                            log::info!("[client] /terminal/ws stays off the relay until /ws enrolls this device");
+                        }
+                        self.link_step(LinkEvent::Closed(socket), now, fx);
+                        continue;
+                    }
+                    fx.push(Effect::Open {
+                        socket,
+                        url: self.config.socket_url(Self::PATH),
+                    });
+                }
                 LinkEffect::Close(socket) => fx.push(Effect::Close { socket }),
                 LinkEffect::Authenticate(socket) if self.relay_host.is_some() => {
                     // The host's challenge follows the handshake; it is answered
@@ -451,6 +497,20 @@ impl TerminalClient {
                 if matches!(self.link.state, crate::link::Link::HostOffline) {
                     self.link_step(LinkEvent::Start, now, fx);
                 }
+            }
+            Command::Route { host_id, base_url } => {
+                self.config.expected_host_id = Some(host_id);
+                if std::mem::take(&mut self.awaits_route) {
+                    self.next_base = Some(base_url);
+                    return self.link_step(LinkEvent::Start, now, fx);
+                }
+                let dials = self.next_base.as_ref().unwrap_or(&self.config.base_url);
+                if *dials == base_url {
+                    return;
+                }
+                log::info!("[client] /terminal/ws dials {base_url} from the next socket on");
+                self.next_base = Some(base_url);
+                self.link_step(LinkEvent::Redial, now, fx);
             }
         }
     }

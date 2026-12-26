@@ -505,6 +505,7 @@ pub async fn http_send_with(
     request: &HttpRequest,
     extra: &[(String, String)],
 ) -> Result<Value, HttpError> {
+    request.check_transport(&config.base_url)?;
     with_session(config, extra, |session| send_once(config, request, extra, session)).await
 }
 
@@ -551,7 +552,7 @@ async fn send_once(
         .map_err(js)?;
     let status = response.status();
     if response.ok() {
-        crate::report_target::accepted(&config.base_url, credentials);
+        crate::report_target::accepted(config, credentials);
     }
     let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
         .await

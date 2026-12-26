@@ -68,9 +68,11 @@ fn a_computers_header_folds_its_projects() {
 
 #[test]
 fn a_computer_that_is_not_live_says_so() {
-    assert_eq!(status_words(&Status::Live), None);
-    assert_eq!(status_words(&Status::Connecting), Some("connecting"));
-    assert_eq!(status_words(&Status::HostOffline), Some("offline"));
+    let mut s = loaded();
+    for (status, words) in [(Status::Live, None), (Status::Connecting, Some("connecting")), (Status::HostOffline, Some("offline"))] {
+        s.session.status = status;
+        assert_eq!(status_words(&s), words);
+    }
 }
 
 /// Not a check: renders the rail with three computers (one offline) to
@@ -177,6 +179,23 @@ fn an_offline_computer_without_saved_chats_says_so() {
 
     assert!(present(&rt, "computer-host-b-no-saved"));
     assert!(present(&rt, "computer-host-b-reconnect"));
+}
+
+/// A retry has nothing to sign in with, so it would halt again at once.
+#[test]
+fn a_computer_this_device_has_no_key_for_offers_to_pair_again() {
+    let mut s = two_computers();
+    s.fleet.parked.get_mut("host-b").unwrap().session.status =
+        Status::Halted { code: "AUTH_UNKNOWN_CREDENTIAL".into(), message: "no key".into() };
+    let mut rt = runtime_with(s, SIZE);
+    assert_eq!(label(&rt, "rail-computer-host-b").as_deref(), Some("host-b, needs you"));
+
+    tap(&mut rt, "rail-computer-host-b");
+    assert_eq!(label(&rt, "computer-host-b-reconnect").as_deref(), Some("Pair again"));
+    tap(&mut rt, "computer-host-b-reconnect");
+
+    let link = format!("{}-dialog", crate::remote_access_popover::ADD_COMPUTER);
+    assert!(present(&rt, &link), "a computer off the account asks for its pairing link");
 }
 
 #[test]

@@ -98,7 +98,8 @@ enum Mode {
 }
 
 /// The session machine plus route choice. With `race` `None` every input and
-/// effect is the wrapped machine's, byte for byte.
+/// effect is the wrapped machine's, byte for byte, but for a relay address this
+/// device has no key for: that one is refused before it is opened.
 pub struct RacingWsClient {
     inner: WsClient,
     race: Option<RouteRaceConfig>,
@@ -177,6 +178,18 @@ impl RacingWsClient {
         self.inner.config().device.as_ref().is_some_and(|device| !device.can_authenticate_route(host_id))
     }
 
+    /// True when a link with no race would dial a relay without a key for the computer behind it.
+    /// Only a race signs in over the relay's encrypted channel, and it needs that key.
+    fn relay_without_key(&self) -> bool {
+        crate::host_pin::relay_host_id(&self.inner.config().base_url).is_some_and(|host_id| self.credential_gone(&host_id))
+    }
+
+    /// Ends the link until the user pairs again. `socket` was never opened.
+    fn refuse_without_key(&mut self, socket: Attempt, now: f64, fx: &mut Effects<Effect<Output>>) {
+        let effects = self.inner.route_refused(socket, CREDENTIAL_GONE.to_owned(), CREDENTIAL_GONE_MESSAGE.to_owned(), now);
+        self.inner_effects(effects, now, fx);
+    }
+
     fn probe_attempt(&mut self) -> Attempt {
         self.next_probe = self.next_probe.wrapping_add(1);
         Attempt(PROBE_ATTEMPT_BASE.wrapping_add(self.next_probe))
@@ -193,8 +206,7 @@ impl RacingWsClient {
         };
         if self.credential_gone(&config.host_id) {
             self.mode = Mode::Forward;
-            let effects = self.inner.route_refused(inner_socket, CREDENTIAL_GONE.to_owned(), CREDENTIAL_GONE_MESSAGE.to_owned(), now);
-            self.inner_effects(effects, now, fx);
+            self.refuse_without_key(inner_socket, now, fx);
             return;
         }
         let now_ms = millis(now);
@@ -233,10 +245,8 @@ impl RacingWsClient {
         fx: &mut Effects<Effect<Output>>,
     ) {
         let external = self.probe_attempt();
-        let base_url = model::remote::route_endpoint_base(&route, &config.host_id)
-            .unwrap_or_else(|| route.url.clone());
         let probe_config = ProbeConfig {
-            base_url,
+            base_url: route_base(&route, &config.host_id),
             expected_host_id: config.host_id.clone(),
             expected_public_spki: config.public_spki.clone(),
             authenticate_payload: config.authenticate_payload.clone(),
@@ -299,15 +309,7 @@ impl RacingWsClient {
                         fx.push(Effect::WakeAt(now + 10.0));
                         return;
                     }
-                    self.winner = Some(RaceWinner {
-                        route: route.clone(),
-                        host_id: success.host_id.clone(),
-                        public_spki: success.public_spki.clone(),
-                        advertised_routes: success.advertised_routes.clone(),
-                        history_mode: success.history_mode,
-                        runtime_policy: success.runtime_policy.clone(),
-                    });
-                    self.adopt_success(socket, external, success, now, fx);
+                    self.adopt_winner(socket, route, external, success, now, fx);
                 } else {
                     self.inner_socket_closed(socket, now, fx);
                 }
@@ -657,6 +659,32 @@ impl RacingWsClient {
         self.standby = Some(race);
     }
 
+    /// Move the session to `route`, whose probe socket `external` is signed in. The app hears
+    /// the address before the session goes live on it.
+    fn adopt_winner(
+        &mut self,
+        socket: Attempt,
+        route: SavedHostRoute,
+        external: Attempt,
+        success: ProbeSuccess,
+        now: f64,
+        fx: &mut Effects<Effect<Output>>,
+    ) {
+        fx.push(Effect::Output(Output::Route {
+            host_id: success.host_id.clone(),
+            base_url: route_base(&route, &success.host_id),
+        }));
+        self.winner = Some(RaceWinner {
+            route,
+            host_id: success.host_id.clone(),
+            public_spki: success.public_spki.clone(),
+            advertised_routes: success.advertised_routes.clone(),
+            history_mode: success.history_mode,
+            runtime_policy: success.runtime_policy.clone(),
+        });
+        self.adopt_success(socket, external, success, now, fx);
+    }
+
     /// Adopt an already-authenticated probe socket as the inner machine's socket.
     /// A signed-device inner machine otherwise waits two seconds for a challenge
     /// that will never arrive on this socket. Give it the pinned host challenge
@@ -718,9 +746,12 @@ impl RacingWsClient {
                 Effect::Open { socket, url } if self.race.is_some() => {
                     log::info!("[client] racing saved-host routes instead of opening {url}");
                     if let Some((route, success, external)) = self.standby_ready.take() {
-                        self.winner = Some(RaceWinner { route, host_id: success.host_id.clone(), public_spki: success.public_spki.clone(), advertised_routes: success.advertised_routes.clone(), history_mode: success.history_mode, runtime_policy: success.runtime_policy.clone() });
-                        self.adopt_success(socket, external, success, now, fx);
+                        self.adopt_winner(socket, route, external, success, now, fx);
                     } else { self.start_race(socket, now, fx); }
+                }
+                Effect::Open { socket, url } if self.relay_without_key() => {
+                    log::info!("[client] not opening {url}: this device holds no key for that computer");
+                    self.refuse_without_key(socket, now, fx);
                 }
                 Effect::Send { socket, text } => {
                     if let Some(external) = self.adopted.get(&socket).copied() {
@@ -734,6 +765,11 @@ impl RacingWsClient {
             }
         }
     }
+}
+
+/// The address `route` of host `host_id` is reached at.
+fn route_base(route: &SavedHostRoute, host_id: &str) -> String {
+    model::remote::route_endpoint_base(route, host_id).unwrap_or_else(|| route.url.clone())
 }
 
 fn socket_event_attempt(event: &SocketEvent) -> Attempt {
