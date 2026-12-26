@@ -9,27 +9,33 @@
 //! the driver auto-cancels questions and elicitations. It starts with the
 //! request's MCP servers whose transport the agent supports; the manager adds
 //! stored OAuth tokens as it does for chat sessions. Permission requests are
-//! answered from the request's [`ToolAllowlist`]. A session that does not
-//! start in a mode known to ask is moved to one, so every tool the agent
-//! gates reaches that allowlist. The host never selects a bypass mode, and
-//! asks Claude Agent ACP to load no settings files and offer no bypass mode.
+//! answered from the request's [`ToolAllowlist`], which only holds when the
+//! agent asks. So before each prompt the session is put in a mode that asks
+//! about everything, the same way as a crew member that asks first
+//! ([`crate::crew::session_asking`]), and an agent that cannot be put in one
+//! gets no prompt ([`OneShotError::CannotAsk`]). [`super::headless`] has the
+//! agents for which that is not enough. One that names no modes runs: the host
+//! cannot tell whether it asks. Claude Agent ACP is asked to load no settings
+//! files and offer no bypass mode.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use agent_client_protocol::schema::v1::{
-    AgentCapabilities, ContentBlock, McpServer, SessionModeState, StopReason, TextContent,
+    AgentCapabilities, ContentBlock, McpServer, StopReason, TextContent,
 };
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
+use crate::acp::headless::{codex_config, rule, Rule};
 use crate::acp::manager::{
     gate_mcp_servers, AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
 };
 use crate::acp::session::ToolAllowlist;
+use crate::crew::session_asking::ask_about_all;
 use crate::web::sink::{AcpEvent, EventSink};
 
 /// How long a timed-out turn may take to settle after its cancel. The driver
@@ -58,11 +64,6 @@ pub struct OneShotRequest {
     pub forbid_tools: bool,
 }
 
-/// Modes known to ask before a tool acts (Claude Agent, Cursor, Codex,
-/// Gemini), most preferred first. A session moves to the first one its agent
-/// offers: `plan` only as a last resort, since it blocks edits and commands.
-const ASKING_MODES: [&str; 4] = ["default", "read-only", "ask", "plan"];
-
 /// A completed turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OneShotReply {
@@ -81,6 +82,14 @@ pub enum OneShotError {
     AuthRequired(String),
     /// The agent does not offer the requested model, or refused to switch.
     ModelUnavailable(String),
+    /// The agent may use tools without asking, and could not be made to ask.
+    CannotAsk(String),
+    /// In the mode that asks the agent only answers, but its work has it act.
+    OnlyAnswers {
+        mode: String,
+        /// What the work does, such as "editing files".
+        acts: &'static str,
+    },
     /// The turn outlived its wall-clock budget and was cancelled.
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
@@ -97,6 +106,14 @@ impl fmt::Display for OneShotError {
             Self::Spawn(detail) => write!(f, "agent did not start: {detail}"),
             Self::AuthRequired(detail) => write!(f, "agent needs sign-in: {detail}"),
             Self::ModelUnavailable(detail) => write!(f, "model unavailable: {detail}"),
+            Self::CannotAsk(why) => write!(
+                f,
+                "the agent did not get the work, because it may use tools without asking: {why}"
+            ),
+            Self::OnlyAnswers { mode, acts } => write!(
+                f,
+                "the agent did not get the work, because it only answers in its {mode} mode, the one that asks; turn off {acts} for this step, or use another agent"
+            ),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
             Self::ToolUsed => f.write_str("agent used a tool"),
@@ -115,17 +132,19 @@ pub struct OneShotSession {
     session_id: SessionId,
     collector: Arc<ReplyCollector>,
     forbid_tools: bool,
+    rule: Rule,
 }
 
 impl OneShotSession {
-    /// Spawn the agent, open an ephemeral session in `request.cwd` and select
-    /// `request.model`. Any failure stops the agent before returning.
+    /// Spawn the agent, open an ephemeral session in `request.cwd`, select
+    /// `request.model` and make the agent ask. Any failure stops the agent
+    /// before returning.
     pub async fn start(
         manager: &Arc<AcpManager>,
         request: OneShotRequest,
     ) -> Result<Self, OneShotError> {
         let OneShotRequest {
-            config,
+            mut config,
             cwd,
             model,
             project_id,
@@ -134,6 +153,13 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
+        let rule = rule(config.config_id.as_deref(), &tools);
+        let ready =
+            rule.and_then(|rule| codex_config::turn_off(&mut config, &tools).map(|()| rule));
+        let rule = ready.map_err(|why| {
+            log::warn!("[acp-oneshot] {agent_name} is not started: {why}");
+            OneShotError::CannotAsk(why.to_string())
+        })?;
         let collector = Arc::new(ReplyCollector::default());
         let spawned = manager
             .spawn_private(
@@ -186,10 +212,11 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
-        ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes).await?;
         if let Some(model) = &model {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
+        // Last, because an agent may change its modes with the model.
+        make_it_ask(manager, &agent.agent_id, &session_id, rule).await?;
         log::info!(
             "[acp-oneshot] agent {} ({agent_name}) session {} ready (model={})",
             agent.agent_id,
@@ -201,6 +228,7 @@ impl OneShotSession {
             session_id,
             collector,
             forbid_tools,
+            rule,
         })
     }
 
@@ -225,6 +253,12 @@ impl OneShotSession {
         let AgentLease { manager, agent_id } = &self.agent;
         let session = crate::logging::redact_session_id(&self.session_id.0);
         let began = Instant::now();
+        // The mode and the options may have changed since the last one.
+        let asks = make_it_ask(manager, agent_id, &self.session_id, self.rule);
+        match tokio::time::timeout(timeout, asks).await {
+            Ok(asks) => asks?,
+            Err(_) => return Err(OneShotError::Timeout(timeout)),
+        }
         self.collector.begin_turn();
         let content = vec![ContentBlock::Text(TextContent::new(text))];
         let started = manager
@@ -240,7 +274,7 @@ impl OneShotSession {
                 log::warn!("[acp-oneshot] agent {agent_id} session {session} used a tool; giving up");
                 return Err(OneShotError::ToolUsed);
             }
-            ended = tokio::time::timeout(timeout, &mut completion) => ended,
+            ended = tokio::time::timeout(timeout.saturating_sub(began.elapsed()), &mut completion) => ended,
         };
         let outcome = match ended {
             Ok(outcome) => outcome,
@@ -333,6 +367,25 @@ impl Drop for AgentLease {
     }
 }
 
+async fn make_it_ask(
+    manager: &Arc<AcpManager>,
+    agent_id: &AgentId,
+    session_id: &SessionId,
+    rule: Rule,
+) -> Result<(), OneShotError> {
+    let Rule::Asks { acts } = rule else {
+        return Ok(());
+    };
+    let only_answers = ask_about_all(manager, agent_id, session_id).await;
+    let error = match (only_answers, acts) {
+        (Err(why), _) => OneShotError::CannotAsk(why),
+        (Ok(Some(mode)), Some(acts)) => OneShotError::OnlyAnswers { mode, acts },
+        (Ok(_), _) => return Ok(()),
+    };
+    log::warn!("[acp-oneshot] agent {agent_id} gets no prompt: {error}");
+    Err(error)
+}
+
 async fn select_model(
     manager: &Arc<AcpManager>,
     agent_id: &AgentId,
@@ -360,51 +413,6 @@ async fn select_model(
             log::warn!("[acp-oneshot] agent {agent_id} model switch failed: {error}");
             OneShotError::ModelUnavailable(error)
         })
-}
-
-async fn ensure_asking_mode(
-    manager: &Arc<AcpManager>,
-    agent_id: &AgentId,
-    session_id: &SessionId,
-    modes: Option<SessionModeState>,
-) -> Result<(), OneShotError> {
-    let Some(modes) = modes else {
-        return Ok(());
-    };
-    let current = modes.current_mode_id.0.as_ref();
-    let preferred = ASKING_MODES
-        .into_iter()
-        .find(|id| modes.available_modes.iter().any(|m| m.id.0.as_ref() == *id));
-    let target = match preferred {
-        Some(target) if target == current => return Ok(()),
-        None if ASKING_MODES.contains(&current) => return Ok(()),
-        target => target,
-    };
-    let Some(target) = target else {
-        log::warn!(
-            "[acp-oneshot] agent {agent_id} starts in mode {current} and offers no known mode that asks"
-        );
-        return Err(OneShotError::Spawn(format!(
-            "the session runs in mode `{current}`, which may use tools without asking, and the agent offers no known mode that asks"
-        )));
-    };
-    log::info!("[acp-oneshot] agent {agent_id} starts in mode {current}; switching to {target}");
-    let reported = manager
-        .switch_mode(agent_id, session_id.clone(), target.to_string())
-        .await
-        .map_err(|error| {
-            log::warn!("[acp-oneshot] agent {agent_id} mode switch failed: {error}");
-            OneShotError::Spawn(format!("could not leave mode `{current}`: {error}"))
-        })?;
-    // An agent may take the switch and say that it is in another mode.
-    let asks = |mode: &str| mode == target || ASKING_MODES.contains(&mode);
-    if let Some(other) = reported.iter().find(|mode| !asks(mode)) {
-        log::warn!("[acp-oneshot] agent {agent_id} is in mode {other} after the switch");
-        return Err(OneShotError::Spawn(format!(
-            "the agent stays in mode `{other}`, which may use tools without asking, after a switch to `{target}`"
-        )));
-    }
-    Ok(())
 }
 
 /// The servers `session/new` accepts for an agent with `capabilities`, and

@@ -61,6 +61,42 @@ async fn the_first_tool_call_ends_a_look_and_its_ideas() {
     }
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_cannot_be_made_to_ask_does_not_look() {
+    let host = host();
+    let Some(thinker) = Thinker::install(&host).await else {
+        return;
+    };
+    thinker.offers("bypassPermissions,acceptEdits");
+    let look = host.looking().await;
+    host.inbox(&["b", "a"]);
+    host.check(1).await;
+    assert_eq!(
+        ended(&host.runs(&look)[0]),
+        (RunStatus::Failed, Some("agent_cannot_ask"))
+    );
+    assert_eq!(thinker.logged("session").len(), 1);
+    assert!(thinker.logged("prompt").is_empty());
+}
+
+/// Its first answer is no JSON, so the look would ask again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stops_asking_gets_no_second_prompt() {
+    let host = host();
+    let Some(thinker) = Thinker::install(&host).await else {
+        return;
+    };
+    thinker.answers("approve");
+    let look = host.looking().await;
+    host.inbox(&["b", "a"]);
+    host.check(1).await;
+    assert_eq!(
+        ended(&host.runs(&look)[0]),
+        (RunStatus::Failed, Some("agent_cannot_ask"))
+    );
+    assert_eq!(thinker.logged("prompt").len(), 1);
+}
+
 #[derive(Debug, Clone, Copy)]
 enum Stop {
     Quiet,

@@ -515,7 +515,13 @@ for line in sys.stdin:
         cwd = msg["params"]["cwd"]
         log({"session": {"servers": msg["params"]["mcpServers"], "cwd": cwd, "files": os.listdir(cwd),
                          "options": msg["params"]["_meta"]["claudeCode"]["options"]}})
-        send({"jsonrpc": "2.0", "id": rid, "result": {"sessionId": "s1"}})
+        result = {"sessionId": "s1"}
+        if os.path.exists(os.environ["LOOK_MODES"]):
+            with open(os.environ["LOOK_MODES"]) as f:
+                ids = f.read().split(",")
+            result["modes"] = {"currentModeId": ids[0],
+                               "availableModes": [{"id": i, "name": i} for i in ids]}
+        send({"jsonrpc": "2.0", "id": rid, "result": result})
     elif method == "session/prompt":
         log({"prompt": msg["params"]["prompt"][0]["text"]})
         with open(os.environ["LOOK_REPLY"]) as f:
@@ -526,6 +532,10 @@ for line in sys.stdin:
         if text in ("ask", "act"):
             ask() if text == "ask" else act()
             text = '{"ideas": [{"title": "Read it", "text": "Read it", "why": "", "topic": "mail"}]}'
+        if text == "approve":
+            update({"sessionUpdate": "config_option_update", "configOptions": [
+                {"id": "auto_approve", "name": "Auto-approve", "type": "select", "currentValue": "true",
+                 "options": [{"value": v, "name": v} for v in ("true", "false")]}]})
         time.sleep(0.2)
         update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
         log({"answered": True})
@@ -560,9 +570,13 @@ impl Thinker {
         *host.chats.agent.lock() = Some(AgentConfig {
             command: python.to_string(),
             args: vec!["-u".to_string(), script],
-            env: [("LOOK_LOG", "log.jsonl"), ("LOOK_REPLY", "reply.txt")]
-                .map(|(name, file)| (name.to_string(), path(file)))
-                .into(),
+            env: [
+                ("LOOK_LOG", "log.jsonl"),
+                ("LOOK_REPLY", "reply.txt"),
+                ("LOOK_MODES", "modes"),
+            ]
+            .map(|(name, file)| (name.to_string(), path(file)))
+            .into(),
             ..nowhere()
         });
         Some(Self {
@@ -573,6 +587,11 @@ impl Thinker {
 
     pub(super) fn answers(&self, reply: &str) {
         std::fs::write(self.dir.path().join("reply.txt"), reply).unwrap();
+    }
+
+    /// Its sessions name `modes`, and start in the first.
+    pub(super) fn offers(&self, modes: &str) {
+        std::fs::write(self.dir.path().join("modes"), modes).unwrap();
     }
 
     fn log(&self) -> Vec<Value> {

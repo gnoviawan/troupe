@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 use super::import_steps::finish_history_import;
+use super::option_ack::options_after_ack;
 use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
@@ -345,6 +346,11 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                let controls = ReportedControls::opened(
+                                    response.modes.as_ref(),
+                                    response.config_options.as_deref(),
+                                );
+                                state.mode_switches().follow(&session_id.0, controls);
                                 state.set_ask_rules(&session_id.0, ask_rules);
                                 if !quota_probe {
                                     state
@@ -367,11 +373,6 @@ pub(super) async fn run_command_loop(
                                 // supplies every id, so no parent walk.
                                 if let Some(origin) = &child_origin {
                                     state.seed_child_route(origin, &session_id.0);
-                                    let controls = ReportedControls::opened(
-                                        response.modes.as_ref(),
-                                        response.config_options.as_deref(),
-                                    );
-                                    state.mode_switches().follow(&session_id.0, controls);
                                     if origin.auto_approve {
                                         state.auto_approve(session_id.0.clone());
                                     }
@@ -598,6 +599,7 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
                     if let Ok(outcome) = &result {
+                        follow_reopened(&req_state, &session_id.0, outcome);
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -614,11 +616,6 @@ pub(super) async fn run_command_loop(
                             let mut state = req_state.lock();
                             state.mark_ephemeral(session_id.0.clone());
                             state.seed_child_route(origin, &session_id.0);
-                            let controls = ReportedControls::opened(
-                                outcome.modes.as_ref(),
-                                outcome.config_options.as_deref(),
-                            );
-                            state.mode_switches().follow(&session_id.0, controls);
                             if origin.auto_approve {
                                 state.auto_approve(session_id.0.clone());
                             }
@@ -819,7 +816,10 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
                     match &result {
-                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        Ok(outcome) => {
+                            follow_reopened(&req_state, &session_id.0, outcome);
+                            req_state.lock().set_ask_rules(&session_id.0, ask_rules);
+                        }
                         // The agent may finish it all the same, over an
                         // earlier one that answered meanwhile.
                         Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
@@ -1917,6 +1917,7 @@ pub(super) async fn run_command_loop(
                 let req_cx = cx.clone();
                 let req_sinks = sinks.clone();
                 let req_agent_id = agent_id.clone();
+                let req_persistence = persistence.clone();
                 let req_state = driver_state.clone();
                 let picked_model = match &value {
                     ConfigOptionValue::Text(text)
@@ -2018,6 +2019,27 @@ pub(super) async fn run_command_loop(
                                     .lock()
                                     .turn_models()
                                     .switch(&session_id.0, &model);
+                            }
+                            let known = options_after_ack(
+                                &req_state,
+                                req_persistence.as_ref(),
+                                &session_id.0,
+                                &option,
+                                &asked,
+                            )
+                            .await;
+                            if let Some(config_options) = known {
+                                let event = ConfigOptionsUpdateEvent {
+                                    agent_id: req_agent_id,
+                                    session_id,
+                                    config_options,
+                                };
+                                events::fan_out(
+                                    &req_sinks,
+                                    Some(event.session_id.0.as_str()),
+                                    events::EVENT_CONFIG_OPTIONS_UPDATE,
+                                    &event,
+                                );
                             }
                             let options = None;
                             send_reply(&task_slot, Ok(OptionSet { options, reported }));

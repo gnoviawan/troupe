@@ -28,7 +28,7 @@ pub mod approvals;
 pub mod asking;
 mod cannot_ask;
 mod chat_modes;
-pub(crate) mod child_asking;
+pub(crate) mod session_asking;
 pub mod follow_up;
 pub mod requests;
 pub mod chat;
