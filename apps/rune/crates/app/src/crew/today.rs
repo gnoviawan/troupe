@@ -79,6 +79,9 @@ pub(super) fn board(s: &State) -> crew::TodayBoard {
 }
 
 fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
+    if phone && s.crew_ui.done.page {
+        return super::done_alone_view::page(s, t);
+    }
     // The people Nina suggests, opened from the empty Today, until they are hired.
     if let Some(meet) = super::first_run_view::in_crew(s, t, phone) {
         return col()
@@ -127,9 +130,10 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
                     .key("crew-today-date")
                     .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 20.0))
                     .color(t.colors.muted_foreground)
-                    // The ideas' rows are placed from here (`idea_places`).
+                    // The rows of the ideas and the offers are placed from here (`idea_places`).
                     .on_layout_tx(|s: &mut State, [_, y, _, _], tx| {
                         s.crew_ui.initiative.places.page_at(y, tx.clock());
+                        s.crew_ui.offers.places.page_at(y, tx.clock());
                         tx.live_only();
                     }),
             ),
@@ -176,8 +180,10 @@ fn today_pane(s: &State, t: &'static Tokens, phone: bool) -> El {
         ));
     }
     let ideas = super::today_ideas::section(s, t, phone);
-    let has_ideas = ideas.is_some();
-    body = body.children(ideas);
+    let offers = super::today_offers::section(s, t, phone);
+    // The offers read as the last of the ideas, as the design has them.
+    let has_ideas = ideas.is_some() || offers.is_some();
+    body = body.children(has_ideas.then(|| col().key("crew-today-ideas").w_full().gap(8.0).children(ideas).children(offers)));
     if phone {
         body = body.children(super::today_ideas::looking_around(s, t, true));
     }

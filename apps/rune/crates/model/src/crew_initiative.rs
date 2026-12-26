@@ -6,6 +6,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::crew_offers::RuleOffer;
 pub use crate::crew_routines::Status;
 
 /// The Crew watch scope that carries every member's settings, looks and ideas.
@@ -321,6 +322,7 @@ pub struct Initiative {
     pub status: Status,
     members: Vec<MemberInitiative>,
     ideas: Vec<CrewIdea>,
+    offers: Vec<RuleOffer>,
 }
 
 /// The rows this client can read. One it cannot read hides no other.
@@ -337,6 +339,8 @@ impl Initiative {
             return;
         };
         self.ideas = rows(ideas);
+        // An older host has ideas and no offers.
+        self.offers = value.get("offers").map(rows).unwrap_or_default();
         self.members = value.get("members").map(rows).unwrap_or_default();
         self.status = Status::Ready;
     }
@@ -416,6 +420,17 @@ impl Initiative {
 
     pub fn remove(&mut self, id: &str) {
         self.ideas.retain(|idea| idea.id != id);
+    }
+
+    /// The rules a person may want, newest first.
+    #[must_use]
+    pub fn offers(&self) -> &[RuleOffer] {
+        &self.offers
+    }
+
+    /// Take out an offer a command just closed, ahead of the watch.
+    pub fn remove_offer(&mut self, id: &str) {
+        self.offers.retain(|offer| offer.id != id);
     }
 
     /// How many of a member's ideas nobody has answered.

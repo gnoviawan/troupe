@@ -17,6 +17,7 @@ use model::crew_rules::{self, AlwaysAsks, Rule, Support, unknown_command};
 use model::device_trust::is_compat_device;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{DeviceAccess, DeviceApproval, WsError};
+use ui::overlay::ToastKind;
 
 use super::apps::SettingsPage;
 use super::members::Call;
@@ -24,6 +25,7 @@ use crate::State;
 use crate::sync::{CLOSED, Pending};
 
 const RULE_FAILED: &str = "Could not change this. Try again.";
+const RULE_NOT_ALLOWED: &str = "This device can't approve, so it can't turn this on.";
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
 const NOT_AN_APPROVER: &str = "This device can't approve, so it can't let another one.";
 pub(crate) const NEEDS_FULL_CONTROL: &str = "Give it full control in Remote access first.";
@@ -254,6 +256,16 @@ impl State {
         }
     }
 
+    /// A rule was turned off from Today, where no switch shows it.
+    fn rule_changed(&mut self, id: &str, change: Option<RuleChange>) {
+        let rule = self.crew_ui.approval_settings.rules.iter().find(|rule| rule.id == id);
+        let member = rule.map(|rule| rule.member_id.clone());
+        if let Some(member) = member.filter(|_| change == Some(RuleChange::Enabled(false)) && !self.rule_rows_shown()) {
+            let words = format!("{} asks again from now on", self.crew_name(&member));
+            self.toasts.push(self.now, ToastKind::Info, words, None);
+        }
+    }
+
     pub(crate) fn crew_settings_reply(&mut self, call: SettingsCall, result: Result<Option<Value>, WsError>) {
         let ui = &mut self.crew_ui.approval_settings;
         let unknown = result.as_ref().is_err_and(|e| unknown_command(&e.code, &e.message));
@@ -262,16 +274,27 @@ impl State {
         }
         match call {
             SettingsCall::Rule(id) => {
-                ui.rule_changes.remove(&id);
+                let change = ui.rule_changes.remove(&id);
                 match result {
                     Ok(value) => {
                         if let Some(value) = value {
                             self.crew_rules_learned(&value);
                         }
+                        self.rule_changed(&id, change);
                     }
-                    Err(_) if unknown => ui.rules_fixed = true,
-                    Err(_) => {
-                        ui.rule_errors.insert(id, RULE_FAILED.to_owned());
+                    Err(e) => {
+                        let why = if e.code == APPROVE_NOT_ALLOWED { RULE_NOT_ALLOWED } else { RULE_FAILED };
+                        if unknown {
+                            ui.rules_fixed = true;
+                        } else {
+                            ui.rule_errors.insert(id, why.to_owned());
+                        }
+                        if e.code == APPROVE_NOT_ALLOWED {
+                            self.crew_ui.approvals.view_only = true;
+                        }
+                        if !self.rule_rows_shown() {
+                            self.toast_error("Could not change what is done without asking", why);
+                        }
                     }
                 }
             }

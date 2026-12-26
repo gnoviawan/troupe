@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::crew_requests::RuleMatch;
 pub use crate::crew_requests::{Support, unknown_command};
 
 /// One thing a member may do without asking (`ApprovalRule` in the host contract).
@@ -16,6 +17,8 @@ pub struct Rule {
     pub id: String,
     pub member_id: String,
     pub label: String,
+    #[serde(default, rename = "match")]
+    pub matcher: RuleMatch,
     #[serde(default)]
     pub created_at: Option<u64>,
     /// The id of the device that allowed it.
@@ -24,7 +27,12 @@ pub struct Rule {
     #[serde(default)]
     pub uses: Option<u64>,
     #[serde(default)]
+    pub last_used_at: Option<i64>,
+    #[serde(default)]
     pub enabled: bool,
+    /// Made from an offer, so it is narrower than one made by hand.
+    #[serde(default)]
+    pub offered: bool,
 }
 
 /// One category that always reaches the user, whatever the rules say.
@@ -57,16 +65,16 @@ fn entries<T: serde::de::DeserializeOwned>(list: &[Value]) -> Vec<T> {
     list.iter().filter_map(|v| T::deserialize(v).ok()).collect()
 }
 
-/// "Since 12 Dec · used 14 times · allowed on Dina's iPhone", without the parts the host did
-/// not send.
+/// "Since 12 Dec · used 14 times · last 09:30 · allowed on Dina's iPhone", without the parts the
+/// host did not send.
 #[must_use]
-pub fn meta(since: Option<&str>, uses: Option<u64>, device: Option<&str>) -> String {
+pub fn meta(since: Option<&str>, uses: Option<u64>, last: Option<&str>, device: Option<&str>) -> String {
     let used = uses.map(|n| match n {
         0 => "not used yet".to_owned(),
         1 => "used 1 time".to_owned(),
         n => format!("used {n} times"),
     });
-    [since.map(|d| format!("Since {d}")), used, device.map(|d| format!("allowed on {d}"))]
+    [since.map(|d| format!("Since {d}")), used, last.map(|at| format!("last {at}")), device.map(|d| format!("allowed on {d}"))]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()

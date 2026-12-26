@@ -458,8 +458,8 @@ fn answered(n: u64, member: Option<&str>) -> State {
 #[test]
 fn a_cut_list_of_requests_says_so_and_does_not_say_nothing_was_sent() {
     for (n, words, line) in [
-        (50, "Nothing went out under a rule in the latest requests.", true),
-        (49, "Nothing went out under a rule in the last 7 days.", false),
+        (50, "Nothing was done without asking in the latest requests.", true),
+        (49, "Nothing was done without asking in the last 7 days.", false),
     ] {
         let mut s = answered(n, Some("leo"));
         s.crew_ui.feeds.filter = Filter::Sent;

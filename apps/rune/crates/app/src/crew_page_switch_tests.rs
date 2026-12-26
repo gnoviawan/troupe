@@ -83,6 +83,25 @@ fn a_member_opens_in_one_frame() {
 }
 
 #[test]
+fn a_phones_page_of_what_was_done_alone_opens_in_one_frame() {
+    for still in [false, true] {
+        let mut s = State::default();
+        crew::done_alone_scene(&mut s);
+        let mut rt = runtime_with(s, PHONE);
+        rt.set_system_reduced_motion(still);
+        lands(&mut rt, |s| s.show_done_page(true), "crew-done-page", "crew-today");
+        lands(&mut rt, |s| s.show_done_page(false), "crew-today", "crew-done-page");
+    }
+}
+
+#[test]
+fn all_that_was_done_alone_opens_in_one_frame() {
+    everywhere(crew::done_alone_scene, |rt| {
+        lands(rt, State::open_done_in_activity, "crew-activity", "crew-today");
+    });
+}
+
+#[test]
 fn a_group_opens_in_one_frame() {
     there_and_back(|s| s.open_crew_page(CrewPage::Group { id: "shop-team".into() }), "crew-group-page");
 }

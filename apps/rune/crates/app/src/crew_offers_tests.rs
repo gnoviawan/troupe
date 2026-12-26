@@ -1,0 +1,359 @@
+//! The rules Today offers and what was done under the ones there are: what each button sends, what
+//! the row says after each answer, when the counts are read, and a rule turned off in one place.
+
+use client::ws::Output;
+use model::crew::CrewPage;
+use model::crew_activity::Filter;
+use rune::Runtime;
+use serde_json::{Value, json};
+use troupe_protocol::ws::WsWatchName;
+
+use crate::crew::about_state::AboutTab;
+use crate::crew::done_alone::EVERY;
+use crate::crew::offers::{Answer, Stand};
+use crate::crew_initiative_tests::{DESKTOP, PHONE, idea, open, text_of, update, wait, with};
+use crate::crew_routines_tests::{answer, calls};
+use crate::sync::CLOSED;
+use crate::tests::{present, runtime_with, tap, tap_settled};
+use crate::{State, crew};
+
+/// Tall enough for every part of Today to be in reach of a tap.
+const TALL: [(f32, f32); 2] = [(1440.0, 1800.0), (390.0, 2600.0)];
+const ANSWER: &str = "crew_rule_offer_answer";
+const DONE: &str = "crew_done_alone";
+const ENABLE: &str = "crew_rule_set_enabled";
+
+fn offer(id: &str, last_at: i64) -> Value {
+    json!({"id": id, "memberId": "leo", "label": "Label mail", "toolName": "mcp__gmail__label_mail",
+        "mcpServer": "gmail", "yeses": 5, "lastAt": last_at})
+}
+
+fn rule(enabled: bool) -> Value {
+    json!({"id": "r", "memberId": "leo", "label": "Label mail", "enabled": enabled, "offered": true, "uses": 8,
+        "createdAt": 1, "lastUsedAt": 2, "match": {"toolName": "mcp__gmail__label_mail", "mcpServer": "gmail", "kind": "other"}})
+}
+
+fn offers(s: &mut State, offers: &[Value]) {
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: "initiative".into(),
+        delta: json!({"members": [{"memberId": "leo", "level": "suggest"}], "ideas": [], "offers": offers}),
+    });
+}
+
+/// Today with `offers` from the host.
+fn today(list: &[Value]) -> State {
+    let mut s = with(&[]);
+    offers(&mut s, list);
+    s
+}
+
+fn stand(s: &State, id: &str) -> Option<Stand> {
+    s.crew_ui.offers.rows.iter().find(|row| row.offer.id == id).map(|row| row.stand.clone())
+}
+
+fn title(rt: &Runtime<State>, id: &str) -> String {
+    text_of(rt, &format!("crew-offer-title-{id}")).unwrap_or_default()
+}
+
+fn done(rule_id: Option<&str>) -> Value {
+    json!({"total": 9, "groups": [
+        {"memberId": "leo", "ruleId": rule_id, "label": "Label mail", "count": 8, "lastAt": 2},
+        {"memberId": "left", "label": "Read", "count": 1, "lastAt": 1},
+    ]})
+}
+
+/// Today after the host said what was done alone, with the rule that let it.
+fn done_today() -> State {
+    let mut s = today(&[]);
+    s.crew_rules_learned(&json!({"rules": [rule(true)]}));
+    s.crew_initiative_tick();
+    answer(&mut s, DONE, Ok(done(Some("r"))));
+    s
+}
+
+fn requests_frame(s: &mut State) {
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: "requests".into(),
+        delta: json!({"requests": []}),
+    });
+}
+
+#[test]
+fn an_offer_says_what_a_yes_covers_and_a_yes_makes_the_rule() {
+    for size in TALL {
+        let mut rt = open(today(&[offer("a", 9)]), size);
+        assert_eq!(title(&rt, "a"), "You said yes 5 times to \"Label mail\" in Gmail. Should Leo just do it from now on?");
+        let covers = text_of(&rt, "crew-offer-covers-a").expect("what a yes covers");
+        assert!(covers.starts_with("Every time Leo uses \"Label mail\" in Gmail"), "{covers}");
+        tap(&mut rt, "crew-offer-yes-a");
+        tap(&mut rt, "crew-offer-yes-a");
+        let sent = calls(&rt.state, ANSWER);
+        assert_eq!(sent.len(), 1, "a second press sends nothing");
+        assert_eq!(sent[0].1, json!({"offerId": "a", "answer": "accept"}));
+        // The view that no longer has it can come before the reply.
+        update(&mut rt, |s| offers(s, &[]));
+        assert!(present(&rt, "crew-offer-yes-a"), "the answer is still on its way");
+        update(&mut rt, |s| answer(s, ANSWER, Ok(json!({"rule": rule(true)}))));
+        assert_eq!(title(&rt, "a"), "Done. You can stop this in About Leo.");
+        assert!(!present(&rt, "crew-offer-yes-a") && !present(&rt, "crew-offer-covers-a"));
+        tap(&mut rt, "crew-offer-about-a");
+        assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Initiative);
+    }
+}
+
+#[test]
+fn an_offer_for_files_names_the_folder() {
+    let mut files = offer("f", 9);
+    for (key, value) in [("label", json!("Edit")), ("toolName", json!("Edit")), ("mcpServer", Value::Null), ("allFilesInFolder", json!(true))] {
+        files[key] = value;
+    }
+    let rt = open(today(&[files]), DESKTOP);
+    let covers = text_of(&rt, "crew-offer-covers-f").expect("what a yes covers");
+    assert!(covers.contains("every file in the folder of Leo's chat") && covers.contains("still ask"), "{covers}");
+}
+
+#[test]
+fn keep_asking_makes_no_rule_and_comes_back_only_after_more_yeses() {
+    let mut rt = open(today(&[offer("a", 9)]), TALL[0]);
+    tap(&mut rt, "crew-offer-keep-a");
+    assert_eq!(calls(&rt.state, ANSWER)[0].1["answer"], "keep_asking");
+    update(&mut rt, |s| answer(s, ANSWER, Ok(json!({}))));
+    assert_eq!(title(&rt, "a"), "Leo goes on asking.");
+    update(&mut rt, |s| offers(s, &[offer("a", 9)]));
+    assert_eq!(title(&rt, "a"), "Leo goes on asking.", "a view from before the answer");
+    update(&mut rt, |s| offers(s, &[offer("a", 20)]));
+    assert!(present(&rt, "crew-offer-yes-a"), "ten yeses later");
+}
+
+#[test]
+fn a_device_that_may_not_approve_reads_why_and_has_no_yes() {
+    let mut s = today(&[offer("a", 9)]);
+    s.crew_ui.approvals.view_only = true;
+    s.answer_offer("a", Answer::Accept);
+    assert!(calls(&s, ANSWER).is_empty());
+    let mut rt = open(s, TALL[0]);
+    assert!(!present(&rt, "crew-offer-yes-a"));
+    assert_eq!(text_of(&rt, "crew-offer-readonly-a").as_deref(), Some("Waiting for someone who can approve"));
+    tap(&mut rt, "crew-offer-keep-a");
+    assert_eq!(calls(&rt.state, ANSWER).len(), 1, "keeping things as they are needs no right to approve");
+
+    // The host is the first to say so.
+    let mut rt = open(today(&[offer("a", 9)]), TALL[0]);
+    tap(&mut rt, "crew-offer-yes-a");
+    update(&mut rt, |s| answer(s, ANSWER, Err(("APPROVE_NOT_ALLOWED", ""))));
+    assert!(!present(&rt, "crew-offer-yes-a") && present(&rt, "crew-offer-readonly-a"));
+
+    let mut s = today(&[offer("a", 9)]);
+    s.crew.read_only = true;
+    let rt = open(s, TALL[0]);
+    assert!(present(&rt, "crew-offer-a") && !present(&rt, "crew-offer-keep-a"));
+}
+
+#[test]
+fn an_offer_that_went_away_keeps_its_place_and_says_so() {
+    let mut rt = open(today(&[offer("a", 9), offer("b", 8)]), TALL[0]);
+    update(&mut rt, |s| offers(s, &[offer("b", 8)]));
+    assert_eq!(title(&rt, "a"), "This question isn't open any more.");
+    update(&mut rt, |s| {
+        s.crew_rules_learned(&json!({"rules": [rule(true)]}));
+    });
+    assert_eq!(title(&rt, "a"), "Leo does this without asking now. You can stop it in About Leo.", "someone else said yes");
+    // One the host refuses before its view arrives.
+    wait(&mut rt, 1.0);
+    tap(&mut rt, "crew-offer-keep-b");
+    update(&mut rt, |s| answer(s, ANSWER, Err(("not_found", ""))));
+    assert_eq!(stand(&rt.state, "b"), Some(Stand::Gone));
+    update(&mut rt, |s| s.open_crew_page(CrewPage::Schedule));
+    update(&mut rt, |s| s.open_crew_page(CrewPage::Today));
+    assert!(!present(&rt, "crew-offers"), "the next visit has only what is open");
+}
+
+#[test]
+fn an_answer_the_link_lost_is_tried_again_as_the_same_one() {
+    let mut rt = open(today(&[offer("a", 9)]), TALL[0]);
+    tap(&mut rt, "crew-offer-yes-a");
+    update(&mut rt, |s| answer(s, ANSWER, Err((CLOSED, ""))));
+    assert!(present(&rt, "crew-offer-error-a"));
+    tap(&mut rt, "crew-offer-yes-a");
+    let sent = calls(&rt.state, ANSWER);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].2, sent[1].2, "one yes");
+    update(&mut rt, |s| answer(s, ANSWER, Err((CLOSED, ""))));
+    tap(&mut rt, "crew-offer-keep-a");
+    let sent = calls(&rt.state, ANSWER);
+    assert_ne!(sent[1].2, sent[2].2, "another answer is another command");
+}
+
+#[test]
+fn an_answer_refused_after_today_was_left_says_so_in_a_toast() {
+    let mut s = today(&[offer("a", 9)]);
+    s.answer_offer("a", Answer::Accept);
+    s.open_crew_page(CrewPage::Schedule);
+    s.crew_initiative_tick();
+    answer(&mut s, ANSWER, Err(("CREW_FAILED", "The disk is full")));
+    let titles: Vec<_> = s.toasts.visible().iter().map(|toast| toast.title.clone()).collect();
+    assert_eq!(titles, ["Could not save your answer about Leo"]);
+}
+
+#[test]
+fn a_press_on_a_row_that_just_moved_is_not_an_answer() {
+    let mut rt = runtime_with(today(&[offer("a", 9)]), TALL[0]);
+    tap(&mut rt, "crew-offer-yes-a");
+    assert!(calls(&rt.state, ANSWER).is_empty(), "it has only just come there");
+    wait(&mut rt, 1.0);
+    tap(&mut rt, "crew-offer-yes-a");
+    assert_eq!(calls(&rt.state, ANSWER).len(), 1);
+}
+
+#[test]
+fn offers_stand_under_the_ideas_in_the_order_they_came() {
+    let mut s = with(&[idea("i")]);
+    s.apply(Output::WatchDelta {
+        watch: WsWatchName::Crew,
+        scope: "initiative".into(),
+        delta: json!({"members": [], "ideas": [idea("i")], "offers": [offer("a", 9)]}),
+    });
+    offers(&mut s, &[offer("b", 10), offer("a", 9)]);
+    let ids: Vec<_> = s.crew_ui.offers.rows.iter().map(|row| row.offer.id.clone()).collect();
+    assert_eq!(ids, ["a", "b"], "a new one does not push the first down");
+}
+
+#[test]
+fn what_was_done_alone_is_read_with_today_and_at_most_every_five_seconds() {
+    let mut s = today(&[]);
+    s.crew_initiative_tick();
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, DONE).len(), 1);
+    let since = calls(&s, DONE)[0].1["since"].as_i64().expect("since");
+    assert_eq!(since, crate::ids::day_start(crate::ids::now_ms()) as i64);
+    answer(&mut s, DONE, Ok(done(None)));
+    requests_frame(&mut s);
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, DONE).len(), 1, "too soon after the last one");
+    s.now += EVERY;
+    s.crew_initiative_tick();
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, DONE).len(), 2);
+    answer(&mut s, DONE, Err((CLOSED, "")));
+    s.now += EVERY;
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, DONE).len(), 3, "the link lost that one");
+    answer(&mut s, DONE, Err(("not_implemented", "")));
+    requests_frame(&mut s);
+    s.now += EVERY;
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, DONE).len(), 3, "an older host is asked once");
+}
+
+#[test]
+fn boot_reads_nothing_of_what_was_done_alone() {
+    let mut s = State::default();
+    crew::today_waiting_scene(&mut s);
+    s.session.status = client::link::Status::Live;
+    s.crew_initiative_tick();
+    assert!(calls(&s, DONE).is_empty(), "not before the host sent the crew's initiative");
+}
+
+#[test]
+fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
+    for size in TALL {
+        let mut rt = open(done_today(), size);
+        assert!(present(&rt, "crew-done-r"), "Leo's");
+        assert!(!present(&rt, "crew-done-left-Read"), "someone who left has no row");
+        assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Label mail · 8 times")));
+        assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Undo")), "nothing here can be undone");
+        tap_settled(&mut rt, "crew-done-more-r");
+        tap_settled(&mut rt, "crew-done-menu-item1");
+        assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "r", "enabled": false}));
+        update(&mut rt, |s| answer(s, ENABLE, Ok(json!({"rules": [rule(false)]}))));
+        assert_eq!(rt.state.toasts.visible().len(), 1, "no switch shows it here");
+        let on = |s: &State| s.crew_ui.approval_settings.shown_rules().any(|(rule, on)| rule.id == "r" && on);
+        assert!(!on(&rt.state));
+        update(&mut rt, |s| s.open_member_initiative("leo"));
+        assert!(present(&rt, "crew-rule-switch-r"), "the same rule in About");
+    }
+}
+
+#[test]
+fn a_rule_that_could_not_be_turned_off_from_today_says_so() {
+    let mut s = done_today();
+    s.stop_allowing("r");
+    answer(&mut s, ENABLE, Err(("CREW_FAILED", "")));
+    assert_eq!(s.toasts.visible().len(), 1);
+    assert!(s.crew_ui.approval_settings.shown_rules().all(|(_, on)| on));
+}
+
+#[test]
+fn show_all_is_activity_and_on_a_phone_a_page_first() {
+    let mut rt = open(done_today(), DESKTOP);
+    tap(&mut rt, "crew-done-all");
+    assert_eq!((&rt.state.crew.crew_page, rt.state.crew_ui.feeds.filter), (&CrewPage::Activity, Filter::Sent));
+
+    let mut rt = open(done_today(), PHONE);
+    update(&mut rt, |s| s.show_done_page(true));
+    assert!(present(&rt, "crew-done-page") && !present(&rt, "crew-today"));
+    assert_eq!(text_of(&rt, "crew-done-total").as_deref(), Some("Today · 8"));
+    tap(&mut rt, "crew-done-back");
+    assert!(present(&rt, "crew-today") && !present(&rt, "crew-done-page"));
+    update(&mut rt, |s| s.show_done_page(true));
+    tap(&mut rt, "crew-done-activity");
+    assert_eq!(rt.state.crew.crew_page, CrewPage::Activity);
+    update(&mut rt, |s| s.open_crew_page(CrewPage::Today));
+    assert!(present(&rt, "crew-today"), "Today opens as itself");
+}
+
+#[test]
+fn a_members_own_rules_say_what_they_cover_and_share_their_switch_with_settings() {
+    for size in TALL {
+        let mut s = State::default();
+        crew::own_rules_scene(&mut s);
+        s.session.status = client::link::Status::Live;
+        let mut rt = runtime_with(s, size);
+        let says = |rt: &Runtime<State>, words: &str| {
+            rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)))
+        };
+        assert!(says(&rt, "On Leo's own"));
+        assert!(says(&rt, "Covers every command"), "the label names one command");
+        assert!(says(&rt, "Covers changing files in the folder of the chat"));
+        assert!(!present(&rt, "crew-rule-rows"), "that is Bima's");
+        tap(&mut rt, "crew-rule-switch-label");
+        assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "label", "enabled": false}));
+        assert!(rt.state.toasts.visible().is_empty());
+        tap(&mut rt, "crew-own-all");
+        assert!(present(&rt, "crew-rule-rows"), "everyone's");
+        let off = rt.state.crew_ui.approval_settings.shown_rules().any(|(rule, on)| rule.id == "label" && !on);
+        assert!(off, "off in both places");
+    }
+}
+
+#[test]
+fn a_members_tab_reads_the_counts_of_this_moment() {
+    let mut s = done_today();
+    let before = calls(&s, "crew_rules").len();
+    s.open_member_initiative("leo");
+    s.crew_initiative_tick();
+    s.crew_initiative_tick();
+    assert_eq!(calls(&s, "crew_rules").len(), before + 1);
+    let mut used = rule(true);
+    used["uses"] = json!(9);
+    answer(&mut s, "crew_rules", Ok(json!({"rules": [used]})));
+    assert_eq!(s.crew_ui.approval_settings.rules[0].uses, Some(9));
+}
+
+#[test]
+fn a_phones_tab_strip_shows_the_tab_a_page_opened_on() {
+    let mut s = State::default();
+    crew::own_rules_scene(&mut s);
+    let mut rt = runtime_with(s, PHONE);
+    rt.update_if(|s, tx| {
+        s.about_tab_poll(tx);
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.1);
+    let all = rt.elements();
+    let tab = all.iter().find(|e| e.key.as_deref() == Some("crew-about-tab-initiative")).expect("the tab").rect;
+    assert!(tab[0] >= 0.0 && tab[0] + tab[2] <= PHONE.0, "{tab:?}");
+}

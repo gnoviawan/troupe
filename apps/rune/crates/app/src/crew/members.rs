@@ -48,6 +48,8 @@ pub struct Ui {
     pub editor: Option<Editor>,
     pub about: bool,
     pub about_tab: super::about_state::AboutTab,
+    /// The member and the tab the strip last scrolled to.
+    pub(crate) tab_seen: Option<(String, super::about_state::AboutTab)>,
     pub role: super::about_state::RoleEdit,
     pub memory: super::about_state::MemoryUi,
     /// Whether Abilities has asked for the MCP registry on this link.
@@ -65,6 +67,9 @@ pub struct Ui {
     pub(crate) source_scratch: rune::TextEdit,
     /// The crew's ideas and how it looks around for them.
     pub(crate) initiative: super::initiative::InitiativeUi,
+    /// The rules Today offers, and what was done under the ones there are.
+    pub(crate) offers: super::offers::OffersUi,
+    pub(crate) done: super::done_alone::DoneUi,
     pub(crate) groups: super::groups::GroupsUi,
     /// The groups' conversations.
     pub(crate) rooms: super::rooms::RoomsUi,
@@ -204,6 +209,10 @@ pub(crate) enum Call {
     Routine(super::routines::Act, u64),
     /// The crew's ideas.
     Initiative(super::initiative::IdeaCall),
+    /// An answer to a rule offer, by its id.
+    Offer(String),
+    /// A read of what was done without asking.
+    Done(super::done_alone::DoneCall),
     /// How a member looks around.
     Member(super::initiative_settings::MemberCall),
     Approval(super::approvals::ApprovalCall),
@@ -613,6 +622,14 @@ impl State {
             }
             Call::Initiative(call) => {
                 self.crew_initiative_reply(call.clone(), result);
+                return;
+            }
+            Call::Offer(id) => {
+                self.crew_offer_reply(id, result);
+                return;
+            }
+            Call::Done(call) => {
+                self.crew_done_reply(*call, result);
                 return;
             }
             Call::Member(call) => {

@@ -1337,6 +1337,76 @@ async function run() {
     }
   )
 
+  await step(
+    'say yes five times, let Ana do it on her own, and see the sixth counted',
+    async () => {
+      await resizeWindow(1280, 1050)
+      await clickKey('crew-nav-Today')
+      await poll('Today', { key: 'crew-today-date' }, 15_000)
+      const read = '[ASK:permission-read] [DURATION:12] look at your job'
+      const ask = async () => {
+        await clickKey('crew-member-ana-2')
+        const base = await waitForComposerReady()
+        // While a turn runs the same button stops it or puts the message in a queue.
+        await poll(
+          'the end of her last turn',
+          { key: `${base}-send`, text: 'Send message' },
+          60_000
+        )
+        await sendComposer(base, read)
+      }
+      for (let yes = 1; yes <= 5; yes += 1) {
+        await ask()
+        const send = await poll(`request ${yes}`, { keyPrefix: 'crew-approval-send-' }, 60_000)
+        const id = send.key.slice('crew-approval-send-'.length)
+        // The card slides in with the turn; a press while it moves lands beside it.
+        await sleep(1_000)
+        await clickKey(send.key)
+        await poll(`answer ${yes}`, { key: `crew-approval-result-${id}` }, 15_000)
+      }
+      await clickKey('crew-nav-Today')
+      const yes = await poll('the offer', { keyPrefix: 'crew-offer-yes-' }, 30_000)
+      const offer = yes.key.slice('crew-offer-yes-'.length)
+      const covers = {
+        key: `crew-offer-covers-${offer}`,
+        contains: "every file in the folder of Ana's"
+      }
+      await poll('what a yes covers', covers, 5_000)
+      // A press right after the row came is taken for one meant for another row.
+      await sleep(1_000)
+      const offered = await snapSettled('offer')
+      await clickKey(yes.key)
+      const done = { key: `crew-offer-title-${offer}`, contains: 'You can stop this in About Ana' }
+      await poll('that she may', done, 15_000)
+      const taken = await snapSettled('offer-taken')
+      await ask()
+      await clickKey('crew-nav-Today')
+      const alone = { keyPrefix: 'crew-done-', contains: 'Reading files · once' }
+      await poll('the sixth, done alone', alone, 60_000)
+      if (await countElements({ key: 'crew-waiting' })) throw new Error('the sixth one asked')
+      const row = await snapSettled('done-alone')
+      const more = await poll('its menu button', { keyPrefix: 'crew-done-more-' }, 5_000)
+      await openMenu(more.key, 'crew-done-menu')
+      const menu = await snapSettled('done-alone-menu')
+      await clickElement(await poll('the way to stop', { text: 'Stop allowing this' }, 5_000))
+      await pollGone('the menu', { key: 'crew-done-menu' }, 10_000)
+      await sleep(1_000)
+      await openMenu(more.key, 'crew-done-menu')
+      await poll('that she asks again', { contains: 'Ana asks again' }, 15_000)
+      await keyPress('Escape')
+      await pollGone('the menu', { key: 'crew-done-menu' }, 10_000)
+      await clickKey('crew-member-ana-2')
+      await clickKey('crew-member-about')
+      await clickKey('crew-about-tab-initiative')
+      await poll('her own rules', { key: 'crew-own' }, 15_000)
+      await poll('the rule', { keyPrefix: 'crew-rule-' }, 15_000)
+      const own = await snapSettled('initiative-own')
+      await clickKey('crew-about-back')
+      await waitForComposerReady()
+      return `${offered}, ${taken}, ${row}, ${menu}, ${own}`
+    }
+  )
+
   // The step before leaves Crew on a desktop window that is too short for the whole hire form.
   await step('switch to Code and open the Crew section menu', async () => {
     await resizeWindow(1200, 1050)

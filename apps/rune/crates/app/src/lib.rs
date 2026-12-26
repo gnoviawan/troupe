@@ -236,6 +236,10 @@ mod crew_initiative_tests;
 #[cfg(test)]
 mod crew_member_initiative_tests;
 #[cfg(test)]
+mod crew_look_hours_tests;
+#[cfg(test)]
+mod crew_offers_tests;
+#[cfg(test)]
 mod crew_idea_places_tests;
 #[cfg(test)]
 mod crew_routines_tests;
@@ -1444,6 +1448,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= state.crew_routines_tick();
     changed |= state.crew_source_tick();
     changed |= state.crew_initiative_poll(tx);
+    state.about_tab_poll(tx);
     changed |= state.crew_rooms_tick();
     state.crew_rooms_keep(tx);
     changed |= state.crew_intro_tick();
@@ -1633,6 +1638,13 @@ fn window_spec() -> AppSpec<State> {
             ("crew-ideas-hard", crew::ideas_hard_scene),
             ("crew-looking-around", crew::looking_around_scene),
             ("crew-idea-marker", crew::idea_marker_scene),
+            ("crew-offers", crew::offers_scene),
+            ("crew-offers-view-only", crew::offers_view_only_scene),
+            ("crew-offers-answered", crew::offers_answered_scene),
+            ("crew-done-alone", crew::done_alone_scene),
+            ("crew-done-alone-menu", crew::done_menu_scene),
+            ("crew-done-alone-page", crew::done_page_scene),
+            ("crew-initiative-own", crew::own_rules_scene),
             ("crew-initiative", crew::initiative_scene),
             ("crew-initiative-quiet", crew::initiative_quiet_scene),
             ("crew-initiative-hours", crew::initiative_hours_scene),

@@ -26,6 +26,7 @@ pub(super) fn columns(s: &State, t: &'static Tokens, phone: bool) -> El {
         .gap(22.0)
         .child(coming_up(s, t, phone))
         .child(done_today(s, t, phone))
+        .children(super::done_alone_view::section(s, t, phone))
         // A phone shows this right under the ideas (`today`).
         .children((!phone).then(|| super::today_ideas::looking_around(s, t, false)).flatten());
     if phone {
@@ -46,7 +47,7 @@ fn member<'a>(s: &'a State, id: &str) -> Option<&'a CrewMemberView> {
     s.crew.members.iter().find(|m| m.id == id)
 }
 
-fn section(t: &Tokens, key: &str, title: &str, count: usize, phone: bool) -> El {
+pub(super) fn section(t: &Tokens, key: &str, title: &str, count: usize, phone: bool) -> El {
     let mut head = row().w_full().gap(8.0).items_center().pb(6.0).child(
         text(title.to_owned())
             .font(sans(if phone { 15.0 } else { 14.0 }, 500.0, 20.0))
@@ -66,7 +67,7 @@ fn quiet(t: &Tokens, words: &str, phone: bool) -> El {
         .wrap()
 }
 
-fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: String, at: String, phone: bool) -> El {
+pub(super) fn line(s: &State, t: &'static Tokens, key: String, m: &CrewMemberView, words: String, at: String, phone: bool) -> El {
     let c = &t.colors;
     row()
         .key(key)

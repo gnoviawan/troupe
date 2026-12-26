@@ -131,3 +131,20 @@ fn a_check_says_what_came_of_it() {
     failing["looks"][0]["lastCheckedAt"] = Value::Null;
     assert_eq!(words(failing), "Leo hasn't looked yet");
 }
+
+#[test]
+fn offers_come_with_the_view_and_an_older_host_has_none() {
+    let mut list = Initiative::default();
+    list.replace(&json!({"members": [], "ideas": [], "offers": [
+        {"id": "a", "memberId": "leo", "label": "Read", "toolName": "Read", "allFilesInFolder": true, "yeses": 5, "lastAt": 2},
+        {"id": "broken"},
+        {"id": "b", "memberId": "leo", "label": "Label mail", "yeses": 6, "lastAt": 1},
+    ]}));
+    let ids = |list: &Initiative| list.offers().iter().map(|offer| offer.id.clone()).collect::<Vec<_>>();
+    assert_eq!(ids(&list), ["a", "b"]);
+    list.remove_offer("a");
+    assert_eq!(ids(&list), ["b"]);
+    list.replace(&json!({"members": [], "ideas": []}));
+    assert_eq!(list.status, Status::Ready);
+    assert!(list.offers().is_empty());
+}

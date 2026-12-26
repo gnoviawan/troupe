@@ -30,7 +30,7 @@ impl Filter {
         match self {
             Filter::All => "All",
             Filter::NeedsYou => "Needs you",
-            Filter::Sent => "Sent for you",
+            Filter::Sent => "On their own",
             Filter::Failed => "Failed",
         }
     }

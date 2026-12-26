@@ -49,6 +49,11 @@ impl AboutTab {
             AboutTab::Memory => "Memory and files",
         }
     }
+
+    /// The tab's key in the strip.
+    pub(super) fn key(self) -> String {
+        format!("crew-about-tab-{}", self.label().to_lowercase().replace(' ', "-"))
+    }
 }
 
 /// The ROLE.md draft shown on the Job tab. `opened` is the host text the draft started from,
@@ -178,6 +183,19 @@ impl State {
             CrewPage::Member { id } => Some(id.clone()),
             _ => None,
         }
+    }
+
+    /// The strip shows the picked tab, whoever picked it: a phone has room for four of them, and a
+    /// page can open on the last.
+    pub(crate) fn about_tab_poll(&mut self, tx: &mut rune::Tx) {
+        let now = self.about_member_id().map(|id| (id, self.crew_ui.about_tab));
+        if now == self.crew_ui.tab_seen {
+            return;
+        }
+        if let Some((_, tab)) = &now {
+            tx.scroll_into_view_in(super::about::TABS, tab.key());
+        }
+        self.crew_ui.tab_seen = now;
     }
 
     pub(crate) fn open_crew_about(&mut self, id: &str) {
