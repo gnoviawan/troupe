@@ -339,6 +339,15 @@ impl TerminalClient {
                         self.awaiting_challenge = None;
                         self.signing = None;
                     }
+                    if self.relay_host.is_some() && self.relay_host_key().is_none() {
+                        // The relay counts each socket against this device's address, so none
+                        // opens: the link waits out its backoff as if this one was refused.
+                        if matches!(self.link.state, crate::link::Link::Opening { tries: 0, .. }) {
+                            log::info!("[client] /terminal/ws stays off the relay until /ws enrolls this device");
+                        }
+                        self.link_step(LinkEvent::Closed(socket), now, fx);
+                        continue;
+                    }
                     fx.push(Effect::Open {
                         socket,
                         url: self.config.socket_url(Self::PATH),

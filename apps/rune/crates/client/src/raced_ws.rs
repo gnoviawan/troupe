@@ -98,7 +98,8 @@ enum Mode {
 }
 
 /// The session machine plus route choice. With `race` `None` every input and
-/// effect is the wrapped machine's, byte for byte.
+/// effect is the wrapped machine's, byte for byte, but for a relay address this
+/// device has no key for: that one is refused before it is opened.
 pub struct RacingWsClient {
     inner: WsClient,
     race: Option<RouteRaceConfig>,
@@ -177,6 +178,18 @@ impl RacingWsClient {
         self.inner.config().device.as_ref().is_some_and(|device| !device.can_authenticate_route(host_id))
     }
 
+    /// True when a link with no race would dial a relay without a key for the computer behind it.
+    /// Only a race signs in over the relay's encrypted channel, and it needs that key.
+    fn relay_without_key(&self) -> bool {
+        crate::host_pin::relay_host_id(&self.inner.config().base_url).is_some_and(|host_id| self.credential_gone(&host_id))
+    }
+
+    /// Ends the link until the user pairs again. `socket` was never opened.
+    fn refuse_without_key(&mut self, socket: Attempt, now: f64, fx: &mut Effects<Effect<Output>>) {
+        let effects = self.inner.route_refused(socket, CREDENTIAL_GONE.to_owned(), CREDENTIAL_GONE_MESSAGE.to_owned(), now);
+        self.inner_effects(effects, now, fx);
+    }
+
     fn probe_attempt(&mut self) -> Attempt {
         self.next_probe = self.next_probe.wrapping_add(1);
         Attempt(PROBE_ATTEMPT_BASE.wrapping_add(self.next_probe))
@@ -193,8 +206,7 @@ impl RacingWsClient {
         };
         if self.credential_gone(&config.host_id) {
             self.mode = Mode::Forward;
-            let effects = self.inner.route_refused(inner_socket, CREDENTIAL_GONE.to_owned(), CREDENTIAL_GONE_MESSAGE.to_owned(), now);
-            self.inner_effects(effects, now, fx);
+            self.refuse_without_key(inner_socket, now, fx);
             return;
         }
         let now_ms = millis(now);
@@ -735,6 +747,10 @@ impl RacingWsClient {
                     if let Some((route, success, external)) = self.standby_ready.take() {
                         self.adopt_winner(socket, route, external, success, now, fx);
                     } else { self.start_race(socket, now, fx); }
+                }
+                Effect::Open { socket, url } if self.relay_without_key() => {
+                    log::info!("[client] not opening {url}: this device holds no key for that computer");
+                    self.refuse_without_key(socket, now, fx);
                 }
                 Effect::Send { socket, text } => {
                     if let Some(external) = self.adopted.get(&socket).copied() {

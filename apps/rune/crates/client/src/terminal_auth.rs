@@ -24,20 +24,21 @@ impl TerminalClient {
         out
     }
 
-    /// Verify the host's signed `e2ee_hello` against the key this device
-    /// enrolled with. The terminal never enrolls: the pairing code or grant is
-    /// redeemed once, on `/ws`; until then this socket is refused and retried.
+    /// The key of the computer behind the relay, once this device enrolled with it. The
+    /// terminal never enrolls: the pairing code or grant is redeemed once, on `/ws`; until
+    /// then no relay socket opens here.
+    pub(super) fn relay_host_key(&self) -> Option<String> {
+        let host_id = self.relay_host.as_deref()?;
+        self.config.device.as_ref()?.enrolled_host_key(host_id)
+    }
+
+    /// Verify the host's signed `e2ee_hello` against the key this device enrolled with.
     pub(super) fn accept_relay_hello(
         &self,
         text: &str,
     ) -> Result<(crate::e2ee::E2eeSessionHandle, String), String> {
         let host_id = self.relay_host.as_deref().unwrap_or_default();
-        let pinned = self
-            .config
-            .device
-            .as_ref()
-            .and_then(|device| device.enrolled_host_key(host_id))
-            .ok_or("this device has not enrolled with the host yet")?;
+        let pinned = self.relay_host_key().ok_or("this device has not enrolled with the host yet")?;
         let hello = serde_json::from_str::<crate::e2ee::E2eeHelloFrame>(text)
             .map_err(|_| "invalid relay E2EE hello frame".to_owned())?;
         if hello.host_id != host_id {
