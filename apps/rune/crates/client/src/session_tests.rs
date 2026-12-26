@@ -435,15 +435,15 @@ fn a_failed_exchange_backs_off_instead_of_asking_on_every_request() {
 
 #[test]
 fn session_keys_and_refresh_points() {
-    assert_eq!(session_key("HTTPS://Host.Example:8443/x"), Some("https://host.example:8443/x".into()));
-    assert_eq!(session_key("http://127.0.0.1:3001"), Some("http://127.0.0.1:3001".into()));
-    assert_eq!(session_key("http://127.0.0.1:3001/"), Some("http://127.0.0.1:3001".into()));
+    assert_eq!(session_base("HTTPS://Host.Example:8443/x"), Some("https://host.example:8443/x".into()));
+    assert_eq!(session_base("http://127.0.0.1:3001"), Some("http://127.0.0.1:3001".into()));
+    assert_eq!(session_base("http://127.0.0.1:3001/"), Some("http://127.0.0.1:3001".into()));
     assert_eq!(
-        session_key("https://Connect.UseTroupe.dev/v1/relay/host-a/?x=1#y"),
+        session_base("https://Connect.UseTroupe.dev/v1/relay/host-a/?x=1#y"),
         Some("https://connect.usetroupe.dev/v1/relay/host-a".into())
     );
-    assert_eq!(session_key("https://u:p@host"), None);
-    assert_eq!(session_key("wss://host"), None);
+    assert_eq!(session_base("https://u:p@host"), None);
+    assert_eq!(session_base("wss://host"), None);
     assert_eq!(refresh_at(0, TTL), TTL - REFRESH_MARGIN_MS);
     assert_eq!(refresh_at(0, 50_000), 40_000, "a short session refreshes at four fifths of its life");
 }

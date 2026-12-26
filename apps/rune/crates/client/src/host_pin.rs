@@ -71,7 +71,7 @@ pub fn expected_host_id(config: &Config) -> Option<String> {
 /// the ids and the route (`what` names the carrier); no secret is.
 #[must_use]
 pub fn admits(config: &Config, host_id: &str, what: &str) -> bool {
-    let route = || crate::session::session_key(&config.base_url).unwrap_or_else(|| "this route".to_owned());
+    let route = || crate::session::session_base(&config.base_url).unwrap_or_else(|| "this route".to_owned());
     match pin(config) {
         Pin::Any => true,
         Pin::Host(expected) if expected == host_id => true,

@@ -9,7 +9,7 @@
 //! that is not a device-trust code; that request is then sent once more.
 //!
 //! A session is only ever sent to the base URL that issued it: the cache and the exchange
-//! back-off are keyed by the config's normalized base URL ([`session_key`]), path included,
+//! back-off are keyed by the config's normalized base URL ([`session_base`]), path included,
 //! so two hosts behind one Connect relay origin never share a session, and the exchange and
 //! the request both go to that base URL. The key also names the host the config is for, so two
 //! hosts that had one address, as with a DHCP lease, never share one either. The bearer, the
@@ -141,7 +141,7 @@ pub fn authorization(bearer: &str) -> (String, String) {
 /// share the Connect origin and differ only by their `/v1/relay/<hostId>` path, so the path is
 /// part of the key. `None` for another scheme or a URL with credentials.
 #[must_use]
-pub fn session_key(base_url: &str) -> Option<String> {
+pub fn session_base(base_url: &str) -> Option<String> {
     let (scheme, rest) = base_url.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
     if scheme != "http" && scheme != "https" {
@@ -155,9 +155,9 @@ pub fn session_key(base_url: &str) -> Option<String> {
     Some(format!("{scheme}://{}{}", authority.to_ascii_lowercase(), path.trim_end_matches('/')))
 }
 
-/// What `config`'s session is cached under: its [`session_key`], and the host it is pinned to.
+/// What `config`'s session is cached under: its [`session_base`], and the host it is pinned to.
 pub(crate) fn session_slot(config: &Config) -> Option<String> {
-    let base = session_key(&config.base_url)?;
+    let base = session_base(&config.base_url)?;
     Some(match crate::host_pin::expected_host_id(config) {
         Some(host) => format!("{base} ({host})"),
         None => base,
