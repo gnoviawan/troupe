@@ -158,9 +158,10 @@ fn a_launch_from_another_computer_never_sends_the_draft_here() {
     assert_eq!(launcher_text(&s, QUICK), "describe this");
 }
 
+const LOST: &str = "Its attached context could not be kept; add it again.";
+
 #[test]
 fn a_switch_that_fails_says_which_part_of_the_prompt_found_no_composer() {
-    const LOST: &str = "Its attached context could not be kept; add it again.";
     for (text, toast) in [("", LOST.to_owned()), ("describe this", format!("{COPY_HINT} {LOST}"))] {
         let mut s = ready();
         for launcher in ["p-a", QUICK] {
@@ -199,6 +200,22 @@ fn a_handed_over_launch_cancelled_by_another_switch_keeps_its_send() {
     let draft = s.draft(&Host::Launcher(QUICK.into())).expect("quick launcher draft");
     assert_eq!(draft.edit.text, "ship the release notes");
     assert_eq!(draft.attachments, vec![image()]);
+}
+
+#[test]
+fn a_cancelled_launch_says_which_part_of_its_prompt_found_no_composer() {
+    for (text, toast) in [("", LOST.to_owned()), ("describe this", format!("{COPY_HINT} {LOST}"))] {
+        let mut s = ready();
+        s.draft_mut(&Host::Launcher(QUICK.into())).edit.insert("a quick note");
+        arrived_with(&mut s, intent_with_image(text, 1.0e9));
+        s.troupe_connect_cross_host_tick(10.0);
+        assert!(s.session.composer.launching.is_some());
+
+        s.cancel_launch("host-switch");
+
+        assert_eq!(launcher_text(&s, QUICK), "a quick note");
+        assert_eq!(toast_titles(&s), [toast]);
+    }
 }
 
 #[test]
