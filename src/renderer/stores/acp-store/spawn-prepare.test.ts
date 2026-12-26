@@ -258,6 +258,25 @@ describe('acp-store', () => {
     expect(useAcpStore.getState().agentConfigs).toHaveLength(0)
   })
 
+  it.each([
+    'save',
+    'delete'
+  ] as const)("a failed %s keeps another device's agent that arrived meanwhile", async (kind) => {
+    const agent = (id: string) => ({ id, name: id, command: id, args: [], env: {} })
+    const store = useAcpStore.getState()
+    await store.saveAgentConfig(agent('a1'))
+    const { saveAgentConfigs } = await import('@/lib/acp-agents-persistence')
+    vi.mocked(saveAgentConfigs).mockImplementationOnce(async () => {
+      useAcpStore.setState((s) => ({ agentConfigs: [...s.agentConfigs, agent('theirs')] as never }))
+      throw new Error('too large')
+    })
+    const change =
+      kind === 'save' ? store.saveAgentConfig(agent('new')) : store.deleteAgentConfig('a1')
+    await expect(change).rejects.toThrow('too large')
+    const ids = useAcpStore.getState().agentConfigs.map((c) => c.id)
+    expect(ids.sort()).toEqual(['a1', 'theirs'])
+  })
+
   it('prewarmAgent spawns and registers a live agent for the config+cwd (GH-288)', async () => {
     await useAcpStore
       .getState()

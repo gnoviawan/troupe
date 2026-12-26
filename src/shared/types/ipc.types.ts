@@ -659,6 +659,10 @@ export interface PersistenceApi {
   // reported. Returns the unsubscribe function. Every real surface has it;
   // it is optional so a partial test double need not carry it.
   watchShared?: (key: string, listener: (change: PersistenceKeyChange) => void) => () => void
+  // Tell which form of a read value the page works with, when its loader fills
+  // in or tidies fields. The page's next write counts its changes from it, so
+  // what the loader added is not taken for an edit.
+  loadedAs?: (key: string, data: unknown) => void
 }
 
 // System API for renderer

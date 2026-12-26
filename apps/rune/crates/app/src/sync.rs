@@ -270,6 +270,10 @@ pub struct Sync {
     pub(crate) lost_writes: HashSet<Shared>,
     /// What each shared key held when this client and the host last agreed on it.
     pub(crate) agreed: HashMap<Shared, Value>,
+    /// The agent list on its way to the host as it was sent, and the list it was made from.
+    pub(crate) agents_sent: Option<(Value, Value)>,
+    /// Another device's version of an agent stood over a save whose reply was lost.
+    pub(crate) agents_superseded: bool,
     /// The fields of `agreed` the host doesn't have: the loader filled them in.
     pub(crate) filled: HashMap<Shared, BTreeSet<String>>,
     /// The newest write to each shared key not read yet, held until a read lands
@@ -1214,16 +1218,13 @@ impl State {
                         self.write_shared(shared, next);
                     } else {
                         if shared == Shared::AcpAgents {
-                            self.selector_agents_saved(Ok(()));
+                            self.agents_all_saved();
                         }
                         if let Some(merged) = held.or_else(|| merged_value(reply.as_ref())) {
                             // The host kept fields another device wrote since our read: show
                             // what it holds now, as the web client's `notifyShared` does.
                             self.shared_changed(shared, merged);
                         }
-                    }
-                    if shared == Shared::AcpAgents {
-                        self.agents_saved(Ok(()));
                     }
                 }
                 Err(e) => {
@@ -1900,6 +1901,10 @@ impl State {
             return;
         }
         self.session.sync.writing.insert(shared, data.clone());
+        if shared == Shared::AcpAgents {
+            let from = self.session.sync.agreed.get(&shared).cloned();
+            self.session.sync.agents_sent = from.map(|from| (from, data.clone()));
+        }
         self.call(
             WsRequestType::StoreWrite,
             json!({ "key": shared.host_key(), "value": persistence::stored(data), "baseRevision": base }),

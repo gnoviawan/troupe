@@ -159,7 +159,10 @@ function watched(): { show: () => void } {
   }
   return {
     show: () =>
-      handlers?.onDelta?.({ exists: true, value: { _version: 1, data: host.record } } as never)
+      handlers?.onDelta?.({
+        exists: true,
+        value: { _version: 1, data: host.list ?? host.record }
+      } as never)
   }
 }
 
@@ -414,6 +417,37 @@ describe('shared/lww writes', () => {
       expect((await saved).success).toBe(true)
       expect(host.list).toEqual([agent('b', 'moved'), agent('x')])
       expect(changes).toEqual([[agent('b', 'moved'), agent('x')]])
+    })
+
+    it('does not take what the loader filled in for an edit', async () => {
+      theirs([agent('a'), agent('b')])
+      const api = createApi()
+      await readFirst(api, AGENTS)
+      const filled = (id: string, command = id) => ({ ...agent(id, command), args: [] })
+      api.loadedAs(AGENTS, [filled('a'), filled('b')])
+      theirs([agent('a'), agent('b', 'moved')])
+      void api.write(AGENTS, [filled('a', 'mine'), filled('b')])
+      await settle()
+      expect(host.list).toEqual([filled('a', 'mine'), agent('b', 'moved')])
+    })
+
+    it('shows this page its own change again when it won over one shown meanwhile', async () => {
+      const frames = watched()
+      theirs([agent('a')])
+      const api = createApi()
+      let page: unknown
+      api.watchShared(AGENTS, (change) => {
+        page = change.exists ? change.data : undefined
+      })
+      await readFirst(api, AGENTS)
+      theirs([agent('a', 'theirs')])
+      void api.write(AGENTS, [agent('a', 'mine')])
+      await onTheWire()
+      frames.show()
+      expect(page).toEqual([agent('a', 'theirs')])
+      await settle()
+      expect(host.list).toEqual([agent('a', 'mine')])
+      expect(page).toEqual([agent('a', 'mine')])
     })
 
     it('says so when the second write fails', async () => {

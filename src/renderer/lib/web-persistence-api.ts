@@ -89,6 +89,7 @@ export interface WebPersistenceApi extends PersistenceApi {
    */
   onSharedChange: (key: string, listener: SharedChangeListener) => () => void
   watchShared: (key: string, listener: (change: PersistenceKeyChange) => void) => () => void
+  loadedAs: (key: string, data: unknown) => void
 }
 
 function unwrap<T>(raw: unknown): T {
@@ -553,7 +554,8 @@ export function createWebPersistenceApi(opts?: {
         const stored = unwrap(result.data.value)
         const next = lww.listAgain(logicalKey, sent, stored)
         if (next === undefined) break
-        // The host kept another device's list: this page's changes go over that one.
+        // The host kept another device's list: this page's changes go over that one. Another
+        // round needs yet another device to write first, so this has no limit.
         lww.stored(logicalKey, stored)
         revisions.set(logicalKey, result.data.revision ?? 0)
         again = true
@@ -574,7 +576,8 @@ export function createWebPersistenceApi(opts?: {
       if (scope === 'sharedLww') lww.stored(logicalKey, stored)
       // The page doesn't hold another device's fields yet: the watch's frame brings them.
       const holds = scope !== 'sharedLww' || deepEqual(stored, write.asked)
-      watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
+      if (again) watchTracker.sendOverwrote(hostKey, { exists: true, data: stored })
+      else watchTracker.sendSettled(hostKey, holds ? { exists: true, data: stored } : null)
       if (typeof reply?.revision === 'number') {
         revisions.set(logicalKey, reply.revision)
         seenRevisions.set(logicalKey, reply.revision)
@@ -738,6 +741,10 @@ export function createWebPersistenceApi(opts?: {
         lww.shown(key, change.exists ? change.data : undefined)
         listener(change)
       })
+    },
+
+    loadedAs(key: string, data: unknown): void {
+      lww.shown(key, data)
     },
 
     onSharedChange(key: string, listener: SharedChangeListener): () => void {

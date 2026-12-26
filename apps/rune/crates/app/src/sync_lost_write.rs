@@ -147,17 +147,28 @@ impl State {
         let sent = sync.writing.remove(&shared)?;
         let landed = read == Some(&sent);
         let queued = sync.queued.remove(&shared);
+        let agents_sent = sync.agents_sent.take();
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
+        // The list with this client's version of every agent, to tell whether one was given up.
+        let mut own = None;
         let merged = sync.agreed.get(&shared).zip(read).and_then(|(agreed, read)| {
             let with_sent = if sent.is_array() {
-                // What changed on the host stands over what was sent.
-                merge_configs(agreed, &sent, read)?
+                // What changed on the host stands over what was sent. `sent` and `agreed` can
+                // hold what was read since; what counts is what went out, and over what.
+                let (from, sent) = agents_sent.as_ref().map_or((agreed, &sent), |(from, sent)| (from, sent));
+                let with_sent = merge_configs(from, sent, read)?;
+                own = merge_configs(from, read, sent);
+                with_sent
             } else {
                 merge(agreed, read, &uncontested(agreed, read, &sent, &filled)?, &filled)?
             };
             queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest, &filled))
         });
+        if let (Some(own), Some(merged)) = (own, &merged) {
+            let own = queued.as_ref().map_or(Some(own.clone()), |newest| merge(&sent, &own, newest, &filled));
+            sync.agents_superseded |= own.is_some_and(|own| !same_configs(&own, merged));
+        }
         let by_field = merged.is_some();
         let next = merged.or(queued).unwrap_or(sent);
         let held = read.is_some_and(|read| *read == next || same_configs(read, &next));
@@ -180,10 +191,22 @@ impl State {
         log::info!("[app] the host already holds {}", shared.host_key());
         if shared == Shared::AcpAgents {
             // No write goes out whose reply would end the save on these screens.
-            self.selector_agents_saved(Ok(()));
-            self.agents_saved(Ok(()));
+            self.agents_all_saved();
         }
         Some(next)
+    }
+
+    /// The host holds the agent list with every change made here, unless another device's
+    /// version of an agent stood over one: then that is said instead.
+    pub(crate) fn agents_all_saved(&mut self) {
+        let result = if std::mem::take(&mut self.session.sync.agents_superseded) {
+            log::warn!("[app] another device's version of an agent stood over a lost save");
+            Err("Another device changed this agent at the same time. Its version was kept.".to_owned())
+        } else {
+            Ok(())
+        };
+        self.selector_agents_saved(result.clone());
+        self.agents_saved(result);
     }
 
     /// A read of `shared` failed: true when it was asked after a lost write, whose value stays

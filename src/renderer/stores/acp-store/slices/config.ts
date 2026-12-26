@@ -15,6 +15,7 @@ import {
   normalizeAuthMethodMemory
 } from '@/lib/acp-auth-method-memory'
 import { migrateRetiredCodexConfig } from '@/lib/agents/supported-acp-agents'
+import { persistenceApi } from '@/lib/api'
 import { logFrontendError } from '@/lib/log-api'
 import { syncSharedKey } from '@/lib/shared-key-sync'
 import { configIdFromReuseKey, parseReuseKey } from '../../acp-reuse-keys'
@@ -66,9 +67,9 @@ function startSharedConfigSync(set: AcpSet, get: AcpGet): void {
   sharedConfigSyncStarted = true
   syncSharedKey<unknown>(PersistenceKeys.acpAgents, (change) => {
     const previous = get().agentConfigs
-    const next = (change.exists ? normalizeAgentConfigs(change.data) : []).map(
-      (config) => migrateRetiredCodexConfig(config) ?? config
-    )
+    const loaded = change.exists ? normalizeAgentConfigs(change.data) : []
+    persistenceApi.loadedAs?.(PersistenceKeys.acpAgents, loaded)
+    const next = loaded.map((config) => migrateRetiredCodexConfig(config) ?? config)
     set(() => ({ agentConfigs: next }))
     for (const config of next) {
       const before = previous.find((c) => c.id === config.id)
@@ -198,8 +199,10 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
     try {
       await saveAgentConfigsToDisk(next)
     } catch (err) {
-      // roll back the in-memory change on persistence failure
-      set({ agentConfigs: list })
+      // Roll back this change only: another device's may have arrived since.
+      set((s) => ({
+        agentConfigs: s.agentConfigs.flatMap((c) => (c === config ? (prev ? [prev] : []) : [c]))
+      }))
       throw err
     }
     // Invalidate options cache only on identity-changing fields (cmd/args/env).
@@ -221,7 +224,13 @@ export const createConfigSlice: StateCreator<AcpState, [], [], ConfigSliceState>
     try {
       await saveAgentConfigsToDisk(next)
     } catch (err) {
-      set({ agentConfigs: list })
+      const removed = list.find((c) => c.id === id)
+      set((s) => {
+        if (s.agentConfigs === next) return { agentConfigs: list }
+        // Another device's change arrived since: it stands, with this agent back in it.
+        const back = removed && !s.agentConfigs.some((c) => c.id === id)
+        return back ? { agentConfigs: [...s.agentConfigs, removed] } : {}
+      })
       throw err
     }
     // Tear down every per-project warmed process for this config so none can be

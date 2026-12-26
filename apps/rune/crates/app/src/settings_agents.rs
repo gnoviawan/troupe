@@ -285,7 +285,11 @@ impl State {
     /// An `acp/agents` write answered. A write still on the wire carries this page's changes
     /// too, so they settle with the last one.
     pub(crate) fn agents_saved(&mut self, result: Result<(), String>) {
-        if self.shared_writing(Shared::AcpAgents) || self.agents_ui.saves.is_empty() {
+        if self.shared_writing(Shared::AcpAgents) {
+            return;
+        }
+        self.session.sync.agents_superseded = false;
+        if self.agents_ui.saves.is_empty() {
             return;
         }
         let before = self.agents_ui.before.take().map(Value::Array);

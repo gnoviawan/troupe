@@ -64,6 +64,8 @@ struct World {
     expected: BTreeMap<&'static str, Option<Value>>,
     /// Agents both devices changed: either value may win.
     contested: BTreeSet<&'static str>,
+    /// Both devices changed an agent at some point.
+    met: bool,
 }
 
 fn set(list: &mut Vec<Value>, id: &str, value: Option<Value>) {
@@ -96,10 +98,12 @@ impl World {
             next: 0,
             expected: BTreeMap::new(),
             contested: BTreeSet::new(),
+            met: false,
         };
         world.other(0, true);
         world.other(OURS, true);
         world.contested.clear();
+        world.met = false;
         world.collect();
         world
     }
@@ -156,6 +160,7 @@ impl World {
     fn note(&mut self, id: &'static str, value: Option<Value>, contested: bool) {
         if contested {
             self.contested.insert(id);
+            self.met = true;
         }
         self.expected.insert(id, value);
     }
@@ -214,7 +219,8 @@ impl World {
         }
         prop_assert!(!self.s.shared_writing(Shared::AcpAgents), "no save is left waiting");
         for toast in self.s.toasts.visible() {
-            prop_assert!(toast.kind != ui::overlay::ToastKind::Error, "a save was called failed: {}", toast.title);
+            // Another device's version of the same agent may stand over a save.
+            prop_assert!(self.met || toast.kind != ui::overlay::ToastKind::Error, "a save was called failed: {}", toast.title);
         }
         Ok(())
     }
@@ -291,4 +297,29 @@ fn an_agent_seen_during_a_save_and_removed_since_stays_removed() {
     world.settle().unwrap();
     world.check().unwrap();
     assert_eq!(by_id(&world.s.raw_agents()), by_id(&world.host));
+}
+
+/// Both devices change one agent, and the reply to the save here is lost: the other device's
+/// version stays, also when it was read while the save was out, and nothing is called removed.
+#[test]
+fn another_devices_version_of_an_agent_stands_over_a_lost_save() {
+    for (read_between, save) in [(false, Step::Remove(0)), (true, Step::Remove(0)), (true, Step::Set(0))] {
+        let mut world = World::new();
+        world.settle().unwrap();
+        world.step(&Step::Lose { carried_out: 0, replaced: true });
+        world.step(&save);
+        world.other(0, true);
+        let theirs = by_id(&world.host);
+        let reads = world.wire.iter().filter(|call| call.write.is_none()).count();
+        for _ in 0..if read_between { reads } else { 0 } {
+            world.answer();
+        }
+        world.step(&Step::Lose { carried_out: 9, replaced: false });
+        world.settle().unwrap();
+        assert_eq!(by_id(&world.host), theirs, "{save:?}, read between: {read_between}");
+        assert_eq!(by_id(&world.s.raw_agents()), theirs);
+        let titles: Vec<String> = world.s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+        assert!(titles.iter().any(|t| t.starts_with("Another device changed this agent")), "{titles:?}");
+        assert!(!titles.iter().any(|t| t == "a removed"), "{titles:?}");
+    }
 }
