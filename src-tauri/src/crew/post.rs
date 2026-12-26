@@ -17,7 +17,8 @@ use crate::acp::chat_turn::{is_busy, owner_for_send};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::AcpManager;
 use crate::web::prompt_turn::{
-    accept_turn_for, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt, TurnOrigin,
+    accept_turn_while, PromptAdmission, PromptTurnError, PromptTurnRequest, RunningPrompt,
+    StillWanted, TurnOrigin,
 };
 use crate::web::WsRelaySink;
 
@@ -48,6 +49,9 @@ pub enum StartError {
     Cancelled,
 }
 
+/// Why a turn did not start that nobody wants any more.
+const NOT_WANTED: StartError = StartError::Unavailable("not_wanted_any_more");
+
 /// A turn to start in a member's home chat.
 pub(super) struct Turn {
     /// What the agent reads.
@@ -61,12 +65,10 @@ pub(super) struct Turn {
     pub(super) sent_for: Option<PromptOrigin>,
     /// How long a busy chat is retried; zero tries once.
     pub(super) max_wait: Duration,
-    /// Asked right before the agent gets it, as opening the chat can take long.
+    /// Asked before the chat gets ready for the turn and again after that.
     /// `None` for a turn nothing takes back.
     pub(super) still_wanted: Option<StillWanted>,
 }
-
-pub(super) type StillWanted = Box<dyn Fn() -> bool + Send + Sync>;
 
 /// A turn the member's agent accepted.
 pub(super) struct Started {
@@ -130,8 +132,9 @@ pub(super) async fn start(
             wait_for_chat(member, deadline, cancel).await?;
             continue;
         }
-        if turn.still_wanted.as_ref().is_some_and(|wanted| !wanted()) {
-            return Err(StartError::Unavailable("not_wanted_any_more"));
+        let is_taken_back = || turn.still_wanted.as_ref().is_some_and(|wanted| !wanted());
+        if is_taken_back() {
+            return Err(NOT_WANTED);
         }
         let request = PromptTurnRequest {
             agent_id: agent.clone(),
@@ -141,7 +144,8 @@ pub(super) async fn start(
             turn_id: Some(turn.turn_id.clone()),
             origin: turn.origin,
         };
-        let accepting = accept_turn_for(acp, relay, request, turn.sent_for.clone());
+        let (sent_for, still_wanted) = (turn.sent_for.clone(), turn.still_wanted.clone());
+        let accepting = accept_turn_while(acp, relay, request, sent_for, still_wanted);
         tokio::pin!(accepting);
         let accepted = tokio::select! {
             biased;
@@ -169,6 +173,7 @@ pub(super) async fn start(
             }
             Err(PromptTurnError::Paused(_)) => return Err(StartError::Paused),
             Err(PromptTurnError::CannotAsk(refusal)) => return Err(StartError::CannotAsk(refusal)),
+            Err(PromptTurnError::Stopped) if is_taken_back() => return Err(NOT_WANTED),
             Err(PromptTurnError::Stopped) => return Err(StartError::Cancelled),
             // An agent that stopped since it was found is reopened by the
             // next try.

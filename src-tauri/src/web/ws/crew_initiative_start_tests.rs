@@ -364,6 +364,50 @@ async fn a_member_that_may_not_act_any_more_leaves_the_idea_it_claimed() {
     assert_eq!(host.state(&idea), IdeaState::New);
 }
 
+/// Setting the mode, or opening the chat again, comes after the first check.
+#[tokio::test]
+async fn a_change_while_the_chat_gets_ready_takes_the_start_back() {
+    let modes = ["default", "bypassPermissions"];
+    for (member, change) in [
+        ("in-act-same", "none"),
+        ("in-act-lowered", "suggest"),
+        ("in-act-paused", "pause"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, idea, _history) = asking(dir.path(), member, "bypassPermissions", &modes).await;
+        let (service, crew) = (Arc::clone(&host.service), Arc::clone(&host.crew));
+        let on_switch = move || {
+            if change == "pause" {
+                let mut stored = crew.state().member(member).unwrap().clone();
+                stored.paused = true;
+                crew.upsert_member(stored, None).unwrap();
+            }
+            if change == "suggest" {
+                let hire = hired(&crew, &MemberId::parse(member).unwrap()).unwrap();
+                let stored = service.engine().store().initiative(&hire).unwrap();
+                let lower = SettingsChange {
+                    level: Some(Level::Suggest),
+                    ..SettingsChange::default()
+                };
+                let saved = service.set_initiative(&hire, stored.revision, lower);
+                saved.unwrap();
+            }
+            Ok(Vec::new())
+        };
+        let acp = &host.env.acp;
+        let (agent, chat) = (agent_of(member), chat_of(member));
+        let prompts = acp.install_agent_that_tells_of_switches(agent, &chat, on_switch);
+        host.acts_on(member, &idea).await;
+        let (sent, state) = match change {
+            "none" => (1, IdeaState::Started),
+            _ => (0, IdeaState::New),
+        };
+        assert_eq!(prompts.lock().len(), sent, "{member}");
+        assert_eq!(host.state(&idea), state, "{member}");
+        assert_eq!(host.refusals(member), 0, "{member}: nobody said no to it");
+    }
+}
+
 /// The host stopped between the claim and the end of the member's own start.
 #[tokio::test]
 async fn a_person_finds_the_turn_a_member_began_or_starts_one_of_their_own() {

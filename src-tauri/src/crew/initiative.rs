@@ -13,7 +13,7 @@ use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
 
 use super::model::{CrewMember, CrewState, MemberId};
 use super::offers::{rule_offers, RuleOffer};
-use super::post::{host_agent, start, StartError, StillWanted, Turn};
+use super::post::{host_agent, start, StartError, Turn};
 use super::store::{now_ms, CrewStore};
 use super::turns::escape_troupe_tags;
 use crate::acp::antigravity_accounts::GEMINI_HOME_ENV;
@@ -27,7 +27,7 @@ use crate::automation::initiative::{Hire, Idea, Level, PlanReading, StartOutcome
 use crate::automation::looks::{CrewIdea, MemberInitiative, Paused};
 use crate::automation::service::{AutomationService, ServiceResult};
 use crate::automation::store::IdeaRefusal;
-use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, TurnOrigin};
+use crate::web::prompt_turn::{complete_prompt_turn, RunningPrompt, StillWanted, TurnOrigin};
 use crate::web::WsRelaySink;
 
 /// The watch scope, next to `""`, `"requests"` and `"routines"`.
@@ -250,10 +250,10 @@ pub(crate) async fn send_idea(
 }
 
 /// Whether the member of `idea` may still act: a person can lower its level
-/// while its chat opens.
+/// while its chat gets ready.
 fn still_acts(host: &IdeaHost, idea: &Idea) -> StillWanted {
     let (service, hire) = (host.service.clone(), idea.hire.clone());
-    Box::new(move || {
+    Arc::new(move || {
         let stored = service.engine().store().initiative(&hire);
         stored.is_ok_and(|stored| stored.settings.level == Level::Act)
     })

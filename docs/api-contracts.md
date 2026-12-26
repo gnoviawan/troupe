@@ -1641,8 +1641,8 @@ the idea stays `new`: a suggestion like any other. Nothing tries it again.
 Such an idea is `starting` and then `started` with `byMember: true` and its `chatId`. Its turn
 is a host turn with the id `idea-<ideaId>-self`, and each idea gets at most one: when the host
 stopped before it knew the end, it looks for that turn in the chat at the next start. The
-level is read again right before the agent gets the turn, so lowering it while the chat opens
-still stops the start.
+level and the pauses are read again once the chat is ready, right before the agent gets the turn.
+So lowering the level, or a pause, while the chat opens or its mode is set still stops the start.
 
 What the member does in that work is judged more strictly than otherwise:
 
