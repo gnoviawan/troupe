@@ -145,7 +145,9 @@ fn a_launch_from_another_computer_never_sends_the_draft_here() {
     let launcher = Host::Launcher("p-a".into());
     s.draft_mut(&launcher).edit.insert("my own draft");
     s.draft_mut(&launcher).attachments = vec![image()];
-    arrived_with(&mut s, intent_with_image("describe this", 1.0e9));
+    let mut intent = intent_with_image("describe this", 1.0e9);
+    intent.source.as_mut().unwrap().computer = "host-b".into();
+    arrived_with(&mut s, intent);
 
     s.troupe_connect_cross_host_tick(10.0);
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-1" }))));

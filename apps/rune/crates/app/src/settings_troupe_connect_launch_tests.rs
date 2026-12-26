@@ -297,6 +297,6 @@ fn cancelling_another_computers_approval_keeps_a_send_waiting() {
 
     s.cancel_pending_device();
 
-    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert_eq!(s.host_switcher.active_host_id, "host-remote-3");
     assert!(s.troupe_connect.cross_host_intent.is_some());
 }

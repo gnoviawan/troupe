@@ -316,6 +316,27 @@ fn a_repository_token_goes_to_the_computer_that_asked_for_it() {
     assert_eq!(left, [there_asked], "the shown computer's own tick takes its reply");
 }
 
+/// A computer that is linked again counts its launches from the start.
+#[test]
+fn a_late_repository_token_never_starts_a_launch_of_another_repository() {
+    use crate::settings_troupe_connect::ConnectFetch;
+    use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
+    let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
+    s.focus(fresh("host-b"));
+    let late = ConnectControlAsk::MintRepoToken {
+        computer: LOCAL_HOST_ID.into(),
+        seq,
+        repo_full_name: "acme/old-service".into(),
+        base_branch: None,
+    };
+    push_inbox(&s.troupe_connect.inbox, None, (late, Ok(serde_json::json!({ "token": "ghs_ephemeral_clone_1" }))));
+
+    s.tick_parked(1.0);
+
+    let ensured = s.troupe_connect.sent.iter().any(|(tag, _)| matches!(tag, ConnectFetch::EnsureRepoLaunch { .. }));
+    assert!(!ensured, "acme/new-service still waits for its own token");
+}
+
 #[test]
 fn saved_hosts_connect_parked_without_being_shown() {
     let mut s = shown(LOCAL_HOST_ID);
@@ -577,6 +598,20 @@ fn cancelling_a_computers_approval_shows_this_computer_again() {
 
     assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
     assert_eq!(project_ids(&s), local_projects);
+}
+
+#[test]
+fn cancelling_an_approval_goes_back_to_the_computer_shown_before() {
+    let mut s = with_host_b_live();
+    s.connect_parked("host-a");
+    s.switch_host("host-a");
+    open(&mut s, "host-b");
+
+    s.cancel_pending_device();
+    assert_eq!(s.host_switcher.active_host_id, "host-a");
+
+    s.cancel_pending_device();
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID, "never back to an approval that was cancelled");
 }
 
 #[test]
