@@ -184,6 +184,7 @@ impl State {
                 ));
                 fx.push(Effect::rejected(message));
                 // The failed prompt heads the queue: it waits to be sent again.
+                self.book.reconcile.send_now_refused.insert(session_id.clone());
                 self.steers_back(&session_id, false, env, fx);
                 return;
             }

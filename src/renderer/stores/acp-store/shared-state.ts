@@ -619,9 +619,10 @@ export function otherOpenTurn(sessionId: SessionId): string | null {
 
 /**
  * Per session, the `sendQueuedPromptNow` calls still out, which hold the
- * queue, and whether one that settled wants it to go on.
+ * queue; whether one that settled wants it to go on; and whether one failed,
+ * whose prompt then waits for the user.
  */
-export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean }>()
+export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean; failed: boolean }>()
 
 /** Wire `turnId`s the host refused: it never logged their prompts. */
 export const refusedPromptTurns = new Set<string>()

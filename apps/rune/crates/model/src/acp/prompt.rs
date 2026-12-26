@@ -471,7 +471,7 @@ impl State {
         // A steer still out holds the queue too: its reply lets it go (`steers_back`).
         if caller == Caller::SendNow && !self.book.steers.contains_key(&session_id) {
             self.suppress_queue_flush.remove(&session_id);
-            if sent {
+            if !self.book.reconcile.send_now_refused.remove(&session_id) && sent {
                 // Its turn can have ended before this reply, and that flush was held back.
                 self.flush_next_queued_prompt(&session_id, env, fx);
             }
@@ -761,6 +761,7 @@ impl State {
             queued_origin: Some(item),
         };
         let dispatches = self.book.dispatches.len();
+        self.book.reconcile.send_now_refused.remove(session_id);
         self.run_prompt_turn(session_id, turn, env, fx);
         if self.book.dispatches.len() == dispatches {
             // Queued again behind something else: nothing waits on an answer.

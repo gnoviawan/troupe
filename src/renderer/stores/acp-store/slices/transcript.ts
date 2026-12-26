@@ -90,6 +90,7 @@ import {
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import { appendSubagentChunk, withSubagentIngest } from '../subagent-transcript'
@@ -860,6 +861,7 @@ export function dropSessionBookkeeping(
   activeWirePromptTurns.delete(sessionId)
   echoedWirePromptTurns.delete(sessionId)
   otherPromptTurns.delete(sessionId)
+  sendNowCalls.delete(sessionId)
   loadingOlderSessions.delete(sessionId)
   forgetHistoryHead(sessionId)
   historySeqWatermarks.delete(sessionId)

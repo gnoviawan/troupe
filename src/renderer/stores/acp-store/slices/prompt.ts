@@ -1046,7 +1046,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       },
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
-    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false }
+    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false, failed: false }
     calls.out += 1
     sendNowCalls.set(sessionId, calls)
 
@@ -1117,18 +1117,21 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           [sessionId]: [item, ...(s.promptQueues[sessionId] ?? [])]
         }
       }))
+      // It heads the queue now and waits for the user.
+      calls.failed = true
       throw err
     } finally {
       // Another send-now still out holds the queue too: the last one lets it go.
       calls.out -= 1
       calls.flush ||= steered || sent
-      if (calls.out === 0) {
+      // A chat that went away meanwhile took its hold with it.
+      if (calls.out === 0 && sendNowCalls.get(sessionId) === calls) {
         sendNowCalls.delete(sessionId)
         set((s) => ({
           suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
         }))
         // No-op while the turn still runs; its own end flushes then.
-        if (calls.flush) flushNextQueuedPrompt(set, sessionId)
+        if (calls.flush && !calls.failed) flushNextQueuedPrompt(set, sessionId)
       }
     }
   },

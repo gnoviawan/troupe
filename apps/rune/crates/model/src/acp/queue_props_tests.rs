@@ -351,3 +351,40 @@ fn the_queue_waits_while_a_steer_is_out() {
     world.step(&Step::Steer(0, Steer::Take)).expect("no turn runs any more: third goes as a prompt");
     assert!(world.prompts[0].1[0]["text"] == "third");
 }
+
+#[test]
+fn a_failed_steer_waits_for_the_user_whichever_reply_comes_last() {
+    for steer_first in [true, false] {
+        let mut world = World::new(true);
+        for text in ["first", "second", "third"] {
+            world.apply(Event::SendPrompt("s1".into(), text.into()));
+        }
+        world.step(&Step::Answer { refuse: false, late: false }).expect("first runs");
+        let send_now = |world: &mut World| {
+            let next = world.state.prompt_queues["s1"][0]["id"].clone();
+            world.apply(Event::SendQueuedPromptNow("s1".into(), next));
+        };
+        send_now(&mut world);
+        world.step(&Step::Steer(0, Steer::Unavailable)).expect("second waits for the turn");
+        world.step(&Step::Finish).expect("first is over");
+        send_now(&mut world);
+
+        // The turn of second runs and ends before its reply.
+        let (turn, blocks) = world.prompts.pop_front().expect("second");
+        world.start(&turn, &blocks);
+        world.finish();
+        world.close();
+        let answered = json!({ "answered": { "receipt": "accepted" } });
+        if steer_first {
+            world.step(&Step::Steer(0, Steer::Fail)).expect("third is refused");
+            world.settle("promptSettled", ("turnId", &turn), answered);
+        } else {
+            world.settle("promptSettled", ("turnId", &turn), answered);
+            world.step(&Step::Steer(0, Steer::Fail)).expect("third is refused");
+        }
+        assert!(world.prompts.is_empty(), "third waits for the user: steer first {steer_first}");
+        assert_eq!(world.state.prompt_queues["s1"].len(), 1);
+        send_now(&mut world);
+        assert_eq!(world.prompts.len(), 1, "who can send it again");
+    }
+}

@@ -100,7 +100,7 @@ import { useChatActivityStore } from '@/stores/chat-activity-store'
 import { useChatStartPickStore } from '@/stores/chat-start-pick-store'
 import { useComuControlStore } from '@/stores/comu-control-store'
 import { getAgentChatSessionIdsInAllTrees, useWorkspaceStore } from '@/stores/workspace-store'
-import { type QueuedPrompt, sessionTurnBusy } from '../prompt-queue-orchestration'
+import type { QueuedPrompt } from '../prompt-queue-orchestration'
 import { usePromptSuggestionStore } from '../prompt-suggestion-store'
 import { attachAgentRosterWatch } from './agent-roster-watch'
 import { persistComposerOptions } from './composer-options'
@@ -122,6 +122,7 @@ import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from '.
 import { syncPendingConsents } from './pending-consent-sync'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
+  activeWirePromptTurns,
   historySeqWatermarks,
   isCurrentRecoveryGeneration,
   noteOtherPromptTurn,
@@ -625,7 +626,7 @@ async function installTransportRecovery(
             [recovery.sessionId]: {
               ...recoveredSession,
               // Busy as soon as the log shows another device's turn, not only live.
-              ...(followed && !sessionTurnBusy(recoveredSession)
+              ...(followed && !activeWirePromptTurns.has(recovery.sessionId)
                 ? { activeTurn: true, openTurnId: followed }
                 : {}),
               ...(keepsError ? {} : plainLastError(null))

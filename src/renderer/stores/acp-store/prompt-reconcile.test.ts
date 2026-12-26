@@ -1114,8 +1114,20 @@ describe('prompt pending-reconcile (AD-6)', () => {
       })
       await recover(log.slice(0, 1))
       expect(session()).toMatchObject({ activeTurn: true, openTurnId: 'turn:theirs' })
+      const next = {
+        sid: 's1',
+        seq: 3,
+        type: 'user_prompt',
+        payload: { turnId: 'next', content: [] }
+      }
+      await recover([...log, next])
+      expect(session()).toMatchObject({ activeTurn: true, openTurnId: 'turn:next' })
 
-      await recover(log)
+      await recover([
+        ...log,
+        next,
+        { sid: 's1', seq: 4, type: 'prompt_complete', payload: { turnId: 'next' } }
+      ])
       await vi.waitFor(() => expect(session().activeTurn).toBe(false))
       await useAcpStore
         .getState()
