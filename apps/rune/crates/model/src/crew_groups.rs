@@ -23,6 +23,16 @@ pub const NEW_GROUP_MEMBERS: usize = 2;
 const JUST_DO_IT: &str = "allowAll";
 const ASK_FIRST: &str = "ask";
 
+/// Whether an `approvals` of a member or a group is "Ask me first". None when it says neither.
+#[must_use]
+pub fn asks_first(approvals: Option<&str>) -> Option<bool> {
+    match approvals {
+        Some(ASK_FIRST) => Some(true),
+        Some(JUST_DO_IT) => Some(false),
+        _ => None,
+    }
+}
+
 /// A host-owned group. A field the host leaves out, or sends in another shape, reads as its
 /// default, so one odd group never hides the crew.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +128,12 @@ impl CrewGroupView {
             archived: false,
             rest: BTreeMap::new(),
         }
+    }
+
+    /// Which edit of the group this is. None from a host that does not count them.
+    #[must_use]
+    pub fn revision(&self) -> Option<i64> {
+        self.rest.get("revision").and_then(Value::as_i64)
     }
 
     /// Whether members act without asking, unless one is set to ask.

@@ -20,11 +20,14 @@ fn every_state_has_a_word() {
     assert_eq!(word(TurnState::Stopped), "Stopped");
     assert!(!word(TurnState::Refused).is_empty() && !word(TurnState::Other).is_empty());
     assert_eq!(state_word(&Turn { state: TurnState::Running, ..turn() }, true), "Needs you");
+    let done = Turn { state: TurnState::Done, ..turn() };
+    assert_eq!((state_word(&done, true), needs_words(&done).as_str()), ("Chat needs you", "Raka's chat needs you"));
+    assert_eq!(needs_words(&Turn { state: TurnState::Running, ..turn() }), "Raka needs you");
 }
 
 #[test]
 fn every_reason_has_words() {
-    let words = |reason: &str| failure_words(&Turn { reason: Some(reason.into()), ..turn() });
+    let words = |reason: &str| failure_words(&Turn { reason: Some(reason.into()), ..turn() }, None);
     for reason in [
         "member_gone",
         "waited_too_long",
@@ -39,6 +42,8 @@ fn every_reason_has_words() {
         "crew_unavailable",
         "group_deleted",
         "not_in_group",
+        "account_move_failed",
+        "cannot_ask_first",
         "a_reason_from_next_year",
     ] {
         let words = words(reason);
@@ -46,6 +51,19 @@ fn every_reason_has_words() {
     }
     assert_eq!(words("host_stopped"), "Troupe stopped while Raka was working. Check Raka's chat before you try again.");
     assert_eq!(words("a_reason_from_next_year"), "Something went wrong while Raka was working.");
+}
+
+#[test]
+fn a_turn_that_could_not_ask_first_was_not_sent() {
+    let refused = Turn { reason: Some("cannot_ask_first".into()), ..turn() };
+    let words = |member: bool, group: Option<&str>| failure_words(&refused, Some(AskedBy { member, group }));
+    let start = "Nothing was sent: Raka's agent couldn't be set to ask you first.";
+    let shop = Some("Shop team");
+    assert_eq!(words(true, None), format!("{start} Give Raka another agent, or set Raka to \"Just do it\"."));
+    assert_eq!(words(true, shop), format!("{start} Give Raka another agent, or set Raka and Shop team to \"Just do it\"."));
+    assert_eq!(words(false, shop), format!("{start} Give Raka another agent, or set Shop team to \"Just do it\"."));
+    assert_eq!(words(false, None), format!("{start} A sub-agent of Raka may still work for a group that asks. Try again when it is done."));
+    assert_eq!(failure_words(&refused, None), start, "a setting is not known");
 }
 
 #[test]

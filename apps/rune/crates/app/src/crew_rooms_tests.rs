@@ -132,10 +132,14 @@ fn leaving_a_group_stops_its_watch_and_keeps_its_draft() {
 }
 
 #[test]
-fn a_crew_without_groups_watches_none() {
+fn only_a_crew_of_two_or_more_watches_what_its_groups_do() {
+    let mut s = scene(crew::group_empty_rail_scene);
+    s.crew.members.truncate(1);
+    s.crew_rooms_tick();
+    assert!(watches(&s).is_empty(), "one member alone has no group and nobody to hand work to");
     let mut s = scene(crew::group_empty_rail_scene);
     s.crew_rooms_tick();
-    assert!(watches(&s).is_empty());
+    assert_eq!(watches(&s), ["+groups"], "two can hand work to each other without a group");
 }
 
 #[test]
@@ -313,6 +317,18 @@ fn a_failed_turn_says_why_and_is_tried_again_once() {
     let again = turn("t-new", 9, &json!({"retryOf": "t-raka"}));
     update(&mut rt, |s| answer(s, "crew_turn_retry", Ok(json!({"turn": again}))));
     assert!(present(&rt, "crew-group-turn-t-new") && !present(&rt, "crew-group-retry-t-raka"));
+}
+
+#[test]
+fn why_a_turn_failed_stays_inside_a_phone() {
+    let rt = runtime_with(scene(crew::group_failed_scene), PHONE);
+    let drawn = rt.elements();
+    let why = drawn
+        .iter()
+        .find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Troupe stopped while Raka")))
+        .expect("the reason is drawn");
+    assert!(why.rect[0] + why.rect[2] <= PHONE.0 - 12.0, "the reason runs off the page: {:?}", why.rect);
+    assert!(why.rect[3] > 30.0, "the reason takes a second line: {:?}", why.rect);
 }
 
 #[test]
@@ -649,9 +665,10 @@ fn a_group_turn_in_the_members_own_chat_is_a_marker() {
     let messages = s.session.chat.acp.messages.get_mut("crew-mia").expect("Mia's chat");
     messages.insert(0, serde_json::from_value(post).expect("a message"));
     let mut rt = runtime_with(s, DESKTOP);
-    assert!(present(&rt, "crew-group-marker-turn:crew-post") && !says(&rt, "Count the beans."));
+    assert!(present(&rt, "crew-group-marker-turn:crew-post"));
+    assert!(present(&rt, "crew-message-turn:crew-post") && says(&rt, "Count the beans."), "a person's words stay a message");
     update(&mut rt, |s| s.crew.detailed = true);
-    assert!(present(&rt, "crew-group-marker-body-turn:crew-post") && says(&rt, "Count the beans."));
+    assert!(says(&rt, "Group · Shop team · ") && present(&rt, "crew-message-turn:crew-post"));
 }
 
 #[test]
@@ -669,7 +686,7 @@ fn a_hand_offs_posts_in_the_members_own_chat_are_markers() {
     messages.insert(0, post("turn:crew-asked", "From Nina · Shop team\n\nStock\n\nCount the beans."));
     let mut rt = runtime_with(s, DESKTOP);
     assert!(present(&rt, "crew-hand-off-marker-turn:crew-asked") && says(&rt, "From Nina · Shop team · "));
-    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Replies · Shop team · "));
+    assert!(present(&rt, "crew-hand-off-marker-turn:crew-replies") && says(&rt, "Mia got 1 reply · Shop team · "));
     assert!(!says(&rt, "Count the beans.") && !says(&rt, "Check the stock"));
     assert!(present(&rt, "crew-message-mine") && says(&rt, "She says thanks."), "a person's own words stay theirs");
     update(&mut rt, |s| s.crew.detailed = true);

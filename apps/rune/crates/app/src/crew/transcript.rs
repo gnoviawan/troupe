@@ -41,6 +41,7 @@ pub fn view(
         .map_or(&[][..], Vec::as_slice);
     // Tool calls are placed by their host timestamp, ahead of the next message.
     let mut next_tool = 0;
+    let mut handed = super::transcript_hand_offs::HandedOff::of(s, t, member, phone);
     let mut hired = false;
     let shown: Vec<_> = messages.iter().filter(|m| model::crew::simple_message(&m.role)).collect();
     let mut item = super::approval_card::chat_item(s, t, session, phone);
@@ -56,7 +57,11 @@ pub fn view(
         }
         let due = item.take_if(|i| i.at < message.timestamp);
         content = content.children(with_item(s, t, member, phone, tool_steps(s, t, session, &steps), due));
-        let words = message
+        content = content.children(match message.role {
+            Role::User => handed.next(crew_posts::turn_id(&message.id)),
+            _ => handed.before(message.timestamp),
+        });
+        let mut words = message
             .blocks
             .iter()
             .filter_map(|b| b.get("text").and_then(serde_json::Value::as_str))
@@ -74,8 +79,17 @@ pub fn view(
         if message.role == Role::User
             && let Some(post) = crew_posts::read(&message.id, &words).or_else(|| crew_posts::notice(&message.id, &words))
         {
-            content = content.child(post_marker(s, t, &post, &message.id, &clock(message.timestamp), phone));
-            continue;
+            let time = clock(message.timestamp);
+            let Some(marker) = handed.marker(&post, &message.id, &time) else {
+                content = content.child(post_marker(s, t, &post, &message.id, &time, phone));
+                continue;
+            };
+            content = content.child(marker);
+            // What a person wrote in a group is their message here too.
+            if post.kind != Kind::Group || post.hand_off(|_| true).is_some() || post.body.is_empty() {
+                continue;
+            }
+            words = post.body.to_owned();
         }
         if message.role == Role::User
             && message.blocks.iter().all(|b| b.get("text").is_some())
@@ -144,6 +158,7 @@ pub fn view(
     }
     let steps = tool_steps(s, t, session, &tools[next_tool..].iter().collect::<Vec<_>>());
     content = content.children(with_item(s, t, member, phone, steps, item));
+    content = content.children(handed.next(None)).children(handed.rest());
     let busy = s.session
         .chat
         .acp
@@ -279,19 +294,22 @@ fn post_marker(s: &State, t: &'static Tokens, post: &Post<'_>, id: &str, time: &
         .key(format!("crew-{slug}-marker-{id}"))
         .w_full()
         .gap(4.0)
-        .child(marker_row(t, ui::chat::crew_post::glyph(post.kind), words, idea, phone));
+        .child(marker_row(t, ui::chat::crew_post::glyph(post), words, idea, phone));
     let body = if idea { post.body != post.name } else { s.crew.detailed };
     if body && !post.body.is_empty() {
-        out = out.child(
-            text(post.body.to_owned())
-                .key(format!("crew-{slug}-marker-body-{id}"))
-                .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
-                .color(t.colors.foreground)
-                .wrap_anywhere()
-                .pl(20.0),
-        );
+        out = out.child(post_body(t, format!("crew-{slug}-marker-body-{id}"), post.body, phone));
     }
     out
+}
+
+/// The words under a work row that stands for a post.
+pub(super) fn post_body(t: &Tokens, key: String, words: &str, phone: bool) -> El {
+    text(words.to_owned())
+        .key(key)
+        .font(sans(if phone { 15.0 } else { 14.0 }, 400.0, 20.0))
+        .color(t.colors.foreground)
+        .wrap_anywhere()
+        .pl(20.0)
 }
 
 /// The design's typing row: who is working, under the last message.

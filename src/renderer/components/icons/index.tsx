@@ -4,6 +4,7 @@ import {
   ArchiveIcon,
   ArchiveRestoreIcon,
   ArrowDown02Icon,
+  ArrowDownLeft02Icon,
   ArrowExpandIcon,
   ArrowLeft02Icon,
   ArrowLeftRightIcon,
@@ -285,6 +286,7 @@ export const AlignLeft = hugeIcon('AlignLeft', AlignLeftIcon)
 export const Archive = hugeIcon('Archive', ArchiveIcon)
 export const ArchiveRestore = hugeIcon('ArchiveRestore', ArchiveRestoreIcon)
 export const ArrowDown = hugeIcon('ArrowDown', ArrowDown02Icon)
+export const ArrowDownLeft = hugeIcon('ArrowDownLeft', ArrowDownLeft02Icon)
 export const ArrowRight = hugeIcon('ArrowRight', ArrowRight02Icon)
 export const ArrowRightLeft = hugeIcon('ArrowRightLeft', ArrowLeftRightIcon)
 export const ArrowUp = hugeIcon('ArrowUp', ArrowUp02Icon)

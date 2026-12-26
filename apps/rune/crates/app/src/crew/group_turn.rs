@@ -40,7 +40,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     match turn.state {
         TurnState::Running if !needs => parts.push(writing(p, turn)),
         TurnState::Queued => parts.push(note(p, words::waiting_words(turn))),
-        TurnState::Failed => parts.push(ended(p, turn, words::failure_words(turn))),
+        TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
         TurnState::Stopped => parts.push(ended(p, turn, "Stopped.".to_owned())),
         TurnState::Done if empty => parts.push(note(p, format!("{} finished without a message.", turn.member_name))),
         TurnState::Other if empty => parts.push(note(p, words::state_word(turn, false).to_owned())),
@@ -93,7 +93,7 @@ fn header(p: &Page, turn: &Turn) -> El {
 }
 
 fn note(p: &Page, words: String) -> El {
-    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().role("status")
+    text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap().min_w(0.0).shrink().role("status")
 }
 
 /// A turn with nothing to show yet: the face, and what it waits for or that it works.
@@ -164,7 +164,7 @@ pub(super) fn act(p: &Page, turn: &Turn, act: Act, label: String, variant: Butto
 }
 
 /// The members ran into the hand-off limit: let them go on.
-fn more(p: &Page, turn: &Turn) -> El {
+pub(super) fn more(p: &Page, turn: &Turn) -> El {
     let button = act(p, turn, Act::Continue, words::more_words(p.group.hop_cap), ButtonVariant::Ghost);
     row().key("more").child(if p.locked { button.disabled(true).opacity(0.5) } else { button })
 }
@@ -185,7 +185,7 @@ fn blocked(p: &Page, turn: &Turn) -> El {
         .border(1.0, c.border)
         .child(rune::el().size(6.0, 6.0).radius(3.0).fill(c.warning))
         .child(
-            text(format!("{} needs you", turn.member_name)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
+            text(words::needs_words(turn)).font(p.body(400.0)).color(c.foreground).wrap().grow(1.0).min_w(0.0),
         )
         .children(p.open_chat(turn))
 }
@@ -280,4 +280,14 @@ fn question(p: &Page, turn: &Turn, asks: &Question) -> El {
         .child(text(asks.text.clone()).font(p.body(500.0)).color(c.foreground).wrap())
         .children((!asks.options.is_empty()).then_some(chips))
         .children(foot)
+        .children(asks.truncated.then(|| {
+            row()
+                .key("cut")
+                .w_full()
+                .gap(8.0)
+                .items_center()
+                .flex_wrap()
+                .child(note(p, format!("Some of this question is only in {}'s chat.", turn.member_name)))
+                .children(p.open_chat(turn))
+        }))
 }

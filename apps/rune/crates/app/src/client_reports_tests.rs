@@ -301,6 +301,11 @@ fn a_press_on_a_crew_member_is_timed_and_a_page_that_comes_back_is_not() {
     assert!(timed(&s));
     s.open_crew_about("mia");
     assert!(!timed(&s), "About is drawn in place of her chat");
+    s.open_crew_member("mia");
+    s.crew.members.iter_mut().find(|m| m.id != "mia").expect("someone else").chat_id = None;
+    let other = s.crew.members.iter().find(|m| m.id != "mia").expect("someone else").id.clone();
+    s.open_crew_member(&other);
+    assert!(!timed(&s), "one without a chat was pressed instead");
 
     let mut s = State::default();
     crate::crew::code_expanded_scene(&mut s);

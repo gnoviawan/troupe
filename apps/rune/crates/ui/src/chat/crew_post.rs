@@ -1,7 +1,7 @@
 //! A post of the host's in a crew member's chat, as Code draws it: a work row that says where the
 //! turn began, with the words under it. Crew's own transcript has its own form of it.
 
-use model::crew_posts::{Kind, Post};
+use model::crew_posts::{HandOff, Kind, Post};
 use rune::{El, Icon, col, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -9,10 +9,12 @@ use theme::icons as i;
 use crate::type_::{TEXT_TOUCH, TEXT_XS};
 
 #[must_use]
-pub fn glyph(kind: Kind) -> &'static Icon {
-    match kind {
+pub fn glyph(post: &Post<'_>) -> &'static Icon {
+    match post.kind {
         Kind::Routine => &i::CALENDAR_CLOCK,
-        Kind::Group | Kind::HandOff => &i::USERS,
+        Kind::HandOff if matches!(post.hand_off(|_| false), Some(HandOff::From { .. })) => &i::ARROW_DOWN_LEFT,
+        Kind::HandOff => &i::ARROW_RIGHT_LEFT,
+        Kind::Group => &i::USERS,
         Kind::Idea => &i::LIGHTBULB,
         Kind::Notice => &i::REFRESH_CW,
         Kind::SubAgents => &i::BOT,
@@ -73,6 +75,6 @@ pub(super) fn view(t: &Tokens, id: &str, post: &Post<'_>, phone: bool) -> El {
         .w_full()
         .py(8.0)
         .gap(4.0)
-        .child(title(t, glyph(post.kind), words, phone))
+        .child(title(t, glyph(post), words, phone))
         .children(body)
 }

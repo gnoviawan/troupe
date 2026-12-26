@@ -1,9 +1,11 @@
 //! The Activity feed (mockup 36): what the crew asked, sent, finished and failed at in the last
-//! seven days, from the approval ledger and the routine runs.
+//! seven days, from the approval ledger, the routine runs and the hand-offs.
 
-use model::crew::CrewMemberView;
+use model::crew::{CrewMemberView, CrewPage};
 use model::crew_activity::{self as activity, Filter, Row, What};
+use model::crew_handoffs::{self, placed};
 use model::crew_requests::ApprovalRequest;
+use model::crew_rooms::Turn;
 use model::crew_routines::{RoutineRun, Status, runs_cut};
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
@@ -12,9 +14,10 @@ use ui::settings::empty_state;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
+use super::handoffs::Of;
 use super::local_time;
 use super::routine_app::Fix;
-use super::routine_parts::{choices, picker, runs_failed, time, try_again};
+use super::routine_parts::{choices, hand_offs_failed, picker, runs_failed, time, try_again};
 use super::routines::RunsOf;
 use super::schedule::{frame, last_runs, quiet};
 use crate::State;
@@ -45,8 +48,11 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     let requests: &[ApprovalRequest] = if approvals.unsupported { &[][..] } else { approvals.requests.as_slice() };
     let owner = |r: &ApprovalRequest| s.crew_approval_member(r).map(|m| m.id.as_str());
     let now = crate::ids::now_ms() as i64;
-    let rows = activity::feed(requests, runs, now, whose, owner);
+    let hand_offs = s.crew_hand_offs();
+    let rows = activity::feed(requests, runs, &hand_offs, now, whose, owner);
     let cut = runs_cut(runs, now - activity::KEEP_MS);
+    let listed = &s.crew_ui.hand_offs;
+    let handed_cut = crew_handoffs::cut(listed.rows(&Of::Everyone), now - activity::KEEP_MS);
     let asked_cut = activity::requests_cut(requests, now);
     // Without the ledger nothing can wait or be sent, so those segments would always be empty.
     let filters: Vec<Filter> = Filter::ALL
@@ -55,7 +61,7 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
         .collect();
     let filter = Some(s.crew_ui.feeds.filter).filter(|f| filters.contains(f)).unwrap_or_default();
     let shown = activity::shown(&rows, filter);
-    let mut body = vec![filter_row(s, t, &rows, &filters, filter, cut, whose, phone, layer)];
+    let mut body = vec![filter_row(s, t, &rows, &filters, filter, cut || handed_cut, whose, phone, layer)];
     if read.is_some_and(|runs| runs.failed) {
         body.push(runs_failed(t, "crew-activity-runs-failed", RunsOf::Week, phone));
     } else if let Status::Error(_) = routines.list.status {
@@ -68,17 +74,21 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
                 .child(try_again(t)),
         );
     }
+    if listed.failed(&Of::Everyone) {
+        body.push(hand_offs_failed(t, "crew-activity-hand-offs-failed", phone));
+    }
     let waiting_for_runs = matches!(routines.list.status, Status::Loading)
         || (routines.list.status == Status::Ready && read.is_none_or(|runs| !runs.loaded && !runs.failed));
-    let waiting = waiting_for_runs || (!approvals.loaded && !approvals.unsupported);
+    let waiting = waiting_for_runs || listed.waiting(&Of::Everyone) || (!approvals.loaded && !approvals.unsupported);
     if shown.is_empty() {
         let words = match filter {
             _ if waiting => "Loading what your crew did…",
-            Filter::All if cut || asked_cut => "Nothing to show from the latest runs and requests.",
+            Filter::All if cut || asked_cut || handed_cut => "Nothing to show from the latest runs and requests.",
             Filter::All => "Nothing in the last 7 days. What your crew does shows up here.",
             Filter::NeedsYou => "Nothing needs you right now.",
             Filter::Sent if asked_cut => "Nothing went out under a rule in the latest requests.",
             Filter::Sent => "Nothing went out under a rule in the last 7 days.",
+            Filter::Failed if handed_cut => "Nothing failed in the latest runs and hand-offs.",
             Filter::Failed if cut => "Nothing failed in the latest routine runs.",
             Filter::Failed => "Nothing failed in the last 7 days.",
         };
@@ -90,6 +100,10 @@ pub(super) fn page(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<E
     // The host lists only so many of each, so a busy crew's week is cut.
     if cut && matches!(filter, Filter::All | Filter::Failed) {
         body.push(quiet(t, "crew-activity-cut", &last_runs(), phone));
+    }
+    if handed_cut && matches!(filter, Filter::All | Filter::Failed) {
+        let words = format!("Shows the last {} hand-offs.", crew_handoffs::LISTED);
+        body.push(quiet(t, "crew-activity-hand-offs-cut", &words, phone));
     }
     if asked_cut && matches!(filter, Filter::All | Filter::Sent) {
         let words = format!("Shows the last {} requests, counting those from Code chats.", activity::RESOLVED_LISTED);
@@ -153,15 +167,27 @@ enum Go {
     /// What puts a routine's app right.
     Fix(Fix),
     Routine(String),
+    Group(String),
 }
 
 impl Go {
+    /// Where a hand-off was made: its group, or the chat of who asked.
+    fn hand_off(s: &State, turn: &Turn) -> Option<Go> {
+        if let Some(id) = &turn.group_id {
+            return s.group_named(id).map(|group| Go::Group(group.id.clone()));
+        }
+        // A limit was told to the user by the one it names.
+        let asker = turn.from_member_id.as_ref().unwrap_or(&turn.member_id);
+        s.crew.members.iter().find(|m| m.id == *asker).map(|m| Go::Member(m.id.clone()))
+    }
+
     fn run(&self, s: &mut State) {
         match self {
             Go::Member(id) => s.open_crew_member(id),
             Go::Chat(id) => s.open_crew_chat(id),
             Go::Fix(fix) => fix.run(s),
             Go::Routine(id) => s.open_routine(id),
+            Go::Group(id) => s.open_crew_page(CrewPage::Group { id: id.clone() }),
         }
     }
 }
@@ -178,6 +204,9 @@ fn feed_row(s: &State, t: &'static Tokens, entry: &Row, line: bool, phone: bool)
         What::Expired(r) => (&r.request_id, &i::CLOCK, c.muted_foreground),
         What::Failed(run) => (&run.run_id, &i::XCIRCLE, c.destructive),
         What::Done(run) => (&run.run_id, &i::CIRCLE_CHECK, c.muted_foreground),
+        What::Handed(handed) => (&handed.first().id, &i::ARROW_RIGHT_LEFT, c.muted_foreground),
+        What::Capped(capped) => (&capped.turn.id, &i::ARROW_RIGHT_LEFT, c.muted_foreground),
+        What::NotDone(turn) => (&turn.id, &i::XCIRCLE, c.destructive),
     };
     let name = name(s, entry);
     let (detail, bad) = detail(s, entry, &name, &when);
@@ -201,15 +230,13 @@ fn feed_row(s: &State, t: &'static Tokens, entry: &Row, line: bool, phone: bool)
                 .wrap()
                 .max_lines(2)
         }));
-    row()
-        .key(format!("crew-activity-{id}"))
-        .role("listitem")
-        .label(title.clone())
+    let border = [if line { 0.5 } else { 0.0 }, 0.0, 0.0, 0.0];
+    let key = format!("crew-activity-{id}");
+    let out = row()
         .w_full()
         .py(10.0)
         .gap(12.0)
         .items_start()
-        .border_sides([if line { 0.5 } else { 0.0 }, 0.0, 0.0, 0.0], c.border)
         .child(row().w(20.0).pt(3.0).child(icon(glyph, 14.0).color(ink).a11y_hidden()))
         .child(words)
         .child(match action(s, entry) {
@@ -222,7 +249,25 @@ fn feed_row(s: &State, t: &'static Tokens, entry: &Row, line: bool, phone: bool)
                 .min_h(if phone { 44.0 } else { 28.0 })
                 .on_press(move |s: &mut State| go.run(s)),
             None => time(t, when, phone),
-        })
+        });
+    let opens = match entry.what {
+        What::Handed(handed) => Go::hand_off(s, handed.first()),
+        What::Capped(capped) => Go::hand_off(s, capped.turn),
+        _ => None,
+    };
+    let Some(go) = opens else {
+        return out.key(key).role("listitem").label(title).border_sides(border, c.border);
+    };
+    // Nothing is left to do here, so the row has its time and no button: all of it opens.
+    let out = out
+        .key(format!("crew-activity-open-{id}"))
+        .role("button")
+        .label(format!("Open: {title}"))
+        .focusable(true)
+        .focus_ring(2.0, -2.0, c.focus_ring)
+        .hover(c.row_hover)
+        .on_press(move |s: &mut State| go.run(s));
+    col().key(key).role("listitem").w_full().border_sides(border, c.border).child(out)
 }
 
 fn member<'a>(s: &'a State, run: &RoutineRun) -> Option<&'a CrewMemberView> {
@@ -238,6 +283,10 @@ fn name(s: &State, entry: &Row) -> String {
         What::Failed(run) | What::Done(run) => {
             member(s, run).map_or_else(|| activity::PAST.to_owned(), |m| m.name.clone())
         }
+        // A turn has the names of its own time, and its title says them.
+        What::Handed(handed) => handed.first().from_member_name.clone().unwrap_or_default(),
+        What::Capped(capped) => capped.turn.member_name.clone(),
+        What::NotDone(turn) => turn.member_name.clone(),
     }
 }
 
@@ -265,6 +314,14 @@ fn detail(s: &State, entry: &Row, name: &str, when: &str) -> (String, bool) {
             (if action(s, entry).is_some() { format!("{why} · {when}") } else { why }, false)
         }
         What::Done(run) => (run.with_items(run.result(name, local_time::clock)), false),
+        What::Handed(handed) => (handed.about(), false),
+        What::Capped(_) => (String::new(), false),
+        What::NotDone(turn) => {
+            let group = turn.group_id.as_deref().and_then(|id| s.group_named(id));
+            let why = s.failure_words(turn);
+            let why = placed(group.map(|group| group.name.as_str()), why.trim_end_matches('.'));
+            (if action(s, entry).is_some() { format!("{why} · {when}") } else { why }, false)
+        }
     }
 }
 
@@ -290,6 +347,8 @@ fn action(s: &State, entry: &Row) -> Option<(&'static str, Go)> {
                 s.crew_ui.routines.list.get(&run.routine_id).map(|r| ("Open", Go::Routine(r.id.clone())))
             }
         }
-        What::Auto(_) | What::Answered(_) | What::Expired(_) | What::Done(_) => None,
+        What::NotDone(turn) => Go::hand_off(s, turn).map(|go| ("Open", go)),
+        // A hand-off's whole row opens.
+        What::Auto(_) | What::Answered(_) | What::Expired(_) | What::Done(_) | What::Handed(_) | What::Capped(_) => None,
     }
 }

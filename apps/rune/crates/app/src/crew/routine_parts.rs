@@ -65,6 +65,15 @@ pub(super) fn paused_note(s: &State, t: &Tokens, m: &CrewMemberView, phone: bool
 
 /// The host refused to list runs: say so, with the way to ask again.
 pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool) -> El {
+    read_failed(t, key, "Could not read the runs.", phone, move |s| s.retry_runs(&of))
+}
+
+/// The same for the crew's hand-offs.
+pub(super) fn hand_offs_failed(t: &'static Tokens, key: &str, phone: bool) -> El {
+    read_failed(t, key, "Could not read the hand-offs.", phone, State::retry_hand_offs)
+}
+
+fn read_failed(t: &'static Tokens, key: &str, words: &str, phone: bool, retry: impl Fn(&mut State) + 'static) -> El {
     row()
         .key(key.to_owned())
         .role("status")
@@ -73,7 +82,7 @@ pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool
         .gap(8.0)
         .items_center()
         .child(
-            text("Could not read the runs.")
+            text(words.to_owned())
                 .font(sans(if phone { 15.0 } else { 12.0 }, 400.0, 16.0))
                 .color(t.colors.muted_foreground)
                 .wrap()
@@ -87,7 +96,7 @@ pub(super) fn runs_failed(t: &'static Tokens, key: &str, of: RunsOf, phone: bool
                 .build(t)
                 .key(format!("{key}-retry"))
                 .min_h(if phone { 44.0 } else { 28.0 })
-                .on_press(move |s: &mut State| s.retry_runs(&of)),
+                .on_press(move |s: &mut State| retry(s)),
         )
 }
 
