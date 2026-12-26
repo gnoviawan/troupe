@@ -83,6 +83,38 @@ describe('editor-store auto-save wiring (GH-539)', () => {
     expect(useEditorStore.getState().openFiles.get(path)?.isDirty).toBe(false)
   })
 
+  it('shows what was saved in a file reopened while its save was on the way', async () => {
+    setAutoSave(true, 500)
+    let land: () => void = () => {}
+    vi.mocked(filesystemApi.writeFile).mockReturnValue(
+      new Promise((resolve) => {
+        land = () => resolve({ success: true, data: undefined })
+      })
+    )
+    const read = (content: string) =>
+      vi.mocked(filesystemApi.readFile).mockResolvedValue({
+        success: true,
+        data: { content, modifiedAt: 1, size: content.length, encoding: 'utf-8' }
+      } as never)
+    useEditorStore.getState().updateContent(path, 'edited')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(filesystemApi.writeFile).toHaveBeenCalledTimes(1)
+
+    useEditorStore.getState().closeFile(path)
+    read('original')
+    await useEditorStore.getState().openFile(path)
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({ content: 'original' })
+
+    read('edited')
+    land()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(useEditorStore.getState().openFiles.get(path)).toMatchObject({
+      content: 'edited',
+      isDirty: false
+    })
+    expect(filesystemApi.writeFile).toHaveBeenCalledTimes(1)
+  })
+
   it('does not auto-save when the setting is disabled', async () => {
     setAutoSave(false)
 

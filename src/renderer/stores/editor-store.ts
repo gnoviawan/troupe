@@ -472,6 +472,16 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
         // Only mark clean if buffer hasn't changed since the snapshot
         const bufferUnchanged = current.content === snapshotContent
+        // The tab closed while this save was on the way, and the file is open
+        // again: that tab has the text from before the save and nothing of its
+        // own. The disk has the news.
+        if (current.operationStatus !== 'saving' && !current.isDirty && !bufferUnchanged) {
+          markEditorSelfSave(path)
+          scheduleGitStatusRefreshForPath(path)
+          logSaveBoundary(path, snapshotContent.length, 'saved')
+          await get().reloadFile(path)
+          return true
+        }
         updatedFiles.set(path, {
           ...current,
           originalContent: current.content,

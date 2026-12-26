@@ -320,6 +320,15 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                 return Vec::new();
             };
             match result {
+                // A tab closed while its save was on the way and opened again: this one has the
+                // text from before that save, and nothing of its own. The disk has the news.
+                Ok(()) if doc.load == Load::Ready && doc.saving.is_none() && !doc.is_dirty() && doc.disk_text() != content => {
+                    vec![
+                        log(Level::Info, format!("editor reads {} again: an earlier tab's save landed", name(&path))),
+                        Effect::Saved { path: path.clone(), clean: true, wrote: true },
+                        Effect::Read { path },
+                    ]
+                }
                 Ok(()) => written(doc, &content, now),
                 // The host may or may not have applied it (`UNCERTAIN_WRITE_CODES`): a checked
                 // write reads the file back; an unchecked one asks the user again.

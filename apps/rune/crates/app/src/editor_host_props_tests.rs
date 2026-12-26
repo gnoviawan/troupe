@@ -364,3 +364,20 @@ proptest! {
         run(auto_save, &steps)?;
     }
 }
+
+#[test]
+fn a_file_reopened_while_its_save_is_on_the_way_shows_what_was_saved() {
+    let mut world = World::new(true);
+    let b = 1;
+    for step in [Step::Open(0), Step::Open(b), Step::Discard(b), Step::Open(b)] {
+        world.step(&step).expect("two reads of b are on the way");
+    }
+    world.answer(1, true).expect("the first one");
+    for step in [Step::Type(b), Step::Wait(10), Step::Discard(b), Step::Open(b)] {
+        world.step(&step).expect("auto save wrote, and b is open again");
+    }
+    world.settle().expect("the host answers everything");
+    let path = world.path(b);
+    assert_eq!(world.text(b).as_deref(), Some(world.disk[&path].as_str()));
+    assert!(!world.s.session.editors.docs.docs[&path].is_dirty());
+}
