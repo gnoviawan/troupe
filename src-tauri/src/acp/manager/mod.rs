@@ -86,7 +86,7 @@ mod import_session_history;
 mod late_record;
 mod launch;
 pub use ask_rules::{AskRules, BackgroundWork};
-pub(crate) use ask_rules::NoAskRules;
+pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
@@ -125,7 +125,7 @@ mod wire;
 mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
-use ask_rules::{session_meta, ACP_SESSION_WORKING};
+use ask_rules::session_meta;
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -354,7 +354,7 @@ enum AcpCommand {
         ask_rules: AskRules,
         /// Ask the agent also when it holds the session live, to give it other
         /// ask rules. Refused with [`ACP_SESSION_WORKING`] while it still does
-        /// something there.
+        /// something there, and when it no longer holds the session.
         reopen_held: bool,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },

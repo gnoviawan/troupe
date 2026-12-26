@@ -723,16 +723,14 @@ pub(super) async fn run_command_loop(
                 // Likewise here, so that nobody relies on the old rules once this
                 // reopen is admitted.
                 let held_reopen = if reopen_held {
-                    let held = HeldReopen::try_new(driver_state.clone(), session_id.0.to_string());
-                    if held.is_none() {
-                        drop(reopen_reservation);
-                        send_reply(
-                            &slot,
-                            Err(format!("{ACP_SESSION_WORKING}: session {}", session_id.0)),
-                        );
-                        continue;
+                    match HeldReopen::try_new(driver_state.clone(), session_id.0.to_string()) {
+                        Ok(held) => Some(held),
+                        Err(refused) => {
+                            drop(reopen_reservation);
+                            send_reply(&slot, Err(refused));
+                            continue;
+                        }
                     }
-                    held
                 } else {
                     None
                 };

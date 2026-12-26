@@ -6,7 +6,7 @@ use parking_lot::Mutex;
 
 use super::background_commands::CommandState;
 use super::DriverState;
-use crate::acp::manager::{AskRules, BackgroundWork};
+use crate::acp::manager::{AskRules, BackgroundWork, ACP_SESSION_WORKING};
 
 /// The host reopens a live session, from the moment that is admitted until it is
 /// over. Someone who opens the chat does not: the host answers that itself.
@@ -16,16 +16,25 @@ pub(crate) struct HeldReopen {
 }
 
 impl HeldReopen {
-    /// `None` while the agent does something that a reopen would stop.
-    pub(crate) fn try_new(state: Arc<Mutex<DriverState>>, session_id: String) -> Option<Self> {
+    /// Refused with [`ACP_SESSION_WORKING`] while the agent does something that
+    /// a reopen would stop.
+    pub(crate) fn try_new(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, String> {
         {
             let mut state = state.lock();
+            // The host closes the copy of an agent whose chat went to another
+            // one (`handover`). A reopen would take the chat back from that.
+            if state.session_root(&session_id).is_none() {
+                return Err(format!("the agent no longer holds session {session_id}"));
+            }
             if !state.background_work(&session_id).is_none() {
-                return None;
+                return Err(format!("{ACP_SESSION_WORKING}: session {session_id}"));
             }
             *state.held_reopens.entry(session_id.clone()).or_default() += 1;
         }
-        Some(Self { state, session_id })
+        Ok(Self { state, session_id })
     }
 }
 

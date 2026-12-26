@@ -116,6 +116,9 @@ fn the_log_gets_no_name_of_what_runs() {
 #[test]
 fn nobody_knows_the_rules_while_the_host_reopens_a_session() {
     let state = Arc::new(Mutex::new(DriverState::new()));
+    state
+        .lock()
+        .set_session_root("chat".to_string(), "/".into());
     state.lock().set_ask_rules("chat", AskRules::All);
     let opens = ReopenReservation::try_new(state.clone(), "chat".to_string()).unwrap();
     assert_eq!(state.lock().ask_rules("chat"), AskRules::All);

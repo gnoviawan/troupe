@@ -22,7 +22,7 @@ use crate::acp::claude_limit::real_loop_tests::Host;
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::limit_runtime::{relaunch, Relaunch};
 use crate::acp::manager::{
-    AskRules, BackgroundWork, ChildOrigin, ConfigOptionValue, SessionCreationContext,
+    AskRules, BackgroundWork, ChildOrigin, ConfigOptionValue, NoAskRules, SessionCreationContext,
 };
 use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
 use crate::acp::work_turn::WorkTurn;
@@ -641,6 +641,38 @@ async fn a_failed_reopen_also_forgets_the_rules_of_the_one_before_it() {
             request("resume", "noTimers"),
             request("resume", "all"),
         ]
+    );
+    crew.stop_agents().await;
+}
+
+/// The chat went to another agent while a turn on the old one got ready. A
+/// reopen there would take it back, and two agents would have the chat.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_whose_chat_went_to_another_does_not_reopen_it() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let chat = crew.hire("rules-left", &[], |_| {}).await;
+    let old = crew.agent(&chat).await;
+    let log = crew.log.to_string_lossy().to_string();
+    let env = [("MOCK_REQUEST_LOG", log.as_str())];
+    let new = crew.host.spawn_agent(&env).await;
+    let acp = &crew.host.acp;
+    let home = acp.launch_recipe(&chat).unwrap().cwd;
+    let opens = acp.resume_session(&new, chat.clone(), home, Vec::new(), None);
+    opens.await.unwrap();
+    assert_eq!(acp.owns_session(&old, chat.clone()).await, Ok(false));
+
+    let held = acp.hold_ask_rules(&old, &chat, AskRules::NoTimers).await;
+    assert!(
+        matches!(held, Err(NoAskRules::NotReopened(_))),
+        "it was not refused: {held:?}"
+    );
+    assert_eq!(acp.owns_session(&old, chat.clone()).await, Ok(false));
+    assert_eq!(crew.agent(&chat).await, new);
+    assert_eq!(
+        crew.opened(),
+        [request("new", "all"), request("resume", "all")]
     );
     crew.stop_agents().await;
 }

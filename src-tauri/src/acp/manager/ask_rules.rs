@@ -64,7 +64,7 @@ const NO_TIMERS: &str = "CLAUDE_CODE_DISABLE_CRON";
 const OPTION_LIMIT: Duration = Duration::from_secs(10);
 
 /// The start of the error for a session that still does something.
-pub(super) const ACP_SESSION_WORKING: &str = "ACP_SESSION_WORKING";
+pub(crate) const ACP_SESSION_WORKING: &str = "ACP_SESSION_WORKING";
 
 /// What a Claude session is held to whatever Claude's settings files allow.
 /// Each level adds to the one before.
