@@ -21,6 +21,7 @@ mod approval_card;
 mod approval_scenes;
 pub use approval_scenes::{chat_scene as approval_chat_scene, edit_scene as approval_edit_scene, payment_scene as approval_payment_scene, shape_scene as approval_shape_scene, today_waiting_scene};
 pub(crate) mod about_state;
+mod about_tab;
 pub(crate) mod approval_settings;
 mod approval_settings_view;
 mod code_chat;
@@ -70,6 +71,7 @@ mod group_turn;
 pub(crate) mod groups;
 pub(crate) mod handoffs;
 mod hire;
+mod hire_form;
 pub(crate) mod idea_places;
 mod idea_scenes;
 pub use idea_scenes::{

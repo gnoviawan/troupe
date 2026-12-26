@@ -216,7 +216,7 @@ pub(super) fn rule_row(s: &State, t: &'static Tokens, phone: bool, rule: &Rule, 
         .items_center()
         .hover_group()
         .children(avatar)
-        .child(label(t, phone, 400.0, &rule.label, Some(&detail), ui.rule_errors.get(&rule.id)));
+        .child(label(t, phone, 400.0, &rule.label, Some(&detail), ui.rule_errors.get(&rule.id).map(|error| &error.why)));
     if ui.rules_fixed {
         return out;
     }

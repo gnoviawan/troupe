@@ -96,6 +96,14 @@ pub struct CrewMemberView {
     pub rest: BTreeMap<String, Value>,
 }
 
+impl CrewMemberView {
+    /// "Just do it": what no rule allows is allowed all the same, but for what always asks.
+    #[must_use]
+    pub fn just_does_it(&self) -> bool {
+        self.rest.get("approvals").and_then(Value::as_str) == Some("allowAll")
+    }
+}
+
 /// What this device last saved of the two-workspace place.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

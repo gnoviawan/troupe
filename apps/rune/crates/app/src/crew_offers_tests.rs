@@ -6,10 +6,11 @@ use model::crew::CrewPage;
 use model::crew_activity::Filter;
 use rune::Runtime;
 use serde_json::{Value, json};
-use troupe_protocol::ws::WsWatchName;
+use troupe_protocol::ws::{WsError, WsWatchName};
 
 use crate::crew::about_state::AboutTab;
 use crate::crew::done_alone::EVERY;
+use crate::crew::initiative::NOT_ANSWERED;
 use crate::crew::offers::{Answer, Stand};
 use crate::crew_initiative_tests::{DESKTOP, PHONE, idea, open, text_of, update, wait, with};
 use crate::crew_routines_tests::{answer, calls};
@@ -50,6 +51,16 @@ fn today(list: &[Value]) -> State {
 
 fn stand(s: &State, id: &str) -> Option<Stand> {
     s.crew_ui.offers.rows.iter().find(|row| row.offer.id == id).map(|row| row.stand.clone())
+}
+
+fn says(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains(words)))
+}
+
+/// Leo is on "Just do it".
+fn just_does_it(s: &mut State) {
+    let leo = s.crew.members.iter_mut().find(|m| m.id == "leo").expect("Leo");
+    leo.rest.insert("approvals".into(), json!("allowAll"));
 }
 
 fn title(rt: &Runtime<State>, id: &str) -> String {
@@ -265,7 +276,8 @@ fn today_lists_who_did_what_and_its_menu_turns_the_rule_off_everywhere() {
         assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Label mail · 8 times")));
         assert!(!rt.elements().iter().any(|e| e.text.as_deref() == Some("Undo")), "nothing here can be undone");
         tap_settled(&mut rt, "crew-done-more-r");
-        tap_settled(&mut rt, "crew-done-menu-item1");
+        assert!(says(&rt, "Covers every \"Label mail\" in Gmail"), "what the label can hide");
+        tap_settled(&mut rt, "crew-done-menu-item3");
         assert_eq!(calls(&rt.state, ENABLE)[0].1, json!({"ruleId": "r", "enabled": false}));
         update(&mut rt, |s| answer(s, ENABLE, Ok(json!({"rules": [rule(false)]}))));
         assert_eq!(rt.state.toasts.visible().len(), 1, "no switch shows it here");
@@ -311,9 +323,6 @@ fn a_members_own_rules_say_what_they_cover_and_share_their_switch_with_settings(
         crew::own_rules_scene(&mut s);
         s.session.status = client::link::Status::Live;
         let mut rt = runtime_with(s, size);
-        let says = |rt: &Runtime<State>, words: &str| {
-            rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)))
-        };
         assert!(says(&rt, "On Leo's own"));
         assert!(says(&rt, "Covers every command"), "the label names one command");
         assert!(says(&rt, "Covers changing files in the folder of the chat"));
@@ -356,4 +365,70 @@ fn a_phones_tab_strip_shows_the_tab_a_page_opened_on() {
     let all = rt.elements();
     let tab = all.iter().find(|e| e.key.as_deref() == Some("crew-about-tab-initiative")).expect("the tab").rect;
     assert!(tab[0] >= 0.0 && tab[0] + tab[2] <= PHONE.0, "{tab:?}");
+}
+
+#[test]
+fn a_member_on_just_do_it_is_never_said_to_ask_again() {
+    for size in TALL {
+        let mut s = done_today();
+        just_does_it(&mut s);
+        let mut rt = open(s, size);
+        update(&mut rt, |s| s.stop_allowing("r"));
+        update(&mut rt, |s| answer(s, ENABLE, Ok(json!({"rules": [rule(false)]}))));
+        let toast = rt.state.toasts.visible()[0].clone();
+        assert_eq!(toast.title, "Leo still acts without asking");
+        assert!(toast.description.is_some_and(|words| words.contains("under Brain")));
+        tap_settled(&mut rt, "crew-done-more-r");
+        assert!(says(&rt, "Stopped, but \"Just do it\" still lets Leo act.") && !says(&rt, "asks again"));
+        tap_settled(&mut rt, "crew-done-menu-item3");
+        assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
+
+        update(&mut rt, |s| s.open_member_initiative("leo"));
+        assert!(!says(&rt, "they ask again next time") && says(&rt, "turning one off does not make them ask"));
+        update(&mut rt, |s| {
+            s.crew_rules_learned(&json!({"rules": []}));
+        });
+        assert!(present(&rt, "crew-own-just-do-it") && !present(&rt, "crew-own-empty"));
+        tap(&mut rt, "crew-own-brain");
+        assert_eq!(rt.state.crew_ui.about_tab, AboutTab::Brain);
+    }
+}
+
+#[test]
+fn a_stop_the_link_lost_is_not_called_refused_and_settles_with_the_next_view() {
+    let mut s = done_today();
+    s.stop_allowing("r");
+    answer(&mut s, ENABLE, Err((CLOSED, "")));
+    let toast = s.toasts.visible()[0].clone();
+    assert_eq!((toast.title.as_str(), toast.description.as_deref()), ("This may not have changed", Some(NOT_ANSWERED)));
+    assert_eq!(s.crew_ui.approval_settings.rule_errors["r"].why, NOT_ANSWERED);
+    s.crew_rules_learned(&json!({"rules": [rule(true)]}));
+    assert!(s.crew_ui.approval_settings.rule_errors.contains_key("r"), "still on");
+    s.crew_rules_learned(&json!({"rules": [rule(false)]}));
+    assert!(s.crew_ui.approval_settings.rule_errors.is_empty(), "it was turned off after all");
+}
+
+#[test]
+fn the_same_computer_keeps_an_answer_on_its_way_and_another_one_starts_empty() {
+    let sent = || {
+        let mut s = done_today();
+        offers(&mut s, &[offer("a", 9)]);
+        s.answer_offer("a", Answer::Accept);
+        let command = calls(&s, ANSWER)[0].2.clone();
+        (s, command)
+    };
+    let (mut s, command) = sent();
+    s.crew.host = Some(s.crew_computer());
+    s.begin();
+    assert!(matches!(stand(&s, "a"), Some(Stand::Sending(Answer::Accept, _))));
+    s.crew_offer_reply("a", Err(WsError { code: CLOSED.into(), message: String::new(), details: None }));
+    offers(&mut s, &[offer("a", 9)]);
+    s.answer_offer("a", Answer::Accept);
+    assert_eq!(calls(&s, ANSWER).last().expect("the second try").2, command, "one yes");
+    assert_eq!(s.crew_ui.done.groups.len(), 2, "what was read stays until it is read again");
+
+    let (mut s, _) = sent();
+    s.crew.host = Some("another-computer".into());
+    s.begin();
+    assert!(s.crew_ui.offers.rows.is_empty() && s.crew_ui.done.groups.is_empty());
 }

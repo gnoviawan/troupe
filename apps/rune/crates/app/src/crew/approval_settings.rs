@@ -20,10 +20,12 @@ use troupe_protocol::ws::{DeviceAccess, DeviceApproval, WsError};
 use ui::overlay::ToastKind;
 
 use super::apps::SettingsPage;
+use super::initiative::NOT_ANSWERED;
 use super::members::Call;
 use crate::State;
 use crate::sync::{CLOSED, Pending};
 
+const RULE_UNCHANGED: &str = "Could not change what is done without asking";
 const RULE_FAILED: &str = "Could not change this. Try again.";
 const RULE_NOT_ALLOWED: &str = "This device can't approve, so it can't turn this on.";
 const DEVICE_FAILED: &str = "Could not change this device. Try again.";
@@ -46,7 +48,7 @@ pub struct Ui {
     /// The host lists rules but refused a change as an unknown command.
     pub rules_fixed: bool,
     pub rule_changes: BTreeMap<String, RuleChange>,
-    pub rule_errors: BTreeMap<String, String>,
+    pub rule_errors: BTreeMap<String, RuleError>,
     pub always: Vec<AlwaysAsks>,
     pub always_support: Support,
     pub always_failed: bool,
@@ -73,15 +75,34 @@ impl Ui {
         })
     }
 
+    /// An error goes once the rules are as they were wanted: the change arrived after all.
+    fn settle_errors(&mut self) {
+        let rules = &self.rules;
+        self.rule_errors.retain(|id, error| {
+            let on = rules.iter().find(|rule| rule.id == *id).map(|rule| rule.enabled);
+            match error.wanted {
+                RuleChange::Enabled(wanted) => on.is_some_and(|on| on != wanted),
+                RuleChange::Delete => on.is_some(),
+            }
+        });
+    }
+
     #[must_use]
     pub fn can_approve(&self, device: &str) -> bool {
         self.approve_changes.get(device).copied().unwrap_or_else(|| self.approvers.contains(device))
     }
 }
 
+/// Why a rule may not have changed, with the change it is about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleError {
+    wanted: RuleChange,
+    pub why: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SettingsCall {
-    Rule(String),
+    Rule(String, RuleChange),
     CanApprove(String, bool),
     /// Asks only whether the host knows `device_set_can_approve`.
     ApproveProbe,
@@ -137,14 +158,14 @@ impl State {
         if self.crew_rule_change(id, RuleChange::Enabled(enabled)) {
             log::info!("[crew.settings] set a rule enabled={enabled}");
             let payload = json!({"ruleId": id, "enabled": enabled});
-            self.crew_settings_command("crew_rule_set_enabled", payload, SettingsCall::Rule(id.to_owned()));
+            self.crew_settings_command("crew_rule_set_enabled", payload, SettingsCall::Rule(id.to_owned(), RuleChange::Enabled(enabled)));
         }
     }
 
     pub(crate) fn crew_rule_delete(&mut self, id: &str) {
         if self.crew_rule_change(id, RuleChange::Delete) {
             log::info!("[crew.settings] delete a rule");
-            self.crew_settings_command("crew_rule_delete", json!({"ruleId": id}), SettingsCall::Rule(id.to_owned()));
+            self.crew_settings_command("crew_rule_delete", json!({"ruleId": id}), SettingsCall::Rule(id.to_owned(), RuleChange::Delete));
         }
     }
 
@@ -192,6 +213,7 @@ impl State {
         } else {
             return;
         }
+        ui.settle_errors();
         self.crew_ui.approvals.note_rules(value);
     }
 
@@ -257,13 +279,20 @@ impl State {
     }
 
     /// A rule was turned off from Today, where no switch shows it.
-    fn rule_changed(&mut self, id: &str, change: Option<RuleChange>) {
-        let rule = self.crew_ui.approval_settings.rules.iter().find(|rule| rule.id == id);
-        let member = rule.map(|rule| rule.member_id.clone());
-        if let Some(member) = member.filter(|_| change == Some(RuleChange::Enabled(false)) && !self.rule_rows_shown()) {
-            let words = format!("{} asks again from now on", self.crew_name(&member));
-            self.toasts.push(self.now, ToastKind::Info, words, None);
+    fn rule_changed(&mut self, id: &str, change: RuleChange) {
+        if change != RuleChange::Enabled(false) || self.rule_rows_shown() {
+            return;
         }
+        let rule = self.crew_ui.approval_settings.rules.iter().find(|rule| rule.id == id);
+        let Some(m) = rule.and_then(|rule| self.crew.members.iter().find(|m| m.id == rule.member_id)) else { return };
+        let name = &m.name;
+        let (words, detail) = if m.just_does_it() {
+            let detail = format!("\"Just do it\" is on in About {name}, under Brain. Pick \"Ask me first\" there.");
+            (format!("{name} still acts without asking"), Some(detail))
+        } else {
+            (format!("{name} asks again from now on"), None)
+        };
+        self.toasts.push(self.now, ToastKind::Info, words, detail.as_deref());
     }
 
     pub(crate) fn crew_settings_reply(&mut self, call: SettingsCall, result: Result<Option<Value>, WsError>) {
@@ -273,8 +302,8 @@ impl State {
             log::warn!("[crew.settings] {call:?} refused: {}", e.code);
         }
         match call {
-            SettingsCall::Rule(id) => {
-                let change = ui.rule_changes.remove(&id);
+            SettingsCall::Rule(id, change) => {
+                ui.rule_changes.remove(&id);
                 match result {
                     Ok(value) => {
                         if let Some(value) = value {
@@ -283,17 +312,22 @@ impl State {
                         self.rule_changed(&id, change);
                     }
                     Err(e) => {
-                        let why = if e.code == APPROVE_NOT_ALLOWED { RULE_NOT_ALLOWED } else { RULE_FAILED };
+                        let (title, why) = match e.code.as_str() {
+                            // The host may have changed it, and says so with its next view.
+                            CLOSED => ("This may not have changed", NOT_ANSWERED),
+                            APPROVE_NOT_ALLOWED => (RULE_UNCHANGED, RULE_NOT_ALLOWED),
+                            _ => (RULE_UNCHANGED, RULE_FAILED),
+                        };
                         if unknown {
                             ui.rules_fixed = true;
                         } else {
-                            ui.rule_errors.insert(id, why.to_owned());
+                            ui.rule_errors.insert(id, RuleError { wanted: change, why: why.to_owned() });
                         }
                         if e.code == APPROVE_NOT_ALLOWED {
                             self.crew_ui.approvals.view_only = true;
                         }
                         if !self.rule_rows_shown() {
-                            self.toast_error("Could not change what is done without asking", why);
+                            self.toast_error(title, why);
                         }
                     }
                 }

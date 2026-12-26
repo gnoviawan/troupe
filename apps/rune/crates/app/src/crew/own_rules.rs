@@ -9,6 +9,7 @@ use ui::settings::card;
 use ui::{Button, ButtonSize, ButtonVariant};
 
 use super::about::section_meta;
+use super::about_tab::AboutTab;
 use super::approval_settings_view::{line, retry, rule_row};
 use super::form_rows;
 use crate::State;
@@ -32,7 +33,9 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
                 .filter(|(rule, _)| rule.member_id == m.id)
                 .map(|(rule, on)| rule_row(s, t, phone, rule, on, false))
                 .collect();
-            if own.is_empty() {
+            if own.is_empty() && m.just_does_it() {
+                Vec::new()
+            } else if own.is_empty() {
                 let words = format!("Nothing yet. After the same yes 5 times, Today may ask if {name} should just do it.");
                 vec![line(t, phone, "crew-own-empty", &words)]
             } else {
@@ -41,13 +44,23 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
             }
         }
     };
-    let all = Button::new("Open Approvals")
-        .variant(ButtonVariant::Secondary)
-        .size(ButtonSize::Xs)
-        .build(t)
-        .key("crew-own-all")
-        .min_h(if phone { 44.0 } else { 28.0 })
-        .on_press(|s: &mut State| s.open_crew_approvals());
+    let button = |label: &'static str, key: &'static str, open: fn(&mut State)| {
+        Button::new(label)
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Xs)
+            .build(t)
+            .key(key)
+            .min_h(if phone { 44.0 } else { 28.0 })
+            .on_press(move |s: &mut State| open(s))
+    };
+    let mut note = format!("What {name} does without asking. Turn one off and they ask again next time.");
+    if m.just_does_it() {
+        note = format!("What {name} does without asking. While \"Just do it\" is on, turning one off does not make them ask.");
+        let words = format!("\"Just do it\" lets {name} act without asking, with a rule or without");
+        let brain = button("Open Brain", "crew-own-brain", |s| s.select_about_tab(AboutTab::Brain));
+        rows.insert(0, form_rows::line(t, &words, phone).key("crew-own-just-do-it").child(brain));
+    }
+    let all = button("Open Approvals", "crew-own-all", State::open_crew_approvals);
     let all = form_rows::line(t, "Everyone's rules, and what always asks", phone).key("crew-own-link").child(all);
     rows.push(all);
     Some(section_meta(
@@ -55,7 +68,7 @@ pub(super) fn section(s: &State, t: &'static Tokens, m: &CrewMemberView, phone: 
         "crew-own",
         &format!("On {name}'s own"),
         &count,
-        &format!("What {name} does without asking. Turn one off and they ask again next time."),
+        &note,
         vec![card(t, "crew-own-card", rows)],
     ))
 }

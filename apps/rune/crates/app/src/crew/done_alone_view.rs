@@ -150,12 +150,23 @@ pub(super) fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<
         settings.rules_support != model::crew_rules::Support::Yes || settings.shown_rules().any(|(r, on)| r.id == *rule && on)
     };
     let stops = group.rule_id.as_ref().filter(|rule| on(rule)).cloned();
-    if group.rule_id.is_some() && stops.is_none() {
-        menu = menu.width(240.0).note(format!("Stopped. {} asks again.", m.name)).separator();
+    // The row has the rule's label, which can be the one request it was made from.
+    let covers = || settings.rules.iter().find(|rule| Some(&rule.id) == group.rule_id.as_ref())?.covers();
+    let note = match (&group.rule_id, &stops) {
+        (Some(_), None) if m.just_does_it() => Some(format!("Stopped, but \"Just do it\" still lets {} act.", m.name)),
+        (Some(_), None) => Some(format!("Stopped. {} asks again.", m.name)),
+        _ => covers(),
+    };
+    if let Some(note) = note {
+        menu = menu.width(240.0).note(note).separator();
     }
     menu = menu.item(MenuItem::new("Open the chat").on_select(move |s: &mut State| s.open_crew_member(&member)));
     if let Some(rule) = stops.filter(|_| !s.ideas_locked()) {
         menu = menu.item(MenuItem::new("Stop allowing this").on_select(move |s: &mut State| s.stop_allowing(&rule)));
+    }
+    if m.just_does_it() {
+        let member = m.id.clone();
+        menu = menu.item(MenuItem::new("Open Brain").on_select(move |s: &mut State| s.open_member_brain(&member)));
     }
     menu.overlay(t, layer, &format!("crew-done-more-{}", group.key()));
 }
