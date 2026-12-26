@@ -105,6 +105,11 @@ impl State {
         if !id.is_empty() && id != self.host_switcher.active_host_id {
             let mut outgoing = outgoing;
             outgoing.shed_window_copies();
+            // No press took the focus from a launcher that a Send leaves. Parked with it, its
+            // field would take it again, from whatever has it, once this computer is shown.
+            for draft in outgoing.session.composer.drafts.values_mut() {
+                draft.edit.focused = false;
+            }
             self.fleet.shown_before = Some(id.clone());
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
