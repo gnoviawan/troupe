@@ -458,6 +458,11 @@ impl State {
             .device_auth
             .clone()
             .or_else(|| remote_hosts::native_device_auth(None));
+        // The account's keys can hold more than these: the grant of a computer that has just let
+        // this device in, or the key of one that Remove took off the disk.
+        let account = self.troupe_connect.remote_device_auth.clone();
+        let able = |keys: &client::DeviceAuth| keys.can_authenticate_route(host_id);
+        let device = device.clone().filter(able).or_else(|| account.filter(able)).or(device);
         Some(client::Config {
             base_url,
             token: None,
@@ -910,6 +915,7 @@ impl State {
         if let Some(wake) = self.waker.clone()
             && let Some(config) = self.config_for_host(host_id)
         {
+            self.host_switcher.device_auth = config.device.clone();
             // By the host asked for: saved hosts can share a route URL, so a lookup by URL
             // could race another host's routes.
             let race = self.route_race_config_for(Some(host_id), &config);

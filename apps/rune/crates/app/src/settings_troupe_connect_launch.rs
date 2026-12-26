@@ -232,6 +232,15 @@ impl State {
             crate::remote_hosts::save_host(&self.remote_hosts, &host);
         }
 
+        // The account lists this computer too, but its own app has no saved record to reach it by.
+        if this_host_id.as_deref() == Some(host_id)
+            && self.open_computer(model::remote_cache::LOCAL_HOST_ID)
+        {
+            // A grant still on its way must not take the window to the other computer.
+            self.troupe_connect.switch_seq += 1;
+            return;
+        }
+
         if self.troupe_connect.orig_local_config.is_none()
             && self
                 .first_run
@@ -341,6 +350,9 @@ impl State {
             self.troupe_connect_abort_switch("the switch failed");
             return;
         };
+        if self.open_computer(host_id) {
+            return;
+        }
         if remote_host.is_none() {
             log::info!("[troupe-connect] {host_id} is this page's server; staying on the page origin, no route race");
         }
@@ -662,10 +674,15 @@ impl State {
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
-            let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
             let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
             let had_context = send_had_context(&intent.send) || !attachments.is_empty();
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
+            // A browser's one `State` is the destination by now, not the computer the Send left.
+            let kept = if self.host_switcher.is_desktop {
+                self.troupe_connect_put_back(&intent)
+            } else {
+                let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
+                self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments)
+            };
             let message = expired_launch_message(&kept, had_context);
             self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);

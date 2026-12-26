@@ -116,8 +116,9 @@ fn intent_with_image(text: &str, expires_at: f64) -> crate::settings_troupe_conn
         }
     }
     intent.source = Some(crate::settings_troupe_connect::SourceDraft {
+        computer: model::remote_cache::LOCAL_HOST_ID.into(),
         host: Host::Launcher("p-a".into()),
-        edit: rune::TextEdit::new(""),
+        edit: rune::TextEdit::new(text),
         attachments: vec![image()],
     });
     intent

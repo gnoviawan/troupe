@@ -360,6 +360,53 @@ impl State {
         }
     }
 
+    /// Shows the computer `host_id` on the next tick, in its own `State`, as its row in the
+    /// Projects list does. Not at once: a Send that waited for a read asks for it too, and what
+    /// resumed that Send still writes to the computer it leaves. False in a browser, which has one
+    /// `State`, and for the computer shown now without a live link, which connects again in place.
+    pub(crate) fn open_computer(&mut self, host_id: &str) -> bool {
+        let Some(wake) = self.waker.clone() else { return false };
+        let lost = host_id == self.host_switcher.active_host_id && self.session.status != client::link::Status::Live;
+        if !self.host_switcher.is_desktop || lost {
+            return false;
+        }
+        self.troupe_connect.show_next = Some(host_id.to_owned());
+        wake();
+        true
+    }
+
+    /// Shows the computer `open_computer` asked for, with Settings closed as in `open_chat_on`.
+    /// One not connected yet connects. A link that gave up, or that started before the computer
+    /// allowed this device, connects again.
+    fn show_opened(&mut self, now: f64) -> bool {
+        let Some(host_id) = self.troupe_connect.show_next.take() else { return false };
+        let keys = &self.troupe_connect.remote_device_auth;
+        let granted = keys.as_ref().is_some_and(|keys| keys.has_connect_grant(&host_id));
+        let again = self.fleet.parked.get(&host_id).is_some_and(|parked| {
+            parked_offline(parked) || (granted && parked.session.status != client::link::Status::Live)
+        });
+        #[cfg(not(target_arch = "wasm32"))]
+        self.connect_parked(&host_id);
+        self.close_preferences();
+        self.switch_host(&host_id);
+        self.close_preferences();
+        self.route = Route::Workspace;
+        self.now = now;
+        if again {
+            // The answer to the last attempt, such as "not approved", is not this one's.
+            self.device_trust.gate = Default::default();
+            self.first_run_leave_token_gate();
+            self.reconnect_host(&host_id);
+            // The first sign-in there is not a computer that was lost: no offline page.
+            self.host_switcher.offline_reconnecting &= !granted;
+        }
+        // This poll drained the link of the computer left, not of the one shown now.
+        if let Some(wake) = &self.waker {
+            wake();
+        }
+        true
+    }
+
     /// Disconnects and forgets a parked computer.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
         if self.fleet.parked.remove(host_id).is_some() {
@@ -371,13 +418,15 @@ impl State {
         }
     }
 
-    /// Keeps every parked computer's links drained and reconnecting. Returns
-    /// whether any of them changed and when one next needs a frame.
+    /// Shows the computer asked for since the last tick, then keeps every parked
+    /// computer's links drained and reconnecting. Returns whether any of them
+    /// changed and when one next needs a frame.
     pub(crate) fn tick_parked(&mut self, now: f64) -> (bool, Option<f64>) {
+        let opened = self.show_opened(now);
         if self.fleet.parked.is_empty() {
-            return (false, None);
+            return (opened, None);
         }
-        let mut changed = self.drop_parked_self();
+        let mut changed = opened | self.drop_parked_self();
         changed |= self.route_parked_repo_tokens();
         let mut parked = std::mem::take(&mut self.fleet.parked);
         let mut next: Option<f64> = None;
@@ -499,4 +548,5 @@ fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.intent_launch_seq, &mut b.intent_launch_seq);
     std::mem::swap(&mut a.intent_launch_repo_pending, &mut b.intent_launch_repo_pending);
     std::mem::swap(&mut a.intent_launch_attachments, &mut b.intent_launch_attachments);
+    std::mem::swap(&mut a.recovery_toasts, &mut b.recovery_toasts);
 }

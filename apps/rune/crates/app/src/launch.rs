@@ -151,8 +151,10 @@ impl State {
                     _ => (false, None),
                 },
             };
+            let computer = self.host_switcher.active_host_id.clone();
             let draft = self.draft_mut(host);
             let source = crate::settings_troupe_connect::SourceDraft {
+                computer,
                 host: host.clone(),
                 edit: draft.edit.clone(),
                 attachments: draft.attachments.clone(),
