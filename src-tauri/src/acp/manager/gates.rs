@@ -539,6 +539,9 @@ pub(super) struct AgentRuntimeProfile {
     /// summarized thinking display. The chat already renders `agent_thought_chunk`
     /// as a Thought row.
     pub(super) summarize_thinking: bool,
+    /// Claude Agent ACP takes settings for the session, among them the rules
+    /// that make it ask (`ask_rules`).
+    pub(super) takes_ask_rules: bool,
     /// Claude and Codex ACP versions that send native subagent sessions (AIR
     /// draft or RFD form): advertise `subagents` so each subagent reports its
     /// real end and can be stopped. Gates only the advertisement; the router in
@@ -695,6 +698,7 @@ impl AgentRuntimeProfile {
             lenient_config_option_ack: factory_droid,
             mask_failure_details: factory_droid,
             summarize_thinking: is_claude_agent_acp(config),
+            takes_ask_rules: is_claude_agent_acp(config),
             native_subagents: super::native_subagents::uses_native_subagents(config),
             init_timeout: super::initialize_timeout(config),
             exit_grace: super::agent_exit_grace(config),

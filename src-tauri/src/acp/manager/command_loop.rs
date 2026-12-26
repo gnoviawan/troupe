@@ -3,6 +3,7 @@ use super::*;
 use std::collections::BTreeMap;
 
 use super::import_steps::finish_history_import;
+use super::option_restore::{publish_approval_options, recorded_options};
 
 use crate::acp::legacy_models::{
     advertises_model_config_option, resolve_models, send_legacy_set_model, send_with_legacy_models,
@@ -222,6 +223,7 @@ pub(super) async fn run_command_loop(
                 home_chat,
                 started_by,
                 quota_probe,
+                ask_rules,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -239,10 +241,7 @@ pub(super) async fn run_command_loop(
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
-                    let mut meta = profile.summarize_thinking.then(summarized_thinking_meta);
-                    if let Some(allowlist) = &tool_allowlist {
-                        meta = Some(with_headless_options(meta.unwrap_or_default(), allowlist));
-                    }
+                    let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -346,6 +345,7 @@ pub(super) async fn run_command_loop(
                             {
                                 let mut state = req_state.lock();
                                 state.set_session_root(session_id.0.clone(), PathBuf::from(&cwd));
+                                state.set_ask_rules(&session_id.0, ask_rules);
                                 if !quota_probe {
                                     state
                                         .turn_models()
@@ -458,6 +458,7 @@ pub(super) async fn run_command_loop(
                 mcp_servers,
                 import_history,
                 child_origin,
+                ask_rules,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -532,6 +533,8 @@ pub(super) async fn run_command_loop(
                     {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Open the replay window IMMEDIATELY BEFORE the request is
                     // sent — not at admission time — so suppression covers
                     // exactly the agent's history replay and live updates
@@ -566,6 +569,8 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
+                    // Until the agent answers, nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     // Bounded like session/new: a wedged agent must not park the
                     // renderer's reconnect forever (the reply sender would be
                     // held indefinitely).
@@ -585,14 +590,15 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
                             send_with_legacy_models(&req_cx, request)
                         },
                     )
                     .await;
                     if let Ok(outcome) = &result {
+                        req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
                         {
@@ -617,6 +623,10 @@ pub(super) async fn run_command_loop(
                                 state.auto_approve(session_id.0.clone());
                             }
                         }
+                    } else {
+                        // As for session/resume: an earlier one may have
+                        // answered meanwhile.
+                        req_state.lock().lose_ask_rules(&session_id.0);
                     }
                     if import_history && result.is_ok() {
                         if let Err(error) = finish_history_import(
@@ -630,6 +640,13 @@ pub(super) async fn run_command_loop(
                     }
                     if child_origin.is_none() {
                         if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                            publish_approval_options(
+                                &req_sinks,
+                                &req_agent_id,
+                                &session_id,
+                                recorded,
+                                outcome.config_options.as_deref(),
+                            );
                             if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                                 if let Err(error) = persistence
                                     .update_session_cwd(&session_id.0, recovered_cwd)
@@ -669,6 +686,8 @@ pub(super) async fn run_command_loop(
                 cwd,
                 additional_directories,
                 mcp_servers,
+                ask_rules,
+                reopen_held,
                 reply,
             } => {
                 let slot = reply_slot(reply);
@@ -677,6 +696,8 @@ pub(super) async fn run_command_loop(
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
                 let req_owner = agent_id.0.clone();
+                let req_sinks = sinks.clone();
+                let req_agent_id = agent_id.clone();
                 // Story 3 replay contract: same admission split as
                 // session/load above — reserve the session synchronously in
                 // the command loop, BEFORE the request task is spawned, so a
@@ -699,10 +720,25 @@ pub(super) async fn run_command_loop(
                         continue;
                     }
                 };
+                // Likewise here, so that nobody relies on the old rules once this
+                // reopen is admitted.
+                let held_reopen = if reopen_held {
+                    match HeldReopen::try_new(driver_state.clone(), session_id.0.to_string()) {
+                        Ok(held) => Some(held),
+                        Err(refused) => {
+                            drop(reopen_reservation);
+                            send_reply(&slot, Err(refused));
+                            continue;
+                        }
+                    }
+                } else {
+                    None
+                };
                 spawn_request(&cx, slot, async move {
-                    // The reservation acquired by the command loop is held for
-                    // the whole reopen and released on every outcome.
-                    let _reopen_reservation = reopen_reservation;
+                    // What the command loop acquired is held for the whole
+                    // reopen and released on every outcome.
+                    let reopen_reservation = reopen_reservation;
+                    let held_reopen = held_reopen;
                     // Same durable-writer reopen as LoadSession above — it
                     // serves POST-window live events; replayed history arriving
                     // during resume is dropped before fan-out by the replay
@@ -720,19 +756,23 @@ pub(super) async fn run_command_loop(
                             ),
                         }
                     }
-                    if answer_reopen_of_held_session(
-                        &req_state,
-                        &session_id.0,
-                        "resume",
-                        &task_slot,
-                    ) {
+                    if !reopen_held
+                        && answer_reopen_of_held_session(
+                            &req_state,
+                            &session_id.0,
+                            "resume",
+                            &task_slot,
+                        )
+                    {
                         return;
                     }
+                    // Before the replay window: it takes a flush.
+                    let recorded = recorded_options(req_persistence.as_ref(), &session_id.0).await;
                     // Same deferred replay window as LoadSession above: opened
                     // immediately before the request so suppression covers
                     // exactly the agent's history replay; unreachable admission
                     // re-check kept total (the reservation blocks turns).
-                    let Some(_replay_guard) =
+                    let Some(replay_guard) =
                         ReplayWindowGuard::try_new(req_state.clone(), session_id.0.to_string())
                     else {
                         log::warn!(
@@ -752,6 +792,9 @@ pub(super) async fn run_command_loop(
                         );
                         return;
                     };
+                    // Whoever waits for this may stop. Until the agent answers,
+                    // nobody knows what it holds to.
+                    req_state.lock().lose_ask_rules(&session_id.0);
                     let result = run_session_reopen_with_recovery(
                         ReopenRequest {
                             op: "session/resume",
@@ -768,14 +811,27 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if profile.summarize_thinking {
-                                request = request.meta(summarized_thinking_meta());
+                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                                request = request.meta(meta);
                             }
                             send_with_legacy_models(&req_cx, request)
                         },
                     )
                     .await;
+                    match &result {
+                        Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
+                        // The agent may finish it all the same, over an
+                        // earlier one that answered meanwhile.
+                        Err(_) => req_state.lock().lose_ask_rules(&session_id.0),
+                    }
                     if let (Ok(outcome), Some(persistence)) = (&result, &req_persistence) {
+                        publish_approval_options(
+                            &req_sinks,
+                            &req_agent_id,
+                            &session_id,
+                            recorded,
+                            outcome.config_options.as_deref(),
+                        );
                         if let Some(recovered_cwd) = outcome.recovered_cwd.as_deref() {
                             if let Err(error) = persistence
                                 .update_session_cwd(&session_id.0, recovered_cwd)
@@ -791,6 +847,10 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
+                    // As for session/load: before the caller goes on.
+                    drop(replay_guard);
+                    drop(reopen_reservation);
+                    drop(held_reopen);
                     if result.is_err() {
                         release_failed_claim(
                             req_persistence.as_ref(),
@@ -1340,6 +1400,14 @@ pub(super) async fn run_command_loop(
                     .lock()
                     .session_root(&session_id.0)
                     .is_some()));
+            }
+
+            AcpCommand::AskRulesOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().ask_rules(&session_id.0)));
+            }
+
+            AcpCommand::BackgroundWorkOf { session_id, reply } => {
+                let _ = reply.send(Ok(driver_state.lock().background_work(&session_id.0)));
             }
 
             AcpCommand::IsEphemeralSession { session_id, reply } => {
