@@ -149,6 +149,9 @@ pub struct State {
 struct Book {
     status_requests: HashMap<String, u64>,
     context_requests: HashMap<String, u64>,
+    diff_stat_requests: HashMap<String, u64>,
+    stash_requests: HashMap<String, u64>,
+    branch_requests: HashMap<String, u64>,
     diff_versions: HashMap<String, u64>,
     /// `Some("")`: unborn branch. `None`: HEAD could not be read.
     known_heads: HashMap<String, Option<String>>,
@@ -659,6 +662,8 @@ impl State {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod refresh_props_tests;
 #[cfg(test)]
 mod tracked_tests;
 #[cfg(test)]

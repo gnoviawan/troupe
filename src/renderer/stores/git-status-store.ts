@@ -264,11 +264,14 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
     }
     diffStatLastFetch.set(key, now)
     trackPath(cwd)
+    const isCurrent = newestRequest(diffStatRequests, key)
     try {
       const stat = await gitApi.getDiffStat(cwd)
+      if (!isCurrent()) return
       set((state) => ({ diffStats: { ...state.diffStats, [key]: stat } }))
       patchError(key, 'diffStat', null)
     } catch (error) {
+      if (!isCurrent()) return
       patchError(key, 'diffStat', errorMessage(error))
       logFailure('diff stat refresh', key, error)
     }
@@ -508,8 +511,11 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
 
   fetchStashes: async (cwd) => {
     const key = trackPath(cwd)
+    // Stashes are dropped by index: an old list must not replace a newer one.
+    const isCurrent = newestRequest(stashRequests, key)
     try {
       const stashes = await gitApi.stashList(cwd)
+      if (!isCurrent()) return
       set((state) => ({
         stashes: { ...state.stashes, [key]: stashes }
       }))
@@ -520,8 +526,10 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
 
   fetchBranches: async (cwd) => {
     const key = trackPath(cwd)
+    const isCurrent = newestRequest(branchRequests, key)
     try {
       const branches = await gitApi.branchList(cwd)
+      if (!isCurrent()) return
       set((state) => ({
         branches: { ...state.branches, [key]: branches }
       }))
@@ -680,6 +688,18 @@ const statusRequests: Record<string, number> = {}
 
 const DIFF_STAT_MIN_INTERVAL_MS = 30_000
 
+/** Monotonic request token per working-copy key, as for `refreshStatus`. */
+const diffStatRequests = new Map<string, number>()
+const stashRequests = new Map<string, number>()
+const branchRequests = new Map<string, number>()
+
+/** Starts a read of `key`; the result says whether it is still the newest one. */
+function newestRequest(requests: Map<string, number>, key: string): () => boolean {
+  const token = (requests.get(key) ?? 0) + 1
+  requests.set(key, token)
+  return () => requests.get(key) === token
+}
+
 /** Watcher ref-counts, last fetch time and the pending trailing refresh per key
  * for `refreshDiffStat`. Control metadata, kept outside React state. */
 const diffStatWatchers = new Map<string, number>()
@@ -803,6 +823,7 @@ export function resetGitStatusStoreControlForTests(): void {
   for (const key of Object.keys(commitContextRequests)) delete commitContextRequests[key]
   for (const key of Object.keys(knownHeads)) delete knownHeads[key]
   for (const key of Object.keys(statusRequests)) delete statusRequests[key]
+  for (const requests of [diffStatRequests, stashRequests, branchRequests]) requests.clear()
 }
 
 /** Canonical key for `cwd`; records the first display path seen for it so
