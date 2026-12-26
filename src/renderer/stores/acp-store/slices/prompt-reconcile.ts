@@ -26,8 +26,13 @@ import {
 } from '@/lib/command-engine'
 import { dropRecordKey } from '../helpers'
 import { useAcpStore } from '../index'
-import { activeWirePromptTurns, claimPromptTurnEnd, echoedWirePromptTurns } from '../shared-state'
-import type { PromptCommandState } from '../types'
+import {
+  activeWirePromptTurns,
+  claimPromptTurnEnd,
+  echoedWirePromptTurns,
+  otherPromptTurns
+} from '../shared-state'
+import type { AcpSession, PromptCommandState } from '../types'
 
 export interface PromptReconcileHandlers {
   /** The prompt's wire `turnId` — its `commandId` (AD-5). */
@@ -140,6 +145,29 @@ function payloadField(payload: unknown, key: string): unknown {
 }
 
 /**
+ * The chat was busy with a turn of another device, and the log has no turn
+ * open any more: end it as its terminator does live, so the queue moves on.
+ */
+function endFollowedTurn(session: AcpSession, events: readonly RecoveryEventLike[]): void {
+  if (!session.activeTurn || !session.openTurnId?.startsWith('turn:')) return
+  if (events.length === 0 || otherPromptTurns.has(session.id)) return
+  const turnId = session.openTurnId.slice('turn:'.length)
+  const end = [...events]
+    .reverse()
+    .find(
+      (event) =>
+        event.type === 'prompt_complete' && payloadField(event.payload, 'turnId') === turnId
+    )
+  const stopReason = payloadField(end?.payload, 'stopReason')
+  useAcpStore.getState()._onPromptComplete({
+    agentId: session.agentId,
+    sessionId: session.id,
+    stopReason: typeof stopReason === 'string' ? stopReason : 'end_turn',
+    turnId
+  })
+}
+
+/**
  * Snapshot recovery (resubscribe after a stale/dropped socket) installed the
  * session's transcript. Resolve this client's open prompt turn from it: the
  * turn's terminator ends the turn, its `user_prompt` echo proves acceptance,
@@ -150,9 +178,12 @@ export function reconcilePromptAfterRecovery(
   events: readonly RecoveryEventLike[]
 ): void {
   const wireTurnId = activeWirePromptTurns.get(sessionId)
-  if (!wireTurnId) return
   const session = useAcpStore.getState().sessions[sessionId]
   if (!session) return
+  if (!wireTurnId) {
+    endFollowedTurn(session, events)
+    return
+  }
   let accepted = false
   for (const event of events) {
     if (payloadField(event.payload, 'turnId') !== wireTurnId) continue

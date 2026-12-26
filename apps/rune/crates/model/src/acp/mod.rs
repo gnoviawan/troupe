@@ -117,6 +117,8 @@ mod setup_error;
 mod setup_error_tests;
 mod spawn_env;
 mod splice;
+#[cfg(test)]
+mod queue_props_tests;
 pub mod steer;
 #[cfg(test)]
 mod steer_tests;

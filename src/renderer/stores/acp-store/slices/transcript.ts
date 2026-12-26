@@ -84,10 +84,13 @@ import {
   MAX_COMMIT_MESSAGE_RESPONSE_CHARS,
   MAX_TERMINAL_ASSIST_RESPONSE_CHARS,
   nextSeq,
+  noteOtherPromptTurn,
+  otherPromptTurns,
   persistSession,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import { appendSubagentChunk, withSubagentIngest } from '../subagent-transcript'
@@ -857,6 +860,8 @@ export function dropSessionBookkeeping(
   clearPromptReconcile(sessionId)
   activeWirePromptTurns.delete(sessionId)
   echoedWirePromptTurns.delete(sessionId)
+  otherPromptTurns.delete(sessionId)
+  sendNowCalls.delete(sessionId)
   loadingOlderSessions.delete(sessionId)
   forgetHistoryHead(sessionId)
   historySeqWatermarks.delete(sessionId)
@@ -1479,13 +1484,11 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       // turn active whenever the session is not already busy so the spinner,
       // stop button, and queue flush work everywhere. Do NOT clear it here:
       // `_onPromptComplete`/`scheduleTurnEnd` own the close.
-      const markTurnActive =
-        !duplicate &&
-        !sessionTurnBusy(session) &&
-        // Replayed echoes are history, not liveness proof: a dead turn's
-        // persisted open user message must not re-arm the busy flags.
-        !session.replaying &&
-        session.status !== 'closed'
+      // Replayed echoes are history, not liveness proof: a dead turn's
+      // persisted open user message must not re-arm the busy flags.
+      const live = !session.replaying && session.status !== 'closed'
+      if (live && e.turnId) noteOtherPromptTurn(e.sessionId, e.turnId)
+      const markTurnActive = !duplicate && !sessionTurnBusy(session) && live
       const message: ChatMessage = {
         id: e.turnId ? `turn:${e.turnId}` : newId('msg'),
         role: 'user',

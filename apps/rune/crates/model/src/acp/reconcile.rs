@@ -60,6 +60,12 @@ pub(crate) struct ReconcileBook {
     pub(crate) echoed: BTreeMap<String, String>,
     /// Turns the host refused: it never logged their prompts, so no snapshot has them.
     pub(crate) refused: BTreeSet<String>,
+    /// Per session, the turn of another device that runs. This client's own prompt can cover it
+    /// until the host answers.
+    pub(crate) others: BTreeMap<String, String>,
+    /// Chats whose last "Send now" was refused: its prompt heads the queue. A late reply to
+    /// another one leaves it there; the user's next "Send now" clears this.
+    pub(crate) send_now_refused: BTreeSet<String>,
     /// A transport reconnect is in flight: a ladder tick waits for it.
     pub(crate) reconnecting: bool,
 }
@@ -389,6 +395,26 @@ impl State {
             session.active_turn = true;
             session.open_turn_id = open_turn_id;
         }
+    }
+
+    /// The host told of a prompt: unless this client sent it, another device's turn runs.
+    pub(crate) fn note_other_turn(&mut self, session_id: &str, turn_id: &str) {
+        if self.book.active_wire_turns.get(session_id).is_none_or(|own| own != turn_id) {
+            self.book.reconcile.others.insert(session_id.to_owned(), turn_id.to_owned());
+        }
+    }
+
+    /// The turn the host's log leaves open, if any.
+    pub fn set_other_turn(&mut self, session_id: &str, turn_id: Option<&str>) {
+        self.book.reconcile.others.remove(session_id);
+        if let Some(turn_id) = turn_id {
+            self.note_other_turn(session_id, turn_id);
+        }
+    }
+
+    /// The open turn a chat goes back to when its own prompt did not start one.
+    pub(crate) fn other_open_turn(&self, session_id: &str) -> Option<String> {
+        self.book.reconcile.others.get(session_id).map(|turn_id| format!("turn:{turn_id}"))
     }
 
     /// This client's turn is over, and the chat is busy with one of another device: its end is

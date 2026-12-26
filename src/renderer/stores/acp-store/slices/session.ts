@@ -2874,6 +2874,8 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     const closedSession = get().sessions[e.sessionId]
     if (closedSession && closedSession.status !== 'error' && isAgentChatTabOpen(e.sessionId)) {
       dropSessionBookkeeping(e.sessionId, { keepLiveSwitchLinks: true })
+      // The send-now calls that held the queue are part of it.
+      set((s) => ({ suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, e.sessionId) }))
     } else {
       set((s) => dropSessionTranscriptState(s, e.sessionId))
     }

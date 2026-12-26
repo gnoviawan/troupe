@@ -220,6 +220,8 @@ impl State {
             }
         }
 
+        let running = events.iter().rev().find(|event| event.kind == WsEventType::UserPrompt).filter(|_| open);
+        self.session.chat.acp.set_other_turn(session_id, running.and_then(|event| event.payload.get("turnId")).and_then(Value::as_str));
         // The turn this chat showed is over in the log: it ends as it does live, and what waited
         // for it moves on.
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {

@@ -122,8 +122,12 @@ import { setLaunchPlaceholderNotedListener, setLiveLaunchSessionLookup } from '.
 import { syncPendingConsents } from './pending-consent-sync'
 import { syncPendingPrompts } from './pending-permission-sync'
 import {
+  activeWirePromptTurns,
   historySeqWatermarks,
   isCurrentRecoveryGeneration,
+  noteOtherPromptTurn,
+  otherOpenTurn,
+  otherPromptTurns,
   rebaseSeqCounter,
   sessionReopenGenerations
 } from './shared-state'
@@ -260,6 +264,17 @@ export function startChatStartPickPruning(): () => void {
 let listenersInitialized = false
 
 let teardown: Array<() => void> = []
+
+/** The turn a snapshot's log leaves open, if any. */
+function snapshotOpenTurn(events: readonly { type: string; payload: unknown }[]): string | null {
+  let open: string | null = null
+  for (const { type, payload } of events) {
+    if (type !== 'user_prompt' && type !== 'prompt_complete') continue
+    const { turnId } = payload as { turnId?: unknown }
+    open = type === 'user_prompt' && typeof turnId === 'string' ? turnId : null
+  }
+  return open
+}
 
 /** The note of a live-only recovery; Rune has the same copy. */
 const DEGRADED_RECOVERY =
@@ -534,6 +549,9 @@ async function installTransportRecovery(
       return named && typeof turnId === 'string' ? [turnId] : []
     })
   )
+  const openTurn = snapshotOpenTurn(recovery.events)
+  otherPromptTurns.delete(recovery.sessionId)
+  if (openTurn) noteOtherPromptTurn(recovery.sessionId, openTurn)
   historySeqWatermarks.set(recovery.sessionId, recovery.watermark)
   rebaseSeqCounter(recovery.watermark)
   useAcpStore.setState((current) => {
@@ -556,6 +574,7 @@ async function installTransportRecovery(
       session && recoveredModels
         ? alignSessionModelProjection({ ...session, models: recoveredModels })
         : session
+    const followed = session?.status === 'closed' ? null : otherOpenTurn(recovery.sessionId)
     const shown = current.messages[recovery.sessionId] ?? []
     const messages = replacing
       ? [
@@ -606,6 +625,10 @@ async function installTransportRecovery(
             ...current.sessions,
             [recovery.sessionId]: {
               ...recoveredSession,
+              // Busy as soon as the log shows another device's turn, not only live.
+              ...(followed && !activeWirePromptTurns.has(recovery.sessionId)
+                ? { activeTurn: true, openTurnId: followed }
+                : {}),
               ...(keepsError ? {} : plainLastError(null))
             }
           }

@@ -93,13 +93,17 @@ import {
   inFlightPromotions,
   isHistoryCoveredEvent,
   nextSeq,
+  otherOpenTurn,
+  otherPromptTurns,
   PROMOTE_SLOW_WARNING_MS,
   persistComposerOptions,
   persistSession,
   refusedPromptTurns,
+  refusedSendNow,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -247,8 +251,9 @@ function scheduleTurnEnd(
             ...s.sessions,
             [sessionId]: {
               ...current,
-              openTurnId: null,
-              activeTurn: false,
+              // Another device can have started a turn since.
+              openTurnId: otherOpenTurn(sessionId),
+              activeTurn: otherOpenTurn(sessionId) !== null,
               ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
             }
           }
@@ -281,8 +286,9 @@ function scheduleTurnEnd(
           ...s.sessions,
           [sessionId]: {
             ...current,
-            openTurnId: null,
-            activeTurn: false,
+            // Another device can have started a turn since.
+            openTurnId: otherOpenTurn(sessionId),
+            activeTurn: otherOpenTurn(sessionId) !== null,
             ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
           }
         }
@@ -624,14 +630,15 @@ export async function runPromptTurn(
     set((s) => {
       const current = s.sessions[sessionId]
       if (!current) return { messages: finalizeStreaming(s.messages, sessionId) }
+      const other = agentDead ? null : otherOpenTurn(sessionId)
       return {
         messages: finalizeStreaming(s.messages, sessionId),
         sessions: {
           ...s.sessions,
           [sessionId]: {
             ...current,
-            activeTurn: false,
-            openTurnId: null,
+            activeTurn: other !== null,
+            openTurnId: other,
             ...(agentDead ? {} : { lastError: String(err) })
           }
         }
@@ -709,7 +716,7 @@ export async function runPromptTurn(
         recoverable,
         userBlocks,
         options?.displayBlocks,
-        previousOpenTurnId,
+        previousOpenTurnId ?? otherOpenTurn(sessionId),
         openTurnId,
         queuedOrigin
       )
@@ -1040,11 +1047,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       },
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
+    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false }
+    calls.out += 1
+    sendNowCalls.set(sessionId, calls)
+    refusedSendNow.delete(sessionId)
 
     // A steer the agent took leaves the rest of the queue to the turn end;
     // when the turn ended while the steer was out, that flush was suppressed.
     let steered = false
     let steering = false
+    let sent = false
     try {
       if (sessionTurnBusy(session)) {
         // An agent that steers takes the prompt into the running turn; the
@@ -1075,6 +1087,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         item,
         item.displayBlocks ? { displayBlocks: item.displayBlocks } : undefined
       )
+      // Its turn can have ended before the reply, and that flush was held back.
+      // A busy host put it back in the queue, whose retry timer runs.
+      sent = !(get().promptQueues[sessionId] ?? []).some((queued) => queued.id === item.id)
     } catch (err) {
       // A steer whose reply was lost may still have landed: its `user_steer`
       // already showed it, so putting it back would send it twice.
@@ -1104,13 +1119,24 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           [sessionId]: [item, ...(s.promptQueues[sessionId] ?? [])]
         }
       }))
+      // It heads the queue now and waits for the user.
+      refusedSendNow.add(sessionId)
       throw err
     } finally {
-      set((s) => ({
-        suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
-      }))
-      // No-op while the turn still runs; its own end flushes then.
-      if (steered) flushNextQueuedPrompt(set, sessionId)
+      // Another send-now still out holds the queue too: the last one lets it go.
+      calls.out -= 1
+      calls.flush ||= steered || sent
+      // A chat that went away meanwhile dropped these calls: its hold goes too,
+      // unless it came back and newer ones own it.
+      const owner = sendNowCalls.get(sessionId)
+      if (calls.out === 0 && (!owner || owner === calls)) {
+        sendNowCalls.delete(sessionId)
+        set((s) => ({
+          suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
+        }))
+        // No-op while the turn still runs; its own end flushes then.
+        if (calls.flush && !refusedSendNow.has(sessionId)) flushNextQueuedPrompt(set, sessionId)
+      }
     }
   },
 
@@ -1600,6 +1626,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // notes and re-finalize restored messages on a reopened chat.
     if (isHistoryCoveredEvent(e.sessionId, eventSeq)) return
     if (e.turnId) {
+      if (otherPromptTurns.get(e.sessionId) === e.turnId) otherPromptTurns.delete(e.sessionId)
       // A terminator citing a turn other than the one this client has open is
       // a stale replay of an earlier turn — it must not end the current one.
       const openWireTurn = activeWirePromptTurns.get(e.sessionId)

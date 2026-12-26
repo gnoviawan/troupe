@@ -213,10 +213,14 @@ impl World {
             }
         }
         self.s.flush_chat();
-        if matches!(step, Step::Snapshot) && self.running.is_some() {
-            prop_assert!(self.s.session.chat.acp.sessions[CHAT].active_turn, "the turn in the log still runs");
-        }
         self.collect()?;
+        if !self.missing {
+            let acp = &self.s.session.chat.acp;
+            let waits = !self.wire.is_empty() || acp.prompt_command_states.contains_key(CHAT);
+            let active = acp.sessions[CHAT].active_turn;
+            prop_assert!(active || self.running.is_none(), "a turn runs, and the chat shows as idle");
+            prop_assert!(!active || self.running.is_some() || waits, "nothing runs, and the chat shows as busy");
+        }
         if matches!(step, Step::Snapshot) && self.wire.iter().any(|prompt| !self.taken.contains(&prompt.turn)) {
             prop_assert!(self.s.session.chat.acp.sessions[CHAT].active_turn, "a prompt is on its way");
         }
