@@ -55,7 +55,9 @@ use crate::acp::events::{
     ApiKeyShape, AuthMethodInfo, ConfigOptionsUpdateEvent, PromptCompleteEvent, SessionClosedEvent,
     SessionCreatedEvent, SessionInfoUpdateEvent, SessionModelState,
 };
-use crate::acp::session::{DriverState, ReopenReservation, ReplayWindowGuard, ReportedControls};
+use crate::acp::session::{
+    DriverState, HeldReopen, ReopenReservation, ReplayWindowGuard, ReportedControls,
+};
 use crate::acp::session_persistence::{
     is_protected_title_source, normalize_title, AgentSwitchRecord, PersistedSessionStatus,
     SessionPersistence, SessionPersistenceError, SessionRegistration, TitleSource,
@@ -63,6 +65,7 @@ use crate::acp::session_persistence::{
 use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
+mod ask_rules;
 mod chat_mcp;
 mod command_loop;
 mod driver;
@@ -82,6 +85,8 @@ mod history;
 mod import_session_history;
 mod late_record;
 mod launch;
+pub use ask_rules::{AskRules, BackgroundWork};
+pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
@@ -120,6 +125,7 @@ mod wire;
 mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
+use ask_rules::session_meta;
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -258,6 +264,9 @@ pub struct SessionCreationContext {
     /// Set for a session the host opens only to read an account's limits. Its
     /// turns are not counted in usage stats.
     pub quota_probe: bool,
+    /// What the chat asks about whatever the settings of the agent allow. A
+    /// child session gets its own from the work it is for.
+    pub ask_rules: AskRules,
 }
 
 /// Where an orchestrated child session renders: every id the child's route
@@ -280,6 +289,16 @@ pub struct ChildOrigin {
     pub auto_approve: bool,
     /// The chat turn the child works for.
     pub work: crate::acp::work_turn::WorkTurn,
+}
+
+impl ChildOrigin {
+    fn ask_rules(&self) -> AskRules {
+        if self.work.asking().is_some() {
+            return AskRules::All;
+        }
+        // A sub-agent of a member runs in the mode of its own profile.
+        crate::crew::asking::ask_rules_of(&self.root_session_id).min(AskRules::NoTimers)
+    }
 }
 
 /// Commands sent from Tauri command handlers to an agent's driver thread.
@@ -305,6 +324,7 @@ enum AcpCommand {
         home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
         quota_probe: bool,
+        ask_rules: AskRules,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
     LoadSession {
@@ -322,6 +342,7 @@ enum AcpCommand {
         /// driver marks it ephemeral and seeds its child route once `session/load`
         /// succeeds (after replayed history is dropped).
         child_origin: Option<ChildOrigin>,
+        ask_rules: AskRules,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     ResumeSession {
@@ -330,6 +351,11 @@ enum AcpCommand {
         additional_directories: Vec<PathBuf>,
         /// See [`AcpCommand::LoadSession`].
         mcp_servers: Option<Vec<McpServer>>,
+        ask_rules: AskRules,
+        /// Ask the agent also when it holds the session live, to give it other
+        /// ask rules. Refused with [`ACP_SESSION_WORKING`] while it still does
+        /// something there, and when it no longer holds the session.
+        reopen_held: bool,
         reply: oneshot::Sender<Result<SessionReopenOutcome, String>>,
     },
     DeleteSession {
@@ -434,6 +460,16 @@ enum AcpCommand {
     OwnsSession {
         session_id: SessionId,
         reply: oneshot::Sender<Result<bool, String>>,
+    },
+    /// What a session was opened to ask about.
+    AskRulesOf {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<AskRules, String>>,
+    },
+    /// What the agent of a session does that ends with the session.
+    BackgroundWorkOf {
+        session_id: SessionId,
+        reply: oneshot::Sender<Result<BackgroundWork, String>>,
     },
     IsEphemeralSession {
         session_id: SessionId,
@@ -745,6 +781,9 @@ pub struct AcpManager {
     /// and the Codex limit supervisors hold a chat here while it waits for
     /// its limit to reset, and release it when that wait ends.
     kept_recipes: Mutex<std::collections::HashSet<String>>,
+    /// The mode and options of the chats that were reopened to ask about
+    /// something else (`ask_rules`), until they are set again.
+    lost_in_reopen: Mutex<HashMap<SessionId, ask_rules::Lost>>,
     claude_limit: std::sync::OnceLock<crate::acp::claude_limit::ClaudeLimitHandle>,
     codex_limit: std::sync::OnceLock<crate::acp::codex_limit::CodexLimitHandle>,
     antigravity_limit: std::sync::OnceLock<crate::acp::antigravity_limit::AntigravityLimitHandle>,
@@ -807,6 +846,7 @@ impl AcpManager {
             earlier_recipes: Arc::default(),
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
+            lost_in_reopen: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -876,6 +916,7 @@ impl AcpManager {
             earlier_recipes: Arc::default(),
             late_records: Arc::default(),
             kept_recipes: Mutex::new(std::collections::HashSet::new()),
+            lost_in_reopen: Mutex::default(),
             claude_limit: std::sync::OnceLock::new(),
             codex_limit: std::sync::OnceLock::new(),
             antigravity_limit: std::sync::OnceLock::new(),
@@ -1815,6 +1856,10 @@ impl AcpManager {
             .get(agent_id)
             .map(|entry| (entry.capabilities.clone(), entry.stable_namespace.clone()))
             .ok_or_else(|| format!("unknown agent: {agent_id}"))?;
+        let ask_rules = match &context.child_origin {
+            Some(origin) => origin.ask_rules(),
+            None => context.ask_rules,
+        };
         let person_started =
             !context.ephemeral && context.child_origin.is_none() && context.started_by.is_none();
 
@@ -1891,6 +1936,7 @@ impl AcpManager {
                 home_chat: context.home_chat,
                 started_by: context.started_by,
                 quota_probe: context.quota_probe,
+                ask_rules,
                 reply,
             })
             .await
@@ -2010,6 +2056,7 @@ impl AcpManager {
             None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
+        let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
         // Resolve the command channel BEFORE a new plan token exists, so an
         // unknown agent returns without leaving a registered token behind.
         let tx = self.command_tx(agent_id)?;
@@ -2025,6 +2072,7 @@ impl AcpManager {
             mcp_servers,
             import_history,
             child_origin: None,
+            ask_rules,
             reply,
         })
         .await;
@@ -2086,6 +2134,7 @@ impl AcpManager {
             return Err(error);
         }
         let session_key = session_id.0.clone();
+        let ask_rules = origin.ask_rules();
         let outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
             session_id,
             cwd,
@@ -2093,6 +2142,7 @@ impl AcpManager {
             mcp_servers: Some(combined),
             import_history: false,
             child_origin: Some(origin),
+            ask_rules,
             reply,
         })
         .await;
@@ -2194,6 +2244,7 @@ impl AcpManager {
             None => self.mcp_servers_for_chat(&session_key, Some(agent_id)).await,
         };
         let recipe = (cwd.clone(), mcp_servers.clone(), additional_directories);
+        let ask_rules = crate::crew::asking::ask_rules_of(&session_key);
         // Resolve the command channel BEFORE a new plan token exists, so an
         // unknown agent returns without leaving a registered token behind.
         let tx = self.command_tx(agent_id)?;
@@ -2207,6 +2258,8 @@ impl AcpManager {
             cwd,
             additional_directories: directories,
             mcp_servers,
+            ask_rules,
+            reopen_held: false,
             reply,
         })
         .await;
@@ -2798,12 +2851,16 @@ impl AcpManager {
         mode_id: String,
     ) -> Result<Vec<String>, String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetMode {
-            session_id,
-            mode_id,
+        let reported: Vec<String> = send_command(&tx, |reply| AcpCommand::SetMode {
+            session_id: session_id.clone(),
+            mode_id: mode_id.clone(),
             reply,
         })
-        .await
+        .await?;
+        if reported.is_empty() || reported.contains(&mode_id) {
+            self.mode_was_set(&session_id);
+        }
+        Ok(reported)
     }
 
     /// Set the session's active model.
@@ -2815,11 +2872,13 @@ impl AcpManager {
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
         send_command(&tx, |reply| AcpCommand::SetModel {
-            session_id,
+            session_id: session_id.clone(),
             model_id,
             reply,
         })
-        .await
+        .await?;
+        self.model_was_set(&session_id);
+        Ok(())
     }
 
     /// Set an option, returning its snapshot if the agent supplied one.
@@ -2846,13 +2905,15 @@ impl AcpManager {
         value: ConfigOptionValue,
     ) -> Result<OptionSet, String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::SetConfigOption {
-            session_id,
-            config_id,
+        let set = send_command(&tx, |reply| AcpCommand::SetConfigOption {
+            session_id: session_id.clone(),
+            config_id: config_id.clone(),
             value,
             reply,
         })
-        .await
+        .await?;
+        self.option_was_set(&session_id, &config_id);
+        Ok(set)
     }
 
     /// Route a permission decision back to a waiting agent request.

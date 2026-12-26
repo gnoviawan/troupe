@@ -23,7 +23,7 @@ use crate::automation::test_support::{
 };
 use crate::crew::initiative::{find_turn, INITIATIVE_SCOPE};
 use crate::crew::model::Initiative;
-use crate::crew::routine_watch::forward_changes;
+use crate::crew::routine_watch::{forward_changes, LOOKUP_RETRY};
 use crate::web::capabilities::{ws_requirement, Requirement};
 use crate::web::prompt_turn::{
     accept_prompt_turn, complete_prompt_turn, PromptAdmission, PromptTurnRequest, TurnOrigin,
@@ -773,4 +773,38 @@ impl Host {
         }
         panic!("no delta had {of} of {member}");
     }
+}
+
+/// An empty view would say that nobody is on the crew.
+#[tokio::test]
+async fn a_watch_waits_until_the_members_can_be_read() {
+    let mut host = host("in-unread");
+    let store = host.te.store.clone();
+    let hide = || store.raw_sql("ALTER TABLE crew_initiative RENAME TO unread;");
+    let show = || store.raw_sql("ALTER TABLE unread RENAME TO crew_initiative;");
+    let watch = || json!({ "watch": "crew", "scope": INITIATIVE_SCOPE });
+    hide();
+    let refused = host.code("watch", None, watch()).await;
+    assert_eq!(refused, "CREW_INITIATIVE_FAILED");
+    assert!(host.out.try_recv().is_err(), "no empty view");
+    show();
+    host.ok("watch", None, watch()).await;
+    assert!(matches!(host.out.try_recv(), Ok(Outbound::Watch(_))));
+
+    tokio::spawn(forward_changes(
+        host.service.subscribe(),
+        Arc::downgrade(&host.service),
+        host.env.relay.clone(),
+    ));
+    tokio::task::yield_now().await;
+    tokio::time::pause();
+    hide();
+    let mut member = crate::crew::test_member("in-unread");
+    member.title = "Editor".to_string();
+    host.crew.upsert_member(member, None).unwrap();
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(host.out.try_recv().is_err(), "nothing was read");
+    show();
+    tokio::time::sleep(LOOKUP_RETRY * 2).await;
+    assert!(matches!(host.out.try_recv(), Ok(Outbound::Watch(_))));
 }

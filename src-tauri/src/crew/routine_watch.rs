@@ -27,8 +27,8 @@ use crate::web::WsRelaySink;
 pub const ROUTINES_SCOPE: &str = "routines";
 /// The least time between two deltas.
 const COALESCE: Duration = Duration::from_millis(500);
-/// How long after the routines could not be read it is tried again, when no
-/// change comes before.
+/// How long after a delta could not be read it is tried again, when no change
+/// comes before.
 pub(crate) const LOOKUP_RETRY: Duration = Duration::from_secs(30);
 
 /// `routine` as clients read it, signed with its member's name.
@@ -97,14 +97,10 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     }
 }
 
-/// The state of the `routines` scope; its deltas have the same shape.
-#[must_use]
-pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
-    let routines = routines(service, crew, None).unwrap_or_else(|error| {
-        log::warn!("[crew-routines] the watch could not read the routines: {error}");
-        Vec::new()
-    });
-    json!({ "routines": routines })
+/// The state and every delta of the `routines` scope. An empty list for an
+/// error would say that there are none.
+pub fn watch_value(service: &AutomationService, crew: &CrewState) -> ServiceResult<Value> {
+    Ok(json!({ "routines": routines(service, crew, None)? }))
 }
 
 /// Member names by id.
@@ -199,22 +195,17 @@ pub async fn forward_changes(
                 return Ok(());
             }
             watches.try_publish(WatchKind::Crew, ROUTINES_SCOPE, || {
-                let routines = routines(&service, &crew.state(), None)?;
-                Ok(json!({ "routines": routines }))
+                watch_value(&service, &crew.state())
             })
         });
-        retry_at = match sent {
-            Ok(()) => {
-                unsent = false;
-                None
-            }
-            Err(error) => {
-                log::warn!("[crew-routines] a change waits, the routines are unread: {error}");
-                Some(Instant::now() + LOOKUP_RETRY)
-            }
-        };
-        watches.publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
+        unsent &= sent.is_err();
+        // Sent each time, so it needs no mark of its own.
+        let initiative = watches.try_publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
             initiative::watch_value(&service, &crew)
+        });
+        retry_at = sent.and(initiative).err().map(|error| {
+            log::warn!("[crew-routines] a change waits, it could not be read: {error}");
+            Instant::now() + LOOKUP_RETRY
         });
     }
 }

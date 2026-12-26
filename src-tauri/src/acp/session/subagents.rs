@@ -162,6 +162,12 @@ impl SubagentRoutes {
         self.children.values().filter(|route| !route.ended).count()
     }
 
+    /// Whether a sub-agent inside the agent of the chat `root` still runs.
+    pub(super) fn runs_in_chat(&self, root: &str) -> bool {
+        let mut routes = self.children.values();
+        routes.any(|route| route.in_chat && !route.ended && route.root_session_id == root)
+    }
+
     /// Drop every child of `root` (the chat session closed or reloaded).
     pub(super) fn forget_root(&mut self, root: &str) -> Vec<String> {
         let mut removed = Vec::new();

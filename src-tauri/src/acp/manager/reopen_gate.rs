@@ -149,7 +149,7 @@ impl AcpManager {
 
     /// Wait until the chat's options are back on the agent. While the agent
     /// still opens the chat a prompt is refused, as the driver does then.
-    pub(super) async fn options_restored(
+    pub(crate) async fn options_restored(
         &self,
         agent_id: &AgentId,
         session_id: &SessionId,
