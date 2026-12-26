@@ -609,10 +609,8 @@ impl OrchestratorEngine {
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
         }
-        if work.asking().is_some() {
-            let asks = ask_first(&self.manager, &child_agent, &session);
-            asks.await.map_err(StartError::SpawnFailed)?;
-        }
+        let asks = ask_first(&self.manager, &child_agent, &session, &work);
+        asks.await.map_err(StartError::SpawnFailed)?;
 
         // Announce: from here on, failures settle through the card path,
         // even while the announce itself is still queued on the driver.

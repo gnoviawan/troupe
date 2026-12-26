@@ -522,10 +522,8 @@ impl OrchestratorEngine {
         )
         .await;
 
-        if meta.work.asking().is_some() {
-            let asks = ask_first(&self.manager, &child_agent, &meta.session_id);
-            asks.await.map_err(SendError::SpawnFailed)?;
-        }
+        let asks = ask_first(&self.manager, &child_agent, &meta.session_id, &meta.work);
+        asks.await.map_err(SendError::SpawnFailed)?;
 
         if cancel.is_cancelled() {
             return Err(SendError::SpawnFailed(

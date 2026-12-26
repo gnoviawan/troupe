@@ -1663,7 +1663,8 @@ What the member does in that work is judged more strictly than otherwise:
 - When the host cannot tell what began some work, that work is judged the same way.
 - The agent has to be one whose modes the host knows, in a mode that is known to ask about
   everything. Another agent, also that of a teammate the work was handed to, does not get the
-  turn (`cannot_ask_first`). The exception is a turn the host cannot place, as after a restart:
+  turn (`cannot_ask_first`). A sub-agent (`subagent_start`) on such an agent is not started and
+  gets no more to do. The exception is a turn the host cannot place, as after a restart:
   it still starts when the mode is not known to ask, and what it asks is judged as above.
 
 On Claude the [ask rules](#claudes-own-settings) hold in such work as in that of a group that
@@ -1679,8 +1680,6 @@ Not covered:
 - What the user allowed in the own settings of another agent runs without a request, so none of
   the above sees it. A timer such an agent sets for itself can go off later: the host then judges
   it by the newest turn of the chat, which may be a person's.
-- A sub-agent on an agent of its own gets a mode that asks, as in a group's work. When the host
-  does not know the modes of that agent, only their names say that they ask.
 - A rule for `Edit` or `Write` also covers the member's `MEMORY.md`, which later turns and looks
   get as its notes: what it writes there in such work can steer work a person asks for.
 

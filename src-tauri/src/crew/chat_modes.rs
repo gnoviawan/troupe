@@ -21,8 +21,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::acp::approval_reach::{
-    asking_rank, is_mode_option, mode_option_value, option_that_never_asks, rating, ASKS,
-    NEVER_ASKS,
+    asking_rank, is_listed, is_mode_option, mode_option_value, option_that_never_asks, rating,
+    ASKS, NEVER_ASKS,
 };
 use crate::acp::atomic_file;
 use crate::acp::session_payload::SessionControls;
@@ -128,6 +128,12 @@ impl Modes {
     /// tell.
     pub(super) fn reach(&self, mode: &str) -> Option<u8> {
         rating(&self.agent, mode).map(|rating| rating.reach)
+    }
+
+    /// Whether the host knows that `mode` asks about everything. The name of a
+    /// mode is not enough, and neither is an agent that offers none.
+    pub(super) fn is_known_to_ask(&self, mode: Option<&str>) -> bool {
+        is_listed(&self.agent) && mode.is_some_and(|mode| self.reach(mode) == Some(ASKS))
     }
 
     /// The mode the chat is in: the one the host put it in, unless a report

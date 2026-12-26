@@ -200,6 +200,48 @@ async fn a_run_for_an_asking_group_on_an_agent_that_never_asks_does_not_start() 
     assert!(refused.contains("use another agent"), "{refused}");
 }
 
+/// The host does not know this agent, so the name of its mode is not enough for
+/// work the member began by itself: not at the start, not for a run that is done
+/// and not for one that still works.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_on_an_unknown_agent_gets_no_work_a_member_began_by_itself() {
+    let Some(test) = harness_with_modes("default;default") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let (engine, sink) = rooms(dir.path(), CHAT);
+    let _installed = test_install::install(engine);
+    let why = "does not know a mode of this agent";
+
+    sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
+    let run = test.starts("mode").await;
+    assert_eq!(test.mode_of(&run).await, Some("mode=default".to_string()));
+    let live = test.starts("gated").await;
+
+    sink.note_prompt_accepted(CHAT, Some("idea-1-self"), TurnOrigin::Host);
+    let started = test.engine.start(test.caller.clone(), start_req("mode"));
+    let refused = started.await.unwrap_err().to_string();
+    assert!(refused.contains(why), "{refused}");
+    let request = SendRequest {
+        subagent_id: run.0.clone(),
+        message: "mode".to_string(),
+        interrupt: false,
+    };
+    let sent = test.engine.send(test.caller.clone(), request).await;
+    let refused = sent.unwrap_err().to_string();
+    assert!(refused.contains(why), "{refused}");
+
+    test.says(&live, "mode").await;
+    test.release();
+    let settled = wait_settled(&test.engine, &test.caller, &live).await;
+    assert_eq!(settled.state, RunState::Failed);
+    let error = settled.error.expect("an error");
+    assert!(error.contains(why), "{error}");
+}
+
 /// The agent says yes to the switch, stays where it was and says that too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_that_stays_in_a_mode_that_never_asks_does_not_get_the_groups_work() {
