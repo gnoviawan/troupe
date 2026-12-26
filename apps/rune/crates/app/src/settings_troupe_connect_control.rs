@@ -432,9 +432,13 @@ impl State {
                 repo_full_name,
                 base_branch,
             } => {
+                // A computer that is linked again starts over at launch 1, so the reply to an
+                // older launch can carry the number of this one.
+                let prep = self.troupe_connect.pending_repo_prep.as_ref();
                 if computer != self.host_switcher.active_host_id
                     || seq != self.session.composer.launch_seq
                     || self.session.composer.launching.is_none()
+                    || prep.is_none_or(|prep| prep.repo_full_name != repo_full_name)
                 {
                     return;
                 }

@@ -429,6 +429,7 @@ impl State {
     ) {
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
             seq,
+            repo_full_name: repo_full_name.to_owned(),
             base_branch: base_branch.map(str::to_owned),
             make_worktree,
             worktree_base,

@@ -29,6 +29,8 @@ pub(crate) struct Fleet {
     /// While Settings edits a computer it switched to: the computer shown before,
     /// shown again when Back or Escape closes Settings, and the one Settings switched to.
     pub(crate) settings_return: Option<(String, String)>,
+    /// The computer shown before this one. Cancel on an approval page goes back to it.
+    pub(crate) shown_before: Option<String>,
     /// The saved chat the read-only dialog shows, copied when it opened, so the
     /// cache evicting it meanwhile does not take the dialog away.
     pub(crate) reading: Option<SavedChatRead>,
@@ -101,6 +103,7 @@ impl State {
         if !id.is_empty() && id != self.host_switcher.active_host_id {
             let mut outgoing = outgoing;
             outgoing.shed_window_copies();
+            self.fleet.shown_before = Some(id.clone());
             self.fleet.parked.insert(id, Box::new(outgoing));
         }
     }
@@ -408,7 +411,8 @@ impl State {
     }
 
     /// Leaves the shown computer after Cancel on its approval page: for the computer whose Send
-    /// asked for it, which gets the prompt back, else for this computer. A browser stays.
+    /// asked for it, which gets the prompt back, else for the one shown before it, else for this
+    /// computer. A browser stays.
     pub(crate) fn leave_unapproved(&mut self) {
         let here = &self.host_switcher.active_host_id;
         if !self.host_switcher.is_desktop || here == model::remote_cache::LOCAL_HOST_ID {
@@ -417,8 +421,11 @@ impl State {
         let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == *here);
         let is_sent = sent.is_some();
         let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());
+        let from = from.or_else(|| self.fleet.shown_before.clone());
         let from = from.filter(|id| self.fleet.parked.contains_key(id));
         self.switch_host(from.as_deref().unwrap_or(model::remote_cache::LOCAL_HOST_ID));
+        // Cancel on the computer shown now must not come back to the one just cancelled.
+        self.fleet.shown_before = None;
         if is_sent {
             self.troupe_connect_abort_switch("its approval was cancelled");
         }
@@ -444,7 +451,6 @@ impl State {
             return (opened, None);
         }
         let mut changed = opened | self.drop_parked_self();
-        changed |= self.route_parked_repo_tokens();
         let mut parked = std::mem::take(&mut self.fleet.parked);
         let mut next: Option<f64> = None;
         for state in parked.values_mut() {
@@ -459,6 +465,9 @@ impl State {
             };
         }
         self.fleet.parked = parked;
+        // After the loop, which gave each computer the account's current relay authorization: a
+        // reply sends that computer's next request.
+        changed |= self.route_parked_repo_tokens();
         (changed, next)
     }
 
