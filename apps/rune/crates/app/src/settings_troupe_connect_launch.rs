@@ -427,7 +427,9 @@ impl State {
         worktree_base: Option<String>,
         composer_repo: Option<ConnectRemoteRepo>,
     ) {
+        let id = crate::ids::uuid();
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
+            id: id.clone(),
             seq,
             repo_full_name: repo_full_name.to_owned(),
             base_branch: base_branch.map(str::to_owned),
@@ -442,12 +444,7 @@ impl State {
                 format!("Bearer {}", session.session_token),
             )];
             self.troupe_connect_control_send(
-                ConnectControlAsk::MintRepoToken {
-                    computer: self.host_switcher.active_host_id.clone(),
-                    seq,
-                    repo_full_name: repo_full_name.to_owned(),
-                    base_branch: base_branch.map(str::to_owned),
-                },
+                ConnectControlAsk::MintRepoToken { prep: id },
                 Method::Post,
                 format!("{base}/v1/github/repo-token"),
                 auth,

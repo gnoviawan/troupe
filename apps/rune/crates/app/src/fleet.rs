@@ -493,10 +493,13 @@ impl State {
     /// window, so a repository token that a parked computer's launch asked for arrives here.
     pub(crate) fn route_connect_reply(&mut self, (ask, result): ConnectControlReply) {
         let asker = match &ask {
-            ConnectControlAsk::MintRepoToken { computer, .. } => self.fleet.parked.remove_entry(computer),
+            ConnectControlAsk::MintRepoToken { prep } => {
+                let waits = |s: &State| s.troupe_connect.pending_repo_prep.as_ref().is_some_and(|p| p.id == *prep);
+                self.fleet.parked.iter().find(|(_, parked)| waits(parked)).map(|(id, _)| id.clone())
+            }
             _ => None,
         };
-        let Some((id, mut parked)) = asker else {
+        let Some((id, mut parked)) = asker.and_then(|id| self.fleet.parked.remove_entry(&id)) else {
             self.troupe_connect_control_replied(ask, result);
             return;
         };

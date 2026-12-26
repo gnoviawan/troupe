@@ -75,11 +75,8 @@ pub enum ConnectControlAsk {
         generation: u64,
     },
     MintRepoToken {
-        /// The computer whose launch asks, by the id it is shown under.
-        computer: String,
-        seq: u64,
-        repo_full_name: String,
-        base_branch: Option<String>,
+        /// The id of the `PendingRepoPrep` that waits for the token.
+        prep: String,
     },
 }
 

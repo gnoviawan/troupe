@@ -516,12 +516,7 @@ fn repo_prep_launch_from_project_a_to_project_b_preserves_prompt_blocks_duplicat
 
     // 1. Control plane mints ephemeral clone token -> forwards to /projects/ensure-repo.
     s.troupe_connect_control_replied(
-        ConnectControlAsk::MintRepoToken {
-            computer: s.host_switcher.active_host_id.clone(),
-            seq,
-            repo_full_name: "acme/new-service".into(),
-            base_branch: Some("main".into()),
-        },
+        s.troupe_connect.sent_control.last().expect("a token request").ask.clone(),
         Ok(json!({ "token": "ghs_ephemeral_clone_1" })),
     );
     let (tag, ensure_req) = s.troupe_connect.sent.last().expect("ensure-repo request");

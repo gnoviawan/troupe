@@ -62,6 +62,9 @@ pub enum ConnectFetch {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingRepoPrep {
+    /// Unique, unlike `seq`: every computer counts its own launches, and starts over when it
+    /// is linked again.
+    pub id: String,
     pub seq: u64,
     pub repo_full_name: String,
     pub base_branch: Option<String>,
