@@ -224,15 +224,17 @@ class TranscriptRepository(
     }
 
     /**
-     * Loads the page above the oldest user message (`get_session_payload_before`, anchor
-     * included). Once the host reports `exhausted`, a chat that continues an earlier session after
+     * Loads the page above the oldest loaded message (`get_session_payload_before`, anchor
+     * included). A tail also carries the file changes made before it, so its oldest item is not
+     * where the loaded history starts. Once the host reports `exhausted`, a chat that continues an earlier session after
      * an agent switch goes on into that session ([SwitchChain.nextEarlierStep]). Returns
      * [OlderResult.NoMore] at the start of the conversation.
      */
     suspend fun older(chatId: SessionId, limit: Int = pageSize): OlderResult {
         val entry = opened[chatId.value] ?: return OlderResult.Failed(null, "The chat is not open.")
         val current = entry.state.value
-        val oldest = current.items.firstOrNull { !it.spliced }?.seq
+        val own = current.items.filter { !it.spliced }
+        val oldest = (own.firstOrNull { it.isMessage } ?: own.firstOrNull())?.seq
         if (!current.hasOlder || oldest == null) return earlierPage(chatId, entry, limit)
         val reply = link.request(
             WsMethods.GetSessionPayloadBefore,
@@ -245,17 +247,17 @@ class TranscriptRepository(
         // Prepend to the model as it is now, not as it was before the round trip: live events that
         // arrived while the page loaded stay. The page goes under the earlier session's band.
         val latest = entry.state.value
-        val known = latest.items.mapTo(HashSet()) { it.key }
-        val added = page.items.filter { it.key !in known }
-        val (band, own) = latest.items.partition { it.spliced }
+        val (band, held) = latest.items.partition { it.spliced }
+        val items = band + TranscriptFold.prependPage(held, page.items)
+        val added = items.size - latest.items.size
         val exhausted = payload.exhausted == true
         entry.state.value = latest.copy(
-            items = band + added + own,
+            items = items,
             hasOlder = !exhausted,
             switches = SwitchChain.merge(latest.switches, page.switches),
         )
-        if (added.isEmpty() && exhausted) return earlierPage(chatId, entry, limit)
-        return OlderResult.Loaded(added.size)
+        if (added == 0 && exhausted) return earlierPage(chatId, entry, limit)
+        return OlderResult.Loaded(added)
     }
 
     /** Draws the next page of the session this chat continues ([SwitchChain.splice]). */

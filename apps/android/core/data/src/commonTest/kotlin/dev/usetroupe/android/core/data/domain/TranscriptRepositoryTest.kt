@@ -145,10 +145,46 @@ class TranscriptRepositoryTest : PlatformTest() {
 
         val payload = link.callsOf(WsRequestType.GetSessionPayloadBefore).single().payload
             as dev.usetroupe.android.core.model.SessionPayloadBeforeRequest
-        assertEquals(6L, payload.beforeSeq)
+        // The oldest message, not the file change at seq 6 the tail carries from before it.
+        assertEquals(55L, payload.beforeSeq)
+        assertEquals(
+            listOf("user:seq-3", "tool:fake-edit-1", "tool:fake-edit-3", "snapshot:agent:55", "snapshot:agent:62"),
+            model.items.map { it.key },
+        )
 
         assertEquals(OlderResult.NoMore, repo.older(chat))
         assertEquals(1, link.callsOf(WsRequestType.GetSessionPayloadBefore).size)
+    }
+
+    @Test
+    fun `an older page brings its tool calls in place of the bare summaries`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.respond(WsRequestType.GetSessionPayloadBefore, Fixtures.history(Fixtures.HISTORY_BEFORE_WITH_CALLS))
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        runCurrent()
+
+        repo.older(chat)
+        runCurrent()
+
+        val expected = listOf(
+            "tool:fake-edit-1", "user:seq-7", "tool:fake-edit-3", "tool:run-1", "snapshot:agent:10",
+            "snapshot:agent:55", "snapshot:agent:62",
+        )
+        val model = repo.observe(chat)!!.value
+        assertEquals(expected, model.items.map { it.key })
+        val edit = model.items.first { it.key == "tool:fake-edit-3" } as TranscriptItem.ToolCall
+        assertEquals("Edit src/token.ts", edit.title)
+        assertFalse(edit.restored)
+
+        // The next page starts at this page's oldest message, and a repeated page changes nothing.
+        repo.older(chat)
+        runCurrent()
+        val asked = link.callsOf(WsRequestType.GetSessionPayloadBefore).last().payload
+            as dev.usetroupe.android.core.model.SessionPayloadBeforeRequest
+        assertEquals(7L, asked.beforeSeq)
+        assertEquals(expected, repo.observe(chat)!!.value.items.map { it.key })
     }
 
     @Test
