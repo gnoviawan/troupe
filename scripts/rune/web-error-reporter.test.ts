@@ -228,19 +228,29 @@ describe('Rune web error reporter', () => {
     ])
   })
 
-  test('a report goes to the address its computer moved to, and to no other computer', async () => {
+  test('a report goes to its computer at any address, and to no other computer', async () => {
     const page = openPage()
-    page.target('https://lan.example', null)
+    page.target('https://lan.example', null, 'box')
     page.error('boom')
-    page.target('https://other.example')
+    page.target('https://lan.example', HEADERS, 'other')
     await page.settle()
     expect(page.sent).toEqual([])
 
-    page.target('https://relay.example/box', HEADERS, 'https://lan.example')
-    await page.settle()
-    expect(page.sent.map((sent) => sent.url)).toEqual([
+    const next = openPage(page.stored)
+    next.target('https://relay.example/box', HEADERS, 'box')
+    await next.settle()
+    expect(next.sent.map((sent) => sent.url)).toEqual([
       'https://relay.example/box/log/frontend-error'
     ])
+  })
+
+  test('a report kept under an address goes to that address once its computer has a name', async () => {
+    const page = openPage()
+    page.target('https://lan.example', null)
+    page.error('boom')
+    page.target('https://lan.example', HEADERS, 'box')
+    await page.settle()
+    expect(page.sent.map((sent) => sent.url)).toEqual(['https://lan.example/log/frontend-error'])
   })
 
   test('a report older than a week is dropped', async () => {
