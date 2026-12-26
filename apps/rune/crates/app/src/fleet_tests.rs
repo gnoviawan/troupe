@@ -2,6 +2,8 @@ use model::remote_cache::LOCAL_HOST_ID;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource};
 
 use crate::State;
+use crate::settings_troupe_connect::ConnectFetch;
+use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
 use crate::tests::loaded;
 
 const NOW: u64 = 1_700_000_000_000;
@@ -266,61 +268,53 @@ fn a_repository_launch_stays_with_the_computer_that_started_it() {
     assert_eq!(local.pending_repo_prep.as_ref().map(|p| p.seq), Some(seq));
 }
 
+fn token_ask(s: &State) -> ConnectControlAsk {
+    s.troupe_connect.sent_control.last().expect("a token request").ask.clone()
+}
+
+/// One frame in which tokens arrive after the parked computers had their turn.
+fn tokens_arrive(s: &mut State, replies: &[(ConnectControlAsk, &str)]) {
+    s.tick_parked(1.0);
+    for (ask, token) in replies {
+        push_inbox(&s.troupe_connect.inbox, None, (ask.clone(), Ok(serde_json::json!({ "token": token }))));
+    }
+    s.troupe_connect_tick(1.0, &mut rune::Tx::default());
+}
+
+/// The tokens of the ensure-repo requests sent so far.
+fn ensured_with(s: &State) -> Vec<&str> {
+    let ensured = s.troupe_connect.sent.iter().filter(|(tag, _)| matches!(tag, ConnectFetch::EnsureRepoLaunch { .. }));
+    ensured.filter_map(|(_, request)| request.body.as_ref()?["ephemeralCloneToken"].as_str()).collect()
+}
+
 #[test]
 fn a_repository_token_reaches_the_parked_computer_whose_launch_asked_for_it() {
-    use crate::settings_troupe_connect::ConnectFetch;
-    use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
-    let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
+    let (mut s, _) = launching_repo_prep(LOCAL_HOST_ID);
+    let asked = token_ask(&s);
     s.focus(fresh("host-b"));
-    let sent_before = s.troupe_connect.sent.len();
 
-    push_inbox(
-        &s.troupe_connect.inbox,
-        None,
-        (
-            ConnectControlAsk::MintRepoToken {
-                computer: LOCAL_HOST_ID.into(),
-                seq,
-                repo_full_name: "acme/new-service".into(),
-                base_branch: Some("main".into()),
-            },
-            Ok(serde_json::json!({ "token": "ghs_ephemeral_clone_1" })),
-        ),
-    );
-    s.tick_parked(1.0);
+    tokens_arrive(&mut s, &[(asked, "ghs_ephemeral_clone_1")]);
 
-    // Only the launching computer's handler sends ensure-repo: host-b has no launch.
-    let (tag, _) = s.troupe_connect.sent[sent_before..].last().expect("ensure-repo request");
-    assert_eq!(*tag, ConnectFetch::EnsureRepoLaunch { seq });
-    assert!(crate::settings_troupe_connect_api::drain_inbox(&s.troupe_connect.inbox).is_empty());
+    assert_eq!(ensured_with(&s), ["ghs_ephemeral_clone_1"]);
 }
 
 /// Launch numbers count per computer, so two computers can launch one repository under the same.
 #[test]
 fn a_repository_token_goes_to_the_computer_that_asked_for_it() {
-    use crate::settings_troupe_connect_api::{drain_inbox, push_inbox};
-    let asked = |s: &State| s.troupe_connect.sent_control.last().expect("a token request").ask.clone();
     let (mut s, _) = launching_repo_prep(LOCAL_HOST_ID);
-    let (there, _) = launching_repo_prep("host-b");
-    let (here_asked, there_asked) = (asked(&s), asked(&there));
+    let (mut there, _) = launching_repo_prep("host-b");
+    let (here_asked, there_asked) = (token_ask(&s), token_ask(&there));
+    there.launch_ended();
     s.focus(there);
-    for (ask, token) in [(here_asked, "for this computer"), (there_asked.clone(), "for host-b")] {
-        push_inbox(&s.troupe_connect.inbox, None, (ask, Ok(serde_json::json!({ "token": token }))));
-    }
 
-    s.tick_parked(1.0);
+    tokens_arrive(&mut s, &[(there_asked, "for host-b"), (here_asked, "for this computer")]);
 
-    let (_, ensure) = s.troupe_connect.sent.last().expect("the parked computer's ensure-repo request");
-    assert_eq!(ensure.body.as_ref().map(|b| b["ephemeralCloneToken"].clone()), Some("for this computer".into()));
-    let left: Vec<_> = drain_inbox(&s.troupe_connect.inbox).into_iter().map(|(ask, _)| ask).collect();
-    assert_eq!(left, [there_asked], "the shown computer's own tick takes its reply");
+    assert_eq!(ensured_with(&s), ["for this computer"], "host-b's launch was called off");
 }
 
 /// A computer that is linked again counts its launches from the start.
 #[test]
 fn a_late_repository_token_never_starts_a_launch_of_another_repository() {
-    use crate::settings_troupe_connect::ConnectFetch;
-    use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
     let (mut s, seq) = launching_repo_prep(LOCAL_HOST_ID);
     s.focus(fresh("host-b"));
     let late = ConnectControlAsk::MintRepoToken {
@@ -329,12 +323,10 @@ fn a_late_repository_token_never_starts_a_launch_of_another_repository() {
         repo_full_name: "acme/old-service".into(),
         base_branch: None,
     };
-    push_inbox(&s.troupe_connect.inbox, None, (late, Ok(serde_json::json!({ "token": "ghs_ephemeral_clone_1" }))));
 
-    s.tick_parked(1.0);
+    tokens_arrive(&mut s, &[(late, "ghs_ephemeral_clone_1")]);
 
-    let ensured = s.troupe_connect.sent.iter().any(|(tag, _)| matches!(tag, ConnectFetch::EnsureRepoLaunch { .. }));
-    assert!(!ensured, "acme/new-service still waits for its own token");
+    assert!(ensured_with(&s).is_empty(), "acme/new-service still waits for its own token");
 }
 
 #[test]
@@ -544,7 +536,6 @@ fn opening_the_computer_shown_keeps_it_and_closes_settings() {
 #[test]
 fn a_computer_this_device_was_just_allowed_on_connects_with_the_grant_and_keeps_its_drafts() {
     use crate::new_chat::QUICK;
-    use crate::settings_troupe_connect_api::ConnectControlAsk;
     use crate::settings_troupe_connect_tests::{launcher_text, sample_session};
     let mut s = two_hosts_sharing_routes();
     s.host_switcher.device_auth = no_keys();
@@ -612,6 +603,21 @@ fn cancelling_an_approval_goes_back_to_the_computer_shown_before() {
 
     s.cancel_pending_device();
     assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID, "never back to an approval that was cancelled");
+}
+
+/// An Open waits for the next tick. The Projects list can show its computer before that.
+#[test]
+fn cancelling_an_approval_calls_off_an_open_of_that_computer_only() {
+    for (asked, shown) in [("host-b", LOCAL_HOST_ID), ("host-a", "host-a")] {
+        let mut s = with_host_b_live();
+        s.troupe_connect_switch_to_host(asked);
+        s.switch_host("host-b");
+
+        s.cancel_pending_device();
+        s.tick_parked(1.0);
+
+        assert_eq!(s.host_switcher.active_host_id, shown);
+    }
 }
 
 /// Settings, where Open is, shows This computer over the computer it was opened on.
