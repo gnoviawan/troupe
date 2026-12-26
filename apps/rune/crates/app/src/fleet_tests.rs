@@ -326,6 +326,25 @@ fn a_late_repository_token_never_goes_to_the_next_launch() {
     assert!(ensured_with(&s).is_empty(), "the second launch still waits for its own token");
 }
 
+/// One frame can bring a new sign-in and then the token of a parked computer's launch.
+#[test]
+fn a_parked_launch_asks_its_relay_with_a_session_that_arrived_in_the_same_frame() {
+    let (mut s, _) = launching_repo_prep("host-remote-3");
+    crate::settings_troupe_connect_tests::on_relay_of(&mut s, false);
+    s.session.host = Some(crate::host::Host::quiet());
+    let asked = token_ask(&s);
+    s.focus(fresh(LOCAL_HOST_ID));
+    s.troupe_connect_start_token_login(serde_json::json!({ "githubToken": "ghp_x" }));
+    let login = token_ask(&s);
+
+    tokens_arrive(&mut s, &[(login, "tok_2"), (asked, "ghs_ephemeral_clone_1")]);
+
+    assert_eq!(ensured_with(&s), ["ghs_ephemeral_clone_1"]);
+    let parked = &s.fleet.parked["host-remote-3"];
+    let (_, bearer) = parked.session.host.as_ref().unwrap().relay_auth().expect("a relay header");
+    assert_eq!(bearer, "Bearer tok_2");
+}
+
 #[test]
 fn saved_hosts_connect_parked_without_being_shown() {
     let mut s = shown(LOCAL_HOST_ID);
@@ -615,6 +634,18 @@ fn cancelling_an_approval_calls_off_an_open_of_that_computer_only() {
 
         assert_eq!(s.host_switcher.active_host_id, shown);
     }
+}
+
+/// The press on Sign out comes between an Open and the tick that shows its computer.
+#[test]
+fn signing_out_calls_off_an_open_that_waits_for_the_next_tick() {
+    let mut s = with_host_b_live();
+    s.troupe_connect_switch_to_host("host-b");
+
+    s.troupe_connect_sign_out();
+    s.tick_parked(1.0);
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
 }
 
 /// Settings, where Open is, shows This computer over the computer it was opened on.
