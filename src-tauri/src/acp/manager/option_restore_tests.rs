@@ -223,7 +223,7 @@ async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
         drop(restoring);
     };
     let (ran, ()) = tokio::join!(turn, moves);
-    let refused = ran.err().expect("the old agent gets no turn");
+    let refused = ran.expect_err("the old agent gets no turn");
     assert!(matches!(refused, PromptTurnError::NotOwned), "{refused:?}");
     let _ = host.acp.kill(&old).await;
     let _ = host.acp.kill(&new).await;
