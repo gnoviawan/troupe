@@ -1,7 +1,9 @@
 use model::remote_cache::LOCAL_HOST_ID;
-use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource};
+use troupe_protocol::ws::{AuthHost, GithubAccessibleRepo, Route, RouteKind, RouteSource};
+use ui::composer::view::Workspace;
 
 use crate::State;
+use crate::settings_troupe_connect_tests::{sample_repo, with_remote_fleet_target};
 use crate::tests::loaded;
 
 const NOW: u64 = 1_700_000_000_000;
@@ -23,9 +25,13 @@ fn save_host(s: &mut State, id: &str) {
 }
 
 fn save_host_at(s: &mut State, id: &str, url: &str) {
+    save_host_as(s, id, id, url);
+}
+
+fn save_host_as(s: &mut State, id: &str, name: &str, url: &str) {
     let host = AuthHost {
         id: id.into(),
-        display_name: id.into(),
+        display_name: name.into(),
         public_spki: format!("spki-{id}"),
         generation: 1,
     };
@@ -168,6 +174,121 @@ fn the_connect_account_follows_the_window_and_remote_access_status_stays_with_it
     assert_eq!(local.notice_host_writes, Some(true));
     assert!(local.model.linking_host);
     assert_eq!(local.oauth_continue_url, None, "the parked computer holds no account copy");
+}
+
+/// The strip under the launcher of the computer shown.
+fn launcher_strip(s: &State) -> Workspace {
+    s.launch_workspace("p-a", None).expect("Troupe Connect has a picker to show")
+}
+
+#[test]
+fn the_composer_names_the_computer_shown() {
+    let mut s = shown(LOCAL_HOST_ID);
+    with_remote_fleet_target(&mut s);
+    save_host_as(&mut s, "host-remote-3", "Cloud Box", "https://cloud.example");
+    assert_eq!(launcher_strip(&s).current_computer_label, "This computer");
+
+    s.focus(fresh("host-remote-3"));
+    assert_eq!(launcher_strip(&s).current_computer_label, "Cloud Box");
+
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+    assert_eq!(launcher_strip(&s).current_computer_label, "This computer");
+}
+
+#[test]
+fn the_composer_names_a_computer_the_web_client_opened_in_place() {
+    let mut s = shown("host-a");
+    s.host_switcher.is_desktop = false;
+    with_remote_fleet_target(&mut s);
+    for (id, name) in [("host-a", "Laptop"), ("host-remote-3", "Cloud Box")] {
+        let host = AuthHost { id: id.into(), display_name: name.into(), public_spki: format!("spki-{id}"), generation: 1 };
+        let route = Route { url: REFUSED.into(), kind: RouteKind::Tunnel, source: RouteSource::Advertised };
+        s.remote_hosts.upsert_host(&host, &[route], crate::ids::now_ms() as u64).unwrap();
+    }
+    let keys = client::DeviceAuth::new(std::sync::Arc::new(client::device::MemoryDeviceStore::new()));
+
+    s.troupe_connect_finish_host_switch("host-remote-3", keys);
+
+    assert_eq!(launcher_strip(&s).current_computer_label, "Cloud Box");
+}
+
+/// `s` on This computer, with a computer and a repository of the account picked to launch on.
+fn with_launch_target() -> State {
+    let mut s = shown(LOCAL_HOST_ID);
+    with_remote_fleet_target(&mut s);
+    let repo = sample_repo("acme/new-service");
+    s.troupe_connect.remote_connect_repos = vec![repo.clone()];
+    s.troupe_connect.model.composer_target_repo = Some(repo);
+    s
+}
+
+#[test]
+fn a_launch_target_stays_with_the_computer_it_was_picked_on() {
+    let mut s = with_launch_target();
+
+    s.focus(fresh("host-b"));
+    let strip = launcher_strip(&s);
+    assert_eq!((strip.computer, strip.repo), (None, None));
+
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+    let strip = launcher_strip(&s);
+    assert_eq!((strip.computer.as_deref(), strip.repo.as_deref()), (Some("host-remote-3"), Some("acme/new-service")));
+}
+
+#[test]
+fn signing_out_forgets_a_launch_target_picked_on_a_parked_computer() {
+    let mut s = with_launch_target();
+    s.focus(fresh("host-b"));
+
+    s.troupe_connect_clear_session_state();
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+
+    assert_eq!(s.launch_workspace("p-a", None), None, "no computer or repository left to pick");
+}
+
+#[test]
+fn a_launch_on_a_shown_computer_that_has_not_signed_in_yet_stays_there() {
+    let mut s = shown("host-remote-3");
+    with_remote_fleet_target(&mut s);
+    assert_eq!(s.resolve_different_target_host_id(), None);
+}
+
+#[test]
+fn the_composer_offers_the_accounts_repositories_and_the_shown_computers() {
+    let on_host = |full_name: &str| GithubAccessibleRepo {
+        full_name: full_name.into(),
+        owner: "acme".into(),
+        name: full_name.trim_start_matches("acme/").into(),
+        default_branch: "main".into(),
+        is_private: false,
+        description: None,
+        local_project_id: None,
+        local_path: None,
+    };
+    let names = |s: &State| -> Vec<String> { launcher_strip(s).repos.into_iter().map(|r| r.full_name).collect() };
+    let mut s = shown(LOCAL_HOST_ID);
+    let account = vec![sample_repo("acme/account")];
+    let laptop = vec![on_host("acme/laptop")];
+    s.troupe_connect.model.merge_github_repos(account.clone(), &laptop);
+    s.troupe_connect.remote_connect_repos = account;
+    s.troupe_connect.local_host_repos = laptop;
+    let mut b = fresh("host-b");
+    b.troupe_connect.local_host_repos = vec![on_host("acme/server")];
+
+    s.focus(b);
+    assert_eq!(names(&s), ["acme/account", "acme/server"]);
+
+    // The parked laptop's own list arrives late.
+    let mut laptop = s.fleet.parked.remove(LOCAL_HOST_ID).unwrap();
+    s.trade_window(&mut laptop);
+    let reply = serde_json::json!({ "repos": [on_host("acme/laptop"), on_host("acme/laptop-2")] });
+    laptop.troupe_connect_fetched(crate::settings_troupe_connect::ConnectFetch::HostGithubRepos, Ok(reply));
+    s.trade_window(&mut laptop);
+    s.fleet.parked.insert(LOCAL_HOST_ID.into(), laptop);
+    assert_eq!(names(&s), ["acme/account", "acme/server"]);
+
+    assert!(s.focus_parked(LOCAL_HOST_ID));
+    assert_eq!(names(&s), ["acme/account", "acme/laptop", "acme/laptop-2"]);
 }
 
 #[test]
