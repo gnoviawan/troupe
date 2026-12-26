@@ -1,5 +1,5 @@
 import type { SidebarOp } from '@shared/types/sidebar-layout.types'
-import { fireEvent, render as rtlRender, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
@@ -267,5 +267,94 @@ describe('RailProjectItem while the Rail filter holds its chats open', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Project: Alpha/ }))
     expect(onClick).toHaveBeenCalledTimes(1)
     expect(useShellLayoutStore.getState().chatsHiddenByProject.p1).toBe(true)
+  })
+})
+
+describe('RailProjectItem counts from the rows the Rail draws', () => {
+  const ids = ['c0', 'c1', 'c2', 'c3', 'c4', 'c5']
+  const needsYouLabel = () =>
+    screen.queryByRole('button', { name: /needs? you$/ })?.getAttribute('aria-label') ?? null
+  const withLayout = (...ops: SidebarOp[]) =>
+    useSidebarLayoutStore.setState({
+      layout: ops.reduce(applySidebarOp, emptySidebarLayout()),
+      dispatch: () => false
+    })
+  const open: SidebarOp = { op: 'foldProjects', ids: ['p1'], collapsed: false }
+
+  /** Six chats, the first the newest, whose `needsYou` need the user. */
+  function seed(...needsYou: string[]): void {
+    useAcpStore.setState({
+      sessionIndex: ids.map((id, index) => ({
+        ...chat(id, '/repo'),
+        title: `Chat ${9 - index}`,
+        lastActivityAt: 100 - index
+      }))
+    })
+    resetChatActivity()
+    seedChatActivity(
+      Object.fromEntries(needsYou.map((id) => [id, { needsYou: true, projectId: 'p1' }]))
+    )
+  }
+
+  function renderFiltered(chatIds: string[]): void {
+    render(
+      <RailFilterHitsProvider value={new Map([['p1', { all: false, chatIds, folderIds: [] }]])}>
+        <RailProjectItem
+          project={project}
+          isActive
+          isEditing={false}
+          editName=""
+          status={{ live: null, attentionCount: 1, crashed: false }}
+          onClick={vi.fn()}
+          onNewChat={vi.fn()}
+          onContextMenu={vi.fn()}
+          onEditNameChange={vi.fn()}
+          onSaveRename={vi.fn()}
+          onCancelRename={vi.fn()}
+          onSettingsClick={vi.fn()}
+        />
+      </RailFilterHitsProvider>
+    )
+  }
+
+  afterEach(() => useSidebarLayoutStore.setState({ layout: null, dispatch: () => false }))
+
+  it('leaves out a match the filter shows past the row limit', () => {
+    seed('c5')
+    withLayout(open)
+    renderFiltered(ids)
+    expect(needsYouLabel()).toBeNull()
+  })
+
+  it('counts a chat the filter hides', () => {
+    seed('c0')
+    withLayout(open)
+    renderFiltered(['c1'])
+    expect(needsYouLabel()).toBe('1 needs you')
+  })
+
+  it('leaves out a chat in the open Archived shelf, and counts it while the shelf is shut', () => {
+    seed('c0')
+    const archive: SidebarOp = { op: 'setArchived', id: 'c0', archived: true, at: 1 }
+    withLayout(open, archive)
+    renderRow()
+    expect(needsYouLabel()).toBe('1 needs you')
+    cleanup()
+    withLayout(open, archive, {
+      op: 'setCollapsed',
+      target: 'section',
+      id: 'archived:p1',
+      collapsed: false
+    })
+    renderRow()
+    expect(needsYouLabel()).toBeNull()
+  })
+
+  it('follows the chat sort for the rows past the limit', () => {
+    // By name the oldest chat is first and the newest is sixth.
+    seed('c0')
+    withLayout(open, { op: 'setView', chatSort: 'name' })
+    renderRow()
+    expect(needsYouLabel()).toBe('1 needs you')
   })
 })

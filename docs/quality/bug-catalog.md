@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 108, tested 37, todo 715.
+Progress on rows that aren't skipped: no property 3, partial 110, tested 37, todo 713.
 
 ## Rows
 
@@ -50,9 +50,9 @@ Progress on rows that aren't skipped: no property 3, partial 108, tested 37, tod
 | `838ea319a` | 2026-12-17 | #2992 | remote | in scope | partial | Rune's route-race refusal (is_route_refusal) matches React's ROUTE_RACE_REFUSALS for every code as the host sends it, the AUTH_* trust refusals of a revoked key included, and for unreachable-route codes and near-misses (tested against React's list, printed with Bun); a listed code in another letter case differs (#3253). Dropping the key and stopping the race, the host switcher and the offline screen: example tests only | `a_code_as_the_host_sends_it_is_a_refusal_as_in_react` in `apps/rune/crates/client/src/raced_ws_props_tests.rs` | fix(remote): drop a revoked device key and stop retrying (#2992) |
 | `4e48a3a36` | 2026-12-17 | #2989 | connect | in scope | todo |  |  | fix(connect): computer list loading state and web-client toasts (#2989) |
 | `15e44af05` | 2026-12-16 |  | - | in scope | partial | the Rail filter trims the query exactly as JavaScript's trim does (all Unicode scalars checked), a query from any name in any case finds its owner (a folder with no chats included) with ids in project order, and a query in no name matches nothing (tested). Focus return, toggle visibility, held folds and drops: P1.2 | `the_query_is_trimmed_as_javascript_trims_it`, `a_query_from_any_name_finds_its_owner`, `a_query_in_no_name_matches_nothing` in `apps/rune/crates/model/src/sidebar_layout/filter_props_tests.rs` | Fix Rail filter review findings in both clients |
-| `ef64e4723` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
+| `ef64e4723` | 2026-12-16 |  | rail | in scope | partial | For any chats, folders, pins, archived chats, Show more, filter and open chat, each chat that needs you either has a row on screen or is in the project's count, and Show N more names the rows left out (tested). A row being renamed and the peek are in example tests only. | `the_rail_says_what_its_rows_leave_out` in `apps/rune/crates/app/src/rail_rows_props_tests.rs` | fix(rail): match the needs-you count to drawn rows; keep renamed rows shown |
 | `2bb2771bf` | 2026-12-16 | #2957 | rune | in scope | todo |  |  | fix(rune): sidebar layout sync review round 5 (#2957) |
-| `ce9c55e7b` | 2026-12-16 |  | rail | in scope | todo |  |  | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
+| `ce9c55e7b` | 2026-12-16 |  | rail | in scope | partial | Up and Down reach exactly the project, folder and chat rows on screen, in their order, on both densities (tested). Groups, Left and Right, and the focus after archiving are in example tests only. | `the_rail_says_what_its_rows_leave_out` in `apps/rune/crates/app/src/rail_rows_props_tests.rs` | fix(rail): keep row keys to rail rows, collapsed rows and focus on archive |
 | `b864d3c7b` | 2026-12-16 | #2957 | sidebar | in scope | tested | folding or unfolding any projects never changes the project order | `folding_never_changes_the_project_order` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): folding an unplaced project keeps the project order (#2957) |
 | `219cbe530` | 2026-12-16 | #2957 | sidebar | in scope | tested | a chat move into a folder that is gone changes nothing | `a_move_into_a_folder_that_is_gone_changes_nothing` in `apps/rune/crates/model/src/sidebar_layout/props_tests.rs` | fix(sidebar): a move into a folder that is gone changes nothing (#2957) |
 | `df70c48e0` | 2026-12-16 | #2957 | sidebar | needs Rune check | todo |  |  | fix(sidebar): React layout sync review round 5 (#2957) |
