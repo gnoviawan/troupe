@@ -548,8 +548,8 @@ async function installTransportRecovery(
     })
   )
   const openTurn = snapshotOpenTurn(recovery.events)
+  otherPromptTurns.delete(recovery.sessionId)
   if (openTurn) noteOtherPromptTurn(recovery.sessionId, openTurn)
-  else otherPromptTurns.delete(recovery.sessionId)
   historySeqWatermarks.set(recovery.sessionId, recovery.watermark)
   rebaseSeqCounter(recovery.watermark)
   useAcpStore.setState((current) => {

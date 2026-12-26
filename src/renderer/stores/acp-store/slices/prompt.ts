@@ -249,8 +249,9 @@ function scheduleTurnEnd(
             ...s.sessions,
             [sessionId]: {
               ...current,
-              openTurnId: null,
-              activeTurn: false,
+              // Another device can have started a turn since.
+              openTurnId: otherOpenTurn(sessionId),
+              activeTurn: otherOpenTurn(sessionId) !== null,
               ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
             }
           }
@@ -283,8 +284,9 @@ function scheduleTurnEnd(
           ...s.sessions,
           [sessionId]: {
             ...current,
-            openTurnId: null,
-            activeTurn: false,
+            // Another device can have started a turn since.
+            openTurnId: otherOpenTurn(sessionId),
+            activeTurn: otherOpenTurn(sessionId) !== null,
             ...(stopReason !== undefined ? lastErrorAfterStop(current, stopReason) : {})
           }
         }
@@ -1048,6 +1050,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     // when the turn ended while the steer was out, that flush was suppressed.
     let steered = false
     let steering = false
+    let sent = false
     try {
       if (sessionTurnBusy(session)) {
         // An agent that steers takes the prompt into the running turn; the
@@ -1078,6 +1081,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         item,
         item.displayBlocks ? { displayBlocks: item.displayBlocks } : undefined
       )
+      // Its turn can have ended before the reply, and that flush was held back.
+      // A busy host put it back in the queue, whose retry timer runs.
+      sent = !(get().promptQueues[sessionId] ?? []).some((queued) => queued.id === item.id)
     } catch (err) {
       // A steer whose reply was lost may still have landed: its `user_steer`
       // already showed it, so putting it back would send it twice.
@@ -1113,7 +1119,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
       }))
       // No-op while the turn still runs; its own end flushes then.
-      if (steered) flushNextQueuedPrompt(set, sessionId)
+      if (steered || sent) flushNextQueuedPrompt(set, sessionId)
     }
   },
 

@@ -402,6 +402,7 @@ impl State {
             _ => None,
         };
         let mut failure = None;
+        let sent = matches!(settled.outcome, DispatchOutcome::Answered(_) | DispatchOutcome::Uncertain { .. });
         match settled.outcome {
             DispatchOutcome::Answered(result) => {
                 log_receipt(&settled.turn_id, &session_id, &result, fx);
@@ -469,6 +470,10 @@ impl State {
         }
         if caller == Caller::SendNow {
             self.suppress_queue_flush.remove(&session_id);
+            if sent {
+                // Its turn can have ended before this reply, and that flush was held back.
+                self.flush_next_queued_prompt(&session_id, env, fx);
+            }
         }
         if let Some(id) = switch {
             self.on_switch_dispatched(id, failure, env, fx);

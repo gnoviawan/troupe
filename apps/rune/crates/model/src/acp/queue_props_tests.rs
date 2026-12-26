@@ -8,6 +8,7 @@ use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
 use serde_json::{Value, json};
 
+use super::turn::TurnEnd;
 use super::{Effect, Env, Event, State, step as apply};
 use crate::Ids;
 
@@ -36,14 +37,17 @@ enum Step {
     Send,
     /// The user presses "Send now" on a queued message.
     SendNow(Index),
-    /// The host answers the oldest prompt: it takes it if no turn runs.
-    Answer { refuse: bool },
+    /// The host answers the oldest prompt: it takes it if no turn runs. Its reply can come
+    /// after the end of the turn.
+    Answer { refuse: bool, late: bool },
     /// The host answers one of the steers.
     Steer(usize, Steer),
     /// Another device starts a turn, if none runs.
     OtherDevice,
     /// The turn that runs ends.
     Finish,
+    /// It ends, and another device starts one before this client has closed it.
+    Handover,
     /// The retry timers run out.
     Wait,
 }
@@ -58,10 +62,11 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         5 => Just(Step::Send),
         4 => any::<Index>().prop_map(Step::SendNow),
-        5 => prop::bool::weighted(0.15).prop_map(|refuse| Step::Answer { refuse }),
+        5 => (prop::bool::weighted(0.15), prop::bool::weighted(0.25)).prop_map(|(refuse, late)| Step::Answer { refuse, late }),
         4 => (0..4usize, steer).prop_map(|(which, how)| Step::Steer(which, how)),
         1 => Just(Step::OtherDevice),
         4 => Just(Step::Finish),
+        1 => Just(Step::Handover),
         2 => Just(Step::Wait),
     ]
 }
@@ -74,6 +79,8 @@ struct World {
     prompts: VecDeque<(String, Vec<Value>)>,
     steers: Vec<(String, Vec<Value>)>,
     timers: Vec<u64>,
+    /// The deferred closes of turns that ended.
+    ends: Vec<TurnEnd>,
     /// How often each message ran.
     ran: BTreeMap<String, usize>,
     /// Bubbles of turns the host refused: they stay, with an error.
@@ -108,6 +115,7 @@ impl World {
             prompts: VecDeque::new(),
             steers: Vec::new(),
             timers: Vec::new(),
+            ends: Vec::new(),
             ran: BTreeMap::new(),
             refused: BTreeSet::new(),
             waits: false,
@@ -121,7 +129,7 @@ impl World {
                 Effect::DispatchPrompt { turn_id, blocks, .. } => self.prompts.push_back((turn_id, blocks)),
                 Effect::SteerPrompt { steer_id, blocks, .. } => self.steers.push((steer_id, blocks)),
                 Effect::RetryQueueAfter { generation, .. } => self.timers.push(generation),
-                Effect::EndTurn(end) => self.apply(Event::TurnEnd(end)),
+                Effect::EndTurn(end) => self.ends.push(end),
                 _ => {}
             }
         }
@@ -147,6 +155,25 @@ impl World {
         self.event(json!({ "_onUserPrompt": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "content": blocks }, null] }));
     }
 
+    fn close(&mut self) {
+        while let Some(end) = self.ends.pop() {
+            self.apply(Event::TurnEnd(end));
+        }
+    }
+
+    fn other_device(&mut self) {
+        if self.running.is_none() {
+            let turn = format!("theirs-{}", self.ids.next_id());
+            self.start(&turn, &[json!({ "type": "text", "text": turn })]);
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(turn) = self.running.take() {
+            self.event(json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "stopReason": "end_turn" }, null] }));
+        }
+    }
+
     fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
         match step {
             Step::Send => {
@@ -160,7 +187,7 @@ impl World {
                     self.apply(Event::SendQueuedPromptNow("s1".into(), which.get(&queue)["id"].clone()));
                 }
             }
-            Step::Answer { refuse } => {
+            Step::Answer { refuse, late } => {
                 if let Some((turn, blocks)) = self.prompts.pop_front() {
                     let outcome = if *refuse {
                         self.refused.insert(format!("turn:{turn}"));
@@ -171,6 +198,10 @@ impl World {
                     } else {
                         self.run(&blocks);
                         self.start(&turn, &blocks);
+                        if *late {
+                            self.finish();
+                            self.close();
+                        }
                         json!({ "answered": { "receipt": "accepted" } })
                     };
                     self.settle("promptSettled", ("turnId", &turn), outcome);
@@ -203,23 +234,19 @@ impl World {
                     }
                 }
             }
-            Step::OtherDevice => {
-                if self.running.is_none() {
-                    let turn = format!("theirs-{}", self.ids.next_id());
-                    self.start(&turn, &[json!({ "type": "text", "text": turn })]);
-                }
+            Step::OtherDevice => self.other_device(),
+            Step::Handover => {
+                self.finish();
+                self.other_device();
             }
-            Step::Finish => {
-                if let Some(turn) = self.running.take() {
-                    self.event(json!({ "_onPromptComplete": [{ "agentId": "agent-1", "sessionId": "s1", "turnId": turn, "stopReason": "end_turn" }, null] }));
-                }
-            }
+            Step::Finish => self.finish(),
             Step::Wait => {
                 for generation in std::mem::take(&mut self.timers) {
                     self.apply(Event::QueueRetryDue("s1".into(), generation));
                 }
             }
         }
+        self.close();
         self.check()
     }
 
@@ -266,7 +293,7 @@ proptest! {
         }
         for _ in 0..3 * world.ran.len() + 3 {
             world.step(&Step::Steer(0, Steer::Take))?;
-            world.step(&Step::Answer { refuse: false })?;
+            world.step(&Step::Answer { refuse: false, late: false })?;
             world.step(&Step::Finish)?;
             world.step(&Step::Wait)?;
         }
@@ -292,11 +319,11 @@ fn a_refused_send_now_goes_back_to_the_front_of_the_queue() {
     for text in ["first", "second", "third"] {
         world.apply(Event::SendPrompt("s1".into(), text.into()));
     }
-    world.step(&Step::Answer { refuse: false }).expect("taken");
+    world.step(&Step::Answer { refuse: false, late: false }).expect("taken");
     let ids = |world: &World| -> Vec<Value> { world.state.prompt_queues["s1"].iter().map(|item| item["id"].clone()).collect() };
     let queued = ids(&world);
     world.apply(Event::SendQueuedPromptNow("s1".into(), queued[1].clone()));
     world.step(&Step::Finish).expect("over");
-    world.step(&Step::Answer { refuse: true }).expect("refused");
+    world.step(&Step::Answer { refuse: true, late: false }).expect("refused");
     assert_eq!(ids(&world), [queued[1].clone(), queued[0].clone()]);
 }

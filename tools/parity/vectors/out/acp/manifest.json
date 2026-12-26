@@ -15,7 +15,7 @@
         "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
-        "src/renderer/stores/acp-store/slices/prompt.ts": "dc99f713a8c628b69529132fde962b8f18c394a4",
+        "src/renderer/stores/acp-store/slices/prompt.ts": "b814d748089b1dd095dc0c30de096d8572518ed0",
         "src/renderer/stores/acp-store/slices/agent.ts": "90d6b8833aafc24ff23a1659a81acb2ed3070ebf",
         "src/renderer/lib/browser-consent-api.ts": "653bc724d545e28af1b1a4b8e822138534f61acf",
         "src/renderer/stores/acp-store/host-session-reports.ts": "8ae4f30faff5eacf60c377f3e4913395e9d5ba3e",
@@ -54,7 +54,7 @@
         "src/renderer/stores/acp-store/slices/switch.ts": "291d4a6cff36a02d39d93f4d53d592c6a52d661b",
         "src/renderer/stores/acp-store/registry-mcp-fingerprints.ts": "7626335c928a55bab4e0a460f23a8ceaa837a434",
         "src/renderer/stores/acp-store/ephemeral-ids.ts": "60d8281e7c6d76945ba08760580aa441605644f7",
-        "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "ebc840cb8dd3876988b59b0a0bb7accbb7ade276"
+        "src/renderer/stores/acp-store/slices/prompt-reconcile.ts": "30de4b5ce5b622695b7ccc8f002309f77ff81f80"
       },
       "vectors": [
         "chunks_coalesce_into_one_message",
