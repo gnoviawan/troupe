@@ -11,7 +11,7 @@ use crate::settings_troupe_connect::{
     ConnectFetch, PendingRepoPrep, WaitingWorkspaceLaunch,
 };
 use crate::settings_troupe_connect_api::{ConnectControlAsk, drain_inbox};
-use crate::settings_troupe_connect_restore::{expired_launch_message, send_had_context};
+use crate::settings_troupe_connect_restore::{expired_launch_message, intent_had_context};
 #[cfg(target_arch = "wasm32")]
 use crate::settings_troupe_connect_api::{
     ConnectApiError, parse_connect_response, push_inbox,
@@ -218,6 +218,15 @@ impl State {
             crate::remote_hosts::save_host(&self.remote_hosts, &host);
         }
 
+        // The account lists this computer too, but its own app has no saved record to reach it by.
+        if this_host_id.as_deref() == Some(host_id)
+            && self.open_computer(model::remote_cache::LOCAL_HOST_ID)
+        {
+            // A grant still on its way must not take the window to the other computer.
+            self.troupe_connect.switch_seq += 1;
+            return;
+        }
+
         if self.troupe_connect.orig_local_config.is_none()
             && self
                 .first_run
@@ -315,6 +324,9 @@ impl State {
             self.troupe_connect_abort_switch("the switch failed");
             return;
         };
+        if self.open_computer(host_id) {
+            return;
+        }
         if remote_host.is_none() {
             log::info!("[troupe-connect] {host_id} is this page's server; staying on the page origin, no route race");
         }
@@ -385,7 +397,9 @@ impl State {
         worktree_base: Option<String>,
         composer_repo: Option<ConnectRemoteRepo>,
     ) {
+        let id = crate::ids::uuid();
         self.troupe_connect.pending_repo_prep = Some(PendingRepoPrep {
+            id: id.clone(),
             seq,
             repo_full_name: repo_full_name.to_owned(),
             base_branch: base_branch.map(str::to_owned),
@@ -400,11 +414,7 @@ impl State {
                 format!("Bearer {}", session.session_token),
             )];
             self.troupe_connect_control_send(
-                ConnectControlAsk::MintRepoToken {
-                    seq,
-                    repo_full_name: repo_full_name.to_owned(),
-                    base_branch: base_branch.map(str::to_owned),
-                },
+                ConnectControlAsk::MintRepoToken { prep: id },
                 Method::Post,
                 format!("{base}/v1/github/repo-token"),
                 auth,
@@ -596,8 +606,8 @@ impl State {
         let replies = drain_inbox(&self.troupe_connect.inbox);
         if !replies.is_empty() {
             changed = true;
-            for (ask, outcome) in replies {
-                self.troupe_connect_control_replied(ask, outcome);
+            for reply in replies {
+                self.route_connect_reply(reply);
             }
         }
         let next_oauth = self.troupe_connect_poll_oauth_tick(now);
@@ -632,11 +642,15 @@ impl State {
         if now >= intent.expires_at {
             self.troupe_connect.cross_host_intent = None;
             log::warn!("[troupe-connect] cross-computer launch expired before the computer was ready");
-            let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
-            let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
-            let had_context = send_had_context(&intent.send) || !attachments.is_empty();
-            let kept = self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments);
-            let message = expired_launch_message(&kept, had_context);
+            // A browser's one `State` is the destination by now, not the computer the Send left.
+            let kept = if self.host_switcher.is_desktop {
+                self.troupe_connect_put_back(&intent)
+            } else {
+                let project = self.troupe_connect_intent_restore_project(intent.repo.is_some());
+                let attachments = intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
+                self.troupe_connect_restore_intent_prompt(&intent.send, project, attachments)
+            };
+            let message = expired_launch_message(&kept, intent_had_context(&intent));
             self.troupe_connect_abort_toast(&message, &kept, true);
             return (true, None);
         }
@@ -695,12 +709,13 @@ impl State {
             self.troupe_connect_abort_toast(LAUNCH_NO_PROJECT, &kept, false);
             return (true, None);
         }
+        // The chat opens in the tabs of its project, which these views cover.
+        self.leave_ssh_workspace_if_open();
+        self.leave_quick_view("cross-computer-launch");
         self.session.composer.launch_seq += 1;
         let seq = self.session.composer.launch_seq;
-        self.troupe_connect.intent_launch_seq = Some(seq);
+        self.troupe_connect.intent_launch = Some((seq, intent.clone()));
         self.troupe_connect.intent_launch_repo_pending = intent.repo.is_some();
-        self.troupe_connect.intent_launch_attachments =
-            intent.source.as_ref().map(|s| s.attachments.clone()).unwrap_or_default();
         self.troupe_connect.launch_source_project_id = None;
         if let Some(repo) = intent.repo {
             let fallback_proj = project.map_or_else(String::new, |(id, _)| id);
