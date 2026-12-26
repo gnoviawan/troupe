@@ -66,12 +66,19 @@ pub(super) fn acting(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
 /// What Just do it means, or that the picked agent does not ask about everything.
 pub(super) fn acting_note(s: &State, t: &Tokens, phone: bool) -> Option<El> {
     let e = s.crew_ui.editor.as_ref()?;
-    let words = match e.asks() {
+    let agent = s.hire_agent_name(e);
+    let words = match e.asks(s.crew.asks.as_ref()) {
         _ if e.allow => "Troupe answers every permission prompt with Allow, except mode switches.".to_owned(),
+        Asks::Cannot => {
+            format!("{agent} has no mode that asks first, so nothing would be sent to them. Pick another agent, or Just do it.")
+        }
+        Asks::OnlyAnswers => {
+            format!("{agent} only answers while it has to ask first. It changes nothing.")
+        }
         Asks::Refuses | Asks::First | Asks::Unsaid => return None,
         // Only a mode that asks is copied, so this is how the agent itself starts.
         Asks::SomeThings | Asks::Never => {
-            format!("A new {} chat starts in a mode that does some things without asking you.", s.hire_agent_name(e))
+            format!("A new {agent} chat starts in a mode that does some things without asking you.")
         }
     };
     Some(note(t, words, phone).key("crew-hire-acting-note"))

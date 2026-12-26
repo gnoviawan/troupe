@@ -13,7 +13,7 @@ use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant, Textarea};
 
 use super::about::{COLUMN, PAD, column_width, section, section_meta};
-use super::group_parts::{ACTS, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, before_acting, never_asks_words, setting};
+use super::group_parts::{ACTS, ANSWERS as WHO_ANSWERS, ANSWERS_NOTE, Answerers, asks_notes, before_acting, setting};
 use super::groups::{ADD, ANSWERS, name_ok};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -351,12 +351,12 @@ fn how_it_works(s: &State, t: &'static Tokens, group: &CrewGroupView, off: bool,
             s.change_group(&id, Change::JustDoIt(on));
         });
         rows.push(setting(t, "crew-group-acts-row", ACTS, "A member's own Ask me first setting still counts", acts, true, phone));
-        notes = never_asks_words(s, group);
+        notes = asks_notes(s, group);
     }
     let mut body = vec![card(t, "crew-group-rules-card", rows)];
-    body.extend(notes.into_iter().map(|(member, words)| {
-        text(words)
-            .key(format!("crew-group-never-asks-{member}"))
+    body.extend(notes.into_iter().map(|note| {
+        text(note.words)
+            .key(note.key)
             .font(font(phone, 400.0))
             .color(c.muted_foreground)
             .wrap()

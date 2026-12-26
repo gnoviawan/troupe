@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use crate::chat_activity::{ChatActivity, chat_needs_you};
+use crate::crew_asks::AsksView;
 use crate::crew_face::Face;
 use crate::crew_groups::CrewGroupView;
 
@@ -129,6 +130,8 @@ pub struct State {
     pub paused_until: Option<u64>,
     pub read_only: bool,
     pub read_only_reason: Option<String>,
+    /// How much each member asks, by the host's word. None from a host that does not say.
+    pub asks: Option<AsksView>,
     pub loaded: bool,
     /// Why the host gave no Crew view (no Crew support, or a refused watch).
     pub unavailable: Option<String>,
@@ -155,6 +158,7 @@ impl Default for State {
             paused_until: None,
             read_only: false,
             read_only_reason: None,
+            asks: None,
             loaded: false,
             unavailable: None,
             detailed: false,
@@ -300,6 +304,8 @@ impl State {
             read_only: bool,
             #[serde(default)]
             read_only_reason: Option<String>,
+            #[serde(default)]
+            asks: Option<Value>,
         }
         let v: View = serde_json::from_value(value)?;
         self.members = v.members;
@@ -309,6 +315,7 @@ impl State {
         self.paused_until = v.paused_until;
         self.read_only = v.read_only;
         self.read_only_reason = v.read_only_reason;
+        self.asks = AsksView::read(v.asks.as_ref());
         self.loaded = true;
         self.unavailable = None;
         Ok(())

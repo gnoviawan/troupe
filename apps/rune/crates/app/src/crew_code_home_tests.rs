@@ -421,7 +421,8 @@ fn closing_the_page_closes_its_routine_dialog() {
 fn the_card_says_how_the_member_really_acts() {
     let cases = [
         ("allowAll", "plan", "Just do it"),
-        ("ask", "plan", "Ask first"),
+        // This host does not say that it holds anybody to it.
+        ("ask", "plan", "Set to ask first"),
         ("ask", "", "Set to ask first"),
         ("ask", "brand-new", "Set to ask first"),
         ("ask", "acceptEdits", "Asks sometimes"),
@@ -437,6 +438,64 @@ fn the_card_says_how_the_member_really_acts() {
             assert!(says(&runtime_with(s, size), words), "{words} at {size:?}");
         }
     }
+}
+
+/// The host's own word on two agents and two members.
+fn host_asks() -> Option<model::crew_asks::AsksView> {
+    model::crew_asks::AsksView::read(Some(&json!({
+        "members": {"sari": {"level": "never"}},
+        "agents": {"claude-acp": {"level": "never"}, "codex-acp": {"level": "first", "mode": "ask", "readOnly": true}},
+        "groups": {},
+        "ownModeNotSet": {"sari": {"mode": "ask", "wanted": "agent"}},
+    })))
+}
+
+#[test]
+fn the_form_and_the_card_say_what_the_host_says_of_an_agent() {
+    let mut s = copying("acp-registry:claude-acp", "Claude");
+    s.crew.asks = host_asks();
+    let rt = runtime_with(s, TALL);
+    assert!(says(&rt, "Claude has no mode that asks first, so nothing would be sent to them. Pick another agent, or Just do it."));
+    let mut s = copying("acp-registry:codex-acp", "Codex");
+    s.crew.asks = host_asks();
+    let rt = runtime_with(s, TALL);
+    assert!(says(&rt, "Codex only answers while it has to ask first. It changes nothing.") && says(&rt, "Only answers"));
+
+    let card = |approvals: &str| {
+        let mut s = State::default();
+        crew::code_first_chat_scene(&mut s);
+        let sari = s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari");
+        sari.rest.insert("approvals".into(), json!(approvals));
+        s.crew.asks = host_asks();
+        runtime_with(s, DESKTOP)
+    };
+    assert!(says(&card("ask"), "Can't ask first") && !present(&card("ask"), "crew-held-tag"));
+    for (reach, words) in [(json!({"level": "first"}), "Ask first"), (json!({"level": "first", "readOnly": true}), "Only answers")] {
+        let mut s = State::default();
+        crew::code_first_chat_scene(&mut s);
+        s.crew.members.iter_mut().find(|m| m.id == "sari").expect("Sari").rest.insert("approvals".into(), json!("ask"));
+        s.crew.asks = model::crew_asks::AsksView::read(Some(&json!({"members": {"sari": reach}})));
+        assert!(says(&runtime_with(s, DESKTOP), words), "{words}");
+    }
+    assert!(says(&card("allowAll"), "Just do it") && says(&card("allowAll"), "Still in ask mode"));
+}
+
+#[test]
+fn the_profile_card_says_whose_agent_cannot_ask() {
+    let mut s = State::default();
+    crew::code_home_empty_scene(&mut s);
+    s.crew.asks = model::crew_asks::AsksView::read(Some(&json!({"agents": {"other-agent": {"level": "never"}}})));
+    let mut rt = runtime_with(s, TALL);
+    let said = |rt: &rune::Runtime<State>| {
+        rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|text| text.contains("can't ask you first")))
+    };
+    assert!(said(&rt));
+    rt.update_if(|s, _| {
+        s.crew.asks = None;
+        true
+    });
+    rt.frame(0.1);
+    assert!(!said(&rt), "a host that does not say so");
 }
 
 #[test]
