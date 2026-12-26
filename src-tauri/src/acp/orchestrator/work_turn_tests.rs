@@ -12,7 +12,7 @@ use crate::acp::AcpManager;
 use crate::crew::rooms::model::{chat_turn_id, Entry, Target};
 use crate::crew::rooms::store::{RoomStore, DB_FILE_NAME};
 use crate::crew::rooms::{test_install, RoomsEngine, RoomsSink};
-use crate::crew::{test_member, CrewStore, MemberId};
+use crate::crew::{test_member, CrewGroup, CrewStore, MemberId};
 use crate::web::prompt_turn::TurnOrigin;
 use crate::web::{EventSink, WsRelaySink};
 
@@ -272,7 +272,7 @@ async fn a_run_that_still_works_takes_no_work_that_asks_for_something_else() {
         let group = serde_json::json!({
             "id": id, "name": id, "members": ["ana"], "approvals": "ask"
         });
-        let group = serde_json::from_value(group).unwrap();
+        let group: CrewGroup = serde_json::from_value(group).unwrap();
         crew.upsert_group(group).unwrap();
     }
     let of_one = turn_of(&crew, &engine, "one");
