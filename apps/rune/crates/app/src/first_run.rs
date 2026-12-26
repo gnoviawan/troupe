@@ -498,6 +498,8 @@ impl State {
         {
             self.first_run.connect_attempts += 1;
         }
+        // The last link's race may have moved it, and it decides which credentials HTTP carries.
+        self.session.server = config.base_url.clone();
         self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = self.route_race_config(&config);
         self.connect(crate::Host::connect_with_race(config, wake, race));

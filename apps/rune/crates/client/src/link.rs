@@ -62,7 +62,7 @@ pub enum Link {
         due: f64,
     },
     /// The host refused this client for good (bad token, protocol mismatch).
-    /// Only a new [`LinkEvent::Start`] tries again.
+    /// Only a new [`LinkEvent::Start`], or another address ([`LinkEvent::Redial`]), tries again.
     Halted {
         code: String,
         message: String,
@@ -121,8 +121,8 @@ pub enum LinkEvent {
         fatal: bool,
     },
     Tick,
-    /// The address to dial changed: a link that is dialing or waiting to dial
-    /// starts over now. A live link, or one that stopped, stays as it is.
+    /// The address to dial changed: a link that is dialing, waiting to dial or
+    /// refused starts over now. A live link, or one that stopped, stays as it is.
     Redial,
     /// The page was hidden (`true`) or shown again (`false`).
     Visibility {
@@ -346,6 +346,8 @@ impl LinkMachine {
                 fx
             }
             (Link::Backoff { .. }, LinkEvent::Redial) => self.open(0, now, false),
+            // The old address refused; the new one has not answered yet.
+            (Link::Halted { .. }, LinkEvent::Redial) => self.open(0, now, true),
             (_, LinkEvent::Tick) => self.tick(now, previous),
             (_, LinkEvent::Visibility { hidden }) => self.visibility(hidden, now),
             _ => Effects::none(),

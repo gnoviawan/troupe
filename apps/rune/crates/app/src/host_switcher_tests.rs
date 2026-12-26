@@ -1220,8 +1220,8 @@ fn a_computer_with_only_a_relay_is_dialed_at_its_relay_path() {
     assert_eq!(config.base_url, "https://connect.example.com/v1/relay/host-gamma");
 }
 
-#[test]
-fn a_reconnect_leaves_the_relay_address_of_the_old_link_behind() {
+/// Host gamma's link moved to its relay. A new one starts at its other route.
+fn gamma_moved_to_its_relay() -> State {
     let (mut s, _store) = seeded_state(true, "host-gamma");
     s.remote_hosts
         .upsert_host(
@@ -1233,10 +1233,27 @@ fn a_reconnect_leaves_the_relay_address_of_the_old_link_behind() {
     s.troupe_connect.model.session = Some(crate::settings_troupe_connect_tests::sample_session());
     s.session.server = "https://connect.usetroupe.dev/v1/relay/host-gamma".into();
     s.waker = Some(Arc::new(|| {}));
+    s
+}
 
-    s.reconnect_host("host-gamma");
-
+fn assert_left_the_relay(s: &State) {
     assert_eq!(s.session.server, "http://127.0.0.1:9");
     let host = s.session.host.as_ref().expect("host");
     assert_eq!(host.relay_auth(), None, "the Connect bearer stays off the tunnel");
+}
+
+#[test]
+fn a_reconnect_leaves_the_relay_address_of_the_old_link_behind() {
+    let mut s = gamma_moved_to_its_relay();
+    s.reconnect_host("host-gamma");
+    assert_left_the_relay(&s);
+}
+
+#[test]
+fn a_reconnect_of_the_web_app_leaves_the_relay_address_of_the_old_link_behind() {
+    let mut s = gamma_moved_to_its_relay();
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+    s.first_run_start(config, Arc::new(|| {}));
+    s.first_run_connect();
+    assert_left_the_relay(&s);
 }

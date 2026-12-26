@@ -21,6 +21,8 @@ pub struct Host {
     /// The wake time a `setTimeout` is already armed for.
     armed: Option<f64>,
     config: Config,
+    /// `config` at the address HTTP goes to now (`host_route`).
+    http: Config,
     fetched: Rc<RefCell<Vec<Fetched>>>,
     media: Rc<RefCell<Vec<MediaFetched>>>,
     streamed: Rc<RefCell<Vec<Streamed>>>,
@@ -91,9 +93,14 @@ impl Host {
         self.follows_route
     }
 
+    /// The address HTTP goes to.
+    pub fn address(&self) -> &str {
+        &self.http.base_url
+    }
+
     /// Sends the requests from here on to `base_url`.
     pub fn move_to(&mut self, base_url: &str) {
-        self.config.base_url = base_url.to_owned();
+        self.http.base_url = base_url.to_owned();
     }
 
     /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
@@ -125,7 +132,7 @@ impl Host {
     /// Where the page's error reporter sends its reports (`client::report_target`).
     pub fn publish_report_target(&self) {
         let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
-        client::report_target::publish(&self.config.base_url, plaintext);
+        client::report_target::publish(self.address(), plaintext);
     }
 
     /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,
@@ -136,7 +143,7 @@ impl Host {
             return None;
         }
         let window = web_sys::window()?;
-        if window.location().origin().ok()? != self.config.base_url.trim_end_matches('/') {
+        if window.location().origin().ok()? != self.address().trim_end_matches('/') {
             return None;
         }
         // Not `performance.now()`, which can stop while the computer sleeps.
@@ -173,6 +180,7 @@ impl Host {
             started: false,
             wake,
             armed: None,
+            http: config.clone(),
             config,
             fetched: Rc::default(),
             media: Rc::default(),
@@ -246,7 +254,7 @@ impl Host {
     }
 
     fn proxy_web_image(&mut self, url: String) {
-        let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+        let (config, wake, done) = (self.http.clone(), self.wake.clone(), self.media.clone());
         let path = crate::chat_images::image_proxy_path(&url);
         let extra = self.extra_headers();
         wasm_bindgen_futures::spawn_local(async move {
@@ -336,7 +344,7 @@ impl crate::host_plaintext::GatedHost for Host {
     }
     fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
         let (config, wake, done) =
-            (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            (self.http.clone(), self.wake.clone(), self.fetched.clone());
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -360,7 +368,7 @@ impl crate::host_plaintext::GatedHost for Host {
     }
     fn send_stream(&mut self, request: HttpRequest, tag: Fetch) {
         let (config, wake, done) =
-            (self.config.clone(), self.wake.clone(), self.fetched.clone());
+            (self.http.clone(), self.wake.clone(), self.fetched.clone());
         let frames = self.streamed.clone();
         let extra = self.extra_headers();
         let refused = self.refused.clone();
@@ -385,7 +393,7 @@ impl crate::host_plaintext::GatedHost for Host {
         });
     }
     fn send_media(&mut self, path: String) {
-        let (config, wake, done) = (self.config.clone(), self.wake.clone(), self.media.clone());
+        let (config, wake, done) = (self.http.clone(), self.wake.clone(), self.media.clone());
         let extra = self.extra_headers();
         let refused = self.refused.clone();
         wasm_bindgen_futures::spawn_local(async move {

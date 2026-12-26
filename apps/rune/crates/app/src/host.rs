@@ -98,6 +98,8 @@ mod imp {
         commands: Sender<ws::Command>,
         outputs: Receiver<ws::Output>,
         config: Config,
+        /// `config` at the address HTTP goes to now (`host_route`).
+        http: Config,
         wake: Waker,
         fetched: (Sender<Fetched>, Receiver<Fetched>),
         media: (Sender<MediaFetched>, Receiver<MediaFetched>),
@@ -143,9 +145,14 @@ mod imp {
             self.follows_route
         }
 
+        /// The address HTTP goes to.
+        pub fn address(&self) -> &str {
+            &self.http.base_url
+        }
+
         /// Sends the requests from here on to `base_url`.
         pub fn move_to(&mut self, base_url: &str) {
-            self.config.base_url = base_url.to_owned();
+            self.http.base_url = base_url.to_owned();
         }
 
         /// Whether the route forwards plaintext workspace HTTP, set before anything is sent.
@@ -250,6 +257,7 @@ mod imp {
             Host {
                 commands,
                 outputs,
+                http: config.clone(),
                 config,
                 wake,
                 fetched,
@@ -274,21 +282,27 @@ mod imp {
         /// composer field is enabled (`host` is set) without opening a connection.
         #[cfg(test)]
         pub fn quiet() -> Host {
+            Self::quiet_with(Config {
+                base_url: "http://127.0.0.1:9".into(),
+                token: None,
+                device_id: "test".into(),
+                client_instance_id: "test".into(),
+                seed: 1,
+                expected_host_id: None,
+                host_local: None,
+                device: None,
+            })
+        }
+
+        #[cfg(test)]
+        fn quiet_with(config: Config) -> Host {
             let previews = PreviewShared::default();
             lock(&previews.0).closed = true;
             Host {
                 commands: mpsc::channel().0,
                 outputs: mpsc::channel().1,
-                config: Config {
-                    base_url: "http://127.0.0.1:9".into(),
-                    token: None,
-                    device_id: "test".into(),
-                    client_instance_id: "test".into(),
-                    seed: 1,
-                    expected_host_id: None,
-                    host_local: None,
-                    device: None,
-                },
+                http: config.clone(),
+                config,
                 wake: std::sync::Arc::new(|| {}),
                 fetched: mpsc::channel(),
                 media: mpsc::channel(),
@@ -310,10 +324,10 @@ mod imp {
         /// A quiet host whose link is meant for the saved computer `host_id` at `base_url`.
         #[cfg(test)]
         pub fn quiet_for(host_id: &str, base_url: &str) -> Host {
-            let mut host = Self::quiet();
-            host.config.expected_host_id = Some(host_id.to_owned());
-            host.config.base_url = base_url.to_owned();
-            host
+            let mut config = Self::quiet().config.clone();
+            config.expected_host_id = Some(host_id.to_owned());
+            config.base_url = base_url.to_owned();
+            Self::quiet_with(config)
         }
 
         /// A quiet host whose link races `routes` saved routes, and the end that feeds the link's
@@ -321,14 +335,12 @@ mod imp {
         #[cfg(test)]
         pub fn quiet_racing(config: Config, routes: usize) -> (Host, Sender<ws::Output>) {
             let (link, outputs) = mpsc::channel();
-            let mut host = Self::quiet();
+            let mut host = Self::quiet_with(config);
             host.outputs = outputs;
-            host.follows_route = crate::host_route::follows_race(&config, true, None);
-            host.session_wait = crate::host_session_wait::SessionWait::for_link(
-                &config,
-                host.follows_route && routes > 1,
-            );
-            host.config = config;
+            host.follows_route = crate::host_route::follows_race(&host.config, true, None);
+            let may_move = host.follows_route && routes > 1;
+            host.session_wait =
+                crate::host_session_wait::SessionWait::for_link(&host.config, may_move);
             (host, link)
         }
 
@@ -499,7 +511,7 @@ mod imp {
         fn send_request(&mut self, request: HttpRequest, tag: Fetch) {
             if !self.live {
                 #[cfg(test)]
-                self.asked.push((self.config.base_url.clone(), request.path));
+                self.asked.push((self.http.base_url.clone(), request.path));
                 return;
             }
             if matches!(&tag, Fetch::LinkPreview(_)) {
@@ -512,13 +524,13 @@ mod imp {
                     ));
                     (self.wake)();
                 } else {
-                    queue.jobs.push_back((self.config.clone(), request, tag, self.extra_headers()));
+                    queue.jobs.push_back((self.http.clone(), request, tag, self.extra_headers()));
                     notify.notify_all();
                 }
                 return;
             }
             let (config, wake, done) = (
-                self.config.clone(),
+                self.http.clone(),
                 self.wake.clone(),
                 self.fetched.0.clone(),
             );
@@ -556,7 +568,7 @@ mod imp {
                 return;
             }
             let (config, wake, done) = (
-                self.config.clone(),
+                self.http.clone(),
                 self.wake.clone(),
                 self.fetched.0.clone(),
             );
@@ -602,7 +614,7 @@ mod imp {
                 return;
             }
             let (config, wake, done) =
-                (self.config.clone(), self.wake.clone(), self.media.0.clone());
+                (self.http.clone(), self.wake.clone(), self.media.0.clone());
             let asked = path.clone();
             let extra = self.extra_headers();
             let refused = self.refused.0.clone();

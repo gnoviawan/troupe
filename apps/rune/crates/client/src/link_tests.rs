@@ -327,11 +327,16 @@ fn a_redial_does_not_wait_out_the_backoff() {
 }
 
 #[test]
-fn a_redial_leaves_a_live_link_and_a_halted_one_alone() {
+fn a_redial_leaves_a_live_link_alone() {
     let (mut link, socket) = live(Liveness::CloseOnly);
-    assert!(link.step(LinkEvent::Redial, 1.0).is_empty());
-    assert_eq!(link.live(), Some(socket));
 
+    assert!(link.step(LinkEvent::Redial, 1.0).is_empty());
+
+    assert_eq!(link.live(), Some(socket));
+}
+
+#[test]
+fn a_redial_asks_again_after_the_old_address_refused() {
     let mut link = LinkMachine::new(1, Liveness::CloseOnly);
     let socket = opened(&mut link, 0.1);
     link.step(
@@ -343,6 +348,17 @@ fn a_redial_leaves_a_live_link_and_a_halted_one_alone() {
         },
         0.2,
     );
-    assert!(link.step(LinkEvent::Redial, 1.0).is_empty());
-    assert_eq!(link.socket(), None);
+    assert_eq!(link.socket(), None, "refused");
+
+    let fx: Vec<_> = link.step(LinkEvent::Redial, 1.0).into_iter().collect();
+
+    let next = link.socket().unwrap();
+    assert_eq!(
+        fx,
+        vec![
+            LinkEffect::Status(Status::Connecting),
+            LinkEffect::Open(next),
+            LinkEffect::WakeAt(1.0 + HANDSHAKE_S),
+        ]
+    );
 }

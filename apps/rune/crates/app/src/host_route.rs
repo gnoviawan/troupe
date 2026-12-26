@@ -25,7 +25,7 @@ impl State {
         let Some(host) = self.session.host.as_mut().filter(|host| host.follows_route()) else {
             return;
         };
-        if host.config().base_url != base_url {
+        if host.address() != base_url {
             log::info!("[app] the /ws link is on {base_url}; HTTP and terminals follow it");
             host.move_to(base_url);
             self.session.server = base_url.to_owned();
