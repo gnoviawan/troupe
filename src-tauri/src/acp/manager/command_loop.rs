@@ -593,7 +593,8 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
@@ -663,12 +664,14 @@ pub(super) async fn run_command_loop(
                                 .await;
                         }
                     }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // Release both guards before waking the caller so an
                     // immediate `SendPrompt` cannot race their drop and hit
                     // `ACP_TURN_IN_PROGRESS`.
                     drop(replay_guard);
                     drop(reopen_reservation);
-                    if result.is_err() {
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,
@@ -814,7 +817,8 @@ pub(super) async fn run_command_loop(
                             if let Some(meta) = session_meta(&profile, ask_rules, None) {
                                 request = request.meta(meta);
                             }
-                            send_with_legacy_models(&req_cx, request)
+                            let answer = send_with_legacy_models(&req_cx, request);
+                            reopen_reservation.unless_closed(answer)
                         },
                     )
                     .await;
@@ -847,11 +851,13 @@ pub(super) async fn run_command_loop(
                             .record_session_model(&session_id.0, outcome.models.as_ref())
                             .await;
                     }
+                    let result = reopen_reservation.settle(result);
+                    let is_replaced = reopen_reservation.is_replaced();
                     // As for session/load: before the caller goes on.
                     drop(replay_guard);
                     drop(reopen_reservation);
                     drop(held_reopen);
-                    if result.is_err() {
+                    if result.is_err() && !is_replaced {
                         release_failed_claim(
                             req_persistence.as_ref(),
                             &session_id.0,

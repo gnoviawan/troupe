@@ -5,7 +5,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use agent_client_protocol::schema::v1::DeleteSessionRequest;
+use agent_client_protocol::schema::v1::{
+    DeleteSessionRequest, ListSessionsResponse, LoadSessionRequest,
+};
 use agent_client_protocol::{Agent, Channel, Client, ConnectionTo, Responder, UntypedMessage};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -14,6 +16,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::acp::host_mcp::parent::HostPlanServer;
+use crate::acp::session::ReopenRefused;
 use crate::web::sink::AcpEvent;
 
 const CHAT: &str = "sess-1";
@@ -78,6 +81,34 @@ impl Chat {
     async fn delete(&self, cx: &ConnectionTo<Agent>) -> Result<(), String> {
         let request = cx.send_request(DeleteSessionRequest::new(&chat_id()));
         self.ending().delete(request.block_task()).await
+    }
+
+    fn begin_reopen(&self) -> ReopenReservation {
+        ReopenReservation::try_new(self.state.clone(), CHAT.to_string()).expect("no turn runs")
+    }
+
+    /// `session/load`, with the steps of the command loop that a close can
+    /// overtake.
+    async fn load(&self, cx: &ConnectionTo<Agent>) -> Result<SessionReopenOutcome, String> {
+        let reopen = self.begin_reopen();
+        let request = ReopenRequest {
+            op: "session/load",
+            session_id: CHAT,
+            cwd: "/",
+            additional_directories: &[],
+            supports_session_list: false,
+        };
+        let result = run_session_reopen_with(
+            request,
+            &self.state,
+            |cwd, _| {
+                let request = LoadSessionRequest::new(&chat_id(), cwd);
+                reopen.unless_closed(cx.send_request(request).block_task())
+            },
+            |_| async { Ok(ListSessionsResponse::new(vec![])) },
+        )
+        .await;
+        reopen.settle(result)
     }
 
     fn is_open(&self) -> bool {
@@ -223,4 +254,71 @@ async fn a_close_whose_turn_does_not_end_drops_the_chat_without_asking_the_agent
         assert!(asked.try_recv().is_err());
     })
     .await;
+}
+
+/// The agent takes one request at a time: it answers the load after 45
+/// seconds, and only then sees the close.
+#[tokio::test(start_paused = true)]
+async fn a_reopen_answered_after_the_close_gave_up_does_not_bring_the_chat_back() {
+    // The load has a limit that other tests change.
+    let _serial = super::super::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    with_agent(async |cx, mut asked| {
+        let chat = Chat::open();
+        chat.state.lock().remove_session_root(CHAT);
+        let closes = async {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            chat.close(cx).await.expect_err("the agent is busy");
+            assert_eq!(chat.closed_events(), 1);
+        };
+        let answers = async {
+            let load = asked.recv().await.expect("the load");
+            tokio::time::sleep(Duration::from_secs(45)).await;
+            let _ = load.respond(json!({}));
+            let close = asked.recv().await.expect("the close");
+            let _ = close.respond(json!({}));
+        };
+        let (reopened, (), ()) = tokio::join!(chat.load(cx), closes, answers);
+        assert_eq!(reopened, Err(ReopenRefused::Closing.message(CHAT)));
+        assert!(!chat.is_open());
+        assert_eq!(chat.closed_events(), 1);
+
+        // Another reopen brings it back.
+        let answers = async {
+            let load = asked.recv().await.expect("the load");
+            let _ = load.respond(json!({}));
+        };
+        let (reopened, ()) = tokio::join!(chat.load(cx), answers);
+        assert!(reopened.is_ok());
+        assert!(chat.is_open());
+    })
+    .await;
+}
+
+/// Only the later one may say what happens to the chat and its writer.
+#[tokio::test]
+async fn a_close_ends_the_reopen_before_it_and_not_the_one_after() {
+    let chat = Chat::open();
+    chat.state.lock().remove_session_root(CHAT);
+    let first = chat.begin_reopen();
+    assert_eq!(first.settle(Ok(())), Ok(()));
+
+    let _ = chat.state.lock().begin_close_session(CHAT);
+    let closed = Err(ReopenRefused::Closing.message(CHAT));
+    assert_eq!(first.settle(Ok(())), closed);
+    assert!(!first.is_replaced(), "nobody else has the chat");
+    let mut asked = false;
+    let ask = async {
+        asked = true;
+        Ok(())
+    };
+    assert!(first.unless_closed(ask).await.is_err());
+    assert!(!asked, "the agent would open the chat again");
+
+    let second = chat.begin_reopen();
+    assert_eq!(first.settle(Ok(())), closed);
+    assert!(first.is_replaced());
+    assert_eq!(second.settle(Ok(())), Ok(()));
+    assert!(!second.is_replaced());
 }

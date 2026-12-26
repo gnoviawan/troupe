@@ -82,7 +82,7 @@ pub fn member_view(
 
 /// What `only`, or everyone on the crew, looks at and suggests, in the crew's
 /// member order, and the rules to offer for them. Members who were let go are
-/// left out, whatever is left of them.
+/// left out, whatever is left of them. An error means that nobody could be read.
 pub fn view(
     service: &AutomationService,
     store: &CrewStore,
@@ -91,6 +91,7 @@ pub fn view(
     let crew = &store.state();
     let mut members = Vec::new();
     let mut ideas = Vec::new();
+    let mut unread = None;
     let hires = crew.members.iter().filter_map(hire);
     for hire in hires.filter(|hire| only.is_none_or(|only| *only == hire.member)) {
         let read = member_view(service, crew, &hire)
@@ -102,8 +103,14 @@ pub fn view(
             }
             Err(error) if only.is_some() => return Err(error),
             // One member that cannot be read hides no other.
-            Err(error) => log::warn!("[crew-initiative] {} is left out: {error}", hire.member),
+            Err(error) => {
+                log::warn!("[crew-initiative] {} is left out: {error}", hire.member);
+                unread = Some(error);
+            }
         }
+    }
+    if let Some(error) = unread.filter(|_| members.is_empty()) {
+        return Err(error);
     }
     ideas.sort_by_key(|idea| std::cmp::Reverse(idea.created_at));
     Ok(InitiativeView {
@@ -114,17 +121,8 @@ pub fn view(
 }
 
 /// The state and every delta of the `initiative` scope.
-#[must_use]
-pub fn watch_value(service: &AutomationService, crew: &CrewStore) -> Value {
-    let view = view(service, crew, None).unwrap_or_else(|error| {
-        log::warn!("[crew-initiative] the watch could not read the ideas: {error}");
-        InitiativeView {
-            members: Vec::new(),
-            ideas: Vec::new(),
-            offers: Vec::new(),
-        }
-    });
-    json!(view)
+pub fn watch_value(service: &AutomationService, crew: &CrewStore) -> ServiceResult<Value> {
+    Ok(json!(view(service, crew, None)?))
 }
 
 /// Stops the looks of every member who is paused now.
