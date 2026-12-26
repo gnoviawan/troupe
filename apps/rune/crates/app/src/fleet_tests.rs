@@ -151,6 +151,7 @@ fn the_connect_account_follows_the_window_and_remote_access_status_stays_with_it
     s.troupe_connect.oauth_continue_url = Some("https://connect.example/continue".into());
     s.troupe_connect.notice_host_writes = Some(true);
     s.troupe_connect.model.linking_host = true;
+    s.troupe_connect.recovery_toasts.insert(1, "ship it".into());
     let mut b = fresh("host-b");
     b.troupe_connect.notice_host_writes = Some(false);
 
@@ -162,6 +163,7 @@ fn the_connect_account_follows_the_window_and_remote_access_status_stays_with_it
     // Each computer keeps its own Remote access state.
     assert_eq!(s.troupe_connect.notice_host_writes, Some(false));
     assert!(!s.troupe_connect.model.linking_host);
+    assert!(s.troupe_connect.recovery_toasts.is_empty(), "toasts count from one on each computer");
     s.tick_parked(1.0);
     assert_eq!(s.troupe_connect.notice_host_writes, Some(false));
     let local = &s.fleet.parked[LOCAL_HOST_ID].troupe_connect;
@@ -401,6 +403,136 @@ fn reconnecting_a_parked_host_races_its_own_routes() {
     assert_eq!(s.fleet.parked["host-b"].session.race_host.as_deref(), Some("host-b"));
 }
 
+/// `two_hosts_sharing_routes` with `host-b` live in the background.
+fn with_host_b_live() -> State {
+    let mut s = two_hosts_sharing_routes();
+    s.troupe_connect.remote_device_auth = s.host_switcher.device_auth.clone();
+    s.connect_parked("host-b");
+    s.fleet.parked.get_mut("host-b").unwrap().session.status = client::link::Status::Live;
+    s
+}
+
+/// Opens `host_id` through Troupe Connect, as Remote access and a Send to it do, then runs the
+/// next tick.
+fn open(s: &mut State, host_id: &str) {
+    s.troupe_connect_switch_to_host(host_id);
+    s.tick_parked(1.0);
+}
+
+#[test]
+fn opening_another_computer_shows_its_own_state_and_keeps_this_one() {
+    let mut s = with_host_b_live();
+    let local_projects = project_ids(&s);
+
+    open(&mut s, "host-b");
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert!(s.host_switcher.reconnect_requests.is_empty(), "its live link goes on");
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec![LOCAL_HOST_ID]);
+    assert_eq!(project_ids(&s.fleet.parked[LOCAL_HOST_ID]), local_projects);
+}
+
+#[test]
+fn opening_a_computer_whose_link_gave_up_connects_it_again() {
+    let mut s = with_host_b_live();
+    let host_b = s.fleet.parked.get_mut("host-b").unwrap();
+    host_b.session.status = client::link::Status::HostOffline;
+    host_b.device_trust_rejected();
+
+    open(&mut s, "host-b");
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert_eq!(s.host_switcher.reconnect_requests, vec!["host-b"]);
+    assert_eq!(s.device_trust.gate, Default::default(), "\"not approved\" answered the last attempt");
+}
+
+#[test]
+fn opening_a_computer_for_the_first_time_connects_it_once() {
+    let mut s = two_hosts_sharing_routes();
+    s.troupe_connect.remote_device_auth = s.host_switcher.device_auth.clone();
+
+    open(&mut s, "host-b");
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert_eq!(s.session.race_host.as_deref(), Some("host-b"));
+    assert!(s.host_switcher.reconnect_requests.is_empty());
+    assert!(!s.is_offline_host_screen());
+}
+
+fn no_keys() -> Option<client::DeviceAuth> {
+    Some(client::DeviceAuth::new(std::sync::Arc::new(client::device::MemoryDeviceStore::new())))
+}
+
+/// Remove takes a computer's key off the disk, not out of the account's copy.
+#[test]
+fn opening_a_computer_signs_in_with_a_key_only_the_account_still_holds() {
+    let mut s = two_hosts_sharing_routes();
+    s.troupe_connect.remote_device_auth = std::mem::replace(&mut s.host_switcher.device_auth, no_keys());
+
+    open(&mut s, "host-b");
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert_eq!(s.session.race_host.as_deref(), Some("host-b"), "a link with no key races no route");
+}
+
+#[test]
+fn opening_the_computer_shown_keeps_it_and_closes_settings() {
+    let mut s = with_host_b_live();
+    s.switch_host("host-b");
+    s.session.projects.store.is_loaded = true;
+    s.open_settings(Some(crate::settings_remote_access::PAGE));
+
+    open(&mut s, "host-b");
+
+    assert!(s.session.projects.store.is_loaded);
+    assert!(!s.overlays.is_open(crate::settings_view::APP));
+}
+
+#[test]
+fn a_computer_this_device_was_just_allowed_on_connects_with_the_grant_and_keeps_its_drafts() {
+    use crate::new_chat::QUICK;
+    use crate::settings_troupe_connect_api::ConnectControlAsk;
+    use crate::settings_troupe_connect_tests::{launcher_text, sample_session};
+    let mut s = two_hosts_sharing_routes();
+    s.host_switcher.device_auth = no_keys();
+    s.troupe_connect.remote_device_auth = no_keys();
+    s.troupe_connect.model.session = Some(sample_session());
+    s.connect_parked("host-b");
+    let host_b = s.fleet.parked.get_mut("host-b").unwrap();
+    host_b.session.status =
+        client::link::Status::Halted { code: "DEVICE_AUTH_UNAVAILABLE".into(), message: String::new() };
+    host_b.draft_mut(&crate::composer::Host::Launcher(QUICK.into())).edit.insert("not sent yet");
+
+    open(&mut s, "host-b");
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID, "this computer stays until the grant is here");
+    let (seq, generation) = (s.troupe_connect.switch_seq, s.troupe_connect.model.sign_in_generation);
+    s.troupe_connect_control_replied(
+        ConnectControlAsk::MintHostGrant { seq, host_id: "host-b".into(), generation },
+        Ok(serde_json::json!({ "grant": "connect_grant_jwt" })),
+    );
+    s.tick_parked(2.0);
+
+    assert_eq!(s.host_switcher.active_host_id, "host-b");
+    assert_eq!(s.session.race_host.as_deref(), Some("host-b"), "a new link, which the grant can sign in");
+    assert!(!s.is_offline_host_screen(), "a first sign-in, not a computer that was lost");
+    assert_eq!(launcher_text(&s, QUICK), "not sent yet");
+}
+
+#[test]
+fn opening_this_computer_from_another_shows_it_again() {
+    let mut s = with_host_b_live();
+    let local_projects = project_ids(&s);
+    s.troupe_connect.orig_local_host_id = Some("host-self".into());
+    s.session.status = client::link::Status::Live;
+    s.switch_host("host-b");
+
+    open(&mut s, "host-self");
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert_eq!(project_ids(&s), local_projects);
+    assert_eq!(s.fleet.parked.keys().collect::<Vec<_>>(), vec!["host-b"]);
+}
+
 #[test]
 fn a_parked_host_starts_with_the_windows_notification_preference() {
     let mut s = shown(LOCAL_HOST_ID);
@@ -514,7 +646,7 @@ fn a_desktops_startup_health_identity_skips_its_own_saved_record() {
 fn a_shown_remotes_status_never_replaces_this_desktops_seeded_id() {
     let mut s = desktop_with_own_record();
     s.start_saved_hosts(Some("host-self".into()));
-    // Remote access "Open" shows host-b while the active id stays local.
+    s.switch_host("host-b");
     let mut status = crate::settings_troupe_connect_tests::sample_host_status("https://connect.usetroupe.dev");
     status.host_id = "host-b".into();
     s.troupe_connect.model.host_status = Some(status);

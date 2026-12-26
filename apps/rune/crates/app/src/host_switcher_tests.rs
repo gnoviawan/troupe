@@ -230,6 +230,18 @@ fn selecting_the_other_host_switches_exactly_once_without_killing_ptys() {
 }
 
 #[test]
+fn the_offline_screen_shows_toasts() {
+    let (mut s, _store) = seeded_state(false, "host-alpha");
+    s.session.projects.store.is_loaded = false;
+    s.session.status = Status::Stopped;
+    s.toast_error("The chat launch timed out and was not started.", "");
+    let rt = runtime_with(s, (1280.0, 800.0));
+
+    assert!(present(&rt, "offline-host-screen"));
+    assert!(texts(&rt).iter().any(|t| t == "The chat launch timed out and was not started."));
+}
+
+#[test]
 fn offline_host_shows_literal_banner_reconnect_state_and_cached_chats() {
     let (mut s, _store) = seeded_state(false, "host-alpha");
     s.session.projects.store.is_loaded = false;
