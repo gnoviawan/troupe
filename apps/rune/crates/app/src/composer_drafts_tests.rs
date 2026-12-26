@@ -97,6 +97,7 @@ fn quick_chat() -> (State, Host) {
         worktree: None,
         handoff: None,
         replaces: None,
+        saved: None,
     };
     assert!(launch.quick());
     s.install_launched_chat("quick-1", "agent-1", &launch);

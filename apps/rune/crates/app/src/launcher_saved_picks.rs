@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::State;
 use crate::composer::Host;
 use crate::controls::{SavedPicks, merge_picks};
+use crate::launch::SavedAtSend;
 
 /// A launch's picks held until its agent's saved picks are read.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +72,8 @@ impl State {
     /// and its first prompt with it.
     pub(crate) fn apply_launch_picks(&mut self, request: u64, saved: Option<&Value>, pending: Option<Value>) {
         let Some(session_id) = self.session.composer.launch_holds.get(&request).map(|h| h.session_id.clone()) else { return };
+        let starts_with = merge_picks(saved.unwrap_or(&Value::Null), pending.as_ref().unwrap_or(&Value::Null));
+        self.acp_step(Event::ChatStartsWith(session_id.clone(), starts_with));
         let pending = pending.and_then(|picks| {
             serde_json::from_value(picks).map_err(|e| log::warn!("[launch] unreadable launcher picks: {e}")).ok()
         });
@@ -88,6 +91,16 @@ impl State {
         self.acp_step(Event::ApplyPendingLauncherOptions(session_id, picks, request));
     }
 
+    /// The agent's saved picks as they are now, for a launch that is being sent.
+    pub(crate) fn saved_at_send(&self, config_id: &str) -> SavedAtSend {
+        match self.session.chat.saved_picks.get(config_id) {
+            Some(SavedPicks::Read(saved)) => SavedAtSend::Record(Some(saved.clone())),
+            Some(SavedPicks::Reading(queued)) => SavedAtSend::Queued(queued.len()),
+            Some(SavedPicks::Unread(queued)) => SavedAtSend::Record(over(None, queued, usize::MAX)),
+            None => SavedAtSend::Record(None),
+        }
+    }
+
     /// The agent's saved record. While it can't be read, the first `made` picks that wait to be
     /// saved: what the user picked is known even then.
     pub(crate) fn saved_picks_of(&self, config_id: &str, made: usize) -> Option<Value> {
@@ -100,6 +113,11 @@ impl State {
     /// A config's saved picks were read (`record`), or the read failed: the launches holding
     /// their picks for it apply them now, each with the picks of `queued` made before it.
     pub(crate) fn launch_saved_picks_landed(&mut self, config_id: &str, record: Option<&Value>, queued: &[Value]) {
+        if let Some(launch) = self.session.composer.launching.as_mut().filter(|launch| launch.config_id == config_id)
+            && let Some(SavedAtSend::Queued(made)) = launch.saved
+        {
+            launch.saved = Some(SavedAtSend::Record(over(record, queued, made)));
+        }
         let waiting: Vec<(u64, crate::launcher_saved_picks::AwaitingSaved)> = self
             .session.composer
             .launch_holds

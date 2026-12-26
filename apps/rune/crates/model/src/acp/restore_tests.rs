@@ -230,6 +230,34 @@ fn a_chat_is_put_back_to_what_was_picked_in_it() {
     }
 }
 
+/// The agent's record can't be read at first: the chat doesn't take that for "nothing saved".
+#[test]
+fn a_record_that_could_not_be_read_is_read_again() {
+    let options = json!([select("effort", "thought_level", "low", &["low", "high"])]);
+    let update = || event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": options } }));
+    let read = |fx: &[Effect]| find(fx, |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("the record is read");
+    let mut state = chat(Value::Null, options.clone());
+    let first = read(&apply(&mut state, update()));
+    assert_eq!(sets(&apply(&mut state, Event::ComposerOptionsUnread(first))), Vec::<String>::new());
+    let second = read(&apply(&mut state, update()));
+    let healed = apply(&mut state, Event::ComposerOptionsRead(second, json!({ "configValues": { "effort": "high" } })));
+    assert_eq!(sets(&healed), ["effort=\"high\""]);
+}
+
+/// The launch's effort is the one the chat has already, so nothing is set. An older one saved for
+/// the same model doesn't replace it.
+#[test]
+fn a_launchs_effort_stands_over_an_older_one_saved_for_its_model() {
+    let options = json!([select("model", "model", "m1", &["m1", "m2"]), select("effort", "thought_level", "high", &["low", "high"])]);
+    let mut state = chat(Value::Null, options.clone());
+    let picks = serde_json::from_value(json!({ "modelId": "m1", "configValues": { "effort": "high" } })).expect("picks");
+    apply(&mut state, Event::ApplyPendingLauncherOptions("s1".into(), Some(picks), 7));
+    let fx = apply(&mut state, event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": options } })));
+    let read = find(&fx, |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("the record is read");
+    let saved = json!({ "modelId": "m1", "modelValues": { "m1": { "effort": "low" } } });
+    assert_eq!(sets(&apply(&mut state, Event::ComposerOptionsRead(read, saved))), Vec::<String>::new());
+}
+
 #[test]
 fn a_legacy_model_switch_from_the_host_is_not_healed_back() {
     let mut state = native();

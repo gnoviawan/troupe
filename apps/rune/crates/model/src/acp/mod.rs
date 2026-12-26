@@ -711,6 +711,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
                 state.on_composer_options_read(run, saved, &mut fx);
             }
         }
+        Event::ComposerOptionsUnread(read) => {
+            if let Effect::ReadComposerOptions { run, .. } = read {
+                state.on_composer_options_unread(run, &mut fx);
+            }
+        }
         Event::ReadvertiseWaitOver(run) => state.poll_readvertise(Some(run), &mut fx),
         Event::SpawnAgent(config, project_id, session_id) => {
             state.spawn_agent(config, Some(project_id), session_id, None, &mut fx);
@@ -723,6 +728,11 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             state.claim_prepared_chat(&key, &project_id, request, &mut fx);
         }
         Event::AgentSwitch(event, seq) => state.on_agent_switch(event, seq, env),
+        Event::ChatStartsWith(session_id, record) => {
+            state.book.own_options.starts_with(&session_id, &record);
+            state.heal_again(&session_id);
+        }
+        Event::AbandonLauncherPicks(request) => state.abandon_launcher_picks(request),
         Event::ApplyPendingLauncherOptions(session_id, picks, request) => {
             let by = launcher_options::LauncherCaller::Action(request);
             state.apply_pending_launcher_options(session_id, picks, by, &mut fx);

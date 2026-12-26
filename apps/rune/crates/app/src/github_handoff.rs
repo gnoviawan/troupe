@@ -374,6 +374,7 @@ impl State {
             worktree: None,
             handoff: Some(Box::new(handoff)),
             replaces: None,
+            saved: None,
         };
         self.session.composer.launch_chats = None;
         self.session.composer.launching = Some(launch);

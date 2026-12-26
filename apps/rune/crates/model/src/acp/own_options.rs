@@ -69,6 +69,12 @@ impl OwnOptions {
         own.record.get_or_insert_with(|| merge_picks(saved, &own.picked)).clone()
     }
 
+    /// The chat was sent with `record`: what it read before, as a warm session, no longer counts.
+    pub(crate) fn starts_with(&mut self, session_id: &str, record: &Value) {
+        let own = Own { record: Some(merge_picks(&Value::Null, record)), picked: Value::Null };
+        self.0.insert(session_id.to_owned(), own);
+    }
+
     pub(crate) fn forget(&mut self, session_id: &str) {
         self.0.remove(session_id);
     }

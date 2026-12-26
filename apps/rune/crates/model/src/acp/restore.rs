@@ -368,6 +368,16 @@ impl State {
         }
     }
 
+    /// The saved record could not be read: a pick goes on without it, and a heal ends. The next
+    /// one reads it again, as the chat doesn't know yet what it started with.
+    pub(crate) fn on_composer_options_unread(&mut self, run: RunId, fx: &mut Vec<Effect>) {
+        match self.book.runs.get(&run).map(|entry| &entry.kind) {
+            Some(Kind::Pick { .. }) => self.on_composer_options_read(run, Value::Null, fx),
+            Some(Kind::Heal { .. }) => self.finish_run(run, fx),
+            None => {}
+        }
+    }
+
     /// A set command a run sent settled: `failure` is the error message it
     /// failed with.
     pub(crate) fn on_run_command(

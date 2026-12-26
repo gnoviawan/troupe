@@ -155,7 +155,16 @@ impl State {
         fx: &mut Vec<Effect>,
     ) {
         if let Some(picks) = &picks {
-            let patch = json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values });
+            let mut patch = json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values });
+            // Effort and the like also belong to the model, whose own saved values would win.
+            let model = picks.model_id.clone().filter(|id| !id.is_empty()).or_else(|| self.current_model(&session_id));
+            let options = self.sessions.get(&session_id).map(config_options).unwrap_or_default();
+            let scoped = super::switch::scoped_values(&picks.config_values.clone().unwrap_or_default(), options);
+            if let Some(model) = model
+                && !scoped.is_empty()
+            {
+                patch["modelValues"] = json!({ model: scoped });
+            }
             self.book.own_options.picked(&session_id, &patch);
         }
         if self.healing(&session_id) {
@@ -192,6 +201,12 @@ impl State {
             }
             _ => self.launcher_model(run, fx),
         }
+    }
+
+    pub(crate) fn abandon_launcher_picks(&mut self, request: RequestId) {
+        let by = LauncherCaller::Action(request);
+        self.book.launcher_waiting.retain(|(.., caller)| *caller != by);
+        self.book.launchers.retain(|_, run| run.by != by);
     }
 
     /// A set command the run sent settled; `failure` is its error message.

@@ -411,6 +411,7 @@ fn a_locked_composer_drops_its_drop_target_and_a_gone_attachment_closes_the_view
         cwd: "/w/alpha".into(),
         config_id: "cfg".into(),
         send: ui::composer::Send::Text { text: "hi".into() },
+        saved: None,
     });
     s.attach_tick();
     assert!(!s.draft(&launcher).is_some_and(|d| d.drop_active), "a launching composer shows no drop target");
@@ -432,6 +433,7 @@ fn a_disabled_phone_tile_never_opens_the_picker() {
             cwd: "/w/alpha".into(),
             config_id: "cfg".into(),
             send: ui::composer::Send::Text { text: "hi".into() },
+            saved: None,
         });
         true
     });
@@ -462,6 +464,7 @@ fn a_launch_with_an_embedded_file_for_an_agent_that_embeds_nothing_keeps_the_dra
             wire: vec![json!({ "type": "resource", "resource": { "uri": "attachment:///a.md", "mimeType": "text/markdown", "text": "hi" } })],
             display: None,
         },
+        saved: None,
     });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": true } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(s.session.composer.launching.is_none());
@@ -552,7 +555,7 @@ fn a_desktop_launch_for_an_agent_without_images_links_the_images_by_path() {
     s.attach_files(&host, vec![ReadFile { name: "shot.png".into(), mime: Some("image/png".into()), size: 3, bytes: vec![1, 2, 3] }]);
     let send = ui::composer::compose(&Default::default(), &[], None, &staged(&s, &host)).ok().flatten().expect("a send");
     s.session.composer.launching =
-        Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send });
+        Some(crate::launch::Launch { project_id: "p-a".into(), pane: None, spawn: serde_json::Value::Null, worktree_progress: None, worktree: None, handoff: None, replaces: None, cwd: "/w/alpha".into(), config_id: "cfg".into(), send, saved: None });
     s.launch_spawned(Ok(Some(json!({ "agentId": "agent-9", "capabilities": { "promptCapabilities": { "image": false } }, "authMethods": [], "hostAuthReady": false }))));
     assert!(toasts(&s).is_empty(), "no refusal: {:?}", toasts(&s));
     let launch = s.session.composer.launching.clone().expect("the launch goes on");

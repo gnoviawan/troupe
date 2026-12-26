@@ -38,11 +38,13 @@ export const composerOptionQueues = new Map<string, Promise<void>>()
  */
 const unflushedRecords = new Map<string, PersistedComposerOptions>()
 
-async function readRecord(key: string): Promise<PersistedComposerOptions | null> {
+/** `null`: nothing is saved; `undefined`: the record could not be read. */
+async function readRecord(key: string): Promise<PersistedComposerOptions | null | undefined> {
   const unflushed = unflushedRecords.get(key)
   if (unflushed) return unflushed
   const result = await persistenceApi.read<PersistedComposerOptions>(key)
-  return result.success ? (result.data ?? null) : null
+  if (result.success) return result.data ?? null
+  return result.code === 'KEY_NOT_FOUND' ? null : undefined
 }
 
 function warnPersistFailure(configId: string, err: unknown): void {
@@ -143,10 +145,13 @@ export function persistComposerOptions(
   })
 }
 
-/** The saved record for an agent config, including queued and unflushed picks. */
+/**
+ * The saved record for an agent config, including queued and unflushed picks;
+ * `undefined` when it could not be read.
+ */
 export async function readComposerOptions(
   configId: string
-): Promise<PersistedComposerOptions | null> {
+): Promise<PersistedComposerOptions | null | undefined> {
   const key = PersistenceKeys.lastComposerOptions(configId)
   const queued = composerOptionQueues.get(key)
   if (queued) await queued.catch(() => {})

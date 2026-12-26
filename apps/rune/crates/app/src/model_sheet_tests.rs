@@ -47,6 +47,7 @@ fn phone_chat_on(claude: &str) -> Runtime<State> {
             config_id: claude.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat("chat-1", "agent-1", &launch);
         // As `launch_created` records a launched chat.

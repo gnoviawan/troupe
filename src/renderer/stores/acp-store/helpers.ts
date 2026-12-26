@@ -1810,9 +1810,13 @@ export async function reapplyPersistedComposerOptions(
   let baseline = optionValueBaseline(session)
   const modelAtReadStart = currentSessionModel(session)
   try {
-    const saved =
-      ownComposerOptions(sessionId) ??
-      startOwnOptions(sessionId, await readComposerOptions(configId))
+    let saved = ownComposerOptions(sessionId)
+    if (!saved) {
+      const record = await readComposerOptions(configId)
+      // Unread, not empty: the next heal reads it again.
+      if (record === undefined) return
+      saved = startOwnOptions(sessionId, record)
+    }
     if (latestModelPick.has(sessionId)) return
     const live = get().sessions[sessionId]
     const current = currentSessionModel(live)

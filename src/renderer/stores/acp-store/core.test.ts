@@ -614,6 +614,8 @@ describe('acp-store', () => {
 describe('reapplyPersistedComposerOptions (#1486/#1479)', () => {
   beforeEach(() => {
     _resetComposerSessionsForTesting()
+    // An agent another test left running would ask for a second heal.
+    useAcpStore.setState({ configToLiveAgent: {} })
     vi.mocked(invoke).mockClear()
     mockPersistenceApi.read.mockReset()
     mockPersistenceApi.read.mockResolvedValue({ success: false })

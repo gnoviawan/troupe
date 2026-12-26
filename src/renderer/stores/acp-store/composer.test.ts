@@ -250,7 +250,9 @@ describe('acp-store: composer-selection persistence', () => {
     // This client's saved record still holds the model before the switch.
     const stored: Record<string, unknown> = { 'agents/composer-options/cfg-1': { modelId: 'm1' } }
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -307,7 +309,9 @@ describe('acp-store: composer-selection persistence', () => {
     }))
     const stored: Record<string, unknown> = { 'agents/composer-options/cfg-1': { modelId: 'm1' } }
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -995,7 +999,9 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     mockPersistenceApi.read.mockReset()
     mockPersistenceApi.writeDebounced.mockReset()
     mockPersistenceApi.read.mockImplementation(async (key: string) =>
-      key in stored ? { success: true, data: stored[key] } : { success: false }
+      key in stored
+        ? { success: true, data: stored[key] }
+        : { success: false, code: 'KEY_NOT_FOUND' }
     )
     mockPersistenceApi.writeDebounced.mockImplementation(async (key: string, data: unknown) => {
       stored[key] = data
@@ -1426,6 +1432,27 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(stored[RECORD_KEY]).toEqual({ modelId: 'sonnet' })
     await reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
     expect(wire).toEqual(['effort=low'])
+  })
+
+  it('a record that could not be read is read again by the next heal', async () => {
+    seedChat('s1', 'opus', 'medium')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'high' } } }
+    const heal = () => reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    mockPersistenceApi.read.mockResolvedValueOnce({ success: false, code: 'NETWORK_ERROR' })
+    await heal()
+    expect(wire).toEqual([])
+    await heal()
+    expect(wire).toEqual(['effort=high'])
+  })
+
+  it("a launch's effort stands over an older one saved for its model", async () => {
+    seedChat('s1', 'opus', 'high')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'low' } } }
+    await useAcpStore
+      .getState()
+      .applyPendingLauncherOptions('s1', { modelId: 'opus', configValues: { effort: 'high' } })
+    await reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    expect(wire).toEqual([])
   })
 
   it('a launch waits for a heal that is moving the chat to another model', async () => {

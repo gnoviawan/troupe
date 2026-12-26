@@ -56,7 +56,7 @@ fn single(key: &str, value: Value) -> Value {
 }
 
 impl State {
-    fn current_model(&self, session_id: &str) -> Option<String> {
+    pub(super) fn current_model(&self, session_id: &str) -> Option<String> {
         self.sessions
             .get(session_id)
             .and_then(model_snapshot)

@@ -1,6 +1,7 @@
 //! The model a new chat starts on, against a host that carries calls out in order and answers
-//! them in any order: the first message
-//! runs on the model picked last, else on the agent's saved one, else on its default.
+//! them in any order: the first message runs on the model picked on the launcher, else on the one
+//! it shows, else on the one picked last in any chat of the agent, else on the saved one, else on
+//! the agent's default.
 
 use std::collections::BTreeMap;
 
@@ -23,6 +24,8 @@ const MODELS: [&str; 3] = ["sonnet", "opus", "haiku"];
 enum Step {
     /// The user picks a model on the launcher.
     Pick(usize),
+    /// A model is picked in another chat of the agent, at any moment.
+    Elsewhere(usize),
     /// The user sends the launcher's draft.
     Send,
     /// The host answers one of the calls it carried out.
@@ -34,6 +37,7 @@ enum Step {
 fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         2 => (0..MODELS.len()).prop_map(Step::Pick),
+        1 => (0..MODELS.len()).prop_map(Step::Elsewhere),
         2 => Just(Step::Send),
         6 => (any::<Index>(), prop::bool::weighted(0.9)).prop_map(|(which, ok)| Step::Answer { which, ok }),
         3 => Just(Step::Frame),
@@ -62,6 +66,8 @@ struct World {
     /// A read of them failed.
     read_failed: bool,
     picked: Option<String>,
+    /// Picked on the launcher since the last Send.
+    own: Option<String>,
     /// Each chat's model, by session.
     models: BTreeMap<String, String>,
     started: usize,
@@ -81,6 +87,7 @@ impl World {
             saved: saved.map(|at| json!({ "modelId": MODELS[at] })),
             read_failed: false,
             picked: None,
+            own: None,
             models: BTreeMap::new(),
             started: 0,
             sent: Vec::new(),
@@ -88,6 +95,10 @@ impl World {
         world.seen = world.s.session.sync.sent.len();
         world.open();
         world
+    }
+
+    fn saved_model(&self) -> Option<String> {
+        self.saved.as_ref()?["modelId"].as_str().map(str::to_owned)
     }
 
     fn open(&mut self) {
@@ -189,15 +200,22 @@ impl World {
                 let act = SelectorAct::PickModel { config_id: None, model_id: model.into(), values: None };
                 self.s.selector_act(&self.host.clone(), act, &mut rune::Tx::default());
                 self.picked = Some(model.into());
+                self.own = Some(model.into());
+            }
+            Step::Elsewhere(at) => {
+                let model = MODELS[*at];
+                self.s.save_picks("cfg-a".into(), json!({ "modelId": model }));
+                self.picked = Some(model.into());
             }
             Step::Send => {
                 if self.s.session.composer.launching.is_some() {
                     return;
                 }
                 self.open();
-                let saved = self.saved.as_ref().and_then(|saved| saved["modelId"].as_str()).map(str::to_owned);
-                let models = match (&self.picked, saved) {
-                    (Some(picked), _) => vec![picked.clone()],
+                let saved = self.saved_model();
+                let shown = self.s.session.composer.selector.launcher_picks.get(&self.host).and_then(|(_, picks)| picks["modelId"].as_str());
+                let models = match (self.own.take().or_else(|| shown.map(str::to_owned)).or_else(|| self.picked.clone()), saved) {
+                    (Some(picked), _) => vec![picked],
                     (None, Some(saved)) if self.read_failed => vec![saved, "sonnet".into()],
                     (None, saved) => vec![saved.unwrap_or_else(|| "sonnet".into())],
                 };
@@ -276,4 +294,93 @@ fn a_pick_counts_when_the_saved_record_cannot_be_read() {
     world.settle().unwrap();
     let ran: Vec<&str> = world.sent.iter().map(|sent| sent.ran_on[0].1.as_str()).collect();
     assert_eq!(ran, ["opus", "opus"]);
+}
+
+/// Another chat of the agent gets another model between Send and the start of the sent chat, and
+/// the saved picks can't be read: that pick is not for the sent chat.
+#[test]
+fn a_pick_in_another_chat_after_send_does_not_reach_the_sent_chat() {
+    for readable in [true, false] {
+        let mut world = World::new(true, None);
+        world.step(&Step::Send);
+        assert_eq!(world.calls[0].1, WsRequestType::StoreRead);
+        world.step(&Step::Elsewhere(1));
+        if readable {
+            // Read before the chat exists.
+            world.answer(0, true);
+        } else {
+            world.answer(1, true);
+            world.answer(1, true);
+            world.answer(0, false);
+        }
+        world.settle().unwrap();
+        assert_eq!(world.sent[0].ran_on[0].1, "sonnet", "readable: {readable}");
+        assert_eq!(world.models[&world.sent[0].ran_on[0].0], "sonnet");
+    }
+}
+
+/// The agent never confirms the switch of a warm chat, and the wait for it runs out: the message
+/// goes, and the picks held behind that switch don't follow it later.
+#[test]
+fn picks_held_too_long_do_not_follow_the_message() {
+    let mut world = World::new(false, Some(1));
+    for _ in 0..6 {
+        world.step(&Step::Frame);
+        if world.calls.iter().any(|(_, kind, _)| *kind == WsRequestType::SetModel) {
+            break;
+        }
+        world.answer(0, true);
+    }
+    let switch = world.calls.iter().position(|(_, kind, _)| *kind == WsRequestType::SetModel).expect("the warm chat is switched");
+    let switch = world.calls.remove(switch).0;
+    world.step(&Step::Pick(2));
+    world.step(&Step::Send);
+    for at in [40.0, 80.0, 120.0] {
+        world.s.now += at;
+        let now = world.s.now;
+        world.s.launch_holds_tick(now);
+        world.collect();
+    }
+    let (chat, _) = world.sent[0].ran_on.first().cloned().expect("the message went after the wait");
+    let before = world.models[&chat].clone();
+    world.s.apply(Output::Reply { call: switch, result: Ok(None) });
+    world.collect();
+    world.settle().unwrap();
+    assert_eq!(world.models[&chat], before, "nothing changes the chat that runs");
+}
+
+/// A warm chat is sent while it reads the agent's record, that read fails, and another model is
+/// picked for the next chat: the sent one doesn't find it when it reads again.
+#[test]
+fn a_sent_chat_does_not_read_a_later_pick() {
+    let mut world = World::new(false, None);
+    world.answer(0, true);
+    world.step(&Step::Frame);
+    world.answer(0, true);
+    world.answer(0, true);
+    assert_eq!(world.calls[0].1, WsRequestType::StoreRead, "the warm chat reads the record");
+    world.step(&Step::Send);
+    world.step(&Step::Pick(1));
+    world.answer(0, false);
+    world.settle().unwrap();
+    let (chat, model) = &world.sent[0].ran_on[0];
+    assert_eq!((model.as_str(), world.models[chat].as_str()), ("sonnet", "sonnet"));
+}
+
+/// The record a warm chat starts from can't be read. Its agent sent options again meanwhile, so
+/// it is read again.
+#[test]
+fn a_record_that_could_not_be_read_is_asked_for_again() {
+    let mut world = World::new(false, Some(1));
+    world.answer(0, true);
+    world.step(&Step::Frame);
+    world.answer(0, true);
+    world.answer(0, true);
+    assert_eq!(world.calls.len(), 1);
+    assert_eq!(world.calls[0].1, WsRequestType::StoreRead, "the warm chat reads the record");
+    world.answer(0, false);
+    let chat = world.models.keys().next().expect("the warm chat").clone();
+    assert_eq!(world.calls.first().map(|call| call.1), Some(WsRequestType::StoreRead));
+    world.settle().unwrap();
+    assert_eq!(world.models[&chat], "opus", "the saved model");
 }

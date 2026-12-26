@@ -146,7 +146,7 @@ impl State {
             Ok(reply) => stored_value(reply).unwrap_or(Value::Null),
             Err(e) => {
                 log::warn!("[chat] reading the saved composer picks failed: {}", e.code);
-                Value::Null
+                return self.acp_step(Event::ComposerOptionsUnread(effect));
             }
         };
         self.acp_step(Event::ComposerOptionsRead(effect, saved));

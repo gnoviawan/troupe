@@ -18,7 +18,12 @@ import { logFrontendError } from '@/lib/log-api'
 import { QUICK_CHAT_AGENT_CWD } from '../../acp-reuse-keys'
 import { pendingRestartVersionsAfterSpawn } from '../../agent-update-orchestration'
 import { dropPromptQueueForSession } from '../../prompt-queue-orchestration'
-import { isScopedOption, noteOwnPick, userPickedDuringRestore } from '../composer-options'
+import {
+  isScopedOption,
+  modelValuesPatch,
+  noteOwnPick,
+  userPickedDuringRestore
+} from '../composer-options'
 import {
   applyingLaunch,
   cacheOptionsFromSession,
@@ -796,7 +801,13 @@ export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState>
     noteOwnPick(sessionId, {
       modelId: pending.modelId,
       modeId: pending.modeId,
-      configValues: pending.configValues
+      configValues: pending.configValues,
+      // Effort and the like also belong to the model, whose own saved values would win.
+      ...modelValuesPatch(
+        pending.modelId ?? currentSessionModel(session),
+        pending.configValues,
+        session.configOptions
+      )
     })
     await settleReapply(sessionId)
     await applyingLaunch(get, sessionId, () => setLauncherOptions(get, sessionId, pending, false))
