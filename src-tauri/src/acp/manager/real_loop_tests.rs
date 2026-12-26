@@ -39,20 +39,36 @@ def chunk(text, sid="mock-1"):
 # does. If one with ".late" does, a switch of the mode writes that ".seen" and is
 # answered after the next switch. MOCK_SET_MODE_AS="<id>=<id>" goes to the
 # second mode when asked for the first, and says so. MOCK_AUTO_APPROVE is the
-# value of an option of that kind. MOCK_EFFORT="<start>;<id>,<id>" offers an
-# effort option every new process starts at <start>, also for a chat it
-# resumes; MOCK_EFFORT_FAIL=1 refuses to set it.
+# value an option of that kind starts with. MOCK_EFFORT="<start>;<id>,<id>"
+# offers an effort option every new process starts at <start>, also for a chat
+# it resumes; MOCK_EFFORT_FAIL=1 refuses to set it. MOCK_MODEL does the same for
+# the model, after it in the list. While the file MOCK_AUTO_APPROVE_FAIL exists
+# no switch of auto_approve is taken. With MOCK_RESUME_RESETS=1 a resumed session
+# starts with the first mode and those values again, and while the file
+# MOCK_RESUME_FAIL exists it does not resume. With MOCK_RESUME_LATE=1 it answers
+# the first resume a second after the next one. With MOCK_REQUEST_LOG each
+# request that opens a session, or sets its mode or an option, is added to that
+# file, one per line.
 mode, _, offered = os.environ.get("MOCK_MODES", "").partition(";")
+start_mode, auto_approve = mode, os.environ.get("MOCK_AUTO_APPROVE")
 closes = []
 offered = [m for m in offered.split(",") if m]
 
 effort, _, efforts = os.environ.get("MOCK_EFFORT", "").partition(";")
+model, _, models = os.environ.get("MOCK_MODEL", "").partition(";")
+start_effort, start_model = effort, model
 
 def controls():
-    if efforts:
-        return {"configOptions": [{
-            "id": "effort", "name": "Effort", "category": "thought_level", "type": "select",
-            "currentValue": effort, "options": [{"value": e, "name": e} for e in efforts.split(",")]}]}
+    found = mode_controls()
+    for id, category, value, values in (
+            ("effort", "thought_level", effort, efforts), ("model", "model", model, models)):
+        if values:
+            found["configOptions"] = found.get("configOptions", []) + [{
+                "id": id, "name": id.title(), "category": category, "type": "select",
+                "currentValue": value, "options": [{"value": v, "name": v} for v in values.split(",")]}]
+    return found
+
+def mode_controls():
     if not offered:
         return {}
     by_option = {"configOptions": [{
@@ -60,11 +76,10 @@ def controls():
         "currentValue": mode, "options": [{"value": m, "name": m} for m in offered]}]}
     by_mode = {"modes": {"currentModeId": mode,
                          "availableModes": [{"id": m, "name": m} for m in offered]}}
-    if "MOCK_AUTO_APPROVE" in os.environ:
-        value = os.environ["MOCK_AUTO_APPROVE"]
+    if auto_approve is not None:
         by_mode["configOptions"] = [{
             "id": "auto_approve", "name": "Auto-approve", "type": "select",
-            "currentValue": value, "options": [{"value": v, "name": v} for v in ("true", "false")]}]
+            "currentValue": auto_approve, "options": [{"value": v, "name": v} for v in ("true", "false")]}]
     kind = os.environ.get("MOCK_MODE_OPTION")
     return by_option if kind == "1" else dict(by_mode, **by_option) if kind == "both" else by_mode
 
@@ -73,6 +88,8 @@ late = None
 auth = None
 client_caps = {}
 sessions = 0
+late_resumes = []
+resumes_late = os.environ.get("MOCK_RESUME_LATE") == "1"
 elicit_prompt = None
 for line in sys.stdin:
     line = line.strip()
@@ -80,6 +97,11 @@ for line in sys.stdin:
         continue
     msg = json.loads(line)
     method, rid = msg.get("method"), msg.get("id")
+    if "MOCK_REQUEST_LOG" in os.environ and method in (
+            "session/new", "session/load", "session/resume",
+            "session/set_mode", "session/set_config_option"):
+        with open(os.environ["MOCK_REQUEST_LOG"], "a") as requests:
+            requests.write(json.dumps({"method": method, "params": msg["params"]}) + "\n")
     if method is None and rid == 950:
         # Codex device-code sign-in: accept waits for the login, then
         # completes the elicitation and resolves authenticate.
@@ -114,6 +136,16 @@ for line in sys.stdin:
         ids = os.environ.get("MOCK_SESSION_IDS")
         sid = str(uuid.uuid4()) if ids == "unique" else "mock-%d" % sessions if ids == "1" else "mock-1"
         send({"jsonrpc": "2.0", "id": rid, "result": dict(controls(), sessionId=sid)})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "auto_approve":
+        if os.path.exists(os.environ.get("MOCK_AUTO_APPROVE_FAIL", "")):
+            send({"jsonrpc": "2.0", "id": rid,
+                  "error": {"code": -32603, "message": "mock auto-approve refused"}})
+        else:
+            auto_approve = msg["params"]["value"]
+            send({"jsonrpc": "2.0", "id": rid, "result": dict({"configOptions": []}, **controls())})
+    elif method == "session/set_config_option" and msg["params"].get("configId") == "model":
+        model = msg["params"]["value"]
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method == "session/set_config_option" and msg["params"].get("configId") == "effort":
         if os.environ.get("MOCK_EFFORT_FAIL") == "1":
             send({"jsonrpc": "2.0", "id": rid,
@@ -176,13 +208,14 @@ for line in sys.stdin:
             # Ends the turn, then keeps working with no prompt open.
             send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
             time.sleep(0.3)
-            chunk("on my own")
+            chunk("on my own", msg["params"]["sessionId"])
         elif text == "background":
             # Claude Code's run_in_background: the call completes without
             # terminal_exit, which arrives after the turn ended.
             def tool(update):
                 send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                    "sessionId": "mock-1", "update": dict(update, toolCallId="bg-1")}})
+                    "sessionId": msg["params"]["sessionId"],
+                    "update": dict(update, toolCallId="bg-1")}})
             tool({"sessionUpdate": "tool_call", "status": "pending", "title": "Terminal",
                   "kind": "execute", "_meta": {"terminal_info": {"terminal_id": "bg-1"}}})
             tool({"sessionUpdate": "tool_call_update",
@@ -197,7 +230,7 @@ for line in sys.stdin:
             # running, or a Claude Bash call waiting on its permission.
             status = "pending" if text == "ask-shell" else "in_progress"
             send({"jsonrpc": "2.0", "method": "session/update", "params": {
-                "sessionId": "mock-1", "update": {
+                "sessionId": msg["params"]["sessionId"], "update": {
                     "sessionUpdate": "tool_call", "toolCallId": "sh-1", "status": status,
                     "title": "npm run watch", "kind": "execute",
                     "rawInput": {"command": "npm run watch"},
@@ -375,8 +408,21 @@ for line in sys.stdin:
         if os.environ.get("MOCK_CLOSE_HOLD") == "1":
             send({"jsonrpc": "2.0", "id": closes[0], "result": {}})
         send({"jsonrpc": "2.0", "id": rid, "result": {}})
-    elif method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1":
+    elif (method == "session/resume" and os.environ.get("MOCK_RESUME_OK") == "1"
+          and not os.path.exists(os.environ.get("MOCK_RESUME_FAIL", ""))):
+        if resumes_late:
+            resumes_late = False
+            late_resumes.append(rid)
+            continue
         time.sleep(float(os.environ.get("MOCK_RESUME_DELAY", "0")))
+        if os.environ.get("MOCK_RESUME_RESETS") == "1":
+            mode, auto_approve = start_mode, os.environ.get("MOCK_AUTO_APPROVE")
+            effort, model = start_effort, start_model
+        send({"jsonrpc": "2.0", "id": rid, "result": controls()})
+        if late_resumes:
+            time.sleep(1)
+            send({"jsonrpc": "2.0", "id": late_resumes.pop(), "result": controls()})
+    elif method == "session/load" and os.environ.get("MOCK_LOAD_OK") == "1":
         send({"jsonrpc": "2.0", "id": rid, "result": controls()})
     elif method in ("session/load", "session/resume"):
         send({"jsonrpc": "2.0", "id": rid,

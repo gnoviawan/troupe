@@ -30,6 +30,7 @@ use crate::acp::events::SessionModelState;
 use crate::acp::session_persistence::SessionRegistration;
 
 mod activity;
+mod ask_rules;
 mod background_commands;
 mod commands;
 mod drained;
@@ -43,6 +44,7 @@ mod turn_models;
 mod unprompted;
 pub(crate) use activity::ActivityClock;
 pub use activity::AgentActivity;
+pub(crate) use ask_rules::HeldReopen;
 pub use background_commands::{BackgroundCommandList, BackgroundCommandsSnapshot};
 pub(crate) use background_commands::{BackgroundCommands, TurnEnd};
 pub(crate) use drained::{
@@ -220,6 +222,10 @@ pub(crate) struct DriverState {
     quota_hits: quota_hits::QuotaHits,
     mode_switches: mode_switches::ModeSwitches,
     turn_models: turn_models::TurnModels,
+    /// What each session was opened to ask about.
+    ask_rules: HashMap<String, crate::acp::manager::AskRules>,
+    /// How many reopens of a live session are on their way (`HeldReopen`).
+    held_reopens: HashMap<String, usize>,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -752,6 +758,7 @@ impl DriverState {
     /// Forget a session's workspace root (on explicit close).
     pub(crate) fn remove_session_root(&mut self, session_id: &str) {
         self.session_roots.remove(session_id);
+        self.ask_rules.remove(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);

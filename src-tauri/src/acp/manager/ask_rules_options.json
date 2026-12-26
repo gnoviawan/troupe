@@ -1,0 +1,67 @@
+{
+  "noTimers": {
+    "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
+      "permissions": { "deny": ["CronCreate", "ScheduleWakeup"] }
+    }
+  },
+  "all": {
+    "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
+      "permissions": {
+        "ask": [
+          "Bash",
+          "PowerShell",
+          "Monitor",
+          "WebFetch",
+          "WebSearch",
+          "Workflow",
+          "Artifact",
+          "RemoteTrigger",
+          "Projects",
+          "ClaudeDesign",
+          "SendMessage",
+          "SendUserFile",
+          "SendFeedback",
+          "ShareOnboardingGuide",
+          "ExitWorktree",
+          "mcp__*",
+          "Edit",
+          "Write",
+          "NotebookEdit"
+        ],
+        "deny": ["CronCreate", "ScheduleWakeup"]
+      },
+      "sandbox": { "autoAllowBashIfSandboxed": false },
+      "disableAllHooks": true
+    }
+  },
+  "allButEdits": {
+    "settings": {
+      "env": { "CLAUDE_CODE_DISABLE_CRON": "1" },
+      "permissions": {
+        "ask": [
+          "Bash",
+          "PowerShell",
+          "Monitor",
+          "WebFetch",
+          "WebSearch",
+          "Workflow",
+          "Artifact",
+          "RemoteTrigger",
+          "Projects",
+          "ClaudeDesign",
+          "SendMessage",
+          "SendUserFile",
+          "SendFeedback",
+          "ShareOnboardingGuide",
+          "ExitWorktree",
+          "mcp__*"
+        ],
+        "deny": ["CronCreate", "ScheduleWakeup"]
+      },
+      "sandbox": { "autoAllowBashIfSandboxed": false },
+      "disableAllHooks": true
+    }
+  }
+}
