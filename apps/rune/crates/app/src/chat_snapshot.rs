@@ -38,6 +38,7 @@ impl State {
         // Before the fold, so a snapshot with no chat still holds the prompts.
         // The fold puts the pre-snapshot prompts back, so the host lists are applied again after.
         self.replay_pending_permissions(&session_id, pending_permissions.clone());
+        self.replay_pending_consents(&session_id, snapshot.pending_consents.clone());
         self.replay_pending_questions(&session_id, pending_questions.clone());
         self.replay_pending_elicitations(&session_id, pending_elicitations.clone());
         if !self.session.chat.acp.sessions.contains_key(&session_id) {

@@ -1048,6 +1048,7 @@ impl State {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
                 self.replay_pending_permissions(&reply.session_id, reply.pending_permissions);
+                self.replay_pending_consents(&reply.session_id, reply.pending_consents);
                 self.replay_pending_questions(&reply.session_id, reply.pending_questions);
                 self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }

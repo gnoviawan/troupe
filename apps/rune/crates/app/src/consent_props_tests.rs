@@ -28,7 +28,7 @@ enum Kind {
 }
 
 impl Kind {
-    /// The host's subscribe reply lists these.
+    /// Every host's subscribe reply lists these; an older one leaves the rest out.
     fn listed(self) -> bool {
         matches!(self, Kind::Approval | Kind::Question | Kind::Form)
     }
@@ -44,9 +44,9 @@ enum Step {
     Answer { refuse: bool },
     /// Another device answers, or the agent withdraws the request; this client may miss it.
     Close { which: Index, told: bool },
-    /// The host says what a chat waits for, in a subscribe reply or a snapshot. Its lists never
-    /// have browser or Computer Use requests.
-    Subscribe { chat: usize, snapshot: bool },
+    /// The host says what a chat waits for, in a subscribe reply or a snapshot. The
+    /// requests may close after it read them and before the reply is out.
+    Subscribe { chat: usize, snapshot: bool, overtaken: bool },
     /// Reconnect: the answers on the wire are lost, after the host took this many.
     ReplaceLink { taken: usize },
 }
@@ -59,14 +59,16 @@ fn step() -> impl Strategy<Value = Step> {
         4 => any::<Index>().prop_map(Step::Press),
         3 => prop::bool::weighted(0.25).prop_map(|refuse| Step::Answer { refuse }),
         2 => (any::<Index>(), told()).prop_map(|(which, told)| Step::Close { which, told }),
-        2 => (0..2usize, any::<bool>()).prop_map(|(chat, snapshot)| Step::Subscribe { chat, snapshot }),
+        2 => (0..2usize, any::<bool>(), prop::bool::weighted(0.2)).prop_map(|(chat, snapshot, overtaken)| Step::Subscribe { chat, snapshot, overtaken }),
         1 => (0..3usize).prop_map(|taken| Step::ReplaceLink { taken }),
     ]
 }
 
 struct World {
     s: State,
-    /// The browser and Computer Use requests this client missed: nothing brings them back.
+    /// Whether the host lists its browser and Computer Use requests; an older one doesn't.
+    lists_consents: bool,
+    /// Such requests of an older host that this client missed: nothing brings them back.
     missed: BTreeSet<String>,
     /// Every request so far: its kind, its chat and whether the host still waits.
     asked: BTreeMap<String, (Kind, usize, bool)>,
@@ -104,13 +106,13 @@ fn request(id: &str, kind: Kind, chat: usize) -> Value {
 }
 
 impl World {
-    fn new() -> World {
+    fn new(lists_consents: bool) -> World {
         let mut s = crate::tests::loaded();
         s.session.host = Some(Host::quiet());
         for chat in CHATS {
             s.install_chat(chat, json!({ "agentId": "agent-1", "turnActive": true, "projectId": "p-a", "cwd": "/w/alpha" }));
         }
-        World { seen: s.session.sync.sent.len(), s, missed: BTreeSet::new(), asked: BTreeMap::new(), told_closed: BTreeSet::new(), wire: VecDeque::new() }
+        World { seen: s.session.sync.sent.len(), s, lists_consents, missed: BTreeSet::new(), asked: BTreeMap::new(), told_closed: BTreeSet::new(), wire: VecDeque::new() }
     }
 
     fn event(&mut self, event: Value) {
@@ -159,16 +161,18 @@ impl World {
         Ok(())
     }
 
-    fn subscribe(&mut self, chat: usize, snapshot: bool) {
-        let mut open: BTreeMap<&str, Vec<Value>> = ["permissions", "questions", "forms"].map(|list| (list, Vec::new())).into();
+    /// The host reads its lists and replies; `overtaken` requests close in between.
+    fn subscribe(&mut self, chat: usize, snapshot: bool, overtaken: bool) {
+        let mut open: BTreeMap<&str, Vec<Value>> = ["permissions", "consents", "questions", "forms"].map(|list| (list, Vec::new())).into();
         for (id, (kind, of, waits)) in &self.asked {
-            if *of != chat || !kind.listed() {
+            if *of != chat || !(kind.listed() || self.lists_consents) {
                 continue;
             }
             if *waits {
                 let list = match kind {
                     Kind::Question => "questions",
                     Kind::Form => "forms",
+                    Kind::Browser | Kind::ComputerUse => "consents",
                     _ => "permissions",
                 };
                 open.get_mut(list).expect("a list").push(request(id, *kind, chat));
@@ -177,6 +181,13 @@ impl World {
             }
         }
         let (permissions, questions, forms) = (open.remove("permissions"), open.remove("questions"), open.remove("forms"));
+        let consents = open.remove("consents").filter(|_| self.lists_consents);
+        if overtaken {
+            let waiting: Vec<String> = self.asked.iter().filter(|(_, (kind, of, waits))| *of == chat && *waits && *kind != Kind::Form).map(|(id, _)| id.clone()).collect();
+            for id in waiting {
+                self.close(&id, true);
+            }
+        }
         self.s.apply(if snapshot {
             Output::Snapshot(SessionSnapshotEvent {
                 session_id: CHATS[chat].into(),
@@ -188,6 +199,7 @@ impl World {
                 pending_questions: questions,
                 pending_elicitations: forms,
                 pending_mcp_installs: None,
+                pending_consents: consents,
                 comu_state: None,
             })
         } else {
@@ -200,6 +212,7 @@ impl World {
                 pending_questions: questions,
                 pending_elicitations: forms,
                 pending_mcp_installs: None,
+                pending_consents: consents,
                 comu_state: None,
             })
         });
@@ -217,7 +230,7 @@ impl World {
                         _ => "_onPermissionRequest",
                     };
                     self.event(json!({ name: [request(&id, *kind, *chat), null] }));
-                } else if !kind.listed() {
+                } else if !kind.listed() && !self.lists_consents {
                     self.missed.insert(id);
                 }
             }
@@ -242,7 +255,7 @@ impl World {
                     self.close(&id, *told);
                 }
             }
-            Step::Subscribe { chat, snapshot } => self.subscribe(*chat, *snapshot),
+            Step::Subscribe { chat, snapshot, overtaken } => self.subscribe(*chat, *snapshot, *overtaken),
             Step::ReplaceLink { taken } => {
                 for (_, id) in std::mem::take(&mut self.wire).into_iter().take(*taken) {
                     self.asked.get_mut(&id).expect("a request").2 = false;
@@ -282,13 +295,14 @@ proptest! {
 
     /// Whatever is refused, lost or answered elsewhere: no card shows for a request this client
     /// knows is closed or has answered, a refused answer brings its card back, and in the end each request the host waits for has one,
-    /// unless the client never heard of it.
+    /// unless an older host asked for a consent the client never heard of.
     #[test]
     fn a_card_shows_while_the_host_waits_for_its_answer(
         steps in prop::collection::vec(step(), 1..40),
         snapshot in any::<bool>(),
+        lists_consents in prop::bool::weighted(0.8),
     ) {
-        let mut world = World::new();
+        let mut world = World::new(lists_consents);
         for step in &steps {
             world.step(step)?;
         }
@@ -296,12 +310,13 @@ proptest! {
             world.step(&Step::Answer { refuse: true })?;
         }
         for chat in 0..CHATS.len() {
-            world.step(&Step::Subscribe { chat, snapshot })?;
+            world.step(&Step::Subscribe { chat, snapshot, overtaken: false })?;
         }
         let cards = world.cards();
         for (id, (kind, _, waits)) in &world.asked {
-            // A browser or Computer Use card stays when the client missed that it closed.
-            if *waits || kind.listed() {
+            // With an older host, a browser or Computer Use card stays when the client missed
+            // that it closed.
+            if *waits || kind.listed() || lists_consents {
                 prop_assert_eq!(cards.contains(id), *waits && !world.missed.contains(id), "{}", id);
             }
         }

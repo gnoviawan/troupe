@@ -190,7 +190,7 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
       toast.error(message)
     }
     // The host may close it before the answer fails.
-    noteAnswering('permissions', requestId)
+    noteAnswering('consents', requestId, original.sessionId)
     void answerComuConsent(original, optionId, agentId)
       .then((result) => {
         if (result === 'ok' || result === 'stale') return
@@ -203,7 +203,7 @@ export const useComuControlStore = create<ComuControlState>((set, get) => ({
       .catch(() => {
         restore('Could not send your Computer Use answer. Try again.')
       })
-      .finally(() => forgetAnswering('permissions', requestId))
+      .finally(() => forgetAnswering('consents', requestId))
   },
 
   registerHostedSession: (sessionId) =>

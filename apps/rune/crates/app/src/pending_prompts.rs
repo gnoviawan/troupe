@@ -30,7 +30,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains_key(id) {
+            if answering.contains_key(id) || self.request_settled(id) {
                 continue;
             }
             match serde_json::from_value::<QuestionRequestEvent>(raw) {
@@ -69,7 +69,7 @@ impl State {
                 continue;
             }
             listed.insert(id.to_owned());
-            if answering.contains_key(id) {
+            if answering.contains_key(id) || self.request_settled(id) {
                 continue;
             }
             match serde_json::from_value::<ElicitationRequestEvent>(raw) {

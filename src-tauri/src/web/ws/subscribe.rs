@@ -38,8 +38,10 @@ pub(super) fn spawn_event_forwarder(mut stream: EventStream, out_tx: OutboundSen
 
 /// Add the session's still-pending prompts to a subscribe or snapshot reply:
 /// `pendingPermissions` (queue order), `pendingQuestions`,
-/// `pendingElicitations` and `pendingMcpInstalls` (registration order), each
-/// the request payloads as published. Read AFTER the subscription registered:
+/// `pendingElicitations`, `pendingMcpInstalls` (registration order) and
+/// `pendingConsents` (the host's own browser and Computer Use requests, a list
+/// of its own because older clients read `pendingPermissions` as the agent's
+/// approvals), each the request payloads as published. Read AFTER the subscription registered:
 /// a request published later is delivered live, and its ticket is registered
 /// before the publish, so none falls in between. A replay cannot restore
 /// these: a permission request is not in the durable log (issue #1595), and a
@@ -50,16 +52,26 @@ pub(super) fn attach_pending_prompts(reply: &mut Value, relay: &WsRelaySink, ses
     let permissions = relay
         .rendezvous()
         .map(|rdz| rdz.pending_requests(session_id));
+    let consents = relay
+        .rendezvous()
+        .map(|rdz| rdz.pending_host_requests(session_id));
     let questions = relay
         .question_rendezvous()
         .map(|rdz| rdz.pending_requests(session_id));
     let elicitations = relay.elicitations().pending_requests(session_id);
     let mcp_installs = relay.mcp_installs().pending_requests(session_id);
     let count = |list: &Option<Vec<Value>>| list.as_ref().map_or(0, Vec::len);
-    if count(&permissions) + count(&questions) + elicitations.len() + mcp_installs.len() > 0 {
+    if count(&permissions)
+        + count(&consents)
+        + count(&questions)
+        + elicitations.len()
+        + mcp_installs.len()
+        > 0
+    {
         log::info!(
-            "[ws] subscription restores pending prompts permissions={} questions={} elicitations={} mcp_installs={} session_id={}",
+            "[ws] subscription restores pending prompts permissions={} consents={} questions={} elicitations={} mcp_installs={} session_id={}",
             count(&permissions),
+            count(&consents),
             count(&questions),
             elicitations.len(),
             mcp_installs.len(),
@@ -68,6 +80,9 @@ pub(super) fn attach_pending_prompts(reply: &mut Value, relay: &WsRelaySink, ses
     }
     if let Some(permissions) = permissions {
         reply["pendingPermissions"] = Value::Array(permissions);
+    }
+    if let Some(consents) = consents {
+        reply["pendingConsents"] = Value::Array(consents);
     }
     if let Some(questions) = questions {
         reply["pendingQuestions"] = Value::Array(questions);
