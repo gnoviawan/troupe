@@ -503,6 +503,21 @@ object TranscriptFold {
     }
 
     /**
+     * [items] with an older [page] in front. A tail carries the file changes made before its first
+     * message as bare summaries. They are placed by seq among the page's rows, and the page's own
+     * card for the same call replaces the summary. A repeated page adds nothing.
+     */
+    fun prependPage(items: List<TranscriptItem>, page: List<TranscriptItem>): List<TranscriptItem> {
+        val pageKeys = page.mapTo(HashSet()) { it.key }
+        val early = items.takeWhile { !it.isMessage }
+        val keptEarly = early.filterNot { it is TranscriptItem.ToolCall && it.restored && it.key in pageKeys }
+        val rest = items.drop(early.size)
+        val known = HashSet<String>()
+        (keptEarly + rest).mapTo(known) { it.key }
+        return (page.filter { it.key !in known } + keptEarly).sortedBy { it.seq } + rest
+    }
+
+    /**
      * The restored slash commands: `commands` is the newest `commands_update` record's raw
      * `availableCommands` (`session_payload.rs` `CommandList`). A list that does not parse reads
      * as unknown rather than failing the whole page.

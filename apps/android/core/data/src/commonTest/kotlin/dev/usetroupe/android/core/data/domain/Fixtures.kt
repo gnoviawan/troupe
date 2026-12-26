@@ -102,6 +102,16 @@ object Fixtures {
             """{"id":"user:seq-3","role":"user","blocks":[{"type":"text","text":"earlier question"}],"streaming":false,"timestamp":1,"seq":3}],""" +
             """"exhausted":true}}"""
 
+    /** The page above [HISTORY_TAIL] with the calls made between its messages. */
+    val HISTORY_BEFORE_WITH_CALLS: String =
+        """{"id":"req-42","ok":true,"payload":{"metadata":{"id":"sess-b9ac9edb","messageCount":2,"lastSeq":62},"messages":[""" +
+            """{"id":"user:seq-7","role":"user","blocks":[{"type":"text","text":"fix the token"}],"streaming":false,"timestamp":1,"seq":7},""" +
+            """{"id":"snapshot:agent:10","role":"agent","blocks":[{"type":"text","text":"done"}],"streaming":false,"timestamp":3,"seq":10}],""" +
+            """"toolCalls":[""" +
+            """{"toolCallId":"fake-edit-3","title":"Edit src/token.ts","kind":"edit","status":"completed","locations":[{"path":"src/token.ts"}],"diffStat":{"added":3,"removed":2},"seq":8,"timestamp":2,"restoredSummary":false},""" +
+            """{"toolCallId":"run-1","title":"bun test","kind":"execute","status":"completed","seq":9,"timestamp":2,"restoredSummary":false}],""" +
+            """"exhausted":false}}"""
+
     /** A `recover_session_snapshot` reply body, for a `Reset`. */
     val SNAPSHOT: String =
         """{"id":"req-snap","ok":true,"payload":{"sessionId":"sess-b9ac9edb","watermark":12,"headSeq":12,"logEpoch":"epoch-2","events":[""" +

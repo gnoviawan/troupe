@@ -141,8 +141,7 @@ object SwitchChain {
             floor - top - 1
         }
         val prefix = "$SPLICE_PREFIX${source.value}:"
-        val knownItems = model.items.mapTo(HashSet()) { it.key }
-        val items = page.items.map { it.rebased(prefix, offset) }.filter { it.key !in knownItems }
+        val items = TranscriptFold.prependPage(model.items, page.items.map { it.rebased(prefix, offset) })
         val knownMarkers = model.switches.mapTo(HashSet()) { it.key }
         val markers = page.switches.map { it.copy(key = prefix + it.key, seq = it.seq + offset) }.filter { it.key !in knownMarkers }
         val oldest = payload.messages.minOfOrNull { it.seq }
@@ -152,7 +151,7 @@ object SwitchChain {
         }
         val visited = (model.earlier?.visited ?: setOf(model.chatId)) + source
         return model.copy(
-            items = items + model.items,
+            items = items,
             switches = markers + model.switches,
             earlier = EarlierPart(
                 sessionId = source,
