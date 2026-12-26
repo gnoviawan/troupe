@@ -601,6 +601,28 @@ fn a_refused_watch_is_asked_for_again_while_it_is_wanted() {
 }
 
 #[test]
+fn a_new_link_asks_for_a_refused_watch_once_and_forgets_the_old_retry() {
+    let mut host = Host::new();
+    host.connect();
+    host.command(watch_projects());
+    for delay in [1.0, 2.0, 4.0, 8.0] {
+        host.refuse("watch", "rate_limited");
+        host.now += delay;
+        host.step(Event::Tick);
+    }
+    host.refuse("watch", "rate_limited");
+    let old_due = host.now + 16.0;
+    assert_eq!(host.requests("watch").len(), 5);
+
+    host.reconnect();
+    assert!(host.now < old_due);
+    assert_eq!(host.requests("watch").len(), 6);
+    host.now = old_due;
+    host.step(Event::Tick);
+    assert_eq!(host.requests("watch").len(), 6);
+}
+
+#[test]
 fn an_authenticate_reply_after_the_handshake_budget_is_not_reported() {
     let mut host = Host::new();
     host.step(Event::Start);

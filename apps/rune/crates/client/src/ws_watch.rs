@@ -44,11 +44,14 @@ impl WsClient {
         let refused = [WsErrorCode::Unsupported, WsErrorCode::NotFound]
             .iter()
             .any(|c| c.as_str() == error.code);
+        // Only the first of a series is logged.
+        let mut repeats = false;
         if let Some(sync) = self.watches.get_mut(&key) {
             let tries = match sync {
                 WatchSync::Requesting { tries } => *tries,
                 _ => 0,
             };
+            repeats = tries > 0 && !refused;
             *sync = if refused {
                 WatchSync::Refused
             } else {
@@ -61,7 +64,9 @@ impl WsClient {
                 }
             };
         }
-        log::warn!("[client] watch {:?} refused: {}", key.0, error.code);
+        if !repeats {
+            log::warn!("[client] watch {:?} refused: {}", key.0, error.code);
+        }
         let (watch, scope) = key;
         fx.push(Effect::Output(Output::WatchRefused {
             watch,
