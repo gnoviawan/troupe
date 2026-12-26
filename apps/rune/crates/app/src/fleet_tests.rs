@@ -2,9 +2,9 @@ use model::remote_cache::LOCAL_HOST_ID;
 use troupe_protocol::ws::{AuthHost, Route, RouteKind, RouteSource};
 
 use crate::State;
+use crate::tests::loaded;
 use crate::settings_troupe_connect::ConnectFetch;
 use crate::settings_troupe_connect_api::{ConnectControlAsk, push_inbox};
-use crate::tests::loaded;
 
 const NOW: u64 = 1_700_000_000_000;
 
