@@ -64,7 +64,7 @@ impl State {
     }
 
     pub(crate) fn set_mode(
-        &self,
+        &mut self,
         session_id: String,
         mode_id: String,
         run: Option<RunId>,
@@ -74,18 +74,20 @@ impl State {
             fx.push(unknown_session(&session_id));
             return;
         };
+        let agent_id = session.agent_id.clone();
+        let pick = run.is_none().then(|| self.book.picks_on_the_way.send(&session_id, None));
         fx.push(Effect::SetMode {
-            agent_id: session.agent_id.clone(),
+            agent_id,
             session_id,
             mode_id,
-            persist: run.is_none(),
+            pick,
             run,
             retried: false,
         });
     }
 
     pub(crate) fn set_model(
-        &self,
+        &mut self,
         session_id: String,
         model_id: String,
         options: Option<PickOptions>,
@@ -100,11 +102,13 @@ impl State {
             .iter()
             .find(|option| category(option) == Some(MODEL_CATEGORY))
             .map(|option| option.get("id").cloned().unwrap_or(Value::Null));
+        let agent_id = session.agent_id.clone();
+        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, Some(&model_id)));
         fx.push(Effect::SetModel {
-            agent_id: session.agent_id.clone(),
+            agent_id,
             session_id,
             model_id,
-            persist: PickOptions::saves(options.as_ref()),
+            pick,
             model_option,
             run,
             retried: false,
@@ -129,18 +133,21 @@ impl State {
                 && category(option) == Some(MODEL_CATEGORY)
         });
         let agent_id = session.agent_id.clone();
-        let persist = PickOptions::saves(options.as_ref());
-        if persist {
+        let model_at_request = self.model_to_be(&session_id);
+        let model = value.as_str().filter(|_| is_model);
+        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, model));
+        if pick.is_some() {
             // Before the agent answers: a restore's next value may go out meanwhile.
             self.book.reopened.picked(&session_id, &config_id);
+            self.keep_from_model_pick(&session_id, &config_id);
         }
         fx.push(Effect::SetConfigOption {
             agent_id,
-            model_at_request: self.current_model(&session_id),
+            model_at_request,
             session_id,
             config_id,
             value,
-            persist,
+            pick,
             is_model,
             run,
         });
@@ -160,7 +167,7 @@ impl State {
                 agent_id,
                 session_id,
                 mode_id,
-                persist,
+                pick,
                 ..
             } => {
                 if let Some(modes) = self
@@ -172,12 +179,12 @@ impl State {
                     modes["currentModeId"] = json!(mode_id);
                 }
                 let patch = json!({ "modeId": mode_id });
-                if persist {
+                if pick.is_some() {
                     self.book.own_options.picked(&session_id, &patch);
                 }
                 self.cache_options_from_session(&session_id, env, fx);
                 if let Some(config_id) = self.config_id_for_agent(&agent_id)
-                    && persist
+                    && pick.is_some()
                 {
                     fx.push(Effect::PersistComposerOptions { config_id, patch });
                 }
@@ -186,7 +193,7 @@ impl State {
                 agent_id,
                 session_id,
                 model_id,
-                persist,
+                pick,
                 model_option,
                 ..
             } => {
@@ -210,11 +217,11 @@ impl State {
                     patch["configValues"] =
                         single(&super::js::string_of(Some(&option)), json!(model_id));
                 }
-                if persist {
+                if pick.is_some() {
                     self.book.own_options.picked(&session_id, &patch);
                 }
                 if let Some(config_id) = self.config_id_for_agent(&agent_id)
-                    && persist
+                    && pick.is_some()
                 {
                     fx.push(Effect::PersistComposerOptions { config_id, patch });
                 }
@@ -225,24 +232,26 @@ impl State {
                 session_id,
                 config_id,
                 value,
-                persist,
+                pick,
                 model_at_request,
                 is_model,
                 ..
-            } => self.on_config_option_set(
+            } => {
+                self.on_config_option_set(
                 ConfigOptionSet {
                     agent_id,
                     session_id,
                     config_id,
                     value,
-                    persist,
+                    persist: pick.is_some(),
                     model_at_request,
                     is_model,
                 },
                 reply,
                 env,
                 fx,
-            ),
+            )
+            }
             _ => {}
         }
     }

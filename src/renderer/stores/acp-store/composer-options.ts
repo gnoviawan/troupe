@@ -290,8 +290,57 @@ export const reopenRestores = new Map<SessionId, 'restoring' | 'restored'>()
  */
 const restoreUserPicks = new Map<SessionId, Set<string>>()
 
-/** Note a user pick; it matters only while the chat's reopen restore runs. */
+/**
+ * By chat, the user's picks its agent hasn't answered, in the order sent; a
+ * model pick with its model. No reapply runs beside one: it would start from
+ * the values before the pick and undo it (#3637). Rune: `picks_on_the_way.rs`.
+ */
+const picksOnTheWay = new Map<SessionId, { modelId: string | null }[]>()
+
+/** A user pick is sent; call the result once it has its answer. */
+export function notePickSent(sessionId: SessionId, modelId: string | null): () => void {
+  const pick = { modelId }
+  picksOnTheWay.set(sessionId, [...(picksOnTheWay.get(sessionId) ?? []), pick])
+  return () => {
+    const rest = (picksOnTheWay.get(sessionId) ?? []).filter((other) => other !== pick)
+    if (rest.length > 0) picksOnTheWay.set(sessionId, rest)
+    else picksOnTheWay.delete(sessionId)
+  }
+}
+
+export function pickOnTheWay(sessionId: SessionId): boolean {
+  return picksOnTheWay.has(sessionId)
+}
+
+/** The model of the newest model pick on the way: the agent gets the picks in order. */
+export function modelOnTheWay(sessionId: SessionId): string | null {
+  const picks = [...(picksOnTheWay.get(sessionId) ?? [])].reverse()
+  return picks.find((pick) => pick.modelId)?.modelId ?? null
+}
+
+/** Per running model pick, the options the user set since: it doesn't bring their saved values back. */
+const keptFromModelPicks = new Map<SessionId, Set<Set<string>>>()
+
+export async function keepingUserPicks(
+  sessionId: SessionId,
+  run: (kept: ReadonlySet<string>) => Promise<void>
+): Promise<void> {
+  const kept = new Set<string>()
+  const running = keptFromModelPicks.get(sessionId) ?? new Set()
+  keptFromModelPicks.set(sessionId, running.add(kept))
+  try {
+    await run(kept)
+  } finally {
+    running.delete(kept)
+    if (running.size === 0 && keptFromModelPicks.get(sessionId) === running) {
+      keptFromModelPicks.delete(sessionId)
+    }
+  }
+}
+
+/** Note a user pick for the model picks and the reopen restore that run on the chat. */
 export function noteUserPick(sessionId: SessionId, optionId: string): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) kept.add(optionId)
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()
   picks.add(optionId)
@@ -335,6 +384,8 @@ export function forgetComposerSession(sessionId: SessionId): void {
   reopenRestores.delete(sessionId)
   ownOptions.delete(sessionId)
   restoreUserPicks.delete(sessionId)
+  picksOnTheWay.delete(sessionId)
+  keptFromModelPicks.delete(sessionId)
   latestModelPick.delete(sessionId)
   latestArmedPick.delete(sessionId)
   const prefix = `${sessionId}\0`
@@ -345,6 +396,8 @@ export function _resetComposerSessionsForTesting(): void {
   reopenRestores.clear()
   ownOptions.clear()
   restoreUserPicks.clear()
+  picksOnTheWay.clear()
+  keptFromModelPicks.clear()
   latestModelPick.clear()
   latestArmedPick.clear()
   unflushedRecords.clear()

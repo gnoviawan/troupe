@@ -83,8 +83,10 @@ import {
 } from '../prompt-queue-orchestration'
 import {
   latestModelPick,
+  notePickSent,
   type OptionValues,
   ownComposerOptions,
+  pickOnTheWay,
   readComposerOptions,
   reopenRestores,
   savedAgentWideValues,
@@ -1717,12 +1719,16 @@ export async function applyOptionValues(
     modelId?: string | null
     baseline?: ReadonlyMap<string, string | boolean>
     persist?: boolean
+    /** Options the user set since; they stay. */
+    kept?: ReadonlySet<string>
   }
 ): Promise<void> {
   const { source } = opts
   const setOpts = opts.persist === false ? { persist: false } : undefined
   let baseline = opts.baseline ?? optionValueBaseline(get().sessions[sessionId])
   for (const [optionId, valueId] of Object.entries(values)) {
+    if (opts.kept?.has(optionId)) continue
+    if (opts.persist === false && reapplyGivesWay(sessionId)) return
     const session = get().sessions[sessionId]
     if (session?.status !== 'active') return
     if (opts.modelId && currentSessionModel(session) !== opts.modelId) return
@@ -1780,8 +1786,13 @@ export async function reapplyPersistedComposerOptions(
   configId: string
 ): Promise<void> {
   if (latestModelPick.has(sessionId)) return
-  if (reapplyInFlight.has(sessionId) || launchesApplying.has(sessionId)) {
-    // Run once more after the pass in flight, or once the launch set its picks.
+  if (
+    reapplyInFlight.has(sessionId) ||
+    launchesApplying.has(sessionId) ||
+    pickOnTheWay(sessionId)
+  ) {
+    // Run once more after the pass in flight, or once the launch set its
+    // picks or the agent answered the user's.
     reapplyRerun.add(sessionId)
     return
   }
@@ -1817,6 +1828,7 @@ export async function reapplyPersistedComposerOptions(
       if (record === undefined) return
       saved = startOwnOptions(sessionId, record)
     }
+    if (reapplyGivesWay(sessionId)) return
     if (latestModelPick.has(sessionId)) return
     const live = get().sessions[sessionId]
     const current = currentSessionModel(live)
@@ -1891,6 +1903,41 @@ export async function reapplyPersistedComposerOptions(
   }
 }
 
+/** The user picked something while a reapply ran: it ends, and runs again after the answer. */
+function reapplyGivesWay(sessionId: SessionId): boolean {
+  if (!pickOnTheWay(sessionId)) return false
+  reapplyRerun.add(sessionId)
+  return true
+}
+
+/** Run the reapply that a launch or a pick held up. */
+function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
+  const session = get().sessions[sessionId]
+  const configId = session ? configIdForAgentId(get(), session.agentId) : null
+  if (reapplyRerun.delete(sessionId) && configId) {
+    void reapplyPersistedComposerOptions(get, sessionId, configId)
+  }
+}
+
+/**
+ * `send` sends a pick of the user and notes its answer; `modelId` for a model
+ * pick. A reapply asked for meanwhile runs after the chat's last pick.
+ */
+export async function sendingUserPick(
+  get: AcpGet,
+  sessionId: SessionId,
+  modelId: string | null,
+  send: () => Promise<void>
+): Promise<void> {
+  const answered = notePickSent(sessionId, modelId)
+  try {
+    await send()
+  } finally {
+    answered()
+    if (!pickOnTheWay(sessionId) && !reapplyInFlight.has(sessionId)) runHeldReapply(get, sessionId)
+  }
+}
+
 /** Chats a launch is setting its picks on: a heal beside it would send them twice. */
 const launchesApplying = new Set<SessionId>()
 
@@ -1905,11 +1952,7 @@ export async function applyingLaunch(
     await apply()
   } finally {
     launchesApplying.delete(sessionId)
-    const session = get().sessions[sessionId]
-    const configId = session ? configIdForAgentId(get(), session.agentId) : null
-    if (reapplyRerun.delete(sessionId) && configId) {
-      void reapplyPersistedComposerOptions(get, sessionId, configId)
-    }
+    runHeldReapply(get, sessionId)
   }
 }
 

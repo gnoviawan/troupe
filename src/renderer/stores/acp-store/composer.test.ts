@@ -1481,6 +1481,95 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(currentOf('s1', 'model')).toBe('opus')
   })
 
+  /** The agent carries the next command out at once and answers it on `answer`. */
+  function answerLater(): () => void {
+    const later = deferred<void>()
+    const run = vi.mocked(invoke).getMockImplementation()
+    vi.mocked(invoke).mockImplementationOnce(async (command: string, args?: unknown) => {
+      const reply = await run?.(command, args as never)
+      await later.promise
+      return reply
+    })
+    return () => later.resolve()
+  }
+
+  const agentSendsOptions = () =>
+    useAcpStore.getState()._onConfigOptionsUpdate({
+      agentId: 'agent-1',
+      sessionId: 's1',
+      configOptions: advertised()
+    })
+
+  it("the agent's options that arrive before its answer do not undo a pick (#3637)", async () => {
+    seedChat('s1', 'opus', 'medium')
+    await useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    agentSendsOptions()
+    await settleWrites()
+    const answer = answerLater()
+    const pick = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['effort=low', 'effort=high'])
+    answer()
+    await pick
+    await settleWrites()
+    expect(wire).toEqual(['effort=low', 'effort=high'])
+    // The heal held up meanwhile left nothing behind: the next one still works.
+    agent.effort = 'medium'
+    agentSendsOptions()
+    await vi.waitFor(() => expect(wire).toEqual(['effort=low', 'effort=high', 'effort=high']))
+  })
+
+  it('a heal under way gives way to a pick and runs after its answer (#3637)', async () => {
+    seedChat('s1', 'opus', 'low')
+    stored[RECORD_KEY] = {
+      modelId: 'opus',
+      configValues: { permission: 'bypass' },
+      modelValues: { opus: { effort: 'high' } }
+    }
+    const answerHeal = answerLater()
+    const heal = reapplyPersistedComposerOptions(useAcpStore.getState as never, 's1', CONFIG)
+    await vi.waitFor(() => expect(wire).toEqual(['permission=bypass']))
+    const answerPick = answerLater()
+    const pick = useAcpStore.getState().setConfigOption('s1', 'permission', 'default')
+    answerHeal()
+    await heal
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['permission=bypass', 'permission=default'])
+    answerPick()
+    await pick
+    await vi.waitFor(() =>
+      expect(wire).toEqual(['permission=bypass', 'permission=default', 'effort=high'])
+    )
+    await settleWrites()
+    expect(currentOf('s1', 'permission')).toBe('default')
+  })
+
+  it('an effort set before the agent confirms the model belongs to that model', async () => {
+    seedChat('s1', 'opus', 'high')
+    const answerModel = answerLater()
+    const model = useAcpStore.getState().setConfigOption('s1', 'model', 'sonnet')
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    answerModel()
+    await model
+    answerEffort()
+    await effort
+    await settleWrites()
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { sonnet: { effort: 'low' } } })
+  })
+
+  it('an effort set while a model pick reads the saved one stays', async () => {
+    seedChat('s1', 'opus', 'medium')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'high' } } }
+    const pick = useAcpStore.getState().pickModel('s1', 'opus')
+    await useAcpStore.getState().setConfigOption('s1', 'effort', 'medium')
+    await pick
+    await settleWrites()
+    expect(wire).toEqual(['effort=medium'])
+  })
+
   it('an effort set while the model moves is not saved under either model', async () => {
     seedChat('s1', 'opus', 'high')
     vi.mocked(invoke).mockImplementation(async (_command: string, args?: unknown) => {

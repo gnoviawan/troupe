@@ -54546,15 +54546,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "cfg-1",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -54958,15 +54958,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "cfg-1",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -68254,15 +68254,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "cfg-1",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "cfg-1"
      },
      {
       "kind": "log",
@@ -164071,15 +164071,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "claude",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      }
     ],
     "state": {
@@ -164815,15 +164815,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "claude",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      }
     ],
     "state": {
@@ -165771,15 +165771,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "claude",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      }
     ],
     "state": {
@@ -166604,15 +166604,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "claude",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      }
     ],
     "state": {
@@ -168963,15 +168963,15 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
       "kind": "persistComposerOptions",
       "configId": "claude",
       "patch": {
        "modeId": "code"
       }
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      }
     ],
     "state": {

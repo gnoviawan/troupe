@@ -10,7 +10,7 @@
 //! acknowledgement (`Event::ControlSet`) or failure (`Event::ControlFailed`),
 //! and the end of the re-advertise wait move it on.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{Map, Value, json};
 
@@ -42,8 +42,9 @@ pub struct Run {
 #[derive(Clone, Debug, PartialEq)]
 enum Kind {
     /// The user picked `model_id`; `restore` is the favorite's snapshot or,
-    /// once read, the values saved for that model.
-    Pick { model_id: String, restore: Values },
+    /// once read, the values saved for that model, without those of `kept`: options
+    /// set by hand while they were read.
+    Pick { model_id: String, restore: Values, kept: BTreeSet<String> },
     /// The heal from the saved record, started by an options event.
     Heal {
         config_id: String,
@@ -264,6 +265,7 @@ impl State {
                 kind: Kind::Pick {
                     model_id,
                     restore: values.unwrap_or_default(),
+                    kept: BTreeSet::new(),
                 },
                 phase: Phase::Reading,
             },
@@ -288,7 +290,8 @@ impl State {
         }
         // Beside a launch that sets its picks, a heal would send them twice: it runs after it.
         let launching = self.book.launchers.values().any(|launch| launch.session_id() == session_id && !launch.restores());
-        if self.healing(session_id) || launching {
+        // A pick the agent hasn't answered isn't in the chat's own yet: the heal runs after it.
+        if self.healing(session_id) || launching || self.book.picks_on_the_way.any(session_id) {
             self.book.heal_rerun.insert(session_id.to_owned());
             return;
         }
@@ -364,13 +367,14 @@ impl State {
             return;
         }
         match &mut entry.kind {
-            Kind::Pick { model_id, restore } => {
+            Kind::Pick { model_id, restore, kept } => {
                 let options = self
                     .sessions
                     .get(&entry.session_id)
                     .map(config_options)
                     .unwrap_or_default();
                 *restore = saved_model_values(&saved, Some(model_id), options);
+                restore.retain(|id, _| !kept.contains(id));
                 self.pick_set_model(run, fx);
             }
             Kind::Heal { .. } => self.heal_after_read(run, saved, fx),
@@ -497,7 +501,7 @@ impl State {
     fn pick_set_model(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         let Some(Run {
             session_id,
-            kind: Kind::Pick { model_id, restore },
+            kind: Kind::Pick { model_id, restore, .. },
             ..
         }) = self.book.runs.get(&run).cloned()
         else {
@@ -530,7 +534,7 @@ impl State {
     fn pick_apply(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         let Some(Run {
             session_id,
-            kind: Kind::Pick { model_id, restore },
+            kind: Kind::Pick { model_id, restore, .. },
             ..
         }) = self.book.runs.get(&run).cloned()
         else {
@@ -559,6 +563,9 @@ impl State {
             return;
         };
         let saved = self.book.own_options.read(&session_id, &saved);
+        if self.heal_gives_way(run, &session_id, fx) {
+            return;
+        }
         if self.book.latest_model_pick.contains_key(&session_id) {
             return self.finish_run(run, fx);
         }
@@ -686,9 +693,15 @@ impl State {
             let Some(entry) = self.book.runs.get_mut(&run) else {
                 return;
             };
+            let session_id = entry.session_id.clone();
+            if matches!(entry.kind, Kind::Heal { .. }) && self.heal_gives_way(run, &session_id, fx) {
+                return;
+            }
+            let Some(entry) = self.book.runs.get_mut(&run) else {
+                return;
+            };
             let source = entry.kind.source();
             let set_options = entry.kind.set_options();
-            let session_id = entry.session_id.clone();
             let Phase::Applying {
                 sent,
                 rest,
@@ -780,6 +793,28 @@ impl State {
         }
     }
 
+    /// The user set `option`: a model pick under way no longer brings its saved value back.
+    pub(super) fn keep_from_model_pick(&mut self, session_id: &str, option: &str) {
+        for run in self.book.runs.values_mut().filter(|run| run.session_id == session_id) {
+            let Kind::Pick { restore, kept, .. } = &mut run.kind else { continue };
+            restore.remove(option);
+            kept.insert(option.to_owned());
+            if let Phase::Applying { rest, .. } = &mut run.phase {
+                rest.retain(|(id, _)| id != option);
+            }
+        }
+    }
+
+    /// The user picked something while the heal ran: it ends, and runs again after the answer.
+    fn heal_gives_way(&mut self, run: RunId, session_id: &str, fx: &mut Vec<Effect>) -> bool {
+        let picking = self.book.picks_on_the_way.any(session_id);
+        if picking {
+            self.book.heal_rerun.insert(session_id.to_owned());
+            self.finish_run(run, fx);
+        }
+        picking
+    }
+
     fn is_latest_pick(&self, session_id: &str, run: RunId) -> bool {
         self.book.latest_model_pick.get(session_id) == Some(&run)
     }
@@ -810,6 +845,7 @@ impl State {
         self.book.latest_model_pick.remove(session_id);
         self.book.own_options.forget(session_id);
         self.book.reopened.forget(session_id);
+        self.book.picks_on_the_way.forget(session_id);
         let prefix = format!("{session_id}\0");
         self.book
             .warned_once

@@ -1,5 +1,5 @@
 //! A chat opened again keeps its own model (#3632, #3012), against an agent that opens chats on
-//! its defaults, carries commands out in order, refuses some, and is answered for in any order.
+//! its defaults and refuses some commands. Options and saved picks arrive at any moment between.
 
 use proptest::prelude::*;
 use proptest::sample::Index;
@@ -86,8 +86,10 @@ struct World {
     refused: bool,
     /// The last model the user picked in the chat that the agent took.
     picked: Option<String>,
-    /// The effort the user picked since.
+    /// The effort the user picked since, not one that came with a model.
     picked_effort: Option<String>,
+    /// Commands of the app itself that set something else than the user did.
+    undoing: Vec<String>,
     /// The agent's model and effort when the open ended.
     opened: Option<(String, String)>,
 }
@@ -117,9 +119,20 @@ impl World {
             refused: false,
             picked: None,
             picked_effort: None,
+            undoing: Vec::new(),
             opened: None,
         };
         world.apply(Event::OpenHistorySession(OpenHistoryRequest("s1".into(), None, OPEN)));
+        world
+    }
+
+    /// A chat that wasn't opened again: a heal may change its model and values.
+    fn live(case: Case) -> Self {
+        let mut world = Self::new(Case { saved: None, ..case });
+        world.settle().expect("it comes to rest");
+        world.state.book.reopened.forget("s1");
+        world.update();
+        world.settle().expect("it comes to rest");
         world
     }
 
@@ -157,7 +170,22 @@ impl World {
         }
     }
 
+    /// The app sends a value that isn't the user's pick.
+    fn sends(&mut self, value: &str, is_model: bool) {
+        let picked = if is_model { &self.picked } else { &self.picked_effort };
+        if picked.as_ref().is_some_and(|picked| picked != value) {
+            self.undoing.push(value.to_owned());
+        }
+    }
+
     fn carry_out(&mut self, effect: Effect) {
+        match &effect {
+            Effect::SetModel { model_id, pick: None, .. } => self.sends(model_id, true),
+            Effect::SetConfigOption { config_id, value, pick: None, .. } => {
+                self.sends(value.as_str().expect("a choice"), config_id == "model");
+            }
+            _ => {}
+        }
         let reply = match effect.clone() {
             Effect::ReadSessionPayload { .. } => {
                 let mut payload = self.controls(MODELS.len());
@@ -176,23 +204,23 @@ impl World {
                 (self.model, self.effort) = (MODELS[0].into(), EFFORTS[0].into());
                 Event::AgentCommandDone(effect, self.controls(self.case.offered))
             }
-            Effect::SetModel { model_id, persist, .. } => {
+            Effect::SetModel { model_id, pick, .. } => {
                 if self.takes() {
-                    self.set_model(&model_id, persist);
+                    self.set_model(&model_id, pick.is_some());
                     self.replies.push(Reply::Update);
                     Event::ControlSet(effect, None)
                 } else {
                     Event::ControlFailed(effect, "refused".into(), None)
                 }
             }
-            Effect::SetConfigOption { config_id, value, persist, .. } => {
+            Effect::SetConfigOption { config_id, value, pick, run, .. } => {
                 if self.takes() {
                     let value = value.as_str().expect("a choice").to_owned();
                     if config_id == "model" {
-                        self.set_model(&value, persist);
+                        self.set_model(&value, pick.is_some());
                     } else {
                         self.effort.clone_from(&value);
-                        if persist {
+                        if pick.is_some() && run.is_none() {
                             self.picked_effort = Some(value);
                         }
                     }
@@ -224,7 +252,11 @@ impl World {
         self.apply(serde_json::from_value(update).expect("an update"));
     }
 
+    /// The host answers a chat's commands in order (`KeyedExecutor`), and the rest in any.
     fn answer(&mut self, which: usize) {
+        let command = |reply: &Reply| matches!(reply, Reply::Event(event) if matches!(**event, Event::ControlSet(..) | Event::ControlFailed(..)));
+        let first = self.replies.iter().position(command).filter(|_| command(&self.replies[which]));
+        let which = first.unwrap_or(which);
         match self.replies.remove(which) {
             Reply::Event(event) => self.apply(*event),
             Reply::Update => self.update(),
@@ -232,7 +264,7 @@ impl World {
     }
 
     /// The chat takes picks once its agent has it.
-    fn live(&self) -> bool {
+    fn is_live(&self) -> bool {
         self.state.sessions["s1"].status == SessionStatus::Active
     }
 
@@ -244,9 +276,11 @@ impl World {
                     self.answer(which.index(self.replies.len()));
                 }
             }
-            _ if !self.state.sessions.contains_key("s1") || !self.live() => {}
+            _ if !self.state.sessions.contains_key("s1") || !self.is_live() => {}
             Step::Model(at) => {
                 self.touched = true;
+                // The model brings back the effort saved for it.
+                self.picked_effort = None;
                 let pick = json!({ "pickModel": ["s1", MODELS[at % self.case.offered], null] });
                 self.apply(serde_json::from_value(pick).expect("a pick"));
             }
@@ -299,8 +333,7 @@ proptest! {
         } else {
             prop_assert_eq!(world.model.as_str(), if offered { own } else { MODELS[0] });
         }
-        // Without a saved record a heal can still undo a pick that isn't answered yet: #3637.
-        if let (Some(effort), false, true) = (&world.picked_effort, world.refused, case.saved.is_some()) {
+        if let (Some(effort), false) = (&world.picked_effort, world.refused) {
             prop_assert_eq!(&world.effort, effort, "the effort the user picked");
         }
         if !world.touched && !world.refused {
@@ -308,6 +341,31 @@ proptest! {
             prop_assert_eq!(world.opened.as_ref(), Some(&own), "when a message typed meanwhile goes out");
             prop_assert_eq!((world.model, world.effort), own);
         }
+    }
+
+    /// #3637: what the user picks in a live chat stays, however the agent's options and its
+    /// answers interleave.
+    #[test]
+    fn a_pick_in_a_live_chat_stays(case in a_case(), steps in prop::collection::vec(a_step(), 1..40)) {
+        let mut world = World::live(case);
+        for step in &steps {
+            world.step(step);
+        }
+        world.settle()?;
+        world.update();
+        world.settle()?;
+        if let Some(picked) = &world.picked {
+            prop_assert_eq!(&world.model, picked);
+        }
+        // An effort picked for a model that is refused is no effort of the model that stays.
+        if let (Some(effort), false) = (&world.picked_effort, world.refused) {
+            prop_assert_eq!(&world.effort, effort);
+        }
+        if !world.refused {
+            prop_assert_eq!(world.undoing, Vec::<String>::new(), "sent after the user's pick");
+        }
+        prop_assert!(!world.state.book.picks_on_the_way.any("s1"));
+        prop_assert!(!world.state.book.heal_rerun.contains("s1"), "a heal is still held up");
     }
 }
 
@@ -331,10 +389,13 @@ fn a_model_picked_during_the_restore_does_not_get_the_chats_values() {
 }
 
 #[test]
-fn a_chat_that_is_removed_is_no_longer_marked() {
+fn a_chat_that_is_removed_leaves_nothing_behind() {
     let mut world = World::new(Case { native: false, running: false, own: (1, 1), offered: 3, saved: None });
     world.settle().expect("it comes to rest");
     assert!(world.state.book.reopened.contains("s1"));
+    world.step(&Step::Effort(0));
+    assert!(world.state.book.picks_on_the_way.any("s1"));
     world.state.drop_session_bookkeeping("s1", false);
     assert!(!world.state.book.reopened.contains("s1"));
+    assert!(!world.state.book.picks_on_the_way.any("s1"));
 }
