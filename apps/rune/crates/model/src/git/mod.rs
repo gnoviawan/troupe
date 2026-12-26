@@ -162,6 +162,12 @@ impl Requests {
     fn brought(&mut self, key: &str, token: u64) {
         self.0.entry(key.to_owned()).or_default().1 = token;
     }
+
+    /// A write changed what they read: the reads started so far are old.
+    fn outdate(&mut self, key: &str) {
+        let entry = self.0.entry(key.to_owned()).or_default();
+        entry.1 = entry.0 + 1;
+    }
 }
 
 /// What the store keeps outside its state: request tokens, the HEAD each commit expects,

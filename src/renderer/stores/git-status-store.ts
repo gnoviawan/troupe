@@ -562,6 +562,7 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
   stashDrop: async (cwd, index) => {
     assertWritable(cwd)
     await gitApi.stashDrop(cwd, index)
+    outdateReads(stashRequests, cwd)
     await get().fetchStashes(cwd)
   },
 
@@ -644,6 +645,8 @@ async function refreshAfterWrite(get: () => GitStatusState, cwd: string): Promis
 
 /** `refreshAfterWrite` plus stash and branch lists, for writes that move them. */
 async function refreshAfterMutation(get: () => GitStatusState, cwd: string): Promise<void> {
+  outdateReads(stashRequests, cwd)
+  outdateReads(branchRequests, cwd)
   await refreshAfterWrite(get, cwd)
   await get()
     .fetchStashes(cwd)
@@ -712,6 +715,14 @@ function startRequest(requests: Requests, key: string) {
       entry.brought = token
     }
   }
+}
+
+/** A write changed what they read: the reads started so far are old. Stashes are
+ * dropped by number, so a list from before the write may not come back while
+ * the new one is read. */
+function outdateReads(requests: Requests, cwd: string): void {
+  const entry = requests.get(normalizePath(cwd))
+  if (entry) entry.brought = entry.started + 1
 }
 
 /** Watcher ref-counts, last fetch time and the pending trailing refresh per key

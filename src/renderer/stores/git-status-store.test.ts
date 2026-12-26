@@ -1128,6 +1128,23 @@ describe('git-status-store answers out of order', () => {
     expect(Object.values(store().stashes)).toEqual([stash('only')])
   })
 
+  it.each([
+    'stashDrop',
+    'stashPop'
+  ] as const)('ignores a stash list from before a %s that has finished', async (write) => {
+    const answers: Array<(value: unknown) => void> = []
+    gitApi.stashList.mockImplementation(() => new Promise((take) => answers.push(take)))
+    const early = store().fetchStashes(CWD)
+    const writing = store()[write](CWD, 0)
+    await vi.waitFor(() => expect(answers).toHaveLength(2))
+    answers[0](stash('before'))
+    await early
+    expect(Object.values(store().stashes)).toEqual([])
+    answers[1](stash('after'))
+    await writing
+    expect(Object.values(store().stashes)).toEqual([stash('after')])
+  })
+
   it('keeps the newer branch list', async () => {
     const read = () => store().fetchBranches(CWD)
     await oldAnswerLast(gitApi.branchList, read, ['old'], ['new'])

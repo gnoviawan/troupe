@@ -374,6 +374,16 @@ impl Cx<'_> {
                         let cwd = chain.cwd.clone();
                         self.state.invalidate_file_diffs(&cwd, &path);
                     }
+                    // Stashes are dropped by number: a list from before this write may not
+                    // come back while the new one is read.
+                    let key = normalize_path(&chain.cwd);
+                    for link in &chain.links {
+                        match link {
+                            Link::Sub(Spawn::Stashes) => self.state.book.stash_requests.outdate(&key),
+                            Link::Sub(Spawn::Branches) => self.state.book.branch_requests.outdate(&key),
+                            _ => {}
+                        }
+                    }
                     self.advance(id, chain)
                 }
                 (Some((_, on_error)), Err(failure)) => match on_error {

@@ -1,5 +1,6 @@
 //! The Git panel's cache against a repository whose host answers in any order: once everything
-//! has settled, the cache holds what the repository holds.
+//! has settled, the cache holds what the repository holds. A list from before a write never comes
+//! back once the write was answered.
 
 use std::collections::BTreeMap;
 
@@ -88,6 +89,11 @@ struct World {
     answers: Vec<(TaskId, Result<Value, Failure>)>,
     writing: Option<TaskId>,
     due: Vec<f64>,
+    /// The version of the stash and branch lists the write on its way made.
+    made: Option<[u32; 2]>,
+    /// The version the last answered write made, and what was shown wrongly since.
+    floor: [u32; 2],
+    went_back: Option<String>,
 }
 
 impl World {
@@ -139,7 +145,29 @@ impl World {
         for part in changes {
             *self.repo.entry(part).or_default() += 1;
         }
+        self.made = Some([self.at(P::Stashes), self.at(P::Branches)]);
         Ok(Value::Null)
+    }
+
+    /// The versions of the stash and branch lists on screen.
+    fn lists(&self) -> [Option<u32>; 2] {
+        let version = |text: &str| text[1..].parse().expect("a version");
+        [self.state.stashes(CWD).first().map(|s| version(&s.message)), self.state.branches(CWD).first().map(|b| version(b))]
+    }
+
+    fn arrive(&mut self, task: TaskId, answer: Result<Value, Failure>) {
+        if answer == Ok(Value::Null)
+            && let Some(made) = self.made.take()
+        {
+            self.floor = made;
+        }
+        let before = self.lists();
+        self.event(Event::Reply(task, answer));
+        for (at, now) in self.lists().into_iter().enumerate() {
+            if now != before[at] && now.is_some_and(|now| now < self.floor[at]) {
+                self.went_back = Some(format!("list {at} shows {now:?} after a write made {:?}", self.floor));
+            }
+        }
     }
 
     fn op(&mut self, op: &Op) {
@@ -180,7 +208,7 @@ impl World {
             Op::Arrive(which) => {
                 if !self.answers.is_empty() {
                     let (task, answer) = self.answers.remove(which.index(self.answers.len()));
-                    self.event(Event::Reply(task, answer));
+                    self.arrive(task, answer);
                 }
             }
             Op::Wait(seconds) => {
@@ -200,6 +228,7 @@ impl World {
     }
 
     fn check(&self) -> Result<(), TestCaseError> {
+        prop_assert_eq!(&self.went_back, &None);
         let shown = |part| format!("v{}", self.at(part));
         let state = &self.state;
         prop_assert_eq!(&state.statuses(CWD)[0].path, &shown(Part::Status), "the changed files");
@@ -237,7 +266,7 @@ proptest! {
                 world.answers.push((task, answer));
             }
             if let Some((task, answer)) = world.answers.pop() {
-                world.event(Event::Reply(task, answer));
+                world.arrive(task, answer);
             } else {
                 world.op(&Op::Wait(31));
             }
