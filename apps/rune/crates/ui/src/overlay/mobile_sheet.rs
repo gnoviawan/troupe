@@ -166,6 +166,7 @@ impl MobileSheet {
     }
     /// The body takes the sheet's remaining height instead of scrolling: its one child owns
     /// the scrolling (the Git panel's file list) and keeps its footer at the sheet's bottom.
+    /// Without [`MobileSheet::height`] the sheet is as tall as that child, up to 85 % of the window.
     pub fn fill(mut self) -> Self {
         self.fill_body = true;
         self
@@ -300,7 +301,10 @@ impl MobileSheet {
         // the sheet's remaining height, so its footer sits at the sheet's bottom.
         let pad_bottom = BODY_PAD_BOTTOM.max(self.safe_bottom);
         let body = if self.fill_body {
-            body.grow(1.0).pb(pad_bottom)
+            let body = body.pb(pad_bottom);
+            // Growing starts from no height, so without a height of its own a pinned sheet would be
+            // as tall as its title alone. That one takes its body's height, up to the most it gets.
+            if self.fixed_height.is_some() { body.grow(1.0) } else { body }
         } else {
             body.px(12.0).pt(4.0).pb(pad_bottom).gap(8.0).scroll(rune::ScrollSpec { stick_bottom: false })
         };
@@ -330,3 +334,7 @@ impl MobileSheet {
         layer.push(sheet);
     }
 }
+
+#[cfg(test)]
+#[path = "mobile_sheet_tests.rs"]
+mod tests;
