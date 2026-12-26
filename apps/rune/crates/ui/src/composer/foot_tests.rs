@@ -146,6 +146,16 @@ fn a_computer_shows_its_status_beside_its_name_and_an_offline_one_is_off() {
 }
 
 #[test]
+fn the_computer_shown_has_one_row() {
+    let shown = Workspace { current_computer: Some("build-box".into()), current_computer_label: "build-box".into(), ..computers() };
+    let mut rt = draw(Workspace { open: Some(StripMenu::Computer), ..shown });
+    find(&rt, "c-computer-menu-item1");
+    assert!(!rt.elements().iter().any(|e| e.key.as_deref() == Some("c-computer-menu-item2")), "{:?}", texts(&rt));
+    tap(&mut rt, "c-computer-menu-item0");
+    assert!(rt.state.acts.contains(&WorkspaceAct::Computer(None)), "{:?}", rt.state.acts);
+}
+
+#[test]
 fn a_repository_to_download_says_so_on_the_chip() {
     let repo = |name: &str, cloned| RepoChoice { full_name: name.into(), cloned };
     let w = Workspace { repos: vec![repo("a/here", true), repo("a/there", false)], repo: Some("a/there".into()), current_project_label: Some("troupe".into()), ..Workspace::default() };

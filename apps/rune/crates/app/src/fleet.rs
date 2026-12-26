@@ -3,6 +3,8 @@
 //! whole `State` with its links, projects, chats and terminals. Showing it again
 //! is a swap, not a reload.
 
+use model::remote_cache::LOCAL_HOST_ID;
+
 use super::*;
 use crate::settings_troupe_connect::TroupeConnectUi;
 
@@ -56,6 +58,32 @@ pub(crate) fn parked_offline(parked: &State) -> bool {
 }
 
 impl State {
+    /// The shown computer's id in the Troupe Connect fleet, once the window knows it.
+    pub(crate) fn shown_host_id(&self) -> Option<String> {
+        let active = &self.host_switcher.active_host_id;
+        self.session
+            .remote_host
+            .as_ref()
+            .map(|h| h.id.clone())
+            .or_else(|| (active != LOCAL_HOST_ID).then(|| active.clone()))
+            .or_else(|| self.troupe_connect.model.host_status.as_ref().map(|h| h.host_id.clone()))
+            .or_else(|| self.this_desktop_host_id())
+    }
+
+    /// The shown computer's name in the composer: the rail's for a saved computer, else the
+    /// one its Remote access status gave.
+    pub(crate) fn shown_computer_label(&self) -> String {
+        // The web client opens another computer in place: `active_host_id` still names the last one.
+        let id = match &self.session.remote_host {
+            Some(host) if !self.host_switcher.is_local_supervised => &host.id,
+            _ => &self.host_switcher.active_host_id,
+        };
+        match &self.troupe_connect.model.host_status {
+            Some(status) if id == LOCAL_HOST_ID => status.display_name.clone(),
+            _ => crate::rail_hosts_view::computer_label(self, id),
+        }
+    }
+
     /// Trades the fields that belong to the window rather than to a computer:
     /// the saved computers, the offline chat cache, the Troupe Connect account,
     /// device keys and the updater. One fresh copy travels with whichever
@@ -89,7 +117,13 @@ impl State {
         self.trade_window(&mut incoming);
         incoming.fleet = std::mem::take(&mut self.fleet);
         let outgoing = std::mem::replace(self, incoming);
-        // The account may have changed while this computer was parked.
+        // The account may have changed while this computer was parked. Its composer offers the
+        // account's repositories of now, and drops a launch target the account no longer has.
+        let connect = &mut self.troupe_connect;
+        connect.model.merge_github_repos(connect.remote_connect_repos.clone(), &connect.local_host_repos);
+        let model = &mut connect.model;
+        model.composer_target_host_id.take_if(|id| !model.fleet_hosts.iter().any(|h| h.host_id == *id));
+        model.composer_target_repo.take_if(|repo| !model.github_repos.iter().any(|r| r.full_name == repo.full_name));
         self.troupe_connect_sync_relay_auth();
         // So may the native "hide content" preference, which is kept once for the window.
         if !self.push.env.is_web {
@@ -207,7 +241,7 @@ impl State {
         let mut fresh = State::default();
         fresh.host_switcher.is_desktop = self.host_switcher.is_desktop;
         fresh.host_switcher.active_host_id = host_id.to_owned();
-        fresh.host_switcher.is_local_supervised = host_id == model::remote_cache::LOCAL_HOST_ID
+        fresh.host_switcher.is_local_supervised = host_id == LOCAL_HOST_ID
             && config.host_local.is_some();
         fresh.host_switcher.device_auth = config.device.clone();
         fresh.session.server = config.base_url.clone();
@@ -476,13 +510,17 @@ impl State {
 /// Swaps back the parts of `troupe_connect` that describe one computer rather
 /// than the account, after `trade_window` swapped the whole value: its Remote
 /// access status and link, its repositories, the forms that link it, and its
-/// remote-writes setting with the reads in flight, and the bookkeeping of a
-/// repository launch its composer runs. A parked computer's reply to its own
-/// `/connect/status` then lands on its own status, and its launch waits with it.
+/// remote-writes setting with the reads in flight, the launch target its composer
+/// picked, and the bookkeeping of a repository launch it runs. A parked computer's
+/// reply to its own `/connect/status` then lands on its own status, and its launch
+/// waits with it.
 /// A cross-computer launch intent is not here: it goes to the computer it names,
 /// so it follows the window.
 fn keep_host_connect(a: &mut TroupeConnectUi, b: &mut TroupeConnectUi) {
     std::mem::swap(&mut a.model.host_status, &mut b.model.host_status);
+    std::mem::swap(&mut a.model.github_repos, &mut b.model.github_repos);
+    std::mem::swap(&mut a.model.composer_target_host_id, &mut b.model.composer_target_host_id);
+    std::mem::swap(&mut a.model.composer_target_repo, &mut b.model.composer_target_repo);
     std::mem::swap(&mut a.model.linking_host, &mut b.model.linking_host);
     std::mem::swap(&mut a.local_host_repos, &mut b.local_host_repos);
     std::mem::swap(&mut a.workspace_edit, &mut b.workspace_edit);

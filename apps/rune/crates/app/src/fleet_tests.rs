@@ -189,7 +189,9 @@ fn the_composer_names_the_computer_shown() {
     assert_eq!(launcher_strip(&s).current_computer_label, "This computer");
 
     s.focus(fresh("host-remote-3"));
-    assert_eq!(launcher_strip(&s).current_computer_label, "Cloud Box");
+    let strip = launcher_strip(&s);
+    assert_eq!(strip.current_computer_label, "Cloud Box");
+    assert_eq!(strip.current_computer.as_deref(), Some("host-remote-3"), "its fleet row is the Current one");
 
     assert!(s.focus_parked(LOCAL_HOST_ID));
     assert_eq!(launcher_strip(&s).current_computer_label, "This computer");
