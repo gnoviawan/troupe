@@ -18,6 +18,7 @@ You need Linux, `bun`, `Xvfb` and a software Vulkan driver (lavapipe). The brows
 | `keep.sh NAME` | Leaves unsent text in the launcher on "Cloud Box", sends a prompt there from the other computer, then looks at that text again. |
 | `quick.sh NAME` | Leaves a new quick chat open on "Cloud Box", sends a prompt there from the other computer, then lists what is on screen. |
 | `settings.sh NAME` | Opens Settings while the launcher of "My Laptop" has the focus, with the shortcut and after a Send to "Cloud Box". Shows whether the first Escape closes it. |
+| `remove.sh NAME` | On a new lab: lets the app in on "Cloud Box", removes that computer from the app, then opens it again. Shows whether it asks again. Run `fresh.sh` before it. |
 | `web-wrong.ts NAME`, `web-react.ts NAME` | The same first-address case in Chrome, for the Rune and the React client. |
 | `web-pick.ts NAME` | Picks "My Laptop" in Chrome while the account has another, offline computer behind the relay. Shows which computer comes up. |
 | `web-pick-addr.ts NAME good\|decoy\|gone` | Picks "My Laptop" in Chrome and measures how long New chat takes: as it is, with another program at its first address, and with the address that worked last blocked. Run `fresh.sh` before each one. |

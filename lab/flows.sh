@@ -3,7 +3,7 @@
 cd /tmp/two-computers/bin; R=/tmp/two-computers; N=$2; ROWS='^rail-computer-[a-z0-9-]+ \|'; CHIPS='composer-launcher[^|]*(-computer|-workspace|-branch) \|'
 d() { timeout 55 bun run d.ts "$@" 2>&1 | cut -c1-420; }
 open_key() { timeout 20 bun run d.ts tree 'remote-access-computer-open-' | grep -oE 'remote-access-computer-open-[0-9a-f-]+' | head -1; }
-settings() { d click rail-settings wait 900 clickt "Remote access" wait 2000; }
+settings() { d click rail-settings until "\| Remote access" wait 300 clickt "Remote access" until remote-access-computer-open- wait 600; }
 clear="key a +ctrl key Backspace"
 case "$1" in
 first) # this device has never been let in: Open, Cancel on the approval page, Open again, approve
