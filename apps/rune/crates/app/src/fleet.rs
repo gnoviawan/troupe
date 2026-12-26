@@ -407,6 +407,23 @@ impl State {
         true
     }
 
+    /// Leaves the shown computer after Cancel on its approval page: for the computer whose Send
+    /// asked for it, which gets the prompt back, else for this computer. A browser stays.
+    pub(crate) fn leave_unapproved(&mut self) {
+        let here = &self.host_switcher.active_host_id;
+        if !self.host_switcher.is_desktop || here == model::remote_cache::LOCAL_HOST_ID {
+            return;
+        }
+        let sent = self.troupe_connect.cross_host_intent.as_ref().filter(|intent| intent.target_host_id == *here);
+        let is_sent = sent.is_some();
+        let from = sent.and_then(|intent| intent.source.as_ref()).map(|source| source.computer.clone());
+        let from = from.filter(|id| self.fleet.parked.contains_key(id));
+        self.switch_host(from.as_deref().unwrap_or(model::remote_cache::LOCAL_HOST_ID));
+        if is_sent {
+            self.troupe_connect_abort_switch("its approval was cancelled");
+        }
+    }
+
     /// Disconnects and forgets a parked computer.
     pub(crate) fn drop_parked(&mut self, host_id: &str) {
         if self.fleet.parked.remove(host_id).is_some() {

@@ -246,3 +246,17 @@ fn cancelling_the_approval_of_a_send_goes_back_to_the_composer_it_left() {
     assert_eq!(s.host_switcher.active_host_id, "host-remote-4");
     assert_eq!(launcher_text(&s, "p-b"), "ship it");
 }
+
+#[test]
+fn cancelling_another_computers_approval_keeps_a_send_waiting() {
+    let mut s = aimed_at_an_offline_computer();
+    s.fleet.parked.insert("host-remote-4".into(), Box::new(connected("host-remote-4")));
+    send_and_tick(&mut s, "p-a");
+    s.switch_host("host-remote-4");
+    s.session.status = client::link::Status::Connecting;
+
+    s.cancel_pending_device();
+
+    assert_eq!(s.host_switcher.active_host_id, LOCAL_HOST_ID);
+    assert!(s.troupe_connect.cross_host_intent.is_some());
+}
