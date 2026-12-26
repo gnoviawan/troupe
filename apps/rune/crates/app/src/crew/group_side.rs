@@ -10,7 +10,7 @@ use ui::ThinBar as _;
 use ui::type_::sans;
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::group_parts::{ACTS as BEFORE_ACTS, ANSWERS as WHO_ANSWERS, Answerers, hop_labels};
+use super::group_parts::{ACTS as BEFORE_ACTS, ANSWERS as WHO_ANSWERS, Answerers, hop_labels, short_notes};
 use super::groups::{ADD, ANSWERS};
 use super::routine_parts::{FADE, choices, picker};
 use crate::State;
@@ -96,6 +96,10 @@ pub(super) fn panel(s: &State, t: &'static Tokens, group: &CrewGroupView, layer:
         });
         section(t, "crew-group-side-acts-section", BEFORE_ACTS, None, false)
             .child(select(s, t, ACTS, BEFORE_ACTS, options[picked], ACTS, off))
+            // About this group has the rest.
+            .children(short_notes(s, group).into_iter().map(|(key, words)| {
+                text(words).key(format!("{key}-side")).font(sans(12.0, 400.0, 16.0)).color(c.muted_foreground).wrap()
+            }))
     });
 
     let labels = hop_labels();

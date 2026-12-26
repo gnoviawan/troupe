@@ -31,7 +31,7 @@ fn profiles(s: &mut State) {
          "description": "Keep the docs in step with the code."},
         {"id": "triage", "agentId": "acp-registry:other-agent", "agentName": null, "approvals": "ask", "description": ""}
     ]});
-    s.crew_ui.profiles = Profiles::Ready(model::crew_profile::profiles(&list));
+    s.crew_ui.profiles = Profiles::Ready(model::crew_profile::profiles(&list, None));
 }
 
 /// `--scene code-crew-menu`: the + menu over the Code rail.

@@ -59,7 +59,7 @@ mod group_plan;
 mod group_rail;
 mod group_scenes;
 pub use group_scenes::{
-    group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
+    group_about_asks_scene, group_about_phone_scene, group_about_scene, group_empty_rail_scene, group_new_phone_scene, group_new_scene,
 };
 mod group_settings;
 mod group_side;

@@ -76,6 +76,11 @@ fn says(rt: &Runtime<State>, words: &str) -> bool {
     rt.elements().iter().any(|e| e.text.as_deref() == Some(words) && !e.exiting)
 }
 
+/// Some text on screen has these words in it.
+fn tells(rt: &Runtime<State>, words: &str) -> bool {
+    rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|text| text.contains(words)) && !e.exiting)
+}
+
 fn disabled(rt: &Runtime<State>, key: &str) -> bool {
     rt.elements()
         .iter()
@@ -432,6 +437,80 @@ fn a_member_whose_agent_never_asks_is_named() {
     assert!(says(&rt, words));
     tap(&mut rt, "crew-group-acts-allow");
     assert!(!says(&rt, words), "nobody is asked to ask");
+}
+
+#[test]
+fn the_hosts_word_on_each_member_stands_under_ask_me_first() {
+    let mut rt = runtime_with(live(crew::group_about_asks_scene), DESKTOP);
+    let notes = [
+        "Raka can't work here: Raka's agent has no way to ask you first.",
+        "Mia only answers here.",
+        "Troupe can't be sure that Bima asks before everything.",
+        "It doesn't hold back a sub-agent with a mode of its own",
+    ];
+    for words in notes {
+        assert!(tells(&rt, words), "{words}");
+    }
+    assert!(!present(&rt, "crew-group-asks-older") && !tells(&rt, "Nina can't"));
+    tap(&mut rt, "crew-group-acts-allow");
+    assert!(notes.iter().all(|words| !tells(&rt, words)), "nobody is asked to ask");
+}
+
+#[test]
+fn beside_the_conversation_the_lines_are_about_members_only() {
+    let mut s = live(crew::group_about_asks_scene);
+    s.close_group_about();
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-never-asks-raka-side") && present(&rt, "crew-group-only-answers-mia-side"));
+    assert!(says(&rt, "Bima may not always ask.") && !present(&rt, "crew-group-asks-limits-side"));
+}
+
+#[test]
+fn the_new_group_form_says_for_whom_ask_me_first_does_not_hold() {
+    let form = |asks: Value, brains: [Value; 2]| {
+        let mut s = filled();
+        let [raka, mia] = brains;
+        for (id, brain) in [("raka", raka), ("mia", mia), ("bima", json!({"agentId": "opencode"}))] {
+            s.crew.members.iter_mut().find(|m| m.id == id).expect("a member").rest.insert("brain".into(), brain);
+        }
+        s.crew.asks = model::crew_asks::AsksView::read(Some(&asks));
+        runtime_with(s, DESKTOP)
+    };
+    let agents = json!({
+        "opencode": {"level": "never"}, "kilo": {"level": "first", "mode": "ask", "readOnly": true},
+        "cursor": {"level": "some", "mode": "ask"}, "codex-acp": {"level": "first", "mode": "read-only"},
+    });
+    let host = json!({"agents": agents, "groups": {}});
+    let blocked = || [json!({"agentId": "opencode"}), json!({"agentId": "kilo"})];
+    let mut rt = form(host.clone(), blocked());
+    assert!(tells(&rt, "Raka can't work here:") && tells(&rt, "Mia only answers here."));
+    assert!(!tells(&rt, "Bima can't"), "nobody picked him");
+    assert!(!present(&rt, "crew-group-asks-older") && !present(&rt, "crew-group-asks-limits"));
+    tap(&mut rt, "crew-group-new-acts-allow");
+    assert!(!tells(&rt, "Raka can't") && !tells(&rt, "Mia only answers"));
+    let rt = form(host.clone(), [json!({"agentId": "cursor"}), json!({"agentId": "codex-acp", "mode": "plan"})]);
+    assert!(says(&rt, "Raka and Mia may not always ask."));
+    let rt = form(host, [json!({"agentId": "codex-acp"}), json!({"agentId": "codex-acp", "mode": "agent"})]);
+    assert!(!present(&rt, "crew-group-asks-unsure"), "both ask in a group");
+    let mut older = form(json!(null), blocked());
+    assert!(tells(&older, "This Troupe server doesn't make the members of a group ask."));
+    tap(&mut older, "crew-group-new-acts-allow");
+    assert!(!present(&older, "crew-group-asks-older"));
+}
+
+#[test]
+fn a_host_that_makes_no_group_ask_does_not_read_as_if_it_did() {
+    let words = "This Troupe server doesn't make the members of a group ask.";
+    let mut s = about();
+    for asks in [json!(null), json!({"members": {}, "agents": {}})] {
+        let mut delta = view(&s, &json!([shop(json!({}))]));
+        delta["asks"] = asks;
+        s.apply(Output::WatchDelta { watch: WsWatchName::Crew, scope: String::new(), delta });
+        assert!(s.crew.asks.as_ref().is_none_or(|asks| !asks.holds_groups()));
+    }
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-group-asks-older") && tells(&rt, words));
+    assert!(!present(&rt, "crew-group-asks-limits"));
 }
 
 #[test]
