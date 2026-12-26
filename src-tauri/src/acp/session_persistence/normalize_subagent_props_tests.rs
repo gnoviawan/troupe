@@ -45,8 +45,8 @@ fn cut(text: &str, max: usize) -> String {
 }
 
 proptest! {
-    /// From 9fb48ef9b (#1688): a sub-agent's own call keeps its title, trimmed, cut to 512
-    /// characters and masked, so no secret in it is stored. A blank title is not kept.
+    /// From 9fb48ef9b (#1688): a sub-agent's own call keeps its title, trimmed, masked and
+    /// cut to 512 characters, so no secret in it is stored. A blank title is not kept.
     #[test]
     fn a_child_call_keeps_a_bounded_masked_title(
         (title, secret) in (plain(), secret(), plain())
@@ -70,8 +70,8 @@ proptest! {
         } else {
             let kept = kept.expect("a kept title");
             prop_assert!(!kept.contains(&secret), "{:?} kept {:?}", title, kept);
-            let bounded = cut(trimmed, SPEC_TITLE_CHARS);
-            prop_assert_eq!(kept, crate::acp::manager::stderr_ring::redact_line(&bounded));
+            let masked = crate::acp::manager::stderr_ring::redact_line(trimmed);
+            prop_assert_eq!(kept, cut(&masked, SPEC_TITLE_CHARS));
         }
     }
 

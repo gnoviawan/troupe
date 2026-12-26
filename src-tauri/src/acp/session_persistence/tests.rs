@@ -356,7 +356,7 @@ async fn durable_payload_redacts_secret_fields_and_bounds_titles() {
     let mut event = record(1, "tool_call");
     event.payload = json!({
         "agentId":"a", "sessionId":"session-1",
-        "toolCall": {"toolCallId":"t", "title":"ordinary-text-token-123",
+        "toolCall": {"toolCallId":"t", "title":"run --api-key ordinary-text-token-123",
             "kind":"execute", "status":"pending",
             "rawInput":{"apiKey":"secret"}, "headers":{"Authorization":"bearer"},
             "content":[{"type":"content","content":{"type":"text","text":"ordinary-text-token-123"}}]}
@@ -366,12 +366,12 @@ async fn durable_payload_redacts_secret_fields_and_bounds_titles() {
     title.payload = json!({"sessionId":"session-1", "title": format!("  {}  ", "x".repeat(100)), "token":"secret"});
     persistence.enqueue_event(title).unwrap();
     // A file-changing call: its durable DTO gains the path-only summary
-    // (`locations: [{path}]` without `line`, `diffStat` counts) while the
-    // title, rawInput, and diff text stay out.
+    // (`locations: [{path}]` without `line`, `diffStat` counts) and its masked
+    // title, while rawInput and diff text stay out.
     let mut edit = record(3, "tool_call");
     edit.payload = json!({
         "agentId":"a", "sessionId":"session-1",
-        "toolCall": {"toolCallId":"e", "title":"ordinary-text-token-123",
+        "toolCall": {"toolCallId":"e", "title":"Edit with Bearer ordinary-text-token-123",
             "kind":"edit", "status":"completed",
             "locations":[{"path":"/work/src/a.ts", "line": 7}],
             "rawInput":{"file_path":"/work/src/other.ts", "apiKey":"secret"},
@@ -394,10 +394,15 @@ async fn durable_payload_redacts_secret_fields_and_bounds_titles() {
     let execute = records.iter().find(|r| r.seq == 1).unwrap();
     assert!(execute.payload["toolCall"].get("locations").is_none());
     assert!(execute.payload["toolCall"].get("diffStat").is_none());
+    assert_eq!(
+        execute.payload["toolCall"]["title"],
+        json!("run --api-key [redacted]")
+    );
     let edit = records.iter().find(|r| r.seq == 3).unwrap();
     assert_eq!(
         edit.payload["toolCall"],
         json!({"toolCallId":"e", "kind":"edit", "status":"completed",
+            "title":"Edit with Bearer [redacted]",
             "locations":[{"path":"/work/src/a.ts"}],
             "diffStat":{"added":2, "removed":1}})
     );
@@ -3612,12 +3617,15 @@ fn reduced_tool(type_: &str, tool: Value) -> Value {
 
 #[test]
 fn file_change_summary_gate_and_path_precedence() {
-    // READ_CALL: a read with locations is never summarized.
+    // READ_CALL: a read keeps its path, without the line.
     let read = reduced_tool(
         "tool_call",
-        json!({"toolCallId":"r", "kind":"read", "locations":[{"path":"/a.ts"}]}),
+        json!({"toolCallId":"r", "kind":"read", "locations":[{"path":"/a.ts", "line": 3}]}),
     );
-    assert_eq!(read, json!({"toolCallId":"r", "kind":"read"}));
+    assert_eq!(
+        read,
+        json!({"toolCallId":"r", "kind":"read", "locations":[{"path":"/a.ts"}]})
+    );
     // `locations[0].path` comes first (over rawInput), then every location,
     // then every diff path.
     let edit = reduced_tool(
@@ -3690,14 +3698,17 @@ fn file_change_summary_update_gate_and_huge_path() {
         json!({"toolCallId":"e", "kind":"edit", "locations":[{"path":"/a.ts"}]}),
     );
     assert_eq!(kinded["locations"], json!([{"path":"/a.ts"}]));
-    // A `tool_call` without a file-change kind is never admitted, even with
-    // diff content.
+    // A `tool_call` without a file-change kind claims no file change, even
+    // with diff content: it keeps the path and no counts.
     let other = reduced_tool(
         "tool_call",
         json!({"toolCallId":"o", "kind":"other",
             "content":[{"type":"diff", "path":"/a.ts", "newText":"x"}]}),
     );
-    assert_eq!(other, json!({"toolCallId":"o", "kind":"other"}));
+    assert_eq!(
+        other,
+        json!({"toolCallId":"o", "kind":"other", "locations":[{"path":"/a.ts"}]})
+    );
     // HUGE_PATH: > 4096 chars → field omitted (diffStat still kept); exactly
     // 4096 is kept.
     let huge = format!("/{}", "a".repeat(MAX_SUMMARY_PATH_CHARS));
@@ -3716,9 +3727,9 @@ fn file_change_summary_update_gate_and_huge_path() {
     assert_eq!(bound_edit["locations"], json!([{ "path": bound }]));
 }
 
-/// The tail payload's `toolCalls` covers the WHOLE session (sourced from the
-/// full `tool-calls.jsonl`), identical to the full payload's — even when
-/// every tool record is older than the tail window.
+/// The tail payload's `toolCalls` keeps every file change of the session
+/// (sourced from the full `tool-calls.jsonl`), as path-only summaries when they
+/// are older than the tail window. The full payload carries them as cards.
 #[tokio::test]
 async fn tail_payload_carries_whole_session_file_change_summaries() {
     let root = temp_dir("tail-tool-summaries");
@@ -3758,7 +3769,7 @@ async fn tail_payload_carries_whole_session_file_change_summaries() {
                     "oldText":"1\n2\n3\n", "newText":"1\n2b\n3\n4\n5\n6\n"}]}),
         ))
         .unwrap();
-    // READ_CALL: excluded from the payload.
+    // READ_CALL: a card of the full payload, no summary of the tail.
     persistence
         .enqueue_event(tool(
             4,
@@ -3795,13 +3806,16 @@ async fn tail_payload_carries_whole_session_file_change_summaries() {
     }
     persistence.flush_session("session-1").await.unwrap();
 
-    let expected = json!([
+    let mut expected = json!([
         {"toolCallId":"e1", "kind":"edit", "status":"completed",
             "locations":[{"path":"/w/a.ts"}], "diffStat":{"added":4, "removed":1},
-            "seq":2, "timestamp":1002, "restoredSummary":true},
+            "seq":2, "timestamp":1002, "restoredSummary":false},
+        {"toolCallId":"r1", "kind":"read", "status":"completed",
+            "locations":[{"path":"/w/a.ts"}],
+            "seq":4, "timestamp":1004, "restoredSummary":false},
         {"toolCallId":"e2", "kind":"edit", "status":"completed",
             "locations":[{"path":"/w/a.ts"}], "diffStat":{"added":2, "removed":0},
-            "seq":5, "timestamp":1005, "restoredSummary":true},
+            "seq":5, "timestamp":1005, "restoredSummary":false},
     ]);
     let full = serde_json::to_value(
         persistence
@@ -3820,15 +3834,19 @@ async fn tail_payload_carries_whole_session_file_change_summaries() {
         tail.messages.iter().all(|message| message.seq > 6),
         "every tool record is older than the tail window"
     );
+    let summaries = expected.as_array_mut().unwrap();
+    summaries.remove(1);
+    for summary in summaries {
+        summary["restoredSummary"] = json!(true);
+    }
     assert_eq!(serde_json::to_value(&tail).unwrap()["toolCalls"], expected);
     let _ = fs::remove_dir_all(root);
 }
 
-/// LEGACY: records written before the summary fields existed (the bare
-/// `{toolCallId, kind, status}` DTO — exactly what a path-less edit still
-/// normalizes to) materialize no summaries and never fail the payload.
+/// LEGACY: records written before titles and paths were durable (the bare
+/// `{toolCallId, kind, status}` DTO) still show what kind of call ran.
 #[tokio::test]
-async fn legacy_tool_records_without_summary_fields_yield_no_summaries() {
+async fn legacy_tool_records_restore_as_cards_without_a_title() {
     let root = temp_dir("legacy-tool-summaries");
     let (persistence, _) = registered(&root).await;
     persistence
@@ -3857,13 +3875,14 @@ async fn legacy_tool_records_without_summary_fields_yield_no_summaries() {
         .session_payload_async("session-1")
         .await
         .unwrap();
-    assert!(payload.tool_calls.is_empty());
+    let card = json!([{"toolCallId":"old", "kind":"edit", "status":"failed",
+        "seq":1, "timestamp":1001, "restoredSummary":false}]);
+    assert_eq!(serde_json::to_value(&payload).unwrap()["toolCalls"], card);
     let tail = persistence
         .session_payload_tail_async("session-1", 5)
         .await
         .unwrap();
-    assert!(tail.tool_calls.is_empty());
-    assert_eq!(serde_json::to_value(&tail).unwrap()["toolCalls"], json!([]));
+    assert_eq!(serde_json::to_value(&tail).unwrap()["toolCalls"], card);
     let _ = fs::remove_dir_all(root);
 }
 

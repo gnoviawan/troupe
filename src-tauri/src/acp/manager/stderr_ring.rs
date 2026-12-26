@@ -41,6 +41,22 @@ static NAMED_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid named secret pattern")
 });
 
+/// `--password value` and `--api-key value` command flags. Groups: the prefix
+/// to keep, the flag's name, the value.
+static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"(?i)((?:^|\s)--?([a-z0-9_-]*(?:api[_-]?key|token|secret|passw(?:or)?d|credential)[a-z0-9_-]*)\s+)("[^"]*"|'[^']*'|[^\s-]\S*)"#,
+    )
+    .expect("valid secret flag pattern")
+});
+
+/// The password of a `-u user:password` command flag. Groups: the prefix to
+/// keep, the password.
+static USER_FLAG_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"((?:^|\s)(?:-u|--user)[\s=]+["']?[^\s:"']+:)([^\s"']+)"#)
+        .expect("valid user flag pattern")
+});
+
 /// The password in a URL's `user:password@` credentials.
 static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*://[^\s:/@]+:)[^\s/@]+@")
@@ -68,8 +84,18 @@ pub(crate) fn redact_line(line: &str) -> String {
     let masked = BEARER.replace_all(line, format!("$1 {MASK}"));
     let masked = COOKIE.replace_all(&masked, format!("${{1}}{MASK}"));
     let masked = URL_PASSWORD.replace_all(&masked, format!("${{1}}{MASK}@"));
-    let masked = NAMED_SECRET.replace_all(&masked, |caps: &Captures| {
+    let mask_named = |caps: &Captures| {
         if is_token_count(&caps[2], &caps[3]) {
+            caps[0].to_string()
+        } else {
+            format!("{}{MASK}", &caps[1])
+        }
+    };
+    let masked = NAMED_SECRET.replace_all(&masked, mask_named);
+    let masked = FLAG_SECRET.replace_all(&masked, mask_named);
+    let masked = USER_FLAG_PASSWORD.replace_all(&masked, |caps: &Captures| {
+        // `docker run -u 1000:1000` names a group, not a password.
+        if caps[2].bytes().all(|byte| byte.is_ascii_digit()) {
             caps[0].to_string()
         } else {
             format!("{}{MASK}", &caps[1])

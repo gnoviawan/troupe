@@ -191,4 +191,6 @@ fn token_counts_are_not_secrets() {
     );
     assert_eq!(redact_line("maxTokens=4096"), "maxTokens=4096");
     assert_eq!(redact_line("auth_tokens=abc123def"), "auth_tokens=[redacted]");
+    assert_eq!(redact_line("run --max-tokens 4096"), "run --max-tokens 4096");
+    assert_eq!(redact_line("docker run -u 1000:1000 x"), "docker run -u 1000:1000 x");
 }

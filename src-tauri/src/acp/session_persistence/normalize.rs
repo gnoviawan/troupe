@@ -295,8 +295,8 @@ fn file_change_paths(tool: &serde_json::Map<String, Value>) -> Vec<&str> {
 /// edit/delete/move, or a `tool_call_update` whose own `kind` is one of those
 /// OR that carries diff content. Fields are added only when derivable; a path
 /// that is longer than [`MAX_SUMMARY_PATH_CHARS`] is omitted. Diff text,
-/// titles, `rawInput`, and line numbers are never persisted — only the derived
-/// paths and counts.
+/// `rawInput`, and line numbers are never persisted — only the derived paths
+/// and counts.
 fn add_file_change_summary(
     type_: &str,
     tool: &serde_json::Map<String, Value>,
@@ -393,8 +393,8 @@ fn durable_subagent_meta(tool: &serde_json::Map<String, Value>) -> Option<Value>
     (!kept.is_empty()).then_some(Value::Object(kept))
 }
 
-/// Longest durable title of a subagent's own tool call (characters).
-const MAX_DURABLE_CHILD_TITLE_CHARS: usize = 512;
+/// Longest durable title of a tool call (characters).
+const MAX_DURABLE_TITLE_CHARS: usize = 512;
 /// Longest durable subagent result or text (characters). Same bound as the
 /// renderer's `MAX_SUBAGENT_TEXT_CHARS`.
 pub(crate) const MAX_DURABLE_SUBAGENT_TEXT_CHARS: usize = 8_000;
@@ -405,12 +405,7 @@ fn add_child_call_summary(
     tool: &serde_json::Map<String, Value>,
     reduced: &mut serde_json::Map<String, Value>,
 ) {
-    if let Some(title) =
-        crate::acp::subagents::bounded_text(tool.get("title"), MAX_DURABLE_CHILD_TITLE_CHARS)
-    {
-        let masked = crate::acp::manager::stderr_ring::redact_line(title);
-        reduced.insert("title".to_string(), Value::String(masked));
-    }
+    add_masked_title(tool, reduced);
     // A file-change summary already claimed the call's paths: mask each one.
     if let Some(Value::Array(locations)) = reduced.get_mut("locations") {
         for location in locations {
@@ -420,6 +415,42 @@ fn add_child_call_summary(
         }
         return;
     }
+    add_masked_path(tool, reduced);
+}
+
+/// The chat's own tool call: keep what its transcript row shows after a
+/// reload, the title and path with credentials masked. The path is kept only
+/// from an event that names the call's kind, and a file-changing call already
+/// has its paths from [`add_file_change_summary`]: a bare progress update must
+/// not replace them.
+fn add_own_call_summary(
+    tool: &serde_json::Map<String, Value>,
+    reduced: &mut serde_json::Map<String, Value>,
+) {
+    add_masked_title(tool, reduced);
+    let kind = tool.get("kind").and_then(Value::as_str);
+    if kind.is_some() && !is_file_change_kind(kind) {
+        add_masked_path(tool, reduced);
+    }
+}
+
+/// Mask before the cut: a credential cut short can be too short to recognize.
+fn add_masked_title(
+    tool: &serde_json::Map<String, Value>,
+    reduced: &mut serde_json::Map<String, Value>,
+) {
+    let title = tool.get("title").and_then(Value::as_str).map(str::trim);
+    if let Some(title) = title.filter(|title| !title.is_empty()) {
+        let masked = crate::acp::manager::stderr_ring::redact_line(title);
+        let bounded = masked.chars().take(MAX_DURABLE_TITLE_CHARS).collect();
+        reduced.insert("title".to_string(), Value::String(bounded));
+    }
+}
+
+fn add_masked_path(
+    tool: &serde_json::Map<String, Value>,
+    reduced: &mut serde_json::Map<String, Value>,
+) {
     if let Some(path) =
         tool_event_path(tool).filter(|path| path.chars().count() <= MAX_SUMMARY_PATH_CHARS)
     {
@@ -577,6 +608,8 @@ pub(super) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
         // subagents and groups their calls under them. A dispatch also keeps
         // its bounded text result, and a subagent's own call its masked
         // title and path, so the subagent panel restores Activity and Result.
+        // The chat's own calls keep their masked title and path too
+        // (`add_own_call_summary`), so a reopened chat still shows them.
         let mut event = serde_json::Map::new();
         for field in ["agentId", "sessionId"] {
             if let Some(value) = payload.get(field) {
@@ -598,7 +631,8 @@ pub(super) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
             // Plan/todo writes render only in the sticky plan panel. The name
             // is not otherwise durable, so the flag is what hides the card
             // after a reload. Mirrors `planToolLeaf` in plan-session.ts.
-            if is_plan_tool(tool) {
+            let plan = is_plan_tool(tool);
+            if plan {
                 reduced.insert("planTool".to_string(), Value::Bool(true));
                 if let Some(entries) = durable_plan_entries(tool) {
                     reduced.insert("planEntries".to_string(), entries);
@@ -613,7 +647,15 @@ pub(super) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
                 }
             }
             add_file_change_summary(type_, tool, &mut reduced);
-            if let Some(meta) = durable_subagent_meta(tool) {
+            let meta = durable_subagent_meta(tool);
+            let of_subagent = meta.as_ref().is_some_and(|meta| {
+                meta.get(crate::acp::subagents::SUBAGENT_META_KEY).is_some()
+                    || meta.get("claudeCode").is_some()
+            });
+            if !plan && !of_subagent {
+                add_own_call_summary(tool, &mut reduced);
+            }
+            if let Some(meta) = meta {
                 if meta.get(crate::acp::subagents::SUBAGENT_META_KEY).is_some() {
                     add_subagent_result(tool, &mut reduced);
                 } else if meta.get("claudeCode").is_some() {

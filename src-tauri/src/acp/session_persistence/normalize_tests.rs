@@ -258,6 +258,60 @@ fn a_subagents_own_call_keeps_its_masked_title_and_path() {
 }
 
 #[test]
+fn the_chats_own_call_keeps_its_masked_title_and_path_and_nothing_else() {
+    let kept = |type_: &str, tool: serde_json::Value| reduced_edit(type_, tool);
+    let run = kept(
+        "tool_call",
+        json!({
+            "toolCallId": "c1",
+            "kind": "execute",
+            "status": "pending",
+            "title": "curl -u bob:hunter2pass --token abcdef123 https://example.com",
+            "rawInput": { "command": "curl -u bob:hunter2pass" },
+            "content": [{ "type": "content", "content": { "type": "text", "text": "out" } }],
+        }),
+    );
+    assert_eq!(
+        run,
+        json!({
+            "toolCallId": "c1",
+            "kind": "execute",
+            "status": "pending",
+            "title": "curl -u bob:[redacted] --token [redacted] https://example.com",
+        })
+    );
+    let read = kept(
+        "tool_call",
+        json!({ "toolCallId": "c2", "kind": "read", "title": "Read a.ts",
+            "locations": [{ "path": "/w/a.ts", "line": 4 }] }),
+    );
+    assert_eq!(read["locations"], json!([{ "path": "/w/a.ts" }]));
+    // Progress that names no kind must not replace the paths an edit claimed.
+    let progress = kept(
+        "tool_call_update",
+        json!({ "toolCallId": "c3", "title": "Edit a.ts, b.ts",
+            "locations": [{ "path": "/w/a.ts" }] }),
+    );
+    assert_eq!(
+        progress,
+        json!({ "toolCallId": "c3", "title": "Edit a.ts, b.ts" })
+    );
+}
+
+#[test]
+fn a_credential_at_the_title_cut_is_masked_whole() {
+    let head = "x".repeat(super::MAX_DURABLE_TITLE_CHARS - 12);
+    let kept = reduced_edit(
+        "tool_call",
+        json!({ "toolCallId": "c1", "kind": "execute",
+            "title": format!("{head} sk-abcdefghijklmnopqrstuvwxyz") }),
+    );
+    let title = kept["title"].as_str().unwrap();
+    assert!(!title.contains("sk-"), "{title}");
+    assert_eq!(title.chars().count(), super::MAX_DURABLE_TITLE_CHARS - 1);
+}
+
+#[test]
 fn a_dispatch_keeps_its_bounded_text_result() {
     let long = "r".repeat(super::MAX_DURABLE_SUBAGENT_TEXT_CHARS + 10);
     let payload = json!({

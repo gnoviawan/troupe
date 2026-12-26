@@ -78,6 +78,7 @@ pub mod older_chat;
 #[cfg(test)]
 mod older_chat_tests;
 mod older_band;
+mod older_calls;
 #[cfg(test)]
 mod older_tests;
 #[cfg(test)]
@@ -448,6 +449,9 @@ pub struct Book {
     /// window keeps on top of its bound.
     #[serde(skip)]
     pub(crate) backfill_counts: BTreeMap<String, usize>,
+    /// Per session, the tool calls that came with those messages, above the live bound.
+    #[serde(skip)]
+    pub(crate) backfill_calls: BTreeMap<String, usize>,
     /// Sessions whose `loadOlderMessages` is in flight.
     #[serde(skip)]
     pub(crate) loading_older: BTreeSet<String>,
