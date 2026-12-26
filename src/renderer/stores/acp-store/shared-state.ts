@@ -617,6 +617,12 @@ export function otherOpenTurn(sessionId: SessionId): string | null {
   return turnId === undefined ? null : `turn:${turnId}`
 }
 
+/**
+ * Per session, the `sendQueuedPromptNow` calls still out, which hold the
+ * queue, and whether one that settled wants it to go on.
+ */
+export const sendNowCalls = new Map<SessionId, { out: number; flush: boolean }>()
+
 /** Wire `turnId`s the host refused: it never logged their prompts. */
 export const refusedPromptTurns = new Set<string>()
 
@@ -666,6 +672,7 @@ export function _resetPromptReconcileForTesting(): void {
   echoedWirePromptTurns.clear()
   refusedPromptTurns.clear()
   otherPromptTurns.clear()
+  sendNowCalls.clear()
   endedPromptTurnIds.clear()
 }
 

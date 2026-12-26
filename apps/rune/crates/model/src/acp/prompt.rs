@@ -468,7 +468,8 @@ impl State {
                 }
             }
         }
-        if caller == Caller::SendNow {
+        // A steer still out holds the queue too: its reply lets it go (`steers_back`).
+        if caller == Caller::SendNow && !self.book.steers.contains_key(&session_id) {
             self.suppress_queue_flush.remove(&session_id);
             if sent {
                 // Its turn can have ended before this reply, and that flush was held back.

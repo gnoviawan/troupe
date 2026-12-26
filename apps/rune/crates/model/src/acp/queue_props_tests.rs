@@ -327,3 +327,27 @@ fn a_refused_send_now_goes_back_to_the_front_of_the_queue() {
     world.step(&Step::Answer { refuse: true, late: false }).expect("refused");
     assert_eq!(ids(&world), [queued[1].clone(), queued[0].clone()]);
 }
+
+#[test]
+fn the_queue_waits_while_a_steer_is_out() {
+    let mut world = World::new(true);
+    for text in ["first", "second", "third", "fourth"] {
+        world.apply(Event::SendPrompt("s1".into(), text.into()));
+    }
+    let take = Step::Answer { refuse: false, late: false };
+    world.step(&take).expect("first runs");
+    let send_now = |world: &mut World| {
+        let next = world.state.prompt_queues["s1"][0]["id"].clone();
+        world.apply(Event::SendQueuedPromptNow("s1".into(), next));
+    };
+    send_now(&mut world);
+    world.step(&Step::Steer(0, Steer::Unavailable)).expect("second waits for the turn");
+    world.step(&Step::Finish).expect("first is over");
+    assert_eq!(world.prompts.len(), 1, "second goes out");
+
+    send_now(&mut world);
+    world.step(&Step::Answer { refuse: false, late: true }).expect("second is over");
+    assert!(world.prompts.is_empty(), "third is still being steered, so fourth waits");
+    world.step(&Step::Steer(0, Steer::Take)).expect("no turn runs any more: third goes as a prompt");
+    assert!(world.prompts[0].1[0]["text"] == "third");
+}

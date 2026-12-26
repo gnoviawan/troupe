@@ -1149,6 +1149,44 @@ describe('acp-store', () => {
       expect(useAcpStore.getState().messages['s1']).toEqual([])
     })
 
+    it('holds the queue while another steer is still out', async () => {
+      steerable()
+      useAcpStore.setState((s) => ({
+        promptQueues: {
+          s1: [
+            ...s.promptQueues.s1,
+            { id: 'q-2', blocks: [{ type: 'text', text: 'second' }], createdAt: 2 },
+            { id: 'q-3', blocks: [{ type: 'text', text: 'third' }], createdAt: 3 }
+          ]
+        }
+      }))
+      const replies: Array<(reply: unknown) => void> = []
+      ;(invoke as ReturnType<typeof vi.fn>).mockImplementation((cmd: string) =>
+        cmd === 'acp_steer_prompt'
+          ? new Promise((resolve) => replies.push(resolve))
+          : Promise.resolve('end_turn')
+      )
+      const first = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-steer')
+      const second = useAcpStore.getState().sendQueuedPromptNow('s1', 'q-2')
+      await vi.waitFor(() => expect(replies).toHaveLength(2))
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ agentId: 'agent-1', sessionId: 's1', stopReason: 'end_turn' })
+      await flushTurnEnd()
+      replies[0]({ outcome: 'injected' })
+      await first
+      expect(invoke).not.toHaveBeenCalledWith('acp_send_prompt', expect.anything())
+
+      replies[1]({ outcome: 'injected' })
+      await second
+      await vi.waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          'acp_send_prompt',
+          expect.objectContaining({ content: [{ type: 'text', text: 'third' }] })
+        )
+      )
+    })
+
     it('sends a prompt when the turn already ended on the host', async () => {
       steerable()
       ;(invoke as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: string) => {

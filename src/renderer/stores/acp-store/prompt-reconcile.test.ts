@@ -1113,16 +1113,10 @@ describe('prompt pending-reconcile (AD-6)', () => {
         throw new Error('refused')
       })
       await recover(log.slice(0, 1))
-      await useAcpStore
-        .getState()
-        .sendPrompt('s1', 'mine')
-        .catch(() => {})
-      expect(session().openTurnId).toBe('turn:theirs')
+      expect(session()).toMatchObject({ activeTurn: true, openTurnId: 'turn:theirs' })
 
-      useAcpStore.setState((s) => ({
-        sessions: { ...s.sessions, s1: { ...s.sessions.s1, activeTurn: false, openTurnId: null } }
-      }))
       await recover(log)
+      await vi.waitFor(() => expect(session().activeTurn).toBe(false))
       await useAcpStore
         .getState()
         .sendPrompt('s1', 'again')

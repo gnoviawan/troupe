@@ -102,6 +102,7 @@ import {
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
+  sendNowCalls,
   terminalAssistCollectors
 } from '../shared-state'
 import type { AcpSession, AcpState, ChatMessage, TurnEndSetter } from '../types'
@@ -1045,6 +1046,9 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       },
       suppressQueueFlush: { ...s.suppressQueueFlush, [sessionId]: true }
     }))
+    const calls = sendNowCalls.get(sessionId) ?? { out: 0, flush: false }
+    calls.out += 1
+    sendNowCalls.set(sessionId, calls)
 
     // A steer the agent took leaves the rest of the queue to the turn end;
     // when the turn ended while the steer was out, that flush was suppressed.
@@ -1115,11 +1119,17 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }))
       throw err
     } finally {
-      set((s) => ({
-        suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
-      }))
-      // No-op while the turn still runs; its own end flushes then.
-      if (steered || sent) flushNextQueuedPrompt(set, sessionId)
+      // Another send-now still out holds the queue too: the last one lets it go.
+      calls.out -= 1
+      calls.flush ||= steered || sent
+      if (calls.out === 0) {
+        sendNowCalls.delete(sessionId)
+        set((s) => ({
+          suppressQueueFlush: dropRecordKey(s.suppressQueueFlush, sessionId)
+        }))
+        // No-op while the turn still runs; its own end flushes then.
+        if (calls.flush) flushNextQueuedPrompt(set, sessionId)
+      }
     }
   },
 

@@ -4,7 +4,7 @@
       "sources": {
         "src/renderer/stores/acp-store/slices/transcript.ts": "2679558de4ecdb9c130d58131a0fc5ba83e955db",
         "src/renderer/stores/acp-store/helpers.ts": "d4c674eed5a5b98f5fe1994588195fb8148098aa",
-        "src/renderer/stores/acp-store/shared-state.ts": "3133f945eb3ccb28c8ab295e018ade25fe02d00a",
+        "src/renderer/stores/acp-store/shared-state.ts": "eac7dda5a4aece3c7ed38c099eb67c7560b6e439",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
         "src/renderer/lib/plan-session.ts": "dfb90b25a7e8e3003da4775afec16f84293619f6",
@@ -15,7 +15,7 @@
         "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
-        "src/renderer/stores/acp-store/slices/prompt.ts": "b814d748089b1dd095dc0c30de096d8572518ed0",
+        "src/renderer/stores/acp-store/slices/prompt.ts": "97ef42c2eef03c813113bb688c9a72c51b31c860",
         "src/renderer/stores/acp-store/slices/agent.ts": "90d6b8833aafc24ff23a1659a81acb2ed3070ebf",
         "src/renderer/lib/browser-consent-api.ts": "653bc724d545e28af1b1a4b8e822138534f61acf",
         "src/renderer/stores/acp-store/host-session-reports.ts": "8ae4f30faff5eacf60c377f3e4913395e9d5ba3e",
