@@ -223,8 +223,6 @@ async fn a_run_on_an_unknown_agent_gets_no_work_a_member_began_by_itself() {
     sink.note_prompt_accepted(CHAT, Some("crew-1"), TurnOrigin::Host);
     let run = test.starts("mode").await;
     assert_eq!(test.mode_of(&run).await, Some("mode=default".to_string()));
-    sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
-    let live = test.starts("gated").await;
 
     sink.note_prompt_accepted(CHAT, Some("idea-1-self"), TurnOrigin::Host);
     let started = test.engine.start(test.caller.clone(), start_req("mode"));
@@ -233,6 +231,10 @@ async fn a_run_on_an_unknown_agent_gets_no_work_a_member_began_by_itself() {
     let refused = test.tries(&run, "mode").await.unwrap_err().to_string();
     assert!(refused.contains(why), "{refused}");
 
+    // After the others: all sessions of this agent have the same id.
+    sink.note_prompt_accepted(CHAT, Some("own-1"), TurnOrigin::User);
+    let live = test.starts("gated").await;
+    sink.note_prompt_accepted(CHAT, Some("idea-2-self"), TurnOrigin::Host);
     test.says(&live, "mode").await;
     test.release();
     let settled = wait_settled(&test.engine, &test.caller, &live).await;
