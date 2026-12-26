@@ -195,6 +195,10 @@ impl State {
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);
+        match held {
+            Some(held) => self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), held),
+            None => self.session.chat.acp.suppress_queue_flush.remove(session_id),
+        };
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = prior_replaying;
         }
@@ -215,28 +219,19 @@ impl State {
             }
         }
 
-        // The turn this chat showed is over in the log, or its own prompt is although another
-        // device started a turn since: it ends as it does live, and the queue moves on.
+        // The turn this chat showed is over in the log: it ends as it does live, and what waited
+        // for it moves on.
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.active_turn = was_active;
             session.open_turn_id.clone_from(&open_turn_id);
         }
-        // The queue waits while the log shows a turn that runs.
-        let release = |state: &mut State| match &held {
-            Some(held) => state.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), held.clone()),
-            None => state.session.chat.acp.suppress_queue_flush.remove(session_id),
-        };
-        if !open {
-            release(self);
-        }
-        if was_active && !unheard.waiting() && (completed || !open) {
+        if was_active && !unheard.waiting() && !open {
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),
                 stop_reason,
                 turn_id: open_turn_id.clone(),
             }));
         }
-        release(self);
         // The queue started a newer turn meanwhile. Leave it.
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id)
             && (!session.active_turn || session.open_turn_id == open_turn_id)
@@ -245,6 +240,10 @@ impl State {
             if !open {
                 session.open_turn_id = None;
             }
+        }
+        // This client's turn is over and another device started one since: the chat stays busy.
+        if completed && open {
+            self.session.chat.acp.follow_other_turn(session_id);
         }
         if let Some(messages) = self.session.chat.acp.messages.get_mut(session_id) {
             for message in messages.iter_mut().filter(|message| !message.id.starts_with(SPLICE)) {

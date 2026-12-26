@@ -109,8 +109,8 @@ impl World {
         Ok(Some(json!({ "receipt": "accepted" })))
     }
 
-    fn queued(&self) -> usize {
-        self.s.session.chat.acp.prompt_queues.get(CHAT).map_or(0, |queue| queue.len())
+    fn queued(&self) -> String {
+        self.s.session.chat.acp.prompt_queues.get(CHAT).map(|queue| json!(queue).to_string()).unwrap_or_default()
     }
 
     fn refuse(&mut self, prompt: &Prompt) {
@@ -233,7 +233,7 @@ impl World {
         self.seen = self.s.session.sync.sent.len();
         let acp = &self.s.session.chat.acp;
         let shown: String = acp.messages[CHAT].iter().map(|message| json!(message.blocks).to_string()).collect();
-        let queued: String = acp.prompt_queues.get(CHAT).map(|queue| json!(queue).to_string()).unwrap_or_default();
+        let queued = self.queued();
         for message in self.messages.keys() {
             let (shown, queued) = (shown.matches(message.as_str()).count(), queued.contains(message.as_str()));
             prop_assert_eq!(shown + usize::from(queued), 1, "{} shows {} times, queued {}", message, shown, queued);
@@ -266,7 +266,7 @@ proptest! {
         }
         prop_assert!(!world.s.session.chat.acp.sessions[CHAT].active_turn, "nothing runs any more");
         let any_refused = world.messages.values().any(|refused| *refused);
-        let queued = world.s.session.chat.acp.prompt_queues.get(CHAT).map(|queue| json!(queue).to_string()).unwrap_or_default();
+        let queued = world.queued();
         for (message, refused) in &world.messages {
             let ran = world.log.iter().any(|event| event.kind == WsEventType::UserPrompt && event.payload.to_string().contains(message.as_str()));
             // After a refusal the queue waits for the user.

@@ -401,3 +401,32 @@ fn a_turn_the_snapshot_ends_takes_its_own_stop_reason() {
     assert!(!s.session.chat.acp.sessions[CHAT].active_turn);
     assert_eq!(s.session.chat.acp.turn_end_notices[CHAT]["stopReason"], json!("max_tokens"));
 }
+
+#[test]
+fn a_message_to_send_now_waits_for_the_turn_the_snapshot_shows() {
+    let ask = |seq: u64, turn: &str| {
+        event(seq, WsEventType::UserPrompt, json!({
+            "agentId": "agent-1", "sessionId": CHAT, "turnId": turn, "content": [{ "type": "text", "text": turn }]
+        }))
+    };
+    let (mut s, host) = prompt_chat();
+    s.draft_mut(&host).edit.insert("first");
+    s.composer_send(&host);
+    let turn = prompt_turns(&s).pop().expect("a turn id");
+    s.prompt_settled(CHAT.into(), turn.clone(), Ok(None));
+    s.apply(Output::Event(ask(1, &turn)));
+    s.draft_mut(&host).edit.insert("second");
+    s.composer_send(&host);
+    let queued = s.session.chat.acp.prompt_queues[CHAT][0]["id"].clone();
+    s.acp_step(model::acp::Event::SendQueuedPromptNow(CHAT.into(), queued));
+    assert_eq!(prompt_turns(&s).len(), 1, "it waits for the turn");
+
+    s.apply(Output::Snapshot(snapshot(vec![ask(1, &turn), over(2, &turn, "end_turn"), ask(3, "theirs")], 3)));
+    s.flush_chat();
+    assert_eq!(prompt_turns(&s).len(), 1, "theirs still runs");
+    assert!(s.session.chat.acp.sessions[CHAT].active_turn);
+
+    s.apply(Output::Event(over(4, "theirs", "end_turn")));
+    s.flush_chat();
+    assert_eq!(prompt_turns(&s).len(), 2, "now it goes out");
+}

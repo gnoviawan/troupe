@@ -391,6 +391,16 @@ impl State {
         }
     }
 
+    /// This client's turn is over, and the chat is busy with one of another device: its end is
+    /// the next one the host reports.
+    pub fn follow_other_turn(&mut self, session_id: &str) {
+        self.forget_prompt_turn(session_id);
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.active_turn = true;
+            session.open_turn_id = None;
+        }
+    }
+
     /// `clearPromptReconcile`: the command is over (answered, echoed,
     /// completed, failed or gone with its session).
     pub(crate) fn clear_prompt_reconcile(&mut self, session_id: &str) {
