@@ -1186,3 +1186,36 @@ fn a_host_advertising_another_hosts_origin_does_not_repin_other_configs() {
     assert!(client::host_pin::admits(&beta, "host-beta", "test"));
     assert!(!client::host_pin::admits(&beta, "host-alpha", "test"), "beta's config refuses alpha");
 }
+
+/// Saves host gamma with a Troupe Connect relay as its first route, then `more`.
+fn save_gamma_behind_a_relay(s: &mut State, more: &[Route]) {
+    let mut routes = vec![Route {
+        url: "https://connect.example.com".into(),
+        kind: RouteKind::Relay,
+        source: RouteSource::Advertised,
+    }];
+    routes.extend_from_slice(more);
+    s.remote_hosts
+        .upsert_host(&auth_host("host-gamma", "Relay Box", "spki-gamma"), &routes, NOW - 60_000)
+        .unwrap();
+}
+
+#[test]
+fn a_computer_saved_with_its_relay_first_is_dialed_at_its_tunnel() {
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    save_gamma_behind_a_relay(&mut s, &[tunnel_route("https://gamma.example.com")]);
+
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+
+    assert_eq!(config.base_url, "https://gamma.example.com");
+}
+
+#[test]
+fn a_computer_with_only_a_relay_is_dialed_at_its_relay_path() {
+    let (mut s, _store) = seeded_state(true, LOCAL_HOST_ID);
+    save_gamma_behind_a_relay(&mut s, &[]);
+
+    let config = s.config_for_host("host-gamma").expect("gamma config");
+
+    assert_eq!(config.base_url, "https://connect.example.com/v1/relay/host-gamma");
+}
