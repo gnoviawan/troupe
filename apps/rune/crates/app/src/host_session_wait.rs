@@ -1,5 +1,5 @@
 //! Workspace HTTP held until the `/ws` link signs in, for a device that has no credential for
-//! the host yet.
+//! the host yet, or for a link that still races several routes.
 //!
 //! A device-session config sends HTTP with a session bearer (`client::session`), and the
 //! bearer is signed with the credential `/ws` enrolls. On open from Troupe Connect the device
@@ -11,12 +11,17 @@
 //! [`HOLD_LIMIT_S`] from the first held request (React's `DEVICE_HANDSHAKE_WAIT_MS`): past
 //! that they go and the host answers for itself, so a link stuck connecting does not pile up
 //! requests forever.
+//!
+//! A link that races several routes chooses the address HTTP uses (`host_route`), so a request
+//! sent before that would go to a guess. It waits here under the same rules. `Host::drain` only
+//! collects what is released: `Host::send_released` sends it once the app has applied the
+//! link's outputs, the new address among them.
 
 use client::Config;
 use client::link::Status;
 use client::ws::Output;
 
-use crate::host_plaintext::{GatedHost, Held};
+use crate::host_plaintext::Held;
 
 /// Longest a request waits for the `/ws` sign-in, in seconds.
 pub(crate) const HOLD_LIMIT_S: f64 = 10.0;
@@ -30,9 +35,10 @@ pub(crate) struct SessionWait {
 }
 
 impl SessionWait {
-    pub(crate) fn for_config(config: &Config) -> Self {
+    /// `may_move`: the link's race can still choose another address than `config`'s.
+    pub(crate) fn for_link(config: &Config, may_move: bool) -> Self {
         Self {
-            waiting: client::session::awaits_enrollment(config),
+            waiting: may_move || client::session::awaits_enrollment(config),
             held: Vec::new(),
             since: None,
         }
@@ -104,13 +110,6 @@ impl SessionWait {
         self.waiting = false;
         self.since = None;
         std::mem::take(&mut self.held)
-    }
-}
-
-/// Send what the link's sign-in released, through the plaintext gate.
-pub(crate) fn follow<H: GatedHost>(host: &mut H, outputs: &[Output], now: f64) {
-    for held in host.session_wait().follow(outputs, now) {
-        crate::host_plaintext::admit(host, held);
     }
 }
 

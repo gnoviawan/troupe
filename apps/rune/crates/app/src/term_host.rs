@@ -125,7 +125,8 @@ mod imp {
     }
 
     impl TermHost {
-        pub fn connect(config: Config, wake: Waker) -> TermHost {
+        /// `awaits_route`: the link dials nothing before its first [`Command::Route`].
+        pub fn connect(config: Config, wake: Waker, awaits_route: bool) -> TermHost {
             let (commands, inbox) = mpsc::channel::<Command>();
             let (outbox, events) = mpsc::channel();
             let shared = Shared::default();
@@ -133,7 +134,8 @@ mod imp {
             thread::Builder::new()
                 .name("troupe-terminal".into())
                 .spawn(move || {
-                    let mut driver = Driver::new(terminal::TerminalClient::new(config));
+                    let mut driver =
+                        Driver::new(terminal::TerminalClient::new(config).awaiting_route(awaits_route));
                     driver.start();
                     loop {
                         loop {
@@ -231,11 +233,13 @@ mod imp {
     }
 
     impl TermHost {
-        pub fn connect(config: Config, wake: Waker) -> TermHost {
+        /// `awaits_route`: the link dials nothing before its first [`Command::Route`].
+        pub fn connect(config: Config, wake: Waker, awaits_route: bool) -> TermHost {
             let notify = wake.clone();
             let shared = Shared::default();
+            let client = terminal::TerminalClient::new(config).awaiting_route(awaits_route);
             TermHost {
-                driver: WebDriver::new(terminal::TerminalClient::new(config), Rc::new(move || notify())),
+                driver: WebDriver::new(client, Rc::new(move || notify())),
                 queued: Vec::new(),
                 started: false,
                 wake,
