@@ -9,8 +9,11 @@
 //! value stands over the lost write's, as it would have on the host, but not over a change the
 //! user made after that write.
 //!
-//! A list (the agent configs, the pinned commands) has no fields to merge. When the host holds
-//! what the lost write sent, that write landed and a newer list goes over the revision just read;
+//! The host takes a list as a whole: when another device changed it, it keeps its own and says
+//! so. The agent configs are merged here instead, agent by agent, and written again.
+//!
+//! The pinned commands are plain names in the user's order, so they aren't merged. When the host
+//! holds what the lost write sent, that write landed and a newer list goes over the revision just read;
 //! otherwise it goes over the old one and the host decides.
 
 use std::collections::BTreeSet;
@@ -49,6 +52,9 @@ fn overlay(under: &Value, over: &Value) -> Value {
 /// `theirs` lacks was removed by another device, or is one of the `filled`: the host never had it
 /// and the loader gave it a value, which every write carries.
 fn merge(agreed: &Value, theirs: &Value, ours: &Value, filled: &BTreeSet<String>) -> Option<Value> {
+    if ours.is_array() {
+        return merge_configs(agreed, theirs, ours);
+    }
     let (agreed, theirs, ours) = (agreed.as_object()?, theirs.as_object()?, ours.as_object()?);
     let mut out = theirs.clone();
     out.retain(|field, _| ours.contains_key(field) || !agreed.contains_key(field));
@@ -58,12 +64,50 @@ fn merge(agreed: &Value, theirs: &Value, ours: &Value, filled: &BTreeSet<String>
     Some(Value::Object(out))
 }
 
+/// The id of an agent config.
+fn config_id(config: &Value) -> Option<&str> {
+    config.get("id")?.as_str()
+}
+
+/// The list `theirs` with the agent configs that `ours` added, changed or removed since
+/// `agreed`; `None` when `ours` isn't a list of configs.
+fn merge_configs(agreed: &Value, theirs: &Value, ours: &Value) -> Option<Value> {
+    fn find<'a>(list: &'a [Value], id: &str) -> Option<&'a Value> {
+        list.iter().find(|config| config_id(config) == Some(id))
+    }
+    let (agreed, theirs, ours) = (agreed.as_array()?, theirs.as_array()?, ours.as_array()?);
+    if !agreed.iter().chain(ours).all(|config| config_id(config).is_some()) {
+        return None;
+    }
+    let changed = |config: &&Value| config_id(config).is_some_and(|id| find(agreed, id) != Some(*config));
+    let mut out = Vec::new();
+    for config in theirs {
+        let Some(id) = config_id(config) else {
+            out.push(config.clone());
+            continue;
+        };
+        match find(ours, id) {
+            Some(own) => out.push(if changed(&own) { own } else { config }.clone()),
+            None if find(agreed, id).is_some() => {}
+            None => out.push(config.clone()),
+        }
+    }
+    let new = |config: &&Value| config_id(config).is_some_and(|id| find(theirs, id).is_none());
+    out.extend(ours.iter().filter(changed).filter(new).cloned());
+    Some(Value::Array(out))
+}
+
+/// Whether two lists hold the same agent configs, in any order.
+fn same_configs(a: &Value, b: &Value) -> bool {
+    let (Some(a), Some(b)) = (a.as_array(), b.as_array()) else { return false };
+    a.len() == b.len() && a.iter().all(|config| b.contains(config))
+}
+
 impl State {
     /// A write of `shared` failed. When its reply was lost, the key is read before the next
-    /// write: true. The key counts as being written until then. The agent configs' screens take
-    /// a lost save back themselves, so theirs is only held for a newer value.
+    /// write: true. The key counts as being written until then.
     pub(crate) fn hold_lost_write(&mut self, shared: Shared, code: &str) -> bool {
-        if code != CLOSED || (shared == Shared::AcpAgents && !self.session.sync.queued.contains_key(&shared)) {
+        if code != CLOSED {
             return false;
         }
         log::info!("[app] reading {} to see whether its last write landed", shared.host_key());
@@ -91,6 +135,12 @@ impl State {
                     *waiting = over;
                 }
                 *sent = merged;
+                // An agent of another device is now in both lists: only what is still different
+                // is this client's change.
+                if read.is_array() {
+                    let read = read.clone();
+                    sync.agreed.insert(shared, read);
+                }
             }
             return sync.queued.get(&shared).or_else(|| sync.writing.get(&shared)).cloned();
         }
@@ -100,12 +150,17 @@ impl State {
         // First what the lost write changed, then what the user changed after it, which may
         // take a field back to the value it had before.
         let merged = sync.agreed.get(&shared).zip(read).and_then(|(agreed, read)| {
-            let with_sent = merge(agreed, read, &uncontested(agreed, read, &sent, &filled)?, &filled)?;
+            let with_sent = if sent.is_array() {
+                // What changed on the host stands over what was sent.
+                merge_configs(agreed, &sent, read)?
+            } else {
+                merge(agreed, read, &uncontested(agreed, read, &sent, &filled)?, &filled)?
+            };
             queued.as_ref().map_or(Some(with_sent.clone()), |newest| merge(&sent, &with_sent, newest, &filled))
         });
         let by_field = merged.is_some();
         let next = merged.or(queued).unwrap_or(sent);
-        let held = read == Some(&next);
+        let held = read.is_some_and(|read| *read == next || same_configs(read, &next));
         if landed || by_field || held || read.is_none() {
             sync.revisions.insert(shared, revision);
             if let Some(read) = read {
@@ -162,11 +217,26 @@ impl State {
 
     /// The host answered a write of `shared` with `merged`, when it kept another device's
     /// fields. Returns the value that waited, which was made before that: it takes those fields
-    /// unless the user changed them since, and the screen shows them.
-    pub(crate) fn waiting_after_write(&mut self, shared: Shared, merged: Option<Value>) -> Option<Value> {
+    /// unless the user changed them since, and the screen shows them. `held` is what the host
+    /// holds now: a list can lack an agent that was read while the write was out.
+    pub(crate) fn waiting_after_write(&mut self, shared: Shared, merged: Option<Value>, held: Option<Value>) -> Option<Value> {
         let sync = &mut self.session.sync;
         let sent = sync.writing.remove(&shared);
         let waiting = sync.queued.remove(&shared);
+        if let (Shared::AcpAgents, Some(theirs), Some(sent)) = (shared, &held, &sent) {
+            let ours = waiting.as_ref().unwrap_or(sent);
+            // A host that kept its own list took nothing of the one that was sent.
+            let base = if merged.is_some() { sync.agreed.get(&shared) } else { Some(sent) };
+            let next = base.and_then(|base| merge_configs(base, theirs, ours));
+            sync.agreed.insert(shared, theirs.clone());
+            let next = next.or(waiting)?;
+            if next == *theirs {
+                return None;
+            }
+            log::info!("[app] writing what changed in the agent list over what the host holds");
+            self.shared_changed(shared, next.clone());
+            return Some(next);
+        }
         if let Some(agreed) = merged.clone().or_else(|| sent.clone()) {
             sync.agreed.insert(shared, agreed);
             sync.filled.remove(&shared);

@@ -288,11 +288,12 @@ impl State {
         if self.shared_writing(Shared::AcpAgents) || self.agents_ui.saves.is_empty() {
             return;
         }
-        let before = self.agents_ui.before.take();
+        let before = self.agents_ui.before.take().map(Value::Array);
         if result.is_err()
-            && let Some(before) = before
+            && let Some(before) = self.session.sync.agreed.get(&Shared::AcpAgents).cloned().or(before)
         {
-            self.agents_edited(Some(Value::Array(before)));
+            // What the host is known to hold, with what another device changed meanwhile.
+            self.agents_edited(Some(before));
         }
         for save in std::mem::take(&mut self.agents_ui.saves) {
             self.agents_settle(save, result.clone());

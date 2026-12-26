@@ -314,7 +314,8 @@ impl State {
             }
             Err(message) => {
                 log::warn!("[composer] saving an agent config failed");
-                self.agents_edited(Some(Value::Array(save.previous)));
+                let held = self.session.sync.agreed.get(&Shared::AcpAgents).cloned();
+                self.agents_edited(Some(held.unwrap_or(Value::Array(save.previous))));
                 if let Some(draft) = self.session.composer.drafts.get_mut(&save.host) {
                     draft.selector.setup_save = SaveState::Failed { message: message.clone() };
                 }

@@ -547,7 +547,21 @@ export function createWebPersistenceApi(opts?: {
         if (!prepared.success) return prepared
       }
       watchTracker.sendStarted(hostKey, { exists: true, data })
-      const result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      let result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      let again = false
+      while (scope === 'sharedLww' && result.success && result.data?.value !== undefined) {
+        const stored = unwrap(result.data.value)
+        const next = lww.listAgain(logicalKey, sent, stored)
+        if (next === undefined) break
+        // The host kept another device's list: this page's changes go over that one.
+        lww.stored(logicalKey, stored)
+        revisions.set(logicalKey, result.data.revision ?? 0)
+        again = true
+        sent = next
+        payload.value = { _version: CURRENT_VERSION, data: next }
+        payload.baseRevision = revisions.get(logicalKey) ?? 0
+        result = await toResult(() => socket.request<StoreWriteReply>('store_write', payload))
+      }
       if (kind) settleCas(kind, intent, result)
       if (!result.success) {
         watchTracker.sendSettled(hostKey, null)
@@ -571,7 +585,7 @@ export function createWebPersistenceApi(opts?: {
       if (scope === 'sharedLww' && reply?.value !== undefined) {
         const changed =
           typeof reply.merged === 'boolean' ? reply.merged : !deepEqual(reply.value, payload.value)
-        if (changed) notifyShared(logicalKey, unwrap(reply.value), reply.revision ?? 0)
+        if (changed || again) notifyShared(logicalKey, unwrap(reply.value), reply.revision ?? 0)
       }
       return ok()
     })

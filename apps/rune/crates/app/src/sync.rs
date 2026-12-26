@@ -1209,13 +1209,14 @@ impl State {
                     {
                         self.session.sync.revisions.insert(shared, revision);
                     }
-                    if let Some(next) = self.waiting_after_write(shared, merged_value(reply.as_ref())) {
+                    let held = (shared == Shared::AcpAgents).then(|| stored_value(reply.clone())).flatten();
+                    if let Some(next) = self.waiting_after_write(shared, merged_value(reply.as_ref()), held.clone()) {
                         self.write_shared(shared, next);
                     } else {
                         if shared == Shared::AcpAgents {
                             self.selector_agents_saved(Ok(()));
                         }
-                        if let Some(merged) = merged_value(reply.as_ref()) {
+                        if let Some(merged) = held.or_else(|| merged_value(reply.as_ref())) {
                             // The host kept fields another device wrote since our read: show
                             // what it holds now, as the web client's `notifyShared` does.
                             self.shared_changed(shared, merged);
@@ -1267,6 +1268,7 @@ impl State {
                     let own = self.own_change_over_read(Shared::AcpAgents, revision, value.as_ref());
                     if own.is_none() {
                         self.session.sync.revisions.insert(Shared::AcpAgents, revision);
+                        self.session.sync.agreed.insert(Shared::AcpAgents, value.clone().unwrap_or_else(|| json!([])));
                     }
                     self.agents_loaded(own.or(value));
                 }
