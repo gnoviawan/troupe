@@ -18,8 +18,9 @@ import { logFrontendError } from '@/lib/log-api'
 import { QUICK_CHAT_AGENT_CWD } from '../../acp-reuse-keys'
 import { pendingRestartVersionsAfterSpawn } from '../../agent-update-orchestration'
 import { dropPromptQueueForSession } from '../../prompt-queue-orchestration'
-import { isScopedOption, userPickedDuringRestore } from '../composer-options'
+import { isScopedOption, noteOwnPick, userPickedDuringRestore } from '../composer-options'
 import {
+  applyingLaunch,
   cacheOptionsFromSession,
   currentSessionModel,
   dropPreparedSlots,
@@ -29,6 +30,7 @@ import {
   plainLastError,
   prepareChatKey,
   reapOrphanPreparedSession,
+  settleReapply,
   waitForReadvertisedOptions
 } from '../helpers'
 import {
@@ -47,6 +49,7 @@ import {
   runsCurrentLaunch
 } from '../shared-state'
 import {
+  type AcpGet,
   type AcpSession,
   type AcpState,
   ChatLaunchCancelledError,
@@ -259,6 +262,140 @@ type LaunchSliceState = Pick<
   | 'applyPendingLauncherOptions'
   | 'finalizeChatLaunch'
 >
+
+/** The picks of a launch, or of a reopened chat (`restore`), one set command at a time. */
+async function setLauncherOptions(
+  get: AcpGet,
+  sessionId: SessionId,
+  pending: NonNullable<Parameters<AcpState['applyPendingLauncherOptions']>[1]>,
+  restore: boolean
+): Promise<void> {
+  // A restore is not a pick, and a launch saved its picks when they were
+  // made: saved again once the agent took them, they would undo a pick made
+  // meanwhile.
+  const setOpts = { persist: false }
+  // Re-read the session per step: earlier applies (and concurrent events)
+  // may have changed the advertised options, and the session may have closed.
+  const live = (): AcpSession | undefined => get().sessions[sessionId]
+  if (!live() || live()?.status === 'closed') return
+  // Per-option failure isolation: a rejected option logs a warn and the
+  // remaining options still apply — one bad pick must never abort the rest
+  // or fail the launch/switch that called this.
+  const warnOptionFailure = (label: string, err: unknown): void => {
+    void logFrontendError({
+      level: 'warn',
+      source: 'acp.applyPendingLauncherOptions',
+      message: `Skipping option '${label}' on session ${sessionId} after apply failure: ${err instanceof Error ? err.message : String(err)}`
+    })
+  }
+  const warnNotAdvertised = (label: string, what: 'option' | 'value' | 'model'): void => {
+    void logFrontendError({
+      level: 'warn',
+      source: 'acp.applyPendingLauncherOptions',
+      message: `Skipped option '${label}' on session ${sessionId}: the ${what} is not advertised by this session`
+    })
+  }
+  if (pending.modeId) {
+    const session = live()
+    // Skip the wire call when the session already shows this mode.
+    if (session && session.status !== 'closed' && session.modes?.currentModeId !== pending.modeId) {
+      try {
+        await get().setMode(sessionId, pending.modeId, setOpts)
+      } catch (err) {
+        warnOptionFailure('mode', err)
+      }
+    }
+  }
+  const sessionAfterMode = live()
+  const modelConfigOption = sessionAfterMode?.configOptions.find((o) => o.category === 'model')
+  let modelConfigIdHandled: string | null = null
+  // Scoped values (effort, Fast) belong to the requested model: none of them
+  // apply when the session falls back to its default model.
+  let modelMissed = false
+  if (pending.modelId) {
+    // Already-current fast path, keyed on the DISPLAYED model
+    // (`resolveModelOption` precedence: the model config option when one is
+    // advertised, else the native models state). A config-option match is
+    // authoritative for display, so a divergent `models` projection alone
+    // doesn't re-trigger the wire call.
+    const displayedModel = modelConfigOption
+      ? modelConfigOption.currentValue
+      : sessionAfterMode?.models?.currentModelId
+    let applied = displayedModel === pending.modelId
+    if (applied && modelConfigOption) modelConfigIdHandled = modelConfigOption.id
+    if (!applied && sessionAfterMode && sessionAfterMode.status !== 'closed') {
+      if (sessionAfterMode.models) {
+        try {
+          const before = sessionAfterMode.configOptions
+          await get().setModel(sessionId, pending.modelId, setOpts)
+          applied = true
+          // `models` can be a projection of the same config option. When so,
+          // applying the model above already handled this launcher value.
+          modelConfigIdHandled = modelConfigOption?.id ?? null
+          const valuesFollow = Object.keys(pending.configValues).some(
+            (id) => id !== modelConfigIdHandled
+          )
+          if (valuesFollow) await waitForReadvertisedOptions(get, sessionId, before)
+        } catch {
+          // native setModel rejected; fall through to a model config option
+        }
+      }
+      if (!applied && modelConfigOption) {
+        try {
+          await get().setConfigOption(sessionId, modelConfigOption.id, pending.modelId, setOpts)
+          applied = true
+          modelConfigIdHandled = modelConfigOption.id
+        } catch (err) {
+          warnOptionFailure(modelConfigOption.id, err)
+        }
+      }
+      if (!applied) {
+        if (restore) return // the values belong to the model that did not apply
+        modelMissed = true
+        toast.error('Selected model is not available in this session', {
+          description: `The model "${pending.modelId}" is not advertised by the agent and no model config option exists. Falling back to the agent's default model.`
+        })
+      }
+    }
+  }
+  for (const [configId, valueId] of Object.entries(pending.configValues)) {
+    if (configId === modelConfigIdHandled) continue
+    const session = live()
+    if (!session || session.status === 'closed') return
+    if (restore && pending.modelId && currentSessionModel(session) !== pending.modelId) return
+    const option = session.configOptions.find((o) => o.id === configId)
+    // Skip ids the session doesn't advertise — stale/retired values in the
+    // snapshot must not fire a doomed wire call on every launch.
+    if (!option) {
+      warnNotAdvertised(configId, 'option')
+      continue
+    }
+    // A restore leaves an option the user set while it ran as the user set it.
+    if (restore && userPickedDuringRestore(sessionId, configId)) continue
+    if (modelMissed && isScopedOption(option)) {
+      warnNotAdvertised(configId, 'model')
+      continue
+    }
+    // Skip already-current values — picks that were flushed live to a warm
+    // session earlier must not fire redundant wire calls on the claimed
+    // session. Boolean options are stored as "true" / "false" and must go
+    // out as booleans.
+    const wireValue = wireConfigValue(option, valueId)
+    if (
+      option.type !== 'boolean' &&
+      !flattenConfigOptionValues(option).some((entry) => entry.value === valueId)
+    ) {
+      warnNotAdvertised(configId, 'value')
+      continue
+    }
+    if (wireValue == null || option.currentValue === wireValue) continue
+    try {
+      await get().setConfigOption(sessionId, configId, wireValue, setOpts)
+    } catch (err) {
+      warnOptionFailure(configId, err)
+    }
+  }
+}
 
 export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState> = (set, get) => ({
   /** Prepared `session/new` results keyed by {@link prepareChatKey}. */
@@ -652,134 +789,17 @@ export const createLaunchSlice: StateCreator<AcpState, [], [], LaunchSliceState>
 
   applyPendingLauncherOptions: async (sessionId, pending, opts) => {
     if (!pending) return
-    const restore = opts?.restore === true
-    // A restore is not a pick: it leaves the saved record alone.
-    const setOpts = restore ? { persist: false } : undefined
-    // Re-read the session per step: earlier applies (and concurrent events)
-    // may have changed the advertised options, and the session may have closed.
-    const live = (): AcpSession | undefined => get().sessions[sessionId]
-    if (!live() || live()?.status === 'closed') return
-    // Per-option failure isolation: a rejected option logs a warn and the
-    // remaining options still apply — one bad pick must never abort the rest
-    // or fail the launch/switch that called this.
-    const warnOptionFailure = (label: string, err: unknown): void => {
-      void logFrontendError({
-        level: 'warn',
-        source: 'acp.applyPendingLauncherOptions',
-        message: `Skipping option '${label}' on session ${sessionId} after apply failure: ${err instanceof Error ? err.message : String(err)}`
-      })
+    const session = get().sessions[sessionId]
+    if (opts?.restore === true || !session || session.status === 'closed') {
+      return await setLauncherOptions(get, sessionId, pending, opts?.restore === true)
     }
-    const warnNotAdvertised = (label: string, what: 'option' | 'value' | 'model'): void => {
-      void logFrontendError({
-        level: 'warn',
-        source: 'acp.applyPendingLauncherOptions',
-        message: `Skipped option '${label}' on session ${sessionId}: the ${what} is not advertised by this session`
-      })
-    }
-    if (pending.modeId) {
-      const session = live()
-      // Skip the wire call when the session already shows this mode.
-      if (
-        session &&
-        session.status !== 'closed' &&
-        session.modes?.currentModeId !== pending.modeId
-      ) {
-        try {
-          await get().setMode(sessionId, pending.modeId)
-        } catch (err) {
-          warnOptionFailure('mode', err)
-        }
-      }
-    }
-    const sessionAfterMode = live()
-    const modelConfigOption = sessionAfterMode?.configOptions.find((o) => o.category === 'model')
-    let modelConfigIdHandled: string | null = null
-    // Scoped values (effort, Fast) belong to the requested model: none of them
-    // apply when the session falls back to its default model.
-    let modelMissed = false
-    if (pending.modelId) {
-      // Already-current fast path, keyed on the DISPLAYED model
-      // (`resolveModelOption` precedence: the model config option when one is
-      // advertised, else the native models state). A config-option match is
-      // authoritative for display, so a divergent `models` projection alone
-      // doesn't re-trigger the wire call.
-      const displayedModel = modelConfigOption
-        ? modelConfigOption.currentValue
-        : sessionAfterMode?.models?.currentModelId
-      let applied = displayedModel === pending.modelId
-      if (applied && modelConfigOption) modelConfigIdHandled = modelConfigOption.id
-      if (!applied && sessionAfterMode && sessionAfterMode.status !== 'closed') {
-        if (sessionAfterMode.models) {
-          try {
-            const before = sessionAfterMode.configOptions
-            await get().setModel(sessionId, pending.modelId, setOpts)
-            applied = true
-            // `models` can be a projection of the same config option. When so,
-            // applying the model above already handled this launcher value.
-            modelConfigIdHandled = modelConfigOption?.id ?? null
-            const valuesFollow = Object.keys(pending.configValues).some(
-              (id) => id !== modelConfigIdHandled
-            )
-            if (valuesFollow) await waitForReadvertisedOptions(get, sessionId, before)
-          } catch {
-            // native setModel rejected; fall through to a model config option
-          }
-        }
-        if (!applied && modelConfigOption) {
-          try {
-            await get().setConfigOption(sessionId, modelConfigOption.id, pending.modelId, setOpts)
-            applied = true
-            modelConfigIdHandled = modelConfigOption.id
-          } catch (err) {
-            warnOptionFailure(modelConfigOption.id, err)
-          }
-        }
-        if (!applied) {
-          if (restore) return // the values belong to the model that did not apply
-          modelMissed = true
-          toast.error('Selected model is not available in this session', {
-            description: `The model "${pending.modelId}" is not advertised by the agent and no model config option exists. Falling back to the agent's default model.`
-          })
-        }
-      }
-    }
-    for (const [configId, valueId] of Object.entries(pending.configValues)) {
-      if (configId === modelConfigIdHandled) continue
-      const session = live()
-      if (!session || session.status === 'closed') return
-      if (restore && pending.modelId && currentSessionModel(session) !== pending.modelId) return
-      const option = session.configOptions.find((o) => o.id === configId)
-      // Skip ids the session doesn't advertise — stale/retired values in the
-      // snapshot must not fire a doomed wire call on every launch.
-      if (!option) {
-        warnNotAdvertised(configId, 'option')
-        continue
-      }
-      // A restore leaves an option the user set while it ran as the user set it.
-      if (restore && userPickedDuringRestore(sessionId, configId)) continue
-      if (modelMissed && isScopedOption(option)) {
-        warnNotAdvertised(configId, 'model')
-        continue
-      }
-      // Skip already-current values — picks that were flushed live to a warm
-      // session earlier must not fire redundant wire calls on the claimed
-      // session. Boolean options are stored as "true" / "false" and must go
-      // out as booleans.
-      const wireValue = wireConfigValue(option, valueId)
-      if (
-        option.type !== 'boolean' &&
-        !flattenConfigOptionValues(option).some((entry) => entry.value === valueId)
-      ) {
-        warnNotAdvertised(configId, 'value')
-        continue
-      }
-      if (wireValue == null || option.currentValue === wireValue) continue
-      try {
-        await get().setConfigOption(sessionId, configId, wireValue, setOpts)
-      } catch (err) {
-        warnOptionFailure(configId, err)
-      }
-    }
+    noteOwnPick(sessionId, {
+      modelId: pending.modelId,
+      modeId: pending.modeId,
+      configValues: pending.configValues
+    })
+    await settleReapply(sessionId)
+    await applyingLaunch(get, sessionId, () => setLauncherOptions(get, sessionId, pending, false))
   },
 
   finalizeChatLaunch: async ({

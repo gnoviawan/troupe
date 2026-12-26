@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::State;
 use crate::composer::Host;
-use crate::controls::SavedPicks;
+use crate::controls::{SavedPicks, merge_picks};
 
 /// A launch's picks held until its agent's saved picks are read.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +16,14 @@ pub(crate) struct AwaitingSaved {
     pub config_id: String,
     /// The launcher's own picks (`LauncherPicks` JSON).
     pub pending: Option<Value>,
+    /// How many picks waited for the read by then: a later one is for another chat.
+    pub queued: usize,
+}
+
+/// `record` with the first `made` of the picks `queued` over it; `None` when there is neither.
+fn over(record: Option<&Value>, queued: &[Value], made: usize) -> Option<Value> {
+    let start = record.cloned();
+    queued.iter().take(made).fold(start, |saved, patch| Some(merge_picks(saved.as_ref().unwrap_or(&Value::Null), patch)))
 }
 
 impl State {
@@ -61,45 +69,50 @@ impl State {
     /// The launcher's picks over the agent's saved record, against the lists the held chat's
     /// session advertises (`applyPendingLauncherOptions`). With nothing to set, the hold goes
     /// and its first prompt with it.
-    pub(crate) fn apply_launch_picks(&mut self, request: u64, config_id: &str, pending: Option<Value>) {
+    pub(crate) fn apply_launch_picks(&mut self, request: u64, saved: Option<&Value>, pending: Option<Value>) {
         let Some(session_id) = self.session.composer.launch_holds.get(&request).map(|h| h.session_id.clone()) else { return };
         let pending = pending.and_then(|picks| {
             serde_json::from_value(picks).map_err(|e| log::warn!("[launch] unreadable launcher picks: {e}")).ok()
         });
         let picks = {
-            let saved = match self.session.chat.saved_picks.get(config_id) {
-                Some(SavedPicks::Read(saved)) => Some(saved),
-                _ => None,
-            };
             let rest = self.session.chat.acp.sessions.get(&session_id).map(|s| &s.rest);
             let listed = |key: &str| rest.and_then(|r| r.get(key)).filter(|v| !v.is_null());
             let options = listed("configOptions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
             model::acp::launch_picks(pending, saved, listed("models"), listed("modes"), options)
         };
-        match picks {
-            Some(picks) => {
-                log::info!("[launch] a new chat takes the launcher's picks");
-                self.acp_step(Event::ApplyPendingLauncherOptions(session_id, Some(picks), request));
-            }
-            None => self.launch_hold_released(request),
+        match &picks {
+            Some(_) => log::info!("[launch] a new chat takes the launcher's picks"),
+            // Nothing to set, but a warm session can still be on its way to another model.
+            None => log::info!("[launch] a new chat runs on the launcher's picks"),
+        }
+        self.acp_step(Event::ApplyPendingLauncherOptions(session_id, picks, request));
+    }
+
+    /// The agent's saved record. While it can't be read, the first `made` picks that wait to be
+    /// saved: what the user picked is known even then.
+    pub(crate) fn saved_picks_of(&self, config_id: &str, made: usize) -> Option<Value> {
+        match self.session.chat.saved_picks.get(config_id)? {
+            SavedPicks::Read(saved) => Some(saved.clone()),
+            SavedPicks::Reading(queued) | SavedPicks::Unread(queued) => over(None, queued, made),
         }
     }
 
-    /// A config's saved picks were read, or the read failed: the launches holding their picks
-    /// for it apply them now.
-    pub(crate) fn launch_saved_picks_landed(&mut self, config_id: &str) {
-        let waiting: Vec<(u64, Option<Value>)> = self
+    /// A config's saved picks were read (`record`), or the read failed: the launches holding
+    /// their picks for it apply them now, each with the picks of `queued` made before it.
+    pub(crate) fn launch_saved_picks_landed(&mut self, config_id: &str, record: Option<&Value>, queued: &[Value]) {
+        let waiting: Vec<(u64, crate::launcher_saved_picks::AwaitingSaved)> = self
             .session.composer
             .launch_holds
             .iter_mut()
             .filter_map(|(request, hold)| {
                 let awaiting = hold.awaiting.take_if(|a| a.config_id == config_id)?;
-                Some((*request, awaiting.pending))
+                Some((*request, awaiting))
             })
             .collect();
-        for (request, pending) in waiting {
+        for (request, awaiting) in waiting {
             log::info!("[launch] the agent's saved picks landed; the held chat takes them");
-            self.apply_launch_picks(request, config_id, pending);
+            let saved = over(record, queued, awaiting.queued);
+            self.apply_launch_picks(request, saved.as_ref(), awaiting.pending);
         }
     }
 }

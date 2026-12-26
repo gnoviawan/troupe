@@ -153,6 +153,7 @@ impl State {
                 agent_id,
                 session_id,
                 mode_id,
+                run,
                 ..
             } => {
                 if let Some(modes) = self
@@ -163,12 +164,14 @@ impl State {
                 {
                     modes["currentModeId"] = json!(mode_id);
                 }
+                let patch = json!({ "modeId": mode_id });
+                self.book.own_options.picked(&session_id, &patch);
                 self.cache_options_from_session(&session_id, env, fx);
-                if let Some(config_id) = self.config_id_for_agent(&agent_id) {
-                    fx.push(Effect::PersistComposerOptions {
-                        config_id,
-                        patch: json!({ "modeId": mode_id }),
-                    });
+                let launch = run.is_some_and(|run| self.book.launchers.contains_key(&run));
+                if let Some(config_id) = self.config_id_for_agent(&agent_id)
+                    && !launch
+                {
+                    fx.push(Effect::PersistComposerOptions { config_id, patch });
                 }
             }
             Effect::SetModel {
@@ -194,14 +197,15 @@ impl State {
                     align_model_projection(session);
                     self.set_index_model(&session_id);
                 }
+                let mut patch = single("modelId", json!(model_id));
+                if let Some(option) = model_option {
+                    patch["configValues"] =
+                        single(&super::js::string_of(Some(&option)), json!(model_id));
+                }
+                self.book.own_options.picked(&session_id, &patch);
                 if let Some(config_id) = self.config_id_for_agent(&agent_id)
                     && persist
                 {
-                    let mut patch = single("modelId", json!(model_id));
-                    if let Some(option) = model_option {
-                        patch["configValues"] =
-                            single(&super::js::string_of(Some(&option)), json!(model_id));
-                    }
                     fx.push(Effect::PersistComposerOptions { config_id, patch });
                 }
                 self.cache_options_from_session(&session_id, env, fx);
@@ -287,9 +291,6 @@ impl State {
             return;
         };
         self.write_options_cache(&config_id, &updated, env, fx);
-        if !set.persist {
-            return;
-        }
         let value = stored(&set.value);
         let values = single(&set.config_id, value.clone());
         let mut patch = Map::new();
@@ -309,10 +310,11 @@ impl State {
                 patch.insert("modelValues".into(), single(&model, values));
             }
         }
-        fx.push(Effect::PersistComposerOptions {
-            config_id,
-            patch: Value::Object(patch),
-        });
+        let patch = Value::Object(patch);
+        self.book.own_options.picked(&set.session_id, &patch);
+        if set.persist {
+            fx.push(Effect::PersistComposerOptions { config_id, patch });
+        }
     }
 
     /// `writeAgentOptionsCache` with only the options patched: the cached

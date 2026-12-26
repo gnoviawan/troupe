@@ -153,6 +153,7 @@ import {
   agentReuseKey,
   useAcpStore
 } from '@/stores/acp-store'
+import { _resetComposerSessionsForTesting } from './composer-options'
 import { reapplyPersistedComposerOptions } from './helpers'
 import { deferred, FRESH, makeConfigOption, seedSession } from './testkit'
 
@@ -612,6 +613,7 @@ describe('acp-store', () => {
 
 describe('reapplyPersistedComposerOptions (#1486/#1479)', () => {
   beforeEach(() => {
+    _resetComposerSessionsForTesting()
     vi.mocked(invoke).mockClear()
     mockPersistenceApi.read.mockReset()
     mockPersistenceApi.read.mockResolvedValue({ success: false })

@@ -101,6 +101,7 @@ mod restart;
 mod restart_tests;
 #[cfg(test)]
 mod reopen_prompt_tests;
+mod own_options;
 mod restore;
 #[cfg(test)]
 mod restore_tests;
@@ -177,6 +178,7 @@ pub use plan::{entry_keys as plan_entry_keys, is_new_plan_list, is_plan_tool};
 use prompt::{BusyRetry, Dispatch, SendNow, SendOptions};
 use restore::Run;
 pub use launcher_options::launch_picks;
+pub use own_options::merge_picks;
 pub use restore::RunId;
 pub use transcript::{
     CommandsUpdateEvent, CompactionNotice, HistoryPayload, MessageChunkEvent, PayloadMetadata,
@@ -417,6 +419,12 @@ pub struct Book {
     /// The launcher picks being applied to a new session.
     #[serde(skip)]
     pub(crate) launchers: BTreeMap<RunId, launcher_options::LauncherRun>,
+    /// What each chat was set to itself (`own_options`).
+    #[serde(skip)]
+    pub(crate) own_options: own_options::OwnOptions,
+    /// Launcher picks waiting for a heal of their chat to end.
+    #[serde(skip)]
+    pub(crate) launcher_waiting: Vec<(String, Option<switch::LauncherPicks>, launcher_options::LauncherCaller)>,
     /// Sessions whose heal was asked for again while one ran.
     #[serde(skip)]
     pub(crate) heal_rerun: BTreeSet<String>,

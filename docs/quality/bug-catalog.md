@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 106, tested 37, todo 717.
+Progress on rows that aren't skipped: no property 3, partial 107, tested 37, todo 716.
 
 ## Rows
 
@@ -129,7 +129,7 @@ Progress on rows that aren't skipped: no property 3, partial 106, tested 37, tod
 | `82c3c280d` | 2026-12-12 | #2769 | rune | in scope | todo |  |  | fix(rune): open the Connect fleet from the token screen and save web device keys only after IndexedDB commits (#2769) |
 | `226b8e55e` | 2026-12-12 | #2761 | connect | in scope | partial | Rune's PlaintextGate over random requests, current and superseded probe answers, route replies, set and fleet verdicts and Connect session changes, with the clock landing on and 1 ms before deadlines, matches a model of the rules (30 s refusal and allowance expiry, 2 s to 60 s probe back-off, UNAUTHORIZED after a 401, a session change lifting the back-off); no workspace request is sent while the relay's E2EE_ONLY refusal stands. React's side, device revocation, the OAuth issuer and the store route cache: example tests only | `the_gate_admits_refuses_and_probes_as_the_rules_say` in `apps/rune/crates/app/src/host_plaintext_props_tests.rs` | fix(connect): recover relay admission after E2EE-only or sign-in changes, and drop revoked device trust on remote HTTP (#2761) |
 | `e505040f1` | 2026-12-12 | #2766 | renderer | needs Rune check | todo |  |  | fix(renderer): never overwrite stored refusals after a failed read (#2766) |
-| `e80928c49` | 2026-12-11 | #2750 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selected agent follow-ups (#2750) |
+| `e80928c49` | 2026-12-11 | #2750 | rune | in scope | partial | Picks and sends from the launcher (quick and project chats, cold and warm agents) against a simulated host that answers in any order and can't always read the saved picks: every message is sent once, on the model picked last, else the saved one, else the default, and its chat still runs on that model at the end (tested). Effort and other options, the remembered agent after an in-place switch, and the agent-list save before the first read: example tests only | `a_new_chat_starts_on_the_model_the_launcher_showed` in `apps/rune/crates/app/src/launch_model_props_tests.rs` | fix(rune): launcher saved picks and selected agent follow-ups (#2750) |
 | `74d07e961` | 2026-12-11 | #2752 | rune | in scope | todo |  |  | fix(rune): close remaining git parity gaps from #2697 (#2752) |
 | `5ad61ebb4` | 2026-12-11 | #2753 | rune | in scope | todo |  |  | fix(rune): worktree reconciler, terminal clear marks, phone snapshot rename focus (#2700) (#2753) |
 | `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | partial | Random typing, saves, closes, folder renames and answers of a simulated host: typed text stays in the buffer until it is on its way to the disk, saved text gets there (for a file whose write was refused, only after another save), and discarded text is never written, also when a rename held its save. Bulk close and closes in another project: not covered by it | `typed_text_is_never_lost_and_discarded_text_is_never_written` in `apps/rune/crates/app/src/editor_host_props_tests.rs` | fix(rune): discarding during a rename never writes the held save (#2743) |

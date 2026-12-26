@@ -31371,10 +31371,6 @@
        },
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -55858,10 +55854,6 @@
        },
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -66759,10 +66751,6 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
-     },
-     {
       "kind": "setConfigOption",
       "agentId": "agent-1",
       "sessionId": "s1",
@@ -67285,10 +67273,6 @@
       "level": "info",
       "source": "acp.reapplyComposerOptions",
       "message": "restored saved value for 'effort' on session s1"
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -67834,10 +67818,6 @@
       "level": "info",
       "source": "acp.reapplyComposerOptions",
       "message": "restored saved value for 'perm' on session s1"
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "cfg-1"
      }
     ],
     "state": {
@@ -209160,10 +209140,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -209829,10 +209805,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -210472,10 +210444,6 @@
        "modes": null,
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -211232,10 +211200,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -211431,10 +211395,6 @@
        "modes": null,
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -211723,10 +211683,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -212231,10 +212187,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -212435,10 +212387,6 @@
        "modes": null,
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -212728,10 +212676,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -213077,10 +213021,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -213767,10 +213707,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -214103,10 +214039,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -214573,10 +214505,6 @@
        "modes": null,
        "updatedAt": 1700000003000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -215612,10 +215540,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -216394,10 +216318,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "factory-droid"
      }
     ],
     "state": {
@@ -216786,10 +216706,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -217183,10 +217099,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -217387,10 +217299,6 @@
        "modes": null,
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -217819,10 +217727,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -218535,10 +218439,6 @@
        "modes": null,
        "updatedAt": 1700000001000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -218721,10 +218621,6 @@
        "modes": null,
        "updatedAt": 1700000002000
       }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "gemini"
      }
     ],
     "state": {
@@ -237232,17 +237128,6 @@
       }
      },
      {
-      "kind": "readComposerOptions",
-      "configId": "claude"
-     },
-     {
-      "kind": "persistComposerOptions",
-      "configId": "claude",
-      "patch": {
-       "modeId": "code"
-      }
-     },
-     {
       "kind": "setConfigOption",
       "agentId": "agent-1",
       "sessionId": "s1",
@@ -237285,16 +237170,6 @@
         ]
        },
        "updatedAt": 1700000001000
-      }
-     },
-     {
-      "kind": "persistComposerOptions",
-      "configId": "claude",
-      "patch": {
-       "modelId": "m2",
-       "configValues": {
-        "model": "m2"
-       }
       }
      },
      {
@@ -237343,24 +237218,14 @@
       }
      },
      {
-      "kind": "persistComposerOptions",
-      "configId": "claude",
-      "patch": {
-       "configValues": {
-        "thought_level": "max"
-       },
-       "modelValues": {
-        "m2": {
-         "thought_level": "max"
-        }
-       }
-      }
-     },
-     {
       "kind": "log",
       "level": "warn",
       "source": "acp.applyPendingLauncherOptions",
       "message": "Skipped option 'gone' on session s1: the option is not advertised by this session"
+     },
+     {
+      "kind": "readComposerOptions",
+      "configId": "claude"
      },
      {
       "kind": "actionResolved",
@@ -253557,6 +253422,41 @@
       "configId": "codex"
      },
      {
+      "kind": "setConfigOption",
+      "agentId": "agent-9",
+      "sessionId": "s2",
+      "configId": "thought_level",
+      "value": "max"
+     },
+     {
+      "kind": "persistModelCatalog",
+      "configId": "codex",
+      "catalog": {
+       "models": null,
+       "modelOption": null,
+       "modes": {
+        "currentModeId": "chat",
+        "availableModes": [
+         {
+          "id": "chat",
+          "description": null
+         },
+         {
+          "id": "code",
+          "description": null
+         }
+        ]
+       },
+       "updatedAt": 1700000001000
+      }
+     },
+     {
+      "kind": "log",
+      "level": "info",
+      "source": "acp.reapplyComposerOptions",
+      "message": "restored saved value for 'thought_level' on session s2"
+     },
+     {
       "kind": "setMode",
       "agentId": "agent-9",
       "sessionId": "s2",
@@ -253582,55 +253482,6 @@
         ]
        },
        "updatedAt": 1700000001000
-      }
-     },
-     {
-      "kind": "readComposerOptions",
-      "configId": "codex"
-     },
-     {
-      "kind": "persistComposerOptions",
-      "configId": "codex",
-      "patch": {
-       "modeId": "code"
-      }
-     },
-     {
-      "kind": "setConfigOption",
-      "agentId": "agent-9",
-      "sessionId": "s2",
-      "configId": "thought_level",
-      "value": "max"
-     },
-     {
-      "kind": "persistModelCatalog",
-      "configId": "codex",
-      "catalog": {
-       "models": null,
-       "modelOption": null,
-       "modes": {
-        "currentModeId": "code",
-        "availableModes": [
-         {
-          "id": "chat",
-          "description": null
-         },
-         {
-          "id": "code",
-          "description": null
-         }
-        ]
-       },
-       "updatedAt": 1700000001000
-      }
-     },
-     {
-      "kind": "persistComposerOptions",
-      "configId": "codex",
-      "patch": {
-       "configValues": {
-        "thought_level": "max"
-       }
       }
      },
      {

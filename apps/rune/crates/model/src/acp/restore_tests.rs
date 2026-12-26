@@ -203,6 +203,33 @@ fn a_value_moved_while_the_heal_reads_the_record_is_kept() {
     );
 }
 
+/// A model picked in a chat stays, also when the chat started on another one or when another chat
+/// of the agent saved another one since (#3629). An effort the agent changed is put back.
+#[test]
+fn a_chat_is_put_back_to_what_was_picked_in_it() {
+    let options = |model: &str, effort: &str| {
+        json!([select("model", "model", model, &["m1", "m2"]), select("effort", "thought_level", effort, &["low", "high"])])
+    };
+    let update = |model: &str, effort: &str| {
+        event(json!({ "_onConfigOptionsUpdate": { "sessionId": "s1", "configOptions": options(model, effort) } }))
+    };
+    let set = |e: &Effect| matches!(e, Effect::SetModel { .. } | Effect::SetConfigOption { .. });
+    for pick in [json!({ "setModel": ["s1", "m2"] }), json!({ "setConfigOption": ["s1", "model", "m2"] })] {
+        let mut state = chat(Value::Null, options("m1", "low"));
+        let started = apply(&mut state, update("m1", "low"));
+        let read = find(&started, |e| matches!(e, Effect::ReadComposerOptions { .. })).expect("the agent's record is read");
+        apply(&mut state, Event::ComposerOptionsRead(read, json!({ "modelId": "m1" })));
+        for pick in [pick, json!({ "setConfigOption": ["s1", "effort", "high"] })] {
+            let picked = find(&apply(&mut state, event(pick)), set).expect("the pick is sent");
+            let after = apply(&mut state, Event::ControlSet(picked, None));
+            assert_eq!(find(&after, set), None, "nothing moves it");
+        }
+        let healed = apply(&mut state, update("m2", "low"));
+        assert!(find(&healed, |e| matches!(e, Effect::ReadComposerOptions { .. })).is_none(), "the chat knows its own: {healed:?}");
+        assert_eq!(sets(&healed), ["effort=\"high\""]);
+    }
+}
+
 #[test]
 fn a_legacy_model_switch_from_the_host_is_not_healed_back() {
     let mut state = native();

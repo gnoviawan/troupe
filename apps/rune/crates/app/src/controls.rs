@@ -28,36 +28,7 @@ pub(crate) enum SavedPicks {
     Read(Value),
 }
 
-/// `persistComposerOptions`' merge: a patch field replaces the saved one, except that
-/// `configValues` merge by key and `modelValues` merge per model.
-pub(crate) fn merge_picks(saved: &Value, patch: &Value) -> Value {
-    let mut merged = saved.as_object().cloned().unwrap_or_default();
-    let Some(patch) = patch.as_object() else { return Value::Object(merged) };
-    for (k, v) in patch {
-        if v.is_null() {
-            continue;
-        }
-        let deep = match (k.as_str(), merged.get(k).and_then(Value::as_object), v.as_object()) {
-            ("configValues", Some(old), Some(new)) => {
-                let mut values = old.clone();
-                values.extend(new.clone());
-                Some(Value::Object(values))
-            }
-            ("modelValues", Some(old), Some(new)) => {
-                let mut models = old.clone();
-                for (model, values) in new {
-                    let mut entry = models.get(model).and_then(Value::as_object).cloned().unwrap_or_default();
-                    entry.extend(values.as_object().cloned().unwrap_or_default());
-                    models.insert(model.clone(), Value::Object(entry));
-                }
-                Some(Value::Object(models))
-            }
-            _ => None,
-        };
-        merged.insert(k.clone(), deep.unwrap_or_else(|| v.clone()));
-    }
-    Value::Object(merged)
-}
+pub(crate) use model::acp::merge_picks;
 
 impl State {
     /// `persistComposerOptions`: merge `patch` into the config's saved picks and write them,
@@ -106,19 +77,19 @@ impl State {
             Ok(reply) => stored_value(reply).filter(Value::is_object).unwrap_or_else(|| json!({})),
             Err(e) => {
                 log::warn!("[chat] reading the saved composer picks of {config_id} failed, not saving yet: {}", e.code);
-                self.session.chat.saved_picks.insert(config_id.clone(), SavedPicks::Unread(queued));
-                self.launch_saved_picks_landed(&config_id);
+                self.session.chat.saved_picks.insert(config_id.clone(), SavedPicks::Unread(queued.clone()));
+                self.launch_saved_picks_landed(&config_id, None, &queued);
                 return;
             }
         };
-        let merged = queued.iter().fold(saved, |acc, patch| merge_picks(&acc, patch));
+        let merged = queued.iter().fold(saved.clone(), |acc, patch| merge_picks(&acc, patch));
         self.session.chat.saved_picks.insert(config_id.clone(), SavedPicks::Read(merged.clone()));
         if !queued.is_empty() {
             log::info!("[chat] saving the composer picks of {config_id}");
             self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
         }
         self.launch_isolation_read(&config_id);
-        self.launch_saved_picks_landed(&config_id);
+        self.launch_saved_picks_landed(&config_id, Some(&saved), &queued);
     }
 
     /// Runs a control effect; any other effect comes back.

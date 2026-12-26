@@ -391,10 +391,9 @@ impl State {
         if let (Some(config_id), Some(model_id)) =
             (self.cache_session_options(session_id, env, fx), model_id)
         {
-            fx.push(Effect::PersistComposerOptions {
-                config_id,
-                patch: json!({ "modelId": model_id }),
-            });
+            let patch = json!({ "modelId": model_id });
+            self.book.own_options.picked(session_id, &patch);
+            fx.push(Effect::PersistComposerOptions { config_id, patch });
         }
     }
 

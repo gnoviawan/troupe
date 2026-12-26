@@ -612,13 +612,15 @@ impl State {
         // would start on the launcher's displayed model instead (`launchPending`).
         let pending = self.take_launcher_picks(&source_project, &launch.config_id);
         let request = self.hold_launch(&session_id);
-        if matches!(self.session.chat.saved_picks.get(&launch.config_id), Some(crate::controls::SavedPicks::Reading(_))) {
+        if let Some(crate::controls::SavedPicks::Reading(queued)) = self.session.chat.saved_picks.get(&launch.config_id) {
+            let queued = queued.len();
             log::info!("[launch] the launcher's picks wait for the agent's saved picks");
             if let Some(hold) = self.session.composer.launch_holds.get_mut(&request) {
-                hold.awaiting = Some(crate::launcher_saved_picks::AwaitingSaved { config_id: launch.config_id.clone(), pending });
+                hold.awaiting = Some(crate::launcher_saved_picks::AwaitingSaved { config_id: launch.config_id.clone(), pending, queued });
             }
         } else {
-            self.apply_launch_picks(request, &launch.config_id, pending);
+            let saved = self.saved_picks_of(&launch.config_id, usize::MAX);
+            self.apply_launch_picks(request, saved.as_ref(), pending);
         }
         if launch.quick() {
             self.session.composer.namespaces.insert(session_id.clone(), format!("config:{}", launch.config_id));

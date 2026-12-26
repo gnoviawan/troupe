@@ -15,11 +15,22 @@ use super::controls::{MODEL_CATEGORY, category, config_options, flatten};
 use super::import::RequestId;
 use super::picks::MODE_CATEGORY;
 use super::restore::{READVERTISE_WAIT_MS, RunId, options_key, wire_value};
+use super::picks::PickOptions;
 use super::switch::LauncherPicks;
 use super::types::{Session, SessionStatus};
 use super::{Effect, State};
 
 const SOURCE: &str = "acp.applyPendingLauncherOptions";
+
+/// The launcher saved its picks as the agent's when they were made. Saved again once the agent
+/// took them, they would undo a pick made meanwhile.
+const UNSAVED: Option<PickOptions> = Some(PickOptions { persist: Some(false) });
+
+impl LauncherRun {
+    pub(super) fn session_id(&self) -> &str {
+        &self.session_id
+    }
+}
 
 /// Who waits for the options to be applied.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -143,6 +154,16 @@ impl State {
         by: LauncherCaller,
         fx: &mut Vec<Effect>,
     ) {
+        if let Some(picks) = &picks {
+            let patch = json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values });
+            self.book.own_options.picked(&session_id, &patch);
+        }
+        if self.healing(&session_id) {
+            self.heal_again(&session_id);
+            // Its command is on the way: the chat's model isn't the one shown until it settles.
+            self.book.launcher_waiting.push((session_id, picks, by));
+            return;
+        }
         let Some(picks) = picks.filter(|_| open(self.sessions.get(&session_id))) else {
             return self.launcher_done(by, fx);
         };
@@ -317,7 +338,7 @@ impl State {
             let before = Some(options_key(session));
             launcher.step = Step::NativeModel { before };
             let session_id = entry.session_id.clone();
-            return self.set_model(session_id, model_id, None, Some(run), fx);
+            return self.set_model(session_id, model_id, UNSAVED, Some(run), fx);
         }
         self.launcher_model_by_option(run, fx);
     }
@@ -336,7 +357,7 @@ impl State {
         let id = option_id(&option);
         entry.step = Step::ConfigModel { option: id.clone() };
         let session_id = entry.session_id.clone();
-        self.set_config_option(session_id, id, json!(model_id), None, Some(run), fx);
+        self.set_config_option(session_id, id, json!(model_id), UNSAVED, Some(run), fx);
     }
 
     /// The picked model is not there: the agent's default stays.
@@ -433,12 +454,19 @@ impl State {
             {
                 *sent = Some(id.clone());
             }
-            return self.set_config_option(session_id, id, wire, None, Some(run), fx);
+            return self.set_config_option(session_id, id, wire, UNSAVED, Some(run), fx);
         }
     }
 
     fn finish_launcher(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         if let Some(entry) = self.book.launchers.remove(&run) {
+            let agent = self.sessions.get(&entry.session_id).map(|session| session.agent_id.clone());
+            let config = agent.and_then(|agent| self.config_id_for_agent(&agent));
+            if self.book.heal_rerun.remove(&entry.session_id)
+                && let Some(config_id) = config
+            {
+                self.heal_composer_options(&entry.session_id, config_id, fx);
+            }
             self.launcher_done(entry.by, fx);
         }
     }

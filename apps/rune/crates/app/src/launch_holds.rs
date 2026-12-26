@@ -75,7 +75,8 @@ impl State {
             hold.since = now;
         }
         log::warn!("[launch] the agent's saved picks did not land; the launcher's own picks apply");
-        self.apply_launch_picks(request, &awaiting.config_id, awaiting.pending);
+        let saved = self.saved_picks_of(&awaiting.config_id, awaiting.queued);
+        self.apply_launch_picks(request, saved.as_ref(), awaiting.pending);
     }
 
     /// Whether `request` is a launch hold's.
