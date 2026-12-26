@@ -738,10 +738,7 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
                     restored_summary: false,
                 });
             }
-            if !child && !fold.plan {
-                if launched {
-                    return None;
-                }
+            if !child && !fold.plan && !launched {
                 let kind = fold.kind.unwrap_or_else(|| "other".to_string());
                 // A call recorded before titles were durable says what it did
                 // by its kind, which `other` does not.

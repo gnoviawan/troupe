@@ -406,15 +406,6 @@ fn add_child_call_summary(
     reduced: &mut serde_json::Map<String, Value>,
 ) {
     add_masked_title(tool, reduced);
-    // A file-change summary already claimed the call's paths: mask each one.
-    if let Some(Value::Array(locations)) = reduced.get_mut("locations") {
-        for location in locations {
-            if let Some(Value::String(path)) = location.get_mut("path") {
-                *path = crate::acp::manager::stderr_ring::redact_line(path);
-            }
-        }
-        return;
-    }
     add_masked_path(tool, reduced);
 }
 
@@ -451,6 +442,15 @@ fn add_masked_path(
     tool: &serde_json::Map<String, Value>,
     reduced: &mut serde_json::Map<String, Value>,
 ) {
+    // A file-change summary already claimed the call's paths: mask each one.
+    if let Some(Value::Array(locations)) = reduced.get_mut("locations") {
+        for location in locations {
+            if let Some(Value::String(path)) = location.get_mut("path") {
+                *path = crate::acp::manager::stderr_ring::redact_line(path);
+            }
+        }
+        return;
+    }
     if let Some(path) =
         tool_event_path(tool).filter(|path| path.chars().count() <= MAX_SUMMARY_PATH_CHARS)
     {

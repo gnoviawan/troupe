@@ -912,6 +912,12 @@ fn a_reopened_chat_keeps_its_own_tool_calls() {
         ]
     );
     assert!(calls.iter().all(|call| !call.restored_summary));
+    // A file change keeps its summary whatever the call is named.
+    let calls = fold_tool_call_summaries(&[call(1, "edit", json!({"kind": "edit",
+        "status": "completed", "title": "subagent_start",
+        "locations": [{"path": "/w/a.ts"}]}))]);
+    assert_eq!(calls[0].locations[0].path, "/w/a.ts");
+    assert!(calls[0].restored_summary);
 }
 
 #[test]

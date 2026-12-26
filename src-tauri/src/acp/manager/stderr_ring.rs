@@ -50,11 +50,13 @@ static FLAG_SECRET: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid secret flag pattern")
 });
 
-/// The password of a `-u user:password` command flag. Groups: the prefix to
-/// keep, the password.
-static USER_FLAG_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"((?:^|\s)(?:-u|--user)[\s=]+["']?[^\s:"']+:)([^\s"']+)"#)
-        .expect("valid user flag pattern")
+/// A `-u value` or `--user value` command flag. Groups: the prefix to keep, the
+/// value as one shell word, its quoted parts included.
+static USER_FLAG: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"((?:^|\s)(?:-u|--user)[\s=]+)((?:"(?:[^"\\]|\\.)*"|'[^']*'|\\.|\S)+)"#,
+    )
+    .expect("valid user flag pattern")
 });
 
 /// The password in a URL's `user:password@` credentials.
@@ -93,15 +95,31 @@ pub(crate) fn redact_line(line: &str) -> String {
     };
     let masked = NAMED_SECRET.replace_all(&masked, mask_named);
     let masked = FLAG_SECRET.replace_all(&masked, mask_named);
-    let masked = USER_FLAG_PASSWORD.replace_all(&masked, |caps: &Captures| {
-        // `docker run -u 1000:1000` names a group, not a password.
-        if caps[2].bytes().all(|byte| byte.is_ascii_digit()) {
-            caps[0].to_string()
-        } else {
-            format!("{}{MASK}", &caps[1])
-        }
+    let container = masked.contains("docker") || masked.contains("podman");
+    let masked = USER_FLAG.replace_all(&masked, |caps: &Captures| {
+        format!("{}{}", &caps[1], mask_user_password(&caps[2], container))
     });
     TOKEN_SHAPE.replace_all(&masked, MASK).into_owned()
+}
+
+/// `word`, the value of a `-u` flag, with the password of `user:password`
+/// masked. In a `container` command `1000:1000` names a user and a group.
+fn mask_user_password(word: &str, container: bool) -> String {
+    let quotes = ['"', '\''];
+    let Some((user, password)) = word.split_once(':') else {
+        return word.to_string();
+    };
+    let password = password.trim_matches(quotes);
+    let numeric = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let ids = container && numeric(user.trim_matches(quotes)) && numeric(password);
+    if password.is_empty() || ids {
+        return word.to_string();
+    }
+    let close = match user.chars().next() {
+        Some(quote) if quotes.contains(&quote) => word.ends_with(quote).then_some(quote),
+        _ => None,
+    };
+    format!("{user}:{MASK}{}", close.map(String::from).unwrap_or_default())
 }
 
 /// `max_tokens=4096` names a count of tokens, not a token.
