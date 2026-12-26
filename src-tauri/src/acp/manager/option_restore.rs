@@ -81,8 +81,13 @@ impl AcpManager {
             let Ok(wire) = ConfigOptionValue::from_json(&value) else {
                 continue;
             };
+            // Even a switch whose time is up would still reach the agent.
+            let now = Instant::now();
+            if now >= deadline {
+                break;
+            }
             let set = self.set_config_option(agent_id, session_id.clone(), id.clone(), wire);
-            let until = deadline.min(Instant::now() + SET_WAIT);
+            let until = deadline.min(now + SET_WAIT);
             let set = timeout_at(until, set).await;
             unanswered = if set.is_err() { unanswered + 1 } else { 0 };
             match set {
@@ -101,10 +106,7 @@ impl AcpManager {
                     log::warn!(
                         "[acp] agent {agent_id} did not take the saved '{id}' of chat {chat} in time"
                     );
-                    if is_model(option)
-                        || unanswered == MAX_UNANSWERED
-                        || Instant::now() >= deadline
-                    {
+                    if is_model(option) || unanswered == MAX_UNANSWERED {
                         break;
                     }
                     continue;

@@ -435,13 +435,16 @@ async fn start_claimed_prompt(
             .await
             .map_err(PromptTurnError::CannotAsk)
     };
+    let ready_there = async {
+        let ready = ready.await;
+        (ready, acp.owns_session(&agent_id, session_id.clone()).await)
+    };
     // Dropping the switch halfway is safe: the crew noted what it was doing.
-    let ready = tokio::select! {
+    let (ready, owns) = tokio::select! {
         biased;
         () = starting.stopped() => return Err(starting.end_stopped()),
-        ready = ready => ready,
+        ready = ready_there => ready,
     };
-    let owns = acp.owns_session(&agent_id, session_id.clone()).await;
     if starting.is_stopped() {
         return Err(starting.end_stopped());
     }
