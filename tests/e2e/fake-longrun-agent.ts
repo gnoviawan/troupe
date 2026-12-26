@@ -673,7 +673,10 @@ function replyCommandsTurn(id: number | string | undefined, sessionId: string): 
       }
     ]
   })
-  update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Commands listed.' } })
+  update({
+    sessionUpdate: 'agent_message_chunk',
+    content: { type: 'text', text: 'Commands listed.' }
+  })
   respond(id, { stopReason: 'end_turn' })
 }
 
@@ -1355,7 +1358,11 @@ function tick(): void {
       if (tool?.started) {
         notify('session/update', {
           sessionId: inFlight.sessionId,
-          update: { sessionUpdate: 'tool_call_update', toolCallId: tool.callId, status: tool.status }
+          update: {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: tool.callId,
+            status: tool.status
+          }
         })
       }
       notify('session/update', {
@@ -1530,7 +1537,8 @@ function handle(msg: JsonRpcMessage): void {
       }
       const subagentSec = subagentSeconds(p.prompt)
       if (subagentSec !== null && id !== undefined) {
-        if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
+        if (promptText(p.prompt).includes('[DOCK]'))
+          pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
         runSubagentTurn(id, sessionId, subagentSec, backgroundTailSeconds(p.prompt))
         return
       }
@@ -1585,7 +1593,8 @@ function handle(msg: JsonRpcMessage): void {
         // observes a dead child with an in-flight turn, same as a real crash.
         setTimeout(() => process.exit(1), Math.max(0, crashAfterSec * 1000))
       }
-      if (promptText(p.prompt).includes('[DOCK]')) pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
+      if (promptText(p.prompt).includes('[DOCK]'))
+        pushDock(sessionId, promptText(p.prompt).includes('[WRITE]'))
       const asked = askKind(p.prompt)
       if (asked) {
         const askDelaySec = askDelaySeconds(p.prompt)

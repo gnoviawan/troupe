@@ -79,8 +79,7 @@ interface Rgba {
   a: number
 }
 
-const toLinear = (c: number): number =>
-  c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+const toLinear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 const fromLinear = (c: number): number =>
   c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055
 
@@ -173,7 +172,9 @@ function resolver(rows: Map<string, Row>, appearance: Appearance) {
     const ref = v.match(/^var\((--[\w-]+)\)$/)
     if (ref) return components(raw(ref[1]))
     const nums = v.split(/\s+/).map(Number)
-    return nums.length === 3 && nums.every(Number.isFinite) ? (nums as [number, number, number]) : null
+    return nums.length === 3 && nums.every(Number.isFinite)
+      ? (nums as [number, number, number])
+      : null
   }
 
   const resolve = (value: string): Rgba | null => {
@@ -255,8 +256,11 @@ function generate(): void {
     ] as const) {
       if (!expected) continue
       const want = hex(expected)
-      const off = Math.max(...(['r', 'g', 'b'] as const).map((k) => Math.abs(byte(c[k]) - byte(want[k]))))
-      if (off > 1) throw new Error(`${row.token} ${label}: resolved #${argb(c)} vs spec ${expected}`)
+      const off = Math.max(
+        ...(['r', 'g', 'b'] as const).map((k) => Math.abs(byte(c[k]) - byte(want[k])))
+      )
+      if (off > 1)
+        throw new Error(`${row.token} ${label}: resolved #${argb(c)} vs spec ${expected}`)
     }
     fields.push({ name: camel(row.token), token: row.token, dark: argb(d), light: argb(l) })
   }
