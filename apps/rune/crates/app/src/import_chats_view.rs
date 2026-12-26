@@ -7,6 +7,7 @@ use model::import_chats::{self as rules, Phase, RowRun};
 use rune::{El, TextStyle, col, icon, row, text};
 use serde_json::Value;
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::overlay::{Dialog, Select};
 use ui::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
@@ -210,7 +211,8 @@ fn body(s: &State, t: &Tokens, m: Metrics, agent_name: &str) -> El {
                 .padding(4.0)
                 .gap(2.0)
                 .scroll(rune::ScrollSpec { stick_bottom: false })
-                .children(sessions.iter().map(|session| session_row(s, t, m, session)));
+                .children(sessions.iter().map(|session| session_row(s, t, m, session)))
+                .thin_bar(t);
             col()
                 .key("import-chats-box")
                 .w_full()

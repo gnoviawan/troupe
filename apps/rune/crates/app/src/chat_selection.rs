@@ -76,8 +76,8 @@ impl State {
 
     /// Each frame: closes a full-window table or diagram, reads the skill index, drops a prompt
     /// suggestion of a chat no longer shown, and lets a selection of a chat no longer shown go.
-    /// Returns whether a table, its Download menu or a diagram closed, and when the tick wants to
-    /// run next (never).
+    /// Cards' countdowns move here too, and their formulas and pages draw once ready. Returns whether anything changed, and when the tick wants
+    /// to run next.
     pub(crate) fn selection_tick(&mut self) -> (bool, Option<f64>) {
         let changed = self.table_zoom_tick() | self.diagram_zoom_tick();
         self.suggestion_left_tick();
@@ -88,7 +88,8 @@ impl State {
             log::info!("[chat] selection dropped: its chat is no longer shown");
             self.session.chat.selection.drop_held();
         }
-        (changed, None)
+        let (cards_changed, next_card) = self.cards_tick(self.now);
+        (changed | cards_changed | self.formulas.changed() | self.session.chat.card_pages.changed(), next_card)
     }
 
     /// The transcript's selection changed. A clear while the pointer is on the button keeps it
@@ -104,6 +105,20 @@ impl State {
             }
             None => sel.drop_held(),
         }
+    }
+
+    /// Reads the held selection again as it is now, before it is used: the change that held it may
+    /// have carried the text from before the drag's last move.
+    pub(crate) fn reread_held(&mut self, tx: &rune::Tx) {
+        let Some(held) = self.session.chat.selection.held.as_mut().filter(|h| !h.cleared) else { return };
+        // The window has one selection: only one in this chat's transcript is the held one.
+        let rows = format!("chat-rows-{}", held.session);
+        let here = |s: &&rune::TextSelection| s.texts().iter().filter(|t| t.is_selected()).all(|t| t.path().split('/').any(|part| part == rows));
+        let Some(selection) = tx.text_selection().filter(|s| !s.truncated()).filter(here) else { return };
+        let Some(context) = ui::chat::selection_context(selection) else { return };
+        let messages = self.session.chat.acp.messages.get(&held.session).map_or(&[][..], Vec::as_slice);
+        held.source = ui::chat::selection_source(selection, messages);
+        held.context = context;
     }
 
     /// The pointer entered or left "Add to context".
@@ -172,6 +187,7 @@ impl State {
 
     /// Adds the held selection to its chat's composer as a context pill at the caret.
     pub(crate) fn add_selection_context(&mut self, tx: &mut rune::Tx) -> bool {
+        self.reread_held(tx);
         let Some(held) = self.session.chat.selection.held.clone() else { return false };
         if !self.selection_shown(&held) {
             self.session.chat.selection.drop_held();

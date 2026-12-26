@@ -183,7 +183,15 @@ impl State {
         }
         let now = self.now;
         let mut next: Option<f64> = None;
-        for host in shown {
+        // An edited draft whose read failed can't be saved before a read works, so that is
+        // asked again even after its composer left the screen.
+        let mut to_read = shown;
+        for (host, saved) in &self.session.composer.saved.by_host {
+            if saved.unread && saved.touched && !saved.seeded && !to_read.contains(host) {
+                to_read.push(host.clone());
+            }
+        }
+        for host in to_read {
             match self.session.composer.saved.by_host.get(&host) {
                 Some(s) if !s.unread => continue,
                 Some(s) if s.retry_at > now => {
@@ -344,9 +352,7 @@ impl State {
         }
         log::info!("[composer] restored a saved draft ({} chars)", value.chars().count());
         let draft = self.draft_mut(host);
-        draft.edit = field::edit_of(&ui::composer::parse_display(value));
-        let end = draft.edit.text.len();
-        draft.edit.set_caret(end);
+        field::set_doc(&mut draft.edit, &ui::composer::parse_display(value));
         self.composer_changed(host);
         // A skill pill's path comes from the project's skills list, which is otherwise only
         // listed when `/` is typed: list it now so the restored draft can be sent.

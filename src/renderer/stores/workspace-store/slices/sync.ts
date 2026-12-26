@@ -201,7 +201,13 @@ export const createSyncSlice: StateCreator<WorkspaceState, [], [], SyncSliceStat
 
   syncEditorTabs: (filePaths: string[], restoredActiveTabId?: string | null): void => {
     const { root, activePaneId } = get()
-    // For backward compat: put all editor tabs in the active pane
+    const targetPaneId =
+      findPaneById(root, activePaneId)?.type === 'leaf'
+        ? activePaneId
+        : getAllLeafPanes(root)[0]?.id
+    if (!targetPaneId) return
+    // For backward compat: put all editor tabs in the active pane, or in the
+    // first one when the active pane is gone.
     // First remove all editor tabs from all panes
     let newRoot = root
     const allLeaves = getAllLeafPanes(root)
@@ -226,7 +232,7 @@ export const createSyncSlice: StateCreator<WorkspaceState, [], [], SyncSliceStat
       filePath: fp
     }))
 
-    newRoot = updateLeaf(newRoot, activePaneId, (leaf) => {
+    newRoot = updateLeaf(newRoot, targetPaneId, (leaf) => {
       const termTabs = leaf.tabs.filter((t) => t.type === 'terminal')
       const existingNonEditorNonTerminal = leaf.tabs.filter(
         (t) => t.type !== 'terminal' && t.type !== 'editor'
@@ -245,6 +251,7 @@ export const createSyncSlice: StateCreator<WorkspaceState, [], [], SyncSliceStat
     const normalizedRoot = normalizePaneTree(newRoot)
     set((state) => ({
       root: normalizedRoot,
+      activePaneId: targetPaneId,
       fullscreenPaneId: resolveFullscreenPaneId(normalizedRoot, state.fullscreenPaneId)
     }))
   },
@@ -263,36 +270,22 @@ export const createSyncSlice: StateCreator<WorkspaceState, [], [], SyncSliceStat
 
     const remapNode = (node: PaneNode): PaneNode => {
       if (node.type === 'leaf') {
+        const destination = (tab: WorkspaceTab): string | undefined =>
+          tab.type === 'terminal' ? byOldId.get(tab.terminalId) : undefined
+        const moves = (tab: WorkspaceTab): boolean => {
+          const to = destination(tab)
+          return to !== undefined && terminalTabId(to) !== tab.id
+        }
+        // One tab per id: a tab that stays keeps its id, then the first to
+        // move there takes it. A tab that moves away frees its own (#2004).
+        const taken = new Set(node.tabs.filter((tab) => !moves(tab)).map((tab) => tab.id))
         const remappedTabs = node.tabs.flatMap((tab): WorkspaceTab[] => {
-          if (tab.type !== 'terminal') {
-            return [tab]
-          }
-
-          const mappedTerminalId = byOldId.get(tab.terminalId)
-          if (!mappedTerminalId) {
-            return [tab]
-          }
-
-          const mappedTabId = terminalTabId(mappedTerminalId)
-
-          if (
-            node.tabs.some(
-              (existing) =>
-                existing.type === 'terminal' &&
-                existing.id === mappedTabId &&
-                existing.terminalId === mappedTerminalId
-            )
-          ) {
-            return []
-          }
-
-          return [
-            {
-              type: 'terminal',
-              id: mappedTabId,
-              terminalId: mappedTerminalId
-            }
-          ]
+          if (!moves(tab)) return [tab]
+          const terminalId = destination(tab)!
+          const id = terminalTabId(terminalId)
+          if (taken.has(id)) return []
+          taken.add(id)
+          return [{ type: 'terminal', id, terminalId }]
         })
 
         let activeTabId = node.activeTabId

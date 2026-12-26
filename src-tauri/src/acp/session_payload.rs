@@ -132,6 +132,10 @@ pub struct SessionPayloadMetadata {
     /// `"quick"` when this session is a quick chat. Absent for a project chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
+    /// The chat lists show this chat as a crew chat. The fold does not know;
+    /// `crew::listing::mark_opened` says it. Absent otherwise.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub crew: bool,
 }
 
 /// The failure behind the last turn's terminator. `message` and the rest
@@ -358,6 +362,7 @@ pub fn materialize_session_payload(
         continued_from: metadata.continued_from.clone(),
         kind: (metadata.kind == crate::acp::session_persistence::SessionKind::Quick)
             .then(|| "quick".to_string()),
+        crew: false,
     };
     MaterializedSessionPayload {
         metadata: payload_metadata,
@@ -1099,7 +1104,7 @@ pub(crate) fn fold_session_records(
                     // Same run still open: coalesce into the trailing bubble
                     // (`appendBlocks` semantics).
                     if let Some(last) = messages.last_mut() {
-                        append_block(&mut last.blocks, content.clone());
+                        append_block(&mut last.blocks, content);
                     }
                     continue;
                 }
@@ -1141,19 +1146,22 @@ pub(crate) fn fold_session_records(
 
 /// `appendBlocks` semantics: text coalesces into a trailing text block; every
 /// other block appends.
-fn append_block(blocks: &mut Vec<Value>, incoming: Value) {
-    if is_text_block(&incoming) {
+fn append_block(blocks: &mut Vec<Value>, incoming: &Value) {
+    if is_text_block(incoming) {
         if let Some(last) = blocks.last_mut() {
             if is_text_block(last) {
-                let merged = format!("{}{}", block_text(last), block_text(&incoming));
-                if let Some(object) = last.as_object_mut() {
-                    object.insert("text".to_string(), Value::String(merged));
-                    return;
+                // Grow the text in place: rebuilding it for every chunk made a
+                // long reply cost quadratic time to fold.
+                let addition = block_text(incoming);
+                match last.get_mut("text") {
+                    Some(Value::String(text)) => text.push_str(addition),
+                    _ => last["text"] = Value::String(addition.to_string()),
                 }
+                return;
             }
         }
     }
-    blocks.push(incoming);
+    blocks.push(incoming.clone());
 }
 
 fn is_text_block(block: &Value) -> bool {

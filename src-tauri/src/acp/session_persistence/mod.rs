@@ -814,10 +814,22 @@ impl SessionPersistence {
     }
 
     pub fn enqueue_event(&self, mut record: PersistedEventRecord) -> Result<()> {
+        let payload = std::mem::take(&mut record.payload);
+        self.enqueue_event_payload(record, &payload)
+    }
+
+    /// [`Self::enqueue_event`] for a caller that keeps the payload. Only the
+    /// normalized form is stored, so the raw payload, which can hold a whole
+    /// tool output, is never copied. `record.payload` is ignored.
+    pub(crate) fn enqueue_event_payload(
+        &self,
+        mut record: PersistedEventRecord,
+        payload: &Value,
+    ) -> Result<()> {
         if !is_durable_event(&record.type_) {
             return Ok(());
         }
-        record.payload = normalize_durable_payload(&record.type_, &record.payload);
+        record.payload = normalize_durable_payload(&record.type_, payload);
         let session_id = record.session_id.clone();
         let runtime = self.runtime(&session_id)?;
         // The writer updates `last_commands` / `last_controls` once the record
@@ -2956,6 +2968,8 @@ mod continued_from_tests;
 pub(crate) use cursor_replay::replay_reads;
 #[cfg(test)]
 mod before_page_tests;
+#[cfg(test)]
+mod cursor_replay_props_tests;
 #[cfg(test)]
 mod cursor_replay_tests;
 #[cfg(test)]

@@ -7,6 +7,7 @@ use model::note_markdown::{CheckItem, NoteSegment};
 use model::notes::{self, NoteColor, NoteKind, ThreadNote};
 use rune::{Color, El, Key, col, el, row, text, text_input};
 use theme::Tokens;
+use ui::ThinBar as _;
 use theme::icons as i;
 use ui::markdown::Hooks;
 use ui::type_::{TEXT_BASE, TEXT_SM, TEXT_TOUCH, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED};
@@ -320,7 +321,7 @@ pub fn panel(s: &State, t: &'static Tokens, chat: Option<&str>, phone: bool) -> 
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .child(list)
+        .child(list.thin_bar(t))
         .child(col().w_full().border_sides([0.5, 0.0, 0.0, 0.0], c.border).padding(8.0).child(quick_add(s, t, chat, phone)))
 }
 

@@ -168,6 +168,26 @@ pub(crate) fn is_persisted_twin(
 }
 
 impl State {
+    /// `pageCursor`: the host-log seq the next older page ends at. None for a spliced head and
+    /// for a live row the host has not stamped, which need the whole transcript.
+    pub fn older_cursor(&self, session_id: &str) -> Option<f64> {
+        let head = self.messages.get(session_id)?.first()?;
+        self.host_position(session_id, head).filter(|_| !head.id.starts_with(SPLICE))
+    }
+
+    fn host_position(&self, session_id: &str, message: &ChatMessage) -> Option<f64> {
+        let noted = self.book.host_heads.get(session_id).filter(|(id, _)| *id == message.id);
+        noted.map(|(_, seq)| *seq).or_else(|| host_seq_of(message))
+    }
+
+    /// `first`, a row of a host payload, now starts the window.
+    pub(super) fn note_host_head(&mut self, session_id: &str, first: Option<&ChatMessage>) {
+        let first = first.filter(|row| !row.id.starts_with(SPLICE));
+        if let Some((id, seq)) = first.and_then(|row| Some((row.id.clone(), row.seq.filter(|seq| seq.is_finite())?))) {
+            self.book.host_heads.insert(session_id.to_owned(), (id, seq));
+        }
+    }
+
     /// `loadOlderMessages`. One load per session at a time.
     pub(crate) fn load_older_messages(
         &mut self,
@@ -179,14 +199,34 @@ impl State {
         if head.is_some_and(|head| self.book.at_oldest.get(&session_id) == Some(&head.id)) {
             return;
         }
-        if !self.book.loading_older.insert(session_id.clone()) {
+        if self.book.loading_older.contains(&session_id) {
             return;
         }
         self.book.older_error.remove(&session_id);
+        self.read_older(session_id, count, fx);
+    }
+
+    /// Asks for the page before the window's head and remembers that head.
+    fn read_older(&mut self, session_id: String, count: usize, fx: &mut Vec<Effect>) {
+        self.book.loading_older.insert(session_id.clone());
+        match self.messages.get(&session_id).and_then(|list| list.first()) {
+            Some(head) => self.book.older_from.insert(session_id.clone(), head.id.clone()),
+            None => self.book.older_from.remove(&session_id),
+        };
         fx.push(Effect::ReadSessionPayload {
             session_id,
             read: PayloadRead::Older { count },
         });
+    }
+
+    /// `payload` is one page, cut to end at a head the window no longer starts at: the rows
+    /// from there to the head it has now are in neither. The window trimmed that head, or the
+    /// chat closed and dropped the record of it. A whole transcript (no `exhausted`) holds any
+    /// head.
+    fn page_missed_head(&self, session_id: &str, payload: &Value) -> bool {
+        let head = self.messages.get(session_id).and_then(|list| list.first());
+        payload.get("exhausted").is_some_and(Value::is_boolean)
+            && head.is_some_and(|head| self.book.older_from.get(session_id) != Some(&head.id))
     }
 
     /// The payload read answered. A failed read keeps the current view: the
@@ -204,6 +244,9 @@ impl State {
             return;
         };
         self.book.older_error.remove(&session_id);
+        if self.page_missed_head(&session_id, &payload) {
+            return self.read_older(session_id, count, fx);
+        }
         let head = self.messages.get(&session_id).and_then(|list| list.first());
         if head.is_some_and(|head| !payload_reaches_head(&payload, head)) {
             return fx.push(Effect::ReloadSessionPayload {
@@ -231,6 +274,9 @@ impl State {
         match outcome {
             Ok(payload) => {
                 let payload = payload.unwrap_or(cached);
+                if self.page_missed_head(&session_id, &payload) {
+                    return self.read_older(session_id, count, fx);
+                }
                 self.page_older(&session_id, count, &payload, fx);
             }
             Err(_) => {
@@ -277,7 +323,7 @@ impl State {
         let Some(oldest) = anchor_index(&rows, &head.id, anchor_host_seq(&head, &rows)) else {
             // A follow-up page ends before the window head. Its rows are older
             // history, not a failed anchor.
-            let head_seq = host_seq_of(&head);
+            let head_seq = self.host_position(session_id, &head);
             let ends_before = head_seq.is_some_and(|head_seq| {
                 rows.iter().filter_map(|message| host_seq_of(message)).all(|seq| seq < head_seq)
             });
@@ -337,7 +383,7 @@ impl State {
         // head while the host says more stored messages exist.
         if page.is_empty() {
             if payload.get("exhausted").and_then(Value::as_bool) == Some(false) {
-                let head_seq = host_seq_of(&head);
+                let head_seq = self.host_position(session_id, &head);
                 let floor = payload
                     .get("messages")
                     .and_then(Value::as_array)
@@ -420,6 +466,7 @@ impl State {
             return;
         }
         kept.reverse();
+        self.note_host_head(session_id, kept.first());
         *self
             .book
             .backfill_counts

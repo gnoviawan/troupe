@@ -125,6 +125,8 @@ pub struct Doc {
     pub load: Load,
     /// A write is in flight with this content.
     pub saving: Option<String>,
+    /// An earlier tab's save that landed while this one was read, with the text it replaced.
+    landed: Option<(String, String)>,
     /// A save asked for while a write was in flight or the read was loading: it runs once
     /// that lands, against the buffer as it is then (`savesInFlight`).
     pub queued: bool,
@@ -133,6 +135,8 @@ pub struct Doc {
     pub draft_conflict: Option<Draft>,
     /// The host refused the last save because the file changed on disk.
     pub external_conflict: bool,
+    /// The user chose Overwrite and no write landed since: writes carry no precondition.
+    overwrite: bool,
     /// The disk file broke every line with `\r\n`. The buffer holds `\n` (as CodeMirror
     /// reads it); a write puts the `\r\n` back, so an edit changes only the lines it touched.
     pub crlf: bool,
@@ -156,9 +160,11 @@ impl Doc {
             modified_at: 0.0,
             load: Load::Loading,
             saving: None,
+            landed: None,
             queued: false,
             draft_conflict: None,
             external_conflict: false,
+            overwrite: false,
             crlf: false,
             bom: false,
             loads: 0,
@@ -192,7 +198,11 @@ impl Doc {
     /// The buffer as the disk holds it: with the file's own line breaks.
     #[must_use]
     pub fn disk_text(&self) -> String {
-        let text = self.editor.text();
+        self.as_on_disk(self.editor.text())
+    }
+
+    /// `text` with this file's line breaks and byte order mark.
+    fn as_on_disk(&self, text: String) -> String {
         let text = if self.crlf { text.replace('\n', "\r\n") } else { text };
         if self.bom { format!("{BOM}{text}") } else { text }
     }
@@ -211,6 +221,9 @@ impl Doc {
 #[derive(Clone, Default)]
 pub struct Docs {
     pub docs: BTreeMap<String, Doc>,
+    /// Per file, the text its last write replaces: the version a tab opened during that write
+    /// still shows until it learns of it.
+    replaced: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -275,6 +288,18 @@ pub fn sha256_hex(text: &str) -> String {
 
 /// Apply one event at `now` (milliseconds since the epoch).
 pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
+    let fx = run(docs, event, now);
+    for effect in &fx {
+        if let Effect::Write { path, .. } = effect
+            && let Some(doc) = docs.docs.get(path)
+        {
+            docs.replaced.insert(path.clone(), doc.as_on_disk(doc.saved.to_string()));
+        }
+    }
+    fx
+}
+
+fn run(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
     match event {
         Event::Open { path, draft } => {
             if docs.docs.contains_key(&path) {
@@ -287,8 +312,29 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
+            // A tab closed while it loaded and opened again has two reads on the wire. The
+            // later answer is news of an open file, which may hold edits by now.
+            if doc.load == Load::Ready {
+                if result.as_ref().is_ok_and(|read| read.modified_at < doc.modified_at) {
+                    return vec![log(Level::Info, format!("editor ignored an old read of {}", name(&path)))];
+                }
+                return step(docs, Event::Refreshed { path, result }, now);
+            }
             match result {
-                Ok(read) => load(doc, read),
+                Ok(read) => {
+                    let mut fx = load(doc, read);
+                    // The read can be from before a save that landed meanwhile.
+                    if let Some((content, base)) = doc.landed.take()
+                        && !doc.needs_attention()
+                        && doc.saving.is_none()
+                        && doc.disk_text() == base
+                    {
+                        // With the time of the read, so that a later one still counts as newer.
+                        let read_at = doc.modified_at;
+                        fx.extend(take_saved(doc, content, read_at));
+                    }
+                    fx
+                }
                 Err((code, message)) => {
                     doc.load = Load::Unavailable(Unavailable::from_refusal(&code, &message));
                     vec![log(Level::Info, format!("editor opened {} as unsupported ({code})", name(&path)))]
@@ -305,10 +351,27 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             })
             .unwrap_or_default(),
         Event::Written { path, content, result } => {
+            // An unknown outcome is read back first.
+            let unknown = result.as_ref().is_err_and(|(code, _)| UNCERTAIN.contains(&code.as_str()));
+            let base = if unknown { None } else { docs.replaced.remove(&path) };
             let Some(doc) = docs.docs.get_mut(&path) else {
                 return Vec::new();
             };
             match result {
+                // A tab closed while its save was on the way and opened again: this one sent no
+                // save. With the text from before that save, and nothing of its own, it takes
+                // what was saved. Text it read since, or typed, stays.
+                Ok(()) if doc.saving.is_none() && doc.load == Load::Loading && base.is_some() => {
+                    doc.landed = base.map(|base| (content, base));
+                    // A draft or a save of its own waits for the read: the file is not clean yet.
+                    let clean = doc.pending_draft.is_none() && !doc.queued;
+                    if clean { vec![Effect::Saved { path, clean, wrote: true }] } else { Vec::new() }
+                }
+                Ok(()) if doc.saving.is_none() && doc.load == Load::Ready && !doc.needs_attention() && doc.disk_text() != content => {
+                    let mut fx = if base.is_some_and(|base| doc.disk_text() == base) { take_saved(doc, content, now) } else { Vec::new() };
+                    fx.push(Effect::Saved { path, clean: true, wrote: true });
+                    fx
+                }
                 Ok(()) => written(doc, &content, now),
                 // The host may or may not have applied it (`UNCERTAIN_WRITE_CODES`): a checked
                 // write reads the file back; an unchecked one asks the user again.
@@ -333,8 +396,11 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
                 return Vec::new();
             };
             if disk.as_deref() == Some(content.as_str()) {
-                written(doc, &content, now)
+                step(docs, Event::Written { path, content, result: Ok(()) }, now)
             } else {
+                // The disk may have changed since the user chose Overwrite, so the next save
+                // checks it again.
+                doc.overwrite = false;
                 failed(doc, "the write's reply was lost and the file does not hold it")
             }
         }
@@ -381,11 +447,17 @@ pub fn step(docs: &mut Docs, event: Event, now: f64) -> Vec<Effect> {
             Vec::new()
         }
         Event::Rename { from, to } => {
-            if let Some(mut doc) = docs.docs.remove(&from) {
-                doc.path.clone_from(&to);
-                docs.docs.insert(to, doc);
+            if let Some(base) = docs.replaced.remove(&from) {
+                docs.replaced.insert(to.clone(), base);
             }
-            Vec::new()
+            let Some(mut doc) = docs.docs.remove(&from) else {
+                return Vec::new();
+            };
+            doc.path.clone_from(&to);
+            // Its read answers for the old path, where no file is open any more.
+            let loading = doc.load == Load::Loading;
+            docs.docs.insert(to.clone(), doc);
+            if loading { vec![Effect::Read { path: to }] } else { Vec::new() }
         }
     }
 }
@@ -403,6 +475,7 @@ fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
     }
     doc.saved = doc.editor.rope().clone();
     doc.hash = read.content_hash;
+    doc.overwrite = false;
     doc.modified_at = read.modified_at;
     doc.load = Load::Ready;
     let mut fx = vec![log(Level::Info, format!("editor opened {} {} bytes", name(&doc.path), read.content.len()))];
@@ -424,6 +497,14 @@ fn load(doc: &mut Doc, read: Read) -> Vec<Effect> {
     fx
 }
 
+/// The buffer still shows the version an earlier tab's save replaced: it takes the saved text.
+fn take_saved(doc: &mut Doc, content: String, modified_at: f64) -> Vec<Effect> {
+    doc.load = Load::Loading;
+    doc.external_conflict = false;
+    let content_hash = Some(sha256_hex(&content));
+    load(doc, Read { content, modified_at, content_hash })
+}
+
 const BOM: char = '\u{feff}';
 
 /// Every line break in `text` is `\r\n`, and there is at least one.
@@ -438,6 +519,7 @@ const UNCERTAIN: [&str; 3] = ["NETWORK_ERROR", "OUTCOME_UNKNOWN", "COMMAND_IN_PR
 /// The host holds `content`: it is the new disk text, and a queued save runs now.
 fn written(doc: &mut Doc, content: &str, now: f64) -> Vec<Effect> {
     doc.saving = None;
+    doc.overwrite = false;
     doc.hash = Some(sha256_hex(content));
     // Only the byte order mark this file was read with is set aside; a U+FEFF typed at the
     // start of a file without one is text.
@@ -489,9 +571,11 @@ fn save(doc: &mut Doc, overwrite: bool) -> Vec<Effect> {
         }
         return vec![Effect::Saved { path, clean: true, wrote: false }];
     }
+    // Another try after a failure keeps the user's choice.
+    doc.overwrite |= overwrite;
     let content = doc.disk_text();
     doc.saving = Some(content.clone());
-    let expected = if overwrite { None } else { doc.hash.clone() };
+    let expected = if doc.overwrite { None } else { doc.hash.clone() };
     vec![Effect::Write { path, content, expected }]
 }
 

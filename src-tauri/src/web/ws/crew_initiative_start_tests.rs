@@ -162,6 +162,7 @@ async fn a_person_reads_why_a_member_cannot_ask_first() {
     let why = CannotAsk {
         member: "Member in-cannot".to_string(),
         asks_for: None,
+        member_asks: true,
         why: CannotAskWhy::NoAskingMode,
     };
     let sentence = json!({ "memberId": "in-cannot", "text": "Every morning sum up my inbox" });

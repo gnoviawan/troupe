@@ -5,8 +5,9 @@ use agent_client_protocol::schema::v1::{PromptResponse, StopReason, Usage};
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{json, Value};
 
-use super::agent_usage::{self, FinishedTurn};
+use super::agent_usage::{self, AgentUsage, FinishedTurn};
 use super::catalog::AgentKind;
+use super::daily;
 use super::model_kind::ModelKind;
 use super::policy::{EnvSwitches, OffSwitch};
 use super::sender::Queued;
@@ -53,8 +54,12 @@ fn claude_turn(usage: Option<Usage>) -> FinishedTurn {
 /// What [`super::agent_turn`] does, with a fixed clock.
 fn finish(telemetry: &Telemetry, turn: FinishedTurn, at: DateTime<Utc>) {
     if telemetry.count_agent_turn(turn, at) {
-        telemetry.save_agent_usage();
+        telemetry.save_daily_totals();
     }
+}
+
+fn stored_days(dir: &Path) -> usize {
+    daily::load::<AgentUsage>(dir).days.len()
 }
 
 fn take_queue(telemetry: &Telemetry) -> Vec<Queued> {
@@ -93,14 +98,14 @@ fn a_day_of_turns_becomes_one_event_per_agent_and_model() {
         finish(&telemetry, turn, monday());
     }
 
-    telemetry.queue_agent_usage(monday() + Duration::hours(14));
+    telemetry.queue_daily_totals(monday() + Duration::hours(14));
     assert_eq!(
         queued_usage(&telemetry),
         Vec::<Value>::new(),
         "still Monday"
     );
 
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     assert_eq!(
         queued_usage(&telemetry),
         vec![
@@ -128,7 +133,7 @@ fn day_of(agent: AgentKind, selected: &str, response: Value) -> Vec<Value> {
     let response: PromptResponse = serde_json::from_value(response).unwrap();
     let turn = FinishedTurn::new(agent, ModelKind::of_model_id(selected), &response);
     finish(&telemetry, turn, monday());
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     queued_usage(&telemetry)
 }
 
@@ -274,8 +279,8 @@ fn a_day_that_ended_while_the_host_was_off_is_sent_once_under_its_own_date() {
     finish(&consented(dir.path()), claude_turn(None), worked);
 
     let restarted = open_without_off_switch(dir.path());
-    restarted.queue_agent_usage(now);
-    restarted.queue_agent_usage(now);
+    restarted.queue_daily_totals(now);
+    restarted.queue_daily_totals(now);
     let batch = take_queue(&restarted);
     assert_eq!(batch.len(), 1, "a day already queued is not queued twice");
     assert_eq!(
@@ -285,10 +290,10 @@ fn a_day_that_ended_while_the_host_was_off_is_sent_once_under_its_own_date() {
     assert_eq!(batch[0].event.properties()["turns"], 1);
 
     restarted.mark_sent(&batch);
-    restarted.queue_agent_usage(now);
+    restarted.queue_daily_totals(now);
     assert!(take_queue(&restarted).is_empty());
     let again = open_without_off_switch(dir.path());
-    again.queue_agent_usage(now);
+    again.queue_daily_totals(now);
     assert!(take_queue(&again).is_empty(), "the sent day left the disk");
 }
 
@@ -297,16 +302,16 @@ fn a_send_repeated_after_a_crash_keeps_its_event_id() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = consented(dir.path());
     finish(&telemetry, claude_turn(None), monday());
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     let first = take_queue(&telemetry);
 
     let after_crash = open_without_off_switch(dir.path());
-    after_crash.queue_agent_usage(tuesday());
+    after_crash.queue_daily_totals(tuesday());
     assert_eq!(take_queue(&after_crash), first);
 
     finish(&after_crash, claude_turn(None), tuesday());
-    after_crash.forget_sent_agent_usage(&first, tuesday());
-    after_crash.queue_agent_usage(tuesday() + Duration::days(1));
+    after_crash.forget_sent_totals(&first, tuesday());
+    after_crash.queue_daily_totals(tuesday() + Duration::days(1));
     let next_day = take_queue(&after_crash);
     assert_eq!(next_day.len(), 1);
     assert_ne!(next_day[0].uuid, first[0].uuid, "another day, another id");
@@ -317,20 +322,20 @@ fn a_forced_flush_sends_the_running_day_and_keeps_counting_it() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = consented(dir.path());
     finish(&telemetry, claude_turn(None), monday());
-    telemetry.agent_usage_forced.store(true, Ordering::Relaxed);
-    telemetry.queue_agent_usage(monday());
+    telemetry.daily_totals_forced.store(true, Ordering::Relaxed);
+    telemetry.queue_daily_totals(monday());
     let forced = take_queue(&telemetry);
     assert_eq!(forced[0].event.properties()["turns"], 1);
-    telemetry.forget_sent_agent_usage(&forced, monday());
+    telemetry.forget_sent_totals(&forced, monday());
 
     finish(&telemetry, claude_turn(None), monday());
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     let closed = take_queue(&telemetry);
     assert_eq!(closed[0].event.properties()["turns"], 2);
     assert_eq!(closed[0].uuid, forced[0].uuid);
-    telemetry.forget_sent_agent_usage(&forced, tuesday());
+    telemetry.forget_sent_totals(&forced, tuesday());
     assert_eq!(
-        agent_usage::load(dir.path()).days.len(),
+        stored_days(dir.path()),
         1,
         "the smaller total that was sent does not close the day"
     );
@@ -356,7 +361,7 @@ fn nothing_is_counted_before_the_notice_or_after_an_opt_out() {
     finish(&telemetry, claude_turn(None), now);
     set_usage(&telemetry, Choice::Granted);
     take_queue(&telemetry);
-    telemetry.queue_agent_usage(now + Duration::days(1));
+    telemetry.queue_daily_totals(now + Duration::days(1));
     assert!(take_queue(&telemetry).is_empty());
 }
 
@@ -368,7 +373,7 @@ fn an_off_switch_at_the_next_start_clears_the_stored_totals() {
     *restarted.env.lock() = EnvSwitches {
         off: Some(OffSwitch::DoNotTrack),
     };
-    restarted.queue_agent_usage(tuesday());
+    restarted.queue_daily_totals(tuesday());
     assert!(take_queue(&restarted).is_empty());
     assert!(!dir.path().join(agent_usage::FILE).exists());
 }
@@ -378,16 +383,16 @@ fn totals_of_an_earlier_install_id_never_leave_under_a_new_one() {
     let dir = tempfile::tempdir().unwrap();
     let telemetry = consented(dir.path());
     finish(&telemetry, claude_turn(None), monday());
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     let old = take_queue(&telemetry);
 
     telemetry.state.lock().install_id = InstallId::mint();
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     assert!(take_queue(&telemetry).is_empty());
     assert!(!dir.path().join(agent_usage::FILE).exists());
 
     finish(&telemetry, claude_turn(None), monday());
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     let new = take_queue(&telemetry);
     assert_eq!(new.len(), 1);
     assert_ne!(new[0].distinct_id, old[0].distinct_id);
@@ -400,7 +405,7 @@ fn a_day_the_ingest_would_refuse_as_too_old_is_dropped() {
     let telemetry = consented(dir.path());
     finish(&telemetry, claude_turn(None), monday());
     finish(&telemetry, claude_turn(None), tuesday());
-    telemetry.queue_agent_usage(monday() + Duration::days(29));
+    telemetry.queue_daily_totals(monday() + Duration::days(29));
     let batch = take_queue(&telemetry);
     assert_eq!(batch.len(), 1);
     assert_eq!(batch[0].to_wire()["timestamp"], "2026-12-22T12:00:00.000Z");
@@ -416,9 +421,9 @@ fn a_finished_day_waits_for_the_same_random_delay_as_the_ping() {
 
     let midnight = Utc.with_ymd_and_hms(2026, 12, 22, 0, 0, 0).unwrap();
     telemetry.queue_daily_ping(midnight);
-    telemetry.queue_agent_usage(midnight);
+    telemetry.queue_daily_totals(midnight);
     assert!(take_queue(&telemetry).is_empty());
-    telemetry.queue_agent_usage(midnight + Duration::minutes(61));
+    telemetry.queue_daily_totals(midnight + Duration::minutes(61));
     assert_eq!(take_queue(&telemetry).len(), 1);
 }
 
@@ -430,7 +435,7 @@ fn an_absurd_token_count_stays_an_integer_the_ingest_accepts() {
         let turn = claude_turn(Some(Usage::new(u64::MAX, u64::MAX, 1)));
         finish(&telemetry, turn, monday());
     }
-    telemetry.queue_agent_usage(tuesday());
+    telemetry.queue_daily_totals(tuesday());
     let props = &queued_usage(&telemetry)[0];
     assert_eq!(props["input_tokens"], 9_007_199_254_740_991_u64);
     assert_eq!(props["output_tokens"], 2);
@@ -446,8 +451,8 @@ fn totals_that_could_not_be_saved_are_saved_at_the_next_pass() {
     assert!(!dir.path().join(agent_usage::FILE).exists());
 
     std::fs::remove_dir(&blocker).unwrap();
-    telemetry.queue_agent_usage(monday());
-    assert_eq!(agent_usage::load(dir.path()).days.len(), 1);
+    telemetry.queue_daily_totals(monday());
+    assert_eq!(stored_days(dir.path()), 1);
 }
 
 #[test]
@@ -456,5 +461,5 @@ fn a_damaged_file_starts_the_totals_again() {
     std::fs::write(dir.path().join(agent_usage::FILE), b"{\"days\":[{").unwrap();
     let telemetry = consented(dir.path());
     finish(&telemetry, claude_turn(None), monday());
-    assert_eq!(agent_usage::load(dir.path()).days.len(), 1);
+    assert_eq!(stored_days(dir.path()), 1);
 }

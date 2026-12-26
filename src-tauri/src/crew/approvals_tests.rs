@@ -807,6 +807,45 @@ fn a_change_of_the_crew_saves_the_uses_with_it() {
     assert!(!dir.path().join("crew.json").exists());
 }
 
+/// A restart replaces the process, so nothing is saved after it.
+#[cfg(unix)]
+#[test]
+fn a_restart_of_the_server_saves_the_uses_first() {
+    let store = crate::crew::installed_for_test();
+    let mut member = crate::crew::test_member("restart-saves");
+    member.mcp_servers = vec!["mail-id".into()];
+    store.upsert_member(member, None).unwrap();
+    let mut entry = request();
+    entry.request_id = "restart-saves-use".into();
+    entry.member_id = Some("restart-saves".into());
+    let rule = store.rule_from_request(&entry, None, None).unwrap();
+    let context = GuardContext::from_raw(Some(&json!({})));
+    let allowed = store.approve_request(&mut entry, &context, &registry(), false);
+    assert_eq!(allowed.unwrap().as_deref(), Some("once"));
+
+    // A NUL is refused before `exec` changes the signals of this process.
+    let no_binary = std::path::Path::new("troupe\0server");
+    assert!(crate::server_update::restart_binary(no_binary).is_err());
+    let saved = saved_crew(store.path.parent().unwrap());
+    let rules = saved["rules"].as_array().unwrap();
+    let saved = rules.iter().find(|saved| saved["id"] == rule.id.as_str());
+    assert_eq!(saved.unwrap()["uses"], 1);
+}
+
+#[test]
+fn uses_that_landed_unsynced_are_saved_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_with_rule(dir.path());
+    use_rule(&store, 1).unwrap();
+    let pause = || store.set_paused_until(Some(1));
+    let refused = crate::acp::atomic_file::sync_fault::during(dir.path(), pause);
+    assert_eq!(refused.unwrap_err().code(), "CREW_WRITE_FAILED");
+    // As a crash before the rename was synced leaves it.
+    std::fs::remove_file(dir.path().join("crew.json")).unwrap();
+    store.save_rule_uses();
+    assert_eq!(saved_crew(dir.path())["rules"][0]["uses"], 1);
+}
+
 #[test]
 fn a_use_the_ledger_cannot_hold_asks_and_does_not_count() {
     let dir = tempfile::tempdir().unwrap();

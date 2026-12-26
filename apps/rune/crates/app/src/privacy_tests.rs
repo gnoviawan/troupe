@@ -4,7 +4,8 @@
 use std::sync::Arc;
 
 use client::http::{HttpError, Method};
-use model::privacy::{Answers, Change, Choice};
+use client::ws::Output;
+use model::privacy::{AcquisitionSource, Answers, Change, Choice};
 use model::setup::{Decision, PRIVACY_STEP, PROJECT_STEP};
 use rune::Runtime;
 use serde_json::{Value, json};
@@ -12,7 +13,10 @@ use serde_json::{Value, json};
 use super::{PrivacyFetch, SEEN_SECS, STALLED_SECS, StepFailure};
 use crate::State;
 use crate::push_tests::MemoryStore;
-use crate::tests::{connected, loaded, present, runtime_with, tap};
+use crate::tests::{connected, loaded, present, runtime_with, showing_alpha, tap, tap_settled, with_history};
+
+/// A desktop window tall enough for the whole step: a tap below the window's edge misses.
+const WHOLE_STEP: (f32, f32) = (1280.0, 1200.0);
 
 fn view(noticed: bool) -> Value {
     json!({
@@ -64,7 +68,7 @@ fn on_privacy_step(size: (f32, f32)) -> Runtime<State> {
 
 #[test]
 fn continue_waits_for_the_read_then_saves_the_defaults() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     assert!(present(&rt, "privacy-loading"));
     tap(&mut rt, "onboarding-privacy-continue");
     assert_eq!(rt.state.first_run.step, PRIVACY_STEP, "nothing to save before the host answers");
@@ -92,9 +96,62 @@ fn the_steps_switches_set_what_continue_saves() {
     assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied", "errors": "granted" })]);
 }
 
+fn pick_source(rt: &mut Runtime<State>, option: &str) {
+    tap_settled(rt, "heard-from-trigger");
+    tap_settled(rt, option);
+    assert!(!present(rt, "heard-from-listbox"), "a pick closes the list");
+}
+
+#[test]
+fn continue_sends_the_picked_source_with_the_usage_grant() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    assert!(!present(&rt, "heard-from-trigger"), "no question before the host answers");
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    pick_source(&mut rt, "option2");
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "granted", "errors": "denied", "heard_from": "youtube" })]);
+}
+
+#[test]
+fn prefer_not_to_say_sends_no_source() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    pick_source(&mut rt, "option2");
+    pick_source(&mut rt, "option7");
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "granted", "errors": "denied" })]);
+}
+
+#[test]
+fn turning_usage_off_hides_the_question_and_drops_the_picked_source() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    pick_source(&mut rt, "option2");
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    redraw(&mut rt);
+    assert!(!present(&rt, "heard-from-trigger"));
+    tap(&mut rt, "onboarding-privacy-continue");
+    assert_eq!(saves(&rt.state), [json!({ "noticed": true, "usage": "denied", "errors": "denied" })]);
+}
+
+#[test]
+fn an_off_switch_leaves_no_question() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    let mut off = view(false);
+    off["disabled_by"] = json!("env");
+    off["disabled_by_var"] = json!("DO_NOT_TRACK");
+    answer(&mut rt.state, Ok(off));
+    redraw(&mut rt);
+    assert!(present(&rt, "privacy-off-card"));
+    assert!(!present(&rt, "heard-from-trigger"));
+}
+
 #[test]
 fn a_read_that_never_answers_ends_in_an_error_and_continue_goes_on() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     rt.state.privacy_tick(rt.state.now + STALLED_SECS);
     redraw(&mut rt);
     assert!(present(&rt, "privacy-read-error"));
@@ -107,7 +164,7 @@ fn a_read_that_never_answers_ends_in_an_error_and_continue_goes_on() {
 
 #[test]
 fn a_failed_save_keeps_the_answers_for_the_notice() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     answer(&mut rt.state, Ok(view(false)));
     redraw(&mut rt);
     tap(&mut rt, "onboarding-privacy-usage-switch");
@@ -131,7 +188,7 @@ fn a_failed_save_keeps_the_answers_for_the_notice() {
 
 #[test]
 fn a_view_only_device_goes_on_without_a_save() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     answer(&mut rt.state, Ok(view(false)));
     redraw(&mut rt);
     tap(&mut rt, "onboarding-privacy-continue");
@@ -184,6 +241,25 @@ fn a_notice_in_a_hidden_window_is_not_seen() {
     rt.state.privacy_tick(20.0);
     rt.state.privacy_tick(20.0 + SEEN_SECS - 0.1);
     assert!(saves(&rt.state).is_empty(), "the time starts again when the window shows");
+}
+
+#[test]
+fn the_notice_sits_above_a_phones_composer() {
+    let mut s = showing_alpha();
+    for call in [8, 9] {
+        s.apply(Output::Reply { call, result: Ok(None) });
+    }
+    s.install_new_chat("chat-1", "agent-1");
+    s.session.workspace.step(model::workspace::Event::AddAgentChatTab("chat-1".into(), None));
+    with_history(&mut s, "chat-1");
+    s.first_run.latched = Some(Decision::Skip);
+    open_notice(&mut s);
+    let mut rt = runtime_with(s, (390.0, 844.0));
+    redraw(&mut rt);
+    redraw(&mut rt);
+    let rect = |key: &str| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("no {key}")).rect;
+    let (notice, composer) = (rect("privacy-notice"), rect("composer-chat-chat-1-tray"));
+    assert!(notice[1] + notice[3] <= composer[1], "{notice:?} covers {composer:?}");
 }
 
 #[test]
@@ -382,7 +458,7 @@ fn stalled_with_usage_then_off(rt: &mut Runtime<State>) -> u64 {
 
 #[test]
 fn turning_usage_off_wins_over_a_stalled_save_that_lands_after_the_step() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     let stalled = stalled_with_usage_then_off(&mut rt);
     tap(&mut rt, "onboarding-privacy-continue");
     assert_eq!(rt.state.first_run.step, PROJECT_STEP);
@@ -396,7 +472,7 @@ fn turning_usage_off_wins_over_a_stalled_save_that_lands_after_the_step() {
 
 #[test]
 fn turning_usage_off_wins_over_a_stalled_save_that_lands_on_the_step() {
-    let mut rt = on_privacy_step((1280.0, 900.0));
+    let mut rt = on_privacy_step(WHOLE_STEP);
     let stalled = stalled_with_usage_then_off(&mut rt);
     rt.state.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
     assert_eq!(saves(&rt.state).len(), 1, "the switch is not an answer until the user goes on");
@@ -469,6 +545,25 @@ fn a_late_grant_is_refused_again_after_another_device_refused_it() {
 }
 
 #[test]
+fn a_late_grant_is_refused_again_without_its_acquisition_answer_or_its_id_reset() {
+    let mut s = connected();
+    s.privacy_change(Change {
+        usage: Some(Choice::Granted),
+        heard_from: Some(AcquisitionSource::Friend),
+        reset_install_id: Some(true),
+        ..Default::default()
+    });
+    let stalled = s.session.privacy.issued;
+    s.privacy_tick(s.now + STALLED_SECS);
+    s.privacy_change(Change { usage: Some(Choice::Denied), ..Default::default() });
+    answer(&mut s, Ok(answered_view("denied")));
+    s.privacy_fetched(PrivacyFetch::Consent(stalled), Ok(answered_view("granted")));
+    answer(&mut s, Ok(answered_view("granted")));
+    assert_eq!(saves(&s).len(), 3);
+    assert_eq!(saves(&s).last(), Some(&json!({ "usage": "denied" })));
+}
+
+#[test]
 fn a_late_grant_is_refused_again_when_the_newer_refusal_failed_and_only_that() {
     let mut s = connected();
     s.privacy_change(Change { usage: Some(Choice::Granted), errors: Some(Choice::Granted), ..Default::default() });
@@ -534,6 +629,34 @@ fn the_consent_count_goes_with_a_grant_and_never_with_a_refusal() {
     answer(&mut s, Ok(counted("denied", 5)));
     s.privacy_change(usage(Choice::Granted));
     assert_eq!(saves(&s), [json!({ "usage": "denied" }), json!({ "usage": "granted", "consent_count": 5 })]);
+}
+
+#[test]
+fn an_ignored_grant_keeps_the_step_open_and_try_again_sends_the_source_again() {
+    let mut rt = on_privacy_step(WHOLE_STEP);
+    answer(&mut rt.state, Ok(counted("undecided", 0)));
+    redraw(&mut rt);
+    pick_source(&mut rt, "option2");
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    redraw(&mut rt);
+    tap(&mut rt, "onboarding-privacy-continue");
+    answer(&mut rt.state, Err(HttpError::Network("the reply was lost".into())));
+    redraw(&mut rt);
+
+    tap(&mut rt, "onboarding-privacy-usage-switch");
+    let sent = |count: u64| json!({ "noticed": true, "usage": "granted", "errors": "denied", "consent_count": count, "heard_from": "youtube" });
+    rt.state.privacy_step_save();
+    assert_eq!(saves(&rt.state).last(), Some(&sent(0)));
+    answer(&mut rt.state, Ok(counted("denied", 2)));
+    redraw(&mut rt);
+    assert_eq!(rt.state.first_run.step, PRIVACY_STEP, "the host ignored the grant");
+    assert!(present(&rt, "privacy-save-error"));
+
+    rt.state.privacy_step_save();
+    assert_eq!(saves(&rt.state).last(), Some(&sent(2)));
+    answer(&mut rt.state, Ok(counted("granted", 3)));
+    assert_eq!(rt.state.first_run.step, PROJECT_STEP);
+    assert_eq!(steps(&rt.state), [json!({ "step": "privacy", "outcome": "completed" })]);
 }
 
 #[test]
@@ -633,6 +756,8 @@ fn a_phone_gets_44_px_targets_on_the_step() {
     }
     rt.state.privacy_reload();
     answer(&mut rt.state, Ok(view(false)));
+    redraw(&mut rt);
+    assert!(height(&rt, "heard-from-trigger") >= 44.0);
     rt.state.privacy_step_save();
     answer(&mut rt.state, Err(HttpError::Network("down".into())));
     redraw(&mut rt);

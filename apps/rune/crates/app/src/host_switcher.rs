@@ -481,7 +481,9 @@ impl State {
             return;
         };
         self.host_switcher.renaming_id = Some(host.id);
+        // The name's field takes the keyboard as it appears, from the menu item or button pressed.
         self.host_switcher.rename_input = TextEdit::new(&host.display_name);
+        self.host_switcher.rename_input.focused = true;
         self.host_switcher.rename_error = None;
         self.host_switcher.action_error = None;
     }
@@ -640,6 +642,7 @@ impl State {
                 return;
             }
 
+            crate::thread_window::native::end_host(&target.id);
             self.remote_hosts = next_hosts;
             self.offline_chats.delete_host(&target.id);
             self.finish_host_removal(&target.id);

@@ -172,13 +172,14 @@ import {
   _resetInFlightHistoryOpensForTesting,
   _resetInFlightPreparedForTesting,
   _resetLiveSwitchSourcesForTesting,
+  _resetPromptReconcileForTesting,
   _resetSessionIndexLoadGenerationForTesting,
   agentReuseKey,
   MAX_LIVE_WINDOW_MESSAGES,
   prepareChatKey,
   useAcpStore
 } from '@/stores/acp-store'
-import { spliceSwitchTranscript } from './helpers'
+import { applyOptionValues, spliceSwitchTranscript } from './helpers'
 import {
   activeWirePromptTurns,
   invalidateSessionReopen,
@@ -255,6 +256,7 @@ describe('switchAgent (story 3)', () => {
     _resetInFlightPreparedForTesting()
     _resetSessionIndexLoadGenerationForTesting()
     _resetHistorySeqWatermarksForTesting()
+    _resetPromptReconcileForTesting()
     _resetLiveSwitchSourcesForTesting()
     useAcpStore.setState(FRESH)
     workspaceStateRef.current = {
@@ -4177,7 +4179,8 @@ describe('composer option fidelity', () => {
       expect(session.creationOptionDefaults).toEqual({
         modeId: 'agent',
         modelId: 'm1',
-        configValues: { thought_level: 'low' }
+        configValues: { thought_level: 'low' },
+        agentId: 'agent-1'
       })
     })
 
@@ -4294,7 +4297,8 @@ describe('composer option fidelity', () => {
       expect(session.creationOptionDefaults).toEqual({
         modeId: 'agent',
         modelId: undefined,
-        configValues: { thought_level: 'low' }
+        configValues: { thought_level: 'low' },
+        agentId: 'agent-1'
       })
     })
 
@@ -4418,6 +4422,57 @@ describe('composer option fidelity', () => {
       expect(logFrontendError).toHaveBeenCalledWith(
         expect.objectContaining({ source: 'acp.configOptionEchoPreserved', level: 'warn' })
       )
+    })
+
+    it('believes the defaults of an agent the chat reopened on, and sets the saved value again (#3503)', async () => {
+      seedOptionsSession('s1', 'agent-2', {
+        configOptions: [makeConfigOption('thought_level', 'max', ['low', 'max'])],
+        creationOptionDefaults: { configValues: { thought_level: 'low' }, agentId: 'agent-1' }
+      })
+      const set = vi.fn()
+      vi.mocked(invoke).mockImplementation(async (command: string, args?: unknown) => {
+        if (command !== 'acp_set_config_option')
+          throw new Error(`unexpected invoke command: ${command}`)
+        set(args)
+        return [makeConfigOption('thought_level', 'max', ['low', 'max'])]
+      })
+      const effort = () => useAcpStore.getState().sessions['s1'].configOptions[0]?.currentValue
+
+      useAcpStore.getState()._onConfigOptionsUpdate({
+        agentId: 'agent-2',
+        sessionId: 's1',
+        configOptions: [makeConfigOption('thought_level', 'low', ['low', 'max'])]
+      })
+      expect(effort()).toBe('low')
+
+      await applyOptionValues(
+        useAcpStore.getState,
+        's1',
+        { thought_level: 'max' },
+        { source: 'test', persist: false }
+      )
+      expect(set).toHaveBeenCalledTimes(1)
+      expect(effort()).toBe('max')
+    })
+
+    it('shows what the reopened agent runs with when it refuses the saved value (#3503)', async () => {
+      seedOptionsSession('s1', 'agent-2', {
+        configOptions: [makeConfigOption('thought_level', 'max', ['low', 'max'])],
+        creationOptionDefaults: { configValues: { thought_level: 'low' }, agentId: 'agent-1' }
+      })
+      vi.mocked(invoke).mockRejectedValue(new Error('refused'))
+      useAcpStore.getState()._onConfigOptionsUpdate({
+        agentId: 'agent-2',
+        sessionId: 's1',
+        configOptions: [makeConfigOption('thought_level', 'low', ['low', 'max'])]
+      })
+      await applyOptionValues(
+        useAcpStore.getState,
+        's1',
+        { thought_level: 'max' },
+        { source: 'test', persist: false }
+      )
+      expect(useAcpStore.getState().sessions['s1'].configOptions[0]?.currentValue).toBe('low')
     })
 
     it('_onConfigOptionsUpdate preserves a grouped model pick against a creation-default echo', () => {

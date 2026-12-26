@@ -59,6 +59,8 @@ pub enum Fetch {
     TroupeMcp(crate::settings_troupe_mcp::McpFetch),
     /// The host's telemetry consent, or the report of an onboarding step (`/api/telemetry`).
     Privacy(crate::privacy::PrivacyFetch),
+    /// A crash or chat open times for the host's telemetry.
+    ClientReport(crate::client_reports::ClientReport),
     /// `/shells`: the shells the host found.
     Shells,
     /// `/fs/read` of a project's `.env` for the project settings import, with what makes it stale.
@@ -113,6 +115,8 @@ pub enum Fetch {
     /// `GET /health` asking a relay whether it forwards plaintext HTTP. Answered inside
     /// [`Host::fetched`]; the app never sees it.
     RelayPlaintextProbe(u64),
+    /// `POST /mcp-servers/call` for a chat card, and the chat it is in.
+    CardCall { session: Option<String>, call: Box<ui::markdown::CardCall> },
     /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
     McpIcons(String),
 }

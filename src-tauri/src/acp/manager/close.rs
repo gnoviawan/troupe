@@ -3,11 +3,149 @@
 //! closing session ends with exactly one `prompt_complete` followed by
 //! `session_closed`.
 
+use super::launch::LeftCopy;
 use super::*;
-use crate::acp::session::{cancel_permissions, BackgroundCommandList};
+use crate::acp::session::{cancel_permissions, BackgroundCommandList, ClosingReservation};
 
 /// How long a close waits for the cancelled turn to reach its terminator.
 const TURN_TERMINATOR_WAIT: Duration = Duration::from_millis(5_250);
+/// How long the agent has to answer a close or a delete. The session starts no
+/// turn meanwhile.
+const ANSWER_LIMIT: Duration = Duration::from_secs(30);
+
+/// A session that is being closed or deleted, with what the cleanup needs.
+pub(super) struct EndingSession {
+    pub(super) state: Arc<Mutex<DriverState>>,
+    pub(super) persistence: Option<Arc<SessionPersistence>>,
+    pub(super) plan_server: Arc<crate::acp::host_mcp::parent::HostPlanServer>,
+    pub(super) sinks: Vec<Arc<dyn EventSink>>,
+    pub(super) agent_id: AgentId,
+    pub(super) session_id: SessionId,
+    /// Set when the host closes a copy of a chat that another agent took over.
+    pub(super) left_copy: Option<LeftCopy>,
+    /// Released when [`Self::close`] or [`Self::delete`] returns, so before
+    /// the caller hears the answer.
+    pub(super) _reserved: ClosingReservation,
+}
+
+impl EndingSession {
+    /// Close the session: wait for the turn the close cancelled (`waiter`),
+    /// then send `request`. When the turn does not end or the agent does not
+    /// answer, the session is dropped locally all the same and the caller
+    /// learns that the close was not clean. A session the agent refuses to
+    /// close stays as it is.
+    pub(super) async fn close<T>(
+        self,
+        waiter: Option<oneshot::Receiver<()>>,
+        request: impl Future<Output = Result<T, agent_client_protocol::Error>>,
+    ) -> Result<(), String> {
+        let answer = match await_turn_terminator(waiter).await {
+            Ok(()) => answer_in_time("session/close", request).await,
+            Err(error) => Err(error),
+        };
+        let confirmed = match answer {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(refused)) => return Err(refused.to_string()),
+            Err(error) => {
+                log::warn!(
+                    "[acp] session {} close: {error}; forcing local cleanup",
+                    crate::logging::redact_session_id(&self.session_id.0)
+                );
+                Err(error)
+            }
+        };
+        // While the session is still reserved, so a reopen on this agent cannot
+        // record a new recipe or start a subagent first.
+        if let Some(copy) = &self.left_copy {
+            copy.closed(&self.session_id, &self.agent_id);
+        }
+        // The ephemeral mark is captured BEFORE the cleanup clears it:
+        // backend-ephemeral sessions have no durable record to finalize.
+        let (was_ephemeral, cleared_commands) = close_session_locally(
+            &self.state,
+            &self.plan_server,
+            &self.agent_id,
+            &self.session_id.0,
+        )
+        .await;
+        let finalized = finalize_closed_session_if_durable(
+            self.persistence.as_ref(),
+            &self.agent_id,
+            &self.session_id.0,
+            was_ephemeral,
+        )
+        .await;
+        announce_session_closed(
+            &self.sinks,
+            &self.agent_id,
+            &self.session_id,
+            cleared_commands,
+        );
+        if let (Err(_), Err(finalize_error)) = (&confirmed, &finalized) {
+            log::warn!(
+                "[acp] session {} history finalization after forced close failed: {finalize_error}",
+                crate::logging::redact_session_id(&self.session_id.0)
+            );
+        }
+        if self.left_copy.is_some() {
+            // The copy is gone whatever the answer or its history says: the
+            // agent that took the chat over may have ended that already.
+            if let Err(error) = finalized {
+                log::debug!("[acp] {error}");
+            }
+            return Ok(());
+        }
+        confirmed.and(finalized)
+    }
+
+    /// Delete the session with `request`. Without the agent's word it is not
+    /// known to be gone, so then the session stays as it is.
+    pub(super) async fn delete<T>(
+        self,
+        request: impl Future<Output = Result<T, agent_client_protocol::Error>>,
+    ) -> Result<(), String> {
+        answer_in_time("session/delete", request)
+            .await?
+            .map_err(|error| error.to_string())?;
+        cancel_permissions(&self.state, &self.session_id.0).await;
+        let (closing, stopped_working) = {
+            let mut state = self.state.lock();
+            // No `session_closed` follows a delete, so clients hear the end
+            // of the agent's own work here.
+            let stopped_working = state.unprompted().end(&self.session_id.0);
+            (
+                state.begin_close_session(&self.session_id.0),
+                stopped_working,
+            )
+        };
+        if stopped_working {
+            self.plan_server
+                .end_unprompted_work(&self.agent_id.0, &self.session_id.0);
+            events::emit_agent_working(&self.sinks, &self.agent_id, &self.session_id.0, false);
+        }
+        if let Some(cleared) = closing.cleared_commands {
+            events::emit_background_commands(
+                &self.sinks,
+                &self.agent_id,
+                &self.session_id.0,
+                cleared,
+            );
+        }
+        closing.pending.cancel_now();
+        end_questions(&self.state, &self.session_id.0);
+        self.plan_server
+            .unregister_session(&self.agent_id.0, &self.session_id.0);
+        Ok(())
+    }
+}
+
+/// The answer to `request`, or an error when it did not come within
+/// [`ANSWER_LIMIT`]. The connection drops an answer that comes later.
+async fn answer_in_time<T>(method: &str, request: impl Future<Output = T>) -> Result<T, String> {
+    tokio::time::timeout(ANSWER_LIMIT, request)
+        .await
+        .map_err(|_| format!("the agent did not answer {method} within {ANSWER_LIMIT:?}"))
+}
 
 /// Await the turn terminator registered through `DriverState::wait_turn_idle`
 /// (`None` means the session had no running turn). Errors on timeout or when
@@ -41,6 +179,13 @@ pub(super) async fn close_session_locally(
     cancel_permissions(state, session_id).await;
     let closing = state.lock().begin_close_session(session_id);
     closing.pending.cancel_now();
+    end_questions(state, session_id);
+    plan_server.unregister_session(&agent_id.0, session_id);
+    (closing.was_ephemeral, closing.cleared_commands)
+}
+
+/// Answer the open questions and elicitations of `session_id` as cancelled.
+fn end_questions(state: &Mutex<DriverState>, session_id: &str) {
     let questions = state.lock().finish_turn_questions(session_id);
     for question in questions {
         let _ = question.responder.respond(serde_json::json!({
@@ -52,8 +197,6 @@ pub(super) async fn close_session_locally(
     for elicitation in elicitations {
         cancel_elicitation(elicitation);
     }
-    plan_server.unregister_session(&agent_id.0, session_id);
-    (closing.was_ephemeral, closing.cleared_commands)
 }
 
 /// Tell every sink the session was closed on request, after clearing the
@@ -79,3 +222,7 @@ pub(super) fn announce_session_closed(
         &event,
     );
 }
+
+#[cfg(test)]
+#[path = "close_tests.rs"]
+mod tests;

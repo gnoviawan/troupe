@@ -11,6 +11,7 @@ use tokio::sync::broadcast::{
     error::{RecvError, TryRecvError},
 };
 use tokio::sync::mpsc;
+use tokio::time::Instant;
 
 use super::initiative::{self, INITIATIVE_SCOPE};
 use super::model::{CrewMember, CrewState, MemberId};
@@ -26,6 +27,9 @@ use crate::web::WsRelaySink;
 pub const ROUTINES_SCOPE: &str = "routines";
 /// The least time between two deltas.
 const COALESCE: Duration = Duration::from_millis(500);
+/// How long after the routines could not be read it is tried again, when no
+/// change comes before.
+pub(crate) const LOOKUP_RETRY: Duration = Duration::from_secs(30);
 
 /// `routine` as clients read it, signed with its member's name.
 #[must_use]
@@ -93,7 +97,7 @@ pub fn delete_orphans(service: &AutomationService, crew: &CrewStore) {
     }
 }
 
-/// The state and every delta of the `routines` scope.
+/// The state of the `routines` scope; its deltas have the same shape.
 #[must_use]
 pub fn watch_value(service: &AutomationService, crew: &CrewState) -> Value {
     let routines = routines(service, crew, None).unwrap_or_else(|error| {
@@ -111,22 +115,25 @@ fn names_in(crew: &CrewState) -> HashMap<String, String> {
 
 /// Whether a member who has routines is called something else in `crew` than
 /// in `names`: a proposed routine is signed with that name. `names` becomes
-/// that of `crew`.
+/// that of `crew`, unless the routines could not be read: then the next call
+/// still sees the new name.
 fn renamed_an_owner(
     service: &AutomationService,
     crew: &CrewState,
     names: &mut HashMap<String, String>,
-) -> bool {
-    let before = std::mem::replace(names, names_in(crew));
-    let renamed: HashSet<&String> = names
+) -> ServiceResult<bool> {
+    let now = names_in(crew);
+    let renamed: HashSet<String> = now
         .iter()
-        .filter(|(id, name)| before.get(*id).is_some_and(|old| old != *name))
-        .map(|(id, _)| id)
+        .filter(|(id, name)| names.get(*id).is_some_and(|old| old != *name))
+        .map(|(id, _)| id.clone())
         .collect();
     let owns = |routine: &Automation| {
         Scope::member(&routine.project_id).is_some_and(|m| renamed.contains(&m.to_string()))
     };
-    !renamed.is_empty() && service.routines().is_ok_and(|all| all.iter().any(owns))
+    let owner = !renamed.is_empty() && service.routines()?.iter().any(owns);
+    *names = now;
+    Ok(owner)
 }
 
 /// Sends the routines and the initiative to their watchers after each change
@@ -153,9 +160,12 @@ pub async fn forward_changes(
         });
         names = names_in(&crew.state());
     }
+    let mut retry_at: Option<Instant> = None;
+    // Whether the routines changed since the last delta of them.
+    let mut unsent = false;
     let of_member = |change: &AutomationChanged| Scope::member(&change.project_id).is_some();
     loop {
-        let mut automations = tokio::select! {
+        unsent |= tokio::select! {
             change = changes.recv() => match change {
                 Ok(change) if !of_member(&change) => continue,
                 // Dropped events may have been a routine's.
@@ -163,6 +173,8 @@ pub async fn forward_changes(
                 Err(RecvError::Closed) => return,
             },
             Some(()) = crew_changes.recv() => false,
+            () = tokio::time::sleep_until(retry_at.unwrap_or_else(Instant::now)),
+                if retry_at.is_some() => false,
         };
         // Everything that changes until the wait ends is in the state the
         // delta reads.
@@ -170,8 +182,8 @@ pub async fn forward_changes(
         while crew_changes.try_recv().is_ok() {}
         loop {
             match changes.try_recv() {
-                Ok(change) => automations |= of_member(&change),
-                Err(TryRecvError::Lagged(_)) => automations = true,
+                Ok(change) => unsent |= of_member(&change),
+                Err(TryRecvError::Lagged(_)) => unsent = true,
                 Err(TryRecvError::Empty | TryRecvError::Closed) => break,
             }
         }
@@ -180,13 +192,27 @@ pub async fn forward_changes(
         };
         let state = crew.state();
         initiative::stop_paused(&service, &state);
-        automations |= renamed_an_owner(&service, &state, &mut names);
         let watches = relay.watches();
-        if automations {
-            watches.publish(WatchKind::Crew, ROUTINES_SCOPE, || {
-                watch_value(&service, &crew.state())
-            });
-        }
+        let sent = renamed_an_owner(&service, &state, &mut names).and_then(|renamed| {
+            unsent |= renamed;
+            if !unsent {
+                return Ok(());
+            }
+            watches.try_publish(WatchKind::Crew, ROUTINES_SCOPE, || {
+                let routines = routines(&service, &crew.state(), None)?;
+                Ok(json!({ "routines": routines }))
+            })
+        });
+        retry_at = match sent {
+            Ok(()) => {
+                unsent = false;
+                None
+            }
+            Err(error) => {
+                log::warn!("[crew-routines] a change waits, the routines are unread: {error}");
+                Some(Instant::now() + LOOKUP_RETRY)
+            }
+        };
         watches.publish(WatchKind::Crew, INITIATIVE_SCOPE, || {
             initiative::watch_value(&service, &crew)
         });

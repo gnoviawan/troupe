@@ -659,6 +659,10 @@ export interface PersistenceApi {
   // reported. Returns the unsubscribe function. Every real surface has it;
   // it is optional so a partial test double need not carry it.
   watchShared?: (key: string, listener: (change: PersistenceKeyChange) => void) => () => void
+  // Tell which form of a read value the page works with, when its loader fills
+  // in or tidies fields. The page's next write counts its changes from it, so
+  // what the loader added is not taken for an edit.
+  loadedAs?: (key: string, data: unknown) => void
 }
 
 // System API for renderer
@@ -792,6 +796,7 @@ export type FileChangeCallback = (event: FileChangeEvent) => void
 export type SearchStreamErrorCode =
   | 'QUERY_TOO_LONG'
   | 'PATH_VALIDATION_FAILED'
+  | 'RG_NOT_INSTALLED'
   | 'RG_SPAWN_FAILED'
   | 'RG_STDOUT_CAPTURE_FAILED'
   | 'RG_STREAM_FAILED'
@@ -871,6 +876,7 @@ export interface FilesystemApi {
        * Programmatic error code. One of:
        * - `QUERY_TOO_LONG`         — query exceeded `MAX_SEARCH_QUERY_LEN`.
        * - `PATH_VALIDATION_FAILED` — scope/root failed `validate_search_path`.
+       * - `RG_NOT_INSTALLED`       — this computer has no ripgrep binary.
        * - `RG_SPAWN_FAILED`        — ripgrep binary failed to start.
        * - `RG_STDOUT_CAPTURE_FAILED` — stdout pipe could not be captured.
        * - `RG_STREAM_FAILED`       — stdout read failed, or rg exited with a

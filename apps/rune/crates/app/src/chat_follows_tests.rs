@@ -62,6 +62,7 @@ fn subscribed(permissions: Option<Vec<Value>>) -> Output {
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: None,
         comu_state: None,
     })
 }

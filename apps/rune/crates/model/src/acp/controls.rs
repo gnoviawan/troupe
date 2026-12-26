@@ -10,6 +10,7 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::session::creation_values_for;
 use super::types::{Object, Session};
 use super::{Effect, Env, State};
 
@@ -36,6 +37,8 @@ pub struct ModelsUpdateEvent {
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfigOptionsUpdateEvent {
+    #[serde(default)]
+    pub agent_id: String,
     pub session_id: String,
     pub config_options: Vec<Value>,
 }
@@ -404,11 +407,7 @@ impl State {
         let session_id = event.session_id.as_str();
         if let Some(session) = self.sessions.get_mut(session_id) {
             let logged = session.rest.get("creationEchoLogged").cloned();
-            let creation = session
-                .rest
-                .get("creationOptionDefaults")
-                .and_then(|defaults| defaults.get("configValues"))
-                .cloned();
+            let creation = creation_values_for(session, &event.agent_id).cloned();
             let mut echoed = Vec::new();
             let merged = merge_config_options(
                 config_options(session),

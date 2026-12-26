@@ -228,7 +228,7 @@ fn host_entry_to_desktop_model_keys_match_ws_entry_serialization() {
 }
 
 #[tokio::test]
-async fn acp_history_list_says_a_members_chat_is_a_crew_chat() {
+async fn the_desktop_list_and_the_opened_chat_say_a_members_chat_is_a_crew_chat() {
     use tauri::Manager;
     let dir = tempfile::tempdir().unwrap();
     let sessions = crate::crew::listing::listing_tests::sessions_with_member_chat(
@@ -248,6 +248,16 @@ async fn acp_history_list_says_a_members_chat_is_a_crew_chat() {
     assert_eq!(rows[0]["id"], "chat-desktop-list-ana");
     assert_eq!(rows[0]["kind"], "crew");
     assert_eq!(rows[0]["projectId"], "");
+
+    let chat = || "chat-desktop-list-ana".to_string();
+    let full = acp_history_get(chat(), app.state()).await.unwrap();
+    let tail = acp_history_get_tail(chat(), None, app.state());
+    let tail = tail.await.unwrap();
+    for opened in [full, tail] {
+        let opened = opened.data.flatten().expect("the opened chat");
+        assert_eq!(opened["metadata"]["kind"], "quick");
+        assert_eq!(opened["metadata"]["crew"], true);
+    }
 }
 
 #[test]

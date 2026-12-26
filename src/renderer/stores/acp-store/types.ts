@@ -313,6 +313,8 @@ export interface AcpSession {
    * later index projection cannot drop it. Absent on project chats.
    */
   kind?: 'quick'
+  /** The host said on open that the chat lists show this chat as a crew chat. */
+  crew?: true
   /**
    * Correlation id into `useWorktreeProgressStore` for the in-timeline
    * worktree-creation progress card. Set on the launch placeholder before the
@@ -372,6 +374,8 @@ export interface AcpSession {
     modeId?: string
     modelId?: string
     configValues: Record<string, string>
+    /** The agent that reported these: only its snapshots can be echoes. */
+    agentId?: AgentId
   }
   /**
    * Dedupe ledger for creation-default echo preservation: '__mode__' for

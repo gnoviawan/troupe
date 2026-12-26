@@ -1,10 +1,15 @@
-import { Outlet } from 'react-router';
+import { useEffect } from 'react';
+import { Outlet, useLocation } from 'react-router';
 
 import { DownloadProvider } from './components/download/DownloadContext';
 import { Footer } from './components/layout/Footer';
 import { Header } from './components/layout/Header';
+import { trackPageView } from './lib/site-telemetry';
 
 export function App() {
+  const { pathname } = useLocation();
+  useEffect(() => trackPageView(pathname), [pathname]);
+
   return (
     <DownloadProvider>
       <div className="flex min-h-dvh flex-col">

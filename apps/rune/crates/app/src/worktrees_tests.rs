@@ -392,3 +392,16 @@ fn a_reconcile_list_links_the_projects_symlink_dirs_into_its_worktrees() {
     assert!(s.toasts.visible().is_empty(), "a best-effort symlink failure does not toast");
 }
 
+
+#[test]
+fn a_name_filled_from_the_branch_keeps_the_keyboard() {
+    let mut rt = desktop();
+    open(&mut rt);
+    rt.update_if(|s, _| {
+        s.session.worktrees.dialog.as_mut().expect("the dialog is open").new_branch = rune::TextEdit::new("fix");
+        true
+    });
+    frame(&mut rt);
+    typed(&mut rt, "ed");
+    assert_eq!(rt.state.session.worktrees.dialog.as_ref().map(|d| d.name.text.as_str()), Some("fixed"));
+}

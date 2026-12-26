@@ -969,6 +969,275 @@ describe('prompt pending-reconcile (AD-6)', () => {
     expect(useAcpStore.getState().promptCommandStates.s1).toBeUndefined()
   })
 
+  describe('a prompt that meets the turn of another device', () => {
+    const theirs = { sessionId: 's1', turnId: 'theirs', agentId: 'agent-1' }
+    const start = () =>
+      useAcpStore
+        .getState()
+        ._onUserPrompt({ ...theirs, content: [{ type: 'text', text: 'theirs' }] } as never)
+    const finish = () =>
+      useAcpStore.getState()._onPromptComplete({ ...theirs, stopReason: 'end_turn' } as never)
+    const session = () => useAcpStore.getState().sessions.s1
+
+    it.each([
+      'ACP_TURN_IN_PROGRESS',
+      'refused'
+    ])('stays busy after %s until that turn ends', async (code) => {
+      seedSession('s1', 'agent-1', false)
+      let calls = 0
+      const send = installTransport(async () => {
+        calls += 1
+        if (calls > 1) return { receipt: 'accepted' }
+        start()
+        throw new Error(code)
+      })
+      await useAcpStore
+        .getState()
+        .sendPrompt('s1', 'mine')
+        .catch(() => {})
+      expect(session().activeTurn).toBe(true)
+      expect(session().openTurnId).toBe('turn:theirs')
+      expect(send).toHaveBeenCalledTimes(1)
+
+      finish()
+      await vi.waitFor(() => expect(session().openTurnId).not.toBe('turn:theirs'))
+      if (code === 'refused') expect(session().activeTurn).toBe(false)
+      else await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    })
+
+    it('is idle after a refusal once that turn has ended', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        start()
+        finish()
+        throw new Error('refused')
+      })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'mine')).rejects.toThrow()
+      expect(session().activeTurn).toBe(false)
+    })
+
+    it('sends the queue once a snapshot shows that turn over', async () => {
+      seedSession('s1', 'agent-1', false)
+      let calls = 0
+      const send = installTransport(async () => {
+        calls += 1
+        if (calls > 1) return { receipt: 'accepted' }
+        start()
+        throw new Error('ACP_TURN_IN_PROGRESS')
+      })
+      await useAcpStore.getState().sendPrompt('s1', 'mine')
+      await _installTransportRecoveryForTesting({
+        sessionId: 's1',
+        watermark: 2,
+        events: [
+          { sid: 's1', seq: 1, type: 'user_prompt', payload: { turnId: 'theirs', content: [] } },
+          { sid: 's1', seq: 2, type: 'prompt_complete', payload: { turnId: 'theirs' } }
+        ]
+      } as never)
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2))
+    })
+
+    it('forgets that turn when a snapshot shows the own one running after it', async () => {
+      seedSession('s1', 'agent-1', false)
+      const send = installTransport(async () => {
+        start()
+        throw drop()
+      })
+      await useAcpStore.getState().sendPrompt('s1', 'mine')
+      const own = sentTurnIds(send)[0]
+      await _installTransportRecoveryForTesting({
+        sessionId: 's1',
+        watermark: 3,
+        events: [
+          { sid: 's1', seq: 1, type: 'user_prompt', payload: { turnId: 'theirs', content: [] } },
+          { sid: 's1', seq: 2, type: 'prompt_complete', payload: { turnId: 'theirs' } },
+          { sid: 's1', seq: 3, type: 'user_prompt', payload: { turnId: own, content: [] } }
+        ]
+      } as never)
+      useAcpStore
+        .getState()
+        ._onPromptComplete({ ...theirs, turnId: own, stopReason: 'end_turn' } as never)
+      await vi.waitFor(() => expect(session().activeTurn).toBe(false))
+    })
+
+    it('stays busy when that turn started right after the own one ended', async () => {
+      seedSession('s1', 'agent-1', false)
+      const send = installTransport(async () => ({ receipt: 'accepted' }))
+      await useAcpStore.getState().sendPrompt('s1', 'mine')
+      useAcpStore.getState()._onPromptComplete({
+        ...theirs,
+        turnId: sentTurnIds(send)[0],
+        stopReason: 'end_turn'
+      } as never)
+      start()
+      await vi.waitFor(() => expect(session().openTurnId).toBe('turn:theirs'))
+      expect(session().activeTurn).toBe(true)
+    })
+
+    it('sends the rest of the queue when a Send now turn ends before its reply', async () => {
+      seedSession('s1', 'agent-1', false)
+      let calls = 0
+      const send = installTransport(async (_agent, _session, _text, turnId) => {
+        calls += 1
+        if (calls === 2) {
+          useAcpStore
+            .getState()
+            ._onPromptComplete({ ...theirs, turnId, stopReason: 'end_turn' } as never)
+          await new Promise((resolve) => setTimeout(resolve, 5))
+        }
+        return { receipt: 'accepted' }
+      })
+      await useAcpStore.getState().sendPrompt('s1', 'one')
+      await useAcpStore.getState().sendPrompt('s1', 'two')
+      await useAcpStore.getState().sendPrompt('s1', 'three')
+      const queued = useAcpStore.getState().promptQueues.s1[0].id
+      const now = useAcpStore.getState().sendQueuedPromptNow('s1', queued)
+      useAcpStore.getState()._onPromptComplete({
+        ...theirs,
+        turnId: sentTurnIds(send)[0],
+        stopReason: 'end_turn'
+      } as never)
+      await now
+      await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3))
+    })
+
+    it('follows what a snapshot says about it', async () => {
+      seedSession('s1', 'agent-1', false)
+      const log = [
+        { sid: 's1', seq: 1, type: 'user_prompt', payload: { turnId: 'theirs', content: [] } },
+        { sid: 's1', seq: 2, type: 'prompt_complete', payload: { turnId: 'theirs' } }
+      ]
+      const recover = (events: unknown[]) =>
+        _installTransportRecoveryForTesting({ sessionId: 's1', watermark: 2, events } as never)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await recover(log.slice(0, 1))
+      expect(session()).toMatchObject({ activeTurn: true, openTurnId: 'turn:theirs' })
+      const next = {
+        sid: 's1',
+        seq: 3,
+        type: 'user_prompt',
+        payload: { turnId: 'next', content: [] }
+      }
+      await recover([...log, next])
+      expect(session()).toMatchObject({ activeTurn: true, openTurnId: 'turn:next' })
+
+      await recover([
+        ...log,
+        next,
+        { sid: 's1', seq: 4, type: 'prompt_complete', payload: { turnId: 'next' } }
+      ])
+      await vi.waitFor(() => expect(session().activeTurn).toBe(false))
+      await useAcpStore
+        .getState()
+        .sendPrompt('s1', 'again')
+        .catch(() => {})
+      expect(session().activeTurn).toBe(false)
+    })
+  })
+
+  describe('a snapshot whose log lacks a prompt', () => {
+    const logged = (turnId: string, seq: number, text: string) => [
+      {
+        sid: 's1',
+        seq,
+        type: 'user_prompt',
+        payload: { turnId, content: [{ type: 'text', text }] }
+      },
+      {
+        sid: 's1',
+        seq: seq + 1,
+        type: 'prompt_complete',
+        payload: { turnId, stopReason: 'end_turn' }
+      }
+    ]
+    const recover = (events: unknown[]) =>
+      _installTransportRecoveryForTesting({
+        sessionId: 's1',
+        watermark: 4,
+        events
+      } as never)
+    const texts = () =>
+      [...useAcpStore.getState().messages.s1]
+        .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))
+        .map((message) => message.blocks.map((block) => ('text' in block ? block.text : '')).join())
+
+    it('keeps the message that still waits, after the rest', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        throw drop()
+      })
+      await useAcpStore.getState().sendPrompt('s1', 'deploy')
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(texts()).toEqual(['earlier', 'deploy'])
+      expect(useAcpStore.getState().sessions.s1.activeTurn).toBe(true)
+    })
+
+    it('keeps a refused message where it was', async () => {
+      seedSession('s1', 'agent-1', false)
+      let calls = 0
+      const send = installTransport(async () => {
+        calls += 1
+        if (calls === 1) throw new Error('refused')
+        return { receipt: 'accepted' }
+      })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'first')).rejects.toThrow()
+      await useAcpStore.getState().sendPrompt('s1', 'second')
+      await recover([...logged('t-0', 1, 'earlier'), ...logged(sentTurnIds(send)[1], 3, 'second')])
+      expect(texts()).toEqual(['earlier', 'first', 'second'])
+    })
+
+    it('keeps the error of a message refused after a degraded recovery', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await _installTransportRecoveryForTesting({ sessionId: 's1', degraded: true })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'first')).rejects.toThrow()
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(useAcpStore.getState().sessions.s1.lastError).toContain('refused')
+    })
+
+    it('keeps the error of a refused message only while it is the last one', async () => {
+      seedSession('s1', 'agent-1', false)
+      installTransport(async () => {
+        throw new Error('refused')
+      })
+      await expect(useAcpStore.getState().sendPrompt('s1', 'first')).rejects.toThrow()
+      const error = useAcpStore.getState().sessions.s1.lastError
+      expect(error).toContain('refused')
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(texts()).toEqual(['earlier', 'first'])
+      expect(useAcpStore.getState().sessions.s1.lastError).toBe(error)
+
+      await _installTransportRecoveryForTesting({ sessionId: 's1', degraded: true })
+      expect(useAcpStore.getState().sessions.s1.lastError).toContain('re-synced')
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(useAcpStore.getState().sessions.s1.lastError).toBeNull()
+
+      useAcpStore.getState()._onUserPrompt({
+        sessionId: 's1',
+        turnId: 'theirs',
+        content: [{ type: 'text', text: 'later' }]
+      } as never)
+      await recover([...logged('t-0', 1, 'earlier'), ...logged('theirs', 3, 'later')])
+      expect(texts()).toEqual(['earlier', 'first', 'later'])
+      expect(useAcpStore.getState().sessions.s1.lastError).toBeNull()
+    })
+
+    it('drops a message of another device that the log no longer has', async () => {
+      seedSession('s1', 'agent-1', false)
+      useAcpStore.getState()._onUserPrompt({
+        sessionId: 's1',
+        turnId: 'theirs',
+        content: [{ type: 'text', text: 'gone' }]
+      } as never)
+      await recover(logged('t-0', 1, 'earlier'))
+      expect(texts()).toEqual(['earlier'])
+    })
+  })
+
   it('snapshot recovery without a terminator resends the same turn id at once', async () => {
     seedSession('s1', 'agent-1', false)
     let calls = 0

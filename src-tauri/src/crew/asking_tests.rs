@@ -147,11 +147,14 @@ fn ask_for_mode(
     }
 }
 
+/// Only Claude has these two modes in the tests, and only it loses its hooks.
 fn asks(level: AskLevel, mode: &str) -> Option<Asks> {
+    let is_claude = matches!(mode, "default" | "acceptEdits");
     Some(Asks {
         level,
         mode: mode.to_string(),
         read_only: false,
+        hooks_off: is_claude && level != AskLevel::Never,
     })
 }
 
@@ -547,7 +550,7 @@ fn the_view_names_what_an_unset_member_gets_on_each_agent() {
         agents,
         json!({
             "antigravity-acp": { "level": "some", "mode": "default" },
-            "claude-acp": { "level": "some", "mode": "default" },
+            "claude-acp": { "level": "some", "mode": "default", "hooksOff": true },
             "cline": { "level": "first", "mode": "act" },
             "codex-acp": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask" },
@@ -625,7 +628,7 @@ fn the_view_says_how_much_each_member_asks_in_an_asking_group() {
     assert_eq!(
         view["groups"],
         json!({ "asks": {
-            "claude": { "level": "some", "mode": "default" },
+            "claude": { "level": "some", "mode": "default", "hooksOff": true },
             "codex": { "level": "first", "mode": "read-only" },
             "cursor": { "level": "some", "mode": "ask", "readOnly": true },
             "kilo": { "level": "first", "mode": "ask", "readOnly": true },

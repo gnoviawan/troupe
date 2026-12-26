@@ -41,6 +41,7 @@ mod tool_name;
 pub mod home;
 pub mod listing;
 pub mod initiative;
+mod let_go;
 mod load;
 pub mod model;
 pub mod memory;
@@ -153,6 +154,12 @@ pub(crate) fn installed_for_test() -> Arc<CrewStore> {
     }))
 }
 
+#[cfg(test)]
+#[path = "ask_rules_tests.rs"]
+mod ask_rules_tests;
+#[cfg(test)]
+#[path = "ask_options_tests.rs"]
+mod ask_options_tests;
 #[cfg(test)]
 #[path = "watch_tests.rs"]
 mod watch_tests;

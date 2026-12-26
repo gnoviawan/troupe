@@ -120,7 +120,7 @@ for line in sys.stdin:
             asking = None
 "#;
 
-const CHAT: &str = "chat-1";
+pub(in crate::acp::orchestrator) const CHAT: &str = "chat-1";
 
 #[derive(Default)]
 struct EventLog(Mutex<Vec<crate::web::sink::AcpEvent>>);
@@ -135,14 +135,14 @@ fn find_python() -> Option<&'static str> {
     crate::acp::manager::real_loop_tests::find_python()
 }
 
-struct EngineTest {
-    engine: Arc<OrchestratorEngine>,
-    caller: crate::acp::orchestrator::CallerRef,
+pub(in crate::acp::orchestrator) struct EngineTest {
+    pub(in crate::acp::orchestrator) engine: Arc<OrchestratorEngine>,
+    pub(in crate::acp::orchestrator) caller: crate::acp::orchestrator::CallerRef,
     _data: tempfile::TempDir,
     _cwd: tempfile::TempDir,
 }
 
-fn engine_test(task_mode: &str) -> Option<EngineTest> {
+pub(in crate::acp::orchestrator) fn engine_test(task_mode: &str) -> Option<EngineTest> {
     let _ = task_mode;
     let python = find_python()?;
     Some(engine_with_child(python))
@@ -192,7 +192,7 @@ fn engine_with_child(command: &str) -> EngineTest {
     }
 }
 
-fn request(task: &str) -> StartRequest {
+pub(in crate::acp::orchestrator) fn request(task: &str) -> StartRequest {
     StartRequest {
         agent: "mock-sub".to_string(),
         task: task.to_string(),
@@ -202,7 +202,7 @@ fn request(task: &str) -> StartRequest {
     }
 }
 
-async fn wait_settled(
+pub(in crate::acp::orchestrator) async fn wait_settled(
     engine: &Arc<OrchestratorEngine>,
     caller: &crate::acp::orchestrator::CallerRef,
     run: &RunId,
@@ -421,6 +421,35 @@ async fn an_agent_leaving_the_chat_stops_only_its_own_runs() {
     assert_eq!(settled.state, RunState::Cancelled);
 }
 
+/// The agent closed its copy, and reopened the chat before the runs it had
+/// were stopped: a run it starts now is not one of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_started_after_the_agent_left_is_not_stopped_with_its_old_ones() {
+    let Some(test) = engine_test("hang") else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let (engine, caller) = (test.engine.clone(), test.caller.clone());
+    let old = engine
+        .start(caller.clone(), request("hang"))
+        .await
+        .expect("run starts");
+    let left = engine.take_left_runs(CHAT, &caller.agent);
+    assert_eq!(left, std::slice::from_ref(&old.run));
+    let new = engine
+        .start(caller.clone(), request("hang"))
+        .await
+        .expect("run starts");
+    engine.stop_left_runs(CHAT, &caller.agent, left).await;
+    let settled = wait_settled(&engine, &caller, &old.run).await;
+    assert_eq!(settled.state, RunState::Cancelled);
+    assert!(engine.ledger.lock().runs[&new.run].stop_origin.is_none());
+    let _ = engine.stop(caller.clone(), new.run.clone()).await;
+    wait_settled(&engine, &caller, &new.run).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gone_parent_agent_stops_its_runs() {
     let Some(test) = engine_test("hang") else {
@@ -483,7 +512,7 @@ async fn stop_from_ui_answers_only_this_engines_runs() {
     );
 }
 
-fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
+pub(in crate::acp::orchestrator) fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
     let run = RunId::mint();
     let entry = ChildRun {
         run: run.clone(),
@@ -531,7 +560,7 @@ fn seeded_run(engine: &OrchestratorEngine, session: &str, depth: u8) -> RunId {
 }
 
 /// An engine for the tests that never spawn the child: no python needed.
-fn refusal_engine() -> EngineTest {
+pub(in crate::acp::orchestrator) fn refusal_engine() -> EngineTest {
     engine_with_child("troupe-test-no-such-agent")
 }
 
@@ -710,6 +739,7 @@ fn seeded_start(engine: &OrchestratorEngine, parent: &str) -> tokio_util::sync::
         crate::acp::orchestrator::run::Starting {
             root: CHAT.to_string(),
             parent_agent: AgentId(parent.to_string()),
+            parent_run: None,
             cancel: cancel.clone(),
         },
     );
@@ -829,6 +859,7 @@ async fn stopping_a_run_that_is_still_starting_cancels_the_start() {
             crate::acp::orchestrator::run::Starting {
                 root: CHAT.to_string(),
                 parent_agent: AgentId("agent-parent".to_string()),
+                parent_run: None,
                 cancel: cancel.clone(),
             },
         );

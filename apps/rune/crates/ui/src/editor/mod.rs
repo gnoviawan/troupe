@@ -370,7 +370,12 @@ pub type Images = std::rc::Rc<dyn Fn(&str, &str) -> Option<rune::Image>>;
 
 impl Editors {
     pub fn step(&mut self, event: Event) {
-        let replaced = buffer_replaced(&self.docs, &event);
+        let mut replaced = buffer_replaced(&self.docs, &event);
+        // An earlier tab's save can replace the text of this one.
+        let landed = match &event {
+            Event::Written { path, .. } | Event::ReadBack { path, .. } => self.docs.docs.get(path).map(|doc| (path.clone(), doc.version().0)),
+            _ => None,
+        };
         let touched = match &event {
             Event::Rename { from, to } => (Some(from.clone()), Some(to.clone())),
             Event::Open { path, .. }
@@ -386,6 +391,11 @@ impl Editors {
         };
         let saving: Vec<String> = self.docs.docs.iter().filter(|(_, doc)| doc.saving.is_some()).map(|(path, _)| path.clone()).collect();
         let fx = store::step(&mut self.docs, event, self.now);
+        if let Some((path, loads)) = landed
+            && self.docs.docs.get(&path).is_some_and(|doc| doc.version().0 != loads)
+        {
+            replaced = Some(path);
+        }
         for effect in &fx {
             if let Effect::Saved { path, .. } = effect
                 && saving.iter().any(|saved| saved == path)
@@ -604,7 +614,7 @@ impl Editors {
             Some(bar) => {
                 bar.replacing |= replacing;
                 if !seed.is_empty() {
-                    bar.query = TextEdit::new(seed);
+                    bar.query.replace_text(seed);
                 }
             }
             None => pane.find = Some(FindBar::new(seed, replacing)),

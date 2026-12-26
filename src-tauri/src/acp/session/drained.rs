@@ -6,6 +6,9 @@
 //! lock the drain runs under. Bind the drained value first (`let drained =
 //! state.lock().drain_session(..);`) and end it in the next statement; in one
 //! expression the lock lives until the write is done.
+//!
+//! While a close or a delete does this, [`ClosingReservation`] keeps new turns
+//! out of the session.
 
 use std::sync::Arc;
 
@@ -72,6 +75,79 @@ impl Drop for DrainedPermissions {
             let _ = permission.responder.respond(RequestPermissionResponse::new(
                 RequestPermissionOutcome::Cancelled,
             ));
+        }
+    }
+}
+
+/// Holds a session from the moment its close or delete starts until it is
+/// answered. While one lives, the session starts no turn and no reopen: the
+/// cleanup would take the turn marker of a new turn, which then runs on as
+/// "idle". A turn that already runs goes on, and the cleanup ends it.
+///
+/// Drop it before the answer is sent, or a reopen that follows is refused.
+/// Dropping locks the driver state, so never do it while holding that lock.
+pub(crate) struct ClosingReservation {
+    state: Arc<Mutex<DriverState>>,
+    session_id: String,
+}
+
+impl ClosingReservation {
+    #[must_use]
+    pub(crate) fn new(state: Arc<Mutex<DriverState>>, session_id: String) -> Self {
+        *state.lock().closing.entry(session_id.clone()).or_default() += 1;
+        Self { state, session_id }
+    }
+
+    /// The same for a session nobody uses. The check and the reservation are
+    /// one step, so a prompt is either running, and the reason is returned, or
+    /// rejected.
+    pub(crate) fn of_idle(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, &'static str> {
+        {
+            let mut driver = state.lock();
+            if let Some(work) = driver.busy_with(&session_id) {
+                return Err(work);
+            }
+            driver.closing.insert(session_id.clone(), 1);
+        }
+        Ok(Self { state, session_id })
+    }
+}
+
+impl Drop for ClosingReservation {
+    fn drop(&mut self) {
+        let mut driver = self.state.lock();
+        let Some(guards) = driver.closing.get_mut(&self.session_id) else {
+            return;
+        };
+        *guards -= 1;
+        if *guards == 0 {
+            driver.closing.remove(&self.session_id);
+        }
+    }
+}
+
+/// Why a session takes no reopen now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReopenRefused {
+    /// A prompt turn runs. Clients attach to it and show the chat as working
+    /// until it ends.
+    TurnActive,
+    /// The session is being closed or deleted. When that fails nothing tells
+    /// the clients, so they must not wait for a turn to end.
+    Closing,
+}
+
+impl ReopenRefused {
+    /// The error the caller gets. Clients match on the code before the colon.
+    pub(crate) fn message(self, session_id: &str) -> String {
+        match self {
+            Self::TurnActive => format!("ACP_REOPEN_TURN_ACTIVE: session {session_id}"),
+            Self::Closing => "ACP_SESSION_CLOSING: this chat is being closed or deleted. \
+                              Open it again in a moment."
+                .to_string(),
         }
     }
 }

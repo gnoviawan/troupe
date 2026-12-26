@@ -5,7 +5,7 @@
 //! read what the other wrote. Shared keys (`shared/lww/...`) carry the revision this client
 //! last saw as `baseRevision`; a shared key is never written before it was read.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use client::CallId;
 use client::link::Status;
@@ -259,12 +259,23 @@ pub struct Sync {
     /// A registry list that came before the device's selection and prefs.
     held: Option<ProjectList>,
     /// The revision of each shared key this client last read or wrote.
-    revisions: HashMap<Shared, u64>,
+    pub(crate) revisions: HashMap<Shared, u64>,
     /// Shared keys with a write on the wire: one at a time per key, as the web client
-    /// serializes them, so each write goes over the revision the one before it made.
-    writing: HashSet<Shared>,
+    /// serializes them, so each write goes over the revision the one before it made. With the
+    /// value it sends.
+    pub(crate) writing: HashMap<Shared, Value>,
     /// The newest value written while its key had a write on the wire; it goes next.
-    queued: HashMap<Shared, Value>,
+    pub(crate) queued: HashMap<Shared, Value>,
+    /// Keys whose write lost its reply: read before the next write (`sync_lost_write`).
+    pub(crate) lost_writes: HashSet<Shared>,
+    /// What each shared key held when this client and the host last agreed on it.
+    pub(crate) agreed: HashMap<Shared, Value>,
+    /// The agent list on its way to the host as it was sent, and the list it was made from.
+    pub(crate) agents_sent: Option<(Value, Value)>,
+    /// The agents whose version from another device stood over a save whose reply was lost.
+    pub(crate) agents_superseded: BTreeSet<String>,
+    /// The fields of `agreed` the host doesn't have: the loader filled them in.
+    pub(crate) filled: HashMap<Shared, BTreeSet<String>>,
     /// The newest write to each shared key not read yet, held until a read lands
     /// (`sync_unread`).
     pub(crate) unread: HashMap<Shared, crate::sync_unread::Unread>,
@@ -322,16 +333,17 @@ impl Sync {
 }
 
 impl State {
-    /// Request ids of permission and consent answers still waiting on the host
+    /// Request ids of permission and consent answers still waiting on the host, with their chat
     /// (`noteAnswering`). A resubscribe list must not bring those cards back.
-    pub(crate) fn permission_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
+    pub(crate) fn permission_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        let of = |ticket: &Value, field: &str| ticket.get(field).and_then(Value::as_str).map(str::to_owned);
         self.session.sync
             .pending
             .values()
             .filter_map(|pending| match pending {
-                Pending::ComuConsent(ticket) | Pending::BrowserConsent(ticket) => ticket.get("requestId").and_then(Value::as_str).map(str::to_owned),
+                Pending::ComuConsent(ticket) | Pending::BrowserConsent(ticket) => of(ticket, "requestId").zip(of(ticket, "sessionId")),
                 Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Permission { pending, .. } => Some(pending.request_id.clone()),
+                    model::acp::answer::Answer::Permission { pending, .. } => Some((pending.request_id.clone(), pending.session_id.clone())),
                     _ => None,
                 },
                 _ => None,
@@ -339,34 +351,35 @@ impl State {
             .collect()
     }
 
-    /// Question ids whose answer is still on its way (`noteAnswering`).
-    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.session.sync
-            .pending
-            .values()
-            .filter_map(|pending| match pending {
-                Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Question { pending, .. } => Some(pending.question_id.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
+    /// Question ids whose answer is still on its way, with their chat (`noteAnswering`).
+    pub(crate) fn question_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        self.answers_in_flight(|answer| matches!(answer, model::acp::answer::Answer::Question { .. }))
     }
 
-    /// Elicitation request ids whose answer is still on its way (`noteAnswering`).
-    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeSet<String> {
-        self.session.sync
-            .pending
-            .values()
-            .filter_map(|pending| match pending {
-                Pending::Answer(answer) => match answer.as_ref() {
-                    model::acp::answer::Answer::Elicitation { pending, .. } => Some(pending.request_id.clone()),
-                    _ => None,
-                },
-                _ => None,
-            })
-            .collect()
+    /// Elicitation request ids whose answer is still on its way, with their chat (`noteAnswering`).
+    pub(crate) fn elicitation_answers_in_flight(&self) -> std::collections::BTreeMap<String, String> {
+        self.answers_in_flight(|answer| matches!(answer, model::acp::answer::Answer::Elicitation { .. }))
+    }
+
+    fn answers_in_flight(&self, of: impl Fn(&model::acp::answer::Answer) -> bool) -> std::collections::BTreeMap<String, String> {
+        let answers = self.session.sync.pending.values().filter_map(|pending| match pending {
+            Pending::Answer(answer) if of(answer) => Some(answer.request()),
+            _ => None,
+        });
+        answers.map(|(id, chat)| (id.to_owned(), chat.to_owned())).collect()
+    }
+
+    /// The host's list for `session_id` was read: an answer still out for a request it leaves out
+    /// must not bring that back.
+    pub(crate) fn note_unlisted_closed(
+        &mut self,
+        session_id: &str,
+        answering: &std::collections::BTreeMap<String, String>,
+        listed: &std::collections::BTreeSet<String>,
+    ) {
+        for (id, _) in answering.iter().filter(|(id, chat)| *chat == session_id && !listed.contains(*id)) {
+            self.session.chat.acp.note_request_closed(id);
+        }
     }
 
     /// Takes the link and asks for everything the shell shows.
@@ -378,29 +391,67 @@ impl State {
         self.session.chat.previews.borrow_mut().requeue_inflight();
         // The old link's client holds its ledger: replacing it drops the commands still
         // waiting on it, and their replies never come. (Reads are asked again by `begin`,
-        // except the ones a chat's open waits on.)
+        // except the ones a chat's open waits on and the ones in `store_calls_waited_on`.)
         let (orphaned, open_reads): (Vec<CallId>, Vec<CallId>) = if self.session.host.is_some() {
             self.new_project_link_replaced();
             self.skill_index_host_replaced();
-            (std::mem::take(&mut self.session.sync.ledgered).into_iter().collect(), self.history_open_reads())
+            let mut orphaned: Vec<CallId> = std::mem::take(&mut self.session.sync.ledgered).into_iter().collect();
+            orphaned.extend(self.store_calls_waited_on());
+            (orphaned, self.history_open_reads())
         } else {
             Default::default()
         };
         if let Some(old) = &self.session.host {
             self.session.chat.follows.link_replaced(old.config(), host.config());
         }
+        let mut project_loading = false;
+        if self.session.host.is_some() {
+            let lost = |pending: &Pending| {
+                matches!(pending, Pending::ReadShared(_) | Pending::ReadWorkspace(_) | Pending::ReadTerminals { .. })
+            };
+            self.session.sync.pending.retain(|_, pending| !lost(pending));
+            project_loading = self.session.sync.reading.take().is_some();
+        }
         self.session.host = Some(host);
         self.acp_catalog_link_replaced();
+        self.card_calls_link_replaced();
         self.reset_host_probe();
         self.whats_new_start();
         self.begin();
         self.follow_chats_again();
         self.settle_orphaned_calls(orphaned);
+        self.reread_lost_writes();
+        if project_loading {
+            // Its record was being read on the old link.
+            self.show_active_project();
+        }
         self.ask_history_reads_again(open_reads);
         self.link_previews_tick();
     }
 
-    /// Settle the commands the replaced link took with it as `closed`, the code a lost reply
+    /// The plain store calls whose owner sends nothing more until their reply: a draft, a note
+    /// record, a terminal layout, or a settings, prefs or workspace record. Without a reply,
+    /// what the user changes later is never saved.
+    fn store_calls_waited_on(&self) -> Vec<CallId> {
+        let waited_on = |pending: &Pending| {
+            matches!(
+                pending,
+                Pending::ReadDraft(..)
+                    | Pending::WriteDraft(_)
+                    | Pending::ReadNotes(_)
+                    | Pending::WriteNotes(_)
+                    | Pending::WriteShared(_)
+                    | Pending::WritePrefs { .. }
+                    | Pending::WriteWorkspace(_)
+                    | Pending::WriteTerminalLayout(_)
+                    | Pending::RefreshTerminalLayout(_)
+                    | Pending::RereadTerminalLayout(_)
+            )
+        };
+        self.session.sync.pending.iter().filter(|(_, pending)| waited_on(pending)).map(|(call, _)| *call).collect()
+    }
+
+    /// Settle the calls the replaced link took with it as `closed`, the code a lost reply
     /// carries: each owner runs its lost-reply path (a prompt or steer that may have landed is
     /// held as outcome-uncertain) instead of waiting forever. Runs after `begin`, so any retry
     /// goes to the new link.
@@ -412,7 +463,7 @@ impl State {
         if orphaned.is_empty() {
             return;
         }
-        log::warn!("[app] the link was replaced with {} command(s) unanswered; settling them as closed", orphaned.len());
+        log::warn!("[app] the link was replaced with {} call(s) unanswered; settling them as closed", orphaned.len());
         for call in orphaned {
             self.reply(
                 call,
@@ -507,7 +558,7 @@ impl State {
             return self.custom_icon_watched(scope, state);
         }
         let shared = Shared::PinnedCommands;
-        if scope != shared.host_key() || self.session.sync.writing.contains(&shared) {
+        if scope != shared.host_key() || self.session.sync.writing.contains_key(&shared) {
             return;
         }
         if state.get("exists").and_then(Value::as_bool) != Some(true) {
@@ -807,6 +858,7 @@ impl State {
                 crate::host::Fetch::TroupeConnect(tag) => self.troupe_connect_fetched(tag, result),
                 crate::host::Fetch::TroupeMcp(tag) => self.troupe_mcp_fetched(tag, result),
                 crate::host::Fetch::Privacy(tag) => self.privacy_fetched(tag, result),
+                crate::host::Fetch::ClientReport(report) => self.client_reported(report, result),
                 crate::host::Fetch::Shells => self.shells_listed(result),
                 crate::host::Fetch::ProjectEnv {
                     request,
@@ -836,6 +888,7 @@ impl State {
                 crate::host::Fetch::FolderEmpty(path) => self.folder_emptiness(path, result),
                 crate::host::Fetch::NewProject(run) => self.new_project_answered(run, result),
                 crate::host::Fetch::HtmlPreview(tag) => self.html_preview_replied(tag, result),
+                crate::host::Fetch::CardCall { session, call } => self.card_call_replied(session, *call, result),
                 crate::host::Fetch::HostHealth => self.host_health(result),
                 tag => self.editor_fetched(tag, result),
             }
@@ -884,6 +937,7 @@ impl State {
                     self.browser_reconnected();
                     self.explorer_retry_root();
                     self.unread_reconnected();
+                    self.reread_lost_writes();
                     self.sidebar_reconnected();
                 }
             }
@@ -998,6 +1052,7 @@ impl State {
                 self.comu_recovered(&reply.session_id, reply.comu_state.as_ref());
                 self.replay_mcp_installs(&reply.session_id, reply.pending_mcp_installs);
                 self.replay_pending_permissions(&reply.session_id, reply.pending_permissions);
+                self.replay_pending_consents(&reply.session_id, reply.pending_consents);
                 self.replay_pending_questions(&reply.session_id, reply.pending_questions);
                 self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }
@@ -1107,15 +1162,33 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.session.sync.revisions.insert(shared, revision);
                     if shared == Shared::AcpAuthMethods {
                         self.session.sync.auth_methods_reading = false;
                         self.session.sync.auth_methods_gave_up = false;
                     }
-                    self.shared_read_settled(shared, stored_value(reply));
+                    let value = stored_value(reply);
+                    if let Some(own) = self.own_change_over_read(shared, revision, value.as_ref()) {
+                        match shared {
+                            // A load only adds the methods this client doesn't know.
+                            Shared::AcpAuthMethods => self.shared_changed(shared, own),
+                            _ => self.shared_loaded(shared, Some(own)),
+                        }
+                        return;
+                    }
+                    self.session.sync.revisions.insert(shared, revision);
+                    self.shared_read_settled(shared, value);
                 }
                 Err(e) => {
                     log::warn!("[app] reading {} failed: {}", shared.host_key(), e.code);
+                    if self.lost_write_unread(shared, &e.code) {
+                        self.session.sync.auth_methods_reading &= shared != Shared::AcpAuthMethods;
+                        return;
+                    }
+                    if shared == Shared::AppSettings && self.shared_read(shared) {
+                        // Read before (the link was replaced since): what the screen shows
+                        // stands. The defaults would go out with the next change.
+                        return;
+                    }
                     self.shared_read_failed(shared, &e.code);
                     match shared {
                         Shared::AppSettings => self.settings_loaded(Err(e.code.clone())),
@@ -1140,26 +1213,29 @@ impl State {
                     {
                         self.session.sync.revisions.insert(shared, revision);
                     }
-                    self.session.sync.writing.remove(&shared);
-                    if let Some(next) = self.session.sync.queued.remove(&shared) {
+                    let held = (shared == Shared::AcpAgents).then(|| stored_value(reply.clone())).flatten();
+                    if let Some(next) = self.waiting_after_write(shared, merged_value(reply.as_ref()), held.clone()) {
                         self.write_shared(shared, next);
                     } else {
                         if shared == Shared::AcpAgents {
-                            self.selector_agents_saved(Ok(()));
+                            self.agents_all_saved();
                         }
-                        if let Some(merged) = merged_value(reply.as_ref()) {
+                        if let Some(merged) = held.or_else(|| merged_value(reply.as_ref())) {
                             // The host kept fields another device wrote since our read: show
                             // what it holds now, as the web client's `notifyShared` does.
                             self.shared_changed(shared, merged);
                         }
                     }
-                    if shared == Shared::AcpAgents {
-                        self.agents_saved(Ok(()));
-                    }
                 }
                 Err(e) => {
-                    self.session.sync.writing.remove(&shared);
-                    let has_queued = if let Some(next) = self.session.sync.queued.remove(&shared) {
+                    let held = self.hold_lost_write(shared, &e.code);
+                    if !held {
+                        self.session.sync.writing.remove(&shared);
+                    }
+                    let has_queued = if held {
+                        // The newest value goes out once the read answers.
+                        true
+                    } else if let Some(next) = self.session.sync.queued.remove(&shared) {
                         self.write_shared(shared, next);
                         true
                     } else {
@@ -1177,7 +1253,7 @@ impl State {
                             self.selector_agents_saved(Err(e.message.clone()));
                         }
                         self.agents_saved(Err(e.message.clone()));
-                    } else if shared != Shared::AcpAuthMethods {
+                    } else if shared != Shared::AcpAuthMethods && !held {
                         self.toast_error("Failed to save the setting", &e.message);
                     }
                 }
@@ -1189,8 +1265,13 @@ impl State {
                         .and_then(|r| r.get("revision"))
                         .and_then(Value::as_u64)
                         .unwrap_or(0);
-                    self.session.sync.revisions.insert(Shared::AcpAgents, revision);
-                    self.agents_loaded(stored_value(reply));
+                    let value = stored_value(reply);
+                    let own = self.own_change_over_read(Shared::AcpAgents, revision, value.as_ref());
+                    if own.is_none() {
+                        self.session.sync.revisions.insert(Shared::AcpAgents, revision);
+                        self.session.sync.agreed.insert(Shared::AcpAgents, value.clone().unwrap_or_else(|| json!([])));
+                    }
+                    self.agents_loaded(own.or(value));
                 }
                 Err(e) => {
                     log::warn!("[app] reading the agent configs failed: {}", e.code);
@@ -1607,6 +1688,7 @@ impl State {
                     self.kill_terminal_process(&terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
+                ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),
                 ui::workspace::Request::StopBrowserAgent { session_id } => {
                     self.stop_browser_agent(session_id)
                 }
@@ -1690,6 +1772,10 @@ impl State {
     }
 
     fn write_workspace_record(&mut self, project_id: String, mut record: persistence::Record) {
+        // The layout belongs to the main window; a thread window would race its writes.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         if self.session.sync.unwritable.contains(&project_id) {
             return;
         }
@@ -1751,7 +1837,7 @@ impl State {
     /// Whether this client has read (or written) a shared key, so it may write it.
     /// A write of the shared key is on the wire.
     pub(crate) fn shared_writing(&self, shared: Shared) -> bool {
-        self.session.sync.writing.contains(&shared)
+        self.session.sync.writing.contains_key(&shared)
     }
 
     pub(crate) fn shared_read(&self, shared: Shared) -> bool {
@@ -1760,7 +1846,7 @@ impl State {
 
     /// The key has a write on the wire.
     pub(crate) fn shared_write_in_flight(&self, shared: Shared) -> bool {
-        self.session.sync.writing.contains(&shared)
+        self.session.sync.writing.contains_key(&shared)
     }
 
     /// A test state past its boot reads: `shared` counts as read at `revision`, the way the
@@ -1808,11 +1894,17 @@ impl State {
             }
             return;
         };
-        if self.session.sync.writing.contains(&shared) {
+        if self.session.sync.writing.contains_key(&shared) {
             self.session.sync.queued.insert(shared, data);
+            // Waiting for a read that failed: this change asks again.
+            self.reread_lost_writes();
             return;
         }
-        self.session.sync.writing.insert(shared);
+        self.session.sync.writing.insert(shared, data.clone());
+        if shared == Shared::AcpAgents {
+            let from = self.session.sync.agreed.get(&shared).cloned();
+            self.session.sync.agents_sent = from.map(|from| (from, data.clone()));
+        }
         self.call(
             WsRequestType::StoreWrite,
             json!({ "key": shared.host_key(), "value": persistence::stored(data), "baseRevision": base }),

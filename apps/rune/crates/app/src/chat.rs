@@ -80,6 +80,11 @@ pub struct ChatUi {
     pub zoomed_session: Option<String>,
     /// Mermaid views the reader moved, by diagram key.
     pub(crate) diagram_views: std::collections::HashMap<String, model::diagram_view::PanZoom>,
+    /// What the reader did in replies' cards, by card key.
+    pub(crate) card_views: std::collections::HashMap<String, ui::markdown::CardView>,
+    pub(crate) card_pages: std::rc::Rc<crate::card_pages::CardPages>,
+    pub(crate) card_calls: crate::card_calls::CardCalls,
+    pub(crate) card_held: Option<crate::chat_cards::CardHeld>,
     /// The full-window diagram while it is open, and the chat it came from.
     pub(crate) zoomed_diagram: Option<ui::markdown::ZoomedDiagram>,
     pub(crate) diagram_session: Option<String>,
@@ -150,6 +155,8 @@ pub struct ChatUi {
     pub(crate) link_scan: std::rc::Rc<std::cell::RefCell<crate::link_previews::LinkScan>>,
     /// Whether this poll's commit animates the chat updates the host brought.
     pub motion: crate::host_motion::HostMotion,
+    /// How long opened chats took to show.
+    pub(crate) opens: crate::client_reports::ChatOpens,
     /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
     pub restore: crate::chat_restore::ChatRestore,
 }
@@ -213,6 +220,13 @@ impl State {
     /// A rail chat row: show the chat's project, then its tab. A stopped chat reopens from its
     /// history on the press (`useChatCardActions`), not on its first keystroke.
     pub fn open_chat(&mut self, session_id: &str) {
+        self.chat_open_asked(session_id);
+        self.show_chat(session_id);
+    }
+
+    /// [`State::open_chat`] for a chat that comes on screen without a press of the user on it: a
+    /// route the page or the browser's history names, a chat that just started.
+    pub(crate) fn show_chat(&mut self, session_id: &str) {
         self.open_stopped_chat(session_id);
         self.leave_ssh_workspace_if_open();
         // The chat opens as a tab: the quick chat view covering the panes closes
