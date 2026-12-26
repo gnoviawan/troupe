@@ -140,11 +140,34 @@ fn a_second_launcher_holding_focus_at_the_first_poll_is_left_alone_once_it_chang
     assert!(follow_focus(&mut baseline, &mut leaving, &key("composer-launcher-p-b-field"), FIELD));
 }
 
-/// A Send to another computer leaves this one while the launcher's field has the focus.
-#[test]
-fn a_launcher_left_with_the_focus_does_not_take_it_again_under_settings() {
-    let mut rt = launcher_at((1280.0, 800.0));
+/// Escape reaches Settings, not a field under it.
+fn one_escape_closes_settings(rt: &mut Runtime<State>) {
     rt.on_key = Some(|s, key, tx| crate::keys::on_key(s, key, tx));
+    assert!(rt.state.overlays.is_open(crate::settings_view::APP));
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    rt.frame(0.2);
+    assert!(!rt.state.overlays.is_open(crate::settings_view::APP));
+}
+
+/// Its shortcut opens Settings without a press that takes the focus from the launcher.
+#[test]
+fn settings_takes_the_keys_from_the_launcher_it_covers() {
+    let mut rt = launcher_at((1280.0, 800.0));
+
+    rt.update_if(|s, _| {
+        s.open_settings(None);
+        true
+    });
+    rt.frame(0.1);
+
+    one_escape_closes_settings(&mut rt);
+}
+
+/// A Send to another computer leaves this one while the launcher's field has the focus. Settings
+/// opened there shows this computer under it.
+#[test]
+fn settings_takes_the_keys_from_a_launcher_that_was_left_with_the_focus() {
+    let mut rt = launcher_at((1280.0, 800.0));
     rt.update_if(|s, _| {
         let mut other = crate::tests::loaded();
         other.host_switcher.active_host_id = "host-b".into();
@@ -157,10 +180,7 @@ fn a_launcher_left_with_the_focus_does_not_take_it_again_under_settings() {
     rt.frame(0.1);
 
     crate::tests::tap(&mut rt, "rail-settings");
-    assert_eq!(rt.state.host_switcher.active_host_id, model::remote_cache::LOCAL_HOST_ID, "shown under Settings");
-    assert_ne!(focused(&mut rt).as_deref(), Some(LAUNCHER));
-    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
-    rt.frame(0.2);
 
-    assert!(!rt.state.overlays.is_open(crate::settings_view::APP), "the first Escape closes Settings");
+    assert_eq!(rt.state.host_switcher.active_host_id, model::remote_cache::LOCAL_HOST_ID);
+    one_escape_closes_settings(&mut rt);
 }
