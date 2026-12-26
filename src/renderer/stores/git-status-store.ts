@@ -264,11 +264,15 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
     }
     diffStatLastFetch.set(key, now)
     trackPath(cwd)
+    const request = startRequest(diffStatRequests, key)
     try {
       const stat = await gitApi.getDiffStat(cwd)
+      if (request.outdated()) return
+      request.brought()
       set((state) => ({ diffStats: { ...state.diffStats, [key]: stat } }))
       patchError(key, 'diffStat', null)
     } catch (error) {
+      if (request.outdated()) return
       patchError(key, 'diffStat', errorMessage(error))
       logFailure('diff stat refresh', key, error)
     }
@@ -508,8 +512,12 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
 
   fetchStashes: async (cwd) => {
     const key = trackPath(cwd)
+    // Stashes are dropped by index: an old list must not replace a newer one.
+    const request = startRequest(stashRequests, key)
     try {
       const stashes = await gitApi.stashList(cwd)
+      if (request.outdated()) return
+      request.brought()
       set((state) => ({
         stashes: { ...state.stashes, [key]: stashes }
       }))
@@ -520,8 +528,11 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
 
   fetchBranches: async (cwd) => {
     const key = trackPath(cwd)
+    const request = startRequest(branchRequests, key)
     try {
       const branches = await gitApi.branchList(cwd)
+      if (request.outdated()) return
+      request.brought()
       set((state) => ({
         branches: { ...state.branches, [key]: branches }
       }))
@@ -551,6 +562,7 @@ export const useGitStatusStore = create<GitStatusState>((set, get) => ({
   stashDrop: async (cwd, index) => {
     assertWritable(cwd)
     await gitApi.stashDrop(cwd, index)
+    outdateReads(stashRequests, cwd)
     await get().fetchStashes(cwd)
   },
 
@@ -633,6 +645,8 @@ async function refreshAfterWrite(get: () => GitStatusState, cwd: string): Promis
 
 /** `refreshAfterWrite` plus stash and branch lists, for writes that move them. */
 async function refreshAfterMutation(get: () => GitStatusState, cwd: string): Promise<void> {
+  outdateReads(stashRequests, cwd)
+  outdateReads(branchRequests, cwd)
   await refreshAfterWrite(get, cwd)
   await get()
     .fetchStashes(cwd)
@@ -679,6 +693,37 @@ efreshStatus (same idea). */
 const statusRequests: Record<string, number> = {}
 
 const DIFF_STAT_MIN_INTERVAL_MS = 30_000
+
+/** The reads of one kind, by working-copy key: how many started, and the newest
+ * that brought a value. */
+type Requests = Map<string, { started: number; brought: number }>
+const diffStatRequests: Requests = new Map()
+const stashRequests: Requests = new Map()
+const branchRequests: Requests = new Map()
+
+/** Starts a read of `key`. An answer is old once a newer read has brought its
+ * value; one that is still out may fail, and then the older answer is the best
+ * there is. */
+function startRequest(requests: Requests, key: string) {
+  const entry = requests.get(key) ?? { started: 0, brought: 0 }
+  requests.set(key, entry)
+  entry.started += 1
+  const token = entry.started
+  return {
+    outdated: () => entry.brought > token,
+    brought: () => {
+      entry.brought = token
+    }
+  }
+}
+
+/** A write changed what they read: the reads started so far are old. Stashes are
+ * dropped by number, so a list from before the write may not come back while
+ * the new one is read. */
+function outdateReads(requests: Requests, cwd: string): void {
+  const entry = requests.get(normalizePath(cwd))
+  if (entry) entry.brought = entry.started + 1
+}
 
 /** Watcher ref-counts, last fetch time and the pending trailing refresh per key
  * for `refreshDiffStat`. Control metadata, kept outside React state. */
@@ -803,6 +848,7 @@ export function resetGitStatusStoreControlForTests(): void {
   for (const key of Object.keys(commitContextRequests)) delete commitContextRequests[key]
   for (const key of Object.keys(knownHeads)) delete knownHeads[key]
   for (const key of Object.keys(statusRequests)) delete statusRequests[key]
+  for (const requests of [diffStatRequests, stashRequests, branchRequests]) requests.clear()
 }
 
 /** Canonical key for `cwd`; records the first display path seen for it so
