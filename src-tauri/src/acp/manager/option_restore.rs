@@ -3,15 +3,18 @@
 //! its effort) back before anyone prompts it, so a host move with no client
 //! watching keeps them too (#3503).
 //!
-//! What decides when the agent asks (its mode, an approval option) is left
-//! alone here: a reopen must never loosen it.
+//! What decides when the agent asks is not loosened here. Its mode is left
+//! alone, and an approval option comes back only where the chat asked more.
+//! What the agent has instead is recorded, for the checks that rely on it.
 
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::*;
-use crate::acp::approval_reach::{is_approval_option, is_mode_id};
+use crate::acp::approval_reach::{
+    is_approval_option, is_mode_id, is_mode_option, surely_asks_more,
+};
 
 /// One option's switch. The chat is open already, so a wedged agent must not
 /// hold the reopen's answer for longer.
@@ -21,11 +24,12 @@ impl AcpManager {
     /// The options the chat ran with, from its history. Read before a reopen:
     /// the new agent's first report replaces them there.
     pub(super) async fn saved_options(&self, session_id: &str) -> Vec<Value> {
-        let Some(persistence) = &self.persistence else {
-            return Vec::new();
-        };
-        let controls = persistence.session_controls(session_id).await;
-        match controls.and_then(|controls| controls.config_options) {
+        let controls = self.controls_of(&SessionId(session_id.to_string())).await;
+        match controls
+            .ok()
+            .flatten()
+            .and_then(|controls| controls.config_options)
+        {
             Some(Value::Array(options)) => options,
             _ => Vec::new(),
         }
@@ -48,12 +52,14 @@ impl AcpManager {
         let Some(mut reported) = outcome.config_options.as_ref().map(|now| json!(now)) else {
             return;
         };
+        self.options_moved(session_id);
         let chat = crate::logging::redact_session_id(&session_id.0);
         let mut restored = 0;
-        // The model first: a switch resets the values that belong to it.
-        let (models, others): (Vec<&Value>, Vec<&Value>) =
-            saved.iter().partition(|option| is_model(option));
-        for option in models.into_iter().chain(others) {
+        // First what makes the agent ask, whatever becomes of the others. Then
+        // the model: a switch resets the values that belong to it.
+        let mut in_order: Vec<&Value> = saved.iter().collect();
+        in_order.sort_by_key(|option| (!decides_approval(option), !is_model(option)));
+        for option in in_order {
             let Some((id, value)) = value_to_set(option, &reported) else {
                 if is_model(option) && !runs_with(option, &reported) {
                     log::info!(
@@ -103,6 +109,73 @@ impl AcpManager {
     }
 }
 
+/// The options `session_id` is recorded with.
+pub(super) async fn recorded_options(
+    persistence: Option<&Arc<SessionPersistence>>,
+    session_id: &str,
+) -> Option<Value> {
+    let persistence = persistence?;
+    let _ = persistence.flush_session(session_id).await;
+    let controls = persistence.last_controls_async(session_id).await;
+    controls.ok().flatten()?.config_options
+}
+
+/// The agent answered a reopen. Where it has other approval options than
+/// `recorded` before, publish them, so that nobody goes by the old ones. The
+/// other options stay as recorded: they come back ([`AcpManager::restore_options`]).
+pub(super) fn publish_approval_options(
+    sinks: &[Arc<dyn EventSink>],
+    agent_id: &AgentId,
+    session_id: &SessionId,
+    recorded: Option<Value>,
+    reported: Option<&[SessionConfigOption]>,
+) {
+    let Some(reported) = reported else {
+        return;
+    };
+    let Some(options) = with_approval_of(&json!(reported), recorded) else {
+        return;
+    };
+    let options = serde_json::from_value(options);
+    let event = ConfigOptionsUpdateEvent {
+        agent_id: agent_id.clone(),
+        session_id: session_id.clone(),
+        config_options: options.unwrap_or_else(|_| reported.to_vec()),
+    };
+    events::fan_out(
+        sinks,
+        Some(session_id.0.as_str()),
+        events::EVENT_CONFIG_OPTIONS_UPDATE,
+        &event,
+    );
+}
+
+/// `recorded` with the approval options of `reported`; `None` when it has them.
+fn with_approval_of(reported: &Value, recorded: Option<Value>) -> Option<Value> {
+    let approval = reported.as_array()?.iter();
+    let approval: Vec<&Value> = approval.filter(|now| decides_approval(now)).collect();
+    let Some(Value::Array(mut options)) = recorded else {
+        return (!approval.is_empty()).then(|| reported.clone());
+    };
+    let mut differs = false;
+    for now in approval {
+        let was = options.iter_mut().find(|was| was["id"] == now["id"]);
+        match was {
+            Some(was) if was["currentValue"] == now["currentValue"] => continue,
+            Some(was) => *was = now.clone(),
+            None => options.push(now.clone()),
+        }
+        differs = true;
+    }
+    differs.then_some(Value::Array(options))
+}
+
+/// Whether `option` decides when the agent asks, and is not its mode.
+fn decides_approval(option: &Value) -> bool {
+    let id = text(option, "id").unwrap_or_default();
+    is_approval_option(id) && !is_mode_id(id) && !is_mode_option(option)
+}
+
 fn text<'a>(option: &'a Value, key: &str) -> Option<&'a str> {
     option.get(key).and_then(Value::as_str)
 }
@@ -139,16 +212,15 @@ fn offers(option: &Value, value: &Value) -> bool {
     })
 }
 
-/// The id and value of `saved` when the agent offers it and runs another.
+/// The id and value of `saved` when the agent offers it and runs another. One
+/// that decides when the agent asks only where it asks more than now.
 fn value_to_set(saved: &Value, reported: &Value) -> Option<(String, Value)> {
     let id = text(saved, "id")?;
     let value = saved.get("currentValue")?;
     let now = find(reported, id)?;
-    let decides_asking = text(saved, "category") == Some("mode")
-        || text(now, "category") == Some("mode")
-        || is_mode_id(id)
-        || is_approval_option(id);
-    (!decides_asking && now.get("currentValue") != Some(value) && offers(now, value))
+    let is_mode = is_mode_option(saved) || is_mode_option(now) || is_mode_id(id);
+    let loosens = is_approval_option(id) && !surely_asks_more(id, value, &now["currentValue"]);
+    (!is_mode && !loosens && now.get("currentValue") != Some(value) && offers(now, value))
         .then(|| (id.to_string(), value.clone()))
 }
 

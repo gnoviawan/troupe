@@ -34,7 +34,10 @@ function listed(kind: 'crew' | 'quick' = 'crew'): SessionIndexEntry {
 const ids = (entries: SessionIndexEntry[]): string[] => entries.map((entry) => entry.id)
 
 /** The index after the open chat's next local save. The host opens it as a quick chat. */
-function savedWhileOpen(sessionIndex: SessionIndexEntry[]): SessionIndexEntry[] {
+function savedWhileOpen(
+  sessionIndex: SessionIndexEntry[],
+  opened: Pick<AcpSession, 'crew'> = {}
+): SessionIndexEntry[] {
   const session = {
     id: 's-ada',
     agentId: 'a1',
@@ -43,7 +46,8 @@ function savedWhileOpen(sessionIndex: SessionIndexEntry[]): SessionIndexEntry[] 
     projectId: '__unassigned__',
     createdAt: NOW,
     status: 'active',
-    kind: 'quick'
+    kind: 'quick',
+    ...opened
   } as unknown as AcpSession
   let written: SessionIndexEntry[] = []
   persistSession(
@@ -80,6 +84,19 @@ describe('a crew member chat in the chat lists', () => {
     expect(ids(refetched)).toEqual(['s-ada'])
     expect(quickSessions(refetched)).toEqual([])
     expect(olderChats(refetched)).toEqual([])
+  })
+
+  it('stays out of both lists when it is used before the first list arrives', () => {
+    const saved = savedWhileOpen([], { crew: true })
+    expect(ids(saved)).toEqual(['s-ada'])
+    expect(quickSessions(saved)).toEqual([])
+    expect(olderChats(saved)).toEqual([])
+    expect(ids(quickSessions(savedWhileOpen([])))).toEqual(['s-ada'])
+  })
+
+  it('is a quick chat again when the member is let go while it is open', () => {
+    const saved = savedWhileOpen([listed('quick')], { crew: true })
+    expect(ids(quickSessions(saved))).toEqual(['s-ada'])
   })
 
   it('becomes a quick chat once the host lists it as one', () => {

@@ -7,6 +7,7 @@ use model::remote_access::{Lamp, copy};
 use rune::{Align, El, Side, col, el, row, text};
 use theme::Tokens;
 use troupe_protocol::ws::DeviceAccess;
+use ui::ThinBar as _;
 use ui::paint::shadows;
 use ui::type_::{TEXT_SM, TEXT_SM_SEMIBOLD, TEXT_XS, TEXT_XS_MEDIUM, mono};
 use ui::{Button, ButtonSize, ButtonVariant, CountBadge, Spinner};
@@ -244,7 +245,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .child(header(t, &m))
         .child(share_section(s, t, &m))
         .child(crate::remote_access_popover_open_view::open_section(s, t, &m, phone, &mut menus))
-        .child(footer(t));
+        .child(footer(t))
+        .thin_bar(t);
     let surface = col()
         .key("remote-popover")
         .role("dialog")
@@ -257,6 +259,8 @@ pub(crate) fn overlay(s: &State, t: &'static Tokens, phone: bool, window_h: f32,
         .focus_return(BUTTON);
     let surface = ui::overlay::modal(shadows(surface, &t.shadows.elevation_md), true, |s: &mut State| s.close_remote_popover());
     // Radix's `sideOffset` of 4 beside the strip button.
-    layer.push(surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round());
+    let surface = surface.anchored(BUTTON, Side::Left, Align::End, 4.0).anchored_round();
+    let corner = ui::overlay::OverlayMotion::Popper { anchor: rune::Vec2::new(1.0, 1.0) };
+    layer.push(ui::overlay::animate(surface, corner, t));
     layer.extend(menus);
 }

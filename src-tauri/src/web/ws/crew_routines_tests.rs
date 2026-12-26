@@ -804,3 +804,27 @@ async fn a_new_name_waits_until_the_routines_can_be_read() {
     let routines = &delta.delta_value().unwrap()["routines"];
     assert_eq!(routines[0]["proposedBy"], "Nadia");
 }
+
+/// The change of a routine has no other event, so the delta must not be lost,
+/// and an empty list would tell the watchers that every routine is gone.
+#[tokio::test]
+async fn a_changed_routine_waits_until_the_routines_can_be_read() {
+    let mut host = watched_routine("rt-changed").await;
+    let store = host.service.engine().store();
+    tokio::time::pause();
+    let id = MemberId::parse("rt-changed").unwrap();
+    host.service
+        .create_routine(&id, hourly("Report", "hi"))
+        .unwrap();
+    store.raw_sql("ALTER TABLE automation RENAME TO unread;");
+    tokio::time::sleep(Duration::from_millis(1_500)).await;
+    assert!(host.out.try_recv().is_err(), "nothing was read");
+
+    store.raw_sql("ALTER TABLE unread RENAME TO automation;");
+    tokio::time::sleep(routine_watch::LOOKUP_RETRY * 2).await;
+    let Ok(Outbound::Watch(delta)) = host.out.try_recv() else {
+        panic!("a delta for the new routine");
+    };
+    let routines = &delta.delta_value().unwrap()["routines"];
+    assert_eq!(routines.as_array().unwrap().len(), 2);
+}

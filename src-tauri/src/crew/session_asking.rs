@@ -15,34 +15,90 @@ use super::asking::switch;
 use super::chat_modes::{decide, Modes, Needs};
 use crate::acp::approval_reach::{option_that_never_asks, rating, registry_id, ASKS};
 use crate::acp::config::{AgentId, SessionId};
+use crate::acp::manager::AskRules;
 use crate::acp::AcpManager;
 
 /// Put `session` of the sub-agent `agent` in a mode that asks, or else in the
 /// one that acts least on its own. A mode of its profile stays if it asks. The
-/// error says why it cannot be: also when it never asks in any mode.
+/// error says why it cannot be: also when it never asks in any mode, or when
+/// what its user allowed in settings files runs unasked.
 pub(crate) async fn ask_first(
     acp: &AcpManager,
     agent: &AgentId,
     session: &SessionId,
 ) -> Result<(), String> {
-    let asking = set_mode_that_asks(acp, agent, session, Needs::AskingGroup, |_| true);
+    let asking = async {
+        let modes = modes_that_may_ask(acp, agent, session).await?;
+        has_ask_rules(acp, agent, session).await?;
+        set_mode_that_asks(acp, agent, session, &modes, Needs::AskingGroup, |_| true).await
+    };
     asking.await.map(drop).map_err(|why| {
         log::warn!("[crew-asking] a sub-agent of a group that asks first does not run");
         format!("this work has to ask first, but {why}")
     })
 }
 
+/// A session of an ordinary run is not reopened for work that has to ask: a new
+/// sub-agent starts with the rules that make it ask.
+async fn has_ask_rules(
+    acp: &AcpManager,
+    agent: &AgentId,
+    session: &SessionId,
+) -> Result<(), String> {
+    match acp.ask_rules_of(agent, session).await {
+        Ok(None | Some(AskRules::All)) => Ok(()),
+        Ok(Some(_)) => {
+            Err("this sub-agent was started for work that need not; start a new one".to_string())
+        }
+        Err(_) => Err("its agent does not answer".to_string()),
+    }
+}
+
 /// Put the headless `session` of `agent` in the best mode that asks about
 /// everything, whatever mode it started in. One that asks about some things
 /// only, or that the host does not know, will not do. The error says why it
 /// cannot be. Answers the mode when the agent only answers in it.
+///
+/// It needs no [`AskRules`]: a headless session of Claude loads no settings file
+/// of the user and has only the tools it may use, so nothing the user allowed
+/// there can run unasked.
 pub(crate) async fn ask_about_all(
     acp: &AcpManager,
     agent: &AgentId,
     session: &SessionId,
 ) -> Result<Option<String>, String> {
     let asks = |reach: Option<u8>| reach == Some(ASKS);
-    set_mode_that_asks(acp, agent, session, Needs::Own { asks: true }, asks).await
+    let modes = modes_that_may_ask(acp, agent, session).await?;
+    set_mode_that_asks(acp, agent, session, &modes, Needs::Own { asks: true }, asks).await
+}
+
+/// What the agent reports about `session` now, unless an option there turns
+/// every question off.
+async fn modes_that_may_ask(
+    acp: &AcpManager,
+    agent: &AgentId,
+    session: &SessionId,
+) -> Result<Modes, String> {
+    let controls = acp.reported_controls(agent, session.clone()).await;
+    let controls = controls.ok().flatten().ok_or_else(unreadable)?;
+    let kind = acp.agent_config_id(agent).unwrap_or_default();
+    let modes = Modes::read(
+        registry_id(&kind),
+        controls.modes.as_ref(),
+        controls.options.as_ref(),
+    );
+    match &modes.never_asks {
+        Some(option) => Err(never_asks(option)),
+        None => Ok(modes),
+    }
+}
+
+fn unreadable() -> String {
+    "the modes of the agent could not be read".to_string()
+}
+
+fn never_asks(option: &str) -> String {
+    format!("the option {option} turns every question off")
 }
 
 /// `will_do` tells for the reach of a mode, `None` when it is not known,
@@ -52,25 +108,13 @@ async fn set_mode_that_asks(
     acp: &AcpManager,
     agent: &AgentId,
     session: &SessionId,
+    modes: &Modes,
     needs: Needs,
     will_do: impl Fn(Option<u8>) -> bool,
 ) -> Result<Option<String>, String> {
-    let unreadable = || "the modes of the agent could not be read".to_string();
     let no_mode =
         || "this agent has no mode that asks before it acts; use another agent".to_string();
-    let never_asks = |option: &str| format!("the option {option} turns every question off");
-    let controls = acp.reported_controls(agent, session.clone()).await;
-    let controls = controls.ok().flatten().ok_or_else(unreadable)?;
-    let kind = acp.agent_config_id(agent).unwrap_or_default();
-    let modes = Modes::read(
-        registry_id(&kind),
-        controls.modes.as_ref(),
-        controls.options.as_ref(),
-    );
-    if let Some(option) = &modes.never_asks {
-        return Err(never_asks(option));
-    }
-    let decision = decide(&modes, None, None, needs, true).map_err(|_| no_mode())?;
+    let decision = decide(modes, None, None, needs, true).map_err(|_| no_mode())?;
     let Some(mode) = decision.mode else {
         // It offers none the host knows, as for a member.
         return (modes.is_empty() || will_do(None))
@@ -80,7 +124,7 @@ async fn set_mode_that_asks(
     if !will_do(modes.reach(&mode)) {
         return Err(no_mode());
     }
-    let now = switch(acp, agent, session, &modes, &mode, true)
+    let now = switch(acp, agent, session, modes, &mode, true)
         .await
         .map_err(|_| format!("the agent did not switch to its {mode} mode"))?;
     match option_after_switch(acp, agent, session).await {

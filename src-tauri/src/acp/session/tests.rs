@@ -102,6 +102,19 @@ fn cancel_keeps_session_active_until_finish() {
 }
 
 #[test]
+fn a_turn_ends_only_itself() {
+    let mut state = DriverState::new();
+    let old = state.try_begin_turn("sess-1").expect("turn starts").number;
+    // A forced close, then the next turn.
+    let _ = state.finish_turn("sess-1");
+    let next = state.try_begin_turn("sess-1").expect("turn starts").number;
+    assert!(state.finish_own_turn("sess-1", old).is_none());
+    assert!(state.is_turn_active("sess-1"));
+    assert!(state.finish_own_turn("sess-1", next).is_some());
+    assert!(!state.is_turn_active("sess-1"));
+}
+
+#[test]
 fn ephemeral_sessions_are_authoritative_and_disposed_with_roots() {
     let mut state = DriverState::new();
     state.set_session_root("temp".to_string(), PathBuf::from("/tmp/ws"));
@@ -434,10 +447,36 @@ fn activity_reports_turns_and_stamps_the_clock() {
     drop(handles);
 }
 
+/// A session is either in a turn or closed by the host, never both: a prompt
+/// that was accepted is not cut off, and one that comes later is refused.
+#[test]
+fn a_close_of_an_idle_session_and_a_turn_shut_each_other_out() {
+    let state = Arc::new(Mutex::new(DriverState::new()));
+    let close = || ClosingReservation::of_idle(state.clone(), "sess-1".to_string());
+    let turn = state.lock().try_begin_turn("sess-1").expect("turn starts");
+    assert_eq!(close().err(), Some("a turn runs there"));
+    let _ = state.lock().finish_turn("sess-1");
+    drop(turn);
+
+    let closing = close().expect("idle now");
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    let reopen = state.lock().try_begin_reopen_reservation("sess-1");
+    assert_eq!(reopen, Err(ReopenRefused::Closing));
+    assert_eq!(close().err(), Some("it is already closing"));
+    let other = state.lock().try_begin_turn("sess-2");
+    assert!(other.is_some(), "another chat");
+
+    // A close by the user that fails meanwhile frees nothing.
+    drop(ClosingReservation::new(state.clone(), "sess-1".to_string()));
+    assert!(state.lock().try_begin_turn("sess-1").is_none());
+    drop(closing);
+    assert!(state.lock().try_begin_turn("sess-1").is_some());
+}
+
 #[test]
 fn reopens_and_running_terminals_are_evidence() {
     let mut state = DriverState::new();
-    assert!(state.try_begin_reopen_reservation("sess-1"));
+    assert_eq!(state.try_begin_reopen_reservation("sess-1"), Ok(()));
     assert_eq!(state.activity(0).reopens_in_flight, 1);
     assert!(state.activity(0).has_evidence());
     state.finish_reopen_reservation("sess-1");

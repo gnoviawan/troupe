@@ -103,6 +103,7 @@ vi.mock('@/lib/web-tab-session', () => ({
 
 import { useBrowserControlStore } from '@/stores/browser-control-store'
 import { useAcpStore } from './index'
+import { syncPendingPrompts } from './pending-permission-sync'
 
 const TICKET_ID = 'host:3f1c0f3e-8a51-4c4e-9a52-0d0f3b1f6a10'
 
@@ -253,6 +254,39 @@ describe('respondBrowserConsent', () => {
       )
     )
     expect(useAcpStore.getState().pendingBrowserConsents[TICKET_ID]).toBeDefined()
+  })
+
+  it('leaves a ticket gone that the host closed before the answer was lost', async () => {
+    let lose: (error: Error) => void = () => {}
+    mockAnswerBrowserConsent.mockReturnValue(new Promise((_, reject) => (lose = reject)))
+    arrive()
+    useAcpStore.getState().respondBrowserConsent(TICKET_ID, 'deny')
+    useAcpStore.getState()._onBrowserTicketClosed({
+      sessionId: 'sess-1',
+      requestId: TICKET_ID,
+      outcome: 'deny'
+    })
+    lose(new Error('closed'))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useAcpStore.getState().pendingBrowserConsents[TICKET_ID]).toBeUndefined()
+    expect(mockToastError).not.toHaveBeenCalled()
+  })
+
+  it('restores a refused ticket although the host list of approvals leaves it out', async () => {
+    let finish: (result: string) => void = () => {}
+    mockAnswerBrowserConsent.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    arrive()
+    useAcpStore.getState().respondBrowserConsent(TICKET_ID, 'deny')
+    syncPendingPrompts(useAcpStore.getState, useAcpStore.setState, 'sess-1', {
+      permissions: [],
+      questions: null,
+      elicitations: null,
+      mcpInstalls: null
+    })
+    finish('refused')
+    await vi.waitFor(() =>
+      expect(useAcpStore.getState().pendingBrowserConsents[TICKET_ID]).toBeDefined()
+    )
   })
 
   it('lets a ticket answered elsewhere stay gone', async () => {

@@ -1,7 +1,7 @@
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use serde_json::{json, Value};
 
-use super::value_to_set;
+use super::{value_to_set, with_approval_of};
 use crate::acp::claude_limit::real_loop_tests::{
     actions, eventually, has_config_dir_chunk, texts, Host, OpenChat,
 };
@@ -179,7 +179,7 @@ async fn a_prompt_during_the_restore_waits_for_it() {
 }
 
 #[test]
-fn only_an_offered_value_that_does_not_decide_when_the_agent_asks_is_set() {
+fn only_an_offered_value_that_does_not_loosen_when_the_agent_asks_is_set() {
     let option = |id: &str, category: &str, value: Value| {
         json!({"id": id, "category": category, "currentValue": value, "options": [
             {"value": "a"}, {"name": "More", "options": [{"value": "b"}]},
@@ -200,6 +200,51 @@ fn only_an_offered_value_that_does_not_decide_when_the_agent_asks_is_set() {
     }
     let approve = |value: bool| option("auto_approve", "", json!(value));
     assert_eq!(set(approve(true), approve(false)), None);
+    assert_eq!(set(approve(false), approve(true)), Some(json!(false)));
+    let policy = |value: &str, now: &str| {
+        let offered = json!([{"value": value}, {"value": now}]);
+        let option = |value: &str| json!({"id": "approval_policy", "currentValue": value, "options": offered});
+        set(option(value), option(now)).is_some()
+    };
+    assert!(policy("untrusted", "never") && policy("on-failure", "never"));
+    assert!(policy("untrusted", "new-one"), "nothing asks more");
+    assert!(!policy("never", "untrusted") && !policy("new-one", "never"));
+    assert!(!policy("on-failure", "new-one"), "which may ask more");
     let fast = |value: bool| option("fast", "", json!(value));
     assert_eq!(set(fast(true), fast(false)), Some(json!(true)));
+}
+
+/// Only a difference there is news. The rest stays as recorded, also the mode,
+/// which the agent starts anew in one of its own.
+#[test]
+fn a_reopened_agent_is_recorded_with_its_own_approval_options() {
+    let options = |mode: &str, effort: &str, approve: Option<bool>| {
+        let mut options = vec![
+            json!({"id": "mode", "category": "mode", "currentValue": mode}),
+            json!({"id": "effort", "currentValue": effort}),
+        ];
+        options.extend(approve.map(|on| json!({"id": "auto_approve", "currentValue": on})));
+        json!(options)
+    };
+    let recorded = |approve| Some(options("plan", "high", approve));
+    let reported = |approve| options("act", "low", approve);
+    let kept = |approve| Some(options("plan", "high", Some(approve)));
+    assert_eq!(with_approval_of(&reported(None), recorded(None)), None);
+    assert_eq!(
+        with_approval_of(&reported(Some(true)), recorded(Some(true))),
+        None
+    );
+    for was in [Some(false), None] {
+        assert_eq!(
+            with_approval_of(&reported(Some(true)), recorded(was)),
+            kept(true)
+        );
+    }
+    assert_eq!(
+        with_approval_of(&reported(Some(false)), recorded(Some(true))),
+        kept(false)
+    );
+    let all = reported(Some(true));
+    assert_eq!(with_approval_of(&all, None), Some(all.clone()));
+    assert_eq!(with_approval_of(&reported(None), None), None);
 }

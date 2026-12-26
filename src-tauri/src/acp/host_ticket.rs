@@ -336,6 +336,11 @@ enum TicketKind {
 
 struct Pending {
     session_id: String,
+    /// Raise order: a session's requests are listed oldest first.
+    order: u64,
+    /// The `permission_request` payload as published, for a client that
+    /// subscribes while the ticket is open.
+    request: Value,
     kind: TicketKind,
     options: &'static [ConsentOption],
     shown_at: Instant,
@@ -345,10 +350,36 @@ struct Pending {
 #[derive(Default)]
 struct State {
     pending: HashMap<String, Pending>,
+    raised: u64,
     resolved: VecDeque<String>,
 }
 
 impl State {
+    fn raise(
+        &mut self,
+        id: String,
+        session_id: String,
+        kind: TicketKind,
+        options: &'static [ConsentOption],
+        request: Value,
+    ) -> oneshot::Receiver<TicketOutcome> {
+        let (tx, rx) = oneshot::channel();
+        self.raised += 1;
+        self.pending.insert(
+            id,
+            Pending {
+                session_id,
+                order: self.raised,
+                request,
+                kind,
+                options,
+                shown_at: Instant::now(),
+                tx,
+            },
+        );
+        rx
+    }
+
     fn close(&mut self, id: &str) -> Option<Pending> {
         let pending = self.pending.remove(id)?;
         if self.resolved.len() == RESOLVED_MEMORY {
@@ -407,6 +438,21 @@ impl HostTickets {
 
     pub fn is_pending(&self, request_id: &str) -> bool {
         self.state.lock().pending.contains_key(request_id)
+    }
+
+    /// The `permission_request` payloads of a session's open tickets, oldest
+    /// first. A ticket is listed before its event goes out and leaves the
+    /// list before its close event does.
+    #[must_use]
+    pub fn pending_requests(&self, session_id: &str) -> Vec<Value> {
+        let state = self.state.lock();
+        let mut open: Vec<&Pending> = state
+            .pending
+            .values()
+            .filter(|pending| pending.session_id == session_id)
+            .collect();
+        open.sort_by_key(|pending| pending.order);
+        open.into_iter().map(|pending| pending.request.clone()).collect()
     }
 
     /// Answer a ticket. `option_id: None` denies.
@@ -505,25 +551,25 @@ impl PermissionRequest for HostTickets {
             return Box::pin(async { TicketOutcome::Unattended });
         }
         let id = ticket.id.as_str().to_string();
-        let (tx, rx) = oneshot::channel();
-        self.state.lock().pending.insert(
+        let request = request_payload(&ticket);
+        let rx = self.state.lock().raise(
             id.clone(),
-            Pending {
-                session_id: session.clone(),
-                kind: TicketKind::Browser,
-                options: ticket.options,
-                shown_at: Instant::now(),
-                tx,
-            },
+            session.clone(),
+            TicketKind::Browser,
+            ticket.options,
+            request.clone(),
         );
         crate::acp::events::fan_out(
             &self.sinks,
             Some(&session),
             EVENT_PERMISSION_REQUEST,
-            &request_payload(&ticket),
+            &request,
         );
+        // Made here, not in the future: a call dropped before its first poll
+        // closes its ticket too.
+        let guard = Withdraw { tickets: self, id };
         Box::pin(async move {
-            let guard = Withdraw { tickets: self, id };
+            let guard = guard;
             match tokio::time::timeout(wait, rx).await {
                 Ok(Ok(outcome)) => outcome,
                 Ok(Err(_)) => TicketOutcome::Cancelled,
@@ -659,22 +705,19 @@ impl HostTickets {
             return Box::pin(async { TicketOutcome::Unattended });
         }
         let id = ticket.id.as_str().to_string();
-        let (tx, rx) = oneshot::channel();
-        self.state.lock().pending.insert(
+        let request = comu_request_payload(&ticket);
+        let rx = self.state.lock().raise(
             id.clone(),
-            Pending {
-                session_id: session.clone(),
-                kind: TicketKind::Comu,
-                options: ticket.options,
-                shown_at: Instant::now(),
-                tx,
-            },
+            session.clone(),
+            TicketKind::Comu,
+            ticket.options,
+            request.clone(),
         );
         crate::acp::events::fan_out(
             &self.sinks,
             Some(&session),
             EVENT_PERMISSION_REQUEST,
-            &comu_request_payload(&ticket),
+            &request,
         );
         let guard = Withdraw { tickets: self, id };
         Box::pin(async move {
@@ -714,3 +757,7 @@ pub fn is_host_ticket_id(request_id: &str) -> bool {
 #[cfg(test)]
 #[path = "host_ticket_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "host_ticket_props_tests.rs"]
+mod props_tests;

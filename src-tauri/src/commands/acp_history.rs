@@ -94,7 +94,8 @@ pub async fn acp_history_get(
         return Ok(IpcResult::success(None));
     };
     match persistence.session_payload_async(&session_id).await {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            crate::crew::listing::mark_opened(&persistence, &mut payload);
             log::info!("[acp-history] get success session_id={}", log_session_id);
             let value = serde_json::to_value(&payload).map_err(|error| error.to_string())?;
             Ok(IpcResult::success(Some(value)))
@@ -147,7 +148,8 @@ pub async fn acp_history_get_tail(
         .session_payload_tail_async(&session_id, limit)
         .await
     {
-        Ok(payload) => {
+        Ok(mut payload) => {
+            crate::crew::listing::mark_opened(&persistence, &mut payload);
             log::info!(
                 "[acp-history] get_tail success session_id={} messages={}",
                 log_session_id,

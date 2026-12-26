@@ -24,6 +24,9 @@ pub(crate) enum FakeTurn {
     /// fails (connection shutting down): the `error` terminator closes the
     /// published `user_prompt` and the caller gets a spawn error.
     SpawnFail,
+    /// The driver refuses the prompt as busy while no turn runs, as it does
+    /// for a chat that is being closed.
+    Refuse,
     /// The turn runs until `release` fires (`end_turn`) or the prompt is
     /// cancelled (`cancelled`); `entered` fires when the turn is accepted.
     Hold {
@@ -164,7 +167,13 @@ impl FakeDriver {
         accepted: oneshot::Sender<Result<(), String>>,
         reply: oneshot::Sender<Result<StopReason, String>>,
     ) {
-        let handles = self.state.lock().try_begin_turn(&session_id.0);
+        let refuses = matches!(self.turns.lock().front(), Some(FakeTurn::Refuse));
+        let handles = if refuses {
+            self.turns.lock().pop_front();
+            None
+        } else {
+            self.state.lock().try_begin_turn(&session_id.0)
+        };
         let Some(handles) = handles else {
             let error = format!("ACP_TURN_IN_PROGRESS: session {}", session_id.0);
             let _ = accepted.send(Err(error.clone()));
@@ -253,7 +262,9 @@ impl FakeDriver {
                     message: "turn idle timeout: no agent activity".to_string(),
                 }
                 .into()),
-                FakeTurn::SpawnFail => unreachable!("handled before the turn task starts"),
+                FakeTurn::SpawnFail | FakeTurn::Refuse => {
+                    unreachable!("handled before the turn task starts")
+                }
                 FakeTurn::Crash => {
                     emit_crash_terminators(&state, &sinks, &agent_id);
                     return;

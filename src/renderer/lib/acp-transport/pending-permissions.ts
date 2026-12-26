@@ -18,11 +18,19 @@ export interface ComuSessionState {
   seq: number
 }
 
+/**
+ * One of the host's own browser or Computer Use requests (`host:<uuid>`). It
+ * rides the `permission_request` event, without an agent id.
+ */
+export type HostConsentRequest = PermissionRequestEvent
+
 export interface PendingPrompts {
   permissions: PermissionRequestEvent[] | null
   questions: AskUserQuestionEvent[] | null
   elicitations: ElicitationRequestEvent[] | null
   mcpInstalls: McpInstallRequestEvent[] | null
+  /** Absent from a host that doesn't list them. */
+  consents?: HostConsentRequest[]
   comuState?: ComuSessionState | null
 }
 
@@ -50,6 +58,12 @@ function ofSession(value: unknown, sessionId: string): value is Fields {
 
 function isPermissionRequest(value: unknown, sessionId: string): value is PermissionRequestEvent {
   return ofSession(value, sessionId) && isId(value.requestId) && Array.isArray(value.options)
+}
+
+function isHostConsent(value: unknown, sessionId: string): value is HostConsentRequest {
+  if (!value || typeof value !== 'object') return false
+  const fields = value as Fields
+  return fields.sessionId === sessionId && isHostTicket(value) && Array.isArray(fields.options)
 }
 
 function isQuestionRequest(value: unknown, sessionId: string): value is AskUserQuestionEvent {
@@ -106,23 +120,25 @@ function readComuState(reply: unknown): ComuSessionState | null {
 
 /**
  * The reply's `pendingPermissions`, `pendingQuestions`, `pendingElicitations`,
- * `pendingMcpInstalls`, and `comuState` for `sessionId`. An absent key reads as
+ * `pendingMcpInstalls`, `pendingConsents`, and `comuState` for `sessionId`. An absent key reads as
  * `null`; malformed entries and entries of another session are skipped.
  */
 export function readPendingPrompts(sessionId: string, reply: unknown): PendingPrompts {
   const comuState = readComuState(reply)
+  const consents = readList(reply, 'pendingConsents', sessionId, isHostConsent)
   return {
     permissions: readList(reply, 'pendingPermissions', sessionId, isPermissionRequest),
     questions: readList(reply, 'pendingQuestions', sessionId, isQuestionRequest),
     elicitations: readList(reply, 'pendingElicitations', sessionId, isElicitationRequest),
     mcpInstalls: readList(reply, 'pendingMcpInstalls', sessionId, isMcpInstallRequest),
+    ...(consents ? { consents } : {}),
     ...(comuState ? { comuState } : {})
   }
 }
 
 /** Counts of the non-empty lists for a log line (`1 permissions, 2 elicitations`), or `''`. */
 export function pendingPromptCounts(prompts: PendingPrompts): string {
-  return (['permissions', 'questions', 'elicitations', 'mcpInstalls'] as const)
+  return (['permissions', 'questions', 'elicitations', 'mcpInstalls', 'consents'] as const)
     .filter((kind) => (prompts[kind]?.length ?? 0) > 0)
     .map((kind) => `${prompts[kind]?.length} ${kind}`)
     .join(', ')
@@ -131,7 +147,7 @@ export function pendingPromptCounts(prompts: PendingPrompts): string {
 /**
  * Host consent tickets (`host:<uuid>`, `HOST_TICKET_PREFIX` in
  * `browser-consent-api.ts`, which imports this transport) ride
- * `permission_request` too but are never in the pending list.
+ * `permission_request` too but have a pending list of their own.
  */
 const HOST_TICKET_PREFIX = 'host:'
 

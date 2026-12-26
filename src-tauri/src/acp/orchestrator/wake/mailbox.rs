@@ -2,6 +2,7 @@
 //! flight, what the parent already read, the wake streak and the retries.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use parking_lot::Mutex;
 
@@ -13,8 +14,8 @@ use crate::crew::rooms::WorkFor;
 pub(crate) type ForWhom = HashMap<String, WorkFor>;
 
 /// First delay of the retry that re-attempts a wake the root chat could not
-/// take (no live agent owns it, or the prompt was refused for a reason other
-/// than a running turn); it doubles up to [`MAX_RETRY_DELAY`].
+/// take (no live agent owns it, or the prompt was refused); it doubles up to
+/// [`MAX_RETRY_DELAY`].
 const FIRST_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(5);
 const MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
 /// Retries before a chat waits for its next prompt to flush (about 40 min).
@@ -63,8 +64,8 @@ struct RootMailbox {
     streak_epoch: u64,
     /// Ensures the loop-guard warning is logged once per streak saturation.
     limit_logged: bool,
-    /// A retry timer is pending for this chat.
-    retry_armed: bool,
+    /// The id of the retry timer that is pending for this chat.
+    retry: Option<u64>,
     /// Retries since the last accepted prompt on this chat.
     retries: u32,
 }
@@ -81,7 +82,7 @@ impl RootMailbox {
             streak: 0,
             streak_epoch: 0,
             limit_logged: false,
-            retry_armed: false,
+            retry: None,
             retries: 0,
         }
     }
@@ -165,6 +166,15 @@ pub(crate) struct TakenBatch {
 #[derive(Default)]
 pub(crate) struct WakeRegistry {
     mailboxes: Mutex<HashMap<String, RootMailbox>>,
+    /// Id of the next retry timer.
+    next_retry: AtomicU64,
+}
+
+/// A retry timer to start.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Retry {
+    pub(crate) id: u64,
+    pub(crate) delay: std::time::Duration,
 }
 
 impl WakeRegistry {
@@ -451,26 +461,35 @@ impl WakeRegistry {
     }
 
     /// Arm a retry for `root` when notices are pending and no retry timer is
-    /// pending. Returns the delay to wait, or `None` when nothing is pending,
+    /// pending. Returns the timer to start, or `None` when nothing is pending,
     /// a timer is already pending, or the retries ran out.
-    pub(crate) fn arm_retry(&self, root: &str) -> Option<std::time::Duration> {
+    pub(crate) fn arm_retry(&self, root: &str) -> Option<Retry> {
         let mut mailboxes = self.mailboxes.lock();
         let mailbox = mailboxes.get_mut(root)?;
-        if mailbox.pending.is_empty() || mailbox.retry_armed || mailbox.retries >= MAX_RETRIES {
+        if mailbox.pending.is_empty() || mailbox.retry.is_some() || mailbox.retries >= MAX_RETRIES {
             return None;
         }
         let delay = FIRST_RETRY_DELAY
             .saturating_mul(1 << mailbox.retries.min(4))
             .min(MAX_RETRY_DELAY);
         mailbox.retries += 1;
-        mailbox.retry_armed = true;
-        Some(delay)
+        let id = self.next_retry.fetch_add(1, Ordering::Relaxed);
+        mailbox.retry = Some(id);
+        Some(Retry { id, delay })
     }
 
-    /// The retry timer of `root` fired.
-    pub(crate) fn disarm_retry(&self, root: &str) {
+    /// The retry timer `id` of `root` fired. Returns whether it still counts.
+    pub(crate) fn disarm_retry(&self, root: &str, id: u64) -> bool {
+        let mut mailboxes = self.mailboxes.lock();
+        let mailbox = mailboxes.get_mut(root);
+        mailbox.is_some_and(|mailbox| mailbox.retry.take_if(|armed| *armed == id).is_some())
+    }
+
+    /// Someone stopped a wake of `root`: the retry timer that is pending from
+    /// an earlier refusal no longer counts.
+    pub(crate) fn cancel_retry(&self, root: &str) {
         if let Some(mailbox) = self.mailboxes.lock().get_mut(root) {
-            mailbox.retry_armed = false;
+            mailbox.retry = None;
         }
     }
 

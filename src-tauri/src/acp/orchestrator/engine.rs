@@ -358,6 +358,10 @@ impl OrchestratorEngine {
         requested: Option<RunId>,
     ) -> Result<Reservation, StartError> {
         let mut ledger = self.ledger.lock();
+        let parent = checks.parent_run.as_ref();
+        if parent.is_some_and(|parent| ledger.is_stopped(parent)) {
+            return Err(StartError::CallerStopped);
+        }
         let max = checks.settings.max_running;
         if ledger.occupied_of_root(&checks.root) >= max as usize {
             return Err(StartError::Capacity { max });
@@ -386,6 +390,7 @@ impl OrchestratorEngine {
             Starting {
                 root: checks.root.clone(),
                 parent_agent: checks.parent_agent.clone(),
+                parent_run: checks.parent_run.clone(),
                 cancel: cancel.clone(),
             },
         );
@@ -863,7 +868,7 @@ impl crate::acp::manager::ParentActivitySource for OrchestratorEngine {
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
-mod engine_tests;
+pub(super) mod engine_tests;
 
 #[cfg(test)]
 pub(crate) use engine_tests::engine_with_installed;

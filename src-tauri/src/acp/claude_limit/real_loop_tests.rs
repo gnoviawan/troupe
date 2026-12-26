@@ -168,7 +168,7 @@ impl Host {
         self.dir.path().join("state")
     }
 
-    async fn open_chat(&self) -> OpenChat {
+    pub(crate) async fn open_chat(&self) -> OpenChat {
         self.open_chat_with(&[]).await
     }
 

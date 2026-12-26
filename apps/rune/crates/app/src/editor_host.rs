@@ -53,6 +53,9 @@ pub struct EditorHost {
     /// Every write sent: its path, text and precondition.
     #[cfg(test)]
     pub(crate) writes: Vec<(String, String, Option<String>)>,
+    /// Every file read sent.
+    #[cfg(test)]
+    pub(crate) reads: Vec<String>,
 }
 
 /// An explorer rename of `from`, which moves the files at or under it: it is sent once no
@@ -261,6 +264,8 @@ impl State {
         for effect in std::mem::take(&mut self.session.editors.effects) {
             match effect {
                 Effect::Read { path } => {
+                    #[cfg(test)]
+                    self.session.editor_host.reads.push(path.clone());
                     let url = format!("/fs/read?path={}", ui::composer::encode_query(&path));
                     match &mut self.session.host {
                         Some(host) => host.fetch(url, Fetch::FileRead(path)),

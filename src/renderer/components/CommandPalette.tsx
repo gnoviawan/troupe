@@ -1,4 +1,3 @@
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { CommandPaletteChats } from '@/components/CommandPaletteChats'
 import { CommandPaletteQuickChats } from '@/components/CommandPaletteQuickChats'
@@ -138,7 +137,7 @@ export function CommandPalette({
   getShortcutLabel,
   getProjectShortcutLabel,
   chatsProject
-}: CommandPaletteProps): React.JSX.Element {
+}: CommandPaletteProps): React.JSX.Element | null {
   const [query, setQuery] = useState('')
   const recentCommandIds = useRecentCommandIds()
   const saveRecentCommand = useSaveRecentCommand()
@@ -149,7 +148,6 @@ export function CommandPalette({
   // offers no visible close. Mobile repositions to the lower third, hides the
   // kbd hints, and renders a touch-sized close button. Desktop unchanged.
   const isMobile = useMobileWebShell()
-  const reducedMotion = useReducedMotion() ?? false
   const commands: CommandDef[] = useMemo(
     () => [
       ...(onAddTerminal
@@ -567,136 +565,122 @@ export function CommandPalette({
     )
   }
 
+  // At once, with no fade: it is opened from the keyboard all day.
+  if (!isOpen) return null
+
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className={cn(
-            'fixed inset-0 z-[60] flex flex-col items-center bg-overlay/40 backdrop-blur-sm',
-            // Story 11 (QA F9): mobile anchor is the lower third (thumb
-            // zone) instead of the desktop pt-[7vh] top anchor, honoring safe
-            // areas and lifting above the iOS on-screen keyboard.
-            isMobile
-              ? 'justify-end pt-[max(1rem,env(safe-area-inset-top,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pb-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--termul-keyboard-height,0px))]'
-              : 'pt-[7vh]'
-          )}
-          onClick={onClose}
-        >
-          <motion.div
-            initial={
-              reducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, transform: `translateY(${isMobile ? 8 : -8}px) scale(0.97)` }
-            }
-            animate={
-              reducedMotion ? { opacity: 1 } : { opacity: 1, transform: 'translateY(0px) scale(1)' }
-            }
-            exit={
-              reducedMotion
-                ? { opacity: 0 }
-                : { opacity: 0, transform: `translateY(${isMobile ? 8 : -8}px) scale(0.97)` }
-            }
-            transition={{ duration: reducedMotion ? 0 : 0.15 }}
-            className={cn(
-              'w-full max-w-[100vw] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl md:max-w-xl',
-              isMobile && 'flex max-h-full flex-col'
-            )}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Command
-              className={cn(
-                '[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground',
-                isMobile && 'min-h-0 flex-1'
-              )}
-              shouldFilter={true}
-            >
-              <div className="relative shrink-0">
-                <CommandInput
-                  ref={inputRef}
-                  placeholder={
-                    chatsProject
-                      ? 'Search commands, projects, chats, settings…'
-                      : 'Search commands, projects, settings…'
-                  }
-                  value={query}
-                  onValueChange={setQuery}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  enterKeyHint="search"
-                  className={cn('h-12 py-2 text-sm', isMobile && 'pr-11')}
-                />
-                {/* Story 11 (QA F5): visible touch-sized close — Escape is
-                    dead on phones and the backdrop tap target is not
-                    obvious while the OSK is up. 44px floor + hit-slop idiom. */}
-                {isMobile && (
-                  <button
-                    type="button"
-                    className="absolute right-1 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted/80 active:text-foreground"
-                    aria-label="Close command palette"
-                    title="Close command palette"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      onClose()
-                    }}
-                  >
-                    <X aria-hidden="true" size={20} />
-                  </button>
-                )}
-              </div>
-              <CommandList
-                className={cn(
-                  'max-h-[52dvh] overscroll-contain px-1 py-1',
-                  isMobile && 'min-h-0 flex-1'
-                )}
-              >
-                <CommandEmpty>No commands found.</CommandEmpty>
-
-                {/* Chat matches first. They show only for a real text match, and
-                    cmdk 1.1 does not reorder groups by score (its group lookup
-                    misses), so render order is the rank. */}
-                {chatsProject && query.trim() !== '' && (
-                  <CommandPaletteChats project={chatsProject} query={query} onDone={onClose} />
-                )}
-                {query.trim() !== '' && <CommandPaletteQuickChats query={query} onDone={onClose} />}
-
-                {pinnedCommands.length > 0 && query === '' && (
-                  <CommandGroup heading="Pinned">
-                    {pinnedCommands.map((cmd) => renderCommandItem(cmd, 'pinned'))}
-                  </CommandGroup>
-                )}
-
-                {recentCommands.length > 0 && query === '' && (
-                  <CommandGroup heading="Recent">
-                    {recentCommands.map((cmd) => renderCommandItem(cmd, 'recent'))}
-                  </CommandGroup>
-                )}
-
-                {commandsByCategory.map(({ category, commands: categoryCommands }) => (
-                  <CommandGroup key={category} heading={COMMAND_CATEGORY_LABELS[category]}>
-                    {categoryCommands.map((cmd) => renderCommandItem(cmd))}
-                  </CommandGroup>
-                ))}
-              </CommandList>
-
-              {/* Story 11 (QA F9): ↑↓/↵/Esc kbd hints are dead affordances
-                  on touch (no hardware keyboard) — hide them on the mobile
-                  shell. Desktop keeps them byte-identical. */}
-              {!isMobile && (
-                <div className="flex h-9 items-center justify-end gap-3.5 border-t border-border px-3.5">
-                  <PaletteHint keys={['up', 'down']} label="Move" />
-                  <PaletteHint keys="enter" label="Run" />
-                  <PaletteHint keys="esc" label="Close" />
-                </div>
-              )}
-            </Command>
-          </motion.div>
-        </motion.div>
+    // biome-ignore lint/a11y/noStaticElementInteractions: backdrop press; Escape is the keyboard path
+    <div
+      role="presentation"
+      className={cn(
+        'fixed inset-0 z-[60] flex flex-col items-center bg-overlay/40 backdrop-blur-sm',
+        // Story 11 (QA F9): mobile anchor is the lower third (thumb
+        // zone) instead of the desktop pt-[7vh] top anchor, honoring safe
+        // areas and lifting above the iOS on-screen keyboard.
+        isMobile
+          ? 'justify-end pt-[max(1rem,env(safe-area-inset-top,0px))] pl-[max(0.75rem,env(safe-area-inset-left,0px))] pr-[max(0.75rem,env(safe-area-inset-right,0px))] pb-[calc(max(1rem,env(safe-area-inset-bottom,0px))+var(--termul-keyboard-height,0px))]'
+          : 'pt-[7vh]'
       )}
-    </AnimatePresence>
+      onClick={onClose}
+    >
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: only keeps presses off the backdrop */}
+      <div
+        role="presentation"
+        className={cn(
+          'w-full max-w-[100vw] overflow-hidden rounded-xl border border-border bg-popover shadow-2xl md:max-w-xl',
+          isMobile && 'flex max-h-full flex-col'
+        )}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <Command
+          className={cn(
+            '[&_[cmdk-group-heading]]:px-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:pt-2 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground',
+            isMobile && 'min-h-0 flex-1'
+          )}
+          shouldFilter={true}
+        >
+          <div className="relative shrink-0">
+            <CommandInput
+              ref={inputRef}
+              placeholder={
+                chatsProject
+                  ? 'Search commands, projects, chats, settings…'
+                  : 'Search commands, projects, settings…'
+              }
+              value={query}
+              onValueChange={setQuery}
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              enterKeyHint="search"
+              className={cn('h-12 py-2 text-sm', isMobile && 'pr-11')}
+            />
+            {/* Story 11 (QA F5): visible touch-sized close — Escape is
+                dead on phones and the backdrop tap target is not
+                obvious while the OSK is up. 44px floor + hit-slop idiom. */}
+            {isMobile && (
+              <button
+                type="button"
+                className="absolute right-1 top-1/2 z-10 flex size-11 -translate-y-1/2 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground active:bg-muted/80 active:text-foreground"
+                aria-label="Close command palette"
+                title="Close command palette"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onClose()
+                }}
+              >
+                <X aria-hidden="true" size={20} />
+              </button>
+            )}
+          </div>
+          <CommandList
+            className={cn(
+              'max-h-[52dvh] overscroll-contain px-1 py-1',
+              isMobile && 'min-h-0 flex-1'
+            )}
+          >
+            <CommandEmpty>No commands found.</CommandEmpty>
+
+            {/* Chat matches first. They show only for a real text match, and
+                cmdk 1.1 does not reorder groups by score (its group lookup
+                misses), so render order is the rank. */}
+            {chatsProject && query.trim() !== '' && (
+              <CommandPaletteChats project={chatsProject} query={query} onDone={onClose} />
+            )}
+            {query.trim() !== '' && <CommandPaletteQuickChats query={query} onDone={onClose} />}
+
+            {pinnedCommands.length > 0 && query === '' && (
+              <CommandGroup heading="Pinned">
+                {pinnedCommands.map((cmd) => renderCommandItem(cmd, 'pinned'))}
+              </CommandGroup>
+            )}
+
+            {recentCommands.length > 0 && query === '' && (
+              <CommandGroup heading="Recent">
+                {recentCommands.map((cmd) => renderCommandItem(cmd, 'recent'))}
+              </CommandGroup>
+            )}
+
+            {commandsByCategory.map(({ category, commands: categoryCommands }) => (
+              <CommandGroup key={category} heading={COMMAND_CATEGORY_LABELS[category]}>
+                {categoryCommands.map((cmd) => renderCommandItem(cmd))}
+              </CommandGroup>
+            ))}
+          </CommandList>
+
+          {/* Story 11 (QA F9): ↑↓/↵/Esc kbd hints are dead affordances
+              on touch (no hardware keyboard) — hide them on the mobile
+              shell. Desktop keeps them byte-identical. */}
+          {!isMobile && (
+            <div className="flex h-9 items-center justify-end gap-3.5 border-t border-border px-3.5">
+              <PaletteHint keys={['up', 'down']} label="Move" />
+              <PaletteHint keys="enter" label="Run" />
+              <PaletteHint keys="esc" label="Close" />
+            </div>
+          )}
+        </Command>
+      </div>
+    </div>
   )
 }
 

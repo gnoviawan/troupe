@@ -8,6 +8,7 @@ use rune::{Color, El, col, el, icon, row, text};
 use theme::Tokens;
 
 use crate::git::glyph;
+use crate::paint::readable;
 use crate::type_::{TEXT_TOUCH, TEXT_TOUCH_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 
 /// The ink family of a state or check look (`docs/design/status.md`).
@@ -125,12 +126,6 @@ pub fn check_icon(t: &Tokens, status: CheckStatus, label: Option<&str>, size: f3
     el().role("img").label(label.clone()).help(label).child(icon(glyph(name), size).color(tone.ink(t)))
 }
 
-/// WCAG contrast of two opaque colours.
-fn contrast(a: Color, b: Color) -> f32 {
-    let (la, lb) = (a.luminance() + 0.05, b.luminance() + 0.05);
-    la.max(lb) / la.min(lb)
-}
-
 /// `labelColors`: the ink, wash and edge of a label chip on `surface`. The ink keeps the
 /// label's hue and moves in lightness until it reads at 4.5:1 on the washed chip; `None` for
 /// a colour that is not six hex digits.
@@ -140,16 +135,7 @@ pub fn label_colors(color: &str, surface: Color) -> Option<(Color, Color, Color)
     }
     let base = rune::color::hex(&format!("#{color}"))?;
     let chip = surface.mix(base, 0.14).alpha(1.0);
-    let toward = if chip.luminance() < 0.18 { 1.0 } else { 0.0 };
-    let [l, a, b, _] = base.to_oklab();
-    let mut ink = base;
-    for step in 0..=20 {
-        if contrast(ink, chip) >= 4.5 {
-            break;
-        }
-        let k = step as f32 / 20.0;
-        ink = Color::from_oklab([l + (toward - l) * k, a * (1.0 - k), b * (1.0 - k), 1.0]);
-    }
+    let ink = readable(base, chip);
     Some((ink, base.alpha(0.14), base.alpha(0.45)))
 }
 
