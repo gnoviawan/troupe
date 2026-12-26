@@ -21,13 +21,19 @@ if (ACTION === 'find') {
   if (!found) throw new Error('the host lists no chat titled like "' + MATCH + '"')
   output.chat = found
 } else if (ACTION === 'rename') {
-  const path = '/chats/rename?sessionId=' + encodeURIComponent(output.chat.sessionId) + '&title=' + encodeURIComponent(TITLE)
+  const path =
+    '/chats/rename?sessionId=' +
+    encodeURIComponent(output.chat.sessionId) +
+    '&title=' +
+    encodeURIComponent(TITLE)
   const response = http.post(CONTROL + path, { body: '' })
-  if (!response.ok) throw new Error('fixture ' + path + ' answered ' + response.status + ': ' + response.body)
+  if (!response.ok)
+    throw new Error('fixture ' + path + ' answered ' + response.status + ': ' + response.body)
 } else if (ACTION === 'expect-title') {
   const chat = stored()
   if (!chat) throw new Error('the host no longer lists ' + output.chat.sessionId)
-  if (chat.title !== TITLE) throw new Error('the host lists "' + chat.title + '", not "' + TITLE + '"')
+  if (chat.title !== TITLE)
+    throw new Error('the host lists "' + chat.title + '", not "' + TITLE + '"')
 } else if (ACTION === 'expect-gone') {
   if (stored()) throw new Error('the host still lists ' + output.chat.sessionId)
 } else {

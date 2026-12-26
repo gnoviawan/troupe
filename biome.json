@@ -19,7 +19,8 @@
       "!**/_bmad",
       "!**/_bmad-output",
       "!**/.agents",
-      "!**/public"
+      "!**/public",
+      "!apps/android/core/data/schemas"
     ]
   },
   "formatter": {

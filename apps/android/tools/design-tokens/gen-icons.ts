@@ -73,7 +73,10 @@ function circlePath(a: Record<string, string>): string {
   if (a.transform) {
     const m = a.transform.match(/^matrix\(([^)]+)\)$/)
     if (!m) throw new Error(`unsupported transform ${a.transform}`)
-    const [ma, mb, mc, md, me, mf] = m[1].trim().split(/[\s,]+/).map(Number)
+    const [ma, mb, mc, md, me, mf] = m[1]
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number)
     const det = ma * md - mb * mc
     if (Math.abs(ma * mc + mb * md) > 1e-6 || Math.abs(ma * ma + mb * mb - Math.abs(det)) > 1e-6) {
       throw new Error(`transform ${a.transform} does not keep a circle round`)
@@ -91,8 +94,10 @@ function toPaths(dataName: string): PathSpec[] {
     const d = tag === 'path' ? a.d : tag === 'circle' ? circlePath(a) : null
     if (!d) throw new Error(`${dataName}: unsupported element <${tag}>`)
     if (tag === 'path' && a.transform) throw new Error(`${dataName}: transformed path`)
-    const cap = a.strokeLinecap === 'round' ? 'Round' : a.strokeLinecap === 'square' ? 'Square' : 'Butt'
-    const join = a.strokeLinejoin === 'round' ? 'Round' : a.strokeLinejoin === 'bevel' ? 'Bevel' : 'Miter'
+    const cap =
+      a.strokeLinecap === 'round' ? 'Round' : a.strokeLinecap === 'square' ? 'Square' : 'Butt'
+    const join =
+      a.strokeLinejoin === 'round' ? 'Round' : a.strokeLinejoin === 'bevel' ? 'Bevel' : 'Miter'
     return { d, fill: a.fill === 'currentColor', evenOdd: a.fillRule === 'evenodd', cap, join }
   })
 }

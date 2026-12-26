@@ -4,7 +4,9 @@
 // CONTROL and FLOW come from `maestro test -e` (run-suite.sh).
 const response = http.post(CONTROL + PATH_AND_QUERY, { body: '' })
 if (!response.ok) {
-  throw new Error('fixture ' + PATH_AND_QUERY + ' answered ' + response.status + ': ' + response.body)
+  throw new Error(
+    'fixture ' + PATH_AND_QUERY + ' answered ' + response.status + ': ' + response.body
+  )
 }
 if (typeof OUTPUT !== 'undefined' && OUTPUT) {
   output[OUTPUT] = json(response.body)

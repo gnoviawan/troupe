@@ -115,7 +115,8 @@ async function seedRepo(dir: string): Promise<void> {
   )
   await writeFile(join(dir, 'docs', 'guide.md'), '# Guide\n\nStart here.\n')
   await writeFile(join(dir, 'src', 'main.ts'), "export const greeting = 'hello'\n")
-  const git = (...args: string[]) => run('git', args, { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
+  const git = (...args: string[]) =>
+    run('git', args, { cwd: dir, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null' } })
   await git('init', '-q', '-b', 'main')
   await git('config', 'user.name', 'Troupe E2E')
   await git('config', 'user.email', 'e2e@example.invalid')
@@ -152,7 +153,11 @@ class FakeGh {
   }
 
   env(): Record<string, string> {
-    return { PATH: `${this.binDir}:${process.env.PATH ?? ''}`, FAKE_GH_STATE: this.statePath, FAKE_GH_LOG: this.logPath }
+    return {
+      PATH: `${this.binDir}:${process.env.PATH ?? ''}`,
+      FAKE_GH_STATE: this.statePath,
+      FAKE_GH_LOG: this.logPath
+    }
   }
 
   async reset(): Promise<void> {
@@ -163,7 +168,9 @@ class FakeGh {
 
   async setMode(mode: GithubMode): Promise<void> {
     if (mode !== 'cli_missing') {
-      const state = JSON.parse(await readFile(this.statePath, 'utf8')) as ReturnType<typeof freshState>
+      const state = JSON.parse(await readFile(this.statePath, 'utf8')) as ReturnType<
+        typeof freshState
+      >
       await writeFile(this.statePath, JSON.stringify({ ...state, mode }, null, 1))
     }
     await this.writeLauncher(mode !== 'cli_missing')
@@ -178,7 +185,9 @@ class FakeGh {
     const temp = join(this.binDir, '.gh.tmp')
     await writeFile(
       temp,
-      installed ? `#!/bin/sh\nexec '${process.execPath}' '${FAKE_GH}' "$@"\n` : '#!/nonexistent/gh-is-not-installed\n'
+      installed
+        ? `#!/bin/sh\nexec '${process.execPath}' '${FAKE_GH}' "$@"\n`
+        : '#!/nonexistent/gh-is-not-installed\n'
     )
     await chmod(temp, 0o755)
     await rename(temp, join(this.binDir, 'gh'))
@@ -214,7 +223,11 @@ export const SEED = {
 } as const
 
 /** The stored-config shape `shared/lww/acp/agents` holds (`PickerRepository.kt` reads it). */
-const storedAgent = (agent: typeof SEED.agent | typeof SEED.secondAgent) => ({ id: agent.configId, templateId: agent.configId, ...agent })
+const storedAgent = (agent: typeof SEED.agent | typeof SEED.secondAgent) => ({
+  id: agent.configId,
+  templateId: agent.configId,
+  ...agent
+})
 
 function required(name: string): string {
   const value = process.env[name]?.trim()
@@ -291,7 +304,11 @@ class Ws {
         if (frame.ok) done((frame.payload ?? {}) as T)
         else fail(new Error(`${type} refused: ${frame.err?.code} ${frame.err?.message}`))
       })
-      this.socket.send(JSON.stringify(commandId ? { id, type, payload, command_id: commandId } : { id, type, payload }))
+      this.socket.send(
+        JSON.stringify(
+          commandId ? { id, type, payload, command_id: commandId } : { id, type, payload }
+        )
+      )
     })
   }
 
@@ -308,9 +325,17 @@ const LEDGERED = new Set(['spawn_agent', 'create_session', 'send_prompt', 'recor
  * the header, the one-line preamble, then one section per turn of `User: …` and `Agent: …` lines.
  * Long replies are cut, as the PWA's budget cuts them; the text need not match it byte for byte.
  */
-export function handoffSummary(messages: { role?: string; blocks?: { type?: string; text?: string }[] }[], agentName: string): string {
+export function handoffSummary(
+  messages: { role?: string; blocks?: { type?: string; text?: string }[] }[],
+  agentName: string
+): string {
   const text = (m: (typeof messages)[number]) =>
-    (m.blocks ?? []).filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n').replace(/\s+/g, ' ').trim()
+    (m.blocks ?? [])
+      .filter((b) => b.type === 'text' && b.text)
+      .map((b) => b.text)
+      .join('\n')
+      .replace(/\s+/g, ' ')
+      .trim()
   const sections: string[][] = []
   for (const message of messages) {
     const line = text(message)
@@ -318,7 +343,9 @@ export function handoffSummary(messages: { role?: string; blocks?: { type?: stri
     if (message.role === 'user') sections.push([`User: ${line}`])
     else if (message.role === 'agent') {
       if (sections.length === 0) sections.push([])
-      sections[sections.length - 1].push(`Agent: ${line.length > 160 ? `${line.slice(0, 160)}…` : line}`)
+      sections[sections.length - 1].push(
+        `Agent: ${line.length > 160 ? `${line.slice(0, 160)}…` : line}`
+      )
     }
   }
   if (sections.length === 0) return ''
@@ -341,7 +368,8 @@ class Fixture {
     this.log = createWriteStream(join(OUT, 'server.log'), { flags: 'a' })
     this.stateDir = await mkdtemp(join(tmpdir(), 'android-e2e-state-'))
     this.workspace = await mkdtemp(join(tmpdir(), 'android-e2e-work-'))
-    for (const project of SEED.projects) await mkdir(join(this.workspace, project.dir), { recursive: true })
+    for (const project of SEED.projects)
+      await mkdir(join(this.workspace, project.dir), { recursive: true })
     await seedRepo(join(this.workspace, SEED.projects[0].dir))
     this.gh = await FakeGh.create()
     // An existing host's registry that admits new devices without approval, as the
@@ -350,7 +378,13 @@ class Fixture {
     await mkdir(remote, { mode: 0o700 })
     await writeFile(
       join(remote, 'devices.json'),
-      JSON.stringify({ version: 1, requireApproval: false, hostId: '', identityGeneration: 0, devices: [] }),
+      JSON.stringify({
+        version: 1,
+        requireApproval: false,
+        hostId: '',
+        identityGeneration: 0,
+        devices: []
+      }),
       { mode: 0o600 }
     )
     await writeFile(
@@ -380,7 +414,9 @@ class Fixture {
     })
     const reply = (await response.json()) as { data?: { auth?: { account?: string } } }
     if (reply.data?.auth?.account !== freshState().viewer) {
-      throw new Error(`troupe-server did not run the fake gh: /github/context answered ${JSON.stringify(reply)} (calls in ${this.gh?.logPath})`)
+      throw new Error(
+        `troupe-server did not run the fake gh: /github/context answered ${JSON.stringify(reply)} (calls in ${this.gh?.logPath})`
+      )
     }
     note('server runs the fake gh')
   }
@@ -430,7 +466,9 @@ class Fixture {
         throw new Error('troupe-server did not start within 60 s')
       })
     ])
-    this.hostId = ((await (await fetch(`http://127.0.0.1:${PORT}/health`)).json()) as { hostId?: string }).hostId ?? ''
+    this.hostId =
+      ((await (await fetch(`http://127.0.0.1:${PORT}/health`)).json()) as { hostId?: string })
+        .hostId ?? ''
     this.tunnelSet = false
     note(`server up (pid ${child.pid}, host ${this.hostId})`)
   }
@@ -463,7 +501,11 @@ class Fixture {
         baseRevision: current.revision ?? 0
       })
       const project = SEED.projects[0]
-      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
+      const spawned = await ws.request<{ agentId: string }>(
+        'spawn_agent',
+        { config: SEED.agent, projectId: project.id },
+        60_000
+      )
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
         cwd: join(this.workspace, project.dir),
@@ -488,7 +530,9 @@ class Fixture {
   /** The name the host gives itself in `authenticate` (`remote/identity.json` `displayName`, `auth/identity.rs`). */
   async hostName(): Promise<string> {
     try {
-      const identity = JSON.parse(await readFile(join(this.stateDir, 'remote', 'identity.json'), 'utf8')) as {
+      const identity = JSON.parse(
+        await readFile(join(this.stateDir, 'remote', 'identity.json'), 'utf8')
+      ) as {
         displayName?: string
       }
       return identity.displayName ?? ''
@@ -532,15 +576,25 @@ class Fixture {
    * running after 5 s (an unanswered permission, a `[DURATION:n]`) is left running: the socket
    * stays open until it ends and the chat is returned at once.
    */
-  async createChat(prompt: string, projectId?: string, subdir?: string): Promise<{ sessionId: string; title: string }> {
+  async createChat(
+    prompt: string,
+    projectId?: string,
+    subdir?: string
+  ): Promise<{ sessionId: string; title: string }> {
     const project = SEED.projects.find((p) => p.id === projectId) ?? SEED.projects[0]
     // A `subdir` of `composer-row-e2e` gets the fake's modes, model and effort options.
-    const cwd = subdir ? join(this.workspace, project.dir, basename(subdir)) : join(this.workspace, project.dir)
+    const cwd = subdir
+      ? join(this.workspace, project.dir, basename(subdir))
+      : join(this.workspace, project.dir)
     if (subdir) await mkdir(cwd, { recursive: true })
     const ws = await Ws.open()
     let turn: Promise<unknown> | null = null
     try {
-      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.agent, projectId: project.id }, 60_000)
+      const spawned = await ws.request<{ agentId: string }>(
+        'spawn_agent',
+        { config: SEED.agent, projectId: project.id },
+        60_000
+      )
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
         cwd,
@@ -549,7 +603,12 @@ class Fixture {
         projectId: project.id
       })
       const turnId = randomUUID()
-      turn = ws.request('send_prompt', { agentId: spawned.agentId, sessionId: created.sessionId, text: prompt, turnId }, 30 * 60_000, turnId)
+      turn = ws.request(
+        'send_prompt',
+        { agentId: spawned.agentId, sessionId: created.sessionId, text: prompt, turnId },
+        30 * 60_000,
+        turnId
+      )
       await Promise.race([turn, sleep(5_000)])
       note(`created chat ${created.sessionId} in ${project.id}`)
       return { sessionId: created.sessionId, title: prompt }
@@ -595,19 +654,26 @@ class Fixture {
    * is the draft alone, so the host records only the draft as the user's message; an empty draft
    * sends the summary alone (`components/chat/handoff-summary.ts` buildHandoffSummary).
    */
-  async switchChat(sessionId: string, draft: string): Promise<{ sessionId: string; sourceId: string; summaryText: string }> {
+  async switchChat(
+    sessionId: string,
+    draft: string
+  ): Promise<{ sessionId: string; sourceId: string; summaryText: string }> {
     const source = (await this.chats()).find((chat) => chat.sessionId === sessionId)
     if (!source) throw new Error(`no chat ${sessionId} to switch`)
-    const projectId = typeof source.projectId === 'string' && source.projectId ? source.projectId : undefined
+    const projectId =
+      typeof source.projectId === 'string' && source.projectId ? source.projectId : undefined
     const ws = await Ws.open()
     let turn: Promise<unknown> | null = null
     try {
-      const payload = await ws.request<{ messages?: { role?: string; blocks?: { type?: string; text?: string }[] }[] }>(
-        'get_session_payload',
-        { sessionId }
-      )
+      const payload = await ws.request<{
+        messages?: { role?: string; blocks?: { type?: string; text?: string }[] }[]
+      }>('get_session_payload', { sessionId })
       const summaryText = handoffSummary(payload.messages ?? [], SEED.agent.name)
-      const spawned = await ws.request<{ agentId: string }>('spawn_agent', { config: SEED.secondAgent, projectId }, 60_000)
+      const spawned = await ws.request<{ agentId: string }>(
+        'spawn_agent',
+        { config: SEED.secondAgent, projectId },
+        60_000
+      )
       const created = await ws.request<{ sessionId: string }>('create_session', {
         agentId: spawned.agentId,
         cwd: String(source.cwd ?? ''),
@@ -718,13 +784,18 @@ let bootNav: string | null = null
 async function setDevice(animations: string | null, nav: string | null): Promise<void> {
   const commands: string[] = []
   if (animations !== null) {
-    const scales = ['animator_duration_scale', 'transition_animation_scale', 'window_animation_scale']
+    const scales = [
+      'animator_duration_scale',
+      'transition_animation_scale',
+      'window_animation_scale'
+    ]
     commands.push(...scales.map((scale) => `settings put global ${scale} ${Number(animations)}`))
   }
   if (nav !== null) {
     if (bootNav === null) {
       const { stdout } = await run('adb', ['shell', 'cmd', 'overlay', 'list'])
-      bootNav = /\[x\] com\.android\.internal\.systemui\.navbar\.(\w+)/.exec(stdout)?.[1] ?? 'threebutton'
+      bootNav =
+        /\[x\] com\.android\.internal\.systemui\.navbar\.(\w+)/.exec(stdout)?.[1] ?? 'threebutton'
     }
     const overlay = { gestures: 'gestural', buttons: 'threebutton' }[nav] ?? bootNav
     commands.push(
@@ -742,16 +813,32 @@ async function screenSize(): Promise<[width: number, height: number]> {
   return [width!, height!]
 }
 
-async function backSwipe(edge: 'left' | 'right', to: number, cancel: boolean, shot: string): Promise<void> {
+async function backSwipe(
+  edge: 'left' | 'right',
+  to: number,
+  cancel: boolean,
+  shot: string
+): Promise<void> {
   const [width, height] = await screenSize()
-  const x = (percent: number) => Math.round((width - 1) * (edge === 'left' ? percent : 100 - percent) * 0.01)
+  const x = (percent: number) =>
+    Math.round((width - 1) * (edge === 'left' ? percent : 100 - percent) * 0.01)
   const y = Math.round(height * 0.45)
   const path = Array.from({ length: 6 }, (_, step) => (to * (step + 1)) / 6)
-  const motion = (action: string, percent: number) => `input motionevent ${action} ${x(percent)} ${y}`
+  const motion = (action: string, percent: number) =>
+    `input motionevent ${action} ${x(percent)} ${y}`
   const out = `/data/local/tmp/swipe.png`
-  const held = [motion('DOWN', 0), ...path.map((percent) => motion('MOVE', percent)), 'sleep 0.5', `screencap -p ${out}`]
-  const back = cancel ? [...path.slice(0, -1).reverse(), 0.5].map((percent) => motion('MOVE', percent)) : []
-  await run('adb', ['shell', [...held, ...back, motion('UP', cancel ? 0.5 : to)].join('; ')], { timeout: 60_000 })
+  const held = [
+    motion('DOWN', 0),
+    ...path.map((percent) => motion('MOVE', percent)),
+    'sleep 0.5',
+    `screencap -p ${out}`
+  ]
+  const back = cancel
+    ? [...path.slice(0, -1).reverse(), 0.5].map((percent) => motion('MOVE', percent))
+    : []
+  await run('adb', ['shell', [...held, ...back, motion('UP', cancel ? 0.5 : to)].join('; ')], {
+    timeout: 60_000
+  })
   await mkdir(join(OUT, dirname(shot)), { recursive: true })
   await run('adb', ['pull', out, join(OUT, `${shot}.png`)])
 }
@@ -806,19 +893,28 @@ async function main(): Promise<void> {
             })
           case 'POST /pair':
             return json(
-              await fixture.pairingLink(url.searchParams.get('access') === 'view-only' ? 'view-only' : 'full-control')
+              await fixture.pairingLink(
+                url.searchParams.get('access') === 'view-only' ? 'view-only' : 'full-control'
+              )
             )
           case 'POST /chats/create': {
             const prompt = url.searchParams.get('prompt') ?? ''
             if (!prompt) return json({ error: 'prompt is required' }, 400)
-            return json(await fixture.createChat(prompt, url.searchParams.get('project') ?? undefined, url.searchParams.get('subdir') ?? undefined))
+            return json(
+              await fixture.createChat(
+                prompt,
+                url.searchParams.get('project') ?? undefined,
+                url.searchParams.get('subdir') ?? undefined
+              )
+            )
           }
           case 'GET /chats':
             return json({ chats: await fixture.chats() })
           case 'POST /chats/rename': {
             const sessionId = url.searchParams.get('sessionId') ?? ''
             const title = url.searchParams.get('title') ?? ''
-            if (!sessionId || !title) return json({ error: 'sessionId and title are required' }, 400)
+            if (!sessionId || !title)
+              return json({ error: 'sessionId and title are required' }, 400)
             return json(await fixture.renameChat(sessionId, title))
           }
           case 'POST /chats/switch': {
@@ -858,7 +954,8 @@ async function main(): Promise<void> {
           case 'POST /device': {
             const animations = url.searchParams.get('animations')
             const nav = url.searchParams.get('nav')
-            if (animations !== null && !/^\d{1,2}(\.\d)?$/.test(animations)) return json({ error: 'animations is a scale, 0 to 99' }, 400)
+            if (animations !== null && !/^\d{1,2}(\.\d)?$/.test(animations))
+              return json({ error: 'animations is a scale, 0 to 99' }, 400)
             if (nav !== null && !['gestures', 'buttons', 'default'].includes(nav)) {
               return json({ error: 'nav is gestures, buttons or default' }, 400)
             }
@@ -870,7 +967,10 @@ async function main(): Promise<void> {
             const edge = url.searchParams.get('edge') === 'right' ? 'right' : 'left'
             const to = Math.min(Math.max(Number(url.searchParams.get('to') ?? 50), 5), 95)
             const shot = url.searchParams.get('shot') ?? ''
-            if (shot.split('/').length !== 2 || !shot.split('/').every((part) => SAFE_NAME.test(part))) {
+            if (
+              shot.split('/').length !== 2 ||
+              !shot.split('/').every((part) => SAFE_NAME.test(part))
+            ) {
               return json({ error: 'shot must be <flow>/<name>' }, 400)
             }
             await backSwipe(edge, to, url.searchParams.get('end') === 'cancel', shot)
@@ -878,7 +978,8 @@ async function main(): Promise<void> {
           }
           case 'POST /tap-back': {
             const [width, height] = await screenSize()
-            const at = (name: string, size: number) => Math.round((size * Number(url.searchParams.get(name) ?? 50)) / 100)
+            const at = (name: string, size: number) =>
+              Math.round((size * Number(url.searchParams.get(name) ?? 50)) / 100)
             const [x, y] = [at('x', width), at('y', height)]
             await run('adb', ['shell', `input tap ${x} ${y}; sleep 0.4; input keyevent BACK`])
             return json({ x, y })
@@ -902,7 +1003,11 @@ async function main(): Promise<void> {
             return json({ mode: fixture.gh!.mode, restarted })
           }
           case 'POST /mark': {
-            const mark = { flow: url.searchParams.get('flow'), name: url.searchParams.get('name'), at: Date.now() }
+            const mark = {
+              flow: url.searchParams.get('flow'),
+              name: url.searchParams.get('name'),
+              at: Date.now()
+            }
             await appendFile(join(OUT, 'marks.jsonl'), `${JSON.stringify(mark)}\n`)
             return json(mark)
           }
@@ -915,7 +1020,10 @@ async function main(): Promise<void> {
       }
     }
   })
-  await writeFile(join(OUT, 'fixture-ready'), JSON.stringify({ port: PORT, controlPort: CONTROL_PORT, hostId: fixture.hostId }))
+  await writeFile(
+    join(OUT, 'fixture-ready'),
+    JSON.stringify({ port: PORT, controlPort: CONTROL_PORT, hostId: fixture.hostId })
+  )
   note(`control API on http://127.0.0.1:${CONTROL_PORT}`)
 
   const shutdown = async () => {
