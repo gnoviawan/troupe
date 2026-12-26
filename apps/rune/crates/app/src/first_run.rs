@@ -510,13 +510,8 @@ impl State {
         }
         // The last link's race may have moved it, and it decides which credentials HTTP carries.
         self.session.server = config.base_url.clone();
-        self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
         let race = self.route_race_config_for(self.opened_computer(&config).as_deref(), &config);
-        #[cfg(test)]
-        {
-            self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-        }
-        self.connect(crate::Host::connect_with_race(config, wake, race));
+        self.connect_links(config, wake, race, true);
     }
 
     /// The token form's Continue (`handleSubmit`). The token is kept as the `#token=` link keeps

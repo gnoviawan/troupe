@@ -127,12 +127,14 @@ impl State {
             log::warn!("[fleet] no terminal link for {host_id}: no waker or route");
             return;
         };
-        // The computer is connected already: start where its `/ws` link is.
+        // Its `/ws` link has started already: go where that link is, or wait until it is there.
         if !self.session.server.is_empty() {
             config.base_url = self.session.server.clone();
         }
+        let awaits_route = self.session.status != client::link::Status::Live
+            && self.session.host.as_ref().is_some_and(crate::Host::follows_route);
         log::info!("[fleet] connect terminals of {host_id}");
-        self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake));
+        self.session.terms.host = Some(crate::term_host::TermHost::connect(config, wake, awaits_route));
     }
 
     /// Reads the background sync setting this device saved. Desktop only, as the setting is.

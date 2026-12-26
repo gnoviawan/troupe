@@ -219,6 +219,19 @@ fn a_route_the_next_dial_already_uses_changes_nothing() {
     assert_eq!(host.opens, [FIRST, SECOND]);
 }
 
+#[test]
+fn a_terminal_that_waits_for_the_link_dials_only_the_address_it_reports() {
+    let mut host = Host::new();
+    host.client = TerminalClient::new(config()).awaiting_route(true);
+    host.step(Event::Start);
+    host.now = 60.0;
+    host.step(Event::Tick);
+    assert!(host.opens.is_empty(), "{:?}", host.opens);
+
+    host.route("http://192.168.1.20:8190");
+    assert_eq!(host.opens, [SECOND]);
+}
+
 /// The host side of a relay `/terminal/ws` channel: signs the E2EE hello with
 /// the host key and seals/opens frames like `src-tauri/src/remote/e2ee.rs`.
 mod relay {

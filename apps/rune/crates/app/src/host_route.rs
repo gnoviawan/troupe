@@ -2,12 +2,16 @@
 //! React's `setActiveRemoteRoute`, set on every route the transport adopts, and `serverBase()`.
 //!
 //! Until the race has a winner the address is a guess (`model::remote::planned_endpoint`), so
-//! requests wait for it (`host_session_wait`). The link then reports each address it moves to
-//! ([`client::ws::Output::Route`]), and [`State::route_adopted`] moves the rest there.
+//! requests wait for it (`host_session_wait`), and the terminal link dials nothing. The link then
+//! reports each address it moves to ([`client::ws::Output::Route`]), and [`State::route_adopted`]
+//! moves the rest there.
 
 use client::Config;
+use client::raced_ws::RouteRaceConfig;
+use rune::Waker;
 
-use crate::State;
+use crate::term_host::TermHost;
+use crate::{Host, State};
 
 /// Whether HTTP and the terminals go to the address the link's race chooses. Only a device session
 /// is made for the route it is sent to: a shared token stays on the address it was given for. A
@@ -19,6 +23,25 @@ pub(crate) fn follows_race(config: &Config, raced: bool, page_origin: Option<&st
 }
 
 impl State {
+    /// Starts the `/ws` link of a computer and, with `terminals`, its terminal link.
+    pub(crate) fn connect_links(
+        &mut self,
+        config: Config,
+        wake: Waker,
+        race: Option<RouteRaceConfig>,
+        terminals: bool,
+    ) {
+        #[cfg(test)]
+        {
+            self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
+        }
+        let host = Host::connect_with_race(config.clone(), wake.clone(), race);
+        if terminals {
+            self.session.terms.host = Some(TermHost::connect(config, wake, host.follows_route()));
+        }
+        self.connect(host);
+    }
+
     /// The `/ws` link moved to the socket at `base_url`, where it reached the computer `host_id`.
     /// A terminal socket that works stays where it is; its next dial goes to the new address.
     pub(crate) fn route_adopted(&mut self, host_id: &str, base_url: &str) {

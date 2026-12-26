@@ -908,13 +908,8 @@ impl State {
             // By the host asked for: saved hosts can share a route URL, so a lookup by URL
             // could race another host's routes.
             let race = self.route_race_config_for(Some(host_id), &config);
-            #[cfg(test)]
-            {
-                self.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-            }
             self.session.server = config.base_url.clone();
-            self.session.terms.host = Some(crate::term_host::TermHost::connect(config.clone(), wake.clone()));
-            self.connect(crate::Host::connect_with_race(config, wake, race));
+            self.connect_links(config, wake, race, true);
         }
         #[cfg(target_arch = "wasm32")]
         {

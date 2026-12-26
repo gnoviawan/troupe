@@ -253,12 +253,8 @@ impl State {
             self.session.remote_host = None;
             self.first_run.config = Some(local_cfg.clone());
             if let Some(wake) = self.waker.clone() {
-                self.session.terms.host = Some(crate::term_host::TermHost::connect(
-                    local_cfg.clone(),
-                    wake.clone(),
-                ));
                 let race = self.route_race_config(&local_cfg);
-                self.connect(crate::Host::connect_with_race(local_cfg, wake, race));
+                self.connect_links(local_cfg, wake, race, true);
             }
             return;
         }
@@ -357,12 +353,8 @@ impl State {
         };
         self.first_run.config = Some(config.clone());
         if let Some(wake) = self.waker.clone() {
-            self.session.terms.host = Some(crate::term_host::TermHost::connect(
-                config.clone(),
-                wake.clone(),
-            ));
             let race = race_host.and_then(|id| self.route_race_config_for(Some(&id), &config));
-            self.connect(crate::Host::connect_with_race(config, wake, race));
+            self.connect_links(config, wake, race, true);
         }
     }
 

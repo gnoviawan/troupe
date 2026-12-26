@@ -51,7 +51,8 @@ pub enum Command {
     RetryHost,
     /// The `/ws` link reached the computer `host_id` at `base_url`: dial there from
     /// the next socket on, and sign for that computer only. A socket still
-    /// connecting is given up for it; a live one stays.
+    /// connecting is given up for it; a live one stays. The first one starts a
+    /// client that waits for it ([`TerminalClient::awaiting_route`]).
     Route {
         host_id: String,
         base_url: String,
@@ -126,6 +127,8 @@ pub struct TerminalClient {
     config: Config,
     /// The address the next dial moves `config` to ([`Command::Route`]).
     next_base: Option<String>,
+    /// Nothing is dialed before the first [`Command::Route`].
+    awaits_route: bool,
     link: LinkMachine,
     next_request: u64,
     inflight: BTreeMap<String, Purpose>,
@@ -186,6 +189,7 @@ impl TerminalClient {
     fn step_plain(&mut self, event: Event<Command>, now: f64) -> Fx {
         let mut fx = Effects::none();
         match event {
+            Event::Start if self.awaits_route => {}
             Event::Start => self.link_step(LinkEvent::Start, now, &mut fx),
             Event::Stop => self.link_step(LinkEvent::Stop, now, &mut fx),
             Event::Tick => {
@@ -310,6 +314,7 @@ impl TerminalClient {
         Self {
             relay_host: relay_host(&config),
             next_base: None,
+            awaits_route: false,
             link: LinkMachine::new(config.seed ^ 0x7465_726d, Liveness::CloseOnly),
             ledger: Ledger::new(&config, Carrier::Terminal),
             config,
@@ -322,6 +327,13 @@ impl TerminalClient {
             signing: None,
             signed_host: None,
         }
+    }
+
+    /// With `awaits`, dial nothing before the first [`Command::Route`]: until the `/ws` link has
+    /// reached the computer, the address in the config is a guess.
+    #[must_use]
+    pub fn awaiting_route(self, awaits: bool) -> Self {
+        Self { awaits_route: awaits, ..self }
     }
 
     /// The claim held for a terminal (it changes on `rotate_claim`).
@@ -488,6 +500,10 @@ impl TerminalClient {
             }
             Command::Route { host_id, base_url } => {
                 self.config.expected_host_id = Some(host_id);
+                if std::mem::take(&mut self.awaits_route) {
+                    self.next_base = Some(base_url);
+                    return self.link_step(LinkEvent::Start, now, fx);
+                }
                 let dials = self.next_base.as_ref().unwrap_or(&self.config.base_url);
                 if *dials == base_url {
                     return;

@@ -1155,15 +1155,8 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
 pub(crate) fn setup_host(state: &mut State, wake: Waker, config: Config, host_id: Option<&str>, terminals: bool) {
     setup_host_caches(state, &wake);
     state.remember_launch_config(&config);
-    if terminals {
-        state.session.terms.host = Some(term_host::TermHost::connect(config.clone(), wake.clone()));
-    }
     let race = state.route_race_config_for(host_id, &config);
-    #[cfg(test)]
-    {
-        state.session.race_host = race.as_ref().map(|r| r.host_id.clone());
-    }
-    state.connect(Host::connect_with_race(config, wake, race));
+    state.connect_links(config, wake, race, terminals);
 }
 
 fn setup_host_caches(state: &mut State, wake: &Waker) {
