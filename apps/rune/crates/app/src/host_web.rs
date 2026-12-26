@@ -134,7 +134,7 @@ impl Host {
     pub fn publish_report_target(&self) {
         let plaintext = self.plaintext_http() == crate::host_plaintext::PlaintextHttp::Allowed;
         let computer = client::host_pin::expected_host_id(&self.config).unwrap_or_else(|| self.config.base_url.clone());
-        client::report_target::publish(&computer, self.address(), plaintext);
+        client::report_target::publish(&computer, &self.http, plaintext);
     }
 
     /// How long ago this host served the page. `None` for a page from elsewhere: Connect's web app,

@@ -156,7 +156,7 @@ pub fn session_key(base_url: &str) -> Option<String> {
 }
 
 /// What `config`'s session is cached under: its [`session_key`], and the host it is pinned to.
-fn session_slot(config: &Config) -> Option<String> {
+pub(crate) fn session_slot(config: &Config) -> Option<String> {
     let base = session_key(&config.base_url)?;
     Some(match crate::host_pin::expected_host_id(config) {
         Some(host) => format!("{base} ({host})"),

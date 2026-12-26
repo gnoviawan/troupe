@@ -6,23 +6,30 @@ use std::collections::BTreeMap;
 
 use wasm_bindgen::{JsCast, JsValue};
 
+use crate::machine::Config;
+use crate::session::session_slot;
+
 type Headers = Vec<(String, String)>;
 
 thread_local! {
-    /// The headers of the last request each host answered, by base URL.
+    /// The headers of the last request each computer answered, by address and computer
+    /// ([`session_slot`]).
     static ACCEPTED: RefCell<BTreeMap<String, Headers>> = const { RefCell::new(BTreeMap::new()) };
     static TOLD: RefCell<Option<(String, String, Option<Headers>)>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn accepted(base_url: &str, headers: Headers) {
-    ACCEPTED.with_borrow_mut(|hosts| hosts.insert(base_url.to_owned(), headers));
+pub(crate) fn accepted(config: &Config, headers: Headers) {
+    if let Some(slot) = session_slot(config) {
+        ACCEPTED.with_borrow_mut(|hosts| hosts.insert(slot, headers));
+    }
 }
 
-/// Tells the page that its reports for `computer` go to `base_url`. With `plaintext` false they
-/// wait: a relay that takes only end-to-end encrypted traffic must not see one.
-pub fn publish(computer: &str, base_url: &str, plaintext: bool) {
-    let headers = ACCEPTED.with_borrow(|hosts| hosts.get(base_url).filter(|_| plaintext).cloned());
-    let target = Some((computer.to_owned(), base_url.to_owned(), headers));
+/// Tells the page that its reports for `computer` go to `config`'s address. With `plaintext`
+/// false they wait: a relay that takes only end-to-end encrypted traffic must not see one.
+pub fn publish(computer: &str, config: &Config, plaintext: bool) {
+    let slot = session_slot(config).filter(|_| plaintext);
+    let headers = slot.and_then(|slot| ACCEPTED.with_borrow(|hosts| hosts.get(&slot).cloned()));
+    let target = Some((computer.to_owned(), config.base_url.clone(), headers));
     if TOLD.with_borrow(|told| *told == target) {
         return;
     }

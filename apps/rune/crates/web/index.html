@@ -1552,7 +1552,7 @@ function installErrorReporter(page) {
             finish(unsent().filter((report) => !datable(report)));
             while (host?.headers) {
                 const { base, headers, computer } = host;
-                const report = unsent().find((kept) => [null, computer, base].includes(kept.base));
+                const report = unsent().find((kept) => [null, computer].includes(kept.base));
                 if (!report) break;
                 const { at, openedAt: opened, base: _, ...error } = report;
                 const { status, body } = await send(`${base}/log/frontend-error`, headers, {

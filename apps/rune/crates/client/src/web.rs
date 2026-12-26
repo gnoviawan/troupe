@@ -552,7 +552,7 @@ async fn send_once(
         .map_err(js)?;
     let status = response.status();
     if response.ok() {
-        crate::report_target::accepted(&config.base_url, credentials);
+        crate::report_target::accepted(config, credentials);
     }
     let buffer = JsFuture::from(response.array_buffer().map_err(js)?)
         .await
