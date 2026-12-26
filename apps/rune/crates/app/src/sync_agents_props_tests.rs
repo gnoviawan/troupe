@@ -323,3 +323,27 @@ fn another_devices_version_of_an_agent_stands_over_a_lost_save() {
         assert!(!titles.iter().any(|t| t == "a removed"), "{titles:?}");
     }
 }
+
+/// The other device's version stood over one agent of a lost save, and the host refuses the write
+/// of the rest. The next save has nothing to do with that and is called done.
+#[test]
+fn another_devices_version_is_not_mentioned_for_a_later_save() {
+    let mut world = World::new();
+    world.settle().unwrap();
+    world.step(&Step::Set(0));
+    world.step(&Step::Set(1));
+    world.other(0, true);
+    world.step(&Step::Lose { carried_out: 0, replaced: false });
+    while world.wire.front().is_some_and(|call| call.write.is_none()) {
+        world.answer();
+    }
+    let call = world.wire.pop_front().expect("the other agent is written again");
+    assert!(world.s.session.sync.agents_superseded);
+    let error = WsError { code: "STORE".into(), message: "disk full".into(), details: None };
+    world.s.apply(Output::Reply { call: call.id, result: Err(error) });
+    world.step(&Step::Set(2));
+    world.settle().unwrap();
+    let titles: Vec<String> = world.s.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(titles.iter().any(|t| t == "c path updated"), "{titles:?}");
+    assert!(!titles.iter().any(|t| t.starts_with("Another device")), "{titles:?}");
+}
