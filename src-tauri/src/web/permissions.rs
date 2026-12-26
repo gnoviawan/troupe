@@ -362,6 +362,14 @@ impl PermissionRendezvous {
         self.host.lock().as_ref()?.session_of(request_id)
     }
 
+    /// The open host tickets of a session, oldest first, as published. A
+    /// process without a host resolver has none.
+    #[must_use]
+    pub fn pending_host_requests(&self, session_id: &str) -> Vec<Value> {
+        let host = self.host.lock().clone();
+        host.map_or_else(Vec::new, |host| host.pending_requests(session_id))
+    }
+
     /// Answer a host ticket. A process without a host resolver has no host
     /// tickets, so every id reads `NotFound`.
     pub fn answer_host(

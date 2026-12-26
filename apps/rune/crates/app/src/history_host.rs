@@ -59,17 +59,8 @@ impl State {
                 self.call(WsRequestType::GetSessionPayloadBefore, payload, Pending::PagePayload(Box::new(effect)));
             }
             Effect::ReadSessionPayload { session_id, read: PayloadRead::Older { count } } => {
-                let head = self.session.chat.acp.messages.get(session_id).and_then(|list| list.first());
-                let spliced = head.is_some_and(|head| head.id.starts_with("switch-splice:"));
-                // A live `turn:` or `msg-` row has no host seq yet. Its `seq` is a renderer counter.
-                let unstamped = head.is_some_and(|head| {
-                    head.host_seq.is_none() && (head.id.starts_with("turn:") || head.id.starts_with("msg-"))
-                });
-                let before = head
-                    .filter(|_| !unstamped)
-                    .and_then(|head| head.host_seq.or(head.seq))
-                    .filter(|seq| seq.is_finite() && *seq >= 1.0);
-                if let (false, Some(before)) = (spliced, before) {
+                let before = self.session.chat.acp.older_cursor(session_id).filter(|seq| *seq >= 1.0);
+                if let Some(before) = before {
                     let payload = json!({
                         "sessionId": session_id,
                         "beforeSeq": before.floor() as u64,
@@ -158,7 +149,8 @@ impl State {
         let epoch = outcome.as_ref().ok().and_then(Option::as_ref).and_then(log_epoch);
         // Pages and full tails carry only a slice of the session (never a full snapshot);
         // cache only whole transcripts so a slice never shrinks or overwrites a cached one.
-        // A tail shorter than its limit is the whole conversation.
+        // A tail shorter than its limit is the whole conversation. A slice still says whether
+        // the chat is a crew member's, whose copies go.
         let tail = matches!(&effect, Effect::ReadSessionPayload { read: PayloadRead::HistoryTail(_), .. });
         let cut = |payload: &Value| {
             payload
@@ -166,12 +158,11 @@ impl State {
                 .and_then(Value::as_array)
                 .is_some_and(|messages| messages.len() >= HISTORY_TAIL_MESSAGES)
         };
-        if !page
-            && let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
-                (&effect, &outcome)
-            && !(tail && cut(payload))
+        if let (Effect::ReadSessionPayload { session_id, .. }, Ok(Some(payload))) =
+            (&effect, &outcome)
         {
-            self.cache_session_payload(session_id, payload);
+            let slice = page || (tail && cut(payload));
+            self.cache_session_payload(session_id, payload, slice);
         }
         self.acp_step(Event::SessionPayloadRead(effect, outcome));
         if walk {

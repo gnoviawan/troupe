@@ -84,6 +84,8 @@ pub struct Slots<'a> {
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
     pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    /// The app can open a chat in a window of its own.
+    pub pop_out: bool,
     pub dark: bool,
     /// What the window's caption buttons take from its right edge, for the top-right pane's
     /// tab bar to end clear of (`crate::shell::controls_inset`); 0 for none.
@@ -109,6 +111,7 @@ pub(super) struct Ctx<'a, S> {
     pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) pop_out: bool,
     pub(super) launcher: &'a dyn Fn() -> El,
     pub(super) new_tab: NewTab,
     pub(super) caption: f32,
@@ -184,6 +187,7 @@ pub fn view<S: 'static>(
         editor_slot: slots.editor_slot,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
+        pop_out: slots.pop_out,
         launcher: slots.launcher,
         new_tab: slots.new_tab,
         caption: slots.caption,

@@ -11,8 +11,10 @@
 //! New words draw on the frame they arrive. A chained word fade held the tail at alpha 0
 //! (`pace_tests.rs`).
 
+mod cards;
 mod chips;
 mod fences;
+mod formulas;
 mod gallery;
 mod highlight;
 mod links;
@@ -56,9 +58,13 @@ use std::rc::Rc;
 
 use rune::{El, Image, col, el, row, text};
 use rune_kit::Markdown;
+/// One window's part in the formulas its cards draw off the UI thread: its waker for when one is
+/// ready, and whether any became ready since it last asked. Keep one per window.
+pub use rune_kit::math::Client as Formulas;
 use theme::Tokens;
 use theme::icons as i;
 
+pub use cards::{CardAsk, CardCall, CardEdit, CardHooks, CardPage, CardPageFace, CardReply, CardView, layer as card_layer};
 pub use chips::{EXPLICIT_SCHEME, LinkChipView, bare_urls, rewrite_chips};
 pub use fences::{PLAN_LANGUAGE, agent_prose, normalize_plan_fence_boundary, strip_empty_fences, strip_plan_fences};
 pub use highlight::{highlighter, recut};
@@ -174,6 +180,8 @@ pub struct Hooks<S> {
     pub speaker: Option<Speaker<S>>,
     /// Mermaid pan, zoom and full-window views. Chat transcripts set it.
     pub diagrams: Option<DiagramHooks<S>>,
+    /// Cards drawn from `openui` fences. Chat transcripts set it while the setting is on.
+    pub cards: Option<CardHooks<S>>,
     /// A configured MCP server's icon, by the name a tool call parsed.
     /// None when that server has no resolved icon.
     pub mcp_icon: std::rc::Rc<dyn Fn(&str) -> Option<rune::Image>>,
@@ -189,6 +197,8 @@ pub struct Hooks<S> {
     pub body_font: Option<rune::TextStyle>,
     /// Members named in a reply. A group's conversation sets it.
     pub mentions: Option<Mentions>,
+    /// Whether TeX between `$$` or in a `math` fence draws as a formula. A card's own text does.
+    pub formulas: bool,
 }
 
 /// Draws who answers: from the host time the answer began, when it is known, and whether this is
@@ -246,11 +256,13 @@ impl<S> Clone for Hooks<S> {
             hired: self.hired.clone(),
             speaker: self.speaker.clone(),
             diagrams: self.diagrams.clone(),
+            cards: self.cards.clone(),
             mcp_icon: self.mcp_icon.clone(),
             scope: self.scope.clone(),
             href_as_written: self.href_as_written,
             body_font: self.body_font,
             mentions: self.mentions.clone(),
+            formulas: self.formulas,
         }
     }
 }
@@ -275,11 +287,13 @@ impl<S> Default for Hooks<S> {
             hired: None,
             speaker: None,
             diagrams: None,
+            cards: None,
             mcp_icon: Rc::new(|_| None),
             scope: Rc::from(""),
             href_as_written: false,
             body_font: None,
             mentions: None,
+            formulas: false,
         }
     }
 }
@@ -329,7 +343,11 @@ fn prose_in<S: 'static>(t: &'static Tokens, key: &str, raw: &str, streaming: boo
                 Segment::Prose(src) => prose_run(t, &format!("{key}-seg{n}"), linked(src), live, streaming, hooks),
                 Segment::Table(src) => table::framed(t, src, &linked(src), live, hooks, &format!("{key}-table-{n}")),
                 // A fence is its own card. Its text is not a prose run, so it is not parsed as one.
-                Segment::Code(src) => prose_run(t, &format!("{key}-seg{n}"), src.clone(), Live { fade: false, ..live }, streaming, hooks),
+                Segment::Code(src) => {
+                    let key = format!("{key}-seg{n}");
+                    cards::fenced(t, &key, src, live, streaming, hooks)
+                        .unwrap_or_else(|| prose_run(t, &key, src.clone(), Live { fade: false, ..live }, streaming, hooks))
+                }
             };
             let block = block.key(format!("seg{n}"));
             if top > 0.0 { block.mt(top) } else { block }
@@ -404,6 +422,7 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
     let link = hooks.on_link.clone();
     let as_written = hooks.href_as_written;
     let images = hooks.images.clone();
+    let formulas = rune_kit::math::may_have_math(&src);
     let mut md = Markdown::new(src)
         .streaming(streaming)
         .on_link_tx(move |s: &mut S, url: &str, tx: &mut rune::Tx| {
@@ -413,6 +432,9 @@ pub(crate) fn markdown<S: 'static>(t: &'static Tokens, src: String, streaming: b
         })
         .images(move |src| images(chips::image_source(src)))
         .highlighter(highlighter());
+    if formulas {
+        md = if hooks.formulas { formulas::drawn(md, t.colors.muted_foreground) } else { formulas::as_text(md) };
+    }
     if let Some(secondary) = hooks.on_link_secondary.clone() {
         md = md.on_link_secondary(move |s: &mut S, url: &str, at, tx: &mut rune::Tx| {
             secondary(s, url.strip_prefix(EXPLICIT_SCHEME).unwrap_or(url), at, tx)

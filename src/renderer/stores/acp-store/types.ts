@@ -313,6 +313,8 @@ export interface AcpSession {
    * later index projection cannot drop it. Absent on project chats.
    */
   kind?: 'quick'
+  /** The host said on open that the chat lists show this chat as a crew chat. */
+  crew?: true
   /**
    * Correlation id into `useWorktreeProgressStore` for the in-timeline
    * worktree-creation progress card. Set on the launch placeholder before the
@@ -1047,10 +1049,10 @@ export interface AcpState {
    */
   loadMcpTools: (id: string) => Promise<void>
   /** Start the OAuth flow for an HTTP/SSE MCP server that returned `authRequired`,
-   * on behalf of `projectId` (the web host authorizes the URL against that
-   * project's MCP list). Opens the system browser, waits for the callback,
-   * stores the token. On web it also publishes `mcpOAuthPasteBack[id]` while
-   * the sign-in is pending. Resolves `true` once a token is stored, `false`
+   * on behalf of `projectId` (the web host checks the URL against its one MCP
+   * list). Opens the system browser, waits for the callback, stores the token.
+   * On web it also publishes `mcpOAuthPasteBack[id]` while the sign-in is
+   * pending. Resolves `true` once a token is stored, `false`
    * when the flow was cancelled ({@link AcpState.cancelMcpOAuth}) or the
    * server went away; throws on failure. */
   connectMcpOAuth: (projectId: string, id: string) => Promise<boolean>

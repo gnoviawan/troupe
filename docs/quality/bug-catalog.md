@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 100, tested 34, todo 726.
+Progress on rows that aren't skipped: no property 3, partial 103, tested 37, todo 720.
 
 ## Rows
 
@@ -132,7 +132,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `e80928c49` | 2026-12-11 | #2750 | rune | in scope | todo |  |  | fix(rune): launcher saved picks and selected agent follow-ups (#2750) |
 | `74d07e961` | 2026-12-11 | #2752 | rune | in scope | todo |  |  | fix(rune): close remaining git parity gaps from #2697 (#2752) |
 | `5ad61ebb4` | 2026-12-11 | #2753 | rune | in scope | todo |  |  | fix(rune): worktree reconciler, terminal clear marks, phone snapshot rename focus (#2700) (#2753) |
-| `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | todo |  |  | fix(rune): discarding during a rename never writes the held save (#2743) |
+| `c1d3c2b87` | 2026-12-11 | #2743 | rune | in scope | partial | Random typing, saves, closes, folder renames and answers of a simulated host: typed text stays in the buffer until it is on its way to the disk, saved text gets there (for a file whose write was refused, only after another save), and discarded text is never written, also when a rename held its save. Bulk close and closes in another project: not covered by it | `typed_text_is_never_lost_and_discarded_text_is_never_written` in `apps/rune/crates/app/src/editor_host_props_tests.rs` | fix(rune): discarding during a rename never writes the held save (#2743) |
 | `688173d9c` | 2026-12-11 | #2745 | rune | in scope | partial | Rune's refused option values, saved by read, merge and write for two agents against a host store that answers in random order, fails or loses replies: a write never drops, invents or repeats a stored pair, a failed read sends no write, one save call per agent is on the wire, every refusal is hidden at once and stored once a save works. The panel reading the record again when its agent or option list changes: example tests only | `refusals_survive_failed_saves_and_never_replace_the_stored_record` in `apps/rune/crates/app/src/composer_selector_rejected_props_tests.rs` | fix(rune): reload selector refusals on agent change and never overwrite them after a failed read (#2745) |
 | `40f3feb74` | 2026-12-11 | #2759 | connect | needs Rune check | todo |  |  | fix(connect): recover failed cross-project launches in place, stop retry loops, and bound sign-out (#2759) |
 | `283f52f4d` | 2026-12-11 | #2746 | rune | in scope | todo |  |  | fix(rune): disable Chat Changes' Discard all while a git write runs (#2746) |
@@ -151,7 +151,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `c4f2590f7` | 2026-12-11 | #2713 | rune | in scope | partial | the offline reader reads every block and skips handoff markers (tested). Durable rename and archive, push cache: P1.3 | `offline_transcripts_read_every_block_and_skip_handoff_markers` in `apps/rune/crates/model/src/remote_cache_props_tests.rs` | fix(rune): remote access follow-ups for offline chats, host removal and push cache (#2713) |
 | `ffd61bcc2` | 2026-12-11 | #2702 | rune | in scope | todo |  |  | fix(rune): git unstage-all race, stash actions, and worktree-aware changes panel (#2702) |
 | `5983995f3` | 2026-12-11 | #2705 | rune | in scope | todo |  |  | fix(rune): terminal Ctrl+V, phone key bar paste and focus, and the terminal limit message (#2705) |
-| `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | todo |  |  | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
+| `f05acdf40` | 2026-12-11 | #2706 | rune | in scope | partial | With auto save on, in the same property as c1d3c2b87: nothing stays unsaved once the host answers and time passes. Overwrite and Reload after a refused save: not covered by it | `typed_text_is_never_lost_and_discarded_text_is_never_written` in `apps/rune/crates/app/src/editor_host_props_tests.rs` | fix(rune): editor auto save and Overwrite/Reload after a refused save (#2706) |
 | `e9908f2b1` | 2026-12-11 | #2701 | rune | in scope | todo |  |  | fix(rune): remember the selected agent so terminal AI help and Generate message work (#2701) |
 | `62b68f8e3` | 2026-12-10 | #2708 | rune | in scope | todo |  |  | fix(rune): lift the desktop socket's 16 MiB frame limit (#2708) |
 | `bcdd5c47f` | 2026-12-10 | #2690 | rune | in scope | todo |  |  | fix(rune): selection bar acts on a chat outside the active pane (#2690) |
@@ -172,7 +172,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `5dadfd292` | 2026-12-09 | #2673 | rune | in scope | todo |  |  | fix(rune): scope device keys to the id the host gave a signed device (#2673) |
 | `527a6b717` | 2026-12-09 | #2670 | rune | in scope | todo |  |  | fix(rune): open the phone drawer without focusing its chat search (#2670) |
 | `f19ff59df` | 2026-12-09 | #2664 | - | in scope | partial | wire: a plain delete keeps the old shape; a delete from an older client is plain (tested). Host keeps a non-empty chat: P1.5 | `crates/troupe-protocol/src/ws/compat_tests.rs` | fix: discard an empty new chat only if it is still empty (#2664) |
-| `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | todo |  |  | fix(rune): keep chat pictures within a memory budget (#2666) |
+| `1ca994dd0` | 2026-12-09 | #2666 | rune | in scope | tested | Random frames, reads and refusals over pictures in the text, in files and on the web, with a random budget: each picture is read once and again only after it went, the longest unused go first and only as many as must, never one on screen, and a picture's bytes go with it | `the_store_keeps_what_was_used_last_within_its_budget` in `apps/rune/crates/app/src/chat_images_props_tests.rs` | fix(rune): keep chat pictures within a memory budget (#2666) |
 | `5d9c10144` | 2026-12-09 | #2669 | rune | in scope | todo |  |  | fix(rune): show the server time limits as read-only on the phone (#2669) |
 | `2d7fa0314` | 2026-12-09 | #2654 | rune | in scope | todo |  |  | fix(rune): launch failure toasts match React; Check for Updates only with an updater (#2654) |
 | `19b366c44` | 2026-12-09 | #2653 | chat | needs review | todo |  |  | fix(chat): format tool JSON results only once a card opens; null-safe result reads (#2653) |
@@ -183,11 +183,11 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `2829f1899` | 2026-12-09 | #2640 | rune | in scope | todo |  |  | fix(rune): land composer file drops on the composer under the pointer (#2640) |
 | `6ef8abc00` | 2026-12-09 | #2623 | rune | in scope | todo |  |  | fix(rune): palette band, settings filter and history filter show focus and centre like React (#2623) |
 | `87c6e6035` | 2026-12-09 | #2637 | rune | in scope | todo |  |  | fix(rune): show streamed chat words on the arrival frame (#2637) |
-| `d51c61330` | 2026-12-09 | #2607 | rune | in scope | todo |  |  | fix(rune): retry Create automation and replay consent tickets (#2607) |
+| `d51c61330` | 2026-12-09 | #2607 | rune | in scope | partial | Random approvals, browser and Computer Use requests, answered, refused, closed elsewhere or lost with a replaced link, with events this client misses: no card shows for a request it knows is closed or has answered, and after a resubscribe each request the host waits for has one. Create automation isn't covered | `a_card_shows_while_the_host_waits_for_its_answer` in `apps/rune/crates/app/src/consent_props_tests.rs` | fix(rune): retry Create automation and replay consent tickets (#2607) |
 | `3eedec470` | 2026-12-09 | #2635 | parity | needs review | todo |  |  | fix(parity): expose Rune labels the way React's accessibility tree does (#2635) |
 | `59c4e82ce` | 2026-12-09 | #2584 | rune | in scope | partial | a project-prefs write keeps every plain env var, never stores a secret raw, and sends only newly typed secrets to the keychain (tested). The keychain write order on the app side: P1.3 | `a_prefs_write_keeps_plain_vars_and_never_stores_a_secret` in `apps/rune/crates/model/src/prefs_props_tests.rs` | fix(rune): keep project env vars on a project-prefs write (#2584) |
 | `42b8fc949` | 2026-12-09 | #2617 | rune | in scope | todo |  |  | fix(rune): keep a symlinked client file during parallel tests (#2617) |
-| `48f144e93` | 2026-12-09 | #2615 | rune | in scope | todo |  |  | fix(rune): restore pending questions and elicitations (#2615) |
+| `48f144e93` | 2026-12-09 | #2615 | rune | in scope | tested | Questions and forms, in the same property as d51c61330: after a resubscribe or a snapshot each one the host still waits for shows, whatever was missed, refused or lost, and none that was answered, withdrawn or left the host's list comes back | `a_card_shows_while_the_host_waits_for_its_answer` in `apps/rune/crates/app/src/consent_props_tests.rs` | fix(rune): restore pending questions and elicitations (#2615) |
 | `ee4d59dd5` | 2026-12-09 | #2616 | rune | in scope | todo |  |  | fix(rune): pass the resolved shell into a new terminal (#2616) |
 | `1cfd42cc5` | 2026-12-09 | #2595 | parity,rune | in scope | todo |  |  | fix(parity,rune): integrated shell for the parity server; linear terminal path scan (#2595) |
 | `1590a174d` | 2026-12-09 | #2593 | rune | in scope | todo |  |  | fix(rune): fields of their own height centre their line (#2593) |
@@ -202,7 +202,7 @@ Progress on rows that aren't skipped: no property 3, partial 100, tested 34, tod
 | `c27dd8dc6` | 2026-12-09 | #2608 | rune | in scope | todo |  |  | fix(rune): move the caret by visual line before prompt history (#2608) |
 | `8261d4181` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): flex-wrap rows that called row().wrap() |
 | `5cfb9ae53` | 2026-12-09 | #2569 | rune | in scope | todo |  |  | fix(rune): end prompt-history browse when a pill is inserted (#2569) |
-| `e0998d224` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): install /ws snapshot events and reconcile lost prompts |
+| `e0998d224` | 2026-12-09 |  | rune | in scope | tested | Whatever is lost, refused or missed, and whenever a snapshot replaces the transcript: each message the user sent shows once, in the chat or its queue, runs at most once and in its order, a turn that runs shows as running, and in the end the chat is idle and every message has run unless it was refused or waits after a refusal | `a_message_shows_once_and_runs_once` in `apps/rune/crates/app/src/chat_snapshot_props_tests.rs` | fix(rune): install /ws snapshot events and reconcile lost prompts |
 | `277582675` | 2026-12-08 | #2565 | rune | in scope | todo |  |  | fix(rune): close a table Download menu when its row or chat leaves (#2565) |
 | `34db2ead4` | 2026-12-08 |  | rune | in scope | todo |  |  | fix(rune): send a platform name from the web client |
 | `f8e3d6bbd` | 2026-12-08 | #2552 | rune | in scope | partial | timestamp parse and link/path parsing never panic on any text, and found path ranges fall on character boundaries (tested). The quoted code-only reply excerpt in rendered.rs: P1.2 | `the_timestamp_parse_never_panics` in `apps/rune/crates/model/src/settings/account_chip_props_tests.rs`, `link_parsing_never_panics_and_ranges_fall_on_characters` in `apps/rune/crates/ui/src/markdown/links_props_tests.rs` | fix(rune): no panic on non-ASCII links, paths and timestamps; quoted code-only reply saves as code (#2552) |

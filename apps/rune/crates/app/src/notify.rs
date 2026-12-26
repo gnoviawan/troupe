@@ -128,6 +128,10 @@ impl NotifyUi {
 /// Rune's focus hook.
 pub(crate) fn on_focus(s: &mut State, focused: bool, _: &mut rune::Tx) {
     s.window_focused(focused);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !focused {
+        s.thread_window_blurred();
+    }
 }
 
 impl State {
@@ -268,6 +272,9 @@ impl State {
             Some(Tab::AgentChat { session_id, .. }) => Some(session_id),
             _ => None,
         };
+        // The user looks at a chat in its own window: this one is not in front then.
+        #[cfg(not(target_arch = "wasm32"))]
+        let viewing = viewing.or_else(|| crate::thread_window::native::watched(self));
         let snapshot = chat::snapshot(
             &self.session.chat.acp,
             viewing,
@@ -339,6 +346,10 @@ impl State {
     }
 
     pub(crate) fn post_notice(&mut self, notice: Notice) {
+        // The main window posts it (`useThreadWindowEffects`): a thread window would repeat it.
+        if matches!(self.route, crate::Route::ThreadWindow(_)) {
+            return;
+        }
         let kind = match &notice.target {
             Some(Target::Chat(_)) => "chat",
             Some(Target::Terminal(_)) => "terminal",

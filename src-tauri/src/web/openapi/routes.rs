@@ -69,6 +69,7 @@ use crate::web::html_preview_api::{
     HtmlPreviewCloseRequest, HtmlPreviewOpenRequest, HtmlPreviewUpdateRequest,
 };
 use crate::web::log_api::FrontendErrorRequest;
+use crate::web::mcp_call_api::{McpCallReply, McpCallRequest};
 use crate::web::mcp_catalog_api::{SetMcpCatalogSyncRequest, WithClient};
 use crate::web::mcp_oauth_api::{
     OAuthCallbackQuery, OAuthCompleteRequest, OAuthStartRequest, OAuthStartResponse,
@@ -448,6 +449,10 @@ pub static ROUTES: &[ApiRoute] = &[
     ApiRoute::post("/mcp-servers/probe", Tag::McpServers, "Connect to an MCP server and list its tools")
         .json::<McpServerConfig>()
         .ipc::<ProbeResult>(),
+    ApiRoute::post("/mcp-servers/call", Tag::McpServers, "Call one tool of a project's MCP server for a chat card")
+        .json::<McpCallRequest>()
+        .ipc::<McpCallReply>()
+        .describe("A tool its server marks as read-only runs at once. Any other answers `NEEDS_APPROVAL` and does not run until the request comes again with `approved: true`, which a device that may not approve cannot send."),
     ApiRoute::post("/mcp-servers/icons", Tag::McpServers, "Resolve icons for MCP servers")
         .json::<McpServerIconsRequest>()
         .ipc::<McpServerIconsReply>()

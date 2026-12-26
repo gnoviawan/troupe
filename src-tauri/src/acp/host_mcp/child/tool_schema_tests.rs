@@ -111,6 +111,7 @@ fn every_host_tool_input_schema_types_its_array_items() {
         token,
         session_id: provisional,
         agent_id: "agent-1".to_string(),
+        cards: false,
     }));
 
     let names: Vec<&str> = tools.iter().filter_map(|t| t["name"].as_str()).collect();

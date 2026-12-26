@@ -22,6 +22,7 @@ mod paths;
 mod refusal;
 mod services;
 mod switch_back;
+mod thread_window;
 mod whats_new;
 mod updater;
 mod window;
@@ -171,6 +172,7 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
     troupe_app::set_panic_recovered_hook(logs::recovered_panic);
     troupe_app::set_explorer_openers(troupe_app::ExplorerOpeners { open_external: services::open_external, reveal: services::reveal_path });
     troupe_app::install_remote_hosts_dir(&paths.launcher_dir);
+    thread_window::install(&paths.thread_window_file());
     let mut spec = troupe_app::spec(launch);
     spec.size = window::DEFAULT_SIZE;
     spec.min_size = Some(window::MIN_SIZE);
@@ -186,7 +188,14 @@ fn build(launch: Launch, control: Option<&Control>, paths: &Paths) -> rune::App<
             log::info!("[window] first frame ready; shown");
             services::tray_on_ready();
         })
-        .on_close(|_, _| window::save())
+        .on_close(|_, _| {
+            window::save();
+            // Closing the main window ends the app on Windows; a thread window left open would
+            // keep it running with no way back to the workspace.
+            if cfg!(target_os = "windows") {
+                troupe_app::thread_window::native::close_all();
+            }
+        })
         .on_quit(|_, _| window::save())
         // Rune shows a hidden window on a second launch but leaves a showing one where it is;
         // the Tauri app shows, unminimizes and focuses it either way.

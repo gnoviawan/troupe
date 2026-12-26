@@ -139,6 +139,8 @@ pub(crate) fn hooks_pane(s: &State, session: Option<&str>, workspace: Option<&st
         }),
         chips: Some(crate::chat_chips::hooks(s, session)),
         diagrams: Some(crate::chat_diagrams::hooks(s, session, pane.as_deref())),
+        cards: crate::chat_cards::hooks(s, session),
+        formulas: false,
         on_download: Some(Rc::new(State::download_markdown_text)),
         copied: Some(copied(s)),
         on_table_download_menu: Some(Rc::new({
@@ -302,7 +304,9 @@ pub fn tab_body(s: &State, t: &'static Tokens, tab: &Tab, place: ui::composer::v
         crate::chat_restore::unloaded_body(s, t, session_id, phone)
     };
     let mut chat = col().w_full().grow(1.0).min_h(0.0);
-    if start {
+    // Decoration: a native thread window goes without it (it has no compositor to paint it).
+    let glow = cfg!(target_arch = "wasm32") || !matches!(s.route, crate::Route::ThreadWindow(_));
+    if start && glow {
         chat = chat.child(crate::chat_start::glow(t, session_id));
     }
     chat = chat.children(crate::crew::member_card(s, t, session_id, phone));
@@ -685,6 +689,7 @@ pub fn layer(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) {
         ui::markdown::table_zoom(t, table, true, &hooks(s, s.session.chat.zoomed_session.as_deref()), State::close_table_zoom, layer);
     }
     crate::chat_diagrams::layer(s, t, layer);
+    crate::chat_cards::layer(s, t, layer);
     crate::chat_lightbox::layer(s, t, phone, layer);
     table_download_menu(s, t, layer);
     mermaid_download_menu(s, t, layer);
