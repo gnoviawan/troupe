@@ -96,6 +96,7 @@ import {
   PROMOTE_SLOW_WARNING_MS,
   persistComposerOptions,
   persistSession,
+  refusedPromptTurns,
   rejectBugReportCollector,
   rejectCommitMessageCollector,
   rejectTerminalAssistCollector,
@@ -615,6 +616,7 @@ export async function runPromptTurn(
   // string, and leave the turn finalized so callers can suppress the toast.
   const failTurn = (err: unknown): void => {
     settleCommand(turnId, 'rejected')
+    refusedPromptTurns.add(turnId)
     activeWirePromptTurns.delete(sessionId)
     echoedWirePromptTurns.delete(sessionId)
     clearPromptReconcile(sessionId)

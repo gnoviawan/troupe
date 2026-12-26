@@ -122,19 +122,23 @@ impl State {
     }
 
     fn install_snapshot_events(&mut self, session_id: &str, mut events: Vec<WsEvent>) {
-        let pending_turn = self
-            .session.chat
-            .acp
-            .prompt_command_states
-            .get(session_id)
-            .and_then(|state| state.get("commandId"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let turn_id = self.session.chat.acp.book.active_wire_turns.get(session_id).cloned();
+        let turn = self.session.chat.acp.sessions.get(session_id).map(|session| (session.active_turn, session.open_turn_id.clone()));
+        let (was_active, open_turn_id) = turn.unwrap_or_default();
         let agent_id = self.session.chat.acp.sessions.get(session_id).map(|session| session.agent_id.clone());
         let agent_status = agent_id.as_ref().and_then(|id| self.session.chat.acp.agent_status.get(id).cloned());
         let permissions = self.session.chat.acp.pending_permissions.clone();
         let questions = self.session.chat.acp.pending_questions.clone();
         let elicitations = self.session.chat.acp.pending_elicitations.clone();
+
+        // A prompt the host hasn't got or refused is not in its log. Its message stays, and one that
+        // waits keeps its turn open until the host answers.
+        let unheard = self.session.chat.acp.unheard_prompts(session_id, |turn_id| {
+            events.iter().any(|event| {
+                matches!(event.kind, WsEventType::UserPrompt | WsEventType::PromptComplete)
+                    && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
+            })
+        });
 
         // The watermark belongs to the log this snapshot replaces. Leaving it
         // in place drops every event at or under it.
@@ -167,14 +171,21 @@ impl State {
         let ended_on_timeout = events.iter().rev().find(|event| event.kind == WsEventType::PromptComplete).and_then(|event| {
             event.payload.get("stopReason").and_then(Value::as_str)
         }) == Some("timeout");
-        let completed_turn = pending_turn.filter(|turn_id| {
-            events.iter().any(|event| {
-                event.kind == WsEventType::PromptComplete
-                    && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id)
+        let end_of = |id: &str| {
+            events.iter().rev().find(|event| {
+                event.kind == WsEventType::PromptComplete && event.payload.get("turnId").and_then(Value::as_str) == Some(id)
             })
-        });
+        };
+        let own_end = turn_id.as_deref().and_then(end_of);
+        let completed = own_end.is_some();
+        // A turn of another device is open under its message's id.
+        let stop_reason = own_end
+            .or_else(|| open_turn_id.as_deref()?.strip_prefix("turn:").and_then(end_of))
+            .and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
 
         let deferred = self.session.chat.deferred.len();
+        // An old turn's end must not send a queued prompt into the middle of the fold.
+        let held = self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), Value::Bool(true));
         for event in &mut events {
             if event.sid.is_none() {
                 event.sid = Some(session_id.to_owned());
@@ -184,6 +195,10 @@ impl State {
         // Historical terminators schedule a turn end per record. Running each
         // one would flush the prompt queue once per old turn.
         self.session.chat.deferred.truncate(deferred);
+        match held {
+            Some(held) => self.session.chat.acp.suppress_queue_flush.insert(session_id.to_owned(), held),
+            None => self.session.chat.acp.suppress_queue_flush.remove(session_id),
+        };
         if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
             session.replaying = prior_replaying;
         }
@@ -204,37 +219,38 @@ impl State {
             }
         }
 
-        if let Some(turn_id) = completed_turn.clone() {
-            let stop_reason = events.iter().rev().find(|event| {
-                event.kind == WsEventType::PromptComplete
-                    && event.payload.get("turnId").and_then(Value::as_str) == Some(turn_id.as_str())
-            }).and_then(|event| event.payload.get("stopReason").and_then(Value::as_str).map(str::to_owned));
+        // The turn this chat showed is over in the log: it ends as it does live, and what waited
+        // for it moves on.
+        if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
+            session.active_turn = was_active;
+            session.open_turn_id.clone_from(&open_turn_id);
+        }
+        if was_active && !unheard.waiting() && !open {
             self.acp_step(Event::TurnEnd(TurnEnd {
                 session_id: session_id.to_owned(),
                 stop_reason,
-                turn_id: Some(turn_id),
+                turn_id: open_turn_id.clone(),
             }));
         }
-        // A queue flush during that close started a newer turn. Leave it.
-        let flushed = completed_turn.is_some()
-            && self.session.chat.acp.sessions.get(session_id).is_some_and(|session| {
-                session.active_turn
-                    && session
-                        .open_turn_id
-                        .as_deref()
-                        .is_some_and(|id| completed_turn.as_deref() != Some(id))
-            });
-        if !flushed && let Some(session) = self.session.chat.acp.sessions.get_mut(session_id) {
+        // The queue started a newer turn meanwhile. Leave it.
+        if let Some(session) = self.session.chat.acp.sessions.get_mut(session_id)
+            && (!session.active_turn || session.open_turn_id == open_turn_id)
+        {
             session.active_turn = open;
             if !open {
                 session.open_turn_id = None;
             }
+        }
+        // This client's turn is over and another device started one since: the chat stays busy.
+        if completed && open {
+            self.session.chat.acp.follow_other_turn(session_id);
         }
         if let Some(messages) = self.session.chat.acp.messages.get_mut(session_id) {
             for message in messages.iter_mut().filter(|message| !message.id.starts_with(SPLICE)) {
                 message.streaming = false;
             }
         }
+        self.session.chat.acp.keep_unheard_prompts(session_id, unheard);
     }
 
     fn note_snapshot_watermark(&mut self, session_id: &str, watermark: u64) {

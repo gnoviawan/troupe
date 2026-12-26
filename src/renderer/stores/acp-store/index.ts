@@ -150,6 +150,7 @@ import type {
   ConfigWarmState,
   MessageRole
 } from './types'
+import { endsWithRefusedPrompt, withUnheardPrompts } from './unheard-prompts'
 
 export {
   agentReuseKey,
@@ -259,6 +260,10 @@ let listenersInitialized = false
 
 let teardown: Array<() => void> = []
 
+/** The note of a live-only recovery; Rune has the same copy. */
+const DEGRADED_RECOVERY =
+  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
+
 /**
  * Subscribe the store to all ACP backend events. Idempotent: a second call is a
  * no-op until the returned teardown runs. Returns a teardown that detaches all
@@ -290,9 +295,7 @@ async function installTransportRecovery(
               ...state.sessions,
               [recovery.sessionId]: {
                 ...session,
-                ...plainLastError(
-                  'This session could not be fully re-synced; events emitted while disconnected may be missing.'
-                )
+                ...plainLastError(DEGRADED_RECOVERY)
               }
             }
           : state.sessions
@@ -523,6 +526,13 @@ async function installTransportRecovery(
   // session may have been torn down or replaced while the snapshot was in
   // flight (captured generation no longer matches).
   if (!recoveryIsCurrent()) return
+  const loggedTurns = new Set(
+    recovery.events.flatMap((event) => {
+      const turnId = (event.payload as { turnId?: unknown }).turnId
+      const named = event.type === 'user_prompt' || event.type === 'prompt_complete'
+      return named && typeof turnId === 'string' ? [turnId] : []
+    })
+  )
   historySeqWatermarks.set(recovery.sessionId, recovery.watermark)
   rebaseSeqCounter(recovery.watermark)
   useAcpStore.setState((current) => {
@@ -545,12 +555,18 @@ async function installTransportRecovery(
       session && recoveredModels
         ? alignSessionModelProjection({ ...session, models: recoveredModels })
         : session
+    const shown = current.messages[recovery.sessionId] ?? []
+    const messages = replacing
+      ? [
+          ...splicedMessages,
+          ...withUnheardPrompts(recovery.sessionId, shown, installedMessages, loggedTurns)
+        ]
+      : shown
+    // A degraded recovery put its own warning there: this one succeeded.
+    const keepsError = endsWithRefusedPrompt(messages) && session?.lastError !== DEGRADED_RECOVERY
     return {
       messages: replacing
-        ? {
-            ...current.messages,
-            [recovery.sessionId]: [...splicedMessages, ...installedMessages]
-          }
+        ? { ...current.messages, [recovery.sessionId]: messages }
         : current.messages,
       toolCalls: replacing
         ? {
@@ -587,7 +603,10 @@ async function installTransportRecovery(
       sessions: recoveredSession
         ? {
             ...current.sessions,
-            [recovery.sessionId]: { ...recoveredSession, ...plainLastError(null) }
+            [recovery.sessionId]: {
+              ...recoveredSession,
+              ...(keepsError ? {} : plainLastError(null))
+            }
           }
         : current.sessions
     }
