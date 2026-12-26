@@ -373,6 +373,8 @@ impl State {
     pub(crate) fn crew_initiative_tick(&mut self) -> bool {
         let wanted = self.initiative_wanted();
         let mut changed = self.ideas_tick();
+        changed |= self.offers_tick();
+        self.done_alone_tick();
         if !wanted {
             self.crew_ui.initiative.settings.leave();
             return changed;
@@ -437,6 +439,9 @@ impl State {
         if let Some(at) = ui.places.touch_ends(self.now).filter(|_| !ui.notes.is_empty()) {
             tx.wake_at(at);
         }
+        if let Some(at) = self.crew_ui.done.wake() {
+            tx.wake_at(at);
+        }
         if let Some(at) = ui.next_change.filter(|_| self.initiative_wanted()) {
             tx.wake_at(self.now + (at as f64 - now_ms()).max(0.0) / 1000.0);
         }
@@ -471,6 +476,7 @@ impl State {
             ui.list.ideas().len(),
             ui.order.len()
         );
+        self.offers_tick();
         self.initiative_settings_watched();
     }
 

@@ -72,7 +72,9 @@ pub(super) fn sections(s: &State, t: &'static Tokens, m: &CrewMemberView, phone:
         (status, _) => return vec![alone(t, m, vec![not_ready(t, status, phone)])],
     };
     let d = Draw { s, t, m, x: &x, locked: s.ideas_locked(), phone };
-    let mut out = vec![alone(t, m, d.level()), d.looks(layer), d.when(layer), d.limits(layer)];
+    let mut out = vec![alone(t, m, d.level()), d.looks(layer)];
+    out.extend(crate::crew::own_rules::section(s, t, m, phone));
+    out.extend([d.when(layer), d.limits(layer)]);
     out.extend(d.muted());
     out.extend(d.last_looks());
     out

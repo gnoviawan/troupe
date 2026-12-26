@@ -36,6 +36,7 @@ pub mod crew_handoffs;
 pub mod crew_initiative;
 pub mod crew_initiative_settings;
 pub mod crew_mentions;
+pub mod crew_offers;
 pub mod crew_posts;
 pub mod crew_profile;
 pub mod crew_requests;

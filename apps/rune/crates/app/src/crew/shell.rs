@@ -18,6 +18,7 @@ pub fn desktop_frame(s: &State, t: &'static Tokens, window: f32, lights: f32, la
     super::editor::layer(s, t, false, layer);
     super::routine_panel::layer(s, t, None, layer);
     super::today_ideas::layer(s, t, None, layer);
+    super::done_alone_view::layer(s, t, false, layer);
     super::look_dialog::layer(s, t, None, layer);
     s.group_layer(t, None, layer);
     let width = s.layout.record.rail_width as f32;
@@ -101,6 +102,7 @@ pub fn phone_frame(s: &State, t: &'static Tokens, window: (f32, f32), layer: &mu
     super::editor::layer(s, t, true, layer);
     super::routine_panel::layer(s, t, Some(window), layer);
     super::today_ideas::layer(s, t, Some(window), layer);
+    super::done_alone_view::layer(s, t, true, layer);
     super::look_dialog::layer(s, t, Some(window), layer);
     s.group_layer(t, Some(window), layer);
     frame
@@ -149,6 +151,12 @@ fn phone_header(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Option<El
             .key("crew-phone-back")
             .on_press(|s: &mut State| s.open_crew_page(CrewPage::Today));
         return Some(phone_bar(t, &phone_title(s), Some(back), true));
+    }
+    if s.crew.crew_page == CrewPage::Today && s.crew_ui.done.page {
+        let back = mobile::icon_button(t, &theme::icons::CHEVRON_LEFT, "Back to Today")
+            .key("crew-done-back")
+            .on_press(|s: &mut State| s.show_done_page(false));
+        return Some(phone_bar(t, super::done_alone_view::TITLE, Some(back), true));
     }
     if s.crew.crew_page != CrewPage::Today {
         return Some(phone_bar(t, &phone_title(s), None, true));

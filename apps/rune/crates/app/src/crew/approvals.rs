@@ -130,6 +130,7 @@ impl State {
                 let pending = self.crew_ui.approvals.pending_count();
                 log::debug!("[crew.approvals] ledger: {pending} pending, {} resolved", resolved.len());
                 self.crew_approvals_probe();
+                self.crew_ui.done.changed();
                 let approvals = &self.crew_ui.approvals;
                 let ui = &mut self.crew_ui.approval;
                 let waits = |id: &String| approvals.get(id).is_some_and(ApprovalRequest::is_pending);

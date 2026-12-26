@@ -28,7 +28,7 @@ pub(crate) fn place(s: &State) -> String {
     }
     let loaded = s.crew.loaded;
     match &s.crew.crew_page {
-        CrewPage::Today => format!("today {loaded} {}", run.crew.in_crew),
+        CrewPage::Today => format!("today {loaded} {} {}", run.crew.in_crew, ui.done.page),
         CrewPage::Schedule => format!("routines {}", ui.feeds.all_routines),
         CrewPage::Activity => "activity".to_owned(),
         CrewPage::Chat { session_id } => format!("chat {session_id}"),

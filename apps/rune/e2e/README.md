@@ -14,6 +14,8 @@ The app cannot make an event routine yet. `event-routines.ts` asks the host for 
 
 The drive turns Ana from Quiet to Suggest in About → Initiative, which asks for something to look at first, and picks a list of the fake shop. A member's ideas come from looks that take a quarter of an hour, and the fake agent may not look. `ideas.ts` puts two ideas in the isolated server's store instead; the drive starts one, reads the reply in the chat, and puts the other away and back. On a host without crew initiative the step is skipped and `summary.md` says so.
 
+Near the end Ana asks five times to read ROLE.md in her own folder (`[ASK:permission-read]`), and the drive says yes on each card. Today then asks if she should just do it, the drive says yes, and the sixth request goes without a card and is counted under Done on their own. The drive stops the rule from that row's menu and looks at it in About → Initiative. The driver cannot scroll, so the phone's page of the same rows is shot by the snapshot scenes only. The step comes after the phone pass, which needs Settings → Approvals without a rule.
+
 After it, `run-crew-e2e.sh` stops both processes and starts a second server (`E2E_FIRST_RUN=1`, one port up, with no project and no profile) and a second app, each with its own data folder. `drive-crew-first-run.mjs` goes from the welcome screen to a hired crew: Crew, the fake agent, a sentence for Nina, one person switched off, the hires, Open Crew. The runner then restarts the app and the script checks that onboarding stays away. Either drive failing fails the job.
 
 ## Artifacts

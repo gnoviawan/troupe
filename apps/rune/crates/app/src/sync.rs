@@ -584,6 +584,9 @@ impl State {
         routines.relink();
         let mut initiative = if kept { std::mem::take(&mut self.crew_ui.initiative) } else { Default::default() };
         initiative.relink();
+        let offers = if kept { std::mem::take(&mut self.crew_ui.offers) } else { Default::default() };
+        let mut done = if kept { std::mem::take(&mut self.crew_ui.done) } else { Default::default() };
+        done.relink();
         let mut groups = if kept { std::mem::take(&mut self.crew_ui.groups) } else { Default::default() };
         groups.relink();
         let mut rooms = if kept { std::mem::take(&mut self.crew_ui.rooms) } else { Default::default() };
@@ -616,6 +619,8 @@ impl State {
             memory,
             routines,
             initiative,
+            offers,
+            done,
             groups,
             rooms,
             hand_offs,

@@ -74,12 +74,12 @@ impl State {
     /// A command went out and the host has said neither yes nor no. Asked of what each page keeps,
     /// because a switch through Troupe Connect has already dropped the link's own calls.
     ///
-    /// For a job, a memory note, a group, a rule's delete, a routine and a group's conversation, the
-    /// answer can also be gone with a lost link. The last two keep when they went out, and count
+    /// For a job, a memory note, a group, a rule's delete, an offer on Today, a routine and a group's
+    /// conversation, the answer can also be gone with a lost link. The last two keep when they went out, and count
     /// only while the host still knows them by their command id. The others (a member's settings,
     /// the pause, an approval's answer, the approval settings) count while their answer is on its
     /// way: a lost link ends them with a notice of its own.
-    fn crew_has_unanswered(&self) -> bool {
+    pub(crate) fn crew_has_unanswered(&self) -> bool {
         let ui = &self.crew_ui;
         let settings = &ui.approval_settings;
         let now = crate::ids::now_ms();
@@ -95,6 +95,7 @@ impl State {
             || ui.approval.rule_command.is_some()
             || !settings.rule_changes.is_empty()
             || !settings.approve_changes.is_empty()
+            || ui.offers.unanswered()
     }
 
     /// The computer opened as `was` told its id. It is the same one, so what was typed stays.

@@ -4,14 +4,14 @@ use serde_json::json;
 #[test]
 fn meta_joins_the_parts_the_host_sent() {
     assert_eq!(
-        meta(Some("12 Dec"), Some(14), Some("Dina's iPhone")),
-        "Since 12 Dec · used 14 times · allowed on Dina's iPhone"
+        meta(Some("12 Dec"), Some(14), Some("09:30"), Some("Dina's iPhone")),
+        "Since 12 Dec · used 14 times · last 09:30 · allowed on Dina's iPhone"
     );
-    assert_eq!(meta(Some("15 Dec"), Some(22), None), "Since 15 Dec · used 22 times");
-    assert_eq!(meta(Some("15 Dec"), Some(1), None), "Since 15 Dec · used 1 time");
-    assert_eq!(meta(Some("15 Dec"), Some(0), None), "Since 15 Dec · not used yet");
-    assert_eq!(meta(None, None, Some("this computer")), "allowed on this computer");
-    assert_eq!(meta(None, None, None), "");
+    assert_eq!(meta(Some("15 Dec"), Some(22), None, None), "Since 15 Dec · used 22 times");
+    assert_eq!(meta(Some("15 Dec"), Some(1), None, None), "Since 15 Dec · used 1 time");
+    assert_eq!(meta(Some("15 Dec"), Some(0), None, None), "Since 15 Dec · not used yet");
+    assert_eq!(meta(None, None, None, Some("this computer")), "allowed on this computer");
+    assert_eq!(meta(None, None, None, None), "");
 }
 
 #[test]
