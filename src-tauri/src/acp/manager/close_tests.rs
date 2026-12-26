@@ -127,6 +127,10 @@ impl Chat {
     }
 }
 
+/// More than any test here takes. A test that waits for a request that never
+/// comes fails with this at once, because the clock is paused.
+const HANGS: Duration = Duration::from_secs(600);
+
 /// Run `test` on a connection to an agent that hands every request over
 /// instead of answering it.
 async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
@@ -155,7 +159,9 @@ async fn with_agent(test: impl AsyncFnOnce(&ConnectionTo<Agent>, Asked)) {
         agent.abort();
         ran.expect("the connection holds");
     };
-    tokio::task::LocalSet::new().run_until(run).await;
+    let ran = tokio::task::LocalSet::new();
+    let ran = tokio::time::timeout(HANGS, ran.run_until(run)).await;
+    ran.expect("the test waits for something that does not come");
 }
 
 /// Answer what the agent still owes, and let the answer arrive.

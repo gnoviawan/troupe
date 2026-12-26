@@ -125,6 +125,11 @@ impl ReopenReservation {
     /// after it answered the close, and would keep it until it stops. No turn
     /// and no reopen starts while the caller holds the reservation and asks for
     /// another close.
+    ///
+    /// In two rare cases the agent still keeps the session until it stops: it
+    /// answers after the limit of the reopen (60 seconds by default), when
+    /// nobody listens any more, or a newer reopen is in flight now and fails
+    /// later.
     pub(crate) fn close_again(&self) -> Option<ClosingReservation> {
         let mut driver = self.state.lock();
         let is_left = self.accepted.load(Ordering::Relaxed)
