@@ -11,6 +11,7 @@ use model::automations::run::{LoopRun, Overlay, StepView};
 use model::automations::{NodeKind, Run, RunTrigger, Step, TRIGGER, kinds};
 use rune::{El, Tx, col, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::automations::{glyph, kind_icon, step_glyph, step_tone, tone};
 use ui::type_::{MONO_XS, TEXT_SM, TEXT_SM_MEDIUM, TEXT_XS, TEXT_XS_MEDIUM};
 use ui::{Button, ButtonSize, ButtonVariant, write_gate};
@@ -340,7 +341,7 @@ fn output(t: &'static Tokens, step: &Step, open: bool, phone: bool) -> El {
                 .border(1.0, c.border)
                 .fill(c.background)
                 .child(content)
-                .scroll(rune::ScrollSpec { stick_bottom: false }),
+                .scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t),
         );
     }
     section

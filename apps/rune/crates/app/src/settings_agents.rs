@@ -37,6 +37,16 @@ pub(crate) enum Save {
     Onboarding { name: String, sign_in: bool },
 }
 
+impl Save {
+    /// The agent it changes, unless it is a new one.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Save::Update(id) | Save::Path { id, .. } | Save::Clear { id, .. } | Save::Remove { id, .. } => Some(id),
+            Save::Custom { .. } | Save::Onboarding { .. } => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct AgentsUi {
     pub registry: Registry,
@@ -285,18 +295,25 @@ impl State {
     /// An `acp/agents` write answered. A write still on the wire carries this page's changes
     /// too, so they settle with the last one.
     pub(crate) fn agents_saved(&mut self, result: Result<(), String>) {
-        if self.shared_writing(Shared::AcpAgents) || self.agents_ui.saves.is_empty() {
+        if self.shared_writing(Shared::AcpAgents) {
             return;
         }
-        let before = self.agents_ui.before.take();
+        if self.agents_ui.saves.is_empty() {
+            self.session.sync.agents_superseded.clear();
+            return;
+        }
+        let before = self.agents_ui.before.take().map(Value::Array);
         if result.is_err()
-            && let Some(before) = before
+            && let Some(before) = self.session.sync.agreed.get(&Shared::AcpAgents).cloned().or(before)
         {
-            self.agents_edited(Some(Value::Array(before)));
+            // What the host is known to hold, with what another device changed meanwhile.
+            self.agents_edited(Some(before));
         }
         for save in std::mem::take(&mut self.agents_ui.saves) {
-            self.agents_settle(save, result.clone());
+            let kept = self.agent_kept_here(save.id());
+            self.agents_settle(save, result.clone().and(kept));
         }
+        self.session.sync.agents_superseded.clear();
     }
 
     fn agents_settle(&mut self, save: Save, result: Result<(), String>) {

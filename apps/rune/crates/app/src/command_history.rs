@@ -6,6 +6,7 @@
 //! The list lives at `projects/<id>/command-history` in this device's store, which the React
 //! client writes as its command editor submits (R8 brings that editor here).
 
+use ui::ThinBar as _;
 use ui::overlay::FieldMenu as _;
 use ui::overlay::ModalSurface;
 use std::collections::BTreeMap;
@@ -342,7 +343,7 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
             list = list.child(item);
         }
         // React's list is a 50 dvh virtual list, as tall with one row as with many.
-        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false })
+        col().w_full().h(height * 0.5).child(list).scroll(rune::ScrollSpec { stick_bottom: false }).thin_bar(t)
     };
     let can_clear = !h.all_projects && !h.clearing && s.active_project().and_then(|p| h.loaded.get(&p.id)).is_some_and(|l| !l.is_empty());
     let mut clear = ui::base::Button::new(if h.clearing { "Clearing..." } else { "Clear History" })
@@ -385,20 +386,9 @@ pub fn build(s: &State, t: &'static Tokens, phone: bool, height: f32, layer: &mu
         .child(body)
         .child(footer.child(clear))
         .modal_surface(true, |s: &mut State| s.close(KEY));
-    layer.push(
-        el().key("command-history-scrim").absolute(0.0, 0.0).w_full().h_full().fill(c.overlay.alpha(0.4)).backdrop_blur(4.0).a11y_hidden(),
-    );
-    layer.push(
-        col()
-            .key("command-history-layer")
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
-            .items_center()
-            .px(16.0)
-            .pt((height * 0.1).max(16.0))
-            .child(ui::paint::shadows(card, &t.shadows.elevation_2xl)),
-    );
+    layer.push(ui::overlay::top_scrim("command-history-scrim", t));
+    let card = ui::paint::shadows(card, &t.shadows.elevation_2xl);
+    layer.push(ui::overlay::top_layer("command-history-layer", (height * 0.1).max(16.0), card, t));
     layer.extend(filter_layer);
     ConfirmDialog::new(
         CONFIRM,

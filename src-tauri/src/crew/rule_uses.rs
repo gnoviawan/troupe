@@ -1,8 +1,8 @@
 //! How often each approval rule was used, kept without a file write per use.
 //!
 //! A use changes only the counts in memory. They are saved with the next
-//! change of the crew, or else at most every [`SAVE_EVERY`] and at shutdown,
-//! and nobody is told: `crew_rules` answers the counts of this moment, the
+//! change of the crew, or else at most every [`SAVE_EVERY`], at shutdown and
+//! before the server restarts itself, and nobody is told: `crew_rules` answers the counts of this moment, the
 //! `crew` view those of its last announced change. A crash loses the uses
 //! since the last save. The ledger entry of each decision is not part of
 //! this: it is written before the agent gets its answer.

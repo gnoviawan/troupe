@@ -55,6 +55,11 @@ pub fn field_text(value: Minute) -> String {
     )
 }
 
+/// `MM/DD/YYYY`, a `date` field's text.
+fn date_text(value: Minute) -> String {
+    format!("{:02}/{:02}/{:04}", value.month, value.day, value.year)
+}
+
 /// Sunday is column 0. Days outside `month` are `None`.
 pub fn month_cells(year: i64, month: u8) -> [Option<u8>; 42] {
     let mut cells = [None; 42];
@@ -71,7 +76,7 @@ pub fn add_months(year: i64, month: u8, delta: i32) -> (i64, u8) {
     (index.div_euclid(12), index.rem_euclid(12) as u8 + 1)
 }
 
-fn month_length(year: i64, month: u8) -> u8 {
+pub(crate) fn month_length(year: i64, month: u8) -> u8 {
     match month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
@@ -118,6 +123,23 @@ pub struct DateTimeField {
     toggle: Option<Box<dyn FnOnce(El) -> El>>,
     change: Option<Change>,
     close: Option<Close>,
+    date_only: Option<DateOnly>,
+}
+
+/// A field for a day without a time.
+#[derive(Clone, Copy)]
+struct DateOnly {
+    /// Whether a day is chosen; until then the value only says which month to open at.
+    set: bool,
+    min: Option<Minute>,
+    max: Option<Minute>,
+}
+
+impl DateOnly {
+    fn takes(&self, at: Minute) -> bool {
+        let day = |m: Minute| (m.year, m.month, m.day);
+        self.min.is_none_or(|min| day(at) >= day(min)) && self.max.is_none_or(|max| day(at) <= day(max))
+    }
 }
 
 impl DateTimeField {
@@ -137,7 +159,14 @@ impl DateTimeField {
             toggle: None,
             change: None,
             close: None,
+            date_only: None,
         }
+    }
+
+    /// Picks a day alone, from `min` to `max`. `set` is false while none is chosen.
+    pub fn date_only(mut self, set: bool, min: Option<Minute>, max: Option<Minute>) -> Self {
+        self.date_only = Some(DateOnly { set, min, max });
+        self
     }
 
     pub fn value(mut self, value: Minute) -> Self {
@@ -180,7 +209,13 @@ impl DateTimeField {
 
     pub fn build(mut self, t: &Tokens, layer: &mut Vec<El>) -> El {
         let c = &t.colors;
-        let height = if self.touch { 44.0 } else { 36.0 };
+        // One that picks a day sits in a form, beside inputs.
+        let (height, edge) = match (self.touch, self.date_only.is_some()) {
+            (true, true) => (44.0, c.field_border),
+            (false, true) => (40.0, c.field_border),
+            (true, false) => (44.0, c.border.alpha(0.6)),
+            (false, false) => (36.0, c.border.alpha(0.6)),
+        };
         let font = if self.touch { TEXT_TOUCH } else { TEXT_SM };
         let calendar = theme::icons::named("Calendar").expect("bundled icon");
         let mut trigger = row()
@@ -189,7 +224,7 @@ impl DateTimeField {
             .label(self.label.clone())
             .expanded(self.open)
             .w_full()
-            .min_w(FIELD_MIN_W)
+            .min_w(if self.date_only.is_some() { 0.0 } else { FIELD_MIN_W })
             .h(height)
             .px(12.0)
             .gap(8.0)
@@ -197,12 +232,16 @@ impl DateTimeField {
             .justify_between()
             .radius(8.0)
             .fill(c.card)
-            .border(1.0, c.border.alpha(0.6))
+            .border(1.0, edge)
             .focusable(true)
             .child(
-                text(field_text(self.value))
+                text(match self.date_only {
+                    None => field_text(self.value),
+                    Some(DateOnly { set: true, .. }) => date_text(self.value),
+                    Some(_) => "Choose a date".to_owned(),
+                })
                     .font(font)
-                    .color(c.foreground)
+                    .color(if self.date_only.is_some_and(|d| !d.set) { c.muted_foreground } else { c.foreground })
                     .truncate()
                     .shrink()
                     .min_w(0.0),
@@ -238,7 +277,7 @@ impl DateTimeField {
             .child(self.month_row(t, change, prev_year, prev_month, next_year, next_month))
             .child(self.weekdays(t))
             .child(self.days(t, change))
-            .child(self.time_row(t, change))
+            .children(self.date_only.is_none().then(|| self.time_row(t, change)))
     }
 
     fn month_row(
@@ -319,7 +358,12 @@ impl DateTimeField {
         let Some(day) = day else {
             return el().w(36.0).h(32.0);
         };
-        let picked = day == self.value.day;
+        let picked = day == self.value.day && self.date_only.is_none_or(|d| d.set);
+        let next = Minute { day, ..self.value };
+        if self.date_only.is_some_and(|d| !d.takes(next)) {
+            let words = text(format!("{day}")).font(TEXT_XS).color(c.muted_foreground.alpha(0.5)).a11y_hidden();
+            return row().w(36.0).h(32.0).center().child(words);
+        }
         let mut cell = row()
             .key(format!("{}-day-{day}", self.key))
             .role("button")
@@ -340,7 +384,6 @@ impl DateTimeField {
             // The picked day is the 10 % fill, as a picked menu row; it takes focus first.
             cell = cell.fill(c.foreground.alpha(0.1)).autofocus();
         }
-        let next = Minute { day, ..self.value };
         change(cell, next)
     }
 

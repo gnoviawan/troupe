@@ -278,6 +278,9 @@ impl State {
         // The Notes panel follows the active pane's chat, so the saved chat's pane becomes the
         // active one and the panel shows the new note.
         self.focus_chat_pane(&held.session);
+        if !self.layout.record.side_panel_visible {
+            tx.motion_curve(ui::motion::panel_layout(self.tokens(), true));
+        }
         self.confirm_note_saved(&held.session);
         Saved::Written
     }

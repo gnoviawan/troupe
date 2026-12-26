@@ -97,6 +97,23 @@ impl ClosingReservation {
         *state.lock().closing.entry(session_id.clone()).or_default() += 1;
         Self { state, session_id }
     }
+
+    /// The same for a session nobody uses. The check and the reservation are
+    /// one step, so a prompt is either running, and the reason is returned, or
+    /// rejected.
+    pub(crate) fn of_idle(
+        state: Arc<Mutex<DriverState>>,
+        session_id: String,
+    ) -> Result<Self, &'static str> {
+        {
+            let mut driver = state.lock();
+            if let Some(work) = driver.busy_with(&session_id) {
+                return Err(work);
+            }
+            driver.closing.insert(session_id.clone(), 1);
+        }
+        Ok(Self { state, session_id })
+    }
 }
 
 impl Drop for ClosingReservation {
@@ -108,6 +125,29 @@ impl Drop for ClosingReservation {
         *guards -= 1;
         if *guards == 0 {
             driver.closing.remove(&self.session_id);
+        }
+    }
+}
+
+/// Why a session takes no reopen now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReopenRefused {
+    /// A prompt turn runs. Clients attach to it and show the chat as working
+    /// until it ends.
+    TurnActive,
+    /// The session is being closed or deleted. When that fails nothing tells
+    /// the clients, so they must not wait for a turn to end.
+    Closing,
+}
+
+impl ReopenRefused {
+    /// The error the caller gets. Clients match on the code before the colon.
+    pub(crate) fn message(self, session_id: &str) -> String {
+        match self {
+            Self::TurnActive => format!("ACP_REOPEN_TURN_ACTIVE: session {session_id}"),
+            Self::Closing => "ACP_SESSION_CLOSING: this chat is being closed or deleted. \
+                              Open it again in a moment."
+                .to_string(),
         }
     }
 }

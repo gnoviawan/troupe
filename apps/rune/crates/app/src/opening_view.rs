@@ -6,6 +6,7 @@ use model::remote_access::{Lamp, copy, fill};
 use model::remote_cache::format_relative_time_ms;
 use rune::{El, ScrollSpec, col, el, icon, row, text};
 use theme::Tokens;
+use ui::ThinBar as _;
 use ui::type_::{TITLE_LG, mono};
 use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
@@ -167,6 +168,6 @@ pub(crate) fn screen(s: &State, t: &'static Tokens, phone: bool) -> Option<El> {
             .items_center()
             .justify_center()
             .child(col().w_full().max_w(384.0).gap(24.0).children(body).child(back))
-            .scroll(ScrollSpec { stick_bottom: false }),
+            .scroll(ScrollSpec { stick_bottom: false }).thin_bar(t),
     )
 }

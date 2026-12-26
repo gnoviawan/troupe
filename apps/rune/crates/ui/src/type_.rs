@@ -46,6 +46,20 @@ pub const TEXT_TOUCH_MEDIUM: TextStyle = sans(15.0, 500.0, 24.0);
 pub const TEXT_TOUCH_SEMIBOLD: TextStyle = sans(15.0, 600.0, 24.0);
 /// Paper Mono 15/24: mono text on the phone floor.
 pub const MONO_TOUCH: TextStyle = mono(15.0, 400.0, 24.0);
+/// `font` on this pointer: under a finger, text smaller than the phone floor is 15/24.
+pub fn floored(mut font: TextStyle) -> TextStyle {
+    if crate::pointer::coarse() && font.size < TEXT_TOUCH.size {
+        font.size = TEXT_TOUCH.size;
+        font.line_height = TEXT_TOUCH.line_height;
+    }
+    font
+}
+/// 20/28 (`text-xl`) at 600: a card's large title or value.
+pub const TITLE_XL: TextStyle = sans(20.0, 600.0, 28.0);
+/// 24/32 (`text-2xl`) at 600: a card's main number.
+pub const TITLE_2XL: TextStyle = sans(24.0, 600.0, 32.0);
+/// 30/36 (`text-3xl`) at 600: the one number a card is about.
+pub const TITLE_3XL: TextStyle = sans(30.0, 600.0, 36.0);
 /// 16/24 at 600: dialog, sheet and card titles.
 pub const TITLE: TextStyle = sans(BASE, 600.0, 24.0);
 /// 18/28 at 600: the largest overlay title (shortcuts, onboarding).

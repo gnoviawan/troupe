@@ -38,7 +38,7 @@ import type {
 import type { PendingPrompts } from '@/lib/acp-transport/pending-permissions'
 import type { McpInstallRequestEvent, McpInstallResolvedEvent } from '@/lib/mcp-install-request'
 import { useAcpStore } from '@/stores/acp-store'
-import { syncPendingPrompts } from './pending-permission-sync'
+import { resetClosedRequestsForTesting, syncPendingPrompts } from './pending-permission-sync'
 import { historySeqWatermarks } from './shared-state'
 import { FRESH } from './testkit'
 
@@ -127,6 +127,7 @@ const elicitationIds = () => Object.keys(useAcpStore.getState().pendingElicitati
 beforeEach(() => {
   useAcpStore.setState({ ...FRESH, pendingMcpInstalls: {} })
   historySeqWatermarks.clear()
+  resetClosedRequestsForTesting()
   respondPermissionMock.mockReset()
   answerQuestionMock.mockReset()
   respondElicitationMock.mockReset()
@@ -145,6 +146,14 @@ describe('syncPendingPrompts: approvals', () => {
     const pending = useAcpStore.getState().pendingPermissions['perm-1']
     expect(pending).toMatchObject({ requestId: 'perm-1', sessionId: SID, agentId: 'agent-1' })
     expect(pending.options).toEqual(request('perm-1').options)
+  })
+
+  it('leaves an approval and a question gone whose close overtook the list', () => {
+    useAcpStore.getState()._onPermissionResolved({ requestId: 'perm-1' } as never)
+    useAcpStore.getState()._onQuestionCancelled({ questionId: 'q-1' } as never)
+    syncPrompts(SID, { permissions: [request('perm-1')], questions: [question('q-1')] })
+    expect(pendingIds()).toEqual([])
+    expect(questionIds()).toEqual([])
   })
 
   it('drops an approval of the session the host no longer holds and keeps other sessions', () => {
@@ -178,6 +187,34 @@ describe('syncPendingPrompts: approvals', () => {
     finish()
     await answering
     expect(pendingIds()).toEqual([])
+  })
+})
+
+describe('an approval the host closes while its answer is on its way', () => {
+  it.each([
+    [
+      'by an event',
+      () => useAcpStore.getState()._onPermissionResolved({ requestId: 'perm-1' } as never)
+    ],
+    ['by the next list', () => sync(SID, [])]
+  ])('stays gone when the answer is lost: closed %s', async (_, close) => {
+    useAcpStore.getState()._onPermissionRequest(request('perm-1'))
+    let lose: (error: Error) => void = () => {}
+    respondPermissionMock.mockImplementation(
+      () => new Promise<void>((_resolve, reject) => (lose = reject))
+    )
+    const answering = useAcpStore.getState().respondPermission('perm-1', 'allow')
+    close()
+    lose(new Error('closed'))
+    await answering
+    expect(pendingIds()).toEqual([])
+  })
+
+  it('comes back when the host still waits for it', async () => {
+    useAcpStore.getState()._onPermissionRequest(request('perm-1'))
+    respondPermissionMock.mockRejectedValue(new Error('closed'))
+    await expect(useAcpStore.getState().respondPermission('perm-1', 'allow')).rejects.toThrow()
+    expect(pendingIds()).toEqual(['perm-1'])
   })
 })
 
@@ -275,6 +312,56 @@ describe('syncPendingPrompts: questions and elicitations', () => {
     await useAcpStore.getState().respondElicitation('el-1', 'accept', { plan: 'pro' })
     syncPrompts(SID, { elicitations: [elicitation('el-1')] })
     expect(elicitationIds()).toEqual(['el-1'])
+  })
+})
+
+describe('a question or form the host closes while its answer is on its way', () => {
+  const lost = (mock: typeof answerQuestionMock) => {
+    let lose: (error: Error) => void = () => {}
+    mock.mockImplementation(() => new Promise<void>((_resolve, reject) => (lose = reject)))
+    return () => lose(new Error('closed'))
+  }
+
+  it.each([
+    [
+      'by an event',
+      () => useAcpStore.getState()._onQuestionCancelled({ questionId: 'q-1' } as never)
+    ],
+    ['by the next list', () => syncPrompts(SID, { questions: [] })]
+  ])('leaves the question gone when the answer is lost: closed %s', async (_, close) => {
+    useAcpStore.getState()._onQuestionRequest(question('q-1'))
+    const lose = lost(answerQuestionMock)
+    const answering = useAcpStore.getState().answerQuestion('q-1', ['main'])
+    close()
+    lose()
+    await answering
+    expect(questionIds()).toEqual([])
+  })
+
+  it('leaves the form gone when the next list no longer has it', async () => {
+    useAcpStore.getState()._onElicitationRequest(elicitation('el-1'))
+    const lose = lost(respondElicitationMock)
+    const answering = useAcpStore.getState().respondElicitation('el-1', 'decline')
+    syncPrompts(SID, { elicitations: [] })
+    lose()
+    await answering
+    expect(elicitationIds()).toEqual([])
+  })
+
+  it('brings both back when the lists of another session leave them out', async () => {
+    useAcpStore.getState()._onQuestionRequest(question('q-1'))
+    useAcpStore.getState()._onElicitationRequest(elicitation('el-1'))
+    const loseAnswer = lost(answerQuestionMock)
+    const loseForm = lost(respondElicitationMock)
+    const answers = [
+      useAcpStore.getState().answerQuestion('q-1', ['main']),
+      useAcpStore.getState().respondElicitation('el-1', 'decline')
+    ]
+    syncPrompts('sess-2', { questions: [], elicitations: [] })
+    loseAnswer()
+    loseForm()
+    await Promise.allSettled(answers)
+    expect([questionIds(), elicitationIds()]).toEqual([['q-1'], ['el-1']])
   })
 })
 
