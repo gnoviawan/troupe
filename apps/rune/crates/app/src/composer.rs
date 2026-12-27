@@ -1206,6 +1206,9 @@ impl State {
             }
             QueueAct::Clear => self.acp_step(Event::ClearQueuedPrompts(session)),
             QueueAct::Steer(id) => {
+                // As a send does: a stopped or crashed chat gets a new agent first, and the
+                // item waits at the head of the queue for the open to dispatch it.
+                self.start_auto_resume(&session);
                 self.acp_step(Event::SendQueuedPromptNow(session, Value::String(id)))
             }
             QueueAct::Remove(id) => {

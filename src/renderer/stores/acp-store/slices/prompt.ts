@@ -1040,8 +1040,11 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     if (!session) throw new Error(`unknown session ${sessionId}`)
     if (session.status === 'closed') {
       // A history reopen (e.g. a stopped chat's automatic resume) is in
-      // flight: leave the item queued — the open's finally flushes it.
-      if (get().openingHistoryIds[sessionId]) return
+      // flight: the item waits at the head — the open's finally flushes it.
+      if (get().openingHistoryIds[sessionId]) {
+        get().moveQueuedPrompt(sessionId, queueId, 0)
+        return
+      }
       throw new Error('session is closed')
     }
 

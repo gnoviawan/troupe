@@ -454,14 +454,17 @@ export function AgentChatPanel({
     [clearQueuedPrompts, sessionId]
   )
 
+  // Like a send (below), it first gets a stopped or crashed chat a new agent:
+  // the item then waits at the head of the queue for the open to dispatch it.
   const handleSendQueuedNow = useCallback(
     (queueId: string) => {
+      startAutoResume()
       void sendQueuedPromptNow(sessionId, queueId).catch((err) => {
         if (isAgentDeadError(err)) return
         toast.error('Could not send the queued message. Try again.')
       })
     },
-    [sendQueuedPromptNow, sessionId]
+    [sendQueuedPromptNow, sessionId, startAutoResume]
   )
 
   // A send into a cleanly stopped or crashed chat starts the resume FIRST: the open marks
