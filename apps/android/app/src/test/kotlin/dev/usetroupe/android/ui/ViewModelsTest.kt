@@ -1,5 +1,11 @@
 package dev.usetroupe.android.ui
 
+import org.junit.Assert.assertSame
+import dev.usetroupe.android.feature.projects.shell.SearchFilter
+import dev.usetroupe.android.feature.projects.shell.HomeView
+import dev.usetroupe.android.feature.projects.shell.DiffStat
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
@@ -135,7 +141,7 @@ class ViewModelsTest {
     }
 
     @Test
-    fun pickingAnotherHostOpensItAndClosesThePicker() = runTest(main.dispatcher) {
+    fun pickingAnotherHostOpensIt() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio"), Fixtures.host(Fixtures.HOST_B, "Laptop")))
         val vm = HostsViewModel(hosts, FakeSessions(ws), FakeSignIn(), InMemoryLastPlaceStore())
@@ -316,9 +322,6 @@ class ViewModelsTest {
 
         assertEquals(listOf("c1", "c4", "c3"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
         assertEquals(0, vm.state.value.attentionCount)
-        val project = vm.state.value.projects.first { it.id == "p-web" }
-        assertEquals(1, project.chatCount)
-        assertEquals(0, project.needsYouCount)
     }
 
     @Test
@@ -370,15 +373,87 @@ class ViewModelsTest {
     }
 
     @Test
-    fun searchFindsTitlesInEveryProjectGroupedByPlace() = runTest(main.dispatcher) {
-        val vm = shell(FakeWorkspace())
-        send(vm, ShellEvent.SetSearch("e"))
-        assertEquals(
-            listOf("troupe-web", "billing-api", "Quick chats"),
-            vm.state.value.searchResults.groups.map { it.label },
-        )
-        send(vm, ShellEvent.SetSearch("nothing like this"))
-        assertEquals("No chats on Studio match \u201Cnothing like this\u201D", vm.state.value.searchResults.emptyMessage)
+    fun searchKeepsItsOwnStateAndStartsOverEachTime() = runTest(main.dispatcher) {
+        val chats = Fixtures.chats.map { if (it.id.value == "c3") it.copy(worktreeBranch = "chat/limits", modelName = "Opus 5.6", needsYou = true) else it }
+        val vm = shell(FakeWorkspace(chats = chats))
+        backgroundScope.launch { vm.search.collect {} }
+        val home = vm.state.value
+        send(vm, ShellEvent.SetSearch("chat/lim opus"))
+        send(vm, ShellEvent.SetSearchFilter(SearchFilter.NeedsYou))
+        assertEquals(listOf("c3"), vm.search.value.rows.map { it.id })
+        assertSame("typing does not lay out Home again", home.home, vm.state.value.home)
+        send(vm, ShellEvent.OpenSearch)
+        assertEquals("" to null, vm.search.value.query to vm.search.value.filter)
+        assertEquals(chats.size, vm.search.value.rows.size)
+    }
+
+    @Test
+    fun theAppGoesOnInTheProjectOfTheChatBeforeItsFilesOrATerminalOpen() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        val seen = mutableListOf<Pair<ShellNav, String?>>()
+        backgroundScope.launch { vm.nav.collect { seen += it to vm.state.value.project?.id } }
+        vm.setChatOnScreen("c3")
+        send(vm, ShellEvent.OpenFiles)
+        runCurrent()
+        assertEquals(listOf<Pair<ShellNav, String?>>(ShellNav.OpenFiles to "p-api"), seen)
+        assertEquals("All chats stays all chats", ChatFilter.All, vm.state.value.filter)
+        assertEquals("billing-api", vm.state.value.composerTarget.projectName)
+    }
+
+    @Test
+    fun theSheetReadsTheChangesOfEachProjectOnlyWhileItShows() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val folder = Fixtures.projects.projects.first { it.id.value == "p-web" }.path!!
+        val vm = shell(ws)
+        assertTrue(ws.changes.isEmpty())
+        val sheet = backgroundScope.launch { vm.projectChanges.collect {} }
+        runCurrent()
+        val changes = ws.changes.getValue(folder)
+        changes.value = GitDiffStat(added = 214, removed = 38, files = emptyMap(), root = folder)
+        runCurrent()
+        assertEquals(mapOf("p-web" to DiffStat(214, 38)), vm.projectChanges.value)
+        changes.value = GitDiffStat(added = 0, removed = 0, files = emptyMap(), root = folder)
+        runCurrent()
+        assertTrue(vm.projectChanges.value.isEmpty())
+        sheet.cancel()
+        runCurrent()
+        assertEquals(0, changes.subscriptionCount.value)
+    }
+
+    @Test
+    fun theViewOfHomeIsRemembered() = runTest(main.dispatcher) {
+        val places = InMemoryLastPlaceStore()
+        val hosts = FakeHostsPort(saved = listOf(Fixtures.host(Fixtures.HOST_A, "Studio")))
+        val vm = ShellViewModel(FakeSessions(FakeWorkspace()), hosts, places, clock = { Fixtures.NOW })
+        backgroundScope.launch { vm.state.collect {} }
+        runCurrent()
+        send(vm, ShellEvent.SetHomeView(HomeView.ByProject))
+        runCurrent()
+        val again = ShellViewModel(FakeSessions(FakeWorkspace()), hosts, places, clock = { Fixtures.NOW })
+        backgroundScope.launch { again.state.collect {} }
+        runCurrent()
+        assertEquals(HomeView.ByProject, again.state.value.homeView)
+    }
+
+    @Test
+    fun renamingAProjectAsksTheComputerAndSaysWhenItDidNot() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(ws)
+        fun rename(to: String) {
+            send(vm, ShellEvent.OpenScope())
+            send(vm, ShellEvent.OpenProjectActions("p-web"))
+            send(vm, ShellEvent.StartRenameProject)
+            send(vm, ShellEvent.ChangeRenameDraft(to))
+            send(vm, ShellEvent.CommitRenameProject)
+        }
+        rename(" web ")
+        assertEquals(listOf("p-web" to "web"), ws.projectRenames)
+        assertNull(vm.state.value.sheet)
+        assertNull(vm.state.value.toast)
+        ws.projectRenameResult = RenameProjectResult.Failed(null)
+        rename("site")
+        assertEquals(ShellViewModel.PROJECT_RENAME_FAILED, vm.state.value.toast?.message)
     }
 
     @Test

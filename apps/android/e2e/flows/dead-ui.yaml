@@ -3,8 +3,8 @@
 # - diff (a changed-file row opens the file's diff), diff-next (Next opens the next file),
 # - subagent (a subagent row opens it as a chat, "Subagent of <chat>"), subagent-back
 #   (back returns to the parent chat),
-# - more-sheet (the chat's header menu holds only rows that work), switcher (the
-#   Projects sheet has no settings gear, and its Add project opens a note), drawer (Home
+# - more-sheet (the chat's header menu holds only rows that work), switcher (the sheet
+#   behind the header has no gear on a project and no view to pick), drawer (Home
 #   has no Sections track; the name is kept from the drawer it replaced).
 # The turn is sent from the composer so the edits' diffs stream live: the fake agent's
 # `[DOCK]` sends three edit tool calls with `diff` content (tests/e2e/fake-longrun-agent.ts
@@ -117,28 +117,24 @@ appId: ${APP_ID}
     notVisible: "Reload chat"
     timeout: 5000
 
-# Home, then the Projects sheet (a long press on a project chip): no settings gear, and Add
-# project opens a note instead of doing nothing.
+# Home, then the sheet behind the header: no gear on a project, and no view to pick while Home
+# has one.
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "alpha-app, \\d+ chats?"
+    visible: "Search chats"
     timeout: 10000
-- longPressOn: "alpha-app, \\d+ chats?"
+- tapOn: "(?s).*\\. Change"
 - extendedWaitUntil:
     visible:
       text: "(?s).*beta-service.*"
-      below: "Projects"
+      below: "Show"
     timeout: 5000
 - assertNotVisible: "(?s).*project settings"
-- tapOn: "Add project"
-- extendedWaitUntil:
-    visible: "Add projects from Troupe on .*"
-    timeout: 5000
+- assertNotVisible: "View"
 - takeScreenshot: switcher
 - pressKey: back
-- pressKey: back
 - extendedWaitUntil:
-    notVisible: "Projects"
+    notVisible: "Show"
     timeout: 5000
 
 # Home: no Sections track.
