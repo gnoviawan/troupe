@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,11 +81,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.inertWhile
@@ -460,7 +463,9 @@ private fun SheetViews(
                     .padding(bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
             ) {
-                OverlayContent { content(viewPath.lastOrNull()) }
+                OverlayContent {
+                    CompositionLocalProvider(LocalTextEdge provides TroupeLayout.SheetInset) { content(viewPath.lastOrNull()) }
+                }
             }
         }
     }

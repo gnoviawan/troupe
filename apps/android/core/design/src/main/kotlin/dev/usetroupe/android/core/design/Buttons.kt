@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -18,6 +19,7 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -26,9 +28,15 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -48,7 +56,13 @@ enum class TroupeButtonVariant {
 }
 
 /** `ui/button.tsx` sizes. [Touch] is the phone floor: 44dp tall, a 48dp hit area. */
-enum class TroupeButtonSize(val height: Dp, val horizontalPadding: Dp) {
+enum class TroupeButtonSize(
+    val height: Dp,
+    val horizontalPadding: Dp,
+    internal val shape: Shape = TroupeRadii.LgShape,
+    internal val iconSize: Dp = 16.dp,
+    internal val labelLines: Int = 1,
+) {
     Default(40.dp, 16.dp),
     Sm(36.dp, 12.dp),
     Lg(44.dp, 32.dp),
@@ -56,7 +70,18 @@ enum class TroupeButtonSize(val height: Dp, val horizontalPadding: Dp) {
 
     /** A square 44dp icon button with button chrome (the composer's send / stop). */
     Icon(44.dp, 0.dp),
+
+    /**
+     * The button of a phone page, card or sheet: 44dp tall, 13dp corners. Two or more go in a [ButtonRow].
+     * A long label takes more lines, up to five, and only then ends in an ellipsis.
+     */
+    Phone(44.dp, 14.dp, TroupeRadii.ButtonShape, 18.dp, PHONE_LABEL_LINES),
+
+    /** [Phone] beside a line of text: 36dp tall, 11dp corners, 14sp. */
+    PhoneSmall(36.dp, 12.dp, TroupeRadii.ButtonSmallShape, 16.dp, PHONE_LABEL_LINES),
 }
+
+private const val PHONE_LABEL_LINES = 5
 
 /**
  * A Troupe button: 8dp radius, 15/24 medium label, 16dp icons with an 8dp gap. Primary, secondary
@@ -75,7 +100,7 @@ fun TroupeButton(
     val shadows = TroupeTheme.shadows
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val shape = TroupeRadii.LgShape
+    val shape = size.shape
 
     val fillTarget: Color
     val contentColor: Color
@@ -131,7 +156,7 @@ fun TroupeButton(
     ) {
         CompositionLocalProvider(
             LocalContentColor provides contentColor,
-            LocalTextStyle provides TroupeTheme.typography.button,
+            LocalTextStyle provides if (size == TroupeButtonSize.PhoneSmall) TroupeTheme.typography.control else TroupeTheme.typography.button,
         ) {
             content()
         }
@@ -151,9 +176,18 @@ fun TroupeButton(
 ) {
     TroupeButton(onClick = onClick, modifier = modifier, variant = variant, size = size, enabled = enabled) {
         if (leadingIcon != null) {
-            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(16.dp), tint = LocalContentColor.current)
+            Icon(leadingIcon, contentDescription = null, modifier = Modifier.size(size.iconSize), tint = LocalContentColor.current)
         }
-        Text(text = text, style = LocalTextStyle.current, color = LocalContentColor.current, maxLines = 1)
+        val wraps = size.labelLines > 1
+        Text(
+            text = text,
+            style = LocalTextStyle.current,
+            color = LocalContentColor.current,
+            textAlign = if (wraps) TextAlign.Center else null,
+            overflow = if (wraps) TextOverflow.Ellipsis else TextOverflow.Clip,
+            maxLines = size.labelLines,
+            modifier = if (wraps) Modifier.padding(vertical = 8.dp) else Modifier,
+        )
     }
 }
 
@@ -205,7 +239,61 @@ fun TroupeIconButton(
 /**
  * `.keycap`: the neutral "you are here" selection, `--keycap-fill` with `--keycap-shadow`
  * (`index.css:1218-1225`). Never a coloured bar or a tick. The radius stays at the call site.
+ *
+ * On a `muted` track or in a sheet, [raised] lifts it by 5% `foreground` in the dark theme, where the
+ * keycap has the colour of the track.
  */
-fun Modifier.keycap(shape: Shape = TroupeRadii.MdShape): Modifier = composed {
-    troupeShadow(TroupeTheme.shadows.keycap, shape, fill = TroupeTheme.colors.keycapFill)
+fun Modifier.keycap(shape: Shape = TroupeRadii.MdShape, raised: Boolean = false): Modifier = composed {
+    val colors = TroupeTheme.colors
+    val fill = if (raised && colors.isDark) colors.foreground.copy(alpha = 0.05f).compositeOver(colors.keycapFill) else colors.keycapFill
+    troupeShadow(TroupeTheme.shadows.keycap, shape, fill = fill)
+}
+
+/**
+ * How far the buttons of a card reach out past its words, to the start. [RaisedCard] sets it, so they
+ * begin 14dp from the card's side, as far as they end from the other one.
+ */
+internal val LocalButtonOutset = compositionLocalOf { 0.dp }
+
+/**
+ * The buttons of a card, 8dp apart. They share the width. One that does not fit beside the others goes
+ * to the next line, and a label longer than a whole line wraps in its button, so no option loses its
+ * words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
+ */
+@Composable
+fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val outset = LocalButtonOutset.current
+    Layout(content, modifier.fillMaxWidth()) { measurables, constraints ->
+        val gap = 8.dp.roundToPx()
+        val out = outset.roundToPx()
+        val width = constraints.maxWidth + out
+        val lines = mutableListOf<MutableList<Pair<Measurable, Int>>>()
+        var used = 0
+        measurables.forEach { button ->
+            val natural = button.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(width)
+            if (lines.isEmpty() || used + gap + natural > width) {
+                lines += mutableListOf(button to natural)
+                used = natural
+            } else {
+                lines.last() += button to natural
+                used += gap + natural
+            }
+        }
+        val placed = lines.map { line ->
+            val spare = (width - gap * (line.size - 1) - line.sumOf { it.second }) / line.size
+            line.map { (button, natural) -> button.measure(Constraints.fixedWidth(natural + spare)) }
+        }
+        val heights = placed.map { line -> line.maxOf { it.height } }
+        layout(constraints.maxWidth, heights.sum() + gap * (heights.size - 1).coerceAtLeast(0)) {
+            var y = 0
+            placed.forEachIndexed { i, line ->
+                var x = -out
+                line.forEach {
+                    it.placeRelative(x, y)
+                    x += it.width + gap
+                }
+                y += heights[i] + gap
+            }
+        }
+    }
 }
