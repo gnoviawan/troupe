@@ -18,7 +18,6 @@ import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.UsageCost
 import kotlinx.serialization.json.JsonElement
-import kotlin.math.roundToInt
 
 /**
  * One chat's renderable transcript: the shape the chat screen maps onto Compose.
@@ -465,12 +464,7 @@ enum class FormFieldKind {
  * The tokens in the agent's context window ([used] of [size]) and what the session cost so far, when
  * the agent says (`usage_update`).
  */
-data class ContextUsage(val used: Long, val size: Long, val cost: UsageCost? = null) {
-    /** Everything in the window, setup included (`displayedUsagePercent`, `context-usage-utils.ts`). */
-    val percent: Int get() = (used * 100.0 / size).coerceIn(0.0, 100.0).roundToInt()
-
-    val left: Long get() = (size - used).coerceAtLeast(0)
-}
+data class ContextUsage(val used: Long, val size: Long, val cost: UsageCost? = null)
 
 /** A status line under the working row. */
 data class Notice(val kind: NoticeKind, val text: String)

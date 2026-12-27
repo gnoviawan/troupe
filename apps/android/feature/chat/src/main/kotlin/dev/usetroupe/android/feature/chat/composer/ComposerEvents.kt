@@ -48,13 +48,19 @@ sealed interface ComposerEvent {
     data object Send : ComposerEvent
     data object Stop : ComposerEvent
 
+    /** Sends the draft into the running turn, which goes on. Offered only with [ComposerUiState.canSteer]. */
+    data object Steer : ComposerEvent
+
+    /** Asks the agent to shorten its context. Offered only with [ContextMeter.canCompact]. */
+    data object Compact : ComposerEvent
+
     data object OpenAddSheet : ComposerEvent
     data object CloseSheet : ComposerEvent
 
     /** The `+` sheet, the `@` and `/` menus and the attachment chips. */
     data class Assist(val event: AssistEvent) : ComposerEvent
 
-    /** "Send next now": stop the turn and send this queued prompt first. */
+    /** "Send now": steer this queued prompt into the turn, or stop the turn and send it when the agent cannot be steered. */
     data class SendQueuedNow(val id: String) : ComposerEvent
 
     /** Moves the prompt's text back into the draft; the host drops it from the queue. */

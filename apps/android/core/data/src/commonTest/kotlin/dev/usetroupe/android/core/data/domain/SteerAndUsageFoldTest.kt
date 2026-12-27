@@ -67,8 +67,6 @@ class SteerAndUsageFoldTest : PlatformTest() {
             """{$ids,"used":150000,"size":200000,"cost":{"amount":0.42,"currency":"USD"}}""",
         )
         assertEquals(ContextUsage(150_000, 200_000, UsageCost(0.42, "USD")), model.usage)
-        assertEquals(75, model.usage?.percent)
-        assertEquals(50_000, model.usage?.left)
 
         model = fold(model, 3, WsEventType.UsageUpdate, """{$ids,"used":20000,"size":200000}""")
         assertEquals(ContextUsage(20_000, 200_000, cost = null), model.usage)
@@ -78,14 +76,7 @@ class SteerAndUsageFoldTest : PlatformTest() {
     @Test
     fun `a report without tokens keeps the last one`() {
         val known = fold(runningTurn(), 2, WsEventType.UsageUpdate, """{$ids,"used":10,"size":100}""")
-        assertEquals(10, fold(known, 3, WsEventType.UsageUpdate, """{$ids,"used":0,"size":0}""").usage?.percent)
+        assertEquals(ContextUsage(10, 100), fold(known, 3, WsEventType.UsageUpdate, """{$ids,"used":0,"size":0}""").usage)
         assertNull(fold(runningTurn(), 2, WsEventType.UsageUpdate, """{$ids,"used":0,"size":100}""").usage)
-    }
-
-    @Test
-    fun `usage past the window is all of it`() {
-        val over = ContextUsage(used = 250_000, size = 200_000)
-        assertEquals(100, over.percent)
-        assertEquals(0, over.left)
     }
 }

@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.data.domain.PromptState
 import dev.usetroupe.android.core.data.domain.QuestionResult
 import dev.usetroupe.android.core.data.domain.ReopenResult
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.SteeringPrompt
 import dev.usetroupe.android.core.data.domain.SubmitResult
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchChain
@@ -216,6 +217,7 @@ private data class ChatInputs(
     val pending: PendingSend? = null,
     /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
     val start: ChatStart? = null,
+    val canSteer: Boolean = false,
 )
 
 /** The new chat [id] while the host does not list it, or not yet by name: the launcher knew the rest. */
@@ -228,8 +230,8 @@ private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs 
     )
 }
 
-/** What [chatId] shows that the host does not have: the message on its way, and the key of the prompt that started it. */
-private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?)
+/** What [chatId] shows that the host does not have: the messages on their way, and the key of the prompt that started it. */
+private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?, val steering: List<SteeringPrompt>)
 
 /** What comes back into a chat's composer when a message does not go out. */
 private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
@@ -313,6 +315,7 @@ class ChatViewModel(
                     ChatInputs(id, ws, c, p, m, pr, ctl, emptyList())
                 }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
                     .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
+                    .combine(ws.canSteer(sid)) { i, canSteer -> i.copy(canSteer = canSteer) }
                     .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
                     .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
             }
@@ -396,11 +399,11 @@ class ChatViewModel(
      */
     val transcript: StateFlow<ChatTranscriptUiState> = combine(
         hosted,
-        inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key) }.distinctUntilChanged(),
+        inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key, it.prompt.steering) }.distinctUntilChanged(),
         link.map { it is LinkState.Connected }.distinctUntilChanged(),
     ) { (id, state), out, linked ->
         // Between two chats, or two sessions of one, the last frame stays until both are of the new one.
-        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey) else null
+        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey).withSteering(out.steering) else null
     }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
@@ -868,7 +871,7 @@ class ChatViewModel(
 
     fun onComposer(event: ComposerEvent) {
         // The first tap took the draft; the state behind a second one can still show it.
-        if (event == ComposerEvent.Send && local.value.draft.isBlank) return
+        if ((event == ComposerEvent.Send || event == ComposerEvent.Steer) && local.value.draft.isBlank) return
         if (event is ComposerEvent.Assist) assistSource.onEvent(event.event)
         val current = composer.value
         val next = current.reduce(event)
@@ -908,11 +911,15 @@ class ChatViewModel(
                 }
             }
             ComposerEvent.Stop -> viewModelScope.launch { ws.stop(id) }
-            // Steer: with a turn running, put this prompt at the head of the queue and stop the turn;
-            // the queue sends its head when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
+            ComposerEvent.Steer -> sendComposed(ws, id, current.draft.prompt(current.assist.skills), restore = current.draft, steer = true)
+            ComposerEvent.Compact -> sendText(ws, id, "/$COMPACT_COMMAND")
+            // Steer it into the turn. An agent that takes no steering is stopped instead, with this prompt at the
+            // head of the queue, which goes out when the turn ends (`onSendNow`, `PromptQueuePanel.tsx`).
             is ComposerEvent.SendQueuedNow -> {
                 val queued = ws.prompt(id).value.queued.firstOrNull { it.id == event.id } ?: return
-                if (current.busy) {
+                if (current.canSteer) {
+                    ws.steerQueued(id, queued.id)
+                } else if (current.busy) {
                     ws.moveQueued(id, queued.id, 0)
                     viewModelScope.launch { ws.stop(id) }
                 } else if (!current.sending) {
@@ -1092,12 +1099,33 @@ class ChatViewModel(
     }
 
     /** Sends what the composer made of a draft, or says why it cannot go; [restore] stays in the composer. */
-    private fun sendComposed(ws: HostWorkspace, id: SessionId, composed: ComposeResult, restore: ComposerDraft) {
+    private fun sendComposed(ws: HostWorkspace, id: SessionId, composed: ComposeResult, restore: ComposerDraft, steer: Boolean = false) {
         when (composed) {
             ComposeResult.Empty -> Unit
             is ComposeResult.MissingSkill -> local.update { it.copy(localError = composed.message, localErrorTitle = SEND_FAILED) }
-            is ComposeResult.Ready -> send(ws, id, composed.prompt, restore)
+            is ComposeResult.Ready -> if (!steer || !steer(ws, id, composed.prompt, restore)) send(ws, id, composed.prompt, restore)
         }
+    }
+
+    /** Sends [prompt] into the running turn; false when it has to go as a normal message, as no turn runs any more. */
+    private fun steer(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft): Boolean {
+        val agent = ws.agentFor(id)
+        if (agent == null || ws.switchState(id).value != SwitchState.Idle) return false
+        if (ws.steer(id, agent, prompt.text, prompt.blocks) == null) return false
+        leaveComposer(restore)
+        return true
+    }
+
+    /** [sent] is on its way: the composer empties, except of what was typed since. */
+    private fun leaveComposer(sent: ComposerDraft) = local.update {
+        it.copy(
+            // A resend leaves the draft being typed alone.
+            draft = if (it.draft == sent) ComposerDraft() else it.draft,
+            editing = false,
+            localError = null,
+            dismissedError = null,
+            localErrorTitle = SEND_FAILED,
+        )
     }
 
     /**
@@ -1112,16 +1140,7 @@ class ChatViewModel(
         refused.remove(id.value)
         val turnId = PendingSend.newTurn()
         fun pending(stage: PendingSend.Stage) = pendings.update { it + (id.value to prompt.pending(turnId, restore, stage)) }
-        local.update {
-            it.copy(
-                // A resend leaves the draft being typed alone.
-                draft = if (it.draft == restore) ComposerDraft() else it.draft,
-                editing = false,
-                localError = null,
-                dismissedError = null,
-                localErrorTitle = SEND_FAILED,
-            )
-        }
+        leaveComposer(restore)
         val target = switch.armedTarget
         if (target != null) {
             // The new agent starts, not the chat's own: reopening that one would be for nothing
@@ -1142,7 +1161,7 @@ class ChatViewModel(
     private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, prompt: OutgoingPrompt, restore: ComposerDraft, turnId: TurnId) {
         when (val result = ws.submit(id, agent, prompt.text, prompt.blocks, turnId)) {
             is SubmitResult.Sent -> pendings.update { it + (id.value to prompt.pending(turnId, restore, PendingSend.Stage.Sent(clock()))) }
-            is SubmitResult.Queued -> dropPending(id, turnId)
+            is SubmitResult.Queued, is SubmitResult.Steering -> dropPending(id, turnId)
             is SubmitResult.Rejected -> notSent(id, turnId, result.message ?: "The message was not sent.", restore)
         }
     }
@@ -1186,7 +1205,7 @@ class ChatViewModel(
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
-        val prompt = prompts().lastOrNull { !it.spliced } ?: return
+        val prompt = prompts().lastOrNull { !it.spliced && !it.steered } ?: return
         val skills = assistSource.skills.value.skills.associate { it.name to it.path } + prompt.skillPaths
         sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text).with(prompt))
     }
@@ -1289,6 +1308,8 @@ class ChatViewModel(
             agentName = armed?.name ?: agentName,
             viewOnly = if (viewOnly) ChatMapping.viewOnly(view.changes, VIEW_ONLY_HOST) else null,
             editing = l.editing && !viewOnly,
+            canSteer = i.canSteer && busy && i.switch == SwitchState.Idle,
+            context = contextMeter(i.model),
             assist = ComposerAssist(
                 projectName = projectOf(i)?.name ?: chat?.cwd?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() },
                 canMention = assistTarget(i).searchRoot != null,
