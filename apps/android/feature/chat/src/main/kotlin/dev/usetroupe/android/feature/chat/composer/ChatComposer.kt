@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -70,11 +71,16 @@ fun ChatComposer(
             voice = voice,
             focusRequester = inputFocus,
             above = {
-                state.permission?.let { PermissionPrompt(it, onEvent) }
+                // What one request leaves behind (how far it was scrolled) never shows in the next one.
+                state.permission?.let { key(it.requestId) { PermissionPrompt(it, onEvent) } }
                 state.question?.let { question ->
-                    QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = { inputFocus.requestFocus() })
+                    key(question.requestId) {
+                        QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = { inputFocus.requestFocus() })
+                    }
                 }
-                state.elicitation?.let { form -> ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
+                state.elicitation?.let { form ->
+                    key(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
+                }
                 state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
                 if (state.reconnecting) ReconnectingBanner()
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
@@ -121,7 +127,7 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onAssist = { onEvent(ComposerEvent.Assist(it)) },
         onPicker = { onEvent(ComposerEvent.Picker(it)) },
     )
-    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { CommandSheet(it, onEvent) }
+    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { key(it.requestId) { CommandSheet(it, onEvent) } }
     SheetHost(state.sheet as? ComposerSheet.ConfirmAlways) { confirm ->
         TroupePhoneModal(
             visible = true,
