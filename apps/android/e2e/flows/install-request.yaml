@@ -1,0 +1,88 @@
+# V17: an agent asks to install a connector (`mcp_install`). The fake agent's [INSTALL] pastes one program.
+# First the request is declined. Then words under the next one answer it with no and go out as a message.
+# The third is read in the sheet and installed; the card says what is left to do and is put away.
+# Pass screenshots: install-asked, install-typed, install-review, install-done.
+appId: ${APP_ID}
+onFlowComplete:
+  # The connector would start with every later chat.
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /connectors/seed
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[INSTALL] V17 first"
+- extendedWaitUntil:
+    visible: "Add the E2E notes connector\\?"
+    timeout: 60000
+- assertVisible: "Needs you"
+- assertVisible: "Or tell it what to do instead"
+# The host takes no answer in the first 750 ms.
+- waitForAnimationToEnd:
+    timeout: 2000
+- takeScreenshot: install-asked
+- tapOn: "Decline"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED install declined.*"
+    timeout: 30000
+- assertNotVisible: "Add the E2E notes connector\\?"
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[INSTALL] V17 second"
+- extendedWaitUntil:
+    visible: "Add the E2E notes connector\\?"
+    timeout: 60000
+- tapOn: "Message"
+- inputText: "[MD] V17 look in the docs instead"
+- assertVisible: "Send message"
+- assertVisible: "Decline"
+- takeScreenshot: install-typed
+- tapOn: "Send message"
+- extendedWaitUntil:
+    notVisible: "Add the E2E notes connector\\?"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s).*V17 look in the docs instead.*"
+    timeout: 30000
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 60000
+
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[INSTALL] V17 third"
+- extendedWaitUntil:
+    visible: "Add the E2E notes connector\\?"
+    timeout: 60000
+- waitForAnimationToEnd:
+    timeout: 2000
+- tapOn: "Review"
+- extendedWaitUntil:
+    visible: "Add E2E notes\\?"
+    timeout: 10000
+- assertVisible: "(?s).*/srv/e2e-notes/server.js.*"
+- assertVisible: "(?s).*This runs a program on .* with your permissions.*"
+- waitForAnimationToEnd:
+    timeout: 2000
+- takeScreenshot: install-review
+- tapOn: "Install"
+- extendedWaitUntil:
+    visible: "E2E notes is added"
+    timeout: 60000
+- assertVisible: "(?s).*Start a new chat.*"
+- takeScreenshot: install-done
+- tapOn: "Done"
+- extendedWaitUntil:
+    notVisible: "E2E notes is added"
+    timeout: 10000
