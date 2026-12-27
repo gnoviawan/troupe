@@ -337,7 +337,7 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
     let env: [(&str, &str); 1] = [("GIT_INDEX_FILE", index.as_str())];
     let failure = |step: &str, error: String| format!("snapshot_failed at {step}: {error}");
     let copied = run_git_env_success(&["rev-parse", "--absolute-git-dir"], Some(dir), &[])
-        .is_ok_and(|git_dir| std::fs::copy(Path::new(&git_dir).join("index"), &index).is_ok());
+        .is_ok_and(|git_dir| copy_index(&Path::new(&git_dir).join("index"), Path::new(&index)).is_ok());
     if !copied {
         run_git_env_success(&["read-tree", seed], Some(dir), &env)
             .map_err(|error| failure("read-tree", error))?;
@@ -345,6 +345,16 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
     run_git_env_success(&["add", "-A", "--", "."], Some(dir), &env)
         .map_err(|error| failure("add", error))?;
     run_git_env_success(&["write-tree"], Some(dir), &env).map_err(|error| failure("write-tree", error))
+}
+
+/// Copy an index file with its modification time. Git reads a file again when
+/// it is not older than the index, as an edit in the same second can leave its
+/// time and size as they were. A copy with a time of its own is newer than all
+/// files, and such an edit would be missing from the tree (#3661).
+fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
+    let modified = std::fs::metadata(from)?.modified()?;
+    std::fs::copy(from, to)?;
+    std::fs::File::options().write(true).open(to)?.set_modified(modified)
 }
 
 /// Deletes the temporary index file however the snapshot exits.
@@ -359,3 +369,6 @@ impl Drop for RemoveOnDrop<'_> {
 #[cfg(test)]
 #[path = "worktree_tests.rs"]
 mod worktree_tests;
+#[cfg(test)]
+#[path = "worktree_tree_props_tests.rs"]
+mod worktree_tree_props_tests;
