@@ -56,6 +56,18 @@
  * inline `data:` images, a path in inline code and a long bare URL on its
  * own line, then ends the turn at once.
  *
+ * `[CARD]` (Android cards suite): one reply with an `openui` fence between two
+ * lines of prose, whose segments change its sums and whose button sends a
+ * `[REPLY:40]` message, then ends the turn at once.
+ *
+ * `[CARD:REPORT]` (Android cards-charts suite): one reply with a card of charts and a
+ * tilted label, and one of the standard list whose follow-up sends a `[REPLY:40]`
+ * message, then ends the turn at once.
+ *
+ * `[CARD:TOOLS]` (Android card-tools suite): one reply whose card reads a tool
+ * of the project, shows two formulas and holds an `HtmlView` page that says
+ * what it could not reach, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -381,6 +393,102 @@ function replyReadingTurn(id: number | string | undefined, sessionId: string): v
     'Checked against:',
     '',
     'https://example.com/docs/a-very-long-path/that-keeps-going/footer-position-behaviour-on-short-screens.html#fixed'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD]` turn: one reply that a client draws as a card, then `end_turn`. */
+function replyCardTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Two ways to spend the week:',
+    '',
+    '```openui',
+    '$plan = "coast"',
+    'nights = $plan == "coast" ? 6 : 4',
+    'root = Card([head, pick, days, sums, costs, go], null, 4)',
+    'head = Row([Title("A week in Java", "lg"), Spacer(), Badge("Dry season", "success")], 2, "center")',
+    'pick = SegmentedControl($plan, [{value: "coast", label: "Coast"}, {value: "hills", label: "Hills"}], true)',
+    'days = List(["Old town on foot", $plan == "coast" ? "Karimunjawa by ferry" : "Dieng by car"], "number")',
+    'sums = Grid([Card([Caption("Nights"), Title(nights + " nights", "xl")], "soft", 1, 3), Card([Caption("In all"), Title("$" + nights * 80, "xl")], "soft", 1, 3)], 2, 120, 3)',
+    'costs = Table(["What", "Where to book", "Each", "Sum"], [["Room", "Any site with free cancelling", 60, nights * 60], ["Food", "Along the way", 20, nights * 20]])',
+    'go = Row([Button("Plan this trip", @ToAssistant("[REPLY:40] Plan the " + $plan + " trip"), "solid"), Button("Start over", @Reset($plan), "ghost")], 2)',
+    '```',
+    '',
+    'Prices are from last month.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD:REPORT]` turn: one reply of two cards, then `end_turn`. */
+function replyReportTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'The numbers of the week:',
+    '',
+    '```openui',
+    '$tilt = "45"',
+    'rows = [{day: "Mon", New: 12, Back: 8}, {day: "Tue", New: 30, Back: 12}, {day: "Wed", New: 22, Back: 18}, {day: "Thu", New: 41, Back: 20}, {day: "Fri", New: 38, Back: 31}]',
+    'root = Card([Title("Visitors", "lg"), Chart("bar", rows, "day", ["New", "Back"], "number", true, 200), Title("A block on a slope"), slope, SegmentedControl($tilt, [{value: "0", label: "Level"}, {value: "45", label: "Steep"}], true)], null, 4)',
+    'slope = Svg([Polygon("20,140 160,140 160,0", "surface", "border", 1), label], "0 0 200 160", "A slope of 45 degrees")',
+    'label = G([SvgText("Uphill pull", 0, 0, 14, "ink", "middle", "semibold")], "translate(80 70) rotate(-" + $tilt + ")")',
+    '```',
+    '',
+    'And as a report:',
+    '',
+    '```openui',
+    'root = Stack([Card([CardHeader("Failures", "This week"), Tabs([TabItem("a", "Tests", [failed]), TabItem("b", "Steps", [Steps([StepsItem("Sign in", "Then wait")])])]), Callout("warning", "One is still open", "The login test.")]), FollowUpBlock([FollowUpItem("[REPLY:40] Fix the login test")])])',
+    'failed = Table([Col("Test", ["login", "upload"]), Col("Runs", [3, 1], "number"), Col("State", [Tag("open", null, "sm", "danger"), Tag("fixed", null, "sm", "success")])])',
+    '```',
+    '',
+    'That is all of it.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** What the page of the `[CARD:TOOLS]` turn runs: each line it writes is one thing it was refused, or got. */
+const PROBING_PAGE = `<p id=o style="margin:8px"></p><p id=n style="margin:8px"></p><button id=b style="margin:8px;height:44px">Leave this page</button>
+<script>
+const out = []
+const say = (what, got) => { out.push(what + (got ? ' reached' : ' blocked')); o.textContent = out.sort().join(', ') }
+const reach = (what, f) => { try { say(what, f() !== null) } catch { say(what, false) } }
+reach('storage', () => localStorage.length)
+reach('cookies', () => document.cookie)
+reach('app', () => parent.document.body)
+reach('popup', () => window.open('https://example.com'))
+fetch('https://example.com', { mode: 'no-cors' }).then(() => say('network', true), () => say('network', false))
+fetch('file:///etc/hosts').then(() => say('files', true), () => say('files', false))
+addEventListener('message', (e) => { n.textContent = 'The card says ' + e.data.people })
+b.onclick = () => { location = 'https://example.com' }
+</script>`
+
+/** The `[CARD:TOOLS]` turn: a card with a tool, formulas and a page of its own, then `end_turn`. */
+function replyCardToolsTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Your issues, and what a loan costs:',
+    '',
+    '```openui',
+    '$people = 2',
+    'issues = Query("mcp__tracker__list_issues", {state: "open"}, {rows: []})',
+    'root = Card([Title("Open issues"), Text(@Count(issues.rows) + " issues"), more, sum, loan, line, page], null, 4)',
+    'more = Button("One more person", @Set($people, $people + 1))',
+    'sum = Text("For " + $people + " people")',
+    'loan = Math("M = P \\\\frac{r(1+r)^n}{(1+r)^n - 1}")',
+    'line = Text("where $r$ is the monthly rate and $\\\\frac{r}{12}$ a part of it")',
+    `page = HtmlView(${JSON.stringify(PROBING_PAGE)}, null, "A page of its own", {people: $people})`,
+    '```',
+    '',
+    'That is all.'
   ].join('\n')
   notify('session/update', {
     sessionId,
@@ -1548,6 +1656,18 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[READ]')) {
         replyReadingTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:TOOLS]')) {
+        replyCardToolsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD]')) {
+        replyCardTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:REPORT]')) {
+        replyReportTurn(id, sessionId)
         return
       }
       const chars = replyChars(p.prompt)

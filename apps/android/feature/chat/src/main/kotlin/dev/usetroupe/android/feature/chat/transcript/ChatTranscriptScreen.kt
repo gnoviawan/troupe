@@ -35,6 +35,10 @@ import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.sheet.SheetHost
+import dev.usetroupe.android.feature.chat.transcript.cards.CardSheetLayer
+import dev.usetroupe.android.feature.chat.transcript.cards.CardSheets
+import dev.usetroupe.android.feature.chat.transcript.cards.CardsAhead
+import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardSheets
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
@@ -95,7 +99,8 @@ fun ChatTranscriptScreen(
     }
 
     val phase = readyOnceLanded(state.phase)
-    CompositionLocalProvider(LocalMarkdownActions provides actions) {
+    val cardSheets = remember { CardSheets() }
+    CompositionLocalProvider(LocalMarkdownActions provides actions, LocalCardSheets provides cardSheets) {
         Box(modifier.fillMaxSize().background(colors.terminalBg)) {
             Column(Modifier.fillMaxSize().imePadding()) {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -111,6 +116,7 @@ fun ChatTranscriptScreen(
                         if (state.rows.isEmpty() && !state.runningIndicator && state.thinking == null) {
                             ChatEmptyState(state.hero)
                         } else {
+                            CardsAhead(state.rows, filePathLinks)
                             TranscriptList(
                                 state = state,
                                 onEvent = onEvent,
@@ -151,6 +157,9 @@ fun ChatTranscriptScreen(
                 onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
                 onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
             )
+
+            // Under the link question, which a link in one of them asks.
+            CardSheetLayer(cardSheets)
 
             SheetHost(pendingLink) { link ->
                 TroupePhoneModal(

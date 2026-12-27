@@ -13,6 +13,8 @@ import platform.darwin.dispatch_semaphore_create
 import platform.darwin.dispatch_semaphore_signal
 import platform.darwin.dispatch_semaphore_wait
 import platform.posix.getenv
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The simulator process reads the host path that `simctl spawn` passes as `SIMCTL_CHILD_TROUPE_CARDS_FIXTURES`. */
 @OptIn(ExperimentalForeignApi::class)
@@ -40,3 +42,6 @@ actual fun onSmallStack(work: () -> Unit) {
 }
 
 actual val platformName: String = "the iOS simulator"
+
+/** A debug build is not optimised: the slowest card takes 27 s on a busy runner, and the whole test 3 s on the JVM. */
+actual val hostileLimit: Duration = 90.seconds

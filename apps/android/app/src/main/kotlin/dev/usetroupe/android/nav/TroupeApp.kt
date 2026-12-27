@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
@@ -58,6 +59,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.LocalLinkPreviews
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
 import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
+import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
+import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
@@ -690,6 +693,7 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
         markdown = agentText(message),
         streaming = message.streaming && isLast,
         filePathLinks = false,
+        cardId = message.cardId,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
 }
@@ -706,6 +710,7 @@ private fun ChatPane(chat: ChatViewModel) {
     val transcript by chat.transcript.collectAsStateWithLifecycle()
     val composer by chat.composer.collectAsStateWithLifecycle()
     val work by chat.work.collectAsStateWithLifecycle()
+    val cards by chat.cards.collectAsStateWithLifecycle()
     // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The reconnect strip above the pane says why; nothing is drawn over the transcript.
     val stripHidden = WindowInsets.isImeVisible || banner.transport != null
@@ -719,7 +724,7 @@ private fun ChatPane(chat: ChatViewModel) {
             ) { strip ->
                 // The composer lifts itself over the keyboard (it reads the raw IME inset), so the
                 // transcript must not pad for it again. The live strip sits right above it.
-                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews) {
+                CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalCardHooks provides cards) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
@@ -745,6 +750,24 @@ private fun ChatPane(chat: ChatViewModel) {
 private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () -> Unit) {
     val flow = remember(route.toolCallId) { chat.subagent(route.toolCallId) }
     val state by flow.collectAsStateWithLifecycle(initialValue = null)
+    val cards by chat.cards.collectAsStateWithLifecycle()
+    val back by rememberUpdatedState(onBack)
+    // Only the parent agent writes to a subagent, so a card's message goes to the parent chat, and the reader follows it.
+    val subagentCards = remember(cards, route.toolCallId) {
+        cards?.let { parent ->
+            CardHooks(
+                parent.store,
+                chat = "${parent.chat}/${route.toolCallId}",
+                onSend = {
+                    parent.onSend(it)
+                    back()
+                },
+                // The parent chat has the tools too.
+                onReads = parent.onReads,
+                onCall = parent.onCall,
+            )
+        }
+    }
     var confirmStop by rememberSaveable { mutableStateOf(false) }
     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -763,7 +786,7 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
                     onEvent = { event -> if (event == WorkEvent.OpenParent) onBack() else chat.onWork(event, route.toolCallId) },
                     subagentRow = SubagentChatRow,
                 ) { strip ->
-                    CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews) {
+                    CompositionLocalProvider(LocalLinkPreviews provides chat.linkPreviews, LocalCardHooks provides subagentCards) {
                     ChatTranscriptScreen(
                         state = s.transcript,
                         onEvent = chat::onTranscript,

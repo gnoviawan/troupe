@@ -1,0 +1,85 @@
+# R11: a card with a tool, formulas and a page an agent wrote (the fake agent's `[CARD:TOOLS]`).
+# This suite's server does not let a phone call a card's tools, so the card says that and the rest
+# of it works. The page writes what it could not reach, hears the card's number, and is closed when
+# it goes to another address.
+# Pass screenshots: card-tools, card-tools-page, card-tools-told, card-tools-left.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+# A chat of its own: other flows on the shard move the seeded one.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20R11%20tools
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd
+- tapOn: "Back"
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*R11 tools, .*"
+    timeout: 30000
+- tapOn: "(?s).*R11 tools, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R11 tools.*"
+    timeout: 30000
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CARD:TOOLS] My issues"
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- extendedWaitUntil:
+    visible: ".*This computer cannot run tools for cards yet.*"
+    timeout: 60000
+- takeScreenshot: card-tools
+
+- scrollUntilVisible:
+    element: "(?s).*app blocked.*cookies blocked.*files blocked.*network blocked.*popup blocked.*storage blocked.*"
+    direction: UP
+    timeout: 30000
+- assertNotVisible: "(?s).* reached.*"
+- takeScreenshot: card-tools-page
+- scrollUntilVisible:
+    element: "One more person"
+    direction: UP
+    centerElement: true
+- tapOn: "One more person"
+- extendedWaitUntil:
+    visible: "For 3 people"
+    timeout: 5000
+- scrollUntilVisible:
+    element: "The card says 3"
+    direction: DOWN
+    centerElement: true
+- takeScreenshot: card-tools-told
+# Leaving the chat while the page has the focus, and back: the card and its page are as they were.
+- tapOn: "The card says 3"
+- tapOn: "Back"
+- runFlow: common/home.yaml
+- tapOn: "(?s).*R11 tools, .*"
+- scrollUntilVisible:
+    element: "The card says 3"
+    direction: UP
+    timeout: 30000
+- tapOn: "Leave this page"
+- extendedWaitUntil:
+    visible: "This page tried to open another one, so it was closed."
+    timeout: 10000
+- takeScreenshot: card-tools-left
+
+# The other flows read replies as they were.
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd

@@ -1,7 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.markdown
 
 /** Turns parsed block structure into [MdBlock]s, inline-parsing every leaf. */
-internal class Converter(options: MarkdownOptions) {
+internal class Converter(private val options: MarkdownOptions) {
     private val inline = InlineParser(options)
 
     /** [tail]: this block holds the last leaf of a streaming reply. */
@@ -11,7 +11,11 @@ internal class Converter(options: MarkdownOptions) {
             val inlines = inline.parse(b.text, tail)
             MdHeading(b.level, inlines, slug(inlines.plainText()))
         }
-        is PCode -> MdCodeBlock(b.language, b.code, b.closed, b.title)
+        is PCode -> if (options.math && b.closed && b.language in MathLanguages && b.code.isNotBlank()) {
+            MdParagraph(listOf(MdMath(b.code, display = true)))
+        } else {
+            MdCodeBlock(b.language, b.code, b.closed, b.title)
+        }
         is PHr -> MdThematicBreak
         is PQuote -> MdBlockquote(blocks(b.children, tail))
         is PList -> MdList(
@@ -36,6 +40,8 @@ internal class Converter(options: MarkdownOptions) {
     private fun joinParagraph(lines: List<String>): String =
         lines.joinToString("\n") { it.trimStart() }.trimEnd()
 }
+
+private val MathLanguages = setOf("math", "latex")
 
 /** GitHub-style heading slug: lowercase, spaces to hyphens, other punctuation dropped. */
 internal fun slug(text: String): String {

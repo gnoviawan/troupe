@@ -252,7 +252,7 @@ internal fun AssistantMessage(
                 }
             } else {
                 SelectableText(selecting) {
-                    AgentProse(row.markdown, streaming = row.streaming, filePathLinks = filePathLinks, modifier = Modifier.fillMaxWidth())
+                    AgentProse(row.markdown, streaming = row.streaming, filePathLinks = filePathLinks, cardId = row.cardId, modifier = Modifier.fillMaxWidth())
                 }
             }
             if (hasActions && !selecting) {

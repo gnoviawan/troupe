@@ -37,6 +37,9 @@ data class WorkMessage(
     val seq: Long? = null,
     val streaming: Boolean = false,
 ) {
+    /** The host names a message anew when it reads it from its log. Where the message starts stays. */
+    val cardId: String get() = seq?.let { "seq:$it" } ?: id
+
     companion object {
         fun text(
             id: String,

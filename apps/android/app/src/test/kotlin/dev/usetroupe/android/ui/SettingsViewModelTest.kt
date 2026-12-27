@@ -63,6 +63,33 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun cardsInRepliesAreTheComputersSetting() = runTest(main.dispatcher) {
+        val computer = FakeWorkspace()
+        val vm = vm(workspace = computer)
+        runCurrent()
+        assertEquals(false, vm.state.value.cards)
+
+        vm.onEvent(SettingsEvent.SetCards(true))
+        runCurrent()
+        assertTrue(computer.cards.value)
+        assertEquals(true, vm.state.value.cards)
+        assertFalse(vm.state.value.cardsNotSaved)
+
+        computer.refusesCards = true
+        vm.onEvent(SettingsEvent.SetCards(false))
+        runCurrent()
+        assertEquals(true, vm.state.value.cards)
+        assertTrue(vm.state.value.cardsNotSaved)
+    }
+
+    @Test
+    fun withNoComputerThereIsNoCardsSwitch() = runTest(main.dispatcher) {
+        val vm = vm()
+        runCurrent()
+        assertNull(vm.state.value.cards)
+    }
+
+    @Test
     fun theThemeIsStoredForEachOfItsThreeChoices() = runTest(main.dispatcher) {
         val appearance = InMemoryAppearanceSettings()
         val vm = vm(appearance = appearance)

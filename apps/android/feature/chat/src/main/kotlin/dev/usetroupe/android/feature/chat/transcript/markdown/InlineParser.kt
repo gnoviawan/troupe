@@ -26,7 +26,12 @@ internal class InlineParser(private val options: MarkdownOptions) {
         var i = from
         while (i < to) {
             val c = s[i]
+            val formula = math(s, i, to)
             i = when {
+                formula != null -> {
+                    out.node(MdMath(s.substring(formula.from, formula.to), formula.display))
+                    formula.end
+                }
                 c == '\\' -> escape(s, i, to, out)
                 c == '\n' -> {
                     out.newline()
@@ -46,6 +51,8 @@ internal class InlineParser(private val options: MarkdownOptions) {
             }
         }
     }
+
+    private fun math(s: String, i: Int, to: Int): MathAt? = if (options.math) mathAt(s, i, to) else null
 
     private fun skipSpaces(s: String, start: Int, to: Int): Int {
         var k = start
@@ -235,6 +242,11 @@ internal class InlineParser(private val options: MarkdownOptions) {
         var k = from
         while (k < to) {
             val c = s[k]
+            val formula = math(s, k, to)
+            if (formula != null) {
+                k = formula.end
+                continue
+            }
             if (c == '\\') {
                 k += 2
                 continue

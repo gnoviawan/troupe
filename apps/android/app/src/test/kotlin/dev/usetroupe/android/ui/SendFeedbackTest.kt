@@ -414,6 +414,25 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun aCardsButtonSendsAsTheReaderAndLeavesTheDraftAlone() = runTest(main.dispatcher) {
+        val phone = Phone(this)
+        backgroundScope.launch { phone.chat.cards.collect {} }
+        phone.ws.live("c2")
+        phone.open("c2")
+        assertNull("off until the setting says on", phone.chat.cards.value)
+
+        phone.ws.cards.value = true
+        phone.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft("half a thought")))
+        runCurrent()
+        phone.chat.cards.value!!.onSend("Plan for 4 people")
+        runCurrent()
+
+        assertEquals(listOf("Plan for 4 people"), phone.ws.submitted.map { it.third })
+        assertEquals(1, phone.bubbles("Plan for 4 people").size)
+        assertEquals(ComposerDraft("half a thought"), phone.composer.draft)
+    }
+
+    @Test
     fun retryOnARefusedMessageThatWasClearedNeverSendsAnOlderOne() = runTest(main.dispatcher) {
         val phone = Phone(this, FakeWorkspace().apply { live("c2") })
         phone.open("c2")

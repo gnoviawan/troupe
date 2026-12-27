@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,7 +77,13 @@ private const val GLOBE_JOIN = "\u202F"
  * (v2 `.ar code`) and the taller mention chips (v2 `.mchip`).
  */
 @Immutable
-internal class ProseString(val text: AnnotatedString, val codeRanges: List<IntRange>, val chipRanges: List<IntRange> = emptyList())
+internal class ProseString(
+    val text: AnnotatedString,
+    val codeRanges: List<IntRange>,
+    val chipRanges: List<IntRange> = emptyList(),
+    /** The formulas in the text, each at the inline content id of its place here ([formulaId]). */
+    val formulas: List<Formula> = emptyList(),
+)
 
 /** What an inline code span reads as: plain code, a file chip, or a skill chip. */
 internal enum class InlineCodeKind { Code, File, Skill }
@@ -121,6 +128,7 @@ internal fun buildProse(
 ): ProseString {
     val codeRanges = ArrayList<IntRange>()
     val chipRanges = ArrayList<IntRange>()
+    val formulas = ArrayList<Formula>()
     val builder = AnnotatedString.Builder()
     if (prefix != null) builder.append(prefix)
     // v2 `.ar a`: primary, no underline. A file path is `.flink`: foreground, underlined.
@@ -166,6 +174,15 @@ internal fun buildProse(
                     InlineCodeKind.Skill -> appendChip(INLINE_SKILL, node.code, onClick = null)
                     InlineCodeKind.Code -> appendCode(node.code)
                 }
+                is MdMath -> {
+                    val formula = Formulas.read(node.tex, node.display)
+                    if (formula == null) {
+                        appendCode(node.tex.trim())
+                    } else {
+                        builder.appendInlineContent(formulaId(formulas.size), formula.spoken)
+                        formulas += formula
+                    }
+                }
                 is MdLink -> {
                     val href = node.href
                     when {
@@ -195,7 +212,7 @@ internal fun buildProse(
         }
     }
     appendNodes(inlines)
-    return ProseString(builder.toAnnotatedString(), codeRanges, chipRanges)
+    return ProseString(builder.toAnnotatedString(), codeRanges, chipRanges, formulas)
 }
 
 /**
@@ -239,16 +256,19 @@ internal fun ProseText(
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     // One map per theme, not per recomposition: a new map makes BasicText update its node.
     val inlineContent = remember(colors) { proseInlineContent(colors) }
+    val room = remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val formulas = if (prose.formulas.isEmpty()) emptyMap() else formulaContent(prose.formulas, style, color, room.intValue)
     val codeFill = colors.muted
     val fading = words.isNotEmpty()
     BasicText(
         text = shown,
-        style = style.copy(color = color),
+        style = if (formulas.isEmpty()) style.copy(color = color) else style.copy(color = color).growingLines(),
         softWrap = softWrap,
         overflow = TextOverflow.Clip,
-        inlineContent = inlineContent,
+        inlineContent = if (formulas.isEmpty()) inlineContent else inlineContent + formulas,
         onTextLayout = { layout = it },
         modifier = modifier
+            .then(if (formulas.isEmpty()) Modifier else Modifier.reportsRoom(room))
             .then(if (fading) Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen) else Modifier)
             .drawWithContent {
                 val l = layout

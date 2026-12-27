@@ -477,6 +477,12 @@ class FakeWorkspace(
     override val chats = MutableStateFlow(chats)
     override val chatsLoaded = MutableStateFlow(true)
     override val agentEntries = MutableStateFlow(entries)
+    override val cards = MutableStateFlow(false)
+
+    /** Set to have the computer refuse the cards setting. */
+    var refusesCards = false
+
+    override suspend fun setCards(on: Boolean): Boolean = !refusesCards.also { if (!it) cards.value = on }
 
     private val transcripts = mutableMapOf<String, MutableStateFlow<TranscriptModel>>()
     private val prompts = mutableMapOf<String, MutableStateFlow<PromptState>>()
