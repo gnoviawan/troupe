@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +32,8 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.composer.cardScroll
+import dev.usetroupe.android.feature.chat.composer.leastHeight
 
 private val PlanShape = RoundedCornerShape(16.dp)
 
@@ -85,8 +85,8 @@ fun PlanDock(entries: List<PlanItem>, modifier: Modifier = Modifier) {
             }
             DisclosureChevron(open, size = 16.dp, tint = colors.mutedForeground)
         }
-        ChatCollapse(open) {
-            Column(Modifier.fillMaxWidth().heightIn(max = 232.dp).verticalScroll(rememberScrollState())) {
+        ChatCollapse(open, Modifier.weight(1f, fill = false).leastHeight()) {
+            Column(Modifier.fillMaxWidth().heightIn(max = 232.dp).cardScroll()) {
                 entries.forEach { PlanDockRow(it) }
             }
         }

@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.MayHoldSecrets
 import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsMethods
@@ -264,10 +265,14 @@ class HostSessionManager(
      */
     suspend fun <P, R> command(hostId: String, method: WsMethod<P, R>, payload: P, commandId: CommandId): WsResult<R> {
         val host = withContext(confined) { hosts[hostId] } ?: return WsResult.Failed(RequestFailure.NotConnected)
-        val json = TroupeJson.encodeToString(method.payloadSerializer, payload)
-        store.addCommand(
-            JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()),
-        )
+        // A connector's secrets stay off the disk. Such a command is still re-sent after a reconnect,
+        // from the connection's own journal, only not after the app's process ended.
+        if ((payload as? MayHoldSecrets)?.holdsSecrets != true) {
+            val json = TroupeJson.encodeToString(method.payloadSerializer, payload)
+            store.addCommand(
+                JournaledCommand(hostId, commandId.value, method.type.value, json, sessionIdOf(json), wallClock()),
+            )
+        }
         return scope.async { runCommand(host, method, payload, commandId) }.await()
     }
 
