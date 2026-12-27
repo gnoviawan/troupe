@@ -460,10 +460,9 @@ impl State {
                     .is_some_and(|id| user.id.starts_with("turn:") && user.id != *id);
                 !other_turn && user.blocks == content
             });
-        let mark_turn_active = !duplicate
-            && !session.turn_busy()
-            && session.replaying().is_none()
-            && session.status != SessionStatus::Closed;
+        // Replayed echoes are history, no proof that a turn runs.
+        let live = session.replaying().is_none() && session.status != SessionStatus::Closed;
+        let mark_turn_active = !duplicate && !session.turn_busy() && live;
         let mut message = ChatMessage {
             id: turn_message_id.clone().unwrap_or_else(|| env.new_id("msg")),
             role: Role::User,
@@ -477,6 +476,9 @@ impl State {
             rest: Object::new(),
         };
         super::turn::keep_wire_skills(&mut message.rest, wire_skills);
+        if let Some(turn_id) = turn_id.as_deref().filter(|_| live) {
+            self.note_other_turn(&session_id, turn_id);
+        }
         if duplicate {
             return;
         }

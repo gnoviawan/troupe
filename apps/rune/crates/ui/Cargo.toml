@@ -13,10 +13,15 @@ model = { path = "../model" }
 troupe-fuzzy = { path = "../../../../crates/troupe-fuzzy" }
 troupe-term = { path = "../term" }
 troupe-editor = { path = "../editor" }
-rune-kit = { workspace = true, features = ["markdown", "mermaid", "syntax"] }
+rune-kit = { workspace = true, features = ["chart", "markdown", "math", "mermaid", "syntax"] }
+# OpenUI Lang, the text an ```openui fence holds. Parser and evaluator only: it draws nothing and
+# reaches no network. Vendored for the web bundle's size (`vendor/openui-lang/README.md`).
+openui-lang = { path = "../../vendor/openui-lang" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 roxmltree = "0.20"
+# CSS colours in a card's program. Rune's SVG reader already brings it.
+svgtypes = "0.16"
 log = "0.4"
 base64 = "0.22"
 # `ProjectIcon`'s monogram: the first grapheme of the name (`Intl.Segmenter` in the renderer).
@@ -30,6 +35,8 @@ jpeg-decoder = { version = "0.3", default-features = false }
 hayro = { version = "0.9", default-features = false, features = ["embed-fonts"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The reader's time zone, for a card's dates (the browser's own on the web).
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The video viewer stages a clip for ffmpeg in a private temporary file.
 tempfile = "3"
 

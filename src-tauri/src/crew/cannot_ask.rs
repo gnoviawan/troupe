@@ -1,6 +1,11 @@
 //! Why a turn that must ask first did not start, in the words the user reads.
 
 use super::rooms::AsksFor;
+use crate::acp::manager::BackgroundWork;
+
+/// How many running commands a refusal names, and how much of each name.
+const NAMED: usize = 3;
+const NAME_CHARS: usize = 60;
 
 /// A turn that must ask did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,6 +14,9 @@ pub struct CannotAsk {
     pub member: String,
     /// Who has the turn ask; `None` for the member's own setting.
     pub asks_for: Option<AsksFor>,
+    /// The member is set to ask too, so that a change of the group alone does
+    /// not help.
+    pub member_asks: bool,
     pub why: CannotAskWhy,
 }
 
@@ -29,6 +37,13 @@ pub enum CannotAskWhy {
     NotSet(String),
     /// The modes of the chat could not be read.
     Unreadable,
+    /// The chat was opened without the rules that make its agent ask, and
+    /// something it started still runs, which a reopen would stop.
+    StillWorking(BackgroundWork),
+    /// The chat is being closed, or opened again for a turn that was stopped.
+    Reopening,
+    /// The agent did not take those rules.
+    NotReopened,
 }
 
 impl CannotAsk {
@@ -40,7 +55,11 @@ impl CannotAsk {
     /// Whether the same turn may get through later with nothing changed.
     #[must_use]
     pub fn may_pass(&self) -> bool {
-        matches!(self.why, CannotAskWhy::NotSet(_) | CannotAskWhy::Unreadable)
+        use CannotAskWhy::{NotReopened, NotSet, Reopening, StillWorking, Unreadable};
+        matches!(
+            self.why,
+            NotSet(_) | Unreadable | StillWorking(_) | Reopening | NotReopened
+        )
     }
 
     /// What it says when Troupe itself sends the turn again.
@@ -98,6 +117,19 @@ impl CannotAsk {
             CannotAskWhy::Unreadable => {
                 format!("Troupe could not read which modes {member}'s chat has. {again}")
             }
+            CannotAskWhy::StillWorking(work) => format!(
+                "{member} still runs {} from before, and its chat has to open again first, which \
+                 would stop that. Wait until it is done, or stop it with \"Reload this chat\" in \
+                 {member}'s chat. {again}",
+                what_runs(work)
+            ),
+            CannotAskWhy::Reopening => {
+                format!("{member}'s chat is just being opened or closed. {again}")
+            }
+            CannotAskWhy::NotReopened => format!(
+                "{member}'s agent did not take the rules that make it ask. {again} If that does \
+                 not help, {instead}."
+            ),
         };
         format!("{not_sent}: {why}")
     }
@@ -107,11 +139,49 @@ impl CannotAsk {
         let member = &self.member;
         match &self.asks_for {
             None => format!("set {member} to \"Just do it\""),
+            Some(AsksFor::Group(group)) if self.member_asks => {
+                format!("set both the group {group} and {member} to \"Just do it\"")
+            }
             Some(AsksFor::Group(group)) => format!("set the group {group} to \"Just do it\""),
             Some(AsksFor::Helper(_)) => "wait until that sub-agent is done".to_string(),
             Some(AsksFor::Unknown) => format!("send {member} a new message"),
         }
     }
+}
+
+/// The work in the background, as the user may know it.
+fn what_runs(work: &BackgroundWork) -> String {
+    let commands = work.commands.iter().take(NAMED);
+    let mut parts: Vec<String> = commands.map(|name| short_name(name)).collect();
+    let more = work.commands.len().saturating_sub(NAMED);
+    match more {
+        0 => {}
+        1 => parts.push("1 more command".to_string()),
+        _ => parts.push(format!("{more} more commands")),
+    }
+    if work.sub_agent {
+        parts.push("a sub-agent".to_string());
+    }
+    let Some(last) = parts.pop() else {
+        return "something in the background".to_string();
+    };
+    if parts.is_empty() {
+        last
+    } else {
+        format!("{} and {last}", parts.join(", "))
+    }
+}
+
+fn short_name(name: &str) -> String {
+    let line = name.lines().next().unwrap_or_default().trim();
+    if line.is_empty() {
+        return "a command".to_string();
+    }
+    let mut short: String = line.chars().take(NAME_CHARS).collect();
+    if short.len() < line.len() {
+        short.push('…');
+    }
+    format!("\"{short}\"")
 }
 
 impl std::fmt::Display for CannotAsk {

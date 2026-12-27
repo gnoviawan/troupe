@@ -117,3 +117,65 @@ fn one_tap_on_paste_then_enter_pastes_once_and_runs_it() {
     assert_eq!(sent.first().map(String::as_str), Some("echo phone-qa-pasted"), "{sent:?}");
     assert_eq!(sent.len(), 2, "then Enter reaches the PTY: {sent:?}");
 }
+
+/// Ctrl+Shift+C and +V copy and paste as in other terminals, and Ctrl+Insert and Shift+Insert do
+/// the same. None of them reaches the program: Ctrl+Shift+C must not interrupt it.
+#[test]
+#[cfg(not(target_os = "macos"))]
+fn the_other_copy_and_paste_keys_never_reach_the_program() {
+    use rune::{Key, KeyEvent, Mods};
+    let mut rt = phone();
+    touch_tap(&mut rt, "terminal-surface-pty-1", 0.1);
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    let ctrl = Mods { ctrl: true, cmd: true, ..Mods::default() };
+    let ctrl_shift = Mods { shift: true, ..ctrl };
+    let mut at = 0.2;
+    let mut press = |rt: &mut rune::Runtime<crate::State>, key: Key, mods: Mods| {
+        rt.key(KeyEvent { key: key.clone(), mods });
+        rt.key_up(KeyEvent { key, mods });
+        // The clipboard answers a frame later.
+        for _ in 0..4 {
+            at += 0.05;
+            rt.frame(at);
+        }
+    };
+    let before = writes(&rt).len();
+    // Nothing is selected, so nothing is copied, and the program isn't interrupted.
+    press(&mut rt, Key::Command('c'), ctrl_shift);
+    press(&mut rt, Key::Command('d'), ctrl_shift);
+    press(&mut rt, Key::Insert, ctrl);
+    assert_eq!(writes(&rt).len(), before, "{:?}", writes(&rt));
+
+    rt.update_if(|s, _| {
+        s.session.terms.views["pty-1"].cells.lock().unwrap().advance(b"some output");
+        true
+    });
+    for (key, mods) in [(Key::Command('c'), ctrl_shift), (Key::Insert, ctrl)] {
+        clipboard.set_text("old");
+        rt.update_if(|s, _| {
+            s.session.terms.views.get_mut("pty-1").unwrap().selection = None;
+            true
+        });
+        press(&mut rt, Key::Command('a'), ctrl);
+        press(&mut rt, key.clone(), mods);
+        let copied = clipboard.text().map(|text| text.to_string()).unwrap_or_default();
+        assert!(copied.contains("some output"), "{key:?} copies: {copied:?}");
+    }
+    assert_eq!(writes(&rt).len(), before, "{:?}", writes(&rt));
+
+    clipboard.set_text("pasted");
+    for (key, mods) in [(Key::Command('v'), ctrl_shift), (Key::Insert, Mods { shift: true, ..Mods::default() })] {
+        press(&mut rt, key.clone(), mods);
+        assert_eq!(writes(&rt).last().map(String::as_str), Some("pasted"), "{key:?} pastes");
+    }
+    assert_eq!(writes(&rt).len(), before + 2);
+
+    // Plain Ctrl+C with nothing selected still interrupts.
+    rt.update_if(|s, _| {
+        s.session.terms.views.get_mut("pty-1").unwrap().selection = None;
+        true
+    });
+    press(&mut rt, Key::Command('c'), ctrl);
+    assert_eq!(writes(&rt).last().map(String::as_str), Some("\u{3}"));
+}

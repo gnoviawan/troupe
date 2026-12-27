@@ -378,3 +378,104 @@ fn a_file_renamed_while_it_loads_is_read_at_its_new_path() {
     let fx = step(&mut docs, Event::Rename { from: "/p/b".into(), to: "/p/c".into() }, 0.0);
     assert_eq!(fx, [], "an open file keeps its buffer");
 }
+
+/// The save of an earlier tab of this file lands.
+fn earlier_save(docs: &mut Docs, content: &str) -> Vec<Effect> {
+    step(docs, Event::Written { path: PATH.into(), content: content.into(), result: Ok(()) }, 9.0)
+}
+
+/// A tab with `old` saves `older`, closes before the save lands, and the file is opened again.
+fn reopened_during_a_save(docs: &mut Docs) {
+    open(docs, None, read("old", 1.0));
+    type_text(docs, "er");
+    let fx = step(docs, Event::Save { path: PATH.into() }, 2.0);
+    assert!(matches!(&fx[..], [Effect::Write { content, .. }] if content == "older"), "{fx:?}");
+    step(docs, Event::Close { path: PATH.into() }, 3.0);
+}
+
+fn shown(docs: &Docs) -> (String, bool) {
+    let doc = &docs.docs[PATH];
+    (doc.editor.text(), doc.is_dirty())
+}
+
+#[test]
+fn a_reopened_file_takes_what_an_earlier_save_put_on_the_disk() {
+    for lost_reply in [false, true] {
+        let mut docs = Docs::default();
+        reopened_during_a_save(&mut docs);
+        open(&mut docs, None, read("old", 1.0));
+        let fx = if lost_reply {
+            let result = Err(("NETWORK_ERROR".to_owned(), "lost".to_owned()));
+            step(&mut docs, Event::Written { path: PATH.into(), content: "older".into(), result }, 9.0);
+            step(&mut docs, Event::ReadBack { path: PATH.into(), content: "older".into(), disk: Some("older".into()) }, 9.0)
+        } else {
+            earlier_save(&mut docs, "older")
+        };
+        assert!(fx.contains(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "{fx:?}");
+        assert_eq!(shown(&docs), ("older".into(), false));
+        assert_eq!(docs.docs[PATH].hash.as_deref(), Some(sha256_hex("older").as_str()), "the next save checks against it");
+    }
+}
+
+#[test]
+fn a_file_reopened_and_still_loading_takes_the_earlier_save_over_an_old_read_only() {
+    for (disk, shows) in [("old", "older"), ("older", "older"), ("newer", "newer")] {
+        let mut docs = Docs::default();
+        reopened_during_a_save(&mut docs);
+        step(&mut docs, Event::Open { path: PATH.into(), draft: None }, 4.0);
+        earlier_save(&mut docs, "older");
+        step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read(disk, 1.0)) }, 5.0);
+        assert_eq!(shown(&docs), (shows.into(), false), "the read said {disk}");
+    }
+}
+
+#[test]
+fn an_earlier_save_leaves_what_the_reopened_file_has_of_its_own() {
+    // Read after another program changed the file again.
+    let mut docs = Docs::default();
+    reopened_during_a_save(&mut docs);
+    open(&mut docs, None, read("newer", 5.0));
+    earlier_save(&mut docs, "older");
+    assert_eq!(shown(&docs), ("newer".into(), false));
+    assert_eq!(docs.docs[PATH].hash.as_deref(), Some(sha256_hex("newer").as_str()));
+
+    let mut docs = Docs::default();
+    reopened_during_a_save(&mut docs);
+    open(&mut docs, None, read("old", 1.0));
+    type_text(&mut docs, "est");
+    earlier_save(&mut docs, "older");
+    assert_eq!(shown(&docs), ("oldest".into(), true));
+
+    let mut docs = Docs::default();
+    reopened_during_a_save(&mut docs);
+    open(&mut docs, Some(Draft { content: "draft".into(), saved_at: 0.5 }), read("old", 1.0));
+    let fx = earlier_save(&mut docs, "older");
+    assert!(!fx.contains(&Effect::Saved { path: PATH.into(), clean: true, wrote: true }), "a clean save drops the kept draft: {fx:?}");
+    assert!(docs.docs[PATH].draft_conflict.is_some());
+}
+
+#[test]
+fn an_earlier_save_does_not_close_a_loading_file_that_has_a_draft_to_save() {
+    let mut docs = Docs::default();
+    reopened_during_a_save(&mut docs);
+    let draft = Draft { content: "draft".into(), saved_at: 5.0 };
+    step(&mut docs, Event::Open { path: PATH.into(), draft: Some(draft) }, 6.0);
+    // Save & Close, before the file is read.
+    assert!(step(&mut docs, Event::Save { path: PATH.into() }, 6.0).is_empty());
+    let fx = earlier_save(&mut docs, "older");
+    assert!(!fx.iter().any(|e| matches!(e, Effect::Saved { .. })), "the draft is not saved yet: {fx:?}");
+    let fx = step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("old", 1.0)) }, 7.0);
+    assert!(fx.iter().any(|e| matches!(e, Effect::Write { content, .. } if content == "draft")), "{fx:?}");
+}
+
+#[test]
+fn a_newer_read_after_the_earlier_save_was_taken_still_counts() {
+    let mut docs = Docs::default();
+    reopened_during_a_save(&mut docs);
+    step(&mut docs, Event::Open { path: PATH.into(), draft: None }, 4.0);
+    earlier_save(&mut docs, "older");
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("old", 1.0)) }, 900.0);
+    // A second read, from after another program changed the file.
+    step(&mut docs, Event::Loaded { path: PATH.into(), result: Ok(read("newest", 12.0)) }, 901.0);
+    assert_eq!(shown(&docs), ("newest".into(), false));
+}

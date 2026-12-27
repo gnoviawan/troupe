@@ -211,6 +211,7 @@ export const acpRecorder: StoreRecorder = {
     'src/renderer/components/chat/terminal-output.ts',
     'src/renderer/components/chat/handoff-summary.ts',
     'src/renderer/stores/acp-store/subagent-lifecycle.ts',
+    'src/renderer/stores/acp-store/older-tool-calls.ts',
     'src/renderer/stores/acp-store/subagent-transcript.ts',
     'src/renderer/stores/acp-store/child-approvals.ts',
     'src/renderer/stores/acp-store/slices/prompt.ts',

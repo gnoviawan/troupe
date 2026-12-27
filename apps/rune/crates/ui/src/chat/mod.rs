@@ -20,7 +20,7 @@ pub mod page;
 pub mod playable;
 pub mod prompt_card;
 pub mod question;
-mod question_card;
+pub(crate) mod question_card;
 pub mod background;
 mod cache;
 pub mod comu_consent;

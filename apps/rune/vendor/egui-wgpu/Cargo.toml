@@ -30,4 +30,4 @@ log = { version = "0.4.34", features = ["std"] }
 profiling = { version = "1.0", default-features = false }
 type-map = "0.5.1"
 # `[workspace.dependencies]` does not reach this excluded crate. `check-pin.mjs` checks the rev.
-wgpu = { package = "rune-gpu", git = "https://github.com/anomalyco/rune.git", rev = "6e57ad774e94b3409cd24ba138678b43e7e9ff5a" }
+wgpu = { package = "rune-gpu", git = "https://github.com/anomalyco/rune.git", rev = "60692252b953373ac66b1322550544fcb3999d4f" }

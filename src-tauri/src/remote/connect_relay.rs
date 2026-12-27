@@ -42,7 +42,7 @@ mod relayed_http;
 mod ws;
 
 use relayed_http::{evaluate_http_gate, forward_local_http};
-use ws::connect_ws;
+use ws::{connect_ws, DialRoute};
 
 use budget::{
     prune_ended_channels, BudgetedRx, ChannelInbox, RelayOutbox, CHANNEL_IN_BUDGET_BYTES,
@@ -305,6 +305,7 @@ async fn run_daemon_loop(
     let mut pending_transient_streak: usize = 0;
     let mut next_pending_poll_at = tokio::time::Instant::now();
     let mut next_unlink_retry_at = tokio::time::Instant::now();
+    let mut lost_on = None;
 
     loop {
         if *stop_rx.borrow() {
@@ -408,7 +409,8 @@ async fn run_daemon_loop(
 
         let local_port = *port_rx.borrow_and_update();
         let session_fp = LinkFingerprint::from_cfg(&cfg);
-        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry, keepalive);
+        let route = DialRoute { avoid: lost_on, ..Default::default() };
+        let session_fut = run_relay_session(&state_dir, &cfg, local_port, &registry, keepalive, &route);
         tokio::pin!(session_fut);
         let outcome = loop {
             tokio::select! {
@@ -428,6 +430,9 @@ async fn run_daemon_loop(
             }
         };
         let was_connected = rt.relay_connected.swap(false, Ordering::Relaxed);
+        if matches!(outcome, Some(Err(_))) {
+            lost_on = route.lost_on();
+        }
         match outcome {
             None => break,
             Some(Ok(RelayExit::ConfigChanged)) => {
@@ -473,6 +478,7 @@ async fn run_relay_session(
     local_port: u16,
     registry: &Arc<ProjectRegistry>,
     keepalive: RelayKeepalive,
+    route: &DialRoute,
 ) -> Result<RelayExit, String> {
     let initial_fp = LinkFingerprint::from_cfg(cfg);
     let host = HostIdentity::load_or_create(
@@ -489,11 +495,13 @@ async fn run_relay_session(
         urlencoding_simple(&sig)
     );
 
-    let ws = connect_ws(&relay_ws_url, &[]).await?;
+    let ws = connect_ws(&relay_ws_url, &[], route).await?;
     let rt = runtime_for_dir(state_dir);
     rt.relay_connected.store(true, Ordering::Relaxed);
     *rt.last_error.lock() = None;
-    log::info!("Troupe Connect relay connected");
+    if let Some(family) = route.used.get() {
+        log::info!("Troupe Connect relay connected over {family}");
+    }
 
     let (mut relay_sink, mut relay_stream) = ws.split();
     let (outbox, mut out_rx) = RelayOutbox::new(RELAY_OUT_BUDGET_BYTES, OUT_ENQUEUE_TIMEOUT);
@@ -680,7 +688,7 @@ async fn run_e2ee_ws_channel(
         ("x-forwarded-for", RELAY_FORWARDED_IP),
         (relay_channel_tag::RELAY_CHANNEL_HEADER, tag.as_str()),
     ];
-    let Ok(local_ws) = connect_ws(&local_url, &headers).await
+    let Ok(local_ws) = connect_ws(&local_url, &headers, &DialRoute::default()).await
     else {
         send_ws_close(&to_relay_tx, channel_id).await;
         return;

@@ -235,6 +235,21 @@ async fn a_relay_socket_that_goes_silent_is_dropped_and_redialed() {
 }
 
 #[tokio::test]
+async fn a_lost_relay_connection_tells_the_next_dial_which_ip_family_to_avoid() {
+    let mock = start_silent_relay().await;
+    let dir = TempDir::new().unwrap();
+    link(dir.path(), &mock.url);
+    let cfg = ConnectConfigFile::load_or_default(dir.path());
+    let registry = Arc::new(ProjectRegistry::new());
+    let route = DialRoute::default();
+
+    let ended = run_relay_session(dir.path(), &cfg, 18453, &registry, FAST_KEEPALIVE, &route).await;
+
+    assert!(ended.is_err(), "the relay answers nothing");
+    assert_eq!(route.lost_on(), Some(ws::IpFamily::V4));
+}
+
+#[tokio::test]
 async fn a_relay_that_answers_pings_keeps_one_session() {
     let mock = start_mock_relay().await;
     let dir = TempDir::new().unwrap();

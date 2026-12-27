@@ -654,25 +654,13 @@ impl State {
         }
         self.session.terms.focused = Some(id.to_owned());
         self.session.terms.blink_from = self.now;
-        // The platform modifier (⌘, or Ctrl elsewhere) with C copies a selection and with A
-        // selects everything, as React's clipboard keys do; ^C without a selection interrupts.
-        if !key.mods.alt && !key.mods.shift {
-            if key.is_command('c') && self.terminal_copy(id, tx) {
-                return true;
-            }
-            if key.is_command('v') {
-                self.terminal_paste_clipboard(id, tx);
-                return true;
-            }
-            if key.is_command('a') {
-                self.terminal_select_all(id);
-                return true;
-            }
-        }
         if let Some(chord) = crate::keys::chord(key, self.shortcuts.platform)
             && model::shortcuts::find_match(&self.shortcuts, &chord).is_some()
         {
             return false;
+        }
+        if self.terminal_clipboard_key(id, key, tx) {
+            return true;
         }
         let Some(view) = self.session.terms.views.get_mut(id) else { return false };
         let app_cursor = view.cells.lock().map(|t| t.modes().application_cursor_keys).unwrap_or(false);

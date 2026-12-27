@@ -65,10 +65,13 @@ mod canvas_host;
 #[cfg(test)]
 mod canvas_host_tests;
 mod canvas_web;
+mod card_calls;
+mod card_pages;
 #[cfg(test)]
 mod cards_tests;
 mod chat;
 mod chat_chips;
+mod chat_cards;
 mod chat_diagrams;
 mod chat_docks;
 #[cfg(test)]
@@ -103,6 +106,8 @@ mod chat_route;
 mod chat_route_tests;
 mod chat_select;
 mod chat_snapshot;
+#[cfg(test)]
+mod chat_snapshot_props_tests;
 #[cfg(test)]
 mod chat_snapshot_tests;
 mod chat_start;
@@ -186,6 +191,8 @@ mod composer_view;
 mod consent_host;
 #[cfg(test)]
 mod consent_host_tests;
+#[cfg(test)]
+mod consent_props_tests;
 mod controls;
 #[cfg(test)]
 mod controls_tests;
@@ -340,6 +347,10 @@ mod launch_claim_tests;
 #[cfg(test)]
 mod launch_saved_picks_tests;
 #[cfg(test)]
+mod launch_model_props_tests;
+#[cfg(test)]
+mod rail_rows_props_tests;
+#[cfg(test)]
 mod launch_tests;
 mod launcher_saved_picks;
 mod limits;
@@ -441,7 +452,7 @@ mod rail_read;
 mod rail_stamp;
 mod rail_view;
 mod rail_view_options;
-mod thread_window;
+pub mod thread_window;
 mod relay_pairing;
 mod remote_hosts;
 mod remote_policy;
@@ -562,6 +573,13 @@ mod sync;
 mod sync_legacy;
 #[cfg(test)]
 mod sync_legacy_tests;
+#[cfg(test)]
+mod sync_replaced_tests;
+mod sync_lost_write;
+#[cfg(test)]
+mod sync_lost_write_props_tests;
+#[cfg(test)]
+mod sync_agents_props_tests;
 mod sync_unread;
 #[cfg(test)]
 mod sync_unread_tests;
@@ -792,6 +810,8 @@ pub struct State {
     pub updater: model::updater::Updater,
     /// The window's waker, kept for `reload`.
     pub(crate) waker: Option<Waker>,
+    /// This window's part in the formulas its cards draw.
+    pub(crate) formulas: ui::markdown::Formulas,
     /// The other computers this window has shown, parked with their links.
     pub(crate) fleet: fleet::Fleet,
 }
@@ -935,6 +955,7 @@ impl Default for State {
             whats_new: whats_new::WhatsNewUi::default(),
             updater: model::updater::Updater::default(),
             waker: None,
+            formulas: ui::markdown::Formulas::default(),
             fleet: fleet::Fleet::default(),
         };
         // The Rune client draws the server's browser pane on desktop and on the
@@ -1045,6 +1066,11 @@ pub fn reload(state: &mut State) {
         return;
     };
     log::info!("[app] reload");
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Route::ThreadWindow(session) = state.route.clone() {
+        thread_window::native::reload(state, &session, wake);
+        return;
+    }
     *state = State::default();
     setup(state, wake);
 }
@@ -1105,6 +1131,7 @@ fn setup_with_config(state: &mut State, wake: Waker, config: Option<Config>) {
     state.whats_new_start();
     ui::overlay::history::install(wake.clone());
     ui::markdown::wake_on_web_diagrams(wake.clone());
+    state.formulas.set_waker(wake.clone());
     #[cfg(target_arch = "wasm32")]
     composer_attach_web::install_drop(wake.clone());
     if let Some(config) = config {
@@ -1162,6 +1189,11 @@ fn setup_host_caches(state: &mut State, wake: &Waker) {
 }
 
 fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
+    ui::window::enter(tx.window_key());
+    #[cfg(not(target_arch = "wasm32"))]
+    if state.thread_window_ended() {
+        return false;
+    }
     state.now = now;
     // sonner's timers stop while the pointer rests on the stack and while the page is hidden.
     state.toasts.hold(Hold::Pointer, tx.is_hovered("toaster"), now);
@@ -1271,7 +1303,12 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     let next_explorer = state.sync_explorer();
     let next_fs = state.sync_fs_watch();
     let next_git = state.git_tick();
-    let (tables_changed, _) = state.selection_tick();
+    // After `pump`, which hands over the answers whose next steps run here.
+    let next_card_call = state.card_calls_tick(now, tx);
+    if let Some(at) = next_card_call {
+        tx.wake_at(at);
+    }
+    let (tables_changed, next_card) = state.selection_tick();
     changed |= tables_changed;
     changed |= state.github_reap_owner();
     let next_github = state.github_tick();
@@ -1339,6 +1376,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     changed |= live_changed;
     let waits = [
         next_saved_draft,
+        next_card,
         next_terminal_layout,
         next_live,
         next_drag_lift,
@@ -1416,6 +1454,8 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     }
     // Last: the route the app moved to this poll, after the store effects wrote theirs.
     state.chat_route_sync();
+    #[cfg(not(target_arch = "wasm32"))]
+    state.thread_window_tick(tx);
     changed
 }
 
@@ -1437,6 +1477,11 @@ pub fn spec(launch: Launch) -> AppSpec<State> {
     if LAUNCH.set(launch).is_err() {
         log::warn!("[app] launched twice; keeping the first launch");
     }
+    window_spec()
+}
+
+/// The spec every window of the app has in common: the shell's, and each chat popped out of it.
+fn window_spec() -> AppSpec<State> {
     AppSpec {
         fonts: theme::FONTS,
         families: theme::FAMILIES,

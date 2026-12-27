@@ -115,6 +115,8 @@ pub enum Fetch {
     /// `GET /health` asking a relay whether it forwards plaintext HTTP. Answered inside
     /// [`Host::fetched`]; the app never sees it.
     RelayPlaintextProbe(u64),
+    /// `POST /mcp-servers/call` for a chat card, and the chat it is in.
+    CardCall { session: Option<String>, call: Box<ui::markdown::CardCall> },
     /// `POST /mcp-servers/icons`, tagged with the server-list fingerprint it was asked for.
     McpIcons(String),
 }

@@ -423,7 +423,17 @@ fn approval(session: &str, request: &str) -> Value {
     })
 }
 
-fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscribeReply {
+/// The host's two lists of `requests`: the agent's approvals, and the host's own consents. Without
+/// a consent the second is absent, as an older host has it.
+fn lists(requests: Option<Vec<Value>>) -> (Option<Vec<Value>>, Option<Vec<Value>>) {
+    let Some(requests) = requests else { return (None, None) };
+    let own = |request: &Value| request["requestId"].as_str().is_some_and(|id| id.starts_with("host:"));
+    let (consents, approvals): (Vec<Value>, Vec<Value>) = requests.into_iter().partition(own);
+    (Some(approvals), Some(consents).filter(|consents| !consents.is_empty()))
+}
+
+fn subscribed(session: &str, requests: Option<Vec<Value>>) -> SessionSubscribeReply {
+    let (permissions, consents) = lists(requests);
     SessionSubscribeReply {
         session_id: session.into(),
         replayed: 0,
@@ -433,11 +443,13 @@ fn subscribed(session: &str, permissions: Option<Vec<Value>>) -> SessionSubscrib
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
 
-fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEvent {
+fn snapshot(session: &str, requests: Option<Vec<Value>>) -> SessionSnapshotEvent {
+    let (permissions, consents) = lists(requests);
     SessionSnapshotEvent {
         session_id: session.into(),
         watermark: 40,
@@ -448,6 +460,7 @@ fn snapshot(session: &str, permissions: Option<Vec<Value>>) -> SessionSnapshotEv
         pending_questions: None,
         pending_elicitations: None,
         pending_mcp_installs: None,
+        pending_consents: consents,
         comu_state: None,
     }
 }
@@ -480,21 +493,26 @@ fn a_snapshot_restores_a_computer_use_consent_into_the_corner_when_its_chat_is_h
     assert!(!present(&rt, "comu-consent-host:comu-7"), "no in-chat copy");
 }
 
+/// An older host lists agent approvals only.
 #[test]
-fn a_resubscribe_drops_a_consent_the_host_no_longer_holds_and_keeps_another_chat() {
+fn a_resubscribe_keeps_open_consents_and_drops_an_approval_the_host_no_longer_holds() {
     let mut rt = chat();
     set(&mut rt, |s| {
         s.install_chat("chat-2", json!({ "agentId": "agent-1", "turnActive": false, "projectId": "p-a", "cwd": "/w/alpha" }));
-        s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![comu_permission("chat-1", "host:comu-1")]))));
-        s.apply(Output::Subscribed(subscribed("chat-2", Some(vec![comu_permission("chat-2", "host:comu-2")]))));
-    });
-    assert!(present(&rt, "comu-consent-host:comu-1"));
-    assert!(present(&rt, "comu-consent-corner-host:comu-2"));
-    set(&mut rt, |s| {
+        for request in [
+            comu_permission("chat-1", "host:comu-1"),
+            browser_permission("chat-1", "host:ticket-1"),
+            approval("chat-1", "perm-1"),
+            approval("chat-2", "perm-2"),
+        ] {
+            s.acp_step(serde_json::from_value::<Event>(json!({ "_onPermissionRequest": [request, null] })).expect("an event"));
+        }
         s.apply(Output::Subscribed(subscribed("chat-1", Some(vec![]))));
     });
-    assert!(!present(&rt, "comu-consent-host:comu-1"), "the host dropped chat-1's ticket");
-    assert!(present(&rt, "comu-consent-corner-host:comu-2"), "chat-2's ticket stays");
+    assert!(present(&rt, "comu-consent-host:comu-1"), "the host still waits for the Computer Use answer");
+    let acp = &rt.state.session.chat.acp;
+    assert!(acp.pending_browser_consents.contains_key("host:ticket-1"), "and for the browser one");
+    assert_eq!(acp.pending_permissions.keys().collect::<Vec<_>>(), ["perm-2"], "the answered approval went, the other chat's stays");
 }
 
 #[test]

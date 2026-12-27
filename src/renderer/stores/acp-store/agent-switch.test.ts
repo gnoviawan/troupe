@@ -172,6 +172,7 @@ import {
   _resetInFlightHistoryOpensForTesting,
   _resetInFlightPreparedForTesting,
   _resetLiveSwitchSourcesForTesting,
+  _resetPromptReconcileForTesting,
   _resetSessionIndexLoadGenerationForTesting,
   agentReuseKey,
   MAX_LIVE_WINDOW_MESSAGES,
@@ -255,6 +256,7 @@ describe('switchAgent (story 3)', () => {
     _resetInFlightPreparedForTesting()
     _resetSessionIndexLoadGenerationForTesting()
     _resetHistorySeqWatermarksForTesting()
+    _resetPromptReconcileForTesting()
     _resetLiveSwitchSourcesForTesting()
     useAcpStore.setState(FRESH)
     workspaceStateRef.current = {

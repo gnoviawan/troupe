@@ -213,6 +213,11 @@ impl HostMcpInstall {
         }
     }
 
+    /// The host's shared store.
+    pub(crate) fn store(&self) -> &WebStore {
+        &self.store
+    }
+
     async fn catalog(&self) -> Arc<McpCatalogService> {
         match &self.catalog {
             CatalogHandle::Shared => McpCatalogService::shared().await,

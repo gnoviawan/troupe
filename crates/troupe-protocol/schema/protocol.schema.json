@@ -1763,6 +1763,11 @@
         "logEpoch": {
           "type": "string"
         },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
+        },
         "pendingElicitations": {
           "items": true,
           "type": "array"
@@ -1805,6 +1810,11 @@
         },
         "logEpoch": {
           "type": "string"
+        },
+        "pendingConsents": {
+          "description": "The host's own browser and Computer Use requests still waiting. A host\nthat leaves this out doesn't list them.",
+          "items": true,
+          "type": "array"
         },
         "pendingElicitations": {
           "items": true,

@@ -79,6 +79,26 @@ fn escape_where(u: &[u16], special: impl Fn(u16) -> bool) -> Units {
     out
 }
 
+/// Whether a `~` after `before` is one bash expands in a word that reads as an assignment
+/// (`a=~`, `a=b:~`).
+fn assigned(before: Option<u16>) -> bool {
+    before == Some(c('=')) || before == Some(c(':'))
+}
+
+/// `u` spelled outside quotes, after the unit `before`. `tilde`: the user typed one of those
+/// tildes as it is (`if=~/Doc`), so they mean a home folder and stay bare.
+fn escape_bare(u: &[u16], mut before: Option<u16>, tilde: bool) -> Units {
+    let mut out = Vec::with_capacity(u.len());
+    for &unit in u {
+        if unquoted_special(unit) || (unit == c('~') && !tilde && assigned(before)) {
+            out.push(c('\\'));
+        }
+        out.push(unit);
+        before = Some(unit);
+    }
+    out
+}
+
 fn starts_with(u: &[u16], prefix: &[u16]) -> bool {
     u.len() >= prefix.len() && u[..prefix.len()] == *prefix
 }
@@ -208,7 +228,9 @@ fn quote_candidate(candidate: &[u16], quote: Option<Quote>, typed: &[u16]) -> Un
     // file named `~`. zsh expands a leading `=` (EQUALS).
     let tilde = typed.first() == Some(&c('~'));
     let bare_tilde = candidate == [c('~')];
-    let mut out = escape_where(candidate, unquoted_special);
+    let quoted = typed.iter().any(|&u| u == c('\'') || u == c('"') || u == c('\\'));
+    let assigned_tilde = !quoted && typed.windows(2).any(|pair| pair[1] == c('~') && assigned(Some(pair[0])));
+    let mut out = escape_bare(candidate, None, assigned_tilde);
     let lead = out.first().copied();
     let leading = |u: u16| u == c('#') || u == c('=') || (u == c('~') && (bare_tilde || !tilde));
     if lead.is_some_and(leading) {
@@ -453,10 +475,10 @@ fn continue_typed(candidate: &[u16], quote: Option<Quote>, typed: &[u16]) -> Opt
     if word.backslash {
         let (&first, rest) = tail.split_first()?;
         out.push(first);
-        out.extend(escape_where(rest, unquoted_special));
+        out.extend(escape_bare(rest, Some(first), false));
         return Some(out);
     }
-    let spelled = escape_where(tail, unquoted_special);
+    let spelled = escape_bare(tail, word.value.last().copied(), false);
     // `$\b` is a literal `$` and `b`; a bare `$b` would expand.
     if word.dollar && !tail.is_empty() && spelled.first() != Some(&c('\\')) {
         out.push(c('\\'));
@@ -532,3 +554,8 @@ fn decode_hex_line(line: &str) -> Option<String> {
     let body = bytes.strip_prefix(&[0xef, 0xbb, 0xbf][..]).unwrap_or(&bytes);
     Some(String::from_utf8_lossy(body).into_owned())
 }
+
+/// Linux's bash: macOS ships 3.2, which reads `$'...'` and `failglob` its own way.
+#[cfg(all(test, target_os = "linux"))]
+#[path = "words_bash_props_tests.rs"]
+mod bash_props_tests;

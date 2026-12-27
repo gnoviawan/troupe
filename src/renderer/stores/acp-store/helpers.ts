@@ -83,11 +83,15 @@ import {
 } from '../prompt-queue-orchestration'
 import {
   latestModelPick,
+  notePickSent,
   type OptionValues,
+  ownComposerOptions,
+  pickOnTheWay,
   readComposerOptions,
   reopenRestores,
   savedAgentWideValues,
   savedModelValues,
+  startOwnOptions,
   warnOnce
 } from './composer-options'
 import { ephemeralSessionIds, stoppingAgentIds } from './ephemeral-ids'
@@ -964,7 +968,7 @@ export const MAX_LIVE_TOOL_CALLS = 500
  * which the changed files list reads, without the diff text. Null for a call
  * that changes no file.
  */
-function fileChangeSummary(call: ToolCall): ToolCall | null {
+export function fileChangeSummary(call: ToolCall): ToolCall | null {
   if (call.kind !== 'edit' && call.kind !== 'delete' && call.kind !== 'move') return null
   const paths = toolCallChangedPaths(call)
   if (paths.length === 0) return null
@@ -983,7 +987,7 @@ function fileChangeSummary(call: ToolCall): ToolCall | null {
 }
 
 /**
- * Cap a session's live tool calls at {@link MAX_LIVE_TOOL_CALLS}: drop the
+ * Cap a session's live tool calls at `bound`: drop the
  * OLDEST FINISHED calls (status `completed`/`failed`), always retaining
  * in-flight ones (`pending`/`in_progress`/absent status — never drop what we
  * can't prove finished). Subagent dispatches are never dropped either: each
@@ -992,11 +996,11 @@ function fileChangeSummary(call: ToolCall): ToolCall | null {
  * summaries never count toward the cap, so the changed files list keeps every
  * file the session touched. The result preserves relative order of survivors.
  */
-export function trimLiveToolCalls(calls: ToolCall[]): ToolCall[] {
-  if (calls.length <= MAX_LIVE_TOOL_CALLS) return calls
+export function trimLiveToolCalls(calls: ToolCall[], bound = MAX_LIVE_TOOL_CALLS): ToolCall[] {
+  if (calls.length <= bound) return calls
   const liveCount = calls.reduce((count, call) => (call.restoredSummary ? count : count + 1), 0)
-  if (liveCount <= MAX_LIVE_TOOL_CALLS) return calls
-  let dropCount = liveCount - MAX_LIVE_TOOL_CALLS
+  if (liveCount <= bound) return calls
+  let dropCount = liveCount - bound
   const survivors: ToolCall[] = []
   let liveSurvivors = 0
   // Walk oldest→newest; finished calls (completed/failed — provably done) drop
@@ -1022,7 +1026,7 @@ export function trimLiveToolCalls(calls: ToolCall[]): ToolCall[] {
   }
   // Degenerate guard: more in-flight calls than the cap — keep the newest
   // (never trim in-flight, and the array must not grow without bound).
-  let excess = liveSurvivors - MAX_LIVE_TOOL_CALLS
+  let excess = liveSurvivors - bound
   if (excess <= 0) return survivors
   return survivors.filter((call) => call.restoredSummary || excess-- <= 0)
 }
@@ -1652,7 +1656,7 @@ export function writeOptionsCacheFromSession(
 }
 
 /** Sessions with a reapply currently in flight (dedupes event storms). */
-const reapplyInFlight = new Set<SessionId>()
+const reapplyInFlight = new Map<SessionId, Promise<void>>()
 /** Sessions whose reapply was triggered while one ran: one more pass follows it. */
 const reapplyRerun = new Set<SessionId>()
 
@@ -1715,12 +1719,19 @@ export async function applyOptionValues(
     modelId?: string | null
     baseline?: ReadonlyMap<string, string | boolean>
     persist?: boolean
+    /** Options the user set since; they stay. */
+    kept?: ReadonlySet<string>
+    /** True once a newer model pick brings its own values. */
+    superseded?: () => boolean
   }
 ): Promise<void> {
   const { source } = opts
   const setOpts = opts.persist === false ? { persist: false } : undefined
   let baseline = opts.baseline ?? optionValueBaseline(get().sessions[sessionId])
   for (const [optionId, valueId] of Object.entries(values)) {
+    if (opts.superseded?.()) return
+    if (opts.kept?.has(optionId)) continue
+    if (opts.persist === false && reapplyGivesWay(sessionId)) return
     const session = get().sessions[sessionId]
     if (session?.status !== 'active') return
     if (opts.modelId && currentSessionModel(session) !== opts.modelId) return
@@ -1763,7 +1774,8 @@ export async function applyOptionValues(
 }
 
 /**
- * Heal a live chat from the agent's saved composer record (#1486/#1479):
+ * Heal a live chat from its own picks (#1486/#1479), which start as the
+ * agent's saved composer record and don't follow other chats:
  * the saved model first (the agent re-advertises effort choices on a model
  * switch), then that model's values and the agent-wide ones. A reopened chat
  * (`reopenRestores`) keeps its own model and values and gets only the
@@ -1777,8 +1789,13 @@ export async function reapplyPersistedComposerOptions(
   configId: string
 ): Promise<void> {
   if (latestModelPick.has(sessionId)) return
-  if (reapplyInFlight.has(sessionId)) {
-    // The pass in flight read the record before this trigger: run once more after it.
+  if (
+    reapplyInFlight.has(sessionId) ||
+    launchesApplying.has(sessionId) ||
+    pickOnTheWay(sessionId)
+  ) {
+    // Run once more after the pass in flight, or once the launch set its
+    // picks or the agent answered the user's.
     reapplyRerun.add(sessionId)
     return
   }
@@ -1793,7 +1810,13 @@ export async function reapplyPersistedComposerOptions(
     (session.configOptions.length === 0 && (session.models?.availableModels.length ?? 0) === 0)
   )
     return
-  reapplyInFlight.add(sessionId)
+  let ended = (): void => {}
+  reapplyInFlight.set(
+    sessionId,
+    new Promise((resolve) => {
+      ended = resolve
+    })
+  )
   // Snapshot the live values when the read starts. The read is async; if the
   // user (or any event) changes a value while it is in flight, the change is
   // newer than the persisted record and must win — the saved value for that
@@ -1801,8 +1824,15 @@ export async function reapplyPersistedComposerOptions(
   let baseline = optionValueBaseline(session)
   const modelAtReadStart = currentSessionModel(session)
   try {
-    const saved = await readComposerOptions(configId)
-    if (!saved || latestModelPick.has(sessionId)) return
+    let saved = ownComposerOptions(sessionId)
+    if (!saved) {
+      const record = await readComposerOptions(configId)
+      // Unread, not empty: the next heal reads it again.
+      if (record === undefined) return
+      saved = startOwnOptions(sessionId, record)
+    }
+    if (reapplyGivesWay(sessionId)) return
+    if (latestModelPick.has(sessionId)) return
     const live = get().sessions[sessionId]
     const current = currentSessionModel(live)
     if (current !== modelAtReadStart) return // model changed during read
@@ -1869,10 +1899,77 @@ export async function reapplyPersistedComposerOptions(
     )
   } finally {
     reapplyInFlight.delete(sessionId)
-    if (reapplyRerun.delete(sessionId)) {
-      void reapplyPersistedComposerOptions(get, sessionId, configId)
-    }
+    runHeldReapply(get, sessionId)
+    ended()
   }
+}
+
+/** The user picked something while a reapply ran: it ends, and runs again after the answer. */
+function reapplyGivesWay(sessionId: SessionId): boolean {
+  if (!pickOnTheWay(sessionId)) return false
+  reapplyRerun.add(sessionId)
+  return true
+}
+
+/**
+ * Run the reapply that was asked for while something else set the chat's
+ * options, once nothing does any more. Until then it stays asked for.
+ */
+export function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
+  if (reapplyInFlight.has(sessionId) || pickOnTheWay(sessionId) || latestModelPick.has(sessionId))
+    return
+  const session = get().sessions[sessionId]
+  const configId = session ? configIdForAgentId(get(), session.agentId) : null
+  if (reapplyRerun.delete(sessionId) && configId) {
+    void reapplyPersistedComposerOptions(get, sessionId, configId)
+  }
+}
+
+/**
+ * `send` sends a pick of the user and notes its answer; `modelId` for a model
+ * pick. A reapply asked for meanwhile runs after the chat's last pick.
+ */
+export async function sendingUserPick(
+  get: AcpGet,
+  sessionId: SessionId,
+  modelId: string | null,
+  send: () => Promise<void>
+): Promise<void> {
+  const answered = notePickSent(sessionId, modelId)
+  try {
+    await send()
+  } finally {
+    answered()
+    runHeldReapply(get, sessionId)
+  }
+}
+
+/** Chats a launch is setting its picks on: a heal beside it would send them twice. */
+const launchesApplying = new Set<SessionId>()
+
+/** `apply` sets a launch's picks; a heal asked for meanwhile runs after it. */
+export async function applyingLaunch(
+  get: AcpGet,
+  sessionId: SessionId,
+  apply: () => Promise<void>
+): Promise<void> {
+  launchesApplying.add(sessionId)
+  try {
+    await apply()
+  } finally {
+    launchesApplying.delete(sessionId)
+    runHeldReapply(get, sessionId)
+  }
+}
+
+/**
+ * A launch takes the chat: a heal under way looks again when it ends, and the
+ * launch waits for it. Until its command settles, the chat's model isn't the
+ * one it shows.
+ */
+export async function settleReapply(sessionId: SessionId): Promise<void> {
+  if (reapplyInFlight.has(sessionId)) reapplyRerun.add(sessionId)
+  while (reapplyInFlight.has(sessionId)) await reapplyInFlight.get(sessionId)
 }
 
 /** Best-effort tear-down for a session created by a cancelled/stale prepare. */

@@ -195,10 +195,13 @@ impl State {
             command @ (Effect::LoadSession { .. } | Effect::ResumeSession { .. }) => {
                 self.on_reopen_failed(command, error, fx);
             }
-            command => match command.run() {
-                Some(run) => self.on_run_command(run, Some(error.message), fx),
-                None => fx.push(Effect::rejected_by(&error)),
-            },
+            command => {
+                match command.run() {
+                    Some(run) => self.on_run_command(run, Some(error.message), fx),
+                    None => fx.push(Effect::rejected_by(&error)),
+                }
+                self.pick_answered(&command, fx);
+            }
         }
     }
 

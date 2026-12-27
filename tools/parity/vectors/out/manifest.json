@@ -134,7 +134,7 @@
     },
     "git-status": {
       "sources": {
-        "src/renderer/stores/git-status-store.ts": "bef0766c3cc0ec8de0add3846d74efce8c1dc0fd"
+        "src/renderer/stores/git-status-store.ts": "14a87c7e69408fdd1e0485da42fcce3668174e8f"
       },
       "vectors": [
         "fetch_commit_context_stores_it_with_its_head",

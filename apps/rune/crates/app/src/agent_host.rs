@@ -182,6 +182,8 @@ impl State {
                     && self.settle_delete(session_id)
                 {
                     self.session.chats.remove(session_id);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    crate::thread_window::native::end_chat(self, session_id);
                     self.remove_offline_cached_chat(session_id);
                     self.github_unlink_chat(session_id);
                 }

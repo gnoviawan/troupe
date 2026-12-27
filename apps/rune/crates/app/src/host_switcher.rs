@@ -642,6 +642,7 @@ impl State {
                 return;
             }
 
+            crate::thread_window::native::end_host(&target.id);
             self.remote_hosts = next_hosts;
             self.offline_chats.delete_host(&target.id);
             self.finish_host_removal(&target.id);

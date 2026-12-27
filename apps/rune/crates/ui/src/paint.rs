@@ -1,6 +1,6 @@
 //! Paint helpers the components share.
 
-use rune::{El, Shadow};
+use rune::{Color, El, Shadow};
 
 /// Adds a CSS `box-shadow` list. CSS paints the first layer on top; Rune paints each added
 /// layer above the ones before it, so the list goes on in reverse.
@@ -12,6 +12,27 @@ pub fn shadows(e: El, list: &[Shadow]) -> El {
 /// draws outside its box, so it goes on a layer inside the card: the card keeps its ring and shadow.
 pub fn clipped(card: El, radius: f32, content: El) -> El {
     card.radius(radius).child(content.w_full().clip_rounded(radius))
+}
+
+/// WCAG contrast of two opaque colours.
+pub fn contrast(a: Color, b: Color) -> f32 {
+    let (la, lb) = (a.luminance() + 0.05, b.luminance() + 0.05);
+    la.max(lb) / la.min(lb)
+}
+
+/// `base` as text on `ground`: it keeps its hue and moves in lightness until it reads at 4.5:1.
+pub fn readable(base: Color, ground: Color) -> Color {
+    let toward = if ground.luminance() < 0.18 { 1.0 } else { 0.0 };
+    let [l, a, b, _] = base.to_oklab();
+    let mut ink = base;
+    for step in 0..=20 {
+        if contrast(ink, ground) >= 4.5 {
+            break;
+        }
+        let k = step as f32 / 20.0;
+        ink = Color::from_oklab([l + (toward - l) * k, a * (1.0 - k), b * (1.0 - k), 1.0]);
+    }
+    ink
 }
 
 /// A full pill radius (`rounded-full`).

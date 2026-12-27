@@ -625,6 +625,8 @@ export interface SessionSnapshotEvent {
   pendingQuestions?: unknown[]
   /** The session's still-pending elicitations, always present (see `SessionSubscribeReply`). */
   pendingElicitations?: unknown[]
+  /** The host's open browser and Computer Use requests; an older host leaves this out. */
+  pendingConsents?: unknown[]
 }
 
 /**

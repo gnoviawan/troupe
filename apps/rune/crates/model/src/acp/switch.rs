@@ -504,7 +504,7 @@ pub fn agent_wide_values(values: Map<String, Value>, options: &[Value]) -> Map<S
 
 /// `scopedValues`: the values of options that follow the model (neither the
 /// model nor a mode); an option the list lacks is dropped.
-fn scoped_values(values: &Map<String, Value>, options: &[Value]) -> Map<String, Value> {
+pub(super) fn scoped_values(values: &Map<String, Value>, options: &[Value]) -> Map<String, Value> {
     values
         .iter()
         .filter(|(id, _)| {

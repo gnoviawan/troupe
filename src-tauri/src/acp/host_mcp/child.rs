@@ -35,10 +35,11 @@ use crate::acp::host_mcp::canvas_tools;
 use crate::acp::host_mcp::comu_tools::{self, ReadComuGuideInput};
 use crate::acp::host_mcp::{
     session_instructions, FrameKind, FrameReply, FrameRequest, TermulAskUserInput,
-    TermulPlanInput, TermulSetTitleInput, ENV_AGENT_ID, ENV_PORT, ENV_SESSION_ID, ENV_TOKEN,
+    TermulPlanInput, TermulSetTitleInput, ENV_AGENT_ID, ENV_CARDS, ENV_PORT, ENV_SESSION_ID, ENV_TOKEN,
 };
 
 mod automation;
+mod cards;
 mod crew;
 mod mcp_install;
 mod read_chat;
@@ -53,6 +54,8 @@ pub struct ChildConfig {
     pub token: String,
     pub session_id: String,
     pub agent_id: String,
+    /// Whether to teach the agent cards.
+    pub cards: bool,
 }
 
 /// Parse the child's env (`TERMUL_PLAN_PORT` / `_TOKEN` / `_SESSION_ID` /
@@ -79,6 +82,7 @@ pub fn parse_env() -> Result<ChildConfig, String> {
         token,
         session_id,
         agent_id,
+        cards: std::env::var(ENV_CARDS).is_ok_and(|v| v == "1"),
     })
 }
 
@@ -146,6 +150,9 @@ impl TermulPlanServer {
             + Self::mcp_install_tool_router()
             + Self::subagent_tool_router()
             + Self::crew_tool_router();
+        if config.cards {
+            tool_router += Self::cards_tool_router();
+        }
         for tool in canvas_tools::tools() {
             tool_router.add_route(canvas_route(tool));
         }
@@ -492,7 +499,7 @@ impl ServerHandler for TermulPlanServer {
                 .enable_prompts()
                 .build(),
         )
-        .with_instructions(session_instructions())
+        .with_instructions(session_instructions(self.config.cards))
     }
 
     async fn list_resources(
