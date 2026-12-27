@@ -17,11 +17,14 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -39,18 +42,28 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.LocalTextEdge
+import dev.usetroupe.android.core.design.NameLine
+import dev.usetroupe.android.core.design.SwitchTrack
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.annotated
 import dev.usetroupe.android.core.design.fadeEnd
+import dev.usetroupe.android.core.design.largeText
+import dev.usetroupe.android.core.design.mirrorInRtl
+import dev.usetroupe.android.core.design.pressFill
 import dev.usetroupe.android.core.design.troupeShadow
 
 /** Where a row's top hairline starts: at the text, 14dp, or 44dp past an 18dp icon. */
@@ -94,7 +107,7 @@ fun SheetGroup(
             }
         }
         Layout(
-            content = content,
+            content = { CompositionLocalProvider(LocalInSheetGroup provides true, content = content) },
             modifier = Modifier
                 .fillMaxWidth()
                 .troupeShadow(shadows.control, TroupeRadii.XlShape, fill = colors.muted)
@@ -135,100 +148,236 @@ fun SheetGroup(
     }
 }
 
+/** True inside a [SheetGroup] card, which gives its rows the card's sizes. */
+private val LocalInSheetGroup = compositionLocalOf { false }
+
+/** The sizes of a row: in a [SheetGroup] card, or straight on a sheet or a settings page. */
+private class RowSizes(
+    val oneLine: Dp,
+    val twoLines: Dp,
+    val start: Dp,
+    val end: Dp,
+    val chevronEnd: Dp,
+    val vertical: Dp,
+    val gap: Dp,
+    val icon: Dp,
+    val chevron: Dp,
+    val title: TextStyle,
+    val second: TextStyle,
+    val value: TextStyle,
+)
+
+@Composable
+private fun rowSizes(inGroup: Boolean): RowSizes {
+    val type = TroupeTheme.typography
+    if (inGroup) {
+        return RowSizes(48.dp, 60.dp, 14.dp, 10.dp, 10.dp, 8.dp, 12.dp, 18.dp, 14.dp, type.sheetRowTitle, type.sheetRowSubtitle, type.sheetRowTitle)
+    }
+    return RowSizes(
+        oneLine = TroupeLayout.SheetRow,
+        twoLines = TroupeLayout.SheetRow,
+        start = LocalTextEdge.current,
+        end = TroupeLayout.RowEnd,
+        // The chevron's own margin puts its point on the row's end.
+        chevronEnd = 16.dp,
+        vertical = 6.dp,
+        gap = 14.dp,
+        icon = 20.dp,
+        chevron = 18.dp,
+        title = type.listTitle.copy(fontWeight = FontWeight.Normal),
+        second = type.listSecond,
+        value = type.listSecond,
+    )
+}
+
 /**
- * A sheet row (`SheetRow`, `ui/mobile-sheet.tsx:446-533`): 48dp, or 60dp with a subtitle; padding
- * 8 / 14 / 10, gap 12. Title 15/20 and subtitle 15/18 fade out at the end. The trailing [value]
- * (15/20 muted) takes at most 45% of the row, then a 14dp chevron. Pressed and [selected] rows fill
- * with `foreground` at 10%, never a tick.
+ * A row of a sheet or a settings page: icon, words, value, then a chevron or a control. At least 52dp,
+ * from the text edge of the surface ([LocalTextEdge]). A press fills it with 7% `foreground` after 50ms.
+ * In a [SheetGroup] card it has the card's sizes: 48dp, or 60dp with a subtitle, and a 10% press.
+ * The [selected] row fills with `foreground` at 10%, never a tick.
  *
- * @param leading an 18dp slot (an avatar, a project icon); [icon] fills it with a muted glyph
+ * @param subtitle the second line; an `AnnotatedString` colours its parts ("3 need you, 2 working")
  * @param overline a muted line above the title (the model sheet's "Provider")
+ * @param leading an avatar, a logo or a `RowTile` in place of [icon]
+ * @param value 14sp muted at the end; under the words when the text is large
+ * @param danger the row deletes: words and icon in `destructive`
+ * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
+ * @param end a control of its own after the value: a `TroupeSwitch`, a small button
  */
 @Composable
 fun SheetRow(
     title: String,
     modifier: Modifier = Modifier,
-    subtitle: String? = null,
+    subtitle: CharSequence? = null,
     overline: String? = null,
     icon: ImageVector? = null,
     leading: (@Composable () -> Unit)? = null,
-    value: String? = null,
+    value: CharSequence? = null,
     chevron: Boolean = false,
     selected: Boolean = false,
     enabled: Boolean = true,
+    danger: Boolean = false,
+    reason: String? = null,
+    end: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
+    val inGroup = LocalInSheetGroup.current
     val interaction = remember { MutableInteractionSource() }
+    val touch = if (onClick == null) {
+        Modifier
+    } else {
+        Modifier
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .semantics { this.selected = selected }
+            .then(if (inGroup) Modifier else Modifier.pressFill(enabled))
+    }
     val pressed by interaction.collectIsPressedAsState()
+    RowBody(
+        title = title,
+        modifier = modifier,
+        touch = touch,
+        filled = selected || (inGroup && pressed && enabled),
+        subtitle = if (enabled || reason == null) subtitle else reason,
+        overline = overline,
+        icon = icon,
+        leading = leading,
+        value = value,
+        chevron = chevron,
+        enabled = enabled,
+        danger = danger,
+        end = end,
+    )
+}
+
+/**
+ * A [SheetRow] that is one switch: a tap anywhere on it turns it over, and a screen reader reads the
+ * words with On or Off. [reason] says why it does not move ("This phone can only watch").
+ */
+@Composable
+fun SheetSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: CharSequence? = null,
+    icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    reason: String? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    RowBody(
+        title = title,
+        modifier = modifier,
+        touch = Modifier
+            .toggleable(
+                value = checked,
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = onCheckedChange,
+            )
+            .pressFill(enabled),
+        subtitle = if (enabled || reason == null) subtitle else reason,
+        icon = icon,
+        leading = leading,
+        enabled = enabled,
+        end = { SwitchTrack(checked, enabled, interaction) },
+    )
+}
+
+@Composable
+private fun RowBody(
+    title: String,
+    modifier: Modifier,
+    touch: Modifier,
+    filled: Boolean = false,
+    subtitle: CharSequence? = null,
+    overline: String? = null,
+    icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
+    value: CharSequence? = null,
+    chevron: Boolean = false,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+    end: (@Composable () -> Unit)? = null,
+) {
+    val colors = TroupeTheme.colors
+    val inGroup = LocalInSheetGroup.current
+    val sizes = rowSizes(inGroup)
     val fill by animateColorAsState(
-        if (selected || (pressed && enabled)) colors.foreground.copy(alpha = 0.10f) else colors.foreground.copy(alpha = 0f),
+        colors.foreground.copy(alpha = if (filled) 0.10f else 0f),
         tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
         label = "row-fill",
     )
-    val isSelected = selected
+    val ink = when {
+        !enabled -> colors.disabledForeground
+        danger -> colors.destructive
+        else -> colors.foreground
+    }
+    val iconTint = when {
+        inGroup -> colors.mutedForeground
+        !enabled || danger -> ink
+        else -> colors.secondaryForeground
+    }
     val hasLeading = leading != null || icon != null
-    val tall = subtitle != null || overline != null
+    val valueUnder = !inGroup && value != null && largeText()
     BoxWithConstraints(
         modifier
             .layoutId(if (hasLeading) DividerAfterIcon else DividerPlain)
             .fillMaxWidth()
             .background(fill)
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clickable(
-                            interactionSource = interaction,
-                            indication = null,
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClick = onClick,
-                        )
-                        .semantics { this.selected = isSelected }
-                } else {
-                    Modifier
-                },
-            ),
+            .then(touch),
     ) {
         val valueMax = maxWidth * 0.45f
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = if (tall) 60.dp else 48.dp)
-                .padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .heightIn(min = if (subtitle != null || overline != null) sizes.twoLines else sizes.oneLine)
+                .padding(start = sizes.start, end = if (chevron) sizes.chevronEnd else sizes.end, top = sizes.vertical, bottom = sizes.vertical),
+            horizontalArrangement = Arrangement.spacedBy(sizes.gap),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             when {
-                leading != null -> Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) { leading() }
-                icon != null -> Icon(icon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
+                leading != null -> Box(if (inGroup) Modifier.size(sizes.icon) else Modifier, contentAlignment = Alignment.Center) { leading() }
+                icon != null -> Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(sizes.icon))
             }
             Column(Modifier.weight(1f)) {
-                if (overline != null) {
-                    FadingLine(overline, type.sheetRowSubtitle, colors.mutedForeground)
-                }
-                FadingLine(title, type.sheetRowTitle, if (enabled) colors.foreground else colors.disabledForeground)
+                if (overline != null) FadingLine(overline, sizes.second, colors.mutedForeground)
+                if (inGroup) FadingLine(title, sizes.title, ink) else NameLine(title, sizes.title, ink)
                 if (subtitle != null) {
-                    FadingLine(subtitle, type.sheetRowSubtitle, colors.mutedForeground)
+                    if (inGroup) {
+                        FadingLine(subtitle, sizes.second, colors.mutedForeground)
+                    } else {
+                        Text(subtitle.annotated(), style = sizes.second, color = colors.mutedForeground)
+                    }
                 }
+                if (valueUnder && value != null) Text(value.annotated(), style = sizes.value, color = colors.mutedForeground)
             }
-            if (value != null) {
+            if (value != null && !valueUnder) {
                 Text(
-                    text = value,
-                    style = type.sheetRowTitle,
+                    text = value.annotated(),
+                    style = sizes.value,
                     color = colors.mutedForeground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.widthIn(max = valueMax),
                 )
             }
+            end?.invoke()
             if (chevron) {
                 Icon(
                     TroupeIcons.ChevronRight,
                     contentDescription = null,
                     tint = colors.mutedForeground,
-                    modifier = Modifier.size(14.dp),
+                    modifier = Modifier.size(sizes.chevron).mirrorInRtl(),
                 )
             }
         }
@@ -236,9 +385,9 @@ fun SheetRow(
 }
 
 @Composable
-private fun FadingLine(text: String, style: androidx.compose.ui.text.TextStyle, color: Color) {
+private fun FadingLine(text: CharSequence, style: TextStyle, color: Color) {
     Text(
-        text = text,
+        text = text.annotated(),
         style = style,
         color = color,
         maxLines = 1,
