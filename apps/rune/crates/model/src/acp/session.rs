@@ -493,8 +493,9 @@ impl State {
         }
         // A crashed chat keeps it too (#3570): emptied, it showed only the
         // error, and its next prompt counted as its first and renamed it.
-        let keep_transcript =
-            self.sessions.contains_key(&id) && self.book.open_chat_tabs.contains(&id);
+        let has_tab = self.book.open_chat_tabs.contains(&id)
+            || self.book.chat_tabs_anywhere.contains(&id);
+        let keep_transcript = self.sessions.contains_key(&id) && has_tab;
         if keep_transcript {
             self.drop_session_bookkeeping(&id, true);
         } else if self.sessions.contains_key(&id) {
@@ -536,6 +537,20 @@ impl State {
         let links = &mut self.book.switch.live_sources;
         links.remove(session_id);
         links.retain(|_, (source, _)| source != session_id);
+    }
+
+    /// `evictClosedSessionTranscript`: the last tab of `session_id` closed. A stopped or crashed
+    /// chat frees its transcript, which was persisted when it stopped. A live or reopening chat
+    /// keeps it, and so does a failed launch, which exists nowhere else.
+    pub(crate) fn evict_stopped_transcript(&mut self, session_id: &str) {
+        let stopped = self.sessions.get(session_id).is_some_and(|s| match s.status {
+            SessionStatus::Closed => true,
+            SessionStatus::Error => super::launch_failed::launch_config_id(s).is_none(),
+            _ => false,
+        });
+        if stopped && !self.book.history.opening(session_id) {
+            self.drop_session_transcript(session_id);
+        }
     }
 
     /// `dropSessionTranscriptState`: free the transcript maps of a session

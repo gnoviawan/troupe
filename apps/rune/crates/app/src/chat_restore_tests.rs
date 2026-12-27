@@ -687,6 +687,31 @@ fn a_tab_a_project_switch_parks_keeps_its_restore_failure() {
 }
 
 #[test]
+fn a_stopped_chat_frees_its_messages_when_its_last_tab_closes_and_reopens_from_history() {
+    let mut rt = stopped_chat();
+    let kept = |rt: &Runtime<State>| rt.state.session.chat.acp.messages.contains_key("chat-1");
+    set(&mut rt, |s| {
+        s.session.chat.acp.messages.entry("chat-1".into()).or_default();
+        s.sync_chats();
+        // Its project's tree parks: another project shows, and the tab stays open there.
+        let parked = s.session.workspace.store.tree.clone();
+        s.session.workspace.store.parked_trees.insert("p-z".into(), parked);
+        close_tab(s, "chat-1");
+        s.sync_chats();
+    });
+    assert!(kept(&rt), "a tab off screen still shows it");
+    assert!(rt.state.session.chat.acp.book.chat_tabs_anywhere.contains("chat-1"));
+    set(&mut rt, |s| {
+        s.session.workspace.store.parked_trees.clear();
+        s.sync_chats();
+    });
+    assert!(!kept(&rt), "no tab shows it any more");
+    let before = payload_reads(&rt.state).len();
+    set(&mut rt, |s| s.open_chat("chat-1"));
+    assert_eq!(payload_reads(&rt.state).len(), before + 1, "opening it reads its history");
+}
+
+#[test]
 fn a_switched_chat_follows_live_only_from_its_whole_history() {
     let mut rt = stopped_chat();
     set(&mut rt, |s| {

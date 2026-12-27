@@ -105,6 +105,9 @@ pub enum Event {
     /// The persist a [`Effect::DropSessionTranscript`] waited for ran.
     #[serde(rename = "dropSessionTranscript")]
     DropSessionTranscript(String),
+    /// The last chat tab of the session closed, in every project's tree.
+    #[serde(rename = "chatTabsClosed")]
+    ChatTabsClosed(String),
     #[serde(rename = "applySessionIndexSnapshot")]
     ApplySessionIndexSnapshot(Vec<Object>),
     #[serde(rename = "setMode")]

@@ -206,8 +206,9 @@ impl State {
         }
         let mut walked = Vec::new();
         self.each_open_chat(true, &mut |session: &str| walked.push(session.to_owned()));
-        let open = walked.iter().cloned().collect();
+        let open: BTreeSet<String> = walked.iter().cloned().collect();
         self.session.chat.restore.walked = walked;
+        self.session.chat.acp.book.chat_tabs_anywhere = open.clone();
         let before = std::mem::replace(&mut self.session.chat.restore.open, open);
         let closed: Vec<String> = before.difference(&self.session.chat.restore.open).cloned().collect();
         for session in &closed {
@@ -224,6 +225,10 @@ impl State {
                 log::debug!("[chat] a chat tab closed; dropping its restore");
             }
             self.session.chat.requested.remove(session);
+            // A tree still loading is a placeholder: its tabs can come back.
+            if self.workspace_settled() {
+                self.acp_step(Event::ChatTabsClosed(session.clone()));
+            }
         }
     }
 

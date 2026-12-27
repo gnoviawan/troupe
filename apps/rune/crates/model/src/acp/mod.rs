@@ -390,10 +390,14 @@ pub struct Book {
     /// first included. The app fills it from the project's chat links.
     #[serde(skip)]
     pub read_only_guards: BTreeMap<String, String>,
-    /// Sessions a chat tab shows, in any project's tree. The app keeps this
+    /// Sessions a chat tab of the project on screen shows. The app keeps this
     /// equal to the workspace; a closed session it lists keeps its transcript.
     #[serde(skip)]
     pub open_chat_tabs: BTreeSet<String>,
+    /// Sessions a chat tab shows in any project's tree, the ones off screen
+    /// included. A closed session it lists keeps its transcript too (#3652).
+    #[serde(skip)]
+    pub chat_tabs_anywhere: BTreeSet<String>,
     /// Chats that run an Account of their own (`readReuseScope`): a reopen keys their agent
     /// to the chat, so the host starts it on that Account. The app sets it from the account
     /// lists.
@@ -685,6 +689,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
         Event::AgentsWatchState(state_) => state.on_agents_watch_state(state_, env, &mut fx),
         Event::AgentsWatchDelta(delta) => state.on_agents_watch_delta(delta, env, &mut fx),
         Event::DropSessionTranscript(session_id) => state.drop_session_transcript(&session_id),
+        Event::ChatTabsClosed(session_id) => state.evict_stopped_transcript(&session_id),
         Event::ApplySessionIndexSnapshot(entries) => state.apply_session_index(entries, &mut fx),
         Event::SessionIndexReloaded(reload, entries) => {
             state.apply_session_index(entries, &mut fx);
