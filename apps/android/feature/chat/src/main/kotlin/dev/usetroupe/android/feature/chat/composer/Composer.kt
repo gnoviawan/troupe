@@ -137,10 +137,11 @@ internal fun Composer(
             }
         }
     }
+    val menu = state.menu
     Layout(
         contents = listOf(
             above,
-            { state.menu?.let { InlineMenuPanel(it, state.assist, onAssist, onPicker) } },
+            { if (menu != null) InlineMenuPanel(menu, state.assist, onAssist, onPicker) },
             { if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow) },
             dock,
             card,
