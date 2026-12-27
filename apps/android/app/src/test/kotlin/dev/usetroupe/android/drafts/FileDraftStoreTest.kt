@@ -39,7 +39,10 @@ class FileDraftStoreTest {
     fun aDraftComesBackAsItWas() = runTest {
         store().write(chat, full)
         val back = store().read(chat)
-        assertEquals("Run /review on login.ts please", back?.text)
+        assertEquals(
+            "Run " + PromptToken.Skill("review").raw + " on " + PromptToken.File("login.ts", "/w/src/login.ts").raw + " please",
+            back?.displayText(),
+        )
         assertEquals(full, back)
         assertNull("another chat has its own", store().read(DraftKey.Chat("host-a", "c2")))
         assertEquals(setOf<DraftKey>(chat), store().keys())
