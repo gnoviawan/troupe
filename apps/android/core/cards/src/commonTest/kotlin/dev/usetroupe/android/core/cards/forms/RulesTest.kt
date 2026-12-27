@@ -5,10 +5,19 @@ import dev.usetroupe.android.core.cards.onSmallStack
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** What a field says about its value: the pattern an agent gave it, and what an address is. */
-class PatternTest {
+/** What a field says about its value: its bounds, the pattern an agent gave it, and what an address is. */
+class RulesTest {
     private fun fits(pattern: String, value: String): Boolean =
         problemOf(CardValue.Text(value), CardValue.Fields(mapOf("pattern" to CardValue.Text(pattern)))) == null
+
+    @Test
+    fun a_bound_is_allowed_itself_and_what_passes_it_is_not() {
+        fun problem(rule: String, bound: Double, value: CardValue) = problemOf(value, CardValue.Fields(mapOf(rule to CardValue.Num(bound))))
+        assertEquals(listOf(null, "Must be at least 1"), listOf(1.0, 0.5).map { problem("min", 1.0, CardValue.Num(it)) })
+        assertEquals(listOf(null, "Must be no more than 30"), listOf(30.0, 30.5).map { problem("max", 30.0, CardValue.Num(it)) })
+        assertEquals(listOf(null, "Must be at least 2 characters"), listOf("ab", "a").map { problem("minLength", 2.0, CardValue.Text(it)) })
+        assertEquals(listOf(null, "Must be no more than 2 characters"), listOf("ab", "abc").map { problem("maxLength", 2.0, CardValue.Text(it)) })
+    }
 
     @Test
     fun a_pattern_tells_the_values_that_fit() {
