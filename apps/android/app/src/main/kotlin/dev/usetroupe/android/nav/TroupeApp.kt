@@ -4,16 +4,21 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.ui.NavDisplay
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.TroupeToast
 import dev.usetroupe.android.feature.hosts.DevicePendingScreen
 import dev.usetroupe.android.feature.hosts.HostPickerScreen
 import dev.usetroupe.android.feature.hosts.OfflineHostScreen
@@ -104,6 +109,8 @@ fun TroupeApp(
             ShellCover(app, covering = top?.inWorkspace == true, chatOnTop = top is ChatsRoute.Chat || top is ChatsRoute.Starting)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
             ShellOverlays(state = shell, onEvent = app.onShell)
+            val notice by vms.connectors.toast.collectAsStateWithLifecycle()
+            TroupeToast(notice, vms.connectors::toastGone, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 44.dp))
         }
     }
 }

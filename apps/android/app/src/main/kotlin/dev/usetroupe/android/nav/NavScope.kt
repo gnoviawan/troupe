@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.ConnectorsViewModel
 import dev.usetroupe.android.ui.FilesViewModel
 import dev.usetroupe.android.ui.GithubViewModel
 import dev.usetroupe.android.ui.HostsViewModel
@@ -23,6 +24,7 @@ class AppViewModels(
     val shell: ShellViewModel,
     val chat: ChatViewModel,
     val launcher: LauncherViewModel,
+    val connectors: ConnectorsViewModel,
     val settings: SettingsViewModel,
     val terminal: TerminalViewModel,
     val files: FilesViewModel,

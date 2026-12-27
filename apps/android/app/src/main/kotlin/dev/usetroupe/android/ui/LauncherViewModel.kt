@@ -21,11 +21,13 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.chat.composer.AssistEvent
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
 import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
+import dev.usetroupe.android.feature.chat.composer.LauncherConnector
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherProject
 import dev.usetroupe.android.feature.chat.composer.LauncherRecentChat
@@ -150,6 +152,7 @@ class LauncherViewModel(
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
     /** Where the chats a first message names are put into words. */
     private val compute: CoroutineDispatcher = Dispatchers.Default,
+    private val connectors: ConnectorsViewModel? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
 
@@ -183,12 +186,13 @@ class LauncherViewModel(
     /** Before Send there is no chat, so `@` searches the picked project and skills are the project's. */
     private val assistSource = ComposerAssistSource(
         viewModelScope,
-        combine(sessions.workspace, data, local.map { it.projectId }) { ws, d, projectId ->
+        combine(sessions.workspace, data, local.map { it.projectId to it.agentKey }.distinctUntilChanged()) { ws, d, (projectId, agentKey) ->
             val path = projectId?.let { id -> d.projects.projects.firstOrNull { it.id.value == id } }?.path
-            AssistTarget(ws, searchRoot = path, skillsRoot = path)
+            AssistTarget(ws, searchRoot = path, skillsRoot = path, agent = selectedEntry(d.entries, agentKey))
         },
         local.map { AssistLook(it.draft, it.assist) },
         computerName,
+        connectors,
     )
 
     /** The picked project's current branch (`POST /git/commit-context`); null off a repository. */
@@ -312,7 +316,10 @@ class LauncherViewModel(
             )
         }
         when (event) {
-            is LauncherEvent.Assist -> assistSource.onEvent(event.event)
+            is LauncherEvent.Assist -> {
+                assistSource.onEvent(event.event)
+                (event.event as? AssistEvent.Connectors)?.let { connectors?.onEvent(it.event) }
+            }
             LauncherEvent.Close -> _nav.tryEmit(LauncherNav.Close)
             is LauncherEvent.PickProject -> local.update {
                 if (it.projectId == event.projectId) it else it.copy(projectId = event.projectId, place = PlacePick(), error = null).recalling(event.projectId)
@@ -447,6 +454,7 @@ class LauncherViewModel(
             when (result) {
                 is NewChatResult.Started -> {
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to placed.copy(startedAs = result.chatId)) }
+                    connectors?.started(entry.name, result.connectors)
                     lastPicks.save(ws.hostId, l.projectId, picks.withoutRisk())
                 }
                 is NewChatResult.Failed -> {
@@ -554,6 +562,7 @@ class LauncherViewModel(
             ).with(menus),
             computerName = facts.computer,
             branch = facts.branch,
+            connectors = menus.connectors?.inUse.orEmpty().map { LauncherConnector(it.id, it.name, it.logo) },
         )
     }
 

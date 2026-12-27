@@ -261,6 +261,9 @@ fun SheetRow(
 /**
  * A [SheetRow] that is one switch: a tap anywhere on it turns it over, and a screen reader reads the
  * words with On or Off. [reason] says why it does not move ("This phone can only watch").
+ *
+ * @param dimmed what it switches does nothing here; [subtitle] says why, and the switch still moves
+ * @param action a small button before the switch that repairs what is wrong: "Sign in"
  */
 @Composable
 fun SheetSwitchRow(
@@ -273,6 +276,8 @@ fun SheetSwitchRow(
     leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
     reason: String? = null,
+    dimmed: Boolean = false,
+    action: (@Composable () -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     RowBody(
@@ -291,8 +296,11 @@ fun SheetSwitchRow(
         subtitle = if (enabled || reason == null) subtitle else reason,
         icon = icon,
         leading = leading,
-        enabled = enabled,
-        end = { SwitchTrack(checked, enabled, interaction) },
+        enabled = enabled && !dimmed,
+        end = {
+            action?.invoke()
+            SwitchTrack(checked, enabled, interaction)
+        },
     )
 }
 
