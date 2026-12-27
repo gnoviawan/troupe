@@ -145,6 +145,9 @@ internal fun UserMessage(
 
 private val EntranceRise = 8.dp
 
+/** A message is legible from its first frame, however long a slow phone holds that one. */
+private const val ENTRANCE_ALPHA = 0.5f
+
 /**
  * A message just sent comes up into its place: [TroupeDurations.QUICK], once. Its echo is the same
  * row, so it goes on or stays put. Still under reduced motion, and on a page that is itself sliding in.
@@ -159,7 +162,7 @@ private fun Modifier.sendEntrance(pending: Boolean): Modifier {
         progress.animateTo(1f, tween(TroupeDurations.QUICK, easing = TroupeEasing.Out))
     }
     return graphicsLayer {
-        alpha = progress.value
+        alpha = ENTRANCE_ALPHA + (1f - ENTRANCE_ALPHA) * progress.value
         translationY = (1f - progress.value) * EntranceRise.toPx()
     }
 }

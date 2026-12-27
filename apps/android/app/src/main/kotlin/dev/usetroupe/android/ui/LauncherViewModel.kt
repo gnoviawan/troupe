@@ -194,6 +194,8 @@ class LauncherViewModel(
 
     val state: StateFlow<LauncherUiState> = combine(data, local, sessions.workspace, menus, hostFacts) { d, l, ws, (skills, files), (computer, branch, last) ->
         stateOf(d, l, connected = ws != null, skills = skills, files = files, last = last?.takeIf { it.host === ws }).copy(computerName = computer, branch = branch)
+    }.combine(_starts) { state, starts ->
+        state.copy(starting = starts.values.any { it.startedAs == null })
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LauncherUiState(projectName = null, picker = ChatViewModel.emptyPicker()))
 
     /**

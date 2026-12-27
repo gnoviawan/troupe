@@ -124,6 +124,8 @@ data class LauncherUiState(
     val enabled: Boolean = true,
     /** The picked agent is installed and ready to start. */
     val agentReady: Boolean = true,
+    /** A chat sent from here is still starting. */
+    val starting: Boolean = false,
     val banner: LauncherBanner? = null,
     /** Null hides the strip (quick chat, or not a git repository). */
     val workspace: LauncherWorkspace? = null,
@@ -151,6 +153,14 @@ data class LauncherUiState(
     val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
     val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
     val canLaunch: Boolean get() = canLaunch(this)
+
+    /** Send spins in the emptied card until the chat it sent is up; the next message brings the arrow back. */
+    val sendMode: SendMode
+        get() = when {
+            canLaunch -> SendMode.Send
+            starting && draft.isBlank -> SendMode.Sending
+            else -> SendMode.SendDisabled
+        }
 
     /** The `@` or `/` menu open above the composer, if any. */
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null

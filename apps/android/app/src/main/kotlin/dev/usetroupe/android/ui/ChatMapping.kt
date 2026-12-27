@@ -86,10 +86,7 @@ object ChatMapping {
      * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
      * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
      * as a running turn does; [chatTitle] seeds the error screen's new-chat draft; [agentNames]
-     * names the agents of a switch divider by stored config id. [pending] is the message the host
-     * has not echoed yet: the last row until its echo has the same key, with what it waits for under
-     * it ([linked] is false while that is the connection). [startKey] is the key of the prompt that
-     * started this chat, so nothing is older than it.
+     * names the agents of a switch divider by stored config id.
      */
     fun transcript(
         model: TranscriptModel?,
@@ -102,9 +99,6 @@ object ChatMapping {
         canWrite: Boolean = false,
         chatTitle: String? = null,
         agentNames: Map<String, String> = emptyMap(),
-        pending: PendingSend? = null,
-        linked: Boolean = true,
-        startKey: String? = null,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -116,16 +110,15 @@ object ChatMapping {
         val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced } as? TranscriptItem.UserMessage
         val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
-        val unsent = pending?.takeIf { send -> model.items.none { it.key == send.key } }
-        val thinking = unsent?.let { thinking(it, linked) } ?: thinking(model)
-        val writable = canWrite && !model.busy && pending == null
+        val thinking = thinking(model)
+        val writable = canWrite && !model.busy
         val retryable = writable && lastPrompt?.text?.isNotBlank() == true
         val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
         val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
         // A summary-only handoff turn has no prompt row: it starts at the switch divider.
         val turnStart = all.indexOfLast { it is TranscriptRow.User || it is TranscriptRow.AgentSwitch }
         // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
-        val shown = if (thinking != null && unsent == null && turnStart >= 0) all.take(turnStart + 1) else all
+        val shown = if (thinking != null && turnStart >= 0) all.take(turnStart + 1) else all
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
             when {
@@ -134,12 +127,12 @@ object ChatMapping {
                 row is TranscriptRow.User && index == lastPromptRow -> row.copy(retryOffered = retryable)
                 else -> row
             }
-        } + listOfNotNull(unsent?.let { TranscriptRow.User(it.key, it.turnId.value, it.text, pending = true) })
+        }
         return ChatTranscriptUiState(
             phase = phase,
             rows = rows,
             runningIndicator = model.busy,
-            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder || (startKey != null && rows.firstOrNull()?.key == startKey)),
+            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
             hero = hero,
             notesEnabled = false,
             // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
@@ -148,6 +141,35 @@ object ChatMapping {
             agent = agent,
             thinking = thinking,
             newChatDraft = draft,
+        )
+    }
+
+    /**
+     * [state] with [pending], the message the host has not echoed yet: the last row until its echo
+     * has the same key, with what it waits for under it ([linked] is false while that is the
+     * connection). [startKey] is the key of the prompt that started this chat: nothing is older.
+     */
+    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?): ChatTranscriptUiState {
+        if (state.phase != ChatPhase.Ready) return state
+        val shown = if (pending == null) state else state.withPending(pending, linked)
+        val started = startKey != null && shown.rows.firstOrNull()?.key == startKey
+        return if (started && !shown.olderHistory.atHead) shown.copy(olderHistory = shown.olderHistory.copy(atHead = true)) else shown
+    }
+
+    private fun ChatTranscriptUiState.withPending(pending: PendingSend, linked: Boolean): ChatTranscriptUiState {
+        val unsent = rows.none { it.key == pending.key }
+        // The message is about to be the last one, so nothing before it can be edited or tried again.
+        val still = rows.map { row ->
+            when {
+                row is TranscriptRow.Assistant && row.retryOffered -> row.copy(retryOffered = false)
+                row is TranscriptRow.User && row.retryOffered -> row.copy(retryOffered = false)
+                else -> row
+            }
+        }
+        return copy(
+            rows = if (unsent) still + TranscriptRow.User(pending.key, pending.turnId.value, pending.text, pending = true) else still,
+            thinking = if (unsent) thinking(pending, linked) else thinking,
+            editEnabled = false,
         )
     }
 

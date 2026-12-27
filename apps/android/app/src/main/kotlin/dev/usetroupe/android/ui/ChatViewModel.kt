@@ -225,6 +225,9 @@ private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs 
     )
 }
 
+/** What [chatId] shows that the host does not have: the message on its way, and the key of the prompt that started it. */
+private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?)
+
 /** What comes back into a chat's composer when a message does not go out. */
 private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
 
@@ -329,10 +332,11 @@ class ChatViewModel(
 
     private val editing = local.map { it.editing }.distinctUntilChanged()
 
-    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
+    /** The transcript as the host has it, by chat id. */
+    private val hosted: Flow<Pair<String?, ChatTranscriptUiState>> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
-        ChatMapping.transcript(
+        i.id to ChatMapping.transcript(
             i.model,
             open,
             olderPhase,
@@ -343,11 +347,21 @@ class ChatViewModel(
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
-            pending = i.pending,
-            linked = linkState is LinkState.Connected,
-            startKey = i.start?.send?.key,
         ).copy(editing = isEditing)
-    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
+    }.flowOn(compute)
+
+    /**
+     * [hosted] with the message on its way. That one skips [compute], so its row, the composer's
+     * emptied field and the spinner in Send are all in the frame after the tap.
+     */
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(
+        hosted,
+        inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key) }.distinctUntilChanged(),
+        link.map { it is LinkState.Connected }.distinctUntilChanged(),
+    ) { (id, state), out, linked ->
+        // Between two chats, or two sessions of one, the last frame stays until both are of the new one.
+        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey) else null
+    }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
 
@@ -531,32 +545,49 @@ class ChatViewModel(
         viewModelScope.launch {
             starts.collect { all -> all.values.forEach { start -> start.startedAs?.let { takeOver(start, it) } } }
         }
-        // The host's echo takes the message's place, and a turn that ends without one never had it.
-        // The turn's end can overtake the echo's way through the transcript, so it waits a moment.
+        // The host's echo takes the message's place, so that has to be on screen first. A turn that
+        // ends without one never had it, but its end can overtake the echo: it waits a moment.
         viewModelScope.launch {
             inputs.map(::settled).distinctUntilChanged().collectLatest { end ->
                 if (end == null) return@collectLatest
-                if (!end.sure) delay(ECHO_GRACE_MS)
+                when (end.how) {
+                    Settled.How.Echoed -> withTimeoutOrNull(ECHO_GRACE_MS) {
+                        transcript.first { shown -> shown.rows.any { it is TranscriptRow.User && it.key == end.send.key && !it.pending } }
+                    }
+                    Settled.How.Queued -> Unit
+                    is Settled.How.Ended -> delay(ECHO_GRACE_MS)
+                }
                 pendings.update { if (it[end.chatId] == end.send) it - end.chatId else it }
-                if (!end.sure && end.error != null) giveBack(end.chatId, Returned(SEND_FAILED, end.error, end.send.restore))
+                val error = (end.how as? Settled.How.Ended)?.error ?: return@collectLatest
+                giveBack(end.chatId, Returned(SEND_FAILED, error, end.send.restore))
             }
         }
     }
 
-    /** How the message on its way in the chat on screen ended; not [sure] means its echo can still come. */
-    private data class Settled(val chatId: String, val send: PendingSend, val sure: Boolean, val error: String?)
+    /** [how] the message on its way in the chat on screen ended. */
+    private data class Settled(val chatId: String, val send: PendingSend, val how: How) {
+        sealed interface How {
+            data object Echoed : How
+
+            /** A busy host turned it down and it waits in the queue, which shows it. */
+            data object Queued : How
+
+            data class Ended(val error: String?) : How
+        }
+    }
 
     /** Null while the message is still on its way, or its chat has not loaded far enough to tell. */
     private fun settled(i: ChatInputs): Settled? {
         val send = i.pending?.takeIf { it.stage is PendingSend.Stage.Sent } ?: return null
         val id = i.id ?: return null
         val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache } ?: return null
-        val echoed = model.items.any { it.key == send.key }
-        if (!echoed && i.prompt.turnId == send.turnId) return null
-        val error = i.prompt.lastError?.message
-        // A busy host turned it down and it waits in the queue, which shows it.
-        val requeued = error == null && i.prompt.queued.isNotEmpty()
-        return Settled(id, send, sure = echoed || requeued, error)
+        val how = when {
+            model.items.any { it.key == send.key } -> Settled.How.Echoed
+            i.prompt.turnId == send.turnId -> return null
+            i.prompt.lastError == null && i.prompt.queued.isNotEmpty() -> Settled.How.Queued
+            else -> Settled.How.Ended(i.prompt.lastError?.message)
+        }
+        return Settled(id, send, how)
     }
 
     /** The chat behind [start] exists now: its message moves there, and so does the screen that shows it. */

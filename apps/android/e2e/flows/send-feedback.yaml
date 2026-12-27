@@ -97,11 +97,12 @@ appId: ${APP_ID}
     text: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
     index: 1
 
-# An agent that does not start gives the message back, in a chat and on Home.
+# An agent that does not start gives the message back, in a chat and on Home. It takes longer to
+# fail here: a tap waits some seconds for the screen to stop moving, and the status line does not.
 - runFlow:
     file: common/restart-agents.yaml
     env:
-      START: "delayMs=3000&fail=1"
+      START: "delayMs=12000&fail=1"
 - runFlow: common/open-seeded-chat.yaml
 - tapOn: "Message"
 - inputText: "R1 not sent"

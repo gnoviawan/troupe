@@ -28,9 +28,11 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -51,12 +53,12 @@ class SendFeedbackTest {
     private val gemini = TranscriptAgent(Fixtures.gemini.name, ChatMapping.logo(Fixtures.gemini))
 
     /** The screens on one [FakeWorkspace], wired as the app wires them. */
-    private inner class Phone(private val scope: TestScope, val ws: FakeWorkspace = FakeWorkspace()) {
+    private inner class Phone(private val scope: TestScope, val ws: FakeWorkspace = FakeWorkspace(), compute: CoroutineDispatcher = main.dispatcher) {
         val sessions = FakeSessions(ws)
         val places = InMemoryLastPlaceStore()
         val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
         val shell = ShellViewModel(sessions, FakeHostsPort(), places, clock = { Fixtures.NOW }, starts = launcher.starts)
-        val chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = main.dispatcher, starts = launcher.starts)
+        val chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = compute, starts = launcher.starts)
         val shown = mutableListOf<ChatTranscriptUiState>()
 
         init {
@@ -123,6 +125,28 @@ class SendFeedbackTest {
         assertEquals("the same row, no longer on its way", sent.copy(pending = false), echoed)
         assertEquals(1, phone.bubbles("Now the signup test").size)
         assertEquals(ThinkingStep.Replying, phone.step)
+    }
+
+    @Test
+    fun theMessageAndTheSpinnerDoNotWaitForTheTranscriptToBeComputed() = runTest(main.dispatcher) {
+        val up = CompletableDeferred<Unit>()
+        val phone = Phone(this, FakeWorkspace().apply { agentStart = up::await }, compute = StandardTestDispatcher(testScheduler))
+        phone.open("c2")
+        phone.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep going")))
+        runCurrent()
+        phone.chat.onComposer(ComposerEvent.Send)
+        assertEquals("before anything else runs", 1, phone.bubbles("Keep going").size)
+        assertEquals(SendMode.Sending, phone.composer.sendMode)
+        assertTrue(phone.composer.draft.isBlank)
+
+        phone.shown.clear()
+        up.complete(Unit)
+        runCurrent()
+        phone.ws.echo("c2", "Keep going")
+        runCurrent()
+        advanceTimeBy(ChatViewModel.ECHO_GRACE_MS + 1)
+        assertTrue("never gone and never twice", phone.shown.all { state -> state.rows.count { it is TranscriptRow.User && it.text == "Keep going" } == 1 })
+        assertEquals(false, (phone.transcript.rows.last() as TranscriptRow.User).pending)
     }
 
     @Test
@@ -367,6 +391,7 @@ class SendFeedbackTest {
         val phone = Phone(this, ws)
         val start = phone.startChat("Write the release notes")
         assertTrue("the launcher is ready for another", phone.launcher.state.value.draft.isBlank)
+        assertEquals("and says one is on its way", SendMode.Sending, phone.launcher.state.value.sendMode)
         phone.show(start)
 
         assertEquals(1, phone.bubbles("Write the release notes").size)
@@ -380,6 +405,7 @@ class SendFeedbackTest {
         up.complete(Unit)
         runCurrent()
         assertEquals("c-new", phone.places.load().chatId)
+        assertEquals(SendMode.SendDisabled, phone.launcher.state.value.sendMode)
         assertEquals("the page's own route change finds it there", "c-new", phone.launcher.starts.value[start.id]?.startedAs?.value)
         phone.shell.setChatOnScreen("c-new")
         phone.open("c-new")

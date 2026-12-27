@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -98,7 +99,7 @@ fun NewChatLauncherScreen(
             }
             Composer(
                 state = state.card(inputLabel = "Agent prompt"),
-                onEvent = { it.toLauncher()?.let(onEvent) },
+                onEvent = launcherEvents(onEvent),
                 modifier = Modifier.widthIn(max = 680.dp).padding(composerRootPadding(ChatGutter, top = 6.dp)),
                 editor = editor,
                 voice = voice,
@@ -127,7 +128,7 @@ fun HomeComposer(
 ) {
     Composer(
         state = state.card(inputLabel = "Start a task", placeholder = if (state.enabled) placeholder else state.placeholder),
-        onEvent = { it.toLauncher()?.let(onEvent) },
+        onEvent = launcherEvents(onEvent),
         modifier = modifier,
         editor = editor,
         voice = voice,
@@ -142,10 +143,24 @@ private fun LauncherUiState.card(inputLabel: String, placeholder: String = this.
     menu = menu,
     placeholder = placeholder,
     inputLabel = inputLabel,
-    sendMode = if (canLaunch) SendMode.Send else SendMode.SendDisabled,
-    sendLabel = "Start chat",
+    sendMode = sendMode,
+    sendLabel = if (sendMode == SendMode.Sending) sendMode.label else "Start chat",
     enabled = enabled,
 )
+
+/**
+ * The card's events for the launcher. Send lets go of the field, so the keyboard leaves with the
+ * page and not after it: a field that goes away with its page would hide it only then.
+ */
+@Composable
+private fun launcherEvents(onEvent: (LauncherEvent) -> Unit): (ComposerCardEvent) -> Unit {
+    val focus = LocalFocusManager.current
+    return { card ->
+        val event = card.toLauncher()
+        if (event == LauncherEvent.Launch) focus.clearFocus()
+        if (event != null) onEvent(event)
+    }
+}
 
 /** Null for Stop: no turn runs before the chat starts. */
 private fun ComposerCardEvent.toLauncher(): LauncherEvent? = when (this) {

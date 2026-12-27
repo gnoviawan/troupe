@@ -70,7 +70,8 @@ internal fun navMove(from: List<Route>, to: List<Route>): NavMove {
         arriving is Route.Launcher && leaving is Route.Starting && !to.startsWith(from) -> NavMove.Instant
         arriving is Route.Launcher && leaving !is Route.Launcher -> NavMove.TaskUp
         to.startsWith(from) -> if (arriving == Route.Search || arriving == Route.FileSearch) NavMove.Instant else NavMove.Push
-        from.first() != to.first() || leaving is Route.Launcher || leaving::class == arriving::class -> NavMove.Instant
+        from.first() != to.first() || leaving is Route.Launcher || leaving::class == arriving::class ||
+            leaving.screenKey == arriving.screenKey -> NavMove.Instant
         else -> NavMove.Push
     }
 }

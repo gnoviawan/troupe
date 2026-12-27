@@ -245,6 +245,9 @@ class NavTransitionTest {
         settle()
         assertEquals(Offset.Zero, position(started))
         composeRule.onAllNodesWithTag(tag(starting)).assertCountEquals(0)
+        val switched = Route.Chat("c2", screen = "new:t1")
+        go(home, switched)
+        assertEquals("a page at rest stays at rest", Offset.Zero, position(switched))
         assertEquals("one page all the way", listOf(home, starting), opened)
     }
 
