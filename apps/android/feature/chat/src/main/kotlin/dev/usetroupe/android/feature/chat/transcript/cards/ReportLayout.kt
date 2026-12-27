@@ -336,9 +336,12 @@ private fun CardScope.FoldList(items: List<CardElement>, isOpen: (Int) -> Boolea
     }
 }
 
-/** The height of one line of body text at the reader's text size. */
+/** The height of one line of body text. Text keeps the ratio of its line to its size, where a large `sp` alone grows less. */
 @Composable
-private fun bodyLine(): Dp = with(LocalDensity.current) { TroupeTheme.typography.body.lineHeight.toDp() }
+private fun bodyLine(): Dp {
+    val body = TroupeTheme.typography.body
+    return with(LocalDensity.current) { body.fontSize.toDp() } * (body.lineHeight.value / body.fontSize.value)
+}
 
 /** A [mark] in the middle of the first line of the words beside it, whatever their size and its own. */
 @Composable

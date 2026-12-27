@@ -152,16 +152,24 @@ internal fun nameSteps(count: Int, band: Float, widest: Float, word: Float, gap:
     return firstWith(word)?.let { NameSteps(it, wraps = true) } ?: NameSteps(count, wraps = false)
 }
 
+/** Where a name [wide] under place [n] starts: under the middle of its place, or moved to stay between [from] and [to]. */
+internal fun nameLeft(n: Int, band: Float, wide: Float, from: Float, to: Float): Float =
+    ((n + 0.5f) * band - wide / 2f).coerceIn(from, max(to - wide, from))
+
 /**
  * The places that keep their name when one in [every] does: from the first one on that leaves the
- * most names, [wide] at the most, between [from] and [to]. Where none fits it is the middle place.
+ * most names, [wide] at the most, between [from] and [to] with [gap] between them.
  */
-internal fun namedPlaces(count: Int, band: Float, wide: Float, every: Int, from: Float, to: Float): List<Int> {
+internal fun namedPlaces(count: Int, band: Float, wide: Float, every: Int, gap: Float, from: Float, to: Float): List<Int> {
     if (every == 1) return (0 until count).toList()
-    val most = (0 until every).map { first ->
-        (first until count step every).filter { n -> (n + 0.5f) * band - wide / 2f >= from && (n + 0.5f) * band + wide / 2f <= to }
-    }
-    return most.maxBy { it.size }.ifEmpty { listOf(count / 2) }
+    return (0 until every).map { first ->
+        val kept = ArrayList<Int>()
+        for (n in first until count step every) {
+            val clear = kept.isEmpty() || nameLeft(kept.last(), band, wide, from, to) + wide + gap <= nameLeft(n, band, wide, from, to)
+            if (clear) kept += n
+        }
+        kept
+    }.maxBy { it.size }
 }
 
 /** The least step from [anchor] at which none of [spans], in order, comes nearer than [gap] to the next. */
@@ -176,11 +184,14 @@ internal fun onSpoke(n: Int, count: Int, reach: Float): Offset {
     return Offset((reach * sin(angle)).toFloat(), (-reach * cos(angle)).toFloat())
 }
 
+/** How much of a name is past its spoke's end, from 0 for half of it to 1 for all, where the spoke points [aside]. */
+private fun lean(aside: Float): Float = (aside * 1.4f).coerceIn(-1f, 1f)
+
 /** How far a spoke of a radar reaches in [width] with the names, [wide] each, [gap] past its end. */
 internal fun spokeReach(width: Float, wide: List<Float>, gap: Float): Float =
     wide.indices.minOf { n ->
         val aside = abs(onSpoke(n, wide.size, 1f).x)
-        if (aside <= CENTRED) Float.MAX_VALUE else (width - wide[n] * (1f + aside)) / 2f / aside - gap
+        if (aside <= CENTRED) Float.MAX_VALUE else (width - wide[n] * (1f + lean(aside))) / 2f / aside - gap
     }
 
 /**
@@ -193,7 +204,7 @@ internal fun spokeNames(sizes: List<Size>, reach: Float, gap: Float): List<Rect>
     val out = Array(count) { n ->
         val (point, size) = points[n] to sizes[n]
         val aside = if (reach > 0f) point.x / reach else 0f
-        var left = point.x - size.width / 2f * (1f - aside)
+        var left = point.x - size.width / 2f * (1f - lean(aside))
         // The two sides never cross the middle.
         if (aside > CENTRED) left = max(left, gap / 2f)
         if (aside < -CENTRED) left = min(left, -gap / 2f - size.width)

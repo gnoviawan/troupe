@@ -155,7 +155,7 @@ private class AxisWords(
         val longest = widest(names)
         val steps = nameSteps(names.size, band, longest, widest(names.flatMap { it.split(' ') }), gap)
         val room = floor(band * steps.every - gap).coerceAtLeast(1f)
-        return namedPlaces(names.size, band, min(longest, room), steps.every, from = -plot.left, to = plot.width).filter { names[it].isNotEmpty() }.map { n ->
+        return namedPlaces(names.size, band, min(longest, room), steps.every, gap, from = -plot.left, to = plot.width).filter { names[it].isNotEmpty() }.map { n ->
             val words = measurer.measure(
                 names[n],
                 style.copy(textAlign = TextAlign.Center),
@@ -165,8 +165,7 @@ private class AxisWords(
                 constraints = Constraints(maxWidth = room.toInt()),
                 density = screen,
             )
-            val left = plot.left + (n + 0.5f) * band - words.size.width / 2f
-            AxisWord(words, Offset(left.coerceIn(0f, max(plot.right - words.size.width, 0f)), top))
+            AxisWord(words, Offset(plot.left + nameLeft(n, band, words.size.width.toFloat(), from = -plot.left, to = plot.width), top))
         }
     }
 

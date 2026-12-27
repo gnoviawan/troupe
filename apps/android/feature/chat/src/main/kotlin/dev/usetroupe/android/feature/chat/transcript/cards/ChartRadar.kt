@@ -148,8 +148,7 @@ private class RadarRoom(private val measurer: TextMeasurer, private val style: T
         val top = min(names.minOf { it.top }, -reach - gap)
         val bottom = max(names.maxOf { it.bottom }, reach + gap)
         val key = if (fits) null else measurer.measure(
-            // The number stays on the line of its name.
-            places.withIndex().joinToString("   ") { (n, name) -> "${n + 1}\u00A0${name.replace(' ', '\u00A0')}" },
+            places.withIndex().joinToString("\n") { (n, name) -> "${n + 1}  $name" },
             style,
             constraints = Constraints(maxWidth = width),
             density = screen,

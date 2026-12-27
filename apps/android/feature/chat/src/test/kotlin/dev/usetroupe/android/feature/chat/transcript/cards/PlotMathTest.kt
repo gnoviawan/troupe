@@ -85,10 +85,21 @@ class PlotMathTest {
     }
 
     @Test
-    fun `the places that keep a name leave it room at both ends`() {
-        assertEquals(listOf(0, 3), namedPlaces(6, band = 40f, wide = 112f, every = 3, from = -40f, to = 240f))
-        assertEquals("the first name may stand under the numbers", listOf(0, 2, 4), namedPlaces(6, band = 57f, wide = 56f, every = 2, from = -30f, to = 342f))
-        assertEquals("one that fits nowhere still shows", listOf(1), namedPlaces(3, band = 20f, wide = 200f, every = 3, from = 0f, to = 60f))
+    fun `the last name of an axis moves inside it rather than go`() {
+        // Five days and three requests on a small phone at the largest text.
+        assertEquals(listOf(0, 2, 4), namedPlaces(5, band = 51f, wide = 62f, every = 2, gap = 8f, from = -40f, to = 255f))
+        assertEquals(255f - 62f, nameLeft(4, band = 51f, wide = 62f, from = -40f, to = 255f), 0.01f)
+        assertEquals(listOf(0, 2), namedPlaces(3, band = 79f, wide = 97f, every = 2, gap = 8f, from = -58f, to = 237f))
+    }
+
+    @Test
+    fun `the names that stay never touch`() {
+        for (count in listOf(5, 6, 14, 31)) for (wide in listOf(40f, 78f, 112f)) {
+            val band = 240f / count
+            val every = nameSteps(count, band, wide, wide, gap = 8f).every
+            val lefts = namedPlaces(count, band, wide, every, gap = 8f, from = -30f, to = 240f).map { nameLeft(it, band, wide, from = -30f, to = 240f) }
+            assertTrue("$count names of $wide: $lefts", lefts.isNotEmpty() && lefts.zipWithNext().all { (a, b) -> a + wide + 8f <= b + 0.01f })
+        }
     }
 
     @Test
