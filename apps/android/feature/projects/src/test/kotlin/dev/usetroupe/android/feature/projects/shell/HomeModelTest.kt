@@ -167,7 +167,7 @@ class HomeModelTest {
         assertEquals(review, button(null))
         assertEquals("a character that turns the text around", review, button("rm a\u202Eb"))
         assertEquals("a character without a width", review, button("rm\u200B -rf"))
-        assertEquals("a line that is written over", review, button("rm -rf ~\recho hello"))
+        assertEquals("a line that is written over", CardButton.Open("Review 2 lines"), button("rm -rf ~\recho hello"))
     }
 
     @Test

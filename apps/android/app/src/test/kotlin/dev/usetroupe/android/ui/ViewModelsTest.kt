@@ -334,7 +334,7 @@ class ViewModelsTest {
         send(vm, ShellEvent.SetSearch("chat/lim opus"))
         send(vm, ShellEvent.SetSearchFilter(SearchFilter.NeedsYou))
         assertEquals(listOf("c3"), vm.search.value.rows.map { it.id })
-        assertSame("typing does not lay out Home again", home.home, vm.state.value.home)
+        assertSame("typing does not lay out Home again", home, vm.state.value)
         send(vm, ShellEvent.OpenSearch)
         assertEquals("" to null, vm.search.value.query to vm.search.value.filter)
         assertEquals(chats.size, vm.search.value.rows.size)
@@ -393,7 +393,7 @@ class ViewModelsTest {
     fun renamingAProjectAsksTheComputerAndSaysWhenItDidNot() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
-        fun rename(to: String) {
+        suspend fun rename(to: String) {
             send(vm, ShellEvent.OpenScope())
             send(vm, ShellEvent.OpenProjectActions("p-web"))
             send(vm, ShellEvent.StartRenameProject)
