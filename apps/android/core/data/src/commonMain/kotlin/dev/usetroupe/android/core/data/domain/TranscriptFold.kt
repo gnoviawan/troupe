@@ -755,6 +755,12 @@ object TranscriptFold {
         return next.copy(notices = notices).recompute()
     }
 
+    /** What the host's `chat_activity` says of this chat: [idle] ends work outside a turn. An open turn ends by its own event. */
+    fun hostActivity(model: TranscriptModel, idle: Boolean): TranscriptModel {
+        if (model.hostIdle == idle) return model
+        return model.copy(hostIdle = idle, agentWorking = model.agentWorking && !idle).recompute()
+    }
+
     /**
      * The run state after a fold: an open turn or a working agent is running, waiting cards,
      * questions and elicitations ask for input, and a remembered error with nothing running is a failed turn.

@@ -135,6 +135,9 @@ class TranscriptRepository(
 
     private val opened = LinkedHashMap<String, OpenChat>()
 
+    /** The chats the host's activity watch shows busy; null until it answers. */
+    private var busyChats: Set<String>? = null
+
     private val _liveEvents = MutableSharedFlow<ChatEvent>(extraBufferCapacity = 512)
     val liveEvents: SharedFlow<ChatEvent> = _liveEvents.asSharedFlow()
 
@@ -143,6 +146,15 @@ class TranscriptRepository(
 
     /** The open model of [chatId], or null when it is not open. */
     fun observe(chatId: SessionId): StateFlow<TranscriptModel>? = opened[chatId.value]?.view
+
+    /** The host's activity watch ([ChatsRepository.busyChats]) moved: open chats take their part of it. */
+    fun onHostActivity(busy: Set<String>?) {
+        busyChats = busy
+        for (entry in opened.values) entry.state.value = entry.state.value.withHostActivity()
+    }
+
+    private fun TranscriptModel.withHostActivity(): TranscriptModel =
+        TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
 
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
     fun openChats(): Set<String> = opened.keys.toSet()
@@ -168,7 +180,7 @@ class TranscriptRepository(
         val model = if (cached.isEmpty()) empty else withContext(compute) { TranscriptFold.applyAll(empty, cached.mapNotNull(::decodeCached)) }
         // Another open of this chat may have finished while this one read the cache.
         opened[chatId.value]?.let { return it.view }
-        val entry = OpenChat(MutableStateFlow(model))
+        val entry = OpenChat(MutableStateFlow(model.withHostActivity()))
         entry.lastCachedSeq = model.lastSeq
         entry.cachedCount = cached.size
         opened[chatId.value] = entry
@@ -217,7 +229,7 @@ class TranscriptRepository(
                 history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands),
             )
         }
-        entry.state.value = merged
+        entry.state.value = merged.withHostActivity()
         rememberChat(chatId, page.metadata, merged)
         if (!merged.hasOlder && merged.earlier == null && merged.continuedFrom != null) earlierPage(chatId, entry, pageSize)
         return entry.state.value

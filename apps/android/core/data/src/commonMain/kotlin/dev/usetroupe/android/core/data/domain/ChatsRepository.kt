@@ -129,6 +129,10 @@ class ChatsRepository(
     private val sessions = MutableStateFlow<Map<String, PersistedSessionSummary>>(emptyMap())
     private val activity = MutableStateFlow<Map<String, ChatActivityRecord>>(emptyMap())
     private val historyLoaded = MutableStateFlow(false)
+    private val _busyChats = MutableStateFlow<Set<String>?>(null)
+
+    /** The chats something works on, by the `chat_activity` watch; null until its first state, or on a host without it. */
+    val busyChats: StateFlow<Set<String>?> = _busyChats
 
     /** The first `chat_history` state arrived: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
@@ -160,10 +164,14 @@ class ChatsRepository(
                 .catch { failure -> DataLog.warn("chat_activity watch ended: ${simpleNameOf(failure)}") }
                 .collect { update ->
                     when (update) {
-                        is WatchUpdate.ChatActivity -> activity.value = update.state.sessions
+                        is WatchUpdate.ChatActivity -> {
+                            activity.value = update.state.sessions
+                            _busyChats.value = update.state.sessions.filterValues { it.busy }.keys
+                        }
                         is WatchUpdate.ChatActivityChanged -> {
                             val delta = update.delta
                             activity.value = activity.value + (delta.sessionId.value to delta.record)
+                            _busyChats.update { busy -> if (delta.busy) busy?.plus(delta.sessionId.value) else busy?.minus(delta.sessionId.value) }
                         }
                         is WatchUpdate.Malformed -> DataLog.warn("chat_activity frame did not decode: ${update.reason}")
                         else -> Unit
