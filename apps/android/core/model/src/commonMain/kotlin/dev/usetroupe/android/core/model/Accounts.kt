@@ -13,7 +13,7 @@ value class AccountId(val value: String) {
 
 /**
  * The agents whose logins the host keeps as accounts. [wire] is the provider's part of every
- * request name, [configId] the agent the accounts belong to (`src/shared/types/*-accounts.types.ts`).
+ * request name, [configId] the agent the accounts belong to (`src/shared/types/claude-accounts.types.ts` and its two siblings).
  */
 enum class AccountProvider(val wire: String, val configId: String, val label: String) {
     Claude("claude", "acp-registry:claude-acp", "Claude"),
