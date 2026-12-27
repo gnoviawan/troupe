@@ -69,6 +69,15 @@ internal fun ComposerCardLayout(parts: ComposerCardParts, style: TextStyle, prog
     )
 }
 
+/**
+ * Null when this cannot go as low as [height]. It is measured then too: a part that is only asked for its
+ * least height keeps asking for a layout after its words change, and the screen stands still.
+ */
+internal fun Measurable.measureIfItFits(width: Int, height: Int): Placeable? {
+    val fits = minIntrinsicHeight(width) <= height
+    return measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).takeIf { fits }
+}
+
 private class CardPolicy(private val style: TextStyle, private val progress: () -> Float, private val sendInLine: Boolean) : MultiContentMeasurePolicy {
     private val Density.line get() = lineOf(style)
 
@@ -87,7 +96,7 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
 
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM) - row
         val forBand = room - (notes.firstOrNull()?.minIntrinsicHeight(width) ?: 0)
-        val band = bands.firstOrNull()?.takeIf { it.minIntrinsicHeight(width) <= forBand }?.measure(full.copy(maxHeight = forBand))
+        val band = bands.firstOrNull()?.measureIfItFits(width, forBand)
         val note = notes.firstOrNull()?.measure(Constraints(maxWidth = width, maxHeight = (room - (band?.height ?: 0)).coerceAtLeast(0)))
         val fixed = (band?.height ?: 0) + (note?.height ?: 0) + row
         var spare = room + row - fixed - top - line

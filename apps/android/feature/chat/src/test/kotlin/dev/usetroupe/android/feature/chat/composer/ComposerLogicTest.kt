@@ -106,6 +106,9 @@ class ComposerLogicTest {
         assertEquals(listOf("haiku"), filterModels(models, "fast").map { it.id })
         assertEquals(2, filterModels(models, "OPUS").size)
         assertEquals(models, filterModels(models, " "))
+        val many = List(40) { ModelChoice("m$it", "Model $it") }
+        assertEquals(listOf("m0", "m1", "m2", "m3", "m4"), firstModels(many, "m2").map { it.id })
+        assertEquals("the current one is always there", listOf("m0", "m1", "m2", "m3", "m39"), firstModels(many, "m39").map { it.id })
     }
 
     @Test

@@ -358,7 +358,7 @@ private object ComposerStack : MultiContentMeasurePolicy {
         fun Measurable.take(height: Int, space: Int = gap) =
             measure(Constraints(maxWidth = width, maxHeight = height.coerceAtLeast(0))).also { left -= it.height + space }
 
-        fun Measurable.takeIfItFits() = if (minIntrinsicHeight(width) <= left - gap) take(left - gap) else null
+        fun Measurable.takeIfItFits() = measureIfItFits(width, left - gap)?.also { left -= it.height + gap }
 
         val held = if (first == null) 0 else leastFirst + gap
         val composer = card.single().take(maxOf(left - held, leastCard), space = 0)

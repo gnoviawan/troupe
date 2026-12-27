@@ -20,7 +20,11 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,7 +59,7 @@ const val MORE_AGENTS = "More agents"
 /** Under that list: where those agents get ready. */
 const val MORE_AGENTS_NOTE = "Set these up in Troupe on the computer."
 
-/** From here on a list of models has a search field. */
+/** From here on a list of models has a search field, and starts short: what is under it stays in reach. */
 private const val SEARCH_FROM = 9
 
 /**
@@ -171,6 +175,7 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
         ModelListState.NoChoice -> RowNote("${picker.agentName} gives no model choice.")
         ModelListState.UntilStart -> RowNote("Starts on ${picker.agentName}'s default model. You can change it once the chat runs.")
         is ModelListState.Loaded -> {
+            var all by rememberSaveable(picker.agentId) { mutableStateOf(false) }
             if (list.models.size >= SEARCH_FROM) {
                 SheetSearchField(
                     value = picker.query,
@@ -180,7 +185,8 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
                     modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 6.dp).testTag("picker-search"),
                 )
             }
-            val shown = filterModels(list.models, picker.query)
+            val short = !all && picker.query.isBlank() && list.models.size >= SEARCH_FROM
+            val shown = if (short) firstModels(list.models, list.currentModelId) else filterModels(list.models, picker.query)
             if (shown.isEmpty()) RowNote("No model has that name.")
             shown.forEach { model ->
                 SheetRow(
@@ -192,6 +198,7 @@ private fun Models(picker: ModelPickerState, onEvent: (ModelPickerEvent) -> Unit
                     modifier = Modifier.testTag("picker-model-${model.id}"),
                 )
             }
+            if (short) SheetRow(title = "All ${list.models.size} models", chevron = true, onClick = { all = true }, modifier = Modifier.testTag("picker-all-models"))
         }
     }
 }

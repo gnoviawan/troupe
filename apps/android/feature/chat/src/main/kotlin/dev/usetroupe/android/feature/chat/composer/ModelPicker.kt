@@ -29,3 +29,10 @@ fun pillEffort(picker: ModelPickerState): String? = picker.effortLabel?.takeIf {
 
 /** The muted words after the label: the [ModelPickerState.note] when set (`→ Agent · next message`), else the effort. */
 fun pillTail(picker: ModelPickerState): String? = picker.note ?: pillEffort(picker)
+
+/** The start of a long list, with the current model in it wherever that stands. */
+internal fun firstModels(models: List<ModelChoice>, currentId: String?, count: Int = 5): List<ModelChoice> {
+    val first = models.take(count)
+    val current = models.firstOrNull { it.id == currentId }
+    return if (current == null || current in first) first else first.dropLast(1) + current
+}

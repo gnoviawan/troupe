@@ -43,10 +43,10 @@ class PickerScreenshotTest {
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }
 
-    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle, text: Float = 1f) =
+    private fun composer(name: String, state: ComposerUiState, dark: Boolean = true, voice: VoicePhase = VoicePhase.Idle, text: Float = 1f, open: Boolean = true) =
         capture(name, dark) {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, text)) {
-                ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open = true))
+                ComposerScreen(state, onEvent = {}, voice = StaticVoiceInput(voice, PickerFakes.dictationLanguages), opening = rememberComposerOpening(open = open))
             }
         }
 
@@ -85,8 +85,8 @@ class PickerScreenshotTest {
     @Test fun nearLimitLight() = composer("c-model-near-limit-light", PickerFakes.agentPickerNearLimit, dark = false)
     @Test fun armedSheet() = composer("c-model-armed", PickerFakes.agentPickerArmed)
 
-    @Test fun limit() = composer("c-limit", ComposerFakes.limitReached)
-    @Test fun limitLight() = composer("c-limit-light", ComposerFakes.limitReached, dark = false)
+    @Test fun limit() = composer("c-limit", ComposerFakes.limitReached, open = false)
+    @Test fun limitLight() = composer("c-limit-light", ComposerFakes.limitReached, dark = false, open = false)
     @Test fun limitMoving() = composer("c-limit-moving", ComposerFakes.limitMoving)
     @Test fun limitNoWay() = composer("c-limit-no-account", ComposerFakes.limitNoWay)
     @Test fun limitOver() = composer("c-limit-over", ComposerFakes.limitOver)

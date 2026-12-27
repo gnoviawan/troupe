@@ -121,6 +121,9 @@ class AgentSheetVoiceTest {
         composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertDoesNotExist()
         state = PickerFakes.agentPickerMany
         composeRule.onNodeWithTag("picker-search", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithText("All 40 models").performSemanticsAction(SemanticsActions.OnClick)
+        composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertExists()
         state = state.copy(picker = state.picker.copy(query = "33"))
         composeRule.onNodeWithTag("picker-model-m33", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("picker-model-m1", useUnmergedTree = true).assertDoesNotExist()
