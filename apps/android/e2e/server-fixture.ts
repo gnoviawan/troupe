@@ -18,6 +18,8 @@
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
+ *   POST /connectors/seed?servers=1   the host's connector list: one program and one address that are on,
+ *                          and one program that is off. No parameter: an empty list. {ids}
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
@@ -66,6 +68,7 @@
  *   (`tests/e2e/helpers.ts` wsRequest, `remote-access.spec.ts` operatorSocket).
  * - `store_read` / `store_write` `shared/lww/acp/agents` with `baseRevision`
  *   (`tests/e2e/helpers.ts` storeWrite; the app reads the same key, `PickerRepository.kt`).
+ * - the same two for `shared/lww/acp/mcp-servers` (`src/renderer/lib/acp-mcp-persistence.ts`).
  * - `spawn_agent` {config, projectId}, `create_session` {agentId, cwd, mcpServers, ephemeral,
  *   projectId}, `send_prompt` {agentId, sessionId, text, turnId[, displayContent]}
  *   (`crates/troupe-protocol` `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt`
@@ -649,6 +652,53 @@ class Fixture {
     }
   }
 
+  /** The fake agent takes programs only, so a chat must start with the first and without the second. */
+  async seedConnectors(filled: boolean): Promise<{ ids: string[] }> {
+    const key = 'shared/lww/acp/mcp-servers'
+    const data = filled
+      ? [
+          {
+            id: 'e2e-notes',
+            type: 'stdio',
+            name: 'Notes',
+            command: 'true',
+            args: [],
+            env: [{ name: 'NOTES_KEY', value: 'e2e-secret' }],
+            enabled: true
+          },
+          {
+            id: 'e2e-docs',
+            type: 'http',
+            name: 'Docs',
+            url: 'https://docs.example.invalid/mcp',
+            headers: [],
+            enabled: true
+          },
+          {
+            id: 'e2e-off',
+            type: 'stdio',
+            name: 'Switched off',
+            command: 'true',
+            args: [],
+            env: [],
+            enabled: false
+          }
+        ]
+      : []
+    const ws = await Ws.open()
+    try {
+      const current = await ws.request<{ revision?: number }>('store_read', { key })
+      await ws.request('store_write', {
+        key,
+        value: { _version: 1, data },
+        baseRevision: current.revision ?? 0
+      })
+      return { ids: data.map((server) => server.id) }
+    } finally {
+      ws.close()
+    }
+  }
+
   /**
    * `rename_session` {sessionId, title} answers {sessionId, title}; it is idempotent, so it goes
    * without a command id (`src-tauri/src/web/ws/sessions.rs` handle_rename_session,
@@ -944,6 +994,8 @@ async function main(): Promise<void> {
             if (!sessionId) return json({ error: 'sessionId is required' }, 400)
             return json(await fixture.switchChat(sessionId, url.searchParams.get('draft') ?? ''))
           }
+          case 'POST /connectors/seed':
+            return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })
