@@ -2361,6 +2361,8 @@ impl SessionPersistence {
         // Sessions the loop could not visit (unreadable, quarantined,
         // conflicting): they miss the stamping, so they keep the migration open.
         let mut skipped = 0usize;
+        // Sessions whose repairs are not on disk: their stamps are missing too.
+        let mut unsaved = 0usize;
         let mut sweeps = sweep::SweepTotals::default();
         let mut recovered = HashMap::new();
         let mut logical_ids = HashSet::new();
@@ -2412,8 +2414,15 @@ impl SessionPersistence {
                 skipped += 1;
                 continue;
             }
-            ensure_log_exists(&dir.join(MESSAGES_FILE))?;
-            ensure_log_exists(&dir.join(TOOL_CALLS_FILE))?;
+            for name in [MESSAGES_FILE, TOOL_CALLS_FILE] {
+                if let Err(error) = ensure_log_exists(&dir.join(name)) {
+                    log::warn!(
+                        "[acp-history] recover() could not make the missing {name} of session_id={} \
+                         error={error}",
+                        crate::logging::redact_session_id(&metadata.session_id)
+                    );
+                }
+            }
 
             // One-time chain backfill (see CONTINUED_FROM_MIGRATION_MARKER):
             // a pre-feature `agent_switch` marker left no index edge on its
@@ -2606,12 +2615,15 @@ impl SessionPersistence {
                 dirty = true;
             }
             if dirty {
+                // The repairs hold in memory, and the next start finds the
+                // same damage and makes them again. One chat that can't be
+                // saved must not keep the others from opening.
                 if let Err(e) = self.persist_metadata(&metadata) {
+                    unsaved += 1;
                     log::error!(
                         "[acp-history] recover() persist_metadata failed session_id={} error={e}",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
-                    return Err(e);
                 }
             } else if sweep.checkpoint_changed || open_work.checkpoint_changed {
                 // Only a scan memo changed: an optimization, so a failed
@@ -2699,37 +2711,50 @@ impl SessionPersistence {
         // bytes equal the file already on disk.
         let index_written = self
             .persist_index_unless_unchanged(existing_index.as_deref())
-            .await?;
-        if migrate_continued_from && skipped == 0 && !continued_from_incomplete {
+            .await
+            .unwrap_or_else(|error| {
+                log::warn!("[acp-history] recover() could not save the index error={error}");
+                false
+            });
+        let unstamped = skipped + unsaved;
+        if migrate_continued_from && unstamped == 0 && !continued_from_incomplete {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so its edge is stamped once it is readable.
-            atomic_file::replace(&continued_from_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
-                continued_from_edges.len()
-            );
+            match atomic_file::replace(&continued_from_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] continued-from migration complete stamped={continued_from_stamped} edges={}",
+                    continued_from_edges.len()
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] continued-from migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_continued_from {
             log::warn!(
-                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} incomplete={continued_from_incomplete}",
+                "[acp-history] continued-from migration left open stamped={continued_from_stamped} edges={} skipped={skipped} unsaved={unsaved} incomplete={continued_from_incomplete}",
                 continued_from_edges.len()
             );
         }
-        if migrate_unassigned && skipped == 0 {
+        if migrate_unassigned && unstamped == 0 {
             // Marker last: a crash before this point re-runs the (idempotent)
             // stamping on the next open. A skipped session keeps the
             // migration open so it is stamped once it becomes readable.
-            atomic_file::replace(&migration_marker, b"1\n")?;
-            log::info!(
-                "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
-            );
+            match atomic_file::replace(&migration_marker, b"1\n") {
+                Ok(()) => log::info!(
+                    "[acp-history] unassigned-project migration complete stamped={unassigned_stamped}"
+                ),
+                Err(error) => log::warn!(
+                    "[acp-history] unassigned-project migration runs again on the next start: {error}"
+                ),
+            }
         } else if migrate_unassigned {
             log::warn!(
-                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped}"
+                "[acp-history] unassigned-project migration left open stamped={unassigned_stamped} skipped={skipped} unsaved={unsaved}"
             );
         }
         log::info!(
-            "[acp-history] recover() summary sessions={} skipped={skipped} checkpoint_hits={} \
+            "[acp-history] recover() summary sessions={} skipped={skipped} unsaved={unsaved} checkpoint_hits={} \
              rescans={} bytes_scanned={} swept={} stamped={} index_written={index_written} \
              stale_temps_removed={stale_temps_removed} elapsed_ms={}",
             recovered.len(),
@@ -3056,5 +3081,7 @@ mod torn_tail_props_tests;
 mod unassigned_tests;
 #[cfg(test)]
 mod worktree_branch_tests;
+#[cfg(all(test, unix))]
+mod unwritable_props_tests;
 #[cfg(test)]
 mod writer_owner_tests;
