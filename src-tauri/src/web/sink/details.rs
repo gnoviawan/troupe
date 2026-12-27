@@ -3,16 +3,15 @@
 //! once, every other change at most once a second for each chat, the newest
 //! wins.
 //!
-//! Lock order: the details table is taken after the watch hub (whose state
-//! closure reads it) and before the activity table and the ticket tables it
-//! reads. Nothing here holds the table while calling into the hub.
+//! Lock order: the view of the details is taken after the watch hub (whose
+//! state closure reads it) and before the activity table and the ticket tables
+//! it reads. Nothing here holds the view while calling into the hub.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use serde_json::Value;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use troupe_protocol::ws::{ChatAskKind, ChatDetails};
@@ -40,10 +39,11 @@ impl WsRelaySink {
         &self.chat_details
     }
 
-    /// A session event was numbered at `seq`: fold it into the chat's facts.
-    /// Call after `observe_activity`, whose `busy` the details read.
-    pub(super) fn observe_details(&self, sid: &str, type_: &str, payload: &Value, seq: u64) {
-        match self.chat_details.observe(sid, seq, type_, payload) {
+    /// An event of `sid` was folded into its facts. Call after
+    /// `observe_activity`, whose `busy` the details read, and outside the
+    /// locks of the publish.
+    pub(super) fn announce_details(&self, sid: &str, touch: Touch) {
+        match touch {
             Touch::Nothing => {}
             Touch::Soon => {
                 if self.details_watched() {

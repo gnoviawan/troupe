@@ -380,3 +380,53 @@ async fn a_closed_or_deleted_chat_leaves_the_state() {
         assert_eq!(details(&watcher.peer), None);
     }
 }
+
+/// The desktop deletes a chat without answering what its agent still asks.
+#[tokio::test(start_paused = true)]
+async fn a_deleted_chat_does_not_ask_any_more() {
+    let host = ticket_host();
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+    ask_to_run(&host, AGENT, "perm-1", "rm -rf dist");
+    watcher.peer.read_for(INSTANT).await;
+    assert!(details(&watcher.peer).is_some());
+
+    host.relay.forget_chat_activity(SESSION);
+    watcher.peer.read_for(INSTANT).await;
+    assert_eq!(details(&watcher.peer), None);
+    ask_to_run(&host, AGENT, "perm-2", "bun run build");
+    watcher.peer.read_for(A_PACE).await;
+    assert_eq!(details(&watcher.peer), None);
+}
+
+/// Events of one chat come from several threads: its agent's and those of
+/// the subagents shown in it.
+#[tokio::test]
+async fn text_is_not_lost_when_a_subagent_reports_at_the_same_time() {
+    let host = ticket_host();
+    prompt(&host);
+    std::thread::scope(|scope| {
+        for _ in 0..3 {
+            scope.spawn(|| {
+                for _ in 0..500 {
+                    let content = json!({ "type": "text", "text": "child" });
+                    let chunk = json!({
+                        "agentId": "child-1", "sessionId": SESSION, "role": "agent",
+                        "content": content, "parentToolCallId": "t1",
+                    });
+                    emit(&host, Some(SESSION), "acp:message_chunk", chunk);
+                }
+            });
+        }
+        for _ in 0..120 {
+            say(&host, "x");
+        }
+    });
+    end_turn(&host);
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+    let last = json!({ "text": "x".repeat(120), "files": 0 });
+    assert_eq!(details(&watcher.peer), only("last", last));
+}

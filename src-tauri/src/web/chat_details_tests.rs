@@ -8,7 +8,6 @@ const SID: &str = "s1";
 #[derive(Default)]
 struct Chat {
     table: ChatDetailsTable,
-    seq: u64,
 }
 
 impl Chat {
@@ -19,8 +18,7 @@ impl Chat {
     }
 
     fn event(&mut self, type_: &str, payload: Value) -> Touch {
-        self.seq += 1;
-        self.table.observe(SID, self.seq, type_, &payload)
+        self.table.observe(SID, type_, &payload)
     }
 
     fn call(&mut self, tool: Value) -> Touch {
@@ -172,6 +170,20 @@ fn a_turn_that_ends_on_a_tool_call_keeps_the_message_before_it() {
 }
 
 #[test]
+fn a_steer_starts_another_message_of_the_same_turn() {
+    let mut chat = Chat::prompted();
+    chat.call(json!({
+        "toolCallId": "t1", "title": "Edit", "kind": "edit", "status": "completed",
+        "locations": [{ "path": "/p/a.rs" }]
+    }));
+    chat.says("Initial reply.\n");
+    chat.event("user_steer", json!({ "text": "Shorter" }));
+    chat.says("Revised reply.\n");
+    chat.ends("end_turn");
+    assert_eq!(chat.last(), Some(("Revised reply.".to_string(), 1)));
+}
+
+#[test]
 fn a_subagents_text_is_not_the_last_message() {
     let mut chat = Chat::prompted();
     chat.says("Both reviews are in.");
@@ -214,9 +226,14 @@ fn the_files_of_a_turn_are_counted_once_and_only_when_the_edit_went_through() {
         "toolCallId": "t6", "title": "Read", "kind": "read", "status": "completed",
         "locations": [{ "path": "/p/e.rs" }]
     }));
+    // An agent can name the file only when the edit is done, without the kind.
+    chat.call(json!({ "toolCallId": "t7", "title": "Edit", "kind": "edit" }));
+    chat.update(json!({
+        "toolCallId": "t7", "status": "completed", "locations": [{ "path": "/p/f.rs" }]
+    }));
     chat.says("Done.");
     chat.ends("end_turn");
-    assert_eq!(chat.last(), Some(("Done.".to_string(), 3)));
+    assert_eq!(chat.last(), Some(("Done.".to_string(), 4)));
 }
 
 #[test]
@@ -282,7 +299,7 @@ fn a_crash_outlives_its_agent_and_a_closed_chat_leaves_nothing() {
         json!({ "agentId": "a1", "reason": "closed" }),
     );
     assert_eq!(chat.seen(false, &[]), ChatDetails::default());
-    assert!(chat.table.table.lock().facts.is_empty());
+    assert!(chat.table.known.lock().chats.is_empty());
 
     let mut idle = Chat::prompted();
     idle.says("Done.");
@@ -291,7 +308,7 @@ fn a_crash_outlives_its_agent_and_a_closed_chat_leaves_nothing() {
         "session_closed",
         json!({ "agentId": "a1", "reason": "reaped" }),
     );
-    assert!(idle.table.table.lock().facts.is_empty());
+    assert!(idle.table.known.lock().chats.is_empty());
 }
 
 #[test]
@@ -306,15 +323,18 @@ fn the_agent_a_chat_left_closes_only_its_copy() {
     assert_eq!(chat.step(), step("Run the tests", Some("execute")));
 }
 
+/// The agent of a deleted chat can still run, and hold a request.
 #[test]
-fn an_event_older_than_the_newest_one_is_ignored() {
+fn a_deleted_chat_stays_gone() {
     let mut chat = Chat::prompted();
     chat.ends("crashed");
-    let prompt = json!({ "agentId": "a1" });
-    chat.event("user_prompt", prompt);
-    let late = json!({ "stopReason": "crashed" });
-    chat.table.observe(SID, 2, "prompt_complete", &late);
-    assert_eq!(chat.seen(false, &[]).failure, None);
+    chat.table.forget(SID);
+    chat.event("user_prompt", json!({ "agentId": "a1" }));
+    chat.call(shell("t1", "Run the tests"));
+    let request = permission("p1", json!({ "title": "Edit" }));
+    let seen = chat.seen(true, &[(ChatAskKind::Permission, 1, request)]);
+    assert_eq!(seen, ChatDetails::default());
+    assert!(chat.table.known.lock().chats.is_empty());
 }
 
 fn permission(id: &str, tool: Value) -> Value {
@@ -455,13 +475,50 @@ fn credentials_are_masked_everywhere_before_the_cut() {
     }
 }
 
+/// The mask knows a whole credential only, and what is kept of a text can end
+/// inside one.
+#[test]
+fn a_credential_longer_than_what_is_kept_never_shows() {
+    let part = |ch: &str| ch.repeat(1_500);
+    let token = format!("eyJ{}.eyJ{}.{}", part("a"), part("b"), part("c"));
+    let key = format!(
+        "API_TOKEN=\"-----BEGIN KEY-----\\n{} {}\"",
+        part("d"),
+        part("e")
+    );
+    for secret in [&token, &key] {
+        let mut chat = Chat::prompted();
+        chat.call(shell("t1", &format!("deploy {secret}")));
+        let title = chat.step().expect("a step").0;
+        assert!(title.starts_with("deploy ") && title.len() < 40, "{title}");
+        let error = json!({ "message": format!("refused {secret}") });
+        chat.event(
+            "prompt_complete",
+            json!({ "stopReason": "error", "error": error }),
+        );
+        let failure = chat.seen(false, &[]).failure.expect("a failure").text;
+        assert!(
+            failure.starts_with("refused ") && failure.len() < 40,
+            "{failure}"
+        );
+    }
+
+    let mut chat = Chat::prompted();
+    for at in (0..token.len()).step_by(500) {
+        chat.says(&token[at..token.len().min(at + 500)]);
+    }
+    chat.says("\nSigned in.");
+    chat.ends("end_turn");
+    assert_eq!(chat.last(), None);
+}
+
 #[test]
 fn a_chat_nobody_prompted_is_not_remembered() {
     let mut chat = Chat::default();
     chat.call(shell("t1", "Run the tests"));
     chat.says("Hello");
     chat.ends("end_turn");
-    assert!(chat.table.table.lock().facts.is_empty());
+    assert!(chat.table.known.lock().chats.is_empty());
 }
 
 #[test]

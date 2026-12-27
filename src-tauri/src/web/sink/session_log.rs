@@ -42,6 +42,7 @@ use crate::acp::session_persistence::{
     is_durable_event, normalize_durable_payload, now_millis, PersistedEventRecord, SeqAuthority,
     SessionPersistence, SessionPersistenceError, SESSION_SCHEMA_VERSION,
 };
+use crate::web::chat_details::Touch;
 use crate::web::ws::{tier_of, ReliabilityTier, SequencedEvent};
 
 use super::fanout::Gaps;
@@ -218,6 +219,15 @@ pub(super) fn missing_seq_ranges(
 }
 
 
+/// What the critical section of a publish leaves to do after it.
+struct Published {
+    event: SequencedEvent,
+    /// See [`WsRelaySink::mark_head_ahead`].
+    head_ahead: bool,
+    /// What the event asks of the `chat_details` watchers.
+    touch: Touch,
+}
+
 fn sequenced(record: PersistedEventRecord) -> SequencedEvent {
     SequencedEvent::new(Some(record.session_id), record.seq, record.type_, record.payload)
 }
@@ -335,13 +345,17 @@ impl WsRelaySink {
                 Self::absorb_persist_error,
             ),
         };
-        let (event, head_ahead) = match result {
+        let Published {
+            event,
+            head_ahead,
+            touch,
+        } = match result {
             Ok(published) => published,
             Err(never) => match never {},
         };
         self.mark_head_ahead(sid, head_ahead);
         self.observe_activity(sid, type_, &event.payload, event.seq);
-        self.observe_details(sid, type_, &event.payload, event.seq);
+        self.announce_details(sid, touch);
         event
     }
 
@@ -398,7 +412,9 @@ impl WsRelaySink {
             }
             _ => self.publish_locked(sid, type_, payload, tier, Persist::Skip, reject)?,
         };
-        let (event, head_ahead) = event;
+        let Published {
+            event, head_ahead, ..
+        } = event;
         self.mark_head_ahead(sid, head_ahead);
         self.notify_history_for(Some(sid), type_);
         Ok(event)
@@ -425,7 +441,7 @@ impl WsRelaySink {
             PersistedEventRecord,
             SessionPersistenceError,
         ) -> Result<(), E>,
-    ) -> Result<(SequencedEvent, bool), E> {
+    ) -> Result<Published, E> {
         let mut sessions = self.sessions.lock();
         let durable_last = self.durable_last_seq(sid);
         let state =
@@ -506,7 +522,12 @@ impl WsRelaySink {
             state.head_ahead_of_durable = true;
         }
         self.fan_out_locked(sid, &event, tier);
-        Ok((event, head_ahead))
+        let touch = self.chat_details.observe(sid, type_, &event.payload);
+        Ok(Published {
+            event,
+            head_ahead,
+            touch,
+        })
     }
 
     /// Relay-event policy for a failed durable enqueue: never lose the live

@@ -1,7 +1,8 @@
 //! What each chat asks and does, for a list that shows more than a dot: the
 //! `chat_details` watch, beside [`crate::web::chat_activity`].
 //!
-//! The relay keeps a few facts per chat from the events it numbers ([`Facts`]).
+//! The relay keeps a few facts per chat from the events it numbers ([`Facts`]),
+//! folded in the order of their numbers, under the lock that gives them out.
 //! Everything a watcher sees is derived from them only while someone watches:
 //! `ask` from the relay's tickets, `step`, `failure` and `last` from the
 //! facts. Text that can hold a credential (a command, a title, a message) is
@@ -11,6 +12,9 @@
 //! not from the facts, so a change that is still on its way reaches the old
 //! and the new watchers alike. With nobody watching there is no view, and an
 //! event costs one look at the facts.
+//!
+//! Lock order: the view before the facts. The facts are a leaf: nothing is
+//! called while they are locked.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -23,7 +27,7 @@ use troupe_protocol::ws::{
 
 use crate::acp::manager::stderr_ring::redact_line;
 use crate::acp::session_persistence::{
-    changes_files, file_change_paths, is_plan_tool, is_subagent_chunk,
+    changes_files, file_change_paths, is_file_change_kind, is_plan_tool, is_subagent_chunk,
 };
 use crate::web::store::unix_ms;
 
@@ -33,10 +37,9 @@ pub const MAX_ASK_CHARS: usize = 2_000;
 pub const MAX_LINE_CHARS: usize = 200;
 /// Longest `last.text` (characters).
 pub const MAX_LAST_CHARS: usize = 140;
-/// Most bytes of one text that are kept or masked: far past every cut above,
-/// so a credential cut here never shows.
+/// Most bytes of one text that are masked, far past every cut above.
 const MAX_RAW_BYTES: usize = 16 * 1024;
-/// Most bytes kept of a tool title and of the first line of a message.
+/// Most bytes kept of a title, an error and the first line of a message.
 const MAX_FACT_BYTES: usize = 2 * 1024;
 /// Most running tool calls remembered of one chat.
 const MAX_CALLS: usize = 32;
@@ -87,9 +90,13 @@ impl FirstLine {
             if self.complete {
                 return;
             }
-            let room = MAX_FACT_BYTES - self.text.len();
-            self.text.push_str(clip(piece, room));
-            if piece.len() >= room || piece.ends_with('\n') {
+            self.text.push_str(piece);
+            if self.text.len() > MAX_FACT_BYTES {
+                // The rest of the line can be half a credential: no later
+                // chunk may start it anew.
+                self.text = clip(&self.text, MAX_FACT_BYTES);
+                self.complete = true;
+            } else if piece.ends_with('\n') {
                 self.complete = self.says_something();
                 if !self.complete {
                     self.text.clear();
@@ -119,9 +126,6 @@ enum Turn {
 /// closes. Titles and text are raw here and masked when derived.
 #[derive(Debug, Default)]
 struct Facts {
-    /// The seq of the newest event applied. Two threads can observe a chat's
-    /// events out of order: an older one is stale.
-    seq: u64,
     agent_id: Option<String>,
     turn: Turn,
     /// Oldest first.
@@ -139,7 +143,6 @@ struct Facts {
 impl Facts {
     fn start_turn(&mut self, agent_id: Option<String>) {
         *self = Self {
-            seq: self.seq,
             agent_id: agent_id.or_else(|| self.agent_id.take()),
             ..Self::default()
         };
@@ -231,7 +234,7 @@ impl Facts {
         let mut changed = false;
         if let Some(title) = field("title").map(|title| clip(title.trim(), MAX_FACT_BYTES)) {
             if !title.is_empty() && title != call.title {
-                call.title = title.to_string();
+                call.title = title;
                 changed = true;
             }
         }
@@ -239,7 +242,8 @@ impl Facts {
             call.tool = Some(kind.to_string());
             changed = true;
         }
-        if changes_files(type_, tool) {
+        // An update may leave out the kind its call has.
+        if changes_files(type_, tool) || is_file_change_kind(call.tool.as_deref()) {
             for path in file_change_paths(tool) {
                 let path = hash(path);
                 if !call.files.contains(&path) {
@@ -269,10 +273,10 @@ impl Facts {
             .and_then(|entry| text(entry, "content"))
             .map(|step| clip(step.trim(), MAX_FACT_BYTES))
             .filter(|step| !step.is_empty());
-        if active == self.plan.as_ref().map(|(step, _)| step.as_str()) {
+        if active.as_ref() == self.plan.as_ref().map(|(step, _)| step) {
             return false;
         }
-        self.plan = active.map(|step| (step.to_string(), now));
+        self.plan = active.map(|step| (step, now));
         true
     }
 
@@ -333,59 +337,45 @@ struct Shown {
     changed: HashSet<String>,
 }
 
-#[derive(Default)]
-struct Table {
-    facts: HashMap<String, Facts>,
-    shown: Shown,
-}
-
-impl Table {
-    fn derive(&self, session_id: &str, inputs: DetailInputs) -> ChatDetails {
-        let facts = self.facts.get(session_id);
-        ChatDetails {
-            ask: ask(inputs.waiting),
-            step: facts.filter(|_| inputs.busy).and_then(Facts::step),
-            failure: facts.and_then(|facts| match &facts.turn {
-                Turn::Failed(failure) => Some(failure.clone()),
-                _ => None,
-            }),
-            last: facts
-                .filter(|facts| !inputs.busy && matches!(facts.turn, Turn::Finished))
-                .and_then(Facts::last),
-        }
-    }
-
+impl Shown {
     fn show(&mut self, session_id: &str, details: ChatDetails) {
         if details == ChatDetails::default() {
-            self.shown.chats.remove(session_id);
+            self.chats.remove(session_id);
         } else {
-            self.shown.chats.insert(session_id.to_string(), details);
+            self.chats.insert(session_id.to_string(), details);
         }
     }
 
-    fn shown_as(&self, session_id: &str) -> ChatDetails {
-        self.shown
-            .chats
-            .get(session_id)
-            .cloned()
-            .unwrap_or_default()
+    fn of(&self, session_id: &str) -> ChatDetails {
+        self.chats.get(session_id).cloned().unwrap_or_default()
     }
+}
+
+#[derive(Default)]
+struct Known {
+    chats: HashMap<String, Facts>,
+    /// The deleted chats. Their agents can still run and hold requests, which
+    /// must not bring them back.
+    deleted: HashSet<String>,
 }
 
 /// The details of every chat of one host.
 #[derive(Default)]
 pub struct ChatDetailsTable {
-    table: Mutex<Table>,
+    shown: Mutex<Shown>,
+    known: Mutex<Known>,
 }
 
 impl ChatDetailsTable {
-    /// Fold the session event `type_`, numbered `seq`, into the facts of
-    /// `session_id`. Only a prompt or work outside a turn makes a chat known.
-    pub fn observe(&self, session_id: &str, seq: u64, type_: &str, payload: &Value) -> Touch {
+    /// Fold the session event `type_` into the facts of `session_id`. Call in
+    /// the order of the events' numbers: a chunk that comes late would be lost
+    /// or land in the wrong place. Only a prompt or work outside a turn makes
+    /// a chat known.
+    pub fn observe(&self, session_id: &str, type_: &str, payload: &Value) -> Touch {
         let begins = match type_ {
             "user_prompt" => true,
             "agent_working" => payload["working"] == true,
-            "message_chunk" | "tool_call" | "tool_call_update" | "plan_update"
+            "message_chunk" | "user_steer" | "tool_call" | "tool_call_update" | "plan_update"
             | "prompt_complete" | "session_closed" => false,
             "permission_request"
             | "permission_resolved"
@@ -399,22 +389,23 @@ impl ChatDetailsTable {
         // Both release the requests of the chat, whatever the facts say.
         let ends = matches!(type_, "prompt_complete" | "session_closed");
         let otherwise = if ends { Touch::Now } else { Touch::Nothing };
-        let mut table = self.table.lock();
-        if begins {
-            table.facts.entry(session_id.to_string()).or_default();
+        let mut known = self.known.lock();
+        if begins && !known.deleted.contains(session_id) {
+            known.chats.entry(session_id.to_string()).or_default();
         }
-        let Some(facts) = table.facts.get_mut(session_id) else {
+        let Some(facts) = known.chats.get_mut(session_id) else {
             return otherwise;
         };
-        if facts.seq >= seq {
-            return otherwise;
-        }
-        facts.seq = seq;
         let agent_id = || text(payload, "agentId").map(str::to_string);
         let tool = |key: &str| payload.get(key).and_then(Value::as_object);
         let changed = match type_ {
             "message_chunk" => {
                 facts.message_chunk(payload);
+                false
+            }
+            // The agent answers the steer in a new message of the same turn.
+            "user_steer" => {
+                facts.message_over = true;
                 false
             }
             "tool_call" => tool("toolCall").is_some_and(|tool| facts.call_started(tool, unix_ms())),
@@ -438,7 +429,7 @@ impl ChatDetailsTable {
             }
             _ => {
                 if facts.closed(payload) {
-                    table.facts.remove(session_id);
+                    known.chats.remove(session_id);
                 }
                 true
             }
@@ -450,9 +441,36 @@ impl ChatDetailsTable {
         }
     }
 
-    /// Drop a deleted session.
+    /// Drop a deleted session for good.
     pub fn forget(&self, session_id: &str) {
-        self.table.lock().facts.remove(session_id);
+        let mut known = self.known.lock();
+        known.chats.remove(session_id);
+        known.deleted.insert(session_id.to_string());
+    }
+
+    fn derive(&self, session_id: &str, inputs: DetailInputs) -> ChatDetails {
+        // Before the facts are locked: a long command takes a while to mask,
+        // and every publish waits for them.
+        let ask = ask(inputs.waiting);
+        let known = self.known.lock();
+        if known.deleted.contains(session_id) {
+            return ChatDetails::default();
+        }
+        let facts = known.chats.get(session_id);
+        ChatDetails {
+            ask,
+            step: facts.filter(|_| inputs.busy).and_then(Facts::step),
+            failure: facts.and_then(|facts| match &facts.turn {
+                Turn::Failed(failure) => Some(ChatFailure {
+                    text: one_line(&failure.text, MAX_LINE_CHARS),
+                    code: failure.code.clone(),
+                }),
+                _ => None,
+            }),
+            last: facts
+                .filter(|facts| !inputs.busy && matches!(facts.turn, Turn::Finished))
+                .and_then(Facts::last),
+        }
     }
 
     /// The view for a new watcher. The first one derives it; `needing_you`
@@ -462,18 +480,18 @@ impl ChatDetailsTable {
         needing_you: impl FnOnce() -> Vec<String>,
         inputs: impl Fn(&str) -> DetailInputs,
     ) -> BTreeMap<String, ChatDetails> {
-        let mut table = self.table.lock();
-        table.shown.generation += 1;
-        if !table.shown.watched {
-            table.shown.watched = true;
-            let mut sessions: HashSet<String> = table.facts.keys().cloned().collect();
+        let mut shown = self.shown.lock();
+        shown.generation += 1;
+        if !shown.watched {
+            shown.watched = true;
+            let mut sessions: HashSet<String> = self.known.lock().chats.keys().cloned().collect();
             sessions.extend(needing_you());
             for session_id in sessions {
-                let details = table.derive(&session_id, inputs(&session_id));
-                table.show(&session_id, details);
+                let details = self.derive(&session_id, inputs(&session_id));
+                shown.show(&session_id, details);
             }
         }
-        let chats = &table.shown.chats;
+        let chats = &shown.chats;
         chats
             .iter()
             .map(|(id, details)| (id.clone(), details.clone()))
@@ -483,19 +501,19 @@ impl ChatDetailsTable {
     /// The generation of the view, or `None` when nobody watches.
     #[must_use]
     pub fn watched(&self) -> Option<u64> {
-        let table = self.table.lock();
-        table.shown.watched.then_some(table.shown.generation)
+        let shown = self.shown.lock();
+        shown.watched.then_some(shown.generation)
     }
 
     /// The last watcher left: drop the view, unless one came after
     /// `generation` was read. Returns whether the view is gone.
     pub fn unwatch(&self, generation: u64) -> bool {
-        let mut table = self.table.lock();
-        if table.shown.watched && table.shown.generation != generation {
+        let mut shown = self.shown.lock();
+        if shown.watched && shown.generation != generation {
             return false;
         }
-        table.shown = Shown {
-            generation: table.shown.generation,
+        *shown = Shown {
+            generation: shown.generation,
             ..Shown::default()
         };
         true
@@ -505,15 +523,15 @@ impl ChatDetailsTable {
     /// the view with it. [`Touch::Soon`]: something else did, and waits for
     /// the pace.
     pub fn look(&self, session_id: &str, inputs: impl FnOnce() -> DetailInputs) -> Touch {
-        let mut table = self.table.lock();
-        if !table.shown.watched {
+        let mut shown = self.shown.lock();
+        if !shown.watched {
             return Touch::Nothing;
         }
-        let details = table.derive(session_id, inputs());
-        let before = table.shown.chats.get(session_id);
+        let details = self.derive(session_id, inputs());
+        let before = shown.chats.get(session_id);
         if before.and_then(|before| before.ask.as_ref()) != details.ask.as_ref() {
-            table.shown.changed.remove(session_id);
-            table.show(session_id, details);
+            shown.changed.remove(session_id);
+            shown.show(session_id, details);
             return Touch::Now;
         }
         if before.map_or(details == ChatDetails::default(), |before| {
@@ -521,26 +539,26 @@ impl ChatDetailsTable {
         }) {
             return Touch::Nothing;
         }
-        table.shown.changed.insert(session_id.to_string());
+        shown.changed.insert(session_id.to_string());
         Touch::Soon
     }
 
     /// `session_id` changed, but not in what it asks.
     pub fn mark(&self, session_id: &str) {
-        let mut table = self.table.lock();
-        if table.shown.watched {
-            table.shown.changed.insert(session_id.to_string());
+        let mut shown = self.shown.lock();
+        if shown.watched {
+            shown.changed.insert(session_id.to_string());
         }
     }
 
     /// Bring the marked chats up to date. Returns those whose details changed.
     pub fn settle(&self, inputs: impl Fn(&str) -> DetailInputs) -> Vec<String> {
-        let mut table = self.table.lock();
-        let mut changed: Vec<String> = table.shown.changed.drain().collect();
+        let mut shown = self.shown.lock();
+        let mut changed: Vec<String> = shown.changed.drain().collect();
         changed.retain(|session_id| {
-            let details = table.derive(session_id, inputs(session_id));
-            let differs = table.shown_as(session_id) != details;
-            table.show(session_id, details);
+            let details = self.derive(session_id, inputs(session_id));
+            let differs = shown.of(session_id) != details;
+            shown.show(session_id, details);
             differs
         });
         changed
@@ -549,7 +567,7 @@ impl ChatDetailsTable {
     /// The details of `session_id` as the watchers see them.
     #[must_use]
     pub fn get(&self, session_id: &str) -> ChatDetails {
-        self.table.lock().shown_as(session_id)
+        self.shown.lock().of(session_id)
     }
 }
 
@@ -627,8 +645,8 @@ fn options(request: &Value) -> Vec<ChatAskOption> {
         .collect()
 }
 
-/// Why the turn failed: the agent's error, else the line every client shows
-/// for the stop reason.
+/// Why the turn failed, not masked yet: the agent's error, else the line every
+/// client shows for the stop reason.
 fn failure(reason: &str, payload: &Value) -> ChatFailure {
     let error = &payload["error"];
     let message = text(error, "message").filter(|message| !message.trim().is_empty());
@@ -638,7 +656,7 @@ fn failure(reason: &str, payload: &Value) -> ChatFailure {
         _ => "The turn ended with an error.",
     });
     ChatFailure {
-        text: one_line(message, MAX_LINE_CHARS),
+        text: clip(message.trim(), MAX_FACT_BYTES),
         code: text(error, "providerCode").map(str::to_string),
     }
 }
@@ -653,31 +671,44 @@ fn hash(path: &str) -> u64 {
     hasher.finish()
 }
 
-/// `text` cut to at most `max` bytes, on a character boundary.
-fn clip(text: &str, max: usize) -> &str {
-    let mut end = max.min(text.len());
+/// At most about `max` bytes of `text`, safe to mask: the mask does not know
+/// half a credential, so the word at the cut goes, and a quote that is still
+/// open there is closed.
+fn clip(text: &str, max: usize) -> String {
+    if text.len() <= max {
+        return text.to_string();
+    }
+    let mut end = max;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    &text[..end]
+    let mut kept = text[..end]
+        .trim_end_matches(|ch: char| ch.is_ascii_graphic())
+        .to_string();
+    for quote in ['"', '\''] {
+        if kept.matches(quote).count() % 2 == 1 {
+            kept.push(quote);
+        }
+    }
+    kept.push('…');
+    kept
 }
 
 /// `raw` with credentials masked, at most `max` characters, and whether it
 /// was longer.
 fn masked(raw: &str, max: usize) -> (String, bool) {
     let raw = raw.trim();
-    let window = clip(raw, MAX_RAW_BYTES);
-    let masked = redact_line(window);
+    let masked = redact_line(&clip(raw, MAX_RAW_BYTES));
     let mut chars = masked.chars();
     let text: String = chars.by_ref().take(max).collect();
-    let cut = window.len() < raw.len() || chars.next().is_some();
+    let cut = raw.len() > MAX_RAW_BYTES || chars.next().is_some();
     (text, cut)
 }
 
 /// The first line of `raw` that is not blank, credentials masked, at most
 /// `max` characters with the ellipsis of a cut.
 fn one_line(raw: &str, max: usize) -> String {
-    let masked = redact_line(clip(raw.trim(), MAX_RAW_BYTES));
+    let masked = redact_line(&clip(raw.trim(), MAX_RAW_BYTES));
     let line = masked
         .lines()
         .map(str::trim)
