@@ -50,7 +50,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -262,6 +261,14 @@ sealed interface CloseResult {
     data class Failed(val code: String?, val message: String?) : CloseResult
 }
 
+/** The result, or null when the work ended with its computer. A caller that was cancelled itself stays cancelled. */
+internal suspend fun <T : Any> Deferred<T>.awaitOrNull(): T? = try {
+    await()
+} catch (_: CancellationException) {
+    currentCoroutineContext().ensureActive()
+    null
+}
+
 /**
  * The mutating chat actions: a new chat, sending and queueing a prompt, stopping, answering a
  * permission, reopening a chat that has no live agent, and the drawer row's rename, delete and
@@ -310,10 +317,8 @@ class ChatActions(
     private val renames = ConcurrentMap<String, PendingRename>()
     private val renameSeq = atomic(0L)
 
-    private val openingLock = Mutex()
-
-    /** The reopen that runs for a chat; a second caller gets the first one's result. */
-    private val openings = mutableMapOf<SessionId, Deferred<ReopenResult>>()
+    /** By chat: held by the one that decides which agent the chat runs on ([decideAgent]). */
+    private val agentRights = ConcurrentMap<SessionId, Mutex>()
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
@@ -634,35 +639,34 @@ class ChatActions(
      * Makes [chat] writable again when no live agent owns it: spawn its stored config with
      * `sessionId`, then replay per the agent's capabilities. [entry] is the picker row for the
      * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
-     * (the chat stays readable from history). With [freshAgent] an agent that still owns the chat is
-     * not reused: a restart just took the chat from it. One reopen per chat runs at a time, in [scope]: the
-     * host runs two one after the other, and the second takes the chat off the first one's agent.
+     * (the chat stays readable from history). A caller that had to wait looks for the agent itself:
+     * it finds the one the other caller started, or tries again when that did not work.
      */
-    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null, freshAgent: Boolean = false): ReopenResult {
-        if (!freshAgent) agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
-        val opening = openingLock.withLock {
-            val running = openings[chat.id]?.takeIf { it.isActive }
-            if (running != null && !freshAgent) {
-                running
-            } else {
-                scope.async {
-                    running?.join()
-                    startAgentFor(chat, entry)
-                }.also { openings[chat.id] = it }
-            }
-        }
-        return try {
-            opening.await()
-        } catch (e: CancellationException) {
-            // The reopen ended with its computer; a caller that still waits gets its message back.
-            currentCoroutineContext().ensureActive()
-            ReopenResult.Failed(null, "The computer did not answer.")
-        }
-    }
+    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult =
+        decideAgent(chat, entry) { start ->
+            agents.agentFor(chat.id)?.let { ReopenResult.AlreadyLive(it.id) } ?: start()
+        } ?: ReopenResult.Failed(null, "The computer did not answer.")
 
-    /** Waits for a reopen of [chatId] that already runs. */
-    internal suspend fun awaitOpening(chatId: SessionId) {
-        openingLock.withLock { openings[chatId] }?.join()
+    /**
+     * Runs [decide] with the right to say which agent [chat] runs on. One caller per chat has the right,
+     * the others wait in line, so nobody starts an agent between what [decide] reads and what it does.
+     * Its `start` is the only way to start an agent for a chat that exists. [decide] must not ask for the
+     * right again, so it cannot use [openChat].
+     *
+     * It runs in [scope], and the right goes back when it ends: a caller that leaves does not cut it
+     * off. One that leaves while it waits never gets the right. Null when the computer went away.
+     */
+    internal suspend fun <T : Any> decideAgent(
+        chat: ChatSummary,
+        entry: ComposerAgentEntry? = null,
+        decide: suspend (start: suspend () -> ReopenResult) -> T,
+    ): T? {
+        val right = agentRights.computeIfAbsent(chat.id) { Mutex() }
+        right.lock()
+        val work = scope.async { decide { startAgentFor(chat, entry) } }
+        // Not in the coroutine: one that never ran, because the computer is gone, has to give it back too.
+        work.invokeOnCompletion { right.unlock() }
+        return work.awaitOrNull()
     }
 
     private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
@@ -694,7 +698,7 @@ class ChatActions(
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         agents.opened(payload.sessionId, agentId)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
-        // Read before this reopen counts as over, so the next caller finds the agent.
+        // Read before the right to this chat goes back, so the next caller finds the agent.
         agents.refresh()
         return ReopenResult.Reopened(agentId, method, launch)
     }

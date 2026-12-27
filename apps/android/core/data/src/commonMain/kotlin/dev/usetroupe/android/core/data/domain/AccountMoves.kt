@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.ChatAccountPayload
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.KillAgentPayload
+import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsMethods
@@ -64,8 +65,12 @@ sealed interface MoveResult {
  * 2. `cancel_prompt` when the turn still hangs, and wait for its end;
  * 3. `kill_agent`, or `close_session` when other chats run on that agent, so the reopen cannot get
  *    the old account's process back;
- * 4. `spawn_agent` for the chat and `resume_session` or `load_session` ([ChatActions.openChat]);
+ * 4. `spawn_agent` for the chat and `resume_session` or `load_session`;
  * 5. `send_prompt` with a notice that tells the agent to go on, then the queue.
+ *
+ * All of it with the right to say which agent the chat runs on ([ChatActions.decideAgent]): an agent
+ * that starts for a typed message or for new connectors is there before the first step, or waits for
+ * the last.
  *
  * It runs in [scope], so leaving the screen does not stop it. A second call for the same chat waits
  * for the first. A call after a failure goes on where that one stopped, also to another account than
@@ -109,12 +114,11 @@ class AccountMoves(
                 try {
                     move(stop, limit, to)
                 } finally {
-                    if (attempts[chat]?.asked.isNullOrEmpty()) actions.release(chat) else actions.pause(chat)
                     _moving.update { it - chat }
                 }
             }.also { running[chat] = it }
         }
-        return move.await()
+        return move.awaitOrNull() ?: noAnswer()
     }
 
     private suspend fun move(stop: ChatStop, limit: ChatLimit, to: AccountId): MoveResult {
@@ -126,9 +130,28 @@ class AccountMoves(
         if (provider == null || project == null || from == null || limit.alternatives.none { it.id == to }) {
             return MoveResult.Failed("This chat cannot change to that account.")
         }
+        // Before the wait: an agent that starts right now may be on the old account, and its message goes behind the notice.
         actions.hold(chat)
-        // An agent that starts for a typed message may still get the old account.
-        actions.awaitOpening(chat)
+        return actions.decideAgent(row) { start ->
+            try {
+                moveNow(stop, limit, provider, project, from, to, start)
+            } finally {
+                // The next one in line may send at once, so the queue has to know by then.
+                if (attempts[chat]?.asked.isNullOrEmpty()) actions.release(chat) else actions.pause(chat)
+            }
+        } ?: noAnswer()
+    }
+
+    private suspend fun moveNow(
+        stop: ChatStop,
+        limit: ChatLimit,
+        provider: AccountProvider,
+        project: ProjectId,
+        from: Account,
+        to: AccountId,
+        start: suspend () -> ReopenResult,
+    ): MoveResult {
+        val chat = stop.chat
         accounts.list(provider, fresh = true)
         val listed = accounts.loaded(provider) ?: return MoveResult.Failed("The accounts could not be read.")
         val target = listed.find(to) ?: return MoveResult.Failed("That account is not on the computer any more.")
@@ -151,10 +174,13 @@ class AccountMoves(
         }
         if (limits.resumeAt(stop) != null) accounts.setResume(provider, chat, null)
 
-        val holder = agents.agentFor(chat)?.id
+        var holder = agents.agentFor(chat)?.id
         val runsOn = holder?.let(agents::accountOf)
-        if (holder != null && runsOn != null && runsOn != to) leaveAgent(provider, chat, holder)?.let { return it }
-        val agent = when (val opened = actions.openChat(row)) {
+        if (holder != null && runsOn != null && runsOn != to) {
+            leaveAgent(provider, chat, holder)?.let { return it }
+            holder = null
+        }
+        val agent = when (val opened = holder?.let { ReopenResult.AlreadyLive(it) } ?: start()) {
             is ReopenResult.AlreadyLive -> opened.agentId
             is ReopenResult.Reopened -> opened.agentId.also { agents.noteAccount(it, to) }
             is ReopenResult.ReadOnly -> {
@@ -180,13 +206,13 @@ class AccountMoves(
      * chat stays at [stop] with [holder]. Null when the host did not say.
      */
     private suspend fun isLeftBehind(stop: ChatStop, holder: AgentId?, own: Account): Boolean? {
-        if (!limits.isAt(stop) || holder?.let(agents::accountOf) == own.id) return false
+        if (limits.isPast(stop) || holder?.let(agents::accountOf) == own.id) return false
         // The other one waits for a hanging turn first, and without an agent it is starting the new one.
         val wait = if (holder != null && turnOver(stop.chat).first()) SETTLE_MS else WAIT_MS
         val changed = withTimeoutOrNull(wait) { agents.agents.first { agents.agentFor(stop.chat, it)?.id != holder } }
         if (changed != null) return false
         if (agents.refresh() == null) return null
-        return agents.agentFor(stop.chat)?.id == holder && limits.isAt(stop)
+        return agents.agentFor(stop.chat)?.id == holder && !limits.isPast(stop)
     }
 
     /** Null when the chat is on its new account. */
