@@ -158,11 +158,23 @@ impl Chat {
         }
     }
 
+    /// Both logs as they are on disk: the host's own reads repair what they find.
+    fn on_disk(&self) -> Vec<PersistedEventRecord> {
+        let mut records: Vec<PersistedEventRecord> = Vec::new();
+        for log in [MESSAGES_FILE, TOOL_CALLS_FILE] {
+            let text = fs::read_to_string(self.file(log)).unwrap_or_default();
+            records.extend(
+                text.lines()
+                    .map(|line| serde_json::from_str(line).expect("a whole record")),
+            );
+        }
+        records.sort_by_key(|record| record.seq);
+        records
+    }
+
     fn check(&self, when: &str) -> Checked {
         let read: Vec<Entry> = self
-            .host
-            .replay_after(CHAT, 0)
-            .expect("its log")
+            .on_disk()
             .into_iter()
             .map(|record| {
                 (
