@@ -77,4 +77,4 @@ duration 6 200
 one-composer 8 120
 
 # shard 8 (R1)
-send-feedback 8 240
+send-feedback 8 420
