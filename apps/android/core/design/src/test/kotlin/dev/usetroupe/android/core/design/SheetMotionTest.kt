@@ -301,7 +301,7 @@ class SheetMotionTest {
         }
         val buttons = composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot()
         assertTrue(buttons.bottom <= composeRule.onNodeWithTag("screen").getUnclippedBoundsInRoot().bottom)
-        composeRule.onNodeWithTag("body").performTouchInput { swipeUp() }
+        composeRule.onNodeWithTag("body").performTouchInput { swipeUp(startY = 300f, endY = 50f) }
         composeRule.waitForIdle()
         assertEquals(buttons, composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot())
     }
