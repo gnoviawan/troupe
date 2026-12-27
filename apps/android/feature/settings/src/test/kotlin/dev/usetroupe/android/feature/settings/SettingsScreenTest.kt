@@ -1,8 +1,14 @@
 package dev.usetroupe.android.feature.settings
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -15,9 +21,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.RowTile
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -34,204 +44,275 @@ class SettingsScreenTest {
 
     private val events = mutableListOf<SettingsEvent>()
 
-    private val signedIn = SettingsUiState(
+    private val studio = SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true)
+
+    private val ready = SettingsUiState(
         signedIn = true,
         connectLogin = "octo",
-        computers = listOf(
-            SettingsComputer("a", "Studio", ComputerStatus.Online, inUse = true),
-            SettingsComputer("b", "Laptop", ComputerStatus.Offline),
-        ),
-        project = SettingsProject("p", "troupe-web", "/home/gn/work/troupe-web"),
+        hasComputers = true,
+        computer = studio,
         theme = ThemeChoice.System,
-        dictationLanguage = "Indonesian",
-        cards = false,
-        version = "0.1.0",
+        dictationLanguage = "English",
+        cards = true,
+        version = "0.7.2",
         build = "1042",
     )
 
-    private fun show(state: SettingsUiState = signedIn, dark: Boolean = true) {
+    /** Every row the page can have, in the words of the approved picture. */
+    private val everyRow = mapOf(
+        SettingsLink.Connectors to SettingsRow("4 on"),
+        SettingsLink.Agents to SettingsRow("1 needs sign-in", needsYou = true),
+        SettingsLink.Accounts to SettingsRow("71% used"),
+        SettingsLink.Skills to SettingsRow("18"),
+        SettingsLink.Subagents to SettingsRow("Up to 4"),
+        SettingsLink.Projects to SettingsRow("4"),
+        SettingsLink.Devices to SettingsRow("1 waiting", needsYou = true),
+        SettingsLink.Notifications to SettingsRow("Needs you, failed"),
+    )
+
+    private fun draw(dark: Boolean = true, textScale: Float = 1f, content: @Composable () -> Unit) {
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
-                SettingsScreen(state) { events += it }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, textScale)) {
+                TroupeTheme(dark = dark, reducedMotion = true, content = content)
             }
         }
+        composeRule.waitForIdle()
     }
+
+    private fun show(state: SettingsUiState = ready, rows: Map<SettingsLink, SettingsRow> = everyRow, dark: Boolean = true, textScale: Float = 1f) =
+        draw(dark, textScale) { SettingsScreen(state, rows) { events += it } }
 
     private fun shot(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
 
     @Test
-    fun everyGroupIsOnThePageInTheMockupOrder() {
+    fun theComputerComesFirstThenThisPhoneThenHelp() {
         show()
-        shot("b-settings_dark")
-        listOf(
-            "Account",
-            "octo",
-            SettingsCopy.SIGNED_IN,
-            "Computers",
-            "Studio",
-            "Laptop",
-            "Project",
-            "troupe-web",
-            "Appearance",
-            "System",
-            SettingsCopy.DICTATION,
-            "Indonesian",
-            "Chats",
-            SettingsCopy.CARDS,
-            SettingsCopy.CARDS_NOTE,
-            "Notifications",
-            SettingsCopy.NOTIFY_NEEDS_YOU,
-            SettingsCopy.NOTIFICATIONS_OFF,
-            "Advanced",
-            SettingsCopy.ALLOW_CLEARTEXT,
-            "About",
-            "Version 0.1.0",
-            "Build 1042",
-            SettingsCopy.REPORT_BUG,
-            SettingsCopy.LOGS,
-            SettingsCopy.COPY_CONNECTION_LOG,
-        ).forEach { composeRule.onNodeWithText(it).performScrollTo() }
-        shot("b-settings_bottom_dark")
+        shot("s-root_dark")
+        val words = listOf(
+            "octo", "Signed in with GitHub",
+            "Studio", "Connectors", "4 on", "Agents", "1 needs sign-in", "Accounts and usage", "71% used", "Skills", "18",
+            "Subagents", "Up to 4", "Projects", "Devices", "1 waiting", "Cards in replies", "Charts and forms instead of plain text",
+            "This phone", "Notifications", "Needs you, failed", "Appearance", "System", "Dictation", "English",
+            "Help", "Report a bug", "About", "0.7.2",
+        )
+        val order = words.map { composeRule.onNodeWithText(it).fetchSemanticsNode() }.map { it.positionInRoot.y }
+        assertEquals(order.sorted(), order)
     }
 
     @Test
     fun theLightThemeDrawsTheSamePage() {
         show(dark = false)
-        shot("b-settings_light")
+        shot("s-root_light")
     }
 
     @Test
-    fun aPairedOnlyPhoneSaysItIsNotSignedIn() {
-        show(signedIn.copy(signedIn = false, connectLogin = null, computers = emptyList(), project = null))
-        composeRule.onNodeWithText(SettingsCopy.NOT_SIGNED_IN).assertExists()
-        composeRule.onNodeWithText(SettingsCopy.NO_COMPUTERS).assertExists()
-        shot("b-settings_paired_only_dark")
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun aNarrowPhoneKeepsLongNamesAndValuesApart() {
+        show(ready.copy(computer = studio.copy(name = "A workstation with a rather long name in the back office"), connectLogin = "a-login-of-thirty-nine-characters-long-1"))
+        shot("s-root_360_dark")
     }
 
     @Test
-    fun theThemeIsAThreeWaySegment() {
+    fun atTwiceTheTextSizeEveryRowStillReads() {
+        show(textScale = 2f)
+        shot("s-root_200_dark")
+        composeRule.onNodeWithText("0.7.2").performScrollTo()
+        shot("s-root_200_bottom_dark")
+    }
+
+    @Test
+    fun aValueThatIsNotKnownIsEmptyAndALinkWithoutAPageHasNoRow() {
+        show(ready.copy(cards = null), rows = mapOf(SettingsLink.Skills to SettingsRow(), SettingsLink.Projects to SettingsRow("4")))
+        shot("s-root_loading_dark")
+        composeRule.onNodeWithText("Skills").performClick()
+        composeRule.onNodeWithText("Cards in replies").assertHasNoClickAction()
+        composeRule.onNodeWithText("Connectors").assertDoesNotExist()
+        composeRule.onNodeWithText("Notifications").assertDoesNotExist()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.Open(SettingsLink.Skills)), events)
+    }
+
+    @Test
+    fun everyRowOpensItsPage() {
         show()
-        composeRule.onNodeWithText("System").assertIsSelected()
-        composeRule.onNodeWithText("Light").performClick()
-        composeRule.onNodeWithText("Dark").performClick()
+        listOf("octo", "Studio", "Connectors", "Notifications", "About").forEach { composeRule.onNodeWithText(it).performScrollTo().performClick() }
+        assertEquals(
+            listOf(
+                SettingsEvent.OpenAccount,
+                SettingsEvent.OpenComputers,
+                SettingsEvent.Open(SettingsLink.Connectors),
+                SettingsEvent.Open(SettingsLink.Notifications),
+                SettingsEvent.OpenAbout,
+            ),
+            events,
+        )
+    }
 
-        assertEquals(listOf(SettingsEvent.SetTheme(ThemeChoice.Light), SettingsEvent.SetTheme(ThemeChoice.Dark)), events)
+    @Test
+    fun aPhoneThatCanOnlyWatchSaysWhyOnceAndAsks() {
+        show(ready.copy(computer = studio.copy(watch = WatchOnly(ask = SettingsCopy.WATCH_ASK))))
+        shot("s-root_watch_dark")
+        composeRule.onNodeWithText("This phone can only watch.").assertExists()
+        composeRule.onNodeWithText("Cards in replies").performScrollTo().assertIsOn().assertIsNotEnabled()
+        composeRule.onNodeWithText("Ask for access").performScrollTo().performClick()
+        composeRule.onNodeWithText("Connectors").performClick()
+        assertEquals(listOf(SettingsEvent.AskForAccess, SettingsEvent.Open(SettingsLink.Connectors)), events)
+    }
+
+    @Test
+    fun aWaitingRequestShowsTheCodeToCompare() {
+        val waiting = WatchOnly("Approve this phone on Studio. Check that it shows the same code.", code = "418 207")
+        assertFalse("the code stays out of logs", "418" in waiting.toString())
+        show(ready.copy(computer = studio.copy(watch = waiting)))
+        composeRule.onNodeWithText("418 207", substring = true).assertExists()
+        composeRule.onNodeWithText("Ask for access").assertDoesNotExist()
+        shot("s-root_watch_waiting_dark")
+    }
+
+    @Test
+    fun theWatchCardAtTwiceTheTextSize() {
+        show(ready.copy(computer = studio.copy(watch = WatchOnly(ask = SettingsCopy.WATCH_ASK))), textScale = 2f)
+        shot("s-root_watch_200_dark")
+    }
+
+    /** The approved picture of a page of the computer on a phone that can only watch. */
+    @Composable
+    private fun WatchedPage() = SettingsPageFrame("Connectors", onBack = {}) {
+        ComputerLead(studio, "Every agent here can use these. A change counts for the next chat you start.")
+        WatchOnlyCard(WatchOnly(ask = SettingsCopy.WATCH_ASK)) {}
+        listOf("Linear" to "mcp.linear.app", "GitHub" to "api.githubcopilot.com/mcp", "Sentry" to "mcp.sentry.dev", "Supabase" to "mcp.supabase.com", "Notion" to "mcp.notion.com", "Design files" to "npx design-files-mcp")
+            .forEachIndexed { i, (name, address) -> SheetSwitchRow(name, i < 4, {}, subtitle = address, leading = { RowTile { Column {} } }, enabled = false) }
+    }
+
+    @Test
+    fun aWatchedPageDark() {
+        draw { WatchedPage() }
+        shot("s-watch_dark")
+    }
+
+    @Test
+    fun aWatchedPageLight() {
+        draw(dark = false) { WatchedPage() }
+        shot("s-watch_light")
+    }
+
+    @Test
+    fun aComputerThatIsAwaySaysSoAndTakesNoChange() {
+        show(ready.copy(computer = studio.copy(status = ComputerStatus.Offline)))
+        composeRule.onNodeWithText("Offline", substring = true).assertExists()
+        composeRule.onNodeWithText("Cards in replies").performScrollTo().assertIsNotEnabled()
+        shot("s-root_offline_dark")
+    }
+
+    @Test
+    fun withNoComputerThereAreThePhoneAndItsPlainLanSwitch() {
+        show(ready.copy(signedIn = false, connectLogin = null, hasComputers = false, computer = null, cards = null))
+        shot("s-root_no_computer_dark")
+        composeRule.onNodeWithText("Not signed in").assertHasNoClickAction()
+        composeRule.onNodeWithText("Connectors").assertDoesNotExist()
+        composeRule.onNodeWithText("Cards in replies").assertDoesNotExist()
+        composeRule.onNodeWithText("Allow plain LAN connections").assertIsOff().performClick()
+        composeRule.onNodeWithText("Manage computers").performClick()
+        assertEquals(listOf(SettingsEvent.AllowCleartextDirect(true), SettingsEvent.OpenComputers), events)
+    }
+
+    @Test
+    fun appearanceIsPickedInASheetThatCloses() {
+        show()
+        composeRule.onNodeWithText("Appearance").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        shot("s-root_appearance_dark")
+        composeRule.onNodeWithText("Same as the phone").assertIsSelected()
+        composeRule.onNodeWithText("Light").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Dark").assertDoesNotExist()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.SetTheme(ThemeChoice.Light)), events)
     }
 
     @Test
     fun theDictationRowOpensTheLanguageSheetAndIsGoneWithoutARecognizer() {
-        var state by mutableStateOf(signedIn)
-        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { SettingsScreen(state) { events += it } } }
-        composeRule.onNodeWithText("Indonesian", substring = true).performScrollTo().performClick()
+        var state by mutableStateOf(ready)
+        draw { SettingsScreen(state, everyRow) { events += it } }
+        composeRule.onNodeWithText("Dictation").performScrollTo().performClick()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenDictationLanguage), events)
-        state = signedIn.copy(dictationLanguage = null)
-        composeRule.onNodeWithText(SettingsCopy.DICTATION).assertDoesNotExist()
+        state = ready.copy(dictationLanguage = null)
+        composeRule.onNodeWithText("Dictation").assertDoesNotExist()
     }
 
     @Test
-    fun cardsInRepliesIsASwitchOfTheComputerAndSaysWhenItWasNotSaved() {
-        var state by mutableStateOf(signedIn)
-        composeRule.setContent { TroupeTheme(dark = true, reducedMotion = true) { SettingsScreen(state) { events += it } } }
-        composeRule.onNodeWithText(SettingsCopy.CARDS).performScrollTo().assertIsOff().performClick()
-        assertEquals(listOf<SettingsEvent>(SettingsEvent.SetCards(true)), events)
-        state = signedIn.copy(cardsNotSaved = true)
-        composeRule.onNodeWithText(SettingsCopy.CARDS_NOT_SAVED).assertExists()
-        shot("cards-setting-not-saved_dark")
-        state = signedIn.copy(cards = null)
-        composeRule.onNodeWithText(SettingsCopy.CARDS).assertDoesNotExist()
-    }
-
-    @Test
-    fun notificationsStayOffAndDisabledUntilPushExists() {
-        show()
-        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performScrollTo().assertIsOff().assertIsNotEnabled()
-        composeRule.onNodeWithText(SettingsCopy.NOTIFY_NEEDS_YOU).performClick()
-        assertEquals(emptyList<SettingsEvent>(), events)
-    }
-
-    @Test
-    fun theCleartextSwitchToggles() {
-        var state by mutableStateOf(signedIn)
-        composeRule.setContent {
-            TroupeTheme(dark = true, reducedMotion = true) {
-                SettingsScreen(state) { event ->
-                    events += event
-                    if (event is SettingsEvent.AllowCleartextDirect) state = state.copy(allowCleartextDirect = event.allowed)
-                }
-            }
-        }
-        val row = composeRule.onNodeWithText(SettingsCopy.ALLOW_CLEARTEXT, substring = true).performScrollTo()
-        row.assertIsOff()
-        row.performClick()
-        row.assertIsOn()
-        assertEquals(listOf<SettingsEvent>(SettingsEvent.AllowCleartextDirect(true)), events)
-    }
-
-    @Test
-    fun aComputerRowOpensComputers() {
-        show()
-        composeRule.onNodeWithText("Laptop").performClick()
-        assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenComputers), events)
+    fun cardsInRepliesSaysWhenItWasNotSaved() {
+        var state by mutableStateOf(ready)
+        draw { SettingsScreen(state, everyRow) { events += it } }
+        composeRule.onNodeWithText("Cards in replies").performScrollTo().assertIsOn().performClick()
+        assertEquals(listOf<SettingsEvent>(SettingsEvent.SetCards(false)), events)
+        state = ready.copy(cardsNotSaved = true)
+        composeRule.onNodeWithText("The computer did not save this. Try again.").performScrollTo()
+        shot("s-root_cards_not_saved_dark")
     }
 
     @Test
     fun signOutAsksFirst() {
-        show()
-        composeRule.onNodeWithText(SettingsCopy.SIGN_OUT).performClick()
+        draw { AccountScreen(ready) { events += it } }
+        shot("s-account_dark")
+        composeRule.onNodeWithText("Sign out").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(SettingsCopy.SIGN_OUT_CONFIRM_TITLE).assertExists()
-        shot("b-settings_sign_out_confirm_dark")
+        composeRule.onNodeWithText("Sign out of Troupe?").assertExists()
+        shot("s-account_confirm_dark")
         assertEquals(emptyList<SettingsEvent>(), events)
 
-        composeRule.onAllNodesWithText(SettingsCopy.SIGN_OUT).onLast().performClick()
+        composeRule.onAllNodesWithText("Sign out").onLast().performClick()
 
         assertEquals(listOf<SettingsEvent>(SettingsEvent.SignOut), events)
     }
 
     @Test
-    fun projectRenameEditsInPlace() {
-        show(signedIn.copy(projectRename = ProjectRename("troupe-web2", error = "project not found")))
-        composeRule.onNodeWithText("project not found").performScrollTo()
-        shot("b-settings_project_rename_dark")
-        composeRule.onNodeWithText(SettingsCopy.SAVE).performClick()
-        composeRule.onNodeWithText(SettingsCopy.CANCEL).performClick()
-        assertEquals(listOf(SettingsEvent.SaveProjectRename, SettingsEvent.CancelProjectRename), events)
+    fun theAccountPageLightAndPairedOnly() {
+        draw(dark = false) { AccountScreen(ready.copy(signedIn = false, connectLogin = null)) { events += it } }
+        composeRule.onNodeWithText("Not signed in").assertExists()
+        composeRule.onNodeWithText("Sign out").assertHasClickAction()
+        shot("s-account_paired_light")
     }
 
     @Test
-    fun copyReportAndBackAreEvents() {
-        show(signedIn.copy(logCopied = true))
-        composeRule.onNodeWithText(SettingsCopy.COPIED).performScrollTo()
-        composeRule.onNodeWithText(SettingsCopy.COPY_CONNECTION_LOG).performClick()
-        composeRule.onNodeWithText(SettingsCopy.REPORT_BUG).performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription(SettingsCopy.BACK).performClick()
+    fun aboutHasTheVersionAndTheConnectionLog() {
+        draw { AboutScreen(ready.copy(logCopied = true)) { events += it } }
+        composeRule.onNodeWithText("0.7.2").assertExists()
+        composeRule.onNodeWithText("1042").assertExists()
+        composeRule.onNodeWithText("Copied").assertExists()
+        shot("s-about_dark")
+        composeRule.onNodeWithText("Copy connection log").performClick()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.Back), events)
+    }
 
-        assertEquals(listOf(SettingsEvent.CopyConnectionLog, SettingsEvent.OpenBugReport, SettingsEvent.Back), events)
+    @Test
+    fun aboutLight() {
+        draw(dark = false) { AboutScreen(ready) {} }
+        shot("s-about_light")
     }
 
     @Test
     fun theReportSheetWritesThenSends() {
-        show(signedIn.copy(bugReport = BugReportUi(title = "Chat froze", description = "After a long turn")))
+        show(ready.copy(bugReport = BugReportUi(title = "Chat froze", description = "After a long turn")))
         composeRule.waitForIdle()
-        shot("b-settings_report_bug_dark")
+        shot("s-report_dark")
         composeRule.onNodeWithText(SettingsCopy.BUG_SEND).performClick()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.SubmitBugReport), events)
     }
 
     @Test
     fun aFiledReportOffersTheIssue() {
-        show(signedIn.copy(bugReport = BugReportUi(title = "Chat froze", stage = BugReportStage.Filed("https://github.com/o/r/issues/1"))))
+        show(ready.copy(bugReport = BugReportUi(title = "Chat froze", stage = BugReportStage.Filed("https://github.com/o/r/issues/1"))))
         composeRule.waitForIdle()
-        shot("b-settings_report_bug_filed_dark")
+        shot("s-report_filed_dark")
         composeRule.onNodeWithText(SettingsCopy.BUG_OPEN_ISSUE).performClick()
         assertEquals(listOf<SettingsEvent>(SettingsEvent.OpenFiledIssue), events)
     }
 
     @Test
     fun aReportTheComputerCouldNotFileSaysItWasCopied() {
-        show(signedIn.copy(bugReport = BugReportUi(title = "x", stage = BugReportStage.CopiedInstead("gh is not signed in"))))
+        show(ready.copy(bugReport = BugReportUi(title = "x", stage = BugReportStage.CopiedInstead("gh is not signed in"))))
         composeRule.waitForIdle()
         composeRule.onNodeWithText(SettingsCopy.BUG_COPIED).assertExists()
-        shot("b-settings_report_bug_copied_dark")
+        shot("s-report_copied_dark")
     }
 }

@@ -139,6 +139,8 @@ object DevicesCopy {
     const val THIS_PHONE = "This phone"
     const val UNNAMED = "A device without a name"
 
+    fun waiting(count: Int): String = "$count waiting"
+
     const val WANTS_IN = "Wants to connect. Check that it shows this code."
     const val WANTS_IN_TYPE = "Wants to connect. Type the code it shows."
     const val WANTS_CHANGES = "Wants to make changes. Check that it shows this code."

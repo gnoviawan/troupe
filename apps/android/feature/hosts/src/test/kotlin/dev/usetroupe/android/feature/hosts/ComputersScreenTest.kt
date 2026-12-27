@@ -10,7 +10,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.design.SectionLabel
+import dev.usetroupe.android.core.design.SheetSwitchRow
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -59,7 +62,10 @@ class ComputersScreenTest {
     }
 
     private fun list(s: HostPickerUiState = state, dark: Boolean = true, fontScale: Float = 1f) = draw(dark, fontScale) {
-        ComputersScreen(s, plainLan = false, onPlainLan = { events += "lan $it" }, onBack = { events += "back" }, onAdd = { events += "add" }, onOpen = { events += "open $it" })
+        ComputersScreen(s, onBack = { events += "back" }, onAdd = { events += "add" }, thisPhone = {
+            SectionLabel("This phone", top = 20.dp)
+            SheetSwitchRow("Allow plain LAN connections", false, { events += "lan $it" }, subtitle = "Unencrypted http:// on your own network")
+        }) { events += "open $it" }
     }
 
     private fun page(id: String, s: HostPickerUiState = state, dark: Boolean = true, fontScale: Float = 1f) = draw(dark, fontScale) {

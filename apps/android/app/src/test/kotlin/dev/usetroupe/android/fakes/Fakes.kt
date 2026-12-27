@@ -480,6 +480,7 @@ class FakeWorkspace(
     override val agentEntries = MutableStateFlow(entries)
     override val cards = MutableStateFlow(false)
     override var devices: DevicesApi? = null
+    override val cardsKnown = MutableStateFlow(true)
 
     /** Set to have the computer refuse the cards setting. */
     var refusesCards = false

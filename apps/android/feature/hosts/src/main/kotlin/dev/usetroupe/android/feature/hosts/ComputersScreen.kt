@@ -15,9 +15,6 @@ object ComputersCopy {
     const val TITLE = "Computers"
     const val ADD = "Add a computer"
     const val ARCHIVED = "Archived"
-    const val THIS_PHONE = "This phone"
-    const val PLAIN_LAN = "Allow plain LAN connections"
-    const val PLAIN_LAN_DETAIL = "Unencrypted http:// on your own network"
     const val EMPTY = "No computers yet. Add one to start."
     const val GONE = "This computer is no longer on this phone."
 
@@ -48,10 +45,10 @@ object ComputersCopy {
 @Composable
 fun ComputersScreen(
     state: HostPickerUiState,
-    plainLan: Boolean,
-    onPlainLan: (Boolean) -> Unit,
     onBack: () -> Unit,
     onAdd: () -> Unit,
+    /** Choices of this phone for every computer, under the list. */
+    thisPhone: @Composable () -> Unit = {},
     onOpen: (id: String) -> Unit,
 ) {
     HostsPage(
@@ -66,8 +63,7 @@ fun ComputersScreen(
             SectionLabel(ComputersCopy.ARCHIVED)
             state.archived.forEach { ComputerRow(it) { onOpen(it.id) } }
         }
-        SectionLabel(ComputersCopy.THIS_PHONE)
-        SheetSwitchRow(ComputersCopy.PLAIN_LAN, plainLan, onPlainLan, subtitle = ComputersCopy.PLAIN_LAN_DETAIL)
+        thisPhone()
     }
 }
 

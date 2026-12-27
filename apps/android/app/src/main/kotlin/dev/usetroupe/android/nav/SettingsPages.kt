@@ -1,32 +1,106 @@
 package dev.usetroupe.android.nav
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.feature.chat.composer.DictationLanguageSetting
+import dev.usetroupe.android.feature.settings.AboutScreen
+import dev.usetroupe.android.feature.settings.AccountScreen
 import dev.usetroupe.android.feature.settings.SettingsEvent
+import dev.usetroupe.android.feature.settings.SettingsLink
 import dev.usetroupe.android.feature.settings.SettingsScreen
+import dev.usetroupe.android.feature.settings.projects.ProjectScreen
+import dev.usetroupe.android.feature.settings.projects.ProjectsScreen
+import dev.usetroupe.android.feature.settings.skills.SkillsScreen
+import dev.usetroupe.android.ui.ComputerRowSource
+import dev.usetroupe.android.ui.DevicesMapping
+import dev.usetroupe.android.ui.ProjectsViewModel
+import dev.usetroupe.android.ui.SettingsMapping
 import dev.usetroupe.android.ui.SettingsNav
 import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.SkillsViewModel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * Settings and its pages. A page is three lines in this file: its route in [SettingsRoute], its
- * saved form in [settingsScreens] and its screen in [SettingsPage]. `app.nav.push(route)` opens it.
+ * saved form in [settingsScreens] and its screen in [SettingsPage]. A fourth, in [linkedPages], gives
+ * it its row on Settings.
  */
 sealed interface SettingsRoute : Route {
     data object Settings : SettingsRoute
+
+    data object Account : SettingsRoute
+
+    data object About : SettingsRoute
+
+    data object Skills : SettingsRoute
+
+    data object Projects : SettingsRoute
+
+    data class Project(val id: String) : SettingsRoute
 }
 
 internal val settingsScreens = listOf(
     screen("settings", SettingsRoute.Settings),
+    screen("settings-account", SettingsRoute.Account),
+    screen("settings-about", SettingsRoute.About),
+    screen("settings-skills", SettingsRoute.Skills),
+    screen("settings-projects", SettingsRoute.Projects),
+    screen<SettingsRoute.Project>("settings-project", { it.id }) { id -> id.takeIf { it.isNotEmpty() }?.let(SettingsRoute::Project) },
 )
+
+/**
+ * The page behind a row of Settings; without a line here the link has no row.
+ *
+ * @param row what the row says for the computer in use. Null for a row of this phone, whose value
+ *   the settings model gets as one of its `phoneRows`
+ */
+internal class LinkedPage(val route: Route, val row: ComputerRowSource? = null)
+
+internal val linkedPages: Map<SettingsLink, LinkedPage> = mapOf(
+    SettingsLink.Skills to LinkedPage(SettingsRoute.Skills, SettingsMapping.skillsRow),
+    SettingsLink.Projects to LinkedPage(SettingsRoute.Projects, SettingsMapping.projectsRow),
+    SettingsLink.Devices to LinkedPage(HostsRoute.Devices, DevicesMapping.settingsRow),
+)
+
+/** The [linkedPages] of the computer, for the settings model. */
+internal val computerRows: Map<SettingsLink, ComputerRowSource> =
+    linkedPages.mapNotNull { (link, page) -> page.row?.let { link to it } }.toMap()
 
 @Composable
 internal fun SettingsPage(app: NavScope, route: SettingsRoute) {
     when (route) {
         SettingsRoute.Settings -> SettingsHome(app.vms.settings)
+        SettingsRoute.Account -> {
+            val state by app.vms.settings.state.collectAsStateWithLifecycle()
+            AccountScreen(state, app.vms.settings::onEvent)
+        }
+        SettingsRoute.About -> {
+            val state by app.vms.settings.state.collectAsStateWithLifecycle()
+            AboutScreen(state, app.vms.settings::onEvent)
+        }
+        SettingsRoute.Skills -> {
+            val skills = viewModel { SkillsViewModel(app.vms.settings.workspace, app.vms.settings.computer) }
+            val state by skills.state.collectAsStateWithLifecycle()
+            SkillsScreen(state, onBack = app.nav::pop, onEvent = skills::onEvent)
+        }
+        SettingsRoute.Projects -> {
+            val projects = projectsModel(app)
+            val state by projects.state.collectAsStateWithLifecycle()
+            ProjectsScreen(
+                state,
+                onBack = app.nav::pop,
+                onOpen = {
+                    projects.onOpened()
+                    app.nav.push(SettingsRoute.Project(it))
+                },
+                onAskForAccess = { askForAccess(app) },
+            )
+        }
+        is SettingsRoute.Project -> ProjectPage(app, route.id)
     }
 }
 
@@ -38,6 +112,9 @@ internal fun CoroutineScope.collectSettings(app: NavScope) {
                 // The gate moves to sign in; from the sign-in screen it already is there.
                 SettingsNav.SignedOut -> app.nav.toRoot()
                 SettingsNav.Computers -> app.nav.push(HostsRoute.Computers)
+                SettingsNav.Account -> app.nav.push(SettingsRoute.Account)
+                SettingsNav.About -> app.nav.push(SettingsRoute.About)
+                is SettingsNav.Open -> linkedPages[nav.link]?.let { app.nav.push(it.route) }
                 is SettingsNav.OpenUrl -> app.openUrl(nav.url)
             }
         }
@@ -48,6 +125,26 @@ internal fun CoroutineScope.collectSettings(app: NavScope) {
 @Composable
 private fun SettingsHome(settings: SettingsViewModel) {
     val state by settings.state.collectAsStateWithLifecycle()
-    SettingsScreen(state, settings::onEvent)
+    val rows by settings.rows.collectAsStateWithLifecycle()
+    SettingsScreen(state, rows, settings::onEvent)
     DictationLanguageSetting(state.choosingDictationLanguage, onDismiss = { settings.onEvent(SettingsEvent.CloseDictationLanguage) })
 }
+
+@Composable
+private fun projectsModel(app: NavScope): ProjectsViewModel =
+    viewModel { ProjectsViewModel(app.vms.settings.workspace, app.vms.settings.computer) }
+
+@Composable
+private fun ProjectPage(app: NavScope, id: String) {
+    val projects = projectsModel(app)
+    val state by projects.state.collectAsStateWithLifecycle()
+    val project = state.projects?.firstOrNull { it.id == id }
+    if (project != null) {
+        ProjectScreen(state, project, onBack = app.nav::pop, onAskForAccess = { askForAccess(app) }, onEvent = projects::onEvent)
+    } else if (state.projects != null) {
+        // Archived or removed on the computer, or another computer is in use now.
+        LaunchedEffect(Unit) { app.nav.pop() }
+    }
+}
+
+private fun askForAccess(app: NavScope) = app.vms.settings.onEvent(SettingsEvent.AskForAccess)

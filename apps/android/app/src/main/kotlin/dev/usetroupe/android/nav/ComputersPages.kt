@@ -6,14 +6,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.feature.hosts.AddDeviceEvent
 import dev.usetroupe.android.feature.hosts.AddDeviceScreen
 import dev.usetroupe.android.feature.hosts.ComputerScreen
 import dev.usetroupe.android.feature.hosts.ComputersScreen
 import dev.usetroupe.android.feature.hosts.DevicesScreen
 import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.settings.AllowPlainLanRow
+import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsEvent
 import dev.usetroupe.android.ui.DevicesNav
 
@@ -25,10 +29,12 @@ internal fun ComputersPage(app: NavScope) {
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
     ComputersScreen(
         state = state,
-        plainLan = settings.allowCleartextDirect,
-        onPlainLan = { app.vms.settings.onEvent(SettingsEvent.AllowCleartextDirect(it)) },
         onBack = app.nav::pop,
         onAdd = { app.nav.push(HostsRoute.AddHost) },
+        thisPhone = {
+            SectionLabel(SettingsCopy.THIS_PHONE, top = 20.dp)
+            AllowPlainLanRow(settings.allowCleartextDirect, { app.vms.settings.onEvent(SettingsEvent.AllowCleartextDirect(it)) })
+        },
         onOpen = { app.nav.push(HostsRoute.Computer(it)) },
     )
 }

@@ -3,12 +3,17 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.ComputerDevice
 import dev.usetroupe.android.core.data.domain.DeviceAsk
 import dev.usetroupe.android.core.data.domain.DeviceResult
+import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.model.DeviceAccess
 import dev.usetroupe.android.feature.hosts.DeviceAskUi
 import dev.usetroupe.android.feature.hosts.DeviceKind
 import dev.usetroupe.android.feature.hosts.DeviceMay
 import dev.usetroupe.android.feature.hosts.DeviceRowUi
 import dev.usetroupe.android.feature.hosts.DevicesCopy
+import dev.usetroupe.android.feature.settings.SettingsRow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 
 /** Devices as the Devices page draws them. The names come from the devices themselves. */
 internal object DevicesMapping {
@@ -40,6 +45,20 @@ internal object DevicesMapping {
         thisPhone = thisPhone,
         oldLink = device.oldLink,
     )
+
+    /** The row on Settings. A phone that may not manage devices has no row, so nothing there leads to a refusal. */
+    val settingsRow: ComputerRowSource = { ws ->
+        (ws.devices?.state ?: flowOf(DevicesState.Unsupported)).map(::rowFor).distinctUntilChanged()
+    }
+
+    private fun rowFor(state: DevicesState): SettingsRow? = when (state) {
+        DevicesState.Unknown -> SettingsRow()
+        DevicesState.NotAllowed, DevicesState.Unsupported -> null
+        is DevicesState.Ready -> {
+            val waiting = state.devices.count { it.ask != null }
+            if (waiting > 0) SettingsRow(DevicesCopy.waiting(waiting), needsYou = true) else SettingsRow(state.devices.size.toString())
+        }
+    }
 
     private val PHONE = Regex("android|iphone|ios|ipad|pixel|galaxy|phone|tablet", RegexOption.IGNORE_CASE)
     private val BROWSER = Regex("chrome|firefox|safari|edge|opera|browser", RegexOption.IGNORE_CASE)
