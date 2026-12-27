@@ -485,7 +485,7 @@ class ComposerMenusViewModelTest {
             listOf(ContentBlock.Text("go on from (conversation: Billing webhook retries [termul-chat:c3])"), ContentBlock.Text(webhooksEnvelope)),
             blocks.wire,
         )
-        assertEquals("the bubble keeps the pill", listOf(ContentBlock.Text("go on from ${webhooks.token.raw}")), blocks.display)
+        assertEquals("the bubble keeps the pill", listOf(ContentBlock.Text("go on from ${webhooks.token.raw} ")), blocks.display)
     }
 
     @Test
