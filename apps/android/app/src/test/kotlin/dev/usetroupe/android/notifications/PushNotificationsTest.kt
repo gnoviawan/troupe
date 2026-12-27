@@ -60,13 +60,16 @@ class PushNotificationsTest {
         val push: PushNotifications
 
         init {
-            lateinit var made: PushNotifications
-            transport.onRegister = { hostId -> made.onEndpoint(hostId, endpoint("${hostId}-${endpoints}")) }
-            // The endpoint arrives while the constructor still runs when a kind is already on, so start silent.
-            made = PushNotifications(
+            // With a kind already on, the first registration comes while the constructor still runs.
+            var made: PushNotifications? = null
+            val early = mutableListOf<String>()
+            fun arrive(hostId: String) = made?.onEndpoint(hostId, endpoint("$hostId-$endpoints")) ?: early.add(hostId)
+            transport.onRegister = { arrive(it) }
+            push = PushNotifications(
                 settings, board, transport, reach, hosts, FakeSessions(workspace), foreground, scope.backgroundScope, canAskToUnlock = true,
             )
-            push = made
+            made = push
+            early.forEach(::arrive)
         }
 
         fun receive(kind: String, chat: String? = "c2", body: String = "Approval needed: bun test", event: String = "e1", host: String = HOST_A) = push.onMessage(
