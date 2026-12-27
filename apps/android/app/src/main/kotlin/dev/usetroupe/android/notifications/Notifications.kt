@@ -179,7 +179,10 @@ class PushNotifications(
         scope.launch { if (registry.onEndpoint(hostId, subscription)) sync(hostId) }
     }
 
-    override fun onRegistrationFailed(hostId: String) = registry.onRefused(hostId)
+    override fun onRegistrationFailed(hostId: String) {
+        // The push library calls from a thread of its own.
+        scope.launch { registry.onRefused(hostId) }
+    }
 
     override fun onUnregistered(hostId: String) {
         scope.launch { registry.onEnded(hostId) }

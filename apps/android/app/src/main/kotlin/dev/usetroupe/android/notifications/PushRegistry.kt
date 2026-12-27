@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.push.PushReply
 import dev.usetroupe.android.core.data.push.PushSettings
 import dev.usetroupe.android.core.model.PushSubscription
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,14 +104,18 @@ class PushRegistry(
         val known = settings.registrations.value[hostId]
         // A new key on the computer needs a new endpoint: the old one only takes the old key.
         if (known == null || known.publicKey != publicKey) settings.setRegistration(hostId, ComputerRegistration(publicKey))
-        val answer = CompletableDeferred<PushSubscription?>().also { waiting[hostId] = it }
-        if (!transport.register(hostId, publicKey)) return null
-        // An endpoint from before is still good; a changed one arrives in [onEndpoint].
-        settings.registrations.value[hostId]?.subscription?.let {
-            waiting.remove(hostId)
-            return it
+        for (pause in RETRY_PAUSES_MS) {
+            delay(pause)
+            val answer = CompletableDeferred<PushSubscription?>().also { waiting[hostId] = it }
+            if (!transport.register(hostId, publicKey)) return null
+            // An endpoint from before is still good; a changed one arrives in [onEndpoint].
+            settings.registrations.value[hostId]?.subscription?.let {
+                waiting.remove(hostId)
+                return it
+            }
+            withTimeoutOrNull(endpointWaitMs) { answer.await() }?.let { return it }
         }
-        return withTimeoutOrNull(endpointWaitMs) { answer.await() }
+        return null
     }
 
     private suspend fun subscribe(hostId: String, api: PushApi, subscription: PushSubscription): ComputerPush {
@@ -133,5 +138,8 @@ class PushRegistry(
 
     private companion object {
         const val DROP_WAIT_MS = 3_000L
+
+        /** Google Play services refuse for a moment after the phone started (measured on the emulator). */
+        val RETRY_PAUSES_MS = longArrayOf(0, 3_000, 15_000)
     }
 }

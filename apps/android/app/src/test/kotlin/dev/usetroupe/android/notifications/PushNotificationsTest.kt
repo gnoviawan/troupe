@@ -31,6 +31,7 @@ import dev.usetroupe.android.ui.MainDispatcherRule
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -158,6 +159,22 @@ class PushNotificationsTest {
         w.reach.away.clear()
         w.reach.connected.value = setOf(HOST_A)
         runCurrent()
+        assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
+    }
+
+    @Test
+    fun aRefusedRegistrationIsAskedAgain() = runTest(main.dispatcher) {
+        val w = off(this)
+        val works = w.transport.onRegister
+        w.transport.onRegister = { w.push.onRegistrationFailed(it) }
+        w.push.setChoices(needsYou)
+        runCurrent()
+        assertEquals(1, w.transport.registered.size)
+
+        w.transport.onRegister = works
+        advanceTimeBy(3_001)
+        runCurrent()
+        assertEquals(2, w.transport.registered.size)
         assertEquals(ComputerPush.On, w.push.state.value.computers[HOST_A])
     }
 
