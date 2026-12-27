@@ -168,6 +168,15 @@ onFlowComplete:
 - launchApp:
     appId: ${APP_ID}
     stopApp: false
+# Android ended the process, so the app comes back on the page it was left on.
+- extendedWaitUntil:
+    visible: "Lock screen"
+    timeout: 30000
+- tapOn: "Back"
+- extendedWaitUntil:
+    notVisible: "Lock screen"
+    timeout: 10000
+- tapOn: "Back"
 - runFlow: common/home.yaml
 - tapOn: "(?s).*Run the login tests.*"
 - extendedWaitUntil:
