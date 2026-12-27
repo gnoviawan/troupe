@@ -1,0 +1,187 @@
+# V16: a message reaches the phone while the app is closed. Google Play services on the emulator
+# carry it, so this needs the internet and an image with them.
+# - "Needs you" goes on: Android asks for the permission now, not at start.
+# - The app's process ends and the screen goes off. A chat made on the host asks for a permission.
+#   The lock screen names the chat and says it needs you, without the command (lock-screen.png).
+# - A tap starts the app on that chat, not on the last one, and takes the notification away.
+# - With both lock screen switches on, the command shows, and "Allow once" answers the agent
+#   from the shade while the app is closed.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /phone?do=unlock
+---
+- runFlow: common/workspace.yaml
+# The suite installs with every permission granted; here the person has not been asked.
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+    permissions:
+      notifications: unset
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "(?s)On this phone.*"
+    direction: DOWN
+- tapOn: "(?s)On this phone.*"
+- extendedWaitUntil:
+    visible: "Lock screen"
+    timeout: 10000
+- takeScreenshot: notif-page
+- tapOn: "Needs you"
+- extendedWaitUntil:
+    visible: "Allow"
+    timeout: 10000
+- takeScreenshot: notif-permission
+- tapOn: "Allow"
+- extendedWaitUntil:
+    visible:
+      checked: true
+      below: "On this phone, for every computer."
+    timeout: 10000
+# The first registration on a fresh emulator can be refused once; the app asks again after 3 s.
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 30
+- assertNotVisible: "(?s)(Could not turn notifications on|Not on for|Update Troupe on).*"
+- takeScreenshot: notif-on
+
+- pressKey: home
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=kill
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=lock
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=Clean%20up%20the%20build%20cache%20%5BASK%3Apermission%5D%5BDURATION%3A20%5D
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 8
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=wake
+- extendedWaitUntil:
+    visible: "(?s).*Needs you\\. Wants your approval\\..*"
+    timeout: 60000
+- assertVisible: "(?s).*Clean up the build cache.*"
+- assertNotVisible: "(?s).*npm test.*"
+- takeScreenshot: lock-screen
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=unlock
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade
+- extendedWaitUntil:
+    visible: "Review"
+    timeout: 10000
+- takeScreenshot: shade
+- tapOn: "(?s).*Needs you\\. Wants your approval\\..*"
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 60000
+- assertVisible: "(?s).*npm test -- auth.*"
+- takeScreenshot: opened
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade
+- waitForAnimationToEnd
+- assertNotVisible: "(?s).*Needs you\\. Wants your approval\\..*"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade-close
+- extendedWaitUntil:
+    visible: "Allow once"
+    timeout: 10000
+- tapOn: "Allow once"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission allow-once.*"
+    timeout: 30000
+
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "(?s)On this phone.*"
+    direction: DOWN
+- tapOn: "(?s)On this phone.*"
+- extendedWaitUntil:
+    visible: "Lock screen"
+    timeout: 10000
+- tapOn: "Show the command"
+- extendedWaitUntil:
+    visible: "Android asks you to unlock first"
+    timeout: 5000
+- tapOn: "Allow and Reject buttons"
+- extendedWaitUntil:
+    visible:
+      checked: true
+      below: "Off means only the chat title"
+    timeout: 5000
+- pressKey: home
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=kill
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%5D%5BDURATION%3A60%5D
+- runScript:
+    file: scripts/wait.js
+    env:
+      SECONDS: 8
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade
+- extendedWaitUntil:
+    visible: "(?s).*Needs you to allow: npm test -- auth.*"
+    timeout: 60000
+- assertVisible: "Reject"
+- takeScreenshot: shade-buttons
+- tapOn: "Allow once"
+- extendedWaitUntil:
+    notVisible: "(?s).*Needs you to allow: npm test -- auth.*"
+    timeout: 40000
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /phone?do=shade-close
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: false
+- runFlow: common/home.yaml
+- tapOn: "(?s).*Run the login tests.*"
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission allow-once.*"
+    timeout: 30000
+- takeScreenshot: answered
+
+# Later flows on this emulator want no banner over their buttons.
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "(?s)On this phone.*"
+    direction: DOWN
+- tapOn: "(?s)On this phone.*"
+- extendedWaitUntil:
+    visible: "Lock screen"
+    timeout: 10000
+- tapOn: "Needs you"
+- extendedWaitUntil:
+    notVisible:
+      checked: true
+      below: "On this phone, for every computer."
+      above: "Lock screen"
+    timeout: 10000
