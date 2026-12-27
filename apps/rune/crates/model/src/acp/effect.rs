@@ -273,8 +273,13 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
     },
-    /// Delete the files the app staged for the session (pasted images).
-    DeleteSessionTempFiles { session_id: String },
+    /// Delete the files the app staged for the session (pasted images), except
+    /// the ones a prompt that still waits links (`queued`, as `file://` URIs).
+    DeleteSessionTempFiles {
+        session_id: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        queued: Vec<String>,
+    },
     /// Send the user's answer to a prompt; hand a refusal back as
     /// `Event::AnswerFailed`.
     Answer(Answer),

@@ -388,7 +388,11 @@ fn sent_temp_files_stay_for_the_turn_and_go_when_the_session_closes() {
     s.composer_send(&host);
     assert!(staged(&s, &host).is_empty(), "sent");
     assert!(path.exists(), "the agent reads it during the turn");
-    assert!(s.run_agent_command(model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-1".into() }).is_none());
+    let close = |queued| model::acp::Effect::DeleteSessionTempFiles { session_id: "chat-1".into(), queued };
+    let link = ui::composer::file_url(path.to_str().expect("utf-8"));
+    assert!(s.run_agent_command(close(vec![link])).is_none());
+    assert!(path.exists(), "a prompt that still waits links it");
+    assert!(s.run_agent_command(close(Vec::new())).is_none());
     assert!(!path.exists(), "closing the session deletes it");
     assert!(s.session.composer.attach.session_temps.is_empty());
 }

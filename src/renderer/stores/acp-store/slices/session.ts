@@ -157,7 +157,7 @@ import {
 } from '../types'
 import { authenticatedAgents, evictAgentForTransport, withAuthRetry } from './agent'
 import { flushNextQueuedPrompt, runPromptTurn } from './prompt'
-import { forgetParkedSteers } from './prompt-steer'
+import { forgetParkedSteers, queuedFileUris } from './prompt-steer'
 import { loadFreshSourcePayload } from './switch-seam'
 import {
   dropSessionBookkeeping,
@@ -2805,8 +2805,9 @@ export const createSessionSlice: StateCreator<AcpState, [], [], SessionSliceStat
     flushCoalescedSync()
     invalidateSessionReopen(e.sessionId)
     // Reclaim app-owned temp files staged for this session (e.g. agent
-    // disconnected) so they do not linger in the OS temp dir.
-    void deleteSessionTempFiles(e.sessionId)
+    // disconnected) so they do not linger in the OS temp dir. The queue outlives
+    // this close, so the files its prompts link stay for the next agent (#3652).
+    void deleteSessionTempFiles(e.sessionId, queuedFileUris(get(), e.sessionId))
     if (ephemeralSessionIds.has(e.sessionId)) {
       const hasContent = (get().messages[e.sessionId]?.length ?? 0) > 0
       if (!hasContent) {

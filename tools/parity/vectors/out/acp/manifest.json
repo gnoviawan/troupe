@@ -27,7 +27,7 @@
         "src/renderer/stores/acp-store/model-catalog.ts": "26e2e5288c84945e77daba0f08fc419050d2e1bc",
         "src/renderer/stores/acp-reuse-keys.ts": "c1a2366a2d0a8bb686a4f3f937af608265c68d3f",
         "src/renderer/lib/command-engine.ts": "5d24fa3171ec8494bb1c48193f2d87568b13bf29",
-        "src/renderer/stores/acp-store/slices/session.ts": "49f9130b803fe51613e161a1dcf774a06611c2f2",
+        "src/renderer/stores/acp-store/slices/session.ts": "3726342842ceaff310be785d065008ca8e874e0c",
         "src/renderer/stores/acp-store/slices/import-sessions.ts": "154ca3fb722c5a7edd86d883b335f2d530e963c7",
         "src/renderer/components/chat/subagent-strip.ts": "b841236df77afe4387652e95df35d84eec3e7238",
         "src/renderer/components/chat/tool-call-summary.ts": "285bb168f1d46d156b165a69e77e1c8e767b35a2",
@@ -651,7 +651,8 @@
         "a_remote_prompt_repeating_an_older_one_after_a_steer_is_kept",
         "an_echo_of_the_same_turn_after_a_steer_adds_nothing",
         "a_steer_for_an_unknown_session_is_dropped",
-        "session_info_notice_details"
+        "session_info_notice_details",
+        "session_closed_keeps_the_files_a_queued_prompt_links"
       ]
     }
   }

@@ -288160,5 +288160,371 @@
     }
    }
   ]
+ },
+ {
+  "store": "acp",
+  "name": "session_closed_keeps_the_files_a_queued_prompt_links",
+  "context": {
+   "openChatTabs": [
+    "s1"
+   ]
+  },
+  "initial": {
+   "sessions": {
+    "s1": {
+     "id": "s1",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "error",
+     "title": null,
+     "activeTurn": true,
+     "openTurnId": "seed-turn",
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": "crashed",
+     "createdAt": 1
+    },
+    "s9": {
+     "id": "s9",
+     "agentId": "agent-1",
+     "cwd": "/work",
+     "projectId": "p1",
+     "status": "active",
+     "title": null,
+     "activeTurn": true,
+     "openTurnId": "seed-turn",
+     "modes": null,
+     "models": null,
+     "configOptions": [],
+     "lastError": "crashed",
+     "createdAt": 1
+    }
+   },
+   "messages": {
+    "s1": [
+     {
+      "id": "u1",
+      "role": "user",
+      "blocks": [
+       {
+        "type": "text",
+        "text": "hi"
+       }
+      ],
+      "streaming": false,
+      "timestamp": 1,
+      "seq": 1
+     }
+    ],
+    "s9": []
+   },
+   "toolCalls": {
+    "s1": [
+     {
+      "toolCallId": "tc-1",
+      "title": "Read",
+      "status": "completed",
+      "seq": 2
+     }
+    ]
+   },
+   "plans": {
+    "s1": [
+     {
+      "content": "step",
+      "status": "pending",
+      "priority": "medium"
+     }
+    ]
+   },
+   "commands": {
+    "s1": [
+     {
+      "name": "help",
+      "description": "Help"
+     }
+    ]
+   },
+   "commandsSeq": {
+    "s1": {
+     "logEpoch": "e1",
+     "seq": 3
+    }
+   },
+   "sessionUsage": {
+    "s1": {
+     "used": 10,
+     "size": 100,
+     "baselineUsed": 0,
+     "source": "acp"
+    }
+   },
+   "sessionIndex": [],
+   "pendingPermissions": {
+    "perm-s1": {
+     "requestId": "perm-s1",
+     "agentId": "agent-1",
+     "sessionId": "s1",
+     "options": [],
+     "toolCall": null
+    },
+    "perm-s9": {
+     "requestId": "perm-s9",
+     "agentId": "agent-1",
+     "sessionId": "s9",
+     "options": [],
+     "toolCall": null
+    }
+   },
+   "pendingQuestions": {
+    "q-s1": {
+     "questionId": "q-s1",
+     "agentId": "agent-1",
+     "sessionId": "s1",
+     "question": "q",
+     "options": []
+    },
+    "q-s9": {
+     "questionId": "q-s9",
+     "agentId": "agent-1",
+     "sessionId": "s9",
+     "question": "q",
+     "options": []
+    }
+   },
+   "pendingElicitations": {},
+   "pendingBrowserConsents": {},
+   "agentStatus": {},
+   "turnEndNotices": {},
+   "promptQueues": {
+    "s1": [
+     {
+      "id": "q1",
+      "createdAt": 1,
+      "blocks": [
+       {
+        "type": "text",
+        "text": "look"
+       },
+       {
+        "type": "resource_link",
+        "name": "a b.png",
+        "uri": "file:///tmp/a%20b.png"
+       }
+      ]
+     }
+    ]
+   },
+   "suppressQueueFlush": {},
+   "agentOptionsCache": {},
+   "configToLiveAgent": {},
+   "activeSessionId": null,
+   "preparedSessions": {
+    "prep-a": "s1",
+    "prep-b": "s9"
+   },
+   "agentSwitches": {
+    "s1": []
+   },
+   "agents": {},
+   "pendingSignIn": {},
+   "autoOpenBrowserUrl": {},
+   "launchingSessionIds": {},
+   "discoveredSessions": {},
+   "book": {
+    "seq": 67200,
+    "historyWatermarks": {},
+    "mcpSharedSync": true
+   }
+  },
+  "steps": [
+   {
+    "event": {
+     "action": "_onSessionClosed",
+     "args": [
+      {
+       "agentId": "agent-1",
+       "sessionId": "s1",
+       "reason": "closed"
+      }
+     ]
+    },
+    "ids": [],
+    "effects": [
+     {
+      "kind": "deleteSessionTempFiles",
+      "sessionId": "s1",
+      "queued": [
+       "file:///tmp/a%20b.png"
+      ]
+     },
+     {
+      "kind": "persistSession",
+      "sessionId": "s1"
+     },
+     {
+      "kind": "refreshSessionIndex"
+     }
+    ],
+    "state": {
+     "sessions": {
+      "s1": {
+       "id": "s1",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "error",
+       "title": null,
+       "activeTurn": false,
+       "openTurnId": null,
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "crashed",
+       "createdAt": 1,
+       "replaying": null
+      },
+      "s9": {
+       "id": "s9",
+       "agentId": "agent-1",
+       "cwd": "/work",
+       "projectId": "p1",
+       "status": "active",
+       "title": null,
+       "activeTurn": true,
+       "openTurnId": "seed-turn",
+       "modes": null,
+       "models": null,
+       "configOptions": [],
+       "lastError": "crashed",
+       "createdAt": 1
+      }
+     },
+     "messages": {
+      "s1": [
+       {
+        "id": "u1",
+        "role": "user",
+        "blocks": [
+         {
+          "type": "text",
+          "text": "hi"
+         }
+        ],
+        "streaming": false,
+        "timestamp": 1,
+        "seq": 1
+       }
+      ],
+      "s9": []
+     },
+     "toolCalls": {
+      "s1": [
+       {
+        "toolCallId": "tc-1",
+        "title": "Read",
+        "status": "completed",
+        "seq": 2
+       }
+      ]
+     },
+     "plans": {
+      "s1": [
+       {
+        "content": "step",
+        "status": "pending",
+        "priority": "medium"
+       }
+      ]
+     },
+     "commands": {
+      "s1": [
+       {
+        "name": "help",
+        "description": "Help"
+       }
+      ]
+     },
+     "commandsSeq": {
+      "s1": {
+       "logEpoch": "e1",
+       "seq": 3
+      }
+     },
+     "sessionUsage": {
+      "s1": {
+       "used": 10,
+       "size": 100,
+       "baselineUsed": 0,
+       "source": "acp"
+      }
+     },
+     "sessionIndex": [],
+     "pendingPermissions": {
+      "perm-s9": {
+       "requestId": "perm-s9",
+       "agentId": "agent-1",
+       "sessionId": "s9",
+       "options": [],
+       "toolCall": null
+      }
+     },
+     "pendingQuestions": {
+      "q-s9": {
+       "questionId": "q-s9",
+       "agentId": "agent-1",
+       "sessionId": "s9",
+       "question": "q",
+       "options": []
+      }
+     },
+     "pendingElicitations": {},
+     "pendingBrowserConsents": {},
+     "agentStatus": {},
+     "turnEndNotices": {},
+     "promptQueues": {
+      "s1": [
+       {
+        "id": "q1",
+        "createdAt": 1,
+        "blocks": [
+         {
+          "type": "text",
+          "text": "look"
+         },
+         {
+          "type": "resource_link",
+          "name": "a b.png",
+          "uri": "file:///tmp/a%20b.png"
+         }
+        ]
+       }
+      ]
+     },
+     "suppressQueueFlush": {},
+     "agentOptionsCache": {},
+     "configToLiveAgent": {},
+     "activeSessionId": null,
+     "preparedSessions": {
+      "prep-b": "s9"
+     },
+     "agentSwitches": {
+      "s1": []
+     },
+     "agents": {},
+     "pendingSignIn": {},
+     "autoOpenBrowserUrl": {},
+     "launchingSessionIds": {},
+     "discoveredSessions": {},
+     "book": {
+      "seq": 67200,
+      "historyWatermarks": {},
+      "mcpSharedSync": true
+     }
+    }
+   }
+  ]
  }
 ]
