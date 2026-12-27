@@ -12,6 +12,7 @@ import dev.usetroupe.android.feature.chat.work.Handoff
 import dev.usetroupe.android.feature.chat.work.HandoffMessage
 import dev.usetroupe.android.feature.chat.work.WorkToolCall
 import dev.usetroupe.android.session.HostWorkspace
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -26,23 +27,23 @@ private const val TAIL = 200
 internal const val MENTION_READ_MS = 8_000L
 
 /** [prompt] with what was said in the chats it names, read from the computer now. */
-internal suspend fun HostWorkspace.withMentionedChats(prompt: OutgoingPrompt): OutgoingPrompt {
+internal suspend fun HostWorkspace.withMentionedChats(prompt: OutgoingPrompt, compute: CoroutineDispatcher = Dispatchers.Default): OutgoingPrompt {
     val chats = prompt.chatsToRead
     if (chats.isEmpty()) return prompt
-    return prompt.withChats(chatContexts(chats) { withTimeoutOrNull(MENTION_READ_MS) { read(it) } })
+    return prompt.withChats(chatContexts(chats) { withTimeoutOrNull(MENTION_READ_MS) { read(it, compute) } })
 }
 
 /**
  * [chat] as the agent reads it (`readConversationTranscript`). A chat that switched agents is several
  * sessions for the computer, each counting its events from 1, so each one's go after those before it.
  */
-private suspend fun HostWorkspace.read(chat: PromptToken.Conversation): MentionedChat? {
+private suspend fun HostWorkspace.read(chat: PromptToken.Conversation, compute: CoroutineDispatcher): MentionedChat? {
     val row = chats.value.firstOrNull { it.id.value == chat.sessionId }
     val sessions = row?.chainIds?.ifEmpty { null } ?: listOf(SessionId(chat.sessionId))
     val parts = coroutineScope { sessions.map { async { chatTail(it, TAIL) } }.awaitAll() }
     if (parts.all { it == null }) return null
     val agent = agentEntries.value.firstOrNull { it.configId == row?.agentConfigId }?.name
-    return withContext(Dispatchers.Default) {
+    return withContext(compute) {
         val messages = ArrayList<HandoffMessage>()
         val calls = ArrayList<WorkToolCall>()
         var before = 0L

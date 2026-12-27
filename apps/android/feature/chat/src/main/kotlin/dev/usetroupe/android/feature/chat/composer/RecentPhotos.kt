@@ -109,10 +109,12 @@ internal fun rememberRecentPhotos(visible: Boolean, onAssist: (AssistEvent) -> U
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val assist by rememberUpdatedState(onAssist)
-    var photos by remember { mutableStateOf<RecentPhotos>(RecentPhotos.Loading) }
     var reads by remember { mutableIntStateOf(0) }
     var explained by remember { mutableStateOf(false) }
     var blocked by rememberSaveable { mutableStateOf(false) }
+    var photos by remember {
+        mutableStateOf<RecentPhotos>(if (photoAccess(context) == PhotoAccess.None) RecentPhotos.NeedsAccess(blocked) else RecentPhotos.Loading)
+    }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         // Android tells it apart only like this: no reason to explain before nor after means that nobody was asked.
         blocked = photoAccess(context) == PhotoAccess.None && !explained && !explainsPhotos(context)

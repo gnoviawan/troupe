@@ -106,10 +106,11 @@ private fun FirstView(
     onAssist: (AssistEvent) -> Unit,
 ) {
     val photos = recent.photos
-    if (photos is RecentPhotos.Shown) {
-        PhotoStrip(photos, attached, enabled, onCamera = { onPick(AttachSource.Camera) }, onPhoto = recent.toggle, onMore = recent.allow)
-    } else {
+    if (photos is RecentPhotos.NeedsAccess) {
         SheetRow("Take a photo", icon = TroupeIcons.Camera, enabled = enabled, onClick = { onPick(AttachSource.Camera) }, modifier = Modifier.testTag("attach-camera"))
+    } else {
+        val shown = photos as? RecentPhotos.Shown ?: RecentPhotos.Shown(emptyList())
+        PhotoStrip(shown, attached, enabled, onCamera = { onPick(AttachSource.Camera) }, onPhoto = recent.toggle, onMore = recent.allow)
     }
     SheetRow("Photos", icon = TroupeIcons.ImageIcon, enabled = enabled, onClick = { onPick(AttachSource.Photo) }, modifier = Modifier.testTag("attach-photo"))
     if (photos is RecentPhotos.NeedsAccess) {

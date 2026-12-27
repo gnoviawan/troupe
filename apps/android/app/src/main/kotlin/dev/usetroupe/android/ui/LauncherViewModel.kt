@@ -45,6 +45,8 @@ import dev.usetroupe.android.feature.projects.shell.rowTime
 import dev.usetroupe.android.session.HostWorkspace
 import dev.usetroupe.android.session.LinkState
 import dev.usetroupe.android.session.SessionPort
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
@@ -147,6 +149,8 @@ class LauncherViewModel(
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
+    /** Where the chats a first message names are put into words. */
+    private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
 
@@ -419,7 +423,7 @@ class LauncherViewModel(
                     return@launch failed(start, restore, made.worktreeError(), ws, l.copy(place = place), next)
                 }
             }
-            val sent = ws.withMentionedChats(prompt)
+            val sent = ws.withMentionedChats(prompt, compute)
             val result = ws.newChat(
                 project,
                 entry,

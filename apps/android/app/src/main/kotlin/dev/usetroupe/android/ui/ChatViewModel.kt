@@ -1139,7 +1139,7 @@ class ChatViewModel(
         if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
             val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
-            submit(ws, id, agent, ws.withMentionedChats(prompt), restore, turnId)
+            submit(ws, id, agent, ws.withMentionedChats(prompt, compute), restore, turnId)
         }
     }
 
@@ -1152,7 +1152,7 @@ class ChatViewModel(
         if (ahead == null && prompt.chatsToRead.isEmpty()) return send(prompt)
         reading = viewModelScope.launch {
             ahead?.join()
-            send(ws.withMentionedChats(prompt))
+            send(ws.withMentionedChats(prompt, compute))
         }
     }
 
