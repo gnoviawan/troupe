@@ -26,6 +26,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /pair`                          | Gets a fresh pairing link on `http://10.0.2.2:8188`               |
      | `POST /chats/create?prompt=P&project=ID&subdir=D` | Makes a chat in project ID (alpha-app without one) whose first prompt is P; `subdir=composer-row-e2e` gives it the fake's modes, model and effort options. A turn still running after 5 s, such as one waiting on a permission, keeps running |
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
+     | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
