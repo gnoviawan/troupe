@@ -112,11 +112,11 @@ private fun closed(points: List<Offset>): Path = Path().apply {
 private class RadarSpace(val centre: Offset, val reach: Float, val words: List<TextLayoutResult>, val names: List<Rect>, val height: Int)
 
 /** Fits a radar and its names in a width. It holds the last one. */
-private class RadarRoom(private val measurer: TextMeasurer, private val style: TextStyle, private val density: Density, private val places: List<String>) {
+private class RadarRoom(private val measurer: TextMeasurer, private val style: TextStyle, private val screen: Density, private val places: List<String>) {
     private var last: Pair<Int, RadarSpace>? = null
 
     fun at(width: Int): RadarSpace =
-        last?.takeIf { it.first == width }?.second ?: with(density) { space(width) }.also { last = width to it }
+        last?.takeIf { it.first == width }?.second ?: with(screen) { space(width) }.also { last = width to it }
 
     private fun Density.space(width: Int): RadarSpace {
         val gap = 14.dp.toPx()
@@ -129,7 +129,7 @@ private class RadarRoom(private val measurer: TextMeasurer, private val style: T
                 overflow = TextOverflow.Ellipsis,
                 maxLines = 2,
                 constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
-                density = density,
+                density = screen,
             )
         }
         val reach = min(width / 2f - gap - words.maxOf { it.size.width }, 88.dp.toPx()).coerceAtLeast(16.dp.toPx())

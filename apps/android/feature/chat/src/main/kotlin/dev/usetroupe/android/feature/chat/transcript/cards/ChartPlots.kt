@@ -55,8 +55,8 @@ internal fun PlacesPlot(chart: Chart.Places) {
         onDrag = { point, plot -> picked = placeAt(point.x, plot) },
         modifier = Modifier.semantics {
             contentDescription = words
+            if (at != null) stateDescription = placeWords(chart.places, chart.series, at)
             if (chart.places.size > SPOKEN_PLACES) {
-                stateDescription = at?.let { placeWords(chart.places, chart.series, it) } ?: "No place picked"
                 progressBarRangeInfo = ProgressBarRangeInfo((at ?: 0).toFloat(), 0f..chart.places.lastIndex.toFloat(), chart.places.size - 2)
                 setProgress { to ->
                     picked = to.roundToInt().coerceIn(chart.places.indices)
@@ -179,8 +179,8 @@ internal fun ScatterPlot(chart: Chart.Scatter) {
         onDrag = { point, plot -> nearest(point, plot)?.let { picked = it } },
         modifier = Modifier.semantics {
             contentDescription = words
+            if (shown != null) stateDescription = dotWords(chart, shown.first, shown.second)
             if (all.size > SPOKEN_PLACES) {
-                stateDescription = shown?.let { (set, dot) -> dotWords(chart, set, dot) } ?: "No point picked"
                 progressBarRangeInfo = ProgressBarRangeInfo((picked ?: 0).toFloat(), 0f..all.lastIndex.toFloat(), all.size - 2)
                 setProgress { to ->
                     picked = to.roundToInt().coerceIn(all.indices)

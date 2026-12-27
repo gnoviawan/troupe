@@ -110,7 +110,7 @@ private class AxisSpace(val plot: Rect, val words: List<AxisWord>, val height: I
 private class AxisWords(
     private val measurer: TextMeasurer,
     private val style: TextStyle,
-    private val density: Density,
+    private val screen: Density,
     private val up: Scale,
     private val under: Under,
     private val height: Dp,
@@ -118,9 +118,9 @@ private class AxisWords(
     private var last: Pair<Int, AxisSpace>? = null
 
     fun at(width: Int): AxisSpace =
-        last?.takeIf { it.first == width }?.second ?: with(density) { space(width) }.also { last = width to it }
+        last?.takeIf { it.first == width }?.second ?: with(screen) { space(width) }.also { last = width to it }
 
-    private fun line(words: String): TextLayoutResult = measurer.measure(words, style, softWrap = false, maxLines = 1, density = density)
+    private fun line(words: String): TextLayoutResult = measurer.measure(words, style, softWrap = false, maxLines = 1, density = screen)
 
     private fun Density.space(width: Int): AxisSpace {
         val numbers = up.ticks.map { line(chartText(it)) }
@@ -161,7 +161,7 @@ private class AxisWords(
                 softWrap = steps.wraps,
                 maxLines = if (steps.wraps) 2 else 1,
                 constraints = Constraints(maxWidth = room.toInt().coerceAtLeast(1)),
-                density = density,
+                density = screen,
             )
             val left = plot.left + (n + 0.5f) * band - words.size.width / 2f
             // The last of a thinned axis can stand for places that are not there.

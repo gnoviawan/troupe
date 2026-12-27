@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -202,9 +203,13 @@ tiles = SnippetCardBlock([SnippetCardItem("x", IconText(Icon("sun"), "info", "m"
     fun `a tap on a chart shows the value and a second one hides it`() {
         shows("""root = LineChart(["Mon", "Tue", "Wed"], [Series("Up", [3, 5, 2]), Series("Down", [1, 2, 4])])""")
         val chart = rule.onNode(value("Tue: Up 5, Down 2"))
-        chart.performTouchInput { click(center) }
+        fun said() = chart.fetchSemanticsNode().config.getOrElseNullable(SemanticsProperties.StateDescription) { null }
+        chart.performTouchInput { click(Offset(width * 0.95f, height * 0.4f)) }
         rule.waitForIdle()
-        assertTrue(rule.onAllNodes(value("Tue: Up 5, Down 2") and SemanticsMatcher.keyIsDefined(SemanticsActions.OnClick)).fetchSemanticsNodes().size <= 1)
+        assertEquals("Wed: Up 2, Down 4", said())
+        chart.performTouchInput { click(Offset(width * 0.95f, height * 0.4f)) }
+        rule.waitForIdle()
+        assertEquals(null, said())
     }
 
     @Test
