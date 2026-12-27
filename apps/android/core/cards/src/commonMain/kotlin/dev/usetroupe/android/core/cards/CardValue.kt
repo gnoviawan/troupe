@@ -2,33 +2,22 @@ package dev.usetroupe.android.core.cards
 
 import dev.usetroupe.android.core.cards.lang.Node
 import dev.usetroupe.android.core.cards.lang.jsNumberText
-import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import kotlinx.serialization.descriptors.PrimitiveKind
-import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
-import kotlinx.serialization.descriptors.SerialDescriptor
-import kotlinx.serialization.encoding.Decoder
-import kotlinx.serialization.encoding.Encoder
 import kotlin.math.abs
 import kotlin.math.truncate
 
 /** What a prop, a `$name` or a tool's answer holds. */
-@Serializable
+@Serializable(FlatValueSerializer::class)
 sealed interface CardValue {
-    @Serializable
-    @SerialName("null")
     data object Null : CardValue
 
-    @Serializable
-    @SerialName("bool")
     data class Bool(val value: Boolean) : CardValue
 
     /** Zero equals minus zero, and not-a-number equals itself, so equal cards compare equal. */
-    @Serializable
-    @SerialName("num")
-    class Num(@Serializable(NumberSerializer::class) val value: Double) : CardValue {
+    @Serializable(NumberSerializer::class)
+    class Num(val value: Double) : CardValue {
         override fun equals(other: Any?): Boolean =
             other is Num && (value == other.value || (value.isNaN() && other.value.isNaN()))
 
@@ -37,50 +26,34 @@ sealed interface CardValue {
         override fun toString(): String = "Num($value)"
     }
 
-    @Serializable
-    @SerialName("text")
     data class Text(val value: String) : CardValue
 
-    @Serializable
-    @SerialName("list")
     data class Items(val items: List<CardValue>) : CardValue {
-        @Transient
         internal val levels: Int = 1 + depthOf(items)
 
-        @Transient
         internal val size: Int = weightOf(items)
     }
 
     /** An object. Its fields keep the order they were written in. */
-    @Serializable
-    @SerialName("map")
     data class Fields(val fields: Map<String, CardValue>) : CardValue {
         operator fun get(name: String): CardValue? = fields[name]
 
-        @Transient
         internal val levels: Int = 1 + depthOf(fields.values)
 
-        @Transient
         internal val size: Int = weightOf(fields.values)
     }
 
     /** A prop that reads and writes the program's `$name`. [CardPage.state] has its value. */
-    @Serializable
-    @SerialName("bind")
     data class Bind(val name: String) : CardValue
 
     /** An expression that was left as it is, because nothing asks for its value. It shows nothing. */
     @ConsistentCopyVisibility
-    @Serializable
-    @SerialName("unresolved")
     data class Unresolved internal constructor(internal val node: Node) : CardValue
 
     companion object
 }
 
 /** A component to draw: its name on the card's list and its props by name. */
-@Serializable
-@SerialName("element")
 data class CardElement(
     val name: String,
     val props: Map<String, CardValue>,
@@ -93,17 +66,25 @@ data class CardElement(
 ) : CardValue {
     operator fun get(prop: String): CardValue? = props[prop]
 
-    @Transient
     internal val levels: Int = 1 + depthOf(props.values)
 
-    @Transient
     internal val size: Int = weightOf(props.values)
 }
 
 /** What an action prop holds: the steps a press runs, in order. */
 @Serializable
 @SerialName("plan")
-data class CardPlan(val steps: List<CardStep>) : CardValue
+data class CardPlan(val steps: List<CardStep>) : CardValue {
+    /** What a step holds is stored inside it, and not flat, so each plan in a plan counts as many levels. */
+    @Transient
+    internal val levels: Int = 6 + depthOf(steps.flatMap(::valuesOf))
+}
+
+private fun valuesOf(step: CardStep): Collection<CardValue> = when (step) {
+    is CardStep.ToAssistant -> listOfNotNull(step.context)
+    is CardStep.Custom -> step.params.values
+    else -> emptyList()
+}
 
 @Serializable
 sealed interface CardStep {
@@ -125,7 +106,10 @@ sealed interface CardStep {
     @ConsistentCopyVisibility
     @Serializable
     @SerialName("set")
-    data class Set internal constructor(val target: String, internal val value: Node) : CardStep
+    data class Set internal constructor(
+        val target: String,
+        @Serializable(FlatNodeSerializer::class) internal val value: Node,
+    ) : CardStep
 
     @Serializable
     @SerialName("reset")
@@ -150,6 +134,7 @@ internal val CardValue.depth: Int
         is CardValue.Items -> levels
         is CardValue.Fields -> levels
         is CardElement -> levels
+        is CardPlan -> levels
         else -> 0
     }
 
@@ -176,12 +161,3 @@ private fun weightOf(values: Iterable<CardValue>): Int {
 }
 
 internal fun Double.isWhole(): Boolean = truncate(this) == this && abs(this) < 9_007_199_254_740_992.0
-
-/** As text, since JSON has no word for a number that is not finite. */
-internal object NumberSerializer : KSerializer<Double> {
-    override val descriptor: SerialDescriptor = PrimitiveSerialDescriptor("CardNumber", PrimitiveKind.STRING)
-
-    override fun serialize(encoder: Encoder, value: Double) = encoder.encodeString(value.toString())
-
-    override fun deserialize(decoder: Decoder): Double = decoder.decodeString().toDouble()
-}

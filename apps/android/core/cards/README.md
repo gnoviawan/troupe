@@ -88,12 +88,13 @@ Of the published fixtures these are not run, because a card never does what they
 
 ## Limits
 
-An agent's text never throws, hangs or overflows the stack: the tests open hostile programs on a thread with 512 KB. What passes a limit is left out, and `page.problems` says so.
+An agent's text never throws, hangs or overflows the stack: the tests open hostile programs on a thread with 512 KB, the least a thread has on iOS, and there a debug build needs the most. The deepest known sample nests about 50 levels. What passes a limit is left out, and `page.problems` says so.
 
 | What | Limit |
 | --- | --- |
 | Program | 64 KB |
-| Nesting | 200 levels |
+| Nesting of the program, names followed | 100 levels |
+| Nesting of a value | 64 levels |
 | Components after names are put in | 200,000 |
 | Steps of one evaluation | 1,000,000 |
 | One value | 1,000,000 parts, or 1,000,000 characters |

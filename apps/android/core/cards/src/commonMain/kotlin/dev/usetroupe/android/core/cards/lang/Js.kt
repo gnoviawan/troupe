@@ -182,7 +182,7 @@ internal fun placeOf(text: String): Int? {
 }
 
 /** How deep a value may nest. A deeper one is dropped, so that no walk over a value can run out of stack. */
-internal const val MAX_LEVELS = 128
+internal const val MAX_LEVELS = 64
 
 /** From JSON. What nests too deep is null. */
 internal fun CardValue.Companion.of(json: JsonElement, levels: Int = MAX_LEVELS): CardValue = when (json) {
