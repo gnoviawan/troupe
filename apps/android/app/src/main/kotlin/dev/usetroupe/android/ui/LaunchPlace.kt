@@ -27,6 +27,8 @@ internal data class PlacePick(
     val proposedBranch: String = WorktreeApi.proposedBranch(),
     /** Kept when the computer did not answer, so Retry gets the worktree it may have made and not a second one. */
     val createId: String = WorktreeApi.newCommandId(),
+    /** The user chose this since the last Send. */
+    val picked: Boolean = false,
 )
 
 /** What the launcher shows of [pick] in a repository with [found]. */
