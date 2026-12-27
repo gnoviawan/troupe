@@ -2,7 +2,6 @@
 //! 72ab5a2d0 (#2508) (#3012).
 
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 use agent_client_protocol::schema::v1::{ListSessionsResponse, ResumeSessionResponse, SessionInfo};
 use agent_client_protocol::{Error, ErrorCode};
@@ -43,82 +42,79 @@ struct Folders {
     _base: tempfile::TempDir,
 }
 
-/// Made once: git takes most of the time.
-fn folders() -> &'static Folders {
-    static FOLDERS: OnceLock<Folders> = OnceLock::new();
-    FOLDERS.get_or_init(|| {
-        let temp = tempfile::tempdir().expect("a folder");
-        let base = std::fs::canonicalize(temp.path()).expect("its path");
-        let base = PathBuf::from(
-            crate::path_validation::strip_verbatim_prefix(&base.to_string_lossy()).as_ref(),
-        );
-        let quick_root = base.join("quick-chats");
-        let repo = base.join("repo");
-        init_git_repo(&repo);
-        let worktree = |at: &Path, branch: &str| {
-            std::fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
-            let at = at.to_str().expect("a path");
-            run_git_checked(&repo, &["worktree", "add", "-b", branch, at]);
-        };
-        // Beside the repository, in it, in the quick chats, and one that goes.
-        worktree(&base.join("wt é"), "wt");
-        worktree(&repo.join(".worktrees").join("inner"), "inner");
-        worktree(&quick_root.join("chat-abc"), "quick");
-        worktree(&base.join("gone"), "gone");
-        std::fs::remove_dir_all(base.join("gone")).expect("it goes");
-        for dir in [
-            repo.join("sub"),
-            base.join("wt é").join("sub"),
-            base.join("plain"),
-        ] {
-            std::fs::create_dir_all(dir).expect("a folder");
-        }
-        let other = base.join("other");
-        init_git_repo(&other);
-        init_git_repo(&repo.join("vendor"));
+/// Made once for all cases: git takes most of the time.
+fn make_folders() -> Folders {
+    let temp = tempfile::tempdir().expect("a folder");
+    let base = std::fs::canonicalize(temp.path()).expect("its path");
+    let base = PathBuf::from(
+        crate::path_validation::strip_verbatim_prefix(&base.to_string_lossy()).as_ref(),
+    );
+    let quick_root = base.join("quick-chats");
+    let repo = base.join("repo");
+    init_git_repo(&repo);
+    let worktree = |at: &Path, branch: &str| {
+        std::fs::create_dir_all(at.parent().expect("a parent")).expect("a folder");
+        let at = at.to_str().expect("a path");
+        run_git_checked(&repo, &["worktree", "add", "-b", branch, at]);
+    };
+    // Beside the repository, in it, in the quick chats, and one that goes.
+    worktree(&base.join("wt é"), "wt");
+    worktree(&repo.join(".worktrees").join("inner"), "inner");
+    worktree(&quick_root.join("chat-abc"), "quick");
+    worktree(&base.join("gone"), "gone");
+    std::fs::remove_dir_all(base.join("gone")).expect("it goes");
+    for dir in [
+        repo.join("sub"),
+        base.join("wt é").join("sub"),
+        base.join("plain"),
+    ] {
+        std::fs::create_dir_all(dir).expect("a folder");
+    }
+    let other = base.join("other");
+    init_git_repo(&other);
+    init_git_repo(&repo.join("vendor"));
 
-        let name = |path: PathBuf| path.to_string_lossy().into_owned();
-        let mut all = Vec::new();
-        let mut add = |path: String, kind: Kind, same: usize| all.push(Folder { path, kind, same });
-        add(name(repo.clone()), Kind::Ours, 0);
-        add(name(repo.join("sub")), Kind::Ours, 1);
-        add(name(base.join("wt é")), Kind::Ours, 2);
-        add(name(base.join("wt é").join("sub")), Kind::Ours, 3);
-        add(name(repo.join(".worktrees").join("inner")), Kind::Ours, 4);
-        add(format!("{}/", name(repo.clone())), Kind::Ours, 0);
-        add(format!("{}/", name(base.join("wt é"))), Kind::Ours, 2);
-        #[cfg(unix)]
-        for (link, to, same) in [
-            ("link-repo", repo.clone(), 0),
-            ("link-wt", base.join("wt é"), 2),
-        ] {
-            std::os::unix::fs::symlink(to, base.join(link)).expect("a link");
-            add(name(base.join(link)), Kind::Ours, same);
-        }
-        let ours = all.len();
-        let mut add = |path: String, kind: Kind| {
-            // The last one is a detour to the worktree.
-            let same = if path.contains("..") {
-                2
-            } else {
-                100 + all.len()
-            };
-            all.push(Folder { path, kind, same });
+    let name = |path: PathBuf| path.to_string_lossy().into_owned();
+    let mut all = Vec::new();
+    let mut add = |path: String, kind: Kind, same: usize| all.push(Folder { path, kind, same });
+    add(name(repo.clone()), Kind::Ours, 0);
+    add(name(repo.join("sub")), Kind::Ours, 1);
+    add(name(base.join("wt é")), Kind::Ours, 2);
+    add(name(base.join("wt é").join("sub")), Kind::Ours, 3);
+    add(name(repo.join(".worktrees").join("inner")), Kind::Ours, 4);
+    add(format!("{}/", name(repo.clone())), Kind::Ours, 0);
+    add(format!("{}/", name(base.join("wt é"))), Kind::Ours, 2);
+    #[cfg(unix)]
+    for (link, to, same) in [
+        ("link-repo", repo.clone(), 0),
+        ("link-wt", base.join("wt é"), 2),
+    ] {
+        std::os::unix::fs::symlink(to, base.join(link)).expect("a link");
+        add(name(base.join(link)), Kind::Ours, same);
+    }
+    let ours = all.len();
+    let mut add = |path: String, kind: Kind| {
+        // The last one is a detour to the worktree.
+        let same = if path.contains("..") {
+            2
+        } else {
+            100 + all.len()
         };
-        add(name(other), Kind::Foreign);
-        add(name(repo.join("vendor")), Kind::Foreign);
-        add(name(base.join("plain")), Kind::Foreign);
-        add(name(quick_root.join("chat-abc")), Kind::Quick);
-        add(name(base.join("gone")), Kind::Gone);
-        add("wt é".to_string(), Kind::Unusable);
-        add(name(repo.join("..").join("wt é")), Kind::Unusable);
-        Folders {
-            all,
-            ours,
-            quick_root,
-            _base: temp,
-        }
-    })
+        all.push(Folder { path, kind, same });
+    };
+    add(name(other), Kind::Foreign);
+    add(name(repo.join("vendor")), Kind::Foreign);
+    add(name(base.join("plain")), Kind::Foreign);
+    add(name(quick_root.join("chat-abc")), Kind::Quick);
+    add(name(base.join("gone")), Kind::Gone);
+    add("wt é".to_string(), Kind::Unusable);
+    add(name(repo.join("..").join("wt é")), Kind::Unusable);
+    Folders {
+        all,
+        ours,
+        quick_root,
+        _base: temp,
+    }
 }
 
 /// How the agent refuses a folder.
@@ -158,10 +154,8 @@ struct Case {
     extra: Vec<usize>,
 }
 
-fn folder() -> impl Strategy<Value = usize> {
-    let any =
-        |count: fn() -> usize| any::<prop::sample::Index>().prop_map(move |at| at.index(count()));
-    prop_oneof![any(|| folders().all.len()), any(|| folders().ours)]
+fn folder(all: usize, ours: usize) -> impl Strategy<Value = usize> {
+    prop_oneof![0..all, 0..ours, ours..all]
 }
 
 fn refusal() -> impl Strategy<Value = Refusal> {
@@ -217,8 +211,10 @@ fn listing() -> impl Strategy<Value = Listing> {
         })
 }
 
-fn case() -> impl Strategy<Value = Case> {
-    let start = any::<prop::sample::Index>().prop_map(|at| at.index(folders().ours));
+fn case(folders: &Folders) -> impl Strategy<Value = Case> {
+    let (all, ours) = (folders.all.len(), folders.ours);
+    let folder = || folder(all, ours);
+    let start = 0..ours;
     let lie = prop::option::weighted(0.15, folder());
     (
         start,
@@ -239,8 +235,8 @@ fn case() -> impl Strategy<Value = Case> {
 }
 
 impl Case {
-    fn error(&self) -> Error {
-        let said = &folders().all[self.said].path;
+    fn error(&self, folders: &Folders) -> Error {
+        let said = &folders.all[self.said].path;
         let invalid = i32::from(ErrorCode::InvalidParams);
         match &self.refusal {
             Refusal::Moved { in_data, hint } => {
@@ -300,7 +296,7 @@ impl Case {
         }
     }
 
-    fn page(&self, cursor: Option<&str>) -> Result<ListSessionsResponse, Error> {
+    fn page(&self, folders: &Folders, cursor: Option<&str>) -> Result<ListSessionsResponse, Error> {
         let list = &self.listing;
         let page: usize = cursor.map_or(0, |cursor| cursor.parse().expect("a page of the agent"));
         if list.fails == Some(page) {
@@ -308,7 +304,7 @@ impl Case {
         }
         let mut chats = vec![SessionInfo::new(format!("other-{page}"), "/elsewhere")];
         if list.chat == Some(page) {
-            let said = &folders().all[self.said].path;
+            let said = &folders.all[self.said].path;
             let said = if list.padded {
                 format!(" {said} ")
             } else {
@@ -336,8 +332,8 @@ struct Run {
     root: Option<PathBuf>,
 }
 
-fn reopen(case: &Case) -> Run {
-    let all = &folders().all;
+fn reopen(folders: &Folders, case: &Case) -> Run {
+    let all = &folders.all;
     let extra: Vec<PathBuf> = case
         .extra
         .iter()
@@ -367,13 +363,13 @@ fn reopen(case: &Case) -> Run {
                 let answer = if there {
                     Ok(ResumeSessionResponse::new())
                 } else {
-                    Err(case.error())
+                    Err(case.error(folders))
                 };
                 async move { answer }
             },
             |cursor| {
                 pages += 1;
-                let page = case.page(cursor.as_deref());
+                let page = case.page(folders, cursor.as_deref());
                 async move { page }
             },
         ));
@@ -386,18 +382,22 @@ fn reopen(case: &Case) -> Run {
     }
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
-
-    /// The chat opens where the agent has it when that is a folder of the chat's own repository,
-    /// and the host keeps that folder. Otherwise nothing is opened, and the user reads why. The
-    /// agent is never asked for a folder of another repository, nor more than twice.
-    #[test]
-    fn a_moved_chat_opens_where_the_agent_has_it(case in case()) {
-        let _quick = crate::acp::quick_chat::set_quick_chat_root_for_test(&folders().quick_root);
-        let all = &folders().all;
+/// The chat opens where the agent has it when that is a folder of the chat's own repository,
+/// and the host keeps that folder. Otherwise nothing is opened, and the user reads why. The
+/// agent is never asked for a folder of another repository, nor more than twice.
+#[test]
+fn a_moved_chat_opens_where_the_agent_has_it() {
+    // Removed after the last case.
+    let folders = &make_folders();
+    let config = ProptestConfig {
+        cases: 256,
+        ..ProptestConfig::default()
+    };
+    proptest!(config, |(case in case(folders))| {
+        let _quick = crate::acp::quick_chat::set_quick_chat_root_for_test(&folders.quick_root);
+        let all = &folders.all;
         let (start, home, said) = (&all[case.start], &all[case.home], &all[case.said]);
-        let run = reopen(&case);
+        let run = reopen(folders, &case);
         let extra: Vec<PathBuf> = case.extra.iter().map(|at| PathBuf::from(&all[*at].path)).collect();
         prop_assert_eq!(&run.asked[0], &(start.path.clone(), extra.clone()));
 
@@ -407,7 +407,7 @@ proptest! {
             prop_assert_eq!(run.root, Some(PathBuf::from(&start.path)));
             return Ok(());
         }
-        let refused = Err(acp_err_wire_string(case.error()));
+        let refused = Err(acp_err_wire_string(case.error(folders)));
         let (learns, pages) = case.learns();
         prop_assert_eq!(run.pages, pages, "pages asked for");
         if learns && said.kind == Kind::Ours && said.same != start.same {
@@ -430,9 +430,11 @@ proptest! {
         prop_assert_eq!(run.root, None);
         if learns && said.kind == Kind::Gone {
             let error = run.result.expect_err("it can't open");
-            prop_assert!(error.contains("no longer exists") && error.contains(&said.path), "{}", error);
+            // The error names at most so much of it.
+            let named: String = said.path.chars().take(MAX_MISSING_PATH_DISPLAY_CHARS).collect();
+            prop_assert!(error.contains("no longer exists") && error.contains(&named), "{}", error);
         } else {
             prop_assert_eq!(run.result, refused);
         }
-    }
+    });
 }
