@@ -50,7 +50,8 @@ class WatchGoldenTest {
 
     @Test
     fun otherWatchesStayUnknown() {
-        for (label in Fixtures.frames(WATCHES).keys - V1.watches.toSet()) {
+        val typed = { label: String -> label in V1.watches || label.startsWith("chat_details.") }
+        for (label in Fixtures.frames(WATCHES).keys.filterNot(typed)) {
             assertTrue("ws-watch $label is not modelled", frame(label).decode() is WatchUpdate.Unknown)
         }
     }
