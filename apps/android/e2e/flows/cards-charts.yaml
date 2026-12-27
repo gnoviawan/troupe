@@ -1,0 +1,77 @@
+# R10: a reply with a card of charts and one of the standard list (the fake agent's
+# `[CARD:REPORT]`). A tap on the bars shows the values of that day, a pick turns the label in the
+# drawing, a tab shows its part, and a follow-up sends one message as the reader.
+# Pass screenshots: charts-card, charts-picked, charts-label-level, charts-report, charts-sent.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd
+
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CARD:REPORT] R10 week"
+- extendedWaitUntil:
+    visible: "That is all of it."
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- startRecording: R10-charts
+- scrollUntilVisible:
+    element: "Visitors"
+    direction: UP
+- scrollUntilVisible:
+    element: "(?s)Bar chart: New, Back\\..*Wed: New 22, Back 18.*"
+    direction: UP
+    centerElement: true
+- takeScreenshot: charts-card
+- tapOn: "(?s)Bar chart: New, Back\\..*"
+- waitForAnimationToEnd
+- takeScreenshot: charts-picked
+- scrollUntilVisible:
+    element: "Level"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Level"
+- waitForAnimationToEnd
+- takeScreenshot: charts-label-level
+
+- scrollUntilVisible:
+    element: "Steps"
+    direction: DOWN
+    centerElement: true
+- assertVisible: "login"
+- takeScreenshot: charts-report
+- tapOn: "Steps"
+- extendedWaitUntil:
+    visible: "Sign in"
+    timeout: 5000
+- assertNotVisible: "login"
+- scrollUntilVisible:
+    element: "\\[REPLY:40\\] Fix the login test"
+    direction: DOWN
+- tapOn: "\\[REPLY:40\\] Fix the login test"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Fix the login test.*"
+    timeout: 60000
+- takeScreenshot: charts-sent
+- stopRecording
+
+# The other flows read replies as they were.
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd
