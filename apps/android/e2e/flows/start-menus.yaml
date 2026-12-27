@@ -54,7 +54,7 @@ appId: ${APP_ID}
 - assertVisible: "Photo .*"
 - takeScreenshot: start-attached
 # What stays here waits in alpha-app's composer as its draft.
-- tapOn: "Remove c1-photo.jpg"
+- tapOn: "Remove c1-photo.*"
 - tapOn: "Agent prompt"
 - eraseText: 30
 - hideKeyboard

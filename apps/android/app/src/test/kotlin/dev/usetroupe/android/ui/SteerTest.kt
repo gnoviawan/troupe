@@ -22,6 +22,7 @@ import dev.usetroupe.android.feature.chat.composer.ReportedCost
 import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.work.ParentTurn
+import dev.usetroupe.android.feature.chat.work.StripStatus
 import dev.usetroupe.android.feature.chat.work.WorkTranscriptItem
 import dev.usetroupe.android.feature.chat.work.WorkingLine
 import dev.usetroupe.android.nav.InMemoryLastPlaceStore
@@ -175,6 +176,18 @@ class SteerTest {
         runCurrent()
         assertEquals(listOf("Fix the login", "Keep the old API"), chat.rows.map { (it as TranscriptRow.User).text })
         assertEquals(ThinkingStep.Replying, chat.vm.transcript.value.thinking?.step)
+    }
+
+    @Test
+    fun theStripCountsFromThePromptAndNotFromTheSteer() = runTest(main.dispatcher) {
+        val chat = Chat(this)
+        chat.ws.transcriptOf("c2").value = TranscriptModel(SessionId("c2"), hasOlder = false)
+            .then(1, WsEventType.UserPrompt, """"turnId":"t1","content":[{"type":"text","text":"Fix the login"}]""")
+            .then(2, WsEventType.MessageChunk, """"role":"agent","messageId":"m1","content":{"type":"text","text":"On it."}""")
+            .steered(5)
+            .then(6, WsEventType.MessageChunk, """"role":"agent","messageId":"m1","content":{"type":"text","text":"Keeping it."}""")
+        runCurrent()
+        assertEquals(StripStatus.Working("Working", sinceMs = 1_000), chat.vm.work.value.status)
     }
 
     @Test
