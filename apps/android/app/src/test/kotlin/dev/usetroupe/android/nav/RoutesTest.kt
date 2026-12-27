@@ -13,15 +13,48 @@ import org.junit.Test
 private val Home = Route.TabRoot(Tab.Chats)
 
 class RoutesTest {
-    private val all = listOf(
-        Route.Loading, Route.SignIn, Route.NoHosts, Home, Route.TabRoot(Tab.GitHub), Route.Search, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
-        Route.Chat("c1", screen = "new:t|1"), Route.Starting("new:t1", from = null), Route.Starting("new:t1", Route.Launcher("p|1")), Route.Starting("new:t1", Route.Launcher(null)),
-        Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
-        Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
-        Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
-        Route.GitDiff("x|y.ts", staged = false), Route.GitHistory, Route.Commit("c0ffee"), Route.CommitDiff("c0ffee", "docs/a|b.md"),
-        Route.GithubItem("pr", 128), Route.GithubItem("issue", 131), Route.GithubChecks(128),
+    /** What each screen is saved as: a stack that an earlier version saved must still open. */
+    private val saved = listOf(
+        Pin(Route.Loading, "loading", "Loading"),
+        Pin(Route.SignIn, "sign-in", "SignIn"),
+        Pin(Route.NoHosts, "no-hosts", "NoHosts"),
+        Pin(Route.TabRoot(Tab.Chats), "tab:Chats", "TabRoot(tab=Chats)", covered = true),
+        Pin(Route.TabRoot(Tab.Terminal), "tab:Terminal", "TabRoot(tab=Terminal)", covered = true),
+        Pin(Route.TabRoot(Tab.Files), "tab:Files", "TabRoot(tab=Files)", covered = true),
+        Pin(Route.TabRoot(Tab.GitHub), "tab:GitHub", "TabRoot(tab=GitHub)", covered = true),
+        Pin(Route.Search, "search", "Search", covered = true),
+        Pin(Route.Chat("c|1"), "chat:c|1", "Chat(chatId=c|1, screen=null)", covered = true, chat = "c|1"),
+        Pin(Route.Chat("c1", screen = "new:t|1"), "chat-on:c1|new%3At%7C1", "new:t|1", covered = true, chat = "c1"),
+        Pin(Route.Starting("new:t1", from = null), "starting:new%3At1|", "new:t1", covered = true, chat = "new:t1"),
+        Pin(Route.Starting("new:t1", Route.Launcher("p|1")), "starting:new%3At1|launcher%3Ap%7C1", "new:t1", covered = true, chat = "new:t1"),
+        Pin(Route.Starting("new:t1", Route.Launcher(null)), "starting:new%3At1|launcher%3A", "new:t1", covered = true, chat = "new:t1"),
+        Pin(Route.Launcher("p1"), "launcher:p1", "Launcher(projectId=p1)", covered = true),
+        Pin(Route.Launcher(null), "launcher:", "Launcher(projectId=null)", covered = true),
+        Pin(Route.AddHost, "add-host", "AddHost"),
+        Pin(Route.ScanQr, "scan-qr", "ScanQr"),
+        Pin(Route.PairingCode, "pairing-code", "PairingCode"),
+        Pin(Route.Paired, "paired", "Paired"),
+        Pin(Route.Settings, "settings", "Settings"),
+        Pin(Route.Computers, "computers", "Computers"),
+        Pin(Route.Subagent("c1", "termul-subagent:a|b"), "subagent:c1|termul-subagent%3Aa%7Cb", "Subagent(chatId=c1, toolCallId=termul-subagent:a|b)", chat = "c1"),
+        Pin(Route.Diff("c1", "/src/a b|c.ts"), "diff:c1|%2Fsrc%2Fa+b%7Cc.ts|", "Diff(chatId=c1, path=/src/a b|c.ts, subagentId=null)", chat = "c1"),
+        Pin(Route.Diff("c1", "/x.ts", "toolu_1"), "diff:c1|%2Fx.ts|toolu_1", "Diff(chatId=c1, path=/x.ts, subagentId=toolu_1)", chat = "c1"),
+        Pin(Route.TerminalSession("t:1"), "terminal:t:1", "TerminalSession(terminalId=t:1)"),
+        Pin(Route.TerminalSnapshots, "terminal-snapshots", "TerminalSnapshots"),
+        Pin(Route.FileView("/w/a|b c.md"), "file:%2Fw%2Fa%7Cb+c.md|", "FileView(path=/w/a|b c.md, line=null)", covered = true),
+        Pin(Route.FileView("/w/x.kt", 12), "file:%2Fw%2Fx.kt|12", "FileView(path=/w/x.kt, line=12)", covered = true),
+        Pin(Route.FileSearch, "file-search", "FileSearch", covered = true),
+        Pin(Route.GitDiff("src/a b.ts", staged = true), "git-diff:src%2Fa+b.ts|true", "GitDiff(path=src/a b.ts, staged=true)", covered = true),
+        Pin(Route.GitDiff("x|y.ts", staged = false), "git-diff:x%7Cy.ts|false", "GitDiff(path=x|y.ts, staged=false)", covered = true),
+        Pin(Route.GitHistory, "git-history", "GitHistory", covered = true),
+        Pin(Route.Commit("c0ffee"), "commit:c0ffee", "Commit(hash=c0ffee)", covered = true),
+        Pin(Route.CommitDiff("c0ffee", "docs/a|b.md"), "commit-diff:c0ffee|docs%2Fa%7Cb.md", "CommitDiff(hash=c0ffee, path=docs/a|b.md)", covered = true),
+        Pin(Route.GithubItem("pr", 128), "github-item:pr|128", "GithubItem(kind=pr, number=128)", covered = true),
+        Pin(Route.GithubChecks(128), "github-checks:128", "GithubChecks(number=128)", covered = true),
     )
+
+    /** [covered]: an unreachable computer's cover goes over it. [chat]: the chat it keeps open. */
+    private class Pin(val route: Route, val saved: String, val screenKey: String, val covered: Boolean = false, val chat: String? = null)
 
     @Test
     fun aDiffsPreviousAndNextReplaceTheScreenOnTop() {
@@ -30,8 +63,26 @@ class RoutesTest {
     }
 
     @Test
-    fun everyRouteSurvivesTheSavedStateRoundTrip() {
-        all.forEach { assertEquals(it, Route.decode(Route.encode(it))) }
+    fun aScreenSavedByAnEarlierVersionStillOpens() {
+        saved.forEach {
+            assertEquals(it.route, Route.decode(it.saved))
+            assertEquals(it.saved, Route.encode(it.route))
+        }
+    }
+
+    @Test
+    fun savedTextThatNamesNoScreenIsDropped() {
+        listOf("", "nope", "nope:1", "settings:x", "search:", "chat", "chat:", "chat-on:c1", "launcher", "terminal:", "commit:", "tab:Nope", "diff:c1|a", "github-item:pr|x", "github-checks:")
+            .forEach { assertNull(it, Route.decode(it)) }
+    }
+
+    @Test
+    fun everyScreenKeepsItsKeyItsChatAndItsPlaceInTheShell() {
+        saved.forEach {
+            assertEquals(it.screenKey, it.route.screenKey)
+            assertEquals(it.saved, it.chat, it.route.chatOnScreen)
+            assertEquals(it.saved, it.covered, it.route.inWorkspace)
+        }
     }
 
     @Test
