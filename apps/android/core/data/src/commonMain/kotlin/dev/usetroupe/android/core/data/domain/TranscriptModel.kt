@@ -7,6 +7,9 @@ import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.BackgroundCommand
 import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.ElicitationOption
+import dev.usetroupe.android.core.model.InstallField
+import dev.usetroupe.android.core.model.InstallNextStep
+import dev.usetroupe.android.core.model.InstallReview
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PlanEntry
 import dev.usetroupe.android.core.model.QuestionOption
@@ -69,6 +72,10 @@ data class TranscriptModel(
     val pendingQuestions: List<QuestionCard> = emptyList(),
     /** MCP elicitations waiting for an answer, oldest first. Not drawn in the timeline. */
     val pendingElicitations: List<ElicitationCard> = emptyList(),
+    /** Connectors agents ask to install, oldest first. Not drawn in the timeline. */
+    val pendingInstalls: List<InstallCard> = emptyList(),
+    /** How the newest install request ended, until the next prompt; null after a refusal. */
+    val installEnded: InstallEnded? = null,
     /**
      * Permission requests the host still holds that this chat's log does not carry: a host ticket
      * or approval raised before the chat opened, restored from the subscribe reply's
@@ -401,6 +408,39 @@ data class ElicitationCard(
     val message: String,
     val ask: ElicitationAsk,
     val seq: Long = 0,
+)
+
+/**
+ * One `mcp_install_request` waiting for an answer: an agent wants to add a connector. The host sends
+ * it again to change it, and `mcp_install_resolved` takes it down on every device.
+ */
+data class InstallCard(
+    val requestId: String,
+    val sessionId: SessionId,
+    val agentId: AgentId,
+    val name: String,
+    val title: String,
+    val transport: String?,
+    val fields: List<InstallField>,
+    /** What will run. Null until the reader asked for it with the fields filled in. */
+    val review: InstallCardReview?,
+    /** The host's sentence about the last answer, such as an expired review. */
+    val error: String?,
+)
+
+/** A review an approval can name. */
+data class InstallCardReview(val view: InstallReview, val planId: String, val launchDigest: String)
+
+/** `mcp_install_resolved` of a request that was not refused. */
+data class InstallEnded(
+    val requestId: String,
+    /** `installed`, `already_exists`, `error` or `unsupported`. */
+    val outcome: String,
+    val name: String?,
+    /** The connector's id in the list. */
+    val connectorId: String?,
+    val nextSteps: List<InstallNextStep>,
+    val signInNeeded: Boolean,
 )
 
 /** What an elicitation asks the user to do. */

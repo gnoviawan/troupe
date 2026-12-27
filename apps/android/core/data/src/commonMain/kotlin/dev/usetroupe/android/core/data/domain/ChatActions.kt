@@ -6,8 +6,11 @@ import dev.usetroupe.android.core.data.composer.attachmentSummary
 import dev.usetroupe.android.core.data.composer.promptPreviewText
 import dev.usetroupe.android.core.data.composer.promptText
 import dev.usetroupe.android.core.data.composer.sentAttachments
+import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
+import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
 import dev.usetroupe.android.core.model.AnswerQuestionPayload
@@ -109,6 +112,8 @@ sealed interface NewChatResult {
         val agentId: AgentId,
         val cwd: String?,
         val prompt: SubmitResult?,
+        /** The connectors it runs with, and the ones its agent cannot use. */
+        val connectors: LaunchConnectors = LaunchConnectors.None,
     ) : NewChatResult
 
     data class Failed(val code: String?, val message: String?) : NewChatResult
@@ -120,7 +125,11 @@ sealed interface ReopenResult {
     data class AlreadyLive(val agentId: AgentId) : ReopenResult
 
     /** Spawned and replayed with `resume_session` or `load_session`; the controls came from the reply. */
-    data class Reopened(val agentId: AgentId, val method: ReopenMethod) : ReopenResult
+    data class Reopened(
+        val agentId: AgentId,
+        val method: ReopenMethod,
+        val connectors: LaunchConnectors = LaunchConnectors.None,
+    ) : ReopenResult
 
     /** The agent cannot replay history: the cached transcript is all there is, and the chat is read-only. */
     data class ReadOnly(val agentId: AgentId) : ReopenResult
@@ -266,6 +275,8 @@ class ChatActions(
     private val onQuestionSettled: (questionId: String) -> Unit = {},
     /** Takes an answered elicitation off the transcript that shows it ([TranscriptRepository.settleElicitation]). */
     private val onElicitationSettled: (requestId: String) -> Unit = {},
+    /** What a chat starts with; null starts every chat without connectors. */
+    private val connectors: ConnectorsRepository? = null,
 ) {
     private val prompts = ConcurrentMap<String, MutableStateFlow<PromptState>>()
 
@@ -525,20 +536,24 @@ class ChatActions(
         }
         val live = agents.agentForConfig(config.key)
         val agentId: AgentId
+        val capabilities: AgentCapabilities
         if (live != null) {
             agentId = live.id
+            capabilities = live.capabilities
         } else {
             val spawned = spawn(config, project?.id, sessionId = null)
             val outcome = spawned.valueOrNull()
                 ?: return NewChatResult.Failed(spawned.failureCode(), spawned.failureMessage())
             agentId = outcome.agentId
+            capabilities = outcome.capabilities
         }
+        val launch = connectors?.forLaunch(capabilities) ?: LaunchConnectors.None
         val createReply = attempt(
             WsMethods.CreateSession,
             CreateSessionPayload(
                 agentId = agentId,
                 cwd = project?.path,
-                mcpServers = emptyList(),
+                mcpServers = launch.servers,
                 ephemeral = false,
                 projectId = project?.id,
                 kind = if (project == null) KIND_QUICK else null,
@@ -551,35 +566,37 @@ class ChatActions(
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
-        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt)
+        return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt, launch)
     }
 
     /**
      * Makes [chat] writable again when no live agent owns it: spawn its stored config with
      * `sessionId`, then replay per the agent's capabilities. [entry] is the picker row for the
      * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
-     * (the chat stays readable from history).
+     * (the chat stays readable from history). With [freshAgent] an agent that still owns the chat is
+     * not reused: a restart just took the chat from it.
      */
-    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult {
-        agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
+    suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null, freshAgent: Boolean = false): ReopenResult {
+        if (!freshAgent) agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
         val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
             ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
         val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
         val spawned = spawnReply.valueOrNull()
             ?: return ReopenResult.Failed(spawnReply.failureCode(), spawnReply.failureMessage())
+        val method = reopenMethod(spawned.capabilities)
+        if (method == ReopenMethod.Local) return ReopenResult.ReadOnly(spawned.agentId)
+        val launch = connectors?.forLaunch(spawned.capabilities)
         val payload = SessionReopenPayload(
             agentId = spawned.agentId,
             sessionId = chat.id,
             cwd = chat.cwd,
+            // Left out when the list could not be read: the host then connects the ones the chat had.
+            mcpServers = launch?.takeUnless { it.listUnread }?.servers,
         )
-        return when (reopenMethod(spawned.capabilities)) {
-            ReopenMethod.Local -> ReopenResult.ReadOnly(spawned.agentId)
-            ReopenMethod.Resume -> reopen(spawned.agentId, ReopenMethod.Resume, payload)
-            ReopenMethod.Load -> reopen(spawned.agentId, ReopenMethod.Load, payload)
-        }
+        return reopen(spawned.agentId, method, payload, launch ?: LaunchConnectors.None)
     }
 
-    private suspend fun reopen(agentId: AgentId, method: ReopenMethod, payload: SessionReopenPayload): ReopenResult {
+    private suspend fun reopen(agentId: AgentId, method: ReopenMethod, payload: SessionReopenPayload, launch: LaunchConnectors): ReopenResult {
         val reply = when (method) {
             ReopenMethod.Resume -> attempt(WsMethods.ResumeSession, payload, CommandId(idFactory()))
             ReopenMethod.Load -> attempt(WsMethods.LoadSession, payload, CommandId(idFactory()))
@@ -587,8 +604,9 @@ class ChatActions(
         }
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
+        agents.opened(payload.sessionId, agentId)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
-        return ReopenResult.Reopened(agentId, method)
+        return ReopenResult.Reopened(agentId, method, launch)
     }
 
     private suspend fun applyPicks(

@@ -55,6 +55,16 @@ value class WsRequestType(val value: String) {
         val UpdateProject = WsRequestType("update_project")
         val DevicesRequestChanges = WsRequestType("devices.request_changes")
         val HttpInvoke = WsRequestType("http.invoke")
+        val GetChatMcpServers = WsRequestType("get_chat_mcp_servers")
+        val SearchMcpCatalog = WsRequestType("search_mcp_catalog")
+        val GetMcpCatalogStatus = WsRequestType("get_mcp_catalog_status")
+        val SetMcpCatalogSync = WsRequestType("set_mcp_catalog_sync")
+        val GetMcpCatalogIcon = WsRequestType("get_mcp_catalog_icon")
+        val DescribeMcpInstall = WsRequestType("describe_mcp_install")
+        val PlanMcpInstall = WsRequestType("plan_mcp_install")
+        val CommitMcpInstall = WsRequestType("commit_mcp_install")
+        val CancelMcpInstall = WsRequestType("cancel_mcp_install")
+        val AnswerMcpInstall = WsRequestType("answer_mcp_install")
     }
 }
 
@@ -104,6 +114,9 @@ value class WsEventType(val value: String) {
         val ConfigOptionsUpdate = WsEventType("config_options_update")
         val CommandsUpdate = WsEventType("commands_update")
         val AgentSwitch = WsEventType("agent_switch")
+        val McpInstallRequest = WsEventType("mcp_install_request")
+        val McpInstallResolved = WsEventType("mcp_install_resolved")
+        val McpRegistryChanged = WsEventType("mcp_registry_changed")
     }
 }
 
