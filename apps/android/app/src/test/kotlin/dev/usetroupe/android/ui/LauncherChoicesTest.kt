@@ -196,6 +196,27 @@ class LauncherChoicesTest {
     }
 
     @Test
+    fun bypassForOneProjectIsNotCarriedToAnother() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        val vm = launcher()
+        assertEquals("Bypass", on(vm, pick(ModelPickerEvent.SetOption("mode", "bypassPermissions"))).mode?.chip)
+        assertEquals("Ask", on(vm, LauncherEvent.PickProject("p-api")).mode?.chip)
+    }
+
+    @Test
+    fun aStartThatFailsLaterLeavesTheProjectPickedSinceAlone() = runTest(main.dispatcher) {
+        val agent = CompletableDeferred<Unit>()
+        ws.agentStart = { agent.await() }
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch, LauncherEvent.PickProject("p-api"), LauncherEvent.PickProject(null))
+        agent.complete(Unit)
+        runCurrent()
+        on(vm, LauncherEvent.Launch)
+        assertEquals("the quick chat has no folder", null, ws.newChatPlaces.last().first)
+    }
+
+    @Test
     fun aProjectIsOfferedWhatWasPickedInItLast() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = Fixtures.controls
         on(

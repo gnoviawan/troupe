@@ -38,7 +38,6 @@ import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.RecentStatus
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
-import dev.usetroupe.android.feature.chat.composer.isRiskyMode
 import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.projects.shell.RowStatus
@@ -134,45 +133,6 @@ private data class HostFacts(
     val catalog: Pair<HostWorkspace, SessionControls?>? = null,
     val places: Places? = null,
 )
-
-private val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() || thoughtLevelOption != null
-
-/**
- * What a new chat is offered: the models and efforts of the agent's last chat ([ran]), and what
- * the phone has in the agent's [catalog] for the rest. The modes start on the agent's own one. The
- * last chat's mode is no guide to it, so Bypass is never carried over unseen; without a catalog the
- * chat is put on the mode that asks first.
- */
-private fun offered(ran: SessionControls?, catalog: SessionControls?): SessionControls {
-    if (ran == null) return catalog ?: SessionControls()
-    val modes = catalog?.modes ?: ran.modes?.let { modes ->
-        val asks = modes.availableModes.firstOrNull { it.id == ASKS_FIRST } ?: modes.availableModes.firstOrNull { !isRiskyMode(it.id) }
-        asks?.let { modes.copy(currentModeId = it.id) }
-    }
-    return SessionControls(
-        models = if (ran.modelChoices.isEmpty()) catalog?.models else ran.models,
-        modes = modes,
-        configOptions = listOfNotNull(ran.modelOption ?: catalog?.modelOption, ran.thoughtLevelOption ?: catalog?.thoughtLevelOption),
-    )
-}
-
-private const val ASKS_FIRST = "default"
-
-/** These controls with this launcher's picks over them. A pick the agent does not offer any more is dropped. */
-private fun SessionControls.with(picks: LaunchPicks): SessionControls {
-    val model = picks.modelId?.takeIf { id -> modelChoices.any { it.first == id } }
-    val effortId = thoughtLevelOption?.id
-    val effort = picks.effort?.takeIf { value -> thoughtLevelOption?.flatOptions.orEmpty().any { it.value == value } }
-    val mode = picks.modeId?.takeIf { id -> modes?.availableModes.orEmpty().any { it.id == id } }
-    return SessionControls(
-        models = models?.let { it.copy(currentModelId = model ?: it.currentModelId) },
-        modes = modes?.let { it.copy(currentModeId = mode ?: it.currentModeId) },
-        configOptions = listOfNotNull(modelOption, thoughtLevelOption).map { option ->
-            val pick = if (option.id == effortId) effort else model
-            if (pick == null) option else option.copy(currentValue = JsonPrimitive(pick))
-        },
-    )
-}
 
 /**
  * The new-chat launcher: pick a project and an agent, type, Send. Nothing is created until
@@ -316,10 +276,9 @@ class LauncherViewModel(
         }
     }
 
-    /** What was picked last in [projectId], when anything was. */
+    /** What was picked last in [projectId], else the picks so far, without a yes to Bypass that was for another folder. */
     private fun LauncherLocal.recalling(projectId: String?): LauncherLocal {
-        val hostId = sessions.workspace.value?.hostId ?: return this
-        val last = lastPicks.last(hostId, projectId) ?: return this
+        val last = sessions.workspace.value?.let { lastPicks.last(it.hostId, projectId) } ?: return copy(picks = picks?.withoutRisk())
         return copy(agentKey = last.agentId, picks = last)
     }
 
@@ -465,15 +424,18 @@ class LauncherViewModel(
             )
             when (result) {
                 is NewChatResult.Started -> {
-                    // A mode that never asks is picked anew for every chat.
-                    val picks = l.picksOn(entry.configId).let { if (isRiskyMode(it.modeId)) it.copy(modeId = null) else it }
-                    local.update { if (it.picks == l.picks) it.copy(picks = picks, place = PlacePick()) else it.copy(place = PlacePick()) }
+                    val picks = l.picksOn(entry.configId).withoutRisk()
+                    local.update {
+                        if (it.projectId != l.projectId) it else it.copy(picks = if (it.picks == l.picks) picks else it.picks, place = PlacePick())
+                    }
                     _starts.update { all -> all.filterValues { it.startedAs == null } + (start.id to start.copy(startedAs = result.chatId)) }
                     lastPicks.save(ws.hostId, l.projectId, picks)
                 }
                 is NewChatResult.Failed -> {
                     // The worktree is there now, so Retry runs in it and does not make a second one.
-                    if (worktree != null) local.update { it.copy(place = it.place.copy(place = LaunchPlace.Existing(worktree))) }
+                    if (worktree != null) {
+                        local.update { if (it.projectId != l.projectId) it else it.copy(place = it.place.copy(place = LaunchPlace.Existing(worktree))) }
+                    }
                     failed(start, restore, result.message ?: "The agent did not start.")
                 }
             }
