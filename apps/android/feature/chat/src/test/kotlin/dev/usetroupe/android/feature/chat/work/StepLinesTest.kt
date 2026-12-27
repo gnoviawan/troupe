@@ -1,21 +1,25 @@
 package dev.usetroupe.android.feature.chat.work
 
 import dev.usetroupe.android.core.model.ToolCallStatus
+import dev.usetroupe.android.core.model.ToolKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** One-line steps: sentences, durations, folding and failures (mockup `chat-working`, `d-long-turn`, `d-failed-turn`). */
+/** A turn's steps: the runs they fold into, and each step's sentence, duration and failure. */
 class StepLinesTest {
     private fun activity(fake: WorkFake, index: Int = -1): TurnActivityItem {
         val groups = fake.items.filterIsInstance<TurnActivityItem>()
         return if (index < 0) groups.last() else groups[index]
     }
 
+    /** The steps inside the runs, as the reader sees them once opened. */
+    private fun List<StepLine>.steps(): List<StepLine> = flatMap { (it as? RunLine)?.members ?: listOf(it) }
+
     @Test
     fun aLiveTurnReadsAsSentencesWithTheirDurations() {
-        val lines = stepLines(activity(WorkFakes.chatWorking).items, active = true).filterIsInstance<CallLine>()
+        val lines = stepLines(activity(WorkFakes.chatWorking).items, active = true).steps().filterIsInstance<CallLine>()
         assertEquals(
             listOf(
                 "Read login.spec.ts",
@@ -36,35 +40,55 @@ class StepLinesTest {
     }
 
     @Test
-    fun aLiveTurnNeverFolds() {
-        val lines = stepLines(activity(WorkFakes.chatWorking).items, active = true)
-        assertTrue(lines.none { it is FoldLine })
+    fun everythingBetweenTwoMessagesIsOneRun() {
+        val lines = stepLines(activity(WorkFakes.interleavedTurn).items, active = true)
+        assertEquals(listOf(RunLine::class, NarrationLine::class, RunLine::class), lines.map { it::class })
+        val (first, last) = lines.filterIsInstance<RunLine>()
+        assertEquals("Thought 3 times, ran 8 commands", first.summary.label)
+        assertEquals(11, first.members.size)
+        assertEquals("Thought 2 times, ran 4 commands, edited 1 file, running 1 command", last.summary.label)
+        assertEquals(12 to 1, last.summary.added to last.summary.removed)
     }
 
     @Test
-    fun aSettledTurnFoldsRunsOfOneKind() {
-        val lines = stepLines(activity(WorkFakes.longTurn).items, active = false)
-        val thought = lines.filterIsInstance<ThoughtLine>().single()
-        assertEquals(8_000L, thought.durationMs)
-        val folds = lines.filterIsInstance<FoldLine>()
-        assertEquals(listOf("Read 44 files", "Edited 3 files", "Ran 2 commands"), folds.map { it.label })
-        assertEquals("src/settings, src/theme, 5 more folders", folds[0].subtitle)
-        assertEquals(listOf(108_500L, 93_000L, 41_000L), folds.map { it.durationMs })
-        assertEquals(LineStat(86, 12), folds[1].diff)
-        assertTrue(folds[1].files)
-        assertEquals(listOf("src/settings/settings-page.tsx", "src/theme/theme-store.ts", "src/settings/settings.css"), folds[1].members.map { it.diffPath })
-        assertEquals("bun x tsc --noEmit, bun run lint", folds[2].subtitle)
+    fun aTurnFoldsTheSameWhileItRunsAndAfter() {
+        val items = activity(WorkFakes.longTurn).items
+        val live = stepLines(items, active = true)
+        assertEquals(live, stepLines(items, active = false))
+        val run = live.single() as RunLine
+        assertEquals("Thought, read 44 files, edited 3 files, ran 2 commands", run.summary.label)
+        assertEquals(86 to 12, run.summary.added to run.summary.removed)
+        assertEquals(8_000L, (run.members.first() as ThoughtLine).durationMs)
+        assertEquals(50, run.members.size)
     }
 
     @Test
-    fun aSingleStepDoesNotFold() {
-        val lines = stepLines(activity(WorkFakes.failedTurn).items, active = false)
-        assertTrue(lines.none { it is FoldLine && it.members.size < FOLD_MIN })
+    fun aRunKeepsItsKeyWhileItGrows() {
+        val items = activity(WorkFakes.interleavedTurn).items
+        val keys = (2..items.size).map { stepLines(items.take(it), active = true).first().key }
+        assertEquals(1, keys.distinct().size)
+    }
+
+    @Test
+    fun thoughtsWithNoCallAmongThemStayBare() {
+        val items = activity(WorkFakes.interleavedTurn).items
+        assertTrue(stepLines(items.take(1), active = true).single() is ThoughtLine)
+    }
+
+    @Test
+    fun aLoneCallFoldsTooAndAFailureMarksItsRun() {
+        fun run(status: ToolCallStatus) =
+            stepLines(listOf(TimelineItem.Tool("c", WorkToolCall("c", kind = ToolKind.Execute, status = status))), active = true).single() as RunLine
+        assertEquals("Ran 1 command", run(ToolCallStatus.Completed).summary.label)
+        assertEquals("Running 1 command", run(ToolCallStatus.InProgress).summary.label)
+        assertTrue(!run(ToolCallStatus.Completed).failed)
+        assertTrue(run(ToolCallStatus.Failed).failed)
     }
 
     @Test
     fun aSettledFailureOpensWithTheTailOfItsOutput() {
-        val failed = stepLines(activity(WorkFakes.failedTurn).items, active = false).filterIsInstance<FailedLine>().single()
+        val failed = stepLines(activity(WorkFakes.failedTurn).items, active = false).steps().filterIsInstance<FailedLine>().single()
+        assertEquals(failed, lastFailedStep(activity(WorkFakes.failedTurn).items))
         assertEquals("Ran bun run lint", failed.line.sentence.text)
         assertEquals(3_000L, failed.line.durationMs)
         assertEquals(FAILED_TAIL_LINES, failed.tail.size)
@@ -76,7 +100,7 @@ class StepLinesTest {
 
     @Test
     fun aFailureInALiveTurnStaysAPlainLine() {
-        val lines = stepLines(activity(WorkFakes.failedTurn).items, active = true)
+        val lines = stepLines(activity(WorkFakes.failedTurn).items, active = true).steps()
         assertTrue(lines.none { it is FailedLine })
         assertTrue(lines.filterIsInstance<CallLine>().any { it.call.status == ToolCallStatus.Failed })
     }
@@ -87,6 +111,14 @@ class StepLinesTest {
         val lines = stepLines(items, active = true)
         assertEquals(1, lines.size)
         assertEquals(2, (lines.single() as SubagentLine).calls.size)
+    }
+
+    @Test
+    fun aCallBetweenTwoSubagentsDoesNotSplitTheirRow() {
+        val (first, second) = WorkFakes.reviewers.map { TimelineItem.Tool(it.toolCallId, it) }
+        val lines = stepLines(listOf(first, TimelineItem.Tool("q", WorkFakes.searchSleep), second), active = true)
+        assertEquals(listOf(SubagentLine::class, RunLine::class), lines.map { it::class })
+        assertEquals(2, (lines.first() as SubagentLine).calls.size)
     }
 
     @Test
@@ -109,20 +141,13 @@ class StepLinesTest {
     }
 
     @Test
-    fun parentFolderKeepsTheLastTwoFolders() {
-        assertEquals("src/settings", parentFolder("/repo/src/settings/page.tsx"))
-        assertEquals("src", parentFolder("src/page.tsx"))
-        assertNull(parentFolder("page.tsx"))
-    }
-
-    @Test
-    fun aStoppedTurnSaysWhichStepItStoppedAndKeepsItOutOfAFold() {
+    fun aStoppedTurnSaysWhichStepItStopped() {
         val items = activity(WorkFakes.stoppedTurn).items
-        val stopped = stepLines(items, active = false, stopped = true).filterIsInstance<CallLine>().single { it.stopped }
+        val stopped = stepLines(items, active = false, stopped = true).steps().filterIsInstance<CallLine>().single { it.stopped }
         assertEquals("Stopped bun test login", stopped.sentence.text)
         assertEquals(ToolIconName.Stopped, stopped.icon)
         assertTrue(!stopped.running)
-        val unstopped = stepLines(items, active = false).filterIsInstance<CallLine>()
+        val unstopped = stepLines(items, active = false).steps().filterIsInstance<CallLine>()
         assertTrue(unstopped.none { it.stopped })
     }
 }

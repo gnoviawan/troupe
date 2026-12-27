@@ -197,6 +197,20 @@ object WorkFakes {
     /** v2 `C1`: the live turn with no plan, so only the strip docks above the composer. */
     val liveTurn = chatWorking.copy(state = working.copy(plan = emptyList()))
 
+    /** A long live turn: thoughts and commands take turns between two messages, then again up to now. */
+    val interleavedTurn: WorkFake = run {
+        val start = NOW - 60_000
+        val user = WorkMessage.text("u-gpu", MessageRole.User, "Can the renderer use the GPU?", start, 1)
+        fun thought(seq: Long) = WorkMessage.text("t-gpu-$seq", MessageRole.Thought, "Look at step $seq next.", start + seq * 1_000, seq)
+        fun ran(seq: Long, live: Boolean = false) =
+            command("x-gpu-$seq", "sed -n ${seq}0,${seq}9p gl/far.c", start + seq * 1_000, if (live) null else start + seq * 1_000 + 900, seq, "", if (live) null else 0)
+        val note = WorkMessage.text("a-gpu", MessageRole.Agent, "The design is getting clear. First I read the parts that have to connect: webgl.js, render and draw.", start + 20_000, 20)
+        val messages = listOf(user, thought(2), thought(7), thought(12), note, thought(21), thought(26))
+        val calls = (3L..6L).map { ran(it) } + (8L..11L).map { ran(it) } + (22L..25L).map { ran(it) } +
+            editSpec.copy(toolCallId = "e-gpu", timestamp = start + 27_000, observedEndedAt = start + 27_500, seq = 27) + ran(28, live = true)
+        WorkFake(state = working.copy(plan = emptyList(), subagents = emptyList()), items = turn(messages, calls, active = true))
+    }
+
     /** v2 `C2`: a thought and a command that ran, both openable. */
     val thoughtAndOutput: WorkFake = run {
         val user = WorkMessage.text("u-ci", MessageRole.User, "Why does it only fail on CI?", NOW - 30_000, 1)

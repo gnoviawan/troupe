@@ -2,6 +2,7 @@ package dev.usetroupe.android.feature.chat.work
 
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.setValue
@@ -16,7 +17,7 @@ fun turnOpensItself(turn: TurnActivityItem, parentTurn: ParentTurn): Boolean =
 
 /**
  * One turn's fold: what the turn does by itself ([turnOpensItself]), over that what the reader
- * chose. A turn that would fold or lay its steps out anew while the reader is scrolled up in it
+ * chose. A turn that would fold or change its steps while the reader is scrolled up in it
  * waits until they are back at the live edge: the rows they read are the ones that would go, so no
  * scroll position could keep them in place.
  */
@@ -27,9 +28,8 @@ internal class TurnFold(choice: Boolean? = null) {
     private var held by mutableStateOf(false)
     private var active = false
     private var opensItself = false
-    private var hidden = Int.MAX_VALUE
 
-    /** The steps read as they did while the turn ran: one row each, nothing folded into runs. */
+    /** A failed step reads as it did while the turn ran: a row, not yet the card with its output. */
     var asLive = false
         private set
 
@@ -50,20 +50,36 @@ internal class TurnFold(choice: Boolean? = null) {
         choice = next.takeIf { it != opensItself }
     }
 
+    companion object {
+        val Saver: Saver<TurnFold, Int> = Saver(
+            save = { fold -> when (fold.choice) { null -> 0; true -> 1; false -> 2 } },
+            restore = { TurnFold(when (it) { 1 -> true; 2 -> false; else -> null }) },
+        )
+    }
+}
+
+/** Which of a turn's or a run's steps show: the newest [limit], under "Show earlier" for the rest. */
+@Stable
+internal class StepWindow(limit: Int = TURN_STEP_WINDOW) {
+    var limit by mutableIntStateOf(limit)
+        private set
+    private var hidden = Int.MAX_VALUE
+
+    fun showEarlier() {
+        limit += TURN_STEP_PAGE
+    }
+
     /**
      * How many of the oldest steps "Show earlier" stands for. New steps push the oldest shown one
      * out only while the list follows them; under a reader who scrolled up, that would move every row.
      */
-    fun hiddenSteps(count: Int, limit: Int, following: Boolean): Int {
+    fun hiddenSteps(count: Int, following: Boolean): Int {
         val target = (count - limit).coerceAtLeast(0)
         hidden = if (following) target else minOf(target, hidden)
         return hidden
     }
 
     companion object {
-        val Saver: Saver<TurnFold, Int> = Saver(
-            save = { fold -> when (fold.choice) { null -> 0; true -> 1; false -> 2 } },
-            restore = { TurnFold(when (it) { 1 -> true; 2 -> false; else -> null }) },
-        )
+        val Saver: Saver<StepWindow, Int> = Saver(save = { it.limit }, restore = { StepWindow(it) })
     }
 }

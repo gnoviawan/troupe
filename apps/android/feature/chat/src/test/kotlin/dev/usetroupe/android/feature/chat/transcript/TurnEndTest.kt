@@ -110,7 +110,13 @@ class TurnEndTest {
         composeRule.waitForIdle()
     }
 
-    private fun step(name: String): SemanticsNodeInteraction = composeRule.onNodeWithContentDescription("Ran $name", substring = true)
+    /** What the agent says before step "check-n-i": each step has its own message, so each is its own folded run. */
+    private fun step(name: String): SemanticsNodeInteraction = text("Now $name.")
+
+    private fun openRun(label: String) {
+        composeRule.onNodeWithContentDescription(label, substring = true).performClick()
+        composeRule.waitForIdle()
+    }
 
     private fun text(text: String): SemanticsNodeInteraction = composeRule.onNodeWithText(text, substring = true)
 
@@ -118,8 +124,8 @@ class TurnEndTest {
 
     private fun endsWithAFailedStep(dark: Boolean) {
         val theme = if (dark) "dark" else "light"
-        show(chat(turn(1, 6, failed = setOf(4)), active = true), dark)
-        update(chat(turn(1, 6, failed = setOf(4), reply = REPLY)))
+        show(chat(turn(1, 6, failed = setOf(4), narrated = false), active = true), dark)
+        update(chat(turn(1, 6, failed = setOf(4), reply = REPLY, narrated = false)))
         capture("failed-step_folded_$theme")
         text(REPLY).assertIsDisplayed()
         text("1 step failed").assertIsDisplayed()
@@ -127,6 +133,8 @@ class TurnEndTest {
 
         text("1 step failed").performClick()
         composeRule.waitForIdle()
+        capture("failed-step_run_$theme")
+        openRun("Ran 6 commands, a step failed")
         capture("failed-step_open_$theme")
         composeRule.onNodeWithContentDescription("Failed, Ran check-1-4", substring = true).assertIsDisplayed()
         text("Retry").assertIsDisplayed()
@@ -155,10 +163,11 @@ class TurnEndTest {
 
     @Test
     fun aTurnWithoutAReplyStaysOpenUntilANewerTurnStarts() {
-        show(chat(turn(1, 4, failed = setOf(4)), active = true))
-        update(chat(turn(1, 4, failed = setOf(4))))
+        show(chat(turn(1, 4, failed = setOf(4), narrated = false), active = true))
+        update(chat(turn(1, 4, failed = setOf(4), narrated = false)))
+        openRun("Ran 4 commands, a step failed")
         composeRule.onNodeWithContentDescription("Failed, Ran check-1-4", substring = true).assertIsDisplayed()
-        update(chat(turn(1, 4, failed = setOf(4)), turn(2, 2), active = true))
+        update(chat(turn(1, 4, failed = setOf(4), narrated = false), turn(2, 2), active = true))
         composeRule.onNodeWithContentDescription("Failed, Ran check-1-4", substring = true).assertDoesNotExist()
         step("check-2-2").assertIsDisplayed()
     }
@@ -319,17 +328,13 @@ class TurnEndTest {
         composeRule.waitForIdle()
         drag(-400)
         drag(-400)
-        val name = (1..60 step 2).map { "Failed, Ran check-1-$it," }.first {
-            val card = composeRule.onNodeWithContentDescription(it, substring = true)
-            card.isDisplayed() && topOf(card) > 160f
-        }
-        val before = topOf(composeRule.onNodeWithContentDescription(name, substring = true))
+        val (name, before) = readingAt(below = 160f)
 
         composeRule.mainClock.autoAdvance = false
         text("Worked for").performClick()
         repeat(3) { composeRule.mainClock.advanceTimeByFrame() }
         capture("tap_48ms")
-        assertNear(before, topOf(composeRule.onNodeWithContentDescription(name, substring = true)))
+        assertNear(before, topOf(step(name)))
         composeRule.mainClock.autoAdvance = true
         composeRule.waitForIdle()
         capture("tap_folded")
@@ -388,10 +393,10 @@ class TurnEndTest {
 
     // ---- helpers -----------------------------------------------------------------------------
 
-    /** The first step fully on screen, below the top fade, and where it is. */
-    private fun readingAt(): Pair<String, Float> = (1..60).firstNotNullOf { i ->
-        val node = step("check-1-$i,")
-        if (node.isDisplayed() && topOf(node) > 120f) "check-1-$i," to topOf(node) else null
+    /** The first step fully on screen, [below] the top fade, and where it is. */
+    private fun readingAt(below: Float = 120f): Pair<String, Float> = (1..60).firstNotNullOf { i ->
+        val node = step("check-1-$i")
+        if (node.isDisplayed() && topOf(node) > below) "check-1-$i" to topOf(node) else null
     }
 
     private fun topOf(node: SemanticsNodeInteraction): Float = node.getUnclippedBoundsInRoot().top.value
@@ -420,15 +425,24 @@ class TurnEndTest {
 
     /**
      * Turn [n]: a prompt, [steps] commands "check-n-i" (the [failed] ones fail), then [reply] when it ended with one, after
-     * [lastsMs]. With a [diff], its last step is an edit with those counts.
+     * [lastsMs]. With a [diff], its last step is an edit with those counts. When [narrated], the agent
+     * says something before each step, so the steps do not fold into one run.
      */
-    private fun turn(n: Int, steps: Int, failed: Set<Int> = emptySet(), reply: String? = null, lastsMs: Long = 70_000, diff: LineStat? = null): Turn {
+    private fun turn(
+        n: Int,
+        steps: Int,
+        failed: Set<Int> = emptySet(),
+        reply: String? = null,
+        lastsMs: Long = 70_000,
+        diff: LineStat? = null,
+        narrated: Boolean = true,
+    ): Turn {
         val at = START + (n - 1) * 100_000L
         val seq = n * 1_000L
         val messages = listOfNotNull(
             WorkMessage.text("u$n", MessageRole.User, "Prompt $n", at, seq),
             reply?.let { WorkMessage.text("a$n", MessageRole.Agent, it, at + lastsMs, seq + 900) },
-        )
+        ) + if (narrated) (1..steps).map { i -> WorkMessage.text("n$n-$i", MessageRole.Agent, "Now check-$n-$i.", at + i * 1_000, seq + 2 * i) } else emptyList()
         val calls = (1..steps).map { i ->
             WorkToolCall(
                 toolCallId = "c$n-$i",
@@ -440,7 +454,7 @@ class TurnEndTest {
                 terminalOutput = if (i in failed) "error: check $i exited with code 1" else "",
                 timestamp = at + i * 1_000,
                 observedEndedAt = at + i * 1_000 + 900,
-                seq = seq + i,
+                seq = seq + 2 * i + 1,
             )
         }
         return Turn(messages, calls)

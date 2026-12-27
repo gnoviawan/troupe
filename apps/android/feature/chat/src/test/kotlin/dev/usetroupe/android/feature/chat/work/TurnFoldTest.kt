@@ -107,17 +107,18 @@ class TurnFoldTest {
 
     @Test
     fun newStepsPushOldOnesOutOnlyWhileTheListFollows() {
-        val fold = TurnFold()
-        assertEquals(20, fold.hiddenSteps(count = 60, limit = 40, following = true))
-        assertEquals(20, fold.hiddenSteps(count = 65, limit = 40, following = false))
-        assertEquals(0, fold.hiddenSteps(count = 65, limit = 90, following = false))
-        assertEquals(26, fold.hiddenSteps(count = 66, limit = 40, following = true))
+        val window = StepWindow()
+        assertEquals(20, window.hiddenSteps(count = 60, following = true))
+        assertEquals(20, window.hiddenSteps(count = 65, following = false))
+        assertEquals(25, window.hiddenSteps(count = 65, following = true))
+        window.showEarlier()
+        assertEquals(0, window.hiddenSteps(count = 65, following = false))
     }
 
     @Test
     fun aSettledTurnCanKeepItsLiveRows() {
-        val items = listOf("c1", "c2").map { TimelineItem.Tool(it, WorkToolCall(it, status = ToolCallStatus.Completed)) } + live.items
-        assertEquals(1, stepLines(items, active = false).filterIsInstance<FoldLine>().size)
-        assertEquals(3, stepLines(items, active = false, asLive = true).filterIsInstance<CallLine>().size)
+        fun steps(asLive: Boolean) = (stepLines(live.items, active = false, asLive = asLive).single() as RunLine).members.single()
+        assertTrue(steps(asLive = false) is FailedLine)
+        assertTrue(steps(asLive = true) is CallLine)
     }
 }
