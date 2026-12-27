@@ -26,10 +26,17 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.MultiContentMeasurePolicy
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.composer.MAX_ROOM
 
 /** Keeps the Work sheet open on its tab across rotation and process death. */
 private val WorkSheetSaver = Saver<WorkSheet, String>(
@@ -94,27 +101,27 @@ fun ChatWorkScreen(
     val enter = if (reduced) EnterTransition.None else fadeIn(dockTween(DOCK_IN)) + expandVertically(dockTween(DOCK_IN))
     val exit = if (reduced) ExitTransition.None else fadeOut(dockTween(DOCK_OUT)) + shrinkVertically(dockTween(DOCK_OUT))
     val dockSlot: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth()) {
-            AnimatedVisibility(
-                visible = plan != null && !state.stripHidden,
-                enter = enter,
-                exit = exit,
-            ) {
-                lastPlan.value?.let { PlanDock(it, Modifier.padding(bottom = 8.dp)) }
-            }
-            AnimatedVisibility(
-                visible = shown,
-                enter = enter,
-                exit = exit,
-            ) {
-                LiveStripBar(
-                    strip = strip,
-                    onTap = { tap -> sheet = sheet.onTap(tap, strip, tabs) },
-                    onParent = { onEvent(WorkEvent.OpenParent) },
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-            }
-        }
+        Layout(
+            contents = listOf(
+                {
+                    AnimatedVisibility(visible = plan != null && !state.stripHidden, enter = enter, exit = exit) {
+                        lastPlan.value?.let { PlanDock(it, Modifier.padding(bottom = 8.dp)) }
+                    }
+                },
+                {
+                    AnimatedVisibility(visible = shown, enter = enter, exit = exit) {
+                        LiveStripBar(
+                            strip = strip,
+                            onTap = { tap -> sheet = sheet.onTap(tap, strip, tabs) },
+                            onParent = { onEvent(WorkEvent.OpenParent) },
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
+                },
+            ),
+            modifier = Modifier.fillMaxWidth(),
+            measurePolicy = DockRoom,
+        )
     }
 
     CompositionLocalProvider(LocalWorkEnvironment provides environment) {
@@ -128,6 +135,25 @@ fun ChatWorkScreen(
                 onEvent = handle,
                 subagentRow = subagentRow,
             )
+        }
+    }
+}
+
+/** The plan over the strip. On a short screen the strip stays the longest, and the plan scrolls down to its header first. */
+private object DockRoom : MultiContentMeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
+        val (plans, strips) = measurables
+        val width = constraints.maxWidth
+        var left = constraints.maxHeight.coerceAtMost(MAX_ROOM)
+        fun Measurable.takeIfItFits() =
+            if (minIntrinsicHeight(width) <= left) measure(Constraints(maxWidth = width, maxHeight = left)).also { left -= it.height } else null
+
+        val strip = strips.firstOrNull()?.takeIfItFits()
+        val plan = plans.firstOrNull()?.takeIfItFits()
+        val top = plan?.height ?: 0
+        return layout(width, top + (strip?.height ?: 0)) {
+            plan?.placeRelative(0, 0)
+            strip?.placeRelative(0, top)
         }
     }
 }
