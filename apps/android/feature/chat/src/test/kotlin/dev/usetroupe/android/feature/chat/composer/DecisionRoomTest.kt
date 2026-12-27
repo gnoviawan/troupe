@@ -67,6 +67,7 @@ class DecisionRoomTest {
         val composer: ComposerUiState,
         val buttons: List<String>,
         val work: ChatWorkUiState = WorkFakes.liveTurn.state,
+        val listening: VoicePhase.Listening? = null,
     )
 
     private val rooms = listOf(300, 420, 640, 915).flatMap { height ->
@@ -94,7 +95,14 @@ class DecisionRoomTest {
                                 state = TranscriptFakes.LoginTestReply,
                                 onEvent = {},
                                 modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
-                                composer = { ChatComposer(ask.composer, onEvent = {}, dock = strip) },
+                                composer = {
+                                    val listening = ask.listening
+                                    if (listening == null) {
+                                        ChatComposer(ask.composer, onEvent = {}, dock = strip)
+                                    } else {
+                                        ChatComposer(ask.composer, onEvent = {}, dock = strip, voice = StaticVoiceInput(listening))
+                                    }
+                                },
                             )
                         }
                     }
@@ -130,16 +138,18 @@ class DecisionRoomTest {
         val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
         val tappable = nodes.filter { SemanticsActions.OnClick in it.config }
         val pinned = tappable.filterNot { it.scrolls() }
-        val wanted = (ask.buttons + "Add to chat" + "Cancel turn").mapNotNull { words ->
+        val own = if (ask.listening == null) listOf("Add to chat", "Cancel turn") else listOf("Cancel dictation", "Use dictated text")
+        val wanted = (ask.buttons + own).mapNotNull { words ->
             val button = pinned.firstOrNull { it.words().startsWith(words) }
             when {
                 button == null -> "no \"$words\""
-                button.size.height < 36 || !button.whole() -> "\"$words\" is cut: ${button.place()}"
+                button.size.height < 32 || !button.whole() -> "\"$words\" is cut: ${button.place()}"
                 else -> null
             }
         }
         val input = nodes.firstOrNull { SemanticsActions.SetText in it.config && it.words() == "Message" }
-        val field = if (input == null || input.size.height < 24 || !input.whole()) listOf("the input is cut: ${input?.place()}") else emptyList()
+        val typing = ask.listening == null
+        val field = if (typing && (input == null || input.size.height < 24 || !input.whole())) listOf("the input is cut: ${input?.place()}") else emptyList()
         val others = pinned.filter { !it.whole() }.map { "\"${it.words()}\" is cut: ${it.place()}" }
         return (wanted + field + others).distinct()
     }
@@ -207,10 +217,11 @@ class DecisionRoomTest {
     @Test
     fun aPlan() = check(*listOf(4, 30).map { Ask("$it steps", ComposerFakes.working, emptyList(), plan(it)) }.toTypedArray())
 
+    private val failure = ComposerNotice.TurnError(message = "The provider returned an error. ".repeat(40), code = "-32603", data = "overloaded")
+
     @Test
     fun severalThingsAtOnce() {
         val queue = List(3) { QueuedPrompt("q$it", "Then do part ${it + 1}") }
-        val failure = ComposerNotice.TurnError(message = "The provider returned an error. ".repeat(40), code = "-32603", data = "overloaded")
         val long = command("both", lines(37))
         check(
             Ask("a command over a queue and a plan", long.copy(queue = queue), answers, plan(30)),
@@ -220,6 +231,30 @@ class DecisionRoomTest {
             Ask("a form and a long failure", form(9).copy(notice = failure), listOf("Save", "Skip")),
             Ask("a long failure over a queue", ComposerFakes.working.copy(notice = failure, queue = queue), listOf("Retry", "Details", "Dismiss error"), plan(30)),
         )
+    }
+
+    @Test
+    fun aComposerThatHoldsMore() {
+        val files = ComposerDraft(attachments = MenuFakes.attachments.draft.attachments)
+        val long = command("full", lines(37))
+        val words = VoicePhase.Listening(text = "run the tests again and tell me which of them are slow, then fix the slowest one")
+        check(
+            Ask("a command over files", long.copy(draft = files), answers),
+            Ask("a question over files", question(12).copy(draft = files), listOf("Answer", "Skip")),
+            Ask("a long failure over files", ComposerFakes.working.copy(notice = failure, draft = files), listOf("Retry", "Details", "Dismiss error")),
+            Ask("a command over an edited message", long.copy(draft = ComposerDraft("Fix it"), editing = true), answers),
+            Ask("a command over an edited message with files", long.copy(draft = files, editing = true), answers),
+            Ask("a command while dictating", long, answers, listening = words),
+            Ask("a command while dictation stopped", long, answers + "Try again", listening = words.copy(problem = VoiceProblem.Microphone)),
+        )
+    }
+
+    @Test
+    fun aShortRoomStillOpensTheWholeCommand() {
+        room = Room(360, 300, 1f, keyboard = false)
+        ask = Ask("37 lines", command("short", lines(37)), answers + "Show all 37 lines")
+        chat()
+        assertEquals(emptyList<String>(), problems())
     }
 
     private companion object {

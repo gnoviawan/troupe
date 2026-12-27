@@ -9,9 +9,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -21,6 +26,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
@@ -30,6 +36,7 @@ import dev.usetroupe.android.feature.chat.work.ChatWorkScreen
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.WorkFakes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -160,6 +167,57 @@ class LongDecisionTest {
     fun oneEndlessLineSaysShowItAll() {
         show(command("x".repeat(5_000)))
         composeRule.onNodeWithText("Show it all").assertIsDisplayed()
+    }
+
+    private fun scrollIn(card: String) = composeRule.onNode(hasScrollAction() and (hasTestTag(card) or hasAnyAncestor(hasTestTag(card))))
+
+    private fun SemanticsNodeInteraction.toTheEnd() = apply {
+        performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        composeRule.waitForIdle()
+        assertTrue("it scrolled", scrolled() > 0f)
+    }
+
+    private fun SemanticsNodeInteraction.scrolled() = fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+
+    @Test
+    fun theNextCommandOpensAtItsFirstLine() {
+        show(command(LONG))
+        scrollIn("decision-command").toTheEnd()
+        composer = composer.copy(permission = composer.permission!!.copy(requestId = "next", toolTitle = "rm -rf ~/photos\n$LONG"))
+        composeRule.waitForIdle()
+        assertEquals(0f, scrollIn("decision-command").scrolled())
+    }
+
+    @Test
+    fun theNextWholeCommandOpensAtItsFirstLine() {
+        show(command(List(200) { "echo $it" }.joinToString("\n")))
+        composeRule.onNodeWithText("Show all 200 lines").performClick()
+        composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("command-lines"))).toTheEnd()
+        composer = composer.copy(permission = composer.permission!!.copy(requestId = "next"), sheet = ComposerSheet.Command("next"))
+        composeRule.waitForIdle()
+        assertEquals(0f, composeRule.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("command-lines"))).scrolled())
+    }
+
+    private fun step(heading: String) = QuestionStep(heading, List(12) { QuestionOption("o$it", "Choice ${it + 1}") }, selected = setOf("o0"))
+
+    @Test
+    fun theNextQuestionOpensAtItsHeading() {
+        show(ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(step("Which footer?"), step("Which header?")))))
+        scrollIn("question-card").toTheEnd()
+        composeRule.onNodeWithText("Next").performClick()
+        composeRule.onNodeWithText("Which header?").assertIsDisplayed()
+        scrollIn("question-card").toTheEnd()
+        composer = composer.copy(question = AgentQuestion("q2", listOf(step("Which font?"), step("Which colour?")), index = 1))
+        composeRule.onNodeWithText("Which colour?").assertIsDisplayed()
+    }
+
+    @Test
+    fun theNextFormOpensAtItsMessage() {
+        fun form(id: String, message: String) = ElicitationForm(id, message, List(9) { FormFieldUi("f$it", "Field ${it + 1}", FieldKind.Text) })
+        show(ComposerFakes.working.copy(elicitation = form("f1", "Connect the first service")))
+        scrollIn("elicitation-card").toTheEnd()
+        composer = composer.copy(elicitation = form("f2", "Connect the second service"))
+        composeRule.onNodeWithText("Connect the second service").assertIsDisplayed()
     }
 
     private companion object {
