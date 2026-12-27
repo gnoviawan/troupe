@@ -40,7 +40,8 @@ export const SOCKET_HTTP_ROUTE_PREFIXES = [
   '/project/',
   '/search/',
   '/github/',
-  '/skills'
+  '/skills',
+  '/mcp-servers/call'
 ] as const
 
 /** Whether `path` (path and query) is a workspace route `http.invoke` carries. */
