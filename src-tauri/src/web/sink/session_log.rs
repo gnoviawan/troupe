@@ -27,7 +27,7 @@
 //! takes `sessions` too, so a client sees an event exactly once: in the
 //! replay it was registered behind, or live after registration.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
 use std::sync::Arc;
 
@@ -39,8 +39,8 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::acp::session_persistence::{
-    is_durable_event, now_millis, PersistedEventRecord, SeqAuthority, SessionPersistence,
-    SessionPersistenceError, SESSION_SCHEMA_VERSION,
+    is_durable_event, normalize_durable_payload, now_millis, PersistedEventRecord, SeqAuthority,
+    SessionPersistence, SessionPersistenceError, SESSION_SCHEMA_VERSION,
 };
 use crate::web::ws::{tier_of, ReliabilityTier, SequencedEvent};
 
@@ -906,12 +906,16 @@ impl WsRelaySink {
 
     /// Add `sid`'s records after `cursor` that still wait for a writer: they are
     /// part of the log, though not on disk. Read them BEFORE the writer barrier.
-    /// They move to the writer under the send lock, which the barrier takes too,
-    /// so a record is found here or on disk.
+    /// A record leaves the buffer only once the writer has it, so it is found
+    /// here or on disk. The payload is what the writer would store.
     fn add_waiting_events(&self, sid: &str, cursor: u64, by_seq: &mut BTreeMap<u64, SequencedEvent>) {
         let pending = self.pre_registration_events.lock();
         let waiting = pending.get(sid).into_iter().flatten().filter(|record| record.seq > cursor);
-        by_seq.extend(waiting.map(|record| (record.seq, sequenced(record.clone()))));
+        by_seq.extend(waiting.map(|record| {
+            let payload = normalize_durable_payload(&record.type_, &record.payload);
+            let event = SequencedEvent::new(Some(sid.to_string()), record.seq, record.type_.clone(), payload);
+            (record.seq, event)
+        }));
     }
 
     /// The per-session gate serializing replay/snapshot/register handoffs.
@@ -970,37 +974,43 @@ impl WsRelaySink {
     /// `SessionPersistence::with_ordered_sender`) — the lock is what keeps
     /// these already-sequenced records ahead of any emit racing registration.
     fn flush_pre_registration_locked(&self, persistence: &SessionPersistence, sid: &str) {
-        let drained: Vec<PersistedEventRecord> = {
-            let mut pending = self.pre_registration_events.lock();
-            pending
-                .remove(sid)
-                .map_or_else(Vec::new, |queue| queue.into_iter().collect::<Vec<_>>())
-        };
-        if drained.is_empty() {
+        // Copies: a record stays in the buffer until the writer has it. The
+        // writer can go away in between (the chat is closed), and a reader has
+        // to find the record here then.
+        let waiting: Vec<PersistedEventRecord> = self
+            .pre_registration_events
+            .lock()
+            .get(sid)
+            .map_or_else(Vec::new, |queue| queue.iter().cloned().collect());
+        if waiting.is_empty() {
             return;
         }
-        let mut requeued: Vec<PersistedEventRecord> = Vec::new();
+        let mut settled = HashSet::new();
         let mut enqueued = 0usize;
         let mut rejected = false;
-        for record in drained {
-            // Split the record so the enqueue (which consumes it) and the
-            // requeue path (which keeps it) never fight over ownership.
-            let (enqueue_record, requeue_record) = (record.clone(), record);
-            match persistence.enqueue_event(enqueue_record) {
+        for record in waiting {
+            let seq = record.seq;
+            match persistence.enqueue_event(record) {
                 Ok(()) => enqueued += 1,
-                Err(SessionPersistenceError::SessionNotFound) => {
-                    // The writer vanished between the `with_ordered_sender`
-                    // check and this enqueue (a concurrent delete won the
-                    // race): keep the record buffered for a later flush
-                    // rather than dropping it.
-                    requeued.push(requeue_record);
-                }
+                // The writer went away after the `with_ordered_sender` check:
+                // the record waits for a later flush.
+                Err(SessionPersistenceError::SessionNotFound) => continue,
                 Err(error) => {
                     warn!(
                         "[sessions] pre-registration buffer flush rejected an event for \
                          session {sid}: {error}"
                     );
                     rejected = true;
+                }
+            }
+            settled.insert(seq);
+        }
+        {
+            let mut pending = self.pre_registration_events.lock();
+            if let Some(queue) = pending.get_mut(sid) {
+                queue.retain(|record| !settled.contains(&record.seq));
+                if queue.is_empty() {
+                    pending.remove(sid);
                 }
             }
         }
@@ -1012,13 +1022,6 @@ impl WsRelaySink {
                 state.head_ahead_of_durable = true;
             }
             persistence.note_head_ahead_of_durable(sid);
-        }
-        if !requeued.is_empty() {
-            let mut pending = self.pre_registration_events.lock();
-            let queue = pending.entry(sid.to_string()).or_default();
-            for record in requeued {
-                queue.push_back(record);
-            }
         }
         if enqueued > 0 {
             info!("[sessions] flushed {enqueued} pre-registration event(s) for session {sid}");

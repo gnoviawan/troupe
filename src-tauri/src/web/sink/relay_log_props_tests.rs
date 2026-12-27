@@ -14,8 +14,10 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::acp::session_persistence::{PersistedSessionStatus, SessionPersistence, SessionRegistration};
-use crate::web::ws::tier_of;
+use crate::acp::session_persistence::{
+    PersistedSessionStatus, ReplayTestHook, SessionPersistence, SessionRegistration,
+};
+use crate::web::ws::{tier_of, SequencedEvent};
 
 const SID: &str = "sess-log";
 const CLIENTS: usize = 2;
@@ -225,13 +227,13 @@ impl World {
     }
 
     async fn read(&mut self, at: usize) -> Result<(), TestCaseError> {
-        loop {
+        for _ in 0..100 {
             let client = &mut self.clients[at];
             let Some((_, stream, _)) = &mut client.live else { return self.connect(at).await };
             match stream.try_recv() {
                 Ok(StreamItem::Event(event)) => {
                     prop_assert!(event.seq > client.last, "{} came again, after {}", event.seq, client.last);
-                    if event.seq > client.head.max(client.last + 1) {
+                    if event.seq > client.head.max(client.last) + 1 {
                         // A hole in what came live: the log is read again.
                         self.snapshot(at).await?;
                         continue;
@@ -244,6 +246,8 @@ impl World {
                 Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => client.live = None,
             }
         }
+        prop_assert!(false, "client {} never catches up", at);
+        Ok(())
     }
 
     /// Everyone read what waits: they all know the log.
@@ -314,11 +318,24 @@ async fn a_client_that_opens_a_killed_chat_gets_its_late_event() {
     world.snapshot(0).await.unwrap();
     assert_eq!(world.clients[0].known.get(&2).map(String::as_str), Some("message_chunk 2"));
 
+    // As the log on disk has it: a tool's input is not kept there.
+    let input = json!({ "secret": "s" });
+    let payload = json!({ "sessionId": SID, "toolCall": { "toolCallId": "t", "title": "t", "rawInput": input, "status": "completed" } });
+    let seq = world.relay.publish(SID, "tool_call", payload, tier_of("tool_call")).seq;
+    let shown = |events: &[SequencedEvent]| events.iter().find(|event| event.seq == seq).map(|event| event.payload.clone());
+    let (_, _, waiting, _) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
+    let before = shown(&waiting).expect("the snapshot has the tool");
+
     let epoch = world.persistence.log_epoch(SID).unwrap();
     let (_, mut stream, result, _) = world.relay.subscribe(SID, Some(1), Some(&epoch), &CancellationToken::new()).await;
     assert!(matches!(result, ReplayResult::Ok(_)));
     let Ok(StreamItem::Event(event)) = stream.try_recv() else { panic!("nothing is replayed") };
     assert_eq!((event.seq, text_of(&event.type_, &event.payload).as_str()), (2, "message_chunk 2"));
+
+    world.persistence.reopen_writer(SID).await.unwrap();
+    world.relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": "next" }), tier_of("message_chunk"));
+    let (_, _, written, _) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
+    assert_eq!(shown(&written), Some(before), "the same as once it is written");
     let _ = std::fs::remove_dir_all(&world.root);
 }
 
@@ -338,31 +355,38 @@ async fn a_late_event_the_restart_loses_does_not_leave_its_number_to_another() {
     let _ = std::fs::remove_dir_all(&world.root);
 }
 
-/// The late events go to the writer while another client opens the chat: it finds each of them,
-/// still waiting or on disk.
+/// A client that opens the chat has read the disk when the late event is written, and one that
+/// comes back with a cursor too: both have it from before.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_client_that_opens_the_chat_while_late_events_are_written_misses_none() {
-    // Large enough that writing them takes a moment.
-    let text = "x".repeat(20_000);
-    for _ in 0..15 {
-        let mut world = World::new(1, 4).await;
-        world.step(&Step::Register).await.unwrap();
-        world.step(&Step::Kill).await.unwrap();
-        for _ in 0..200 {
-            world.relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": text }), tier_of("message_chunk"));
-        }
-        world.step(&Step::Reopen).await.unwrap();
+async fn a_late_event_that_is_written_while_a_client_reads_the_log_is_not_missed() {
+    for cursor in [None, Some(1)] {
+        let world = killed_chat_with_a_late_event().await;
+        let (entered, disk_was_read) = std::sync::mpsc::channel();
+        let hook = ReplayTestHook::new(entered);
+        world.persistence.set_replay_test_hook(Arc::clone(&hook));
         let relay = Arc::clone(&world.relay);
-        let next = std::thread::spawn(move || {
-            relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": "next" }), tier_of("message_chunk"));
+        let client = tokio::spawn(async move {
+            let closing = CancellationToken::new();
+            match cursor {
+                None => relay.subscribe_snapshot(SID, &closing).await.unwrap().2.iter().map(|event| event.seq).collect(),
+                Some(_) => {
+                    let (_, mut stream, _, head) = relay.subscribe(SID, cursor, None, &closing).await;
+                    assert!(head.is_some());
+                    let mut seqs = Vec::new();
+                    while let Ok(StreamItem::Event(event)) = stream.try_recv() {
+                        seqs.push(event.seq);
+                    }
+                    seqs
+                }
+            }
         });
-        while !next.is_finished() {
-            let (id, _, events, head) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
-            world.relay.unregister_client(id);
-            let seqs: Vec<_> = events.iter().map(|event| event.seq).collect();
-            assert_eq!(seqs, (1..=head.head_seq).collect::<Vec<_>>());
-        }
-        next.join().unwrap();
+        let wait = std::time::Duration::from_secs(20);
+        tokio::task::spawn_blocking(move || disk_was_read.recv_timeout(wait).expect("the disk is read")).await.unwrap();
+        world.persistence.reopen_writer(SID).await.unwrap();
+        world.relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": "next" }), tier_of("message_chunk"));
+        hook.release();
+        let seqs: Vec<u64> = client.await.unwrap();
+        assert!(seqs.contains(&2), "{cursor:?} got {seqs:?}");
         let _ = std::fs::remove_dir_all(&world.root);
     }
 }

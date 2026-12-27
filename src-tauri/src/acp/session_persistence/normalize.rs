@@ -621,7 +621,7 @@ fn is_plan_tool(tool: &serde_json::Map<String, Value>) -> bool {
     names.iter().any(|name| is_plan_tool_name(name))
 }
 
-pub(super) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
+pub(crate) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {
     if matches!(type_, "tool_call" | "tool_call_update") {
         // Strict DTO: tool-authored free-form content, arguments, output, and
         // unknown fields are never durable. Only structural routing/status
