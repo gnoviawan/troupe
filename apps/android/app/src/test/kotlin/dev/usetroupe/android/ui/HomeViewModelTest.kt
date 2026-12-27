@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.model.ChatFailure
 import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeWorkspace
@@ -63,6 +64,7 @@ class HomeViewModelTest {
             kind = ChatAskKind.Permission,
             requestId = "r-$id",
             text = "bun run build",
+            tool = ToolKind.Execute,
             options = listOf(PermissionOption("yes", "Yes", PermissionOptionKind.AllowOnce), PermissionOption("no", "No", PermissionOptionKind.RejectOnce)),
         ),
     )
