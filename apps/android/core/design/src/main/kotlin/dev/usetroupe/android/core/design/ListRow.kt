@@ -21,7 +21,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -111,7 +110,7 @@ fun ListRow(
     ) {
         val vertical = if (second) 9.dp else 11.dp
         if (mark != null) {
-            MarkSlot(mark, edge, Modifier.align(if (second) Alignment.TopStart else Alignment.CenterStart).padding(vertical = vertical))
+            MarkSlot(mark, edge, Modifier.align(Alignment.TopStart).padding(top = vertical))
         }
         if (leading != null) {
             Box(Modifier.padding(start = edge - LEADING_OVERHANG).size(TroupeTouch.Target), contentAlignment = Alignment.Center) { leading() }
@@ -174,7 +173,7 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
 /** Centres the mark in the gutter on the first line: 15dp from the side on a page, 11dp in a card. */
 @Composable
 private fun MarkSlot(mark: RowMark, edge: Dp, modifier: Modifier) {
-    val line = with(LocalDensity.current) { TroupeTheme.typography.listTitle.lineHeight.toDp() }
+    val line = sizeOf("0", TroupeTheme.typography.listTitle).height
     Box(modifier.size(width = edge * (30f / 28f), height = line), contentAlignment = Alignment.Center) {
         val named = mark.label?.let { words -> Modifier.semantics { contentDescription = words } } ?: Modifier
         when (mark) {
@@ -213,15 +212,9 @@ fun SectionLabel(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = type.sectionLabel, color = colors.mutedForeground, modifier = Modifier.weight(1f).semantics { heading() })
-        when {
-            end == null -> Unit
-            onEndClick == null -> Text(end, style = type.meta, color = colors.mutedForeground)
-            else -> Text(
-                end,
-                style = type.sectionLabel,
-                color = colors.secondaryForeground,
-                modifier = Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick),
-            )
+        if (end != null) {
+            val tap = if (onEndClick == null) Modifier else Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick)
+            Text(end, tap, style = type.meta, color = colors.mutedForeground)
         }
     }
 }

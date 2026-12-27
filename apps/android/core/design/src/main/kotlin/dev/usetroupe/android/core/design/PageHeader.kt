@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
  * The top of a page: back, the title, its [actions] (one or two [HeaderAction]). 56dp, or 60dp with a
  * [line] under the title. No line under the header. The caller pads the status bar.
  *
- * @param onBack leave it out on a page with nothing behind it; the title then starts at the text edge
+ * @param onBack leave it out on the root of a tab; the title then is larger and starts at the text edge
  * @param lineDot the 7dp lamp in front of [line]: `connection` when the computer is there
  */
 @Composable
@@ -50,7 +50,7 @@ fun PageHeader(
     ) {
         if (onBack != null) HeaderAction(TroupeIcons.ArrowLeft, "Back", onBack, Modifier.mirrorInRtl())
         Column(Modifier.weight(1f)) {
-            NameLine(title, type.headerTitle, colors.foreground, Modifier.semantics { heading() })
+            NameLine(title, if (onBack == null) type.pageTitle else type.headerTitle, colors.foreground, Modifier.semantics { heading() })
             if (line != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (lineDot.isSpecified) Box(Modifier.size(7.dp).background(lineDot, TroupeRadii.Full))

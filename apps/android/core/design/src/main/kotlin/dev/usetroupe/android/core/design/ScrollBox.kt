@@ -21,12 +21,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 
 /**
  * The one part of a card that scrolls. It is as tall as its content, up to [maxHeight], and the bottom
@@ -57,30 +55,27 @@ fun CommandBox(
 ) {
     val colors = TroupeTheme.colors
     val style = TroupeTheme.typography.command
-    val height = with(LocalDensity.current) { style.lineHeight.toDp() } * maxLines
-    ScrollBox(modifier.fillMaxWidth(), maxHeight = height, state = state) {
+    val lines = remember(command) { command.trimEnd('\n').split('\n') }
+    val figures = sizeOf("0".repeat(lines.size.toString().length), style)
+    ScrollBox(modifier.fillMaxWidth(), maxHeight = figures.height * maxLines, state = state) {
         if (!lineNumbers) {
             Text(command, style = style, color = colors.foreground)
             return@ScrollBox
         }
-        val lines = remember(command) { command.trimEnd('\n').split('\n') }
-        val gutter = with(LocalDensity.current) { (lines.size.toString().length * NUMBER_WIDTH_SP).sp.toDp() }
         lines.forEachIndexed { i, line ->
             Row {
                 Text(
                     "${i + 1}",
                     style = style.copy(textAlign = TextAlign.End),
                     color = colors.mutedForeground,
-                    modifier = Modifier.width(gutter).clearAndSetSemantics {},
+                    softWrap = false,
+                    modifier = Modifier.width(figures.width).clearAndSetSemantics {},
                 )
                 Text(line, style = style, color = colors.foreground, modifier = Modifier.padding(start = 14.dp).weight(1f))
             }
         }
     }
 }
-
-/** One Paper Mono figure at 13sp is 7.9sp wide. */
-private const val NUMBER_WIDTH_SP = 8
 
 private val SoftEdge = 34.dp
 

@@ -31,8 +31,10 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -61,6 +63,13 @@ internal fun NameLine(text: String, style: TextStyle, color: Color, modifier: Mo
         overflow = if (large) TextOverflow.Ellipsis else TextOverflow.Clip,
         modifier = modifier.fillMaxWidth().then(if (large) Modifier else Modifier.fadeEnd()),
     )
+}
+
+/** The room one line of [text] takes. Large text grows less than its sp say, so this measures it. */
+@Composable
+internal fun sizeOf(text: String, style: TextStyle): DpSize {
+    val px = rememberTextMeasurer().measure(text, style, maxLines = 1, softWrap = false).size
+    return with(LocalDensity.current) { DpSize(px.width.toDp(), px.height.toDp()) }
 }
 
 /** Text of a slot that takes a plain string or one with coloured parts. */
