@@ -3,12 +3,12 @@ package dev.usetroupe.android.core.design
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationState
 import androidx.compose.animation.core.AnimationVector
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.IntSize
  */
 @Immutable
 class TroupeMotion private constructor(val reduced: Boolean) {
-    /** What the finger let go of. Give it the finger's speed; see [letGo] for an [Animatable]. */
+    /** What the finger let go of. Give it the finger's speed; the function [letGo] plays it. */
     fun <T> letGo(threshold: T? = null): FiniteAnimationSpec<T> = orSnap(spring(1f, LET_GO_STIFFNESS, threshold))
 
     /** A thing finds a new place on the page. Looks done after 350ms. */
@@ -69,18 +69,21 @@ class TroupeMotion private constructor(val reduced: Boolean) {
 }
 
 /**
- * Goes on to [target] from where the finger let go, at the finger's [velocity] in px/s. It lands on
- * [target] and never goes past it. Catch it again with [follow].
+ * Goes on from where the finger let go, at the finger's [velocity], and lands on [to] without going past
+ * it. For a thing that leaves, [past] aims that much further, so it does not brake at the edge, and the
+ * move ends as soon as it is out. Cancel the job to catch it again: the last [onMove] is where it is.
  */
-suspend fun Animatable<Float, AnimationVector1D>.letGo(target: Float, velocity: Float, motion: TroupeMotion) {
-    if (target < value) updateBounds(lowerBound = target, upperBound = null) else updateBounds(lowerBound = null, upperBound = target)
-    animateTo(target, motion.letGo(), velocity)
-}
-
-/** Puts the thing under the finger, one to one, also when it is still on its way from [letGo]. */
-suspend fun Animatable<Float, AnimationVector1D>.follow(to: Float) {
-    updateBounds(lowerBound = null, upperBound = null)
-    snapTo(to)
+suspend fun letGo(from: Float, to: Float, velocity: Float, motion: TroupeMotion, past: Float = 0f, onMove: (Float) -> Unit) {
+    if (motion.reduced) {
+        onMove(to)
+        return
+    }
+    val down = to < from
+    AnimationState(from, velocity).animateTo(if (down) to - past else to + past, motion.letGo(threshold = 0.5f)) {
+        val there = if (down) value <= to else value >= to
+        onMove(if (there) to else value)
+        if (there) cancelAnimation()
+    }
 }
 
 /** A row or section that finds its new place when the list around it changes. Give the item a stable key. */

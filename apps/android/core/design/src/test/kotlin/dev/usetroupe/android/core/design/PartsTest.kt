@@ -2,7 +2,6 @@ package dev.usetroupe.android.core.design
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.SpringSpec
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -230,22 +230,29 @@ class PartsTest {
     private fun TroupeMotion.tweens() = listOf<FiniteAnimationSpec<Float>>(page(true), page(false), sheet(true), sheet(false), card(true), card(false), part(true), part(false))
         .map { (it as TweenSpec<Float>).durationMillis }
 
+    private fun path(from: Float, to: Float, velocity: Float, past: Float = 0f, reduced: Boolean = false): List<Float> {
+        val seen = mutableListOf<Float>()
+        composeRule.setContent {
+            LaunchedEffect(Unit) { letGo(from, to, velocity, TroupeMotion.of(reduced), past) { seen += it } }
+        }
+        composeRule.waitForIdle()
+        return seen
+    }
+
     @Test
     fun whatTheFingerLetsGoOfLandsAndNeverGoesPast() {
-        val x = Animatable(0f)
-        val path = mutableListOf<Float>()
-        var go by mutableStateOf(false)
-        composeRule.setContent {
-            androidx.compose.runtime.LaunchedEffect(go) {
-                if (!go) return@LaunchedEffect
-                x.follow(-40f)
-                x.letGo(target = 0f, velocity = 9000f, motion = TroupeMotion.of(reduced = false))
-            }
-            androidx.compose.runtime.LaunchedEffect(Unit) { androidx.compose.runtime.snapshotFlow { x.value }.collect { path += it } }
-        }
-        go = true
-        composeRule.waitForIdle()
-        assertEquals(0f, x.value, 0f)
+        val path = path(from = -40f, to = 0f, velocity = 9000f)
+        assertEquals(0f, path.last(), 0f)
         assertTrue("$path", path.none { it > 0f })
     }
+
+    @Test
+    fun whatLeavesIsOutQuicklyAndStopsThere() {
+        val path = path(from = -100f, to = -400f, velocity = -1500f, past = 120f)
+        assertEquals(-400f, path.last(), 0f)
+        assertTrue("${path.size} frames", path.size * 16 < 200)
+    }
+
+    @Test
+    fun withoutAnimationsItIsThereAtOnce() = assertEquals(listOf(0f), path(from = -40f, to = 0f, velocity = 900f, reduced = true))
 }
