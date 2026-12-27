@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
@@ -15,6 +16,8 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.media.InstantMediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -33,7 +36,9 @@ class StartMenusScreenshotTest {
     private fun setScreen(dark: Boolean, content: @Composable () -> Unit) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
+                CompositionLocalProvider(LocalMediaLoader provides InstantMediaLoader) {
+                    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
+                }
             }
         }
     }

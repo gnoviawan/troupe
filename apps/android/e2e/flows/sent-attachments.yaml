@@ -1,0 +1,90 @@
+# R7: a sent photo stays in the chat. Pass: the photo sent with a prompt shows as a tile above its
+# bubble (sent-photo.png) and still does after leaving and reopening the chat, where the prompt comes
+# from the host's history (sent-photo-reopened.png); a tap opens it full screen with Save
+# (sent-photo-open.png) and Close brings the chat back; a photo picked in the composer opens in the
+# same viewer before it is sent (sent-preview.png); a photo sent without words shows on its own
+# (sent-photo-alone.png).
+appId: ${APP_ID}
+---
+- addMedia:
+    - "../media/c1-photo.jpg"
+- runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /chats/create?prompt=%5BREPLY%3A20%5D%20R7%20sent%20photo
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*R7 sent photo, .*"
+    timeout: 30000
+- tapOn: "(?s).*R7 sent photo, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R7 sent photo.*"
+    timeout: 30000
+
+- runFlow: common/attach-recent-photo.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[REPLY:20] What is in this photo"
+- extendedWaitUntil:
+    visible: "Image"
+    timeout: 15000
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*What is in this photo.*"
+    timeout: 30000
+- assertVisible: "Image"
+- hideKeyboard
+- waitForAnimationToEnd
+- takeScreenshot: sent-photo
+
+- runFlow: common/home.yaml
+- tapOn: "(?s).*R7 sent photo, .*"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*What is in this photo.*"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "Image"
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: sent-photo-reopened
+
+- tapOn: "Image"
+- extendedWaitUntil:
+    visible: "Close"
+    timeout: 10000
+- assertVisible: "Save"
+- waitForAnimationToEnd
+- takeScreenshot: sent-photo-open
+- tapOn: "Close"
+- extendedWaitUntil:
+    notVisible: "Close"
+    timeout: 10000
+- assertVisible: "Image"
+
+- runFlow: common/attach-recent-photo.yaml
+- tapOn: "Photo .*"
+- extendedWaitUntil:
+    visible: "Close"
+    timeout: 10000
+- assertNotVisible: "Save"
+- waitForAnimationToEnd
+- takeScreenshot: sent-preview
+- tapOn: "Close"
+- extendedWaitUntil:
+    visible: "Send message"
+    timeout: 10000
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible:
+      text: "Image"
+      index: 1
+    timeout: 15000
+- waitForAnimationToEnd
+- takeScreenshot: sent-photo-alone
+# A prompt with no [REPLY] marker keeps the fake agent talking.
+- runFlow:
+    when:
+      visible: "Cancel turn"
+    commands:
+      - tapOn: "Cancel turn"

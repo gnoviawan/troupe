@@ -180,6 +180,14 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `a queued prompt of attachments alone is named after them`() {
+        val photo = ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg")
+        assertEquals("Photo", QueuedPrompt("q1", "", 1, PromptBlocks(listOf(photo))).preview)
+        assertEquals("2 photos", QueuedPrompt("q1", "", 1, PromptBlocks(listOf(photo, photo))).preview)
+        assertEquals("look", QueuedPrompt("q1", "look", 1, PromptBlocks(listOf(ContentBlock.Text("look"), photo))).preview)
+    }
+
+    @Test
     fun `a queued prompt with a command shows it readable and can still be edited`() {
         val display = "\uE004review\uE005 the diff"
         val queued = QueuedPrompt("q1", display, 1, PromptBlocks(listOf(ContentBlock.Text("/review the diff")), listOf(ContentBlock.Text(display))))
