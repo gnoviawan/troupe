@@ -68,7 +68,7 @@ class ComposerMenusTest {
     }
 
     @Test
-    fun `a skill is found without its dash, by the starts of its words, or with a space`() {
+    fun `a skill is found without its dash or by the starts of its words or with a space`() {
         listOf("bmadbuild", "bmbu", "bmad build", "bmad-build").forEach { assertEquals(listOf("bmad-build"), skillNames(it), it) }
     }
 
