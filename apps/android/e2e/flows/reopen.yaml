@@ -13,7 +13,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "read before the freeze"
+      PROMPT: "[REPLY:40] read before the freeze"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*read before the freeze.*"
     timeout: 30000
@@ -40,7 +40,7 @@ onFlowComplete:
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "sent after the freeze"
+      PROMPT: "[REPLY:40] sent after the freeze"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*sent after the freeze.*"
     timeout: 60000
