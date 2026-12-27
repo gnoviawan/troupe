@@ -164,8 +164,8 @@ class ChatLimits(
         val out = usage.accounts.filter { it.wasFullAt(stop) }
         return when {
             out.size == 1 -> out.single().id
-            // Maybe put there by a move that still runs: no second one from here.
-            choices.ownAccountOf(stop.at.chat) != null -> null
+            // One of several, or maybe put there by a move that still runs: no second one from here.
+            out.isNotEmpty() || choices.ownAccountOf(stop.at.chat) != null -> null
             else -> chosen
         }
     }
