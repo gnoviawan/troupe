@@ -5,6 +5,7 @@ import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AccountSignInMethods
 import dev.usetroupe.android.core.model.AccountUsageStatus
+import dev.usetroupe.android.core.model.ClaudeLoginLink
 import dev.usetroupe.android.core.model.ListUsagePayload
 import dev.usetroupe.android.core.model.ProjectAccountPayload
 import dev.usetroupe.android.core.model.ProjectId
@@ -277,7 +278,7 @@ class AccountsRepositoryTest : PlatformTest() {
             answer(AccountSignInMethods.StartClaudeLink, """{"url":"https://claude.example/authorize"}""")
             refuse(AccountSignInMethods.FinishClaudeLink.type, "claude_login_code_incomplete", "The code is cut short.")
         }
-        assertEquals(AccountResult.Done("https://claude.example/authorize"), h.accounts.startLinkSignIn(AccountFrames.WORK))
+        assertEquals(AccountResult.Done(ClaudeLoginLink("https://claude.example/authorize")), h.accounts.startLinkSignIn(AccountFrames.WORK))
 
         val short = assertIs<AccountResult.Failed>(h.accounts.finishLinkSignIn(AccountFrames.WORK, "abc"))
         assertTrue(short.signInStillOpen)
