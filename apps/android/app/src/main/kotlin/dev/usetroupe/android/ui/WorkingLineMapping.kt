@@ -18,7 +18,7 @@ internal fun workingLine(
     cwd: String,
 ): WorkingLine? {
     if (status !is StripStatus.Working) return null
-    val prompt = model.items.lastOrNull { it is TranscriptItem.UserMessage && !it.steered }
+    val prompt = model.items.filterIsInstance<TranscriptItem.UserMessage>().lastOrNull { !it.steered }
     val from = prompt?.seq ?: 0L
     val files = WorkMapping.changedFiles(calls.filter { (it.seq ?: 0L) >= from }, cwd)
     return WorkingLine(
