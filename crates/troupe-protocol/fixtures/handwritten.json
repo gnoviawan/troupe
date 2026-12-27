@@ -1357,6 +1357,155 @@
   },
   {
     "file": "ws-watch.json",
+    "name": "chat_details.state",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/watch/sources.rs chat_details_state",
+    "frame": {
+      "type": "watch",
+      "watch": "chat_details",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "0e9b7a52-6c1f-4f0e-9a53-3f1f1f2b7c11",
+        "n": 1
+      },
+      "reset": true,
+      "state": {
+        "sessions": {
+          "sess-approval": {
+            "ask": {
+              "kind": "permission",
+              "requestId": "perm-fixture",
+              "agentId": "agent-fixture",
+              "tool": "execute",
+              "text": "rm -rf dist .turbo && bun run build",
+              "cut": false,
+              "options": [
+                {
+                  "optionId": "allow",
+                  "name": "Allow once",
+                  "kind": "allow_once"
+                },
+                {
+                  "optionId": "reject",
+                  "name": "Reject",
+                  "kind": "reject_once"
+                }
+              ],
+              "count": 1,
+              "since": 1798390000000
+            },
+            "step": {
+              "text": "Build the web bundle",
+              "tool": null,
+              "since": 1798389990000
+            },
+            "failure": null,
+            "last": null
+          },
+          "sess-failed": {
+            "ask": null,
+            "step": null,
+            "failure": {
+              "text": "Usage limit reached. Resets 18:40.",
+              "code": "provider_quota_exceeded"
+            },
+            "last": null
+          },
+          "sess-finished": {
+            "ask": null,
+            "step": null,
+            "failure": null,
+            "last": {
+              "text": "Draft is in CHANGELOG.md",
+              "files": 6
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "chat_details.delta",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/watch/sources.rs publish_chat_details",
+    "frame": {
+      "type": "watch",
+      "watch": "chat_details",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "0e9b7a52-6c1f-4f0e-9a53-3f1f1f2b7c11",
+        "n": 2
+      },
+      "delta": {
+        "sessionId": "sess-fixture",
+        "ask": null,
+        "step": {
+          "text": "Running the test suite",
+          "tool": "execute",
+          "since": 1798390000000
+        },
+        "failure": null,
+        "last": null
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "chat_details.delta.ask",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/watch/sources.rs publish_chat_details",
+    "frame": {
+      "type": "watch",
+      "watch": "chat_details",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "0e9b7a52-6c1f-4f0e-9a53-3f1f1f2b7c11",
+        "n": 3
+      },
+      "delta": {
+        "sessionId": "sess-fixture",
+        "ask": {
+          "kind": "question",
+          "requestId": "question-fixture",
+          "agentId": "agent-fixture",
+          "tool": null,
+          "text": "Which region should the preview run in?",
+          "cut": false,
+          "options": null,
+          "count": 2,
+          "since": 1798390000000
+        },
+        "step": null,
+        "failure": null,
+        "last": null
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
+    "name": "chat_details.delta.nothing",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/watch/sources.rs publish_chat_details",
+    "frame": {
+      "type": "watch",
+      "watch": "chat_details",
+      "scope": "",
+      "revision": {
+        "hostEpoch": "0e9b7a52-6c1f-4f0e-9a53-3f1f1f2b7c11",
+        "n": 4
+      },
+      "delta": {
+        "sessionId": "sess-fixture",
+        "ask": null,
+        "step": null,
+        "failure": null,
+        "last": null
+      }
+    }
+  },
+  {
+    "file": "ws-watch.json",
     "name": "browser_screencast.state",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/watch.rs WatchKind::BrowserScreencast",

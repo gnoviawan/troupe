@@ -14,7 +14,7 @@ use crate::acp::manager::FakeTurn;
 use crate::web::permissions::{PermissionRendezvous, QuestionRendezvous};
 use crate::web::sink::{AcpEvent, EventSink};
 
-fn hold_host() -> (Host, oneshot::Sender<()>, oneshot::Receiver<()>) {
+pub(super) fn hold_host() -> (Host, oneshot::Sender<()>, oneshot::Receiver<()>) {
     let (release_tx, release_rx) = oneshot::channel();
     let (entered_tx, entered_rx) = oneshot::channel();
     let host = Host::new(|acp, sessions| {
@@ -31,7 +31,7 @@ fn hold_host() -> (Host, oneshot::Sender<()>, oneshot::Receiver<()>) {
     (host, release_tx, entered_rx)
 }
 
-fn ticket_host() -> Host {
+pub(super) fn ticket_host() -> Host {
     let host = Host::new(|_, _| {});
     let acp = Arc::clone(&host.state.acp);
     host.relay
@@ -41,7 +41,7 @@ fn ticket_host() -> Host {
     host
 }
 
-fn emit(host: &Host, sid: Option<&str>, type_: &'static str, payload: Value) {
+pub(super) fn emit(host: &Host, sid: Option<&str>, type_: &'static str, payload: Value) {
     host.relay.emit(&AcpEvent {
         sid: sid.map(str::to_string),
         type_,

@@ -15,9 +15,11 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 
+use super::requests;
 use super::tombstones::Tombstones;
 use crate::acp::{AcpManager, AgentId};
 use crate::web::sink::ClientId;
+use crate::web::store::unix_ms;
 
 /// Outcome of a successful [`QuestionRendezvous::try_respond`] call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -84,6 +86,8 @@ struct QuestionTicket {
     turn: Option<String>,
     /// Registration order, so pending questions list oldest first.
     order: u64,
+    /// When it was raised (Unix ms).
+    raised_at: u64,
     /// `Some(client)` once a client has won the ticket (first-response-wins).
     resolved_by: Option<ClientId>,
 }
@@ -175,6 +179,7 @@ impl QuestionRendezvous {
             request: payload.clone(),
             turn: field("sessionId").and_then(crate::crew::rooms::chat_turn_of),
             order: self.next_order.fetch_add(1, Ordering::Relaxed),
+            raised_at: unix_ms(),
             resolved_by: None,
         };
         self.tickets.lock().insert(question_id.to_string(), ticket);
@@ -184,6 +189,12 @@ impl QuestionRendezvous {
     /// answer, oldest first. A question a client already won is left out.
     #[must_use]
     pub fn pending_requests(&self, session_id: &str) -> Vec<Value> {
+        requests(self.waiting(session_id))
+    }
+
+    /// [`Self::pending_requests`], each with when it was raised (Unix ms).
+    #[must_use]
+    pub fn waiting(&self, session_id: &str) -> Vec<(u64, Value)> {
         let tickets = self.tickets.lock();
         let mut pending: Vec<&QuestionTicket> = tickets
             .values()
@@ -192,7 +203,7 @@ impl QuestionRendezvous {
         pending.sort_by_key(|ticket| ticket.order);
         pending
             .into_iter()
-            .map(|ticket| ticket.request.clone())
+            .map(|ticket| (ticket.raised_at, ticket.request.clone()))
             .collect()
     }
 

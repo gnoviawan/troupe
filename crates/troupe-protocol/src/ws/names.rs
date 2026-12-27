@@ -533,8 +533,8 @@ wire_enum! {
 
 wire_enum! {
     /// A watch a connection can hold. `projects`, `chat_history`, `agents`,
-    /// `chat_activity` and `ssh` have the empty scope; `fs` and `terminals`
-    /// are scoped to a project id, `store` to a store key,
+    /// `chat_activity`, `chat_details` and `ssh` have the empty scope; `fs` and
+    /// `terminals` are scoped to a project id, `store` to a store key,
     /// `browser_screencast` to a tab id. Only a `host_local` connection may
     /// watch `ssh`.
     pub enum WsWatchName {
@@ -547,6 +547,7 @@ wire_enum! {
         Ssh = "ssh",
         BrowserScreencast = "browser_screencast",
         ChatActivity = "chat_activity",
+        ChatDetails = "chat_details",
         // The Crew view (host-wide, empty scope); state and every delta are
         // the whole view. Scope `requests` carries the approval requests and
         // scope `routines` every member's routines.

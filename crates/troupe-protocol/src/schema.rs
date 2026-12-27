@@ -100,6 +100,8 @@ pub fn protocol_schema() -> Value {
     add::<ws::AgentsWatchDelta>(g);
     add::<ws::ChatActivityWatchState>(g);
     add::<ws::ChatActivityWatchDelta>(g);
+    add::<ws::ChatDetailsWatchState>(g);
+    add::<ws::ChatDetailsWatchDelta>(g);
     add::<ws::FsWatchState>(g);
     add::<ws::FsWatchDelta>(g);
     add::<ws::StoreWatchState>(g);

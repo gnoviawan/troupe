@@ -291,6 +291,10 @@ fn check_watch_body(name: &str, label: &str, body: &Value) {
     match name {
         "chat_activity.state" => drop(round_trip::<ChatActivityWatchState>(label, body)),
         "chat_activity.delta" => drop(round_trip::<ChatActivityWatchDelta>(label, body)),
+        "chat_details.state" => drop(round_trip::<ChatDetailsWatchState>(label, body)),
+        details if details.starts_with("chat_details.delta") => {
+            drop(round_trip::<ChatDetailsWatchDelta>(label, body));
+        }
         "chat_history.delta" => drop(round_trip::<ChatHistoryWatchDelta>(label, body)),
         "fs.state" => drop(round_trip::<FsWatchState>(label, body)),
         "fs.delta" => drop(round_trip::<FsWatchDelta>(label, body)),

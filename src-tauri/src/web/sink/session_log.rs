@@ -341,6 +341,7 @@ impl WsRelaySink {
         };
         self.mark_head_ahead(sid, head_ahead);
         self.observe_activity(sid, type_, &event.payload, event.seq);
+        self.observe_details(sid, type_, &event.payload, event.seq);
         event
     }
 

@@ -224,6 +224,77 @@ export type ChatActivityWatchState = {
   }
 }
 
+/** The oldest request a chat waits on. */
+export type ChatAsk = {
+  /** The agent that asks, which can be a subagent of the chat. */
+  agentId: string
+  /** How many requests of the chat wait, this one included. */
+  count: number
+  /** `text` was longer than the host sends. */
+  cut: boolean
+  kind: ChatAskKind
+  /** The answers of a permission. */
+  options: Array<ChatAskOption> | null
+  /** The id the answer names; the `questionId` of a question. */
+  requestId: string
+  /** When it was raised, in Unix milliseconds. */
+  since: number
+  /** The command, the question or the title, with credentials masked. */
+  text: string
+  /** The ACP tool kind of a permission. */
+  tool: string | null
+}
+
+/**
+ * What a chat waits for: an approval, a question, a form to fill in or
+ * the install of an MCP server.
+ */
+export type ChatAskKind = 'permission' | 'question' | 'form' | 'install'
+
+export const ChatAskKindValues = ['permission', 'question', 'form', 'install'] as const
+
+/** One answer a permission offers. */
+export type ChatAskOption = {
+  /** The ACP option kind, such as `allow_once`. */
+  kind: string
+  name: string
+  optionId: string
+}
+
+/**
+ * What a chat asks and does, for a list that shows more than
+ * [`ChatActivityRecord`]. A record with every field `null` has nothing to say.
+ */
+export type ChatDetails = {
+  ask: ChatAsk | null
+  failure: ChatFailure | null
+  last: ChatLastLine | null
+  step: ChatStep | null
+}
+
+/** A `chat_details` delta: one session's details as they stand. */
+export type ChatDetailsWatchDelta = {
+  ask: ChatAsk | null
+  failure: ChatFailure | null
+  last: ChatLastLine | null
+  sessionId: string
+  step: ChatStep | null
+}
+
+/** `chat_details` watch state: every chat with something to say. */
+export type ChatDetailsWatchState = {
+  sessions: {
+    [key: string]: ChatDetails
+  }
+}
+
+/** Why the last turn of a chat failed. */
+export type ChatFailure = {
+  /** The stable `providerCode` of a provider refusal. */
+  code: string | null
+  text: string
+}
+
 /**
  * A `chat_history` delta: the sessions whose index entry changed, or an
  * empty list when the index changed in bulk.
@@ -232,6 +303,14 @@ export type ChatHistoryWatchDelta = {
   changed: Array<string>
   event?: 'worktree_branch_renamed'
   payload?: unknown
+}
+
+/** How the last turn of a chat ended. */
+export type ChatLastLine = {
+  /** How many files the turn changed. */
+  files: number
+  /** The first line of the agent's last message, its markdown kept. */
+  text: string
 }
 
 /**
@@ -253,6 +332,16 @@ export type ChatReadMarkReply = {
   logEpoch?: string
   seq: number
   sessionId: string
+}
+
+/** What a busy chat does now. */
+export type ChatStep = {
+  /** When it started, in Unix milliseconds. */
+  since: number
+  /** The title of the newest running tool call, or the active plan step. */
+  text: string
+  /** The ACP tool kind; `null` for a plan step. */
+  tool: string | null
 }
 
 /** The newest turn end the host saw for a chat. */
@@ -2206,8 +2295,8 @@ export type WsWatchFrame = WsWatchStateFrame | WsWatchDeltaFrame
 
 /**
  * A watch a connection can hold. `projects`, `chat_history`, `agents`,
- * `chat_activity` and `ssh` have the empty scope; `fs` and `terminals`
- * are scoped to a project id, `store` to a store key,
+ * `chat_activity`, `chat_details` and `ssh` have the empty scope; `fs` and
+ * `terminals` are scoped to a project id, `store` to a store key,
  * `browser_screencast` to a tab id. Only a `host_local` connection may
  * watch `ssh`.
  */
@@ -2221,6 +2310,7 @@ export type WsWatchName =
   | 'ssh'
   | 'browser_screencast'
   | 'chat_activity'
+  | 'chat_details'
   | 'crew'
 
 export const WsWatchNameValues = [
@@ -2233,6 +2323,7 @@ export const WsWatchNameValues = [
   'ssh',
   'browser_screencast',
   'chat_activity',
+  'chat_details',
   'crew'
 ] as const
 

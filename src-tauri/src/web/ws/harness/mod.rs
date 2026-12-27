@@ -41,6 +41,8 @@ mod canvas_gateway_tests;
 #[cfg(test)]
 mod chat_activity_tests;
 #[cfg(test)]
+mod chat_details_tests;
+#[cfg(test)]
 mod chat_reads_tests;
 #[cfg(test)]
 mod relay_approval_tests;

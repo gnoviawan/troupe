@@ -185,6 +185,107 @@ pub struct ChatActivityWatchDelta {
     pub record: ChatActivityRecord,
 }
 
+wire_enum! {
+    /// What a chat waits for: an approval, a question, a form to fill in or
+    /// the install of an MCP server.
+    pub enum ChatAskKind {
+        Permission = "permission",
+        Question = "question",
+        Form = "form",
+        Install = "install",
+    }
+}
+
+/// One answer a permission offers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAskOption {
+    pub option_id: String,
+    pub name: String,
+    /// The ACP option kind, such as `allow_once`.
+    pub kind: String,
+}
+
+/// The oldest request a chat waits on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatAsk {
+    pub kind: ChatAskKind,
+    /// The id the answer names; the `questionId` of a question.
+    pub request_id: String,
+    /// The agent that asks, which can be a subagent of the chat.
+    pub agent_id: String,
+    /// The ACP tool kind of a permission.
+    pub tool: Option<String>,
+    /// The command, the question or the title, with credentials masked.
+    pub text: String,
+    /// `text` was longer than the host sends.
+    pub cut: bool,
+    /// The answers of a permission.
+    pub options: Option<Vec<ChatAskOption>>,
+    /// How many requests of the chat wait, this one included.
+    pub count: u64,
+    /// When it was raised, in Unix milliseconds.
+    pub since: u64,
+}
+
+/// What a busy chat does now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatStep {
+    /// The title of the newest running tool call, or the active plan step.
+    pub text: String,
+    /// The ACP tool kind; `null` for a plan step.
+    pub tool: Option<String>,
+    /// When it started, in Unix milliseconds.
+    pub since: u64,
+}
+
+/// Why the last turn of a chat failed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatFailure {
+    pub text: String,
+    /// The stable `providerCode` of a provider refusal.
+    pub code: Option<String>,
+}
+
+/// How the last turn of a chat ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLastLine {
+    /// The first line of the agent's last message, its markdown kept.
+    pub text: String,
+    /// How many files the turn changed.
+    pub files: u64,
+}
+
+/// What a chat asks and does, for a list that shows more than
+/// [`ChatActivityRecord`]. A record with every field `null` has nothing to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDetails {
+    pub ask: Option<ChatAsk>,
+    pub step: Option<ChatStep>,
+    pub failure: Option<ChatFailure>,
+    pub last: Option<ChatLastLine>,
+}
+
+/// `chat_details` watch state: every chat with something to say.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChatDetailsWatchState {
+    pub sessions: BTreeMap<String, ChatDetails>,
+}
+
+/// A `chat_details` delta: one session's details as they stand.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDetailsWatchDelta {
+    pub session_id: String,
+    #[serde(flatten)]
+    pub details: ChatDetails,
+}
+
 /// `fs` watch state: the canonical root being watched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct FsWatchState {

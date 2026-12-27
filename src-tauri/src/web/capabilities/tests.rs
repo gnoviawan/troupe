@@ -470,6 +470,8 @@ fn only_a_host_local_connection_may_watch_ssh() {
     );
     let projects = json!({ "watch": "projects", "scope": "" });
     assert!(ws_request_permitted("watch", &projects, VIEW_ONLY, Some(&id)));
+    let details = json!({ "watch": "chat_details", "scope": "" });
+    assert!(ws_request_permitted("watch", &details, VIEW_ONLY, Some(&id)));
     assert!(ws_request_permitted("unwatch", &ssh, VIEW_ONLY, Some(&id)));
 }
 

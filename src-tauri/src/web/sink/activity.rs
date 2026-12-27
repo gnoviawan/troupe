@@ -50,6 +50,7 @@ impl WsRelaySink {
         self.announce_activity(sid, changed);
         // Also when the record stays: one question may follow another.
         announce_question(sid);
+        self.refresh_chat_details(sid);
     }
 
     /// A pending prompt was answered or released: re-derive every session
@@ -79,6 +80,7 @@ impl WsRelaySink {
             );
             publish_chat_activity(self, sid);
         }
+        self.forget_details(sid);
     }
 
     /// Drop the activity record of a chat deleted through the desktop command.

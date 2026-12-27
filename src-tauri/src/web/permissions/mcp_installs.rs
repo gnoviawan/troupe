@@ -8,13 +8,17 @@ use parking_lot::Mutex;
 use serde_json::Value;
 use tracing::warn;
 
+use super::requests;
 use crate::acp::AgentId;
+use crate::web::store::unix_ms;
 
 struct McpInstallTicket {
     agent_id: AgentId,
     session_id: String,
     request: Value,
     order: u64,
+    /// When it was raised (Unix ms).
+    raised_at: u64,
 }
 
 #[derive(Default)]
@@ -48,6 +52,7 @@ impl McpInstallTickets {
                 session_id: field("sessionId").unwrap_or_default().to_string(),
                 request: payload.clone(),
                 order,
+                raised_at: unix_ms(),
             },
         );
     }
@@ -61,6 +66,12 @@ impl McpInstallTickets {
     /// oldest first.
     #[must_use]
     pub fn pending_requests(&self, session_id: &str) -> Vec<Value> {
+        requests(self.waiting(session_id))
+    }
+
+    /// [`Self::pending_requests`], each with when it was raised (Unix ms).
+    #[must_use]
+    pub fn waiting(&self, session_id: &str) -> Vec<(u64, Value)> {
         let state = self.state.lock();
         let mut pending: Vec<&McpInstallTicket> = state
             .tickets
@@ -70,7 +81,7 @@ impl McpInstallTickets {
         pending.sort_by_key(|ticket| ticket.order);
         pending
             .into_iter()
-            .map(|ticket| ticket.request.clone())
+            .map(|ticket| (ticket.raised_at, ticket.request.clone()))
             .collect()
     }
 

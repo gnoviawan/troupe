@@ -285,7 +285,7 @@ fn tool_event_path(tool: &serde_json::Map<String, Value>) -> Option<&str> {
 /// edit that lists its files only as diffs). Trimmed, deduped in order;
 /// a blank path or one longer than [`MAX_SUMMARY_PATH_CHARS`] is skipped, and
 /// at most [`MAX_SUMMARY_PATHS`] are kept.
-fn file_change_paths(tool: &serde_json::Map<String, Value>) -> Vec<&str> {
+pub(crate) fn file_change_paths(tool: &serde_json::Map<String, Value>) -> Vec<&str> {
     let items = |field: &str| {
         tool.get(field)
             .and_then(Value::as_array)
@@ -316,14 +316,24 @@ fn file_change_paths(tool: &serde_json::Map<String, Value>) -> Vec<&str> {
     paths
 }
 
+/// Whether a tool event changes files: a `tool_call` whose `kind` is
+/// edit/delete/move, or a `tool_call_update` whose own `kind` is one of those
+/// OR that carries diff content.
+pub(crate) fn changes_files(type_: &str, tool: &serde_json::Map<String, Value>) -> bool {
+    is_file_change_kind(tool.get("kind").and_then(Value::as_str))
+        || (type_ != "tool_call"
+            && tool
+                .get("content")
+                .and_then(Value::as_array)
+                .is_some_and(|items| items.iter().any(diff_stat::is_diff_item)))
+}
+
 /// Add the bounded, path-only file-change summary (`locations: [{path}, …]`
 /// from [`file_change_paths`], `diffStat: {added, removed}`) to a reduced
-/// tool DTO when the gate admits the event: a `tool_call` whose `kind` is
-/// edit/delete/move, or a `tool_call_update` whose own `kind` is one of those
-/// OR that carries diff content. Fields are added only when derivable; a path
-/// that is longer than [`MAX_SUMMARY_PATH_CHARS`] is omitted. Diff text,
-/// `rawInput`, and line numbers are never persisted — only the derived paths
-/// and counts.
+/// tool DTO when the event [`changes_files`]. Fields are added only when
+/// derivable; a path that is longer than [`MAX_SUMMARY_PATH_CHARS`] is
+/// omitted. Diff text, `rawInput`, and line numbers are never persisted —
+/// only the derived paths and counts.
 fn add_file_change_summary(
     type_: &str,
     tool: &serde_json::Map<String, Value>,
@@ -331,18 +341,7 @@ fn add_file_change_summary(
 ) {
     // Gate first: the diff stat (up to a bounded LCS) is computed only for
     // events that can be admitted.
-    let kind_gate = is_file_change_kind(tool.get("kind").and_then(Value::as_str));
-    let admitted = match type_ {
-        "tool_call" => kind_gate,
-        _ => {
-            kind_gate
-                || tool
-                    .get("content")
-                    .and_then(Value::as_array)
-                    .is_some_and(|items| items.iter().any(diff_stat::is_diff_item))
-        }
-    };
-    if !admitted {
+    if !changes_files(type_, tool) {
         return;
     }
     let stat = diff_stat::content_diff_stat(tool.get("content"));
@@ -591,7 +590,7 @@ fn durable_plan_entries(tool: &serde_json::Map<String, Value>) -> Option<Value> 
 }
 
 /// A plan/todo tool call. The renderer hides these from the transcript.
-fn is_plan_tool(tool: &serde_json::Map<String, Value>) -> bool {
+pub(crate) fn is_plan_tool(tool: &serde_json::Map<String, Value>) -> bool {
     let mut names = Vec::new();
     if let Some(title) = tool.get("title").and_then(Value::as_str) {
         names.push(title);

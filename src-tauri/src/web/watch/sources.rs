@@ -42,6 +42,11 @@
 //!   `{sessionId, busy, needsYou, unread, turnEnd, projectId}`, one session's
 //!   record as it stands. A record with every flag false and no `turnEnd`
 //!   means the chat has nothing to show (it left the state).
+//! - `chat_details`: state = `{sessions: {sessionId: {ask, step, failure,
+//!   last}}}`, every chat with something to say
+//!   ([`crate::web::chat_details`]); a delta is `{sessionId, ask, step,
+//!   failure, last}`, one session's details as they stand. A delta with every
+//!   field null means the chat left the state.
 //! - `crew`: state and delta = the Crew view (`crate::crew::CrewView`: the
 //!   record, each member's ROLE.md text under `roles`, `readOnly`), the whole
 //!   record after each change. Published by `crate::crew`.
@@ -49,6 +54,7 @@
 use std::sync::Arc;
 
 use serde_json::{json, Value};
+use troupe_protocol::ws::{ChatDetailsWatchDelta, ChatDetailsWatchState};
 
 use crate::acp::AcpManager;
 use crate::pty::PtyManager;
@@ -145,6 +151,26 @@ pub fn chat_activity_state(relay: &WsRelaySink) -> Value {
 pub fn publish_chat_activity(relay: &WsRelaySink, session_id: &str) {
     relay.watches().publish(WatchKind::ChatActivity, "", || {
         relay.chat_activity().get(session_id).to_wire(session_id)
+    });
+}
+
+/// Full state of the `chat_details` watch.
+#[must_use]
+pub fn chat_details_state(relay: &WsRelaySink) -> Value {
+    let sessions = relay.watch_chat_details();
+    serde_json::to_value(ChatDetailsWatchState { sessions })
+        .unwrap_or_else(|_| json!({ "sessions": {} }))
+}
+
+/// The details of `session_id` changed: send every `chat_details` subscriber
+/// its details as they stand.
+pub fn publish_chat_details(relay: &WsRelaySink, session_id: &str) {
+    relay.watches().publish(WatchKind::ChatDetails, "", || {
+        let delta = ChatDetailsWatchDelta {
+            session_id: session_id.to_string(),
+            details: relay.chat_details().get(session_id),
+        };
+        serde_json::to_value(delta).unwrap_or_else(|_| json!({ "sessionId": session_id }))
     });
 }
 
