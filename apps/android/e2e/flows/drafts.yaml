@@ -36,7 +36,7 @@ appId: ${APP_ID}
 - assertVisible:
     text: "Send message"
     enabled: false
-- assertNotVisible: "Remove c1-photo.jpg"
+- assertNotVisible: "Remove c1-photo.*"
 - takeScreenshot: drafts-sent
 - hideKeyboard
 
