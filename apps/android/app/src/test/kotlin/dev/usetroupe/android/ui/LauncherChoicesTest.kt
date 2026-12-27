@@ -53,6 +53,7 @@ class LauncherChoicesTest {
     private val sent = mutableListOf<HttpInvokeRequest>()
     /** Requests to make a worktree that get no answer. */
     private var createsLost = 0
+    private var defaultBase = "main"
     private var createReply = """{"success":true,"data":{"name":"fix-login","branch":"fix-login","path":"/src/troupe-web/.termul/worktrees/fix-login","headCommit":"c"}}"""
 
     /** troupe-web is on `dev`, with one worktree that a chat uses and one outside the project; billing-api is no repository. */
@@ -63,7 +64,7 @@ class LauncherChoicesTest {
             val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
             val body = when {
                 !web -> """{"success":false,"error":"Not a git repository.","code":"NOT_A_GIT_REPO"}"""
-                it.path == "/worktree/resolve-base-branch" -> """{"success":true,"data":{"defaultBase":"main","currentBranch":"dev","isDetached":false}}"""
+                it.path == "/worktree/resolve-base-branch" -> """{"success":true,"data":{"defaultBase":"$defaultBase","currentBranch":"dev","isDetached":false}}"""
                 it.path.startsWith("/worktree/branches") -> """{"success":true,"data":[{"name":"dev"},{"name":"main"},{"name":"next"}]}"""
                 it.path == "/worktree/list" ->
                     """{"success":true,"data":[{"name":"rate-limit","branch":"feat/rate-limit","path":"/src/troupe-web/.termul/worktrees/rate-limit"},{"name":"old","branch":"old","path":"/old","outsideProjectRoot":true}]}"""
@@ -483,6 +484,26 @@ class LauncherChoicesTest {
         assertEquals("Ask", vm.state.value.mode?.chip)
         on(vm, type, LauncherEvent.Launch)
         assertEquals(null to "default", other.newChatPlaces.single())
+    }
+
+    @Test
+    fun aChatThatStartsNamesTheWorktreeItGot() = runTest(main.dispatcher) {
+        ws.agentStart = { CompletableDeferred<Unit>().await() }
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        val chat = vm.starts.value.values.single().chat
+        assertEquals("fix-login" to "/src/troupe-web/.termul/worktrees/fix-login", chat.worktreeBranch to chat.cwd)
+    }
+
+    @Test
+    fun retryAfterNoAnswerKeepsTheBaseItAskedWith() = runTest(main.dispatcher) {
+        createsLost = 3
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        defaultBase = "next"
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals(1, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
+        assertEquals(1, ws.newChats.size)
     }
 
     @Test
