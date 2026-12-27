@@ -4,6 +4,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
@@ -48,7 +49,6 @@ class PageInChatTest : CardsTestBase() {
         show(card)
         val first = checkNotNull(webView())
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/cards/page-running.png")
-        rule.runOnUiThread { first.requestFocus() }
         first.stops()
         rule.onNodeWithText("This page stopped working, so it was closed.").assertIsDisplayed()
         rule.onRoot().captureRoboImage("build/outputs/roborazzi/cards/page-stopped.png")
@@ -58,6 +58,18 @@ class PageInChatTest : CardsTestBase() {
         rule.onNodeWithText("Open again").performClick()
         rule.waitForIdle()
         assertNotNull(webView())
+    }
+
+    @Test
+    fun `a page that the reader touched last goes without taking the chat with it`() {
+        composer = { BasicTextField("", onValueChange = {}) }
+        show(card)
+        val page = checkNotNull(webView())
+        rule.runOnUiThread { assertTrue(page.requestFocus()) }
+        page.stops()
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("build/outputs/roborazzi/cards/page-stopped-in-focus.png")
+        rule.onNodeWithText("Below").assertIsDisplayed()
     }
 
     @Test

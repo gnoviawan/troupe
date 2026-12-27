@@ -48,6 +48,14 @@ appId: ${APP_ID}
     direction: DOWN
     centerElement: true
 - takeScreenshot: card-tools-told
+# Leaving the chat while the page has the focus, and back: the card and its page are as they were.
+- tapOn: "The card says 3"
+- tapOn: "Back"
+- runFlow: common/open-seeded-chat.yaml
+- scrollUntilVisible:
+    element: "The card says 3"
+    direction: UP
+    timeout: 30000
 - tapOn: "Leave this page"
 - extendedWaitUntil:
     visible: "This page tried to open another one, so it was closed."

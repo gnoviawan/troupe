@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,9 @@ abstract class CardsTestBase {
     /** Whether the chat is on screen, or the reader is somewhere else in the app. */
     internal var inChat by mutableStateOf(true)
 
+    /** What is under the chat. */
+    internal var composer by mutableStateOf<@Composable () -> Unit>({})
+
     @Before
     fun fixedLocale() = Locale.setDefault(Locale.US)
 
@@ -77,7 +81,7 @@ abstract class CardsTestBase {
                                 ),
                                 onEvent = { events += it },
                                 agentWork = {},
-                                composer = {},
+                                composer = { composer() },
                             )
                         }
                     }

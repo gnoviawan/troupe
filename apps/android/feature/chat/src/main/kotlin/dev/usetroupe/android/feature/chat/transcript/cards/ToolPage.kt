@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
+import android.view.View
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -86,7 +88,10 @@ private fun CardScope.PageView(element: CardElement) {
     fun remembers(change: PageMemory.() -> PageMemory) {
         pages[key] = (pages[key] ?: PageMemory()).change()
     }
-    fun ends(why: PageEnd) = remembers { copy(end = why) }
+    fun ends(why: PageEnd) {
+        running?.view?.clearFocus()
+        remembers { copy(end = why) }
+    }
 
     DisposableEffect(key) { onDispose { running?.close() } }
     if (visible) {
@@ -111,7 +116,8 @@ private fun CardScope.PageView(element: CardElement) {
             .border(TroupeHairline.Regular, TroupeTheme.colors.border, shape)
             .padding(TroupeHairline.Regular)
             .clip(shape)
-            .semantics { contentDescription = title },
+            .semantics { contentDescription = title }
+            .then(running?.let { LosesFocusFirst(it.view) } ?: Modifier),
     ) {
         running?.let { agent ->
             val resting = !visible || !lifecycle.isAtLeast(Lifecycle.State.STARTED)
@@ -121,6 +127,23 @@ private fun CardScope.PageView(element: CardElement) {
             }
             AndroidView(factory = { agent.view }, modifier = Modifier.fillMaxSize())
         }
+    }
+}
+
+/**
+ * Takes the focus from [view], a view inside this element, before the element goes. Android looks
+ * for the next one to focus as soon as a focused view is removed, which has Compose lay out a tree
+ * that still has this element in it, and the next frame then crashes on it.
+ */
+private data class LosesFocusFirst(val view: View) : ModifierNodeElement<LosesFocusFirst.Node>() {
+    override fun create() = Node(view)
+
+    override fun update(node: Node) {
+        node.view = view
+    }
+
+    class Node(var view: View) : Modifier.Node() {
+        override fun onDetach() = view.clearFocus()
     }
 }
 
