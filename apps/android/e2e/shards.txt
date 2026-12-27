@@ -78,3 +78,6 @@ one-composer 8 120
 
 # shard 8 (R1)
 send-feedback 8 420
+
+# shard 7 (R9)
+cards 7 150

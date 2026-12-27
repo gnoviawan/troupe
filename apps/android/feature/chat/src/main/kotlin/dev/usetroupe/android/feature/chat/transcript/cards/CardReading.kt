@@ -14,11 +14,11 @@ import androidx.compose.ui.focus.onFocusChanged
  * under them.
  */
 internal class CardReading(private val clock: () -> Long = SystemClock::uptimeMillis) {
-    private var field: Any? = null
+    private var typedIn: Any? = null
     private var touchedAt = -TOUCH_MS
 
     /** Whether a text field of a card has the keyboard. */
-    val typing: Boolean get() = field != null
+    val typing: Boolean get() = typedIn != null
 
     /** Whether the card on screen changes because of the reader. */
     val holds: Boolean get() = typing || clock() - touchedAt < TOUCH_MS
@@ -28,7 +28,7 @@ internal class CardReading(private val clock: () -> Long = SystemClock::uptimeMi
     }
 
     fun focused(on: Boolean, by: Any) {
-        if (on) field = by else if (field === by) field = null
+        if (on) typedIn = by else if (typedIn === by) typedIn = null
     }
 
     private companion object {

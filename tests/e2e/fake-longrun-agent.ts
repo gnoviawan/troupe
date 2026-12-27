@@ -56,6 +56,10 @@
  * inline `data:` images, a path in inline code and a long bare URL on its
  * own line, then ends the turn at once.
  *
+ * `[CARD]` (Android cards suite): one reply with an `openui` fence between two
+ * lines of prose, whose segments change its sums and whose button sends a
+ * `[REPLY:40]` message, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -381,6 +385,32 @@ function replyReadingTurn(id: number | string | undefined, sessionId: string): v
     'Checked against:',
     '',
     'https://example.com/docs/a-very-long-path/that-keeps-going/footer-position-behaviour-on-short-screens.html#fixed'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** The `[CARD]` turn: one reply that a client draws as a card, then `end_turn`. */
+function replyCardTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Two ways to spend the week:',
+    '',
+    '```openui',
+    '$plan = "coast"',
+    'nights = $plan == "coast" ? 6 : 4',
+    'root = Card([head, pick, days, sums, costs, go], null, 4)',
+    'head = Row([Title("A week in Java", "lg"), Spacer(), Badge("Dry season", "success")], 2, "center")',
+    'pick = SegmentedControl($plan, [{value: "coast", label: "Coast"}, {value: "hills", label: "Hills"}], true)',
+    'days = List(["Old town on foot", $plan == "coast" ? "Karimunjawa by ferry" : "Dieng by car"], "number")',
+    'sums = Grid([Card([Caption("Nights"), Title(nights + " nights", "xl")], "soft", 1, 3), Card([Caption("In all"), Title("$" + nights * 80, "xl")], "soft", 1, 3)], 2, 120, 3)',
+    'costs = Table(["What", "Where to book", "Each", "Sum"], [["Room", "Any site with free cancelling", 60, nights * 60], ["Food", "Along the way", 20, nights * 20]])',
+    'go = Row([Button("Plan this trip", @ToAssistant("[REPLY:40] Plan the " + $plan + " trip"), "solid"), Button("Start over", @Reset($plan), "ghost")], 2)',
+    '```',
+    '',
+    'Prices are from last month.'
   ].join('\n')
   notify('session/update', {
     sessionId,
@@ -1548,6 +1578,10 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[READ]')) {
         replyReadingTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD]')) {
+        replyCardTurn(id, sessionId)
         return
       }
       const chars = replyChars(p.prompt)

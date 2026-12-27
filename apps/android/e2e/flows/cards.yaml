@@ -1,0 +1,73 @@
+# R9: a reply with an `openui` block (the fake agent's `[CARD]`). With "Cards in replies" off it is
+# code; turned on in Settings, the same reply is a card. A pick in it changes its sums and stays
+# after the reader leaves the chat, and its button sends one message as the reader.
+# Pass screenshots: cards-off, cards-setting, cards-on, cards-changed, cards-reopened, cards-sent.
+appId: ${APP_ID}
+---
+- runFlow: common/paired.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CARD] R9 trip"
+- extendedWaitUntil:
+    visible: "Prices are from last month."
+    timeout: 30000
+- runFlow:
+    when:
+      visible: "Switch input method"
+    commands:
+      - hideKeyboard
+- assertVisible: "(?s).*SegmentedControl.*"
+- takeScreenshot: cards-off
+
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd
+- takeScreenshot: cards-setting
+- assertNotVisible: "The computer did not save this.*"
+
+- startRecording: R9-cards
+- runFlow: common/open-seeded-chat.yaml
+- extendedWaitUntil:
+    visible: "Plan this trip"
+    timeout: 30000
+- assertNotVisible: "(?s).*SegmentedControl.*"
+- assertVisible: "6 nights"
+- assertVisible: "Karimunjawa by ferry"
+- takeScreenshot: cards-on
+- tapOn: "Hills"
+- extendedWaitUntil:
+    visible: "4 nights"
+    timeout: 5000
+- assertVisible: "Dieng by car"
+- takeScreenshot: cards-changed
+
+- runFlow: common/open-seeded-chat.yaml
+- extendedWaitUntil:
+    visible: "4 nights"
+    timeout: 15000
+- takeScreenshot: cards-reopened
+- tapOn: "Plan this trip"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*Plan the hills trip.*"
+    timeout: 60000
+- assertVisible: "\\[REPLY:40\\] Plan the hills trip"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] Plan the hills trip"
+    index: 1
+- takeScreenshot: cards-sent
+- stopRecording
+
+# The other flows read replies as they were.
+- runFlow: common/open-settings.yaml
+- scrollUntilVisible:
+    element: "Cards in replies.*"
+    direction: DOWN
+    centerElement: true
+- tapOn: "Cards in replies.*"
+- waitForAnimationToEnd
