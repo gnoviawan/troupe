@@ -329,6 +329,13 @@ class SendFeedbackTest {
         assertEquals("Are you there", phone.composer.draft.text)
         assertEquals("npx not found", phone.notice)
         assertEquals(0, phone.bubbles("Are you there").size)
+
+        phone.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft()))
+        phone.ws.reopenFailure = null
+        phone.chat.onComposer(ComposerEvent.RetryTurn)
+        runCurrent()
+        assertNull("the agent is up", phone.notice)
+        assertTrue("and nothing was sent in place of the cleared message", phone.ws.submitted.isEmpty())
     }
 
     @Test

@@ -862,9 +862,13 @@ class ChatViewModel(
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
-            // A message that did not go out is back in the draft, so that is what Retry sends.
-            ComposerEvent.RetryTurn -> if (current.draft.isBlank || local.value.localError == null) retryLastTurn() else onComposer(ComposerEvent.Send)
-            ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id, restore = null) }
+            ComposerEvent.RetryTurn -> when {
+                local.value.localError == null -> retryLastTurn()
+                // The message that did not go out is back in the draft, so that is what Retry sends.
+                !current.draft.isBlank -> onComposer(ComposerEvent.Send)
+                else -> resume(ws, id)
+            }
+            ComposerEvent.ResumeChat -> resume(ws, id)
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)
             else -> Unit
@@ -1094,6 +1098,12 @@ class ChatViewModel(
         }
         notSent(id, failure, restore)
         return null
+    }
+
+    /** Brings the chat's agent back with nothing to send. */
+    private fun resume(ws: HostWorkspace, id: SessionId) {
+        local.update { it.copy(localError = null) }
+        viewModelScope.launch { ensureAgent(ws, id, restore = null) }
     }
 
     private fun chatOf(ws: HostWorkspace, id: SessionId): ChatSummary? = ws.chats.value.firstOrNull { it.id == id }

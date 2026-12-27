@@ -122,6 +122,8 @@ appId: ${APP_ID}
 - assertNotVisible: "Starting Fake Longrun…"
 - tapOn: "Message"
 - eraseText: 30
+# Closes the keyboard, whose own key is called Back too.
+- pressKey: back
 - runFlow: common/home.yaml
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:
