@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.design
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,6 +16,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -25,7 +27,9 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -198,5 +202,94 @@ class SheetMotionTest {
         restoration.emulateSavedInstanceStateRestore()
         frames(1)
         assertEquals(open, bodyTop(), 1f)
+    }
+
+    private val open = mutableStateOf(true)
+    private val path = mutableStateOf(emptyList<String>())
+    private val views = mutableMapOf<String?, LayoutCoordinates>()
+
+    /** Two views of 300dp and 200dp; a drag closes the sheet unless [keeps]. */
+    private fun sheetWithTwoViews(reduced: Boolean = false, keeps: Boolean = false) = composeRule.setContent {
+        TroupeTheme(dark = true, reducedMotion = reduced) {
+            Box(Modifier.fillMaxSize()) {
+                TroupeMobileSheet(
+                    visible = open.value,
+                    onDismissRequest = { if (!keeps) open.value = false },
+                    title = "Sheet",
+                    path = path.value,
+                    bodyPadding = PaddingValues(0.dp),
+                ) { route ->
+                    Box(Modifier.fillMaxWidth().height(if (route == null) 300.dp else 200.dp).testTag(route ?: "root").onGloballyPositioned { views[route] = it })
+                }
+            }
+        }
+    }
+
+    private fun place(route: String?) = composeRule.runOnUiThread { views[route]?.takeIf { it.isAttached }?.positionInRoot() }
+
+    @Test
+    fun aPageInASheetTurnsRoundHalfWayAndTheSheetFollowsItsHeight() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!
+        composeRule.mainClock.autoAdvance = false
+        path.value = listOf("model")
+        frames(7)
+        val pushed = place("model")!!
+        assertTrue("on its way in, was $pushed", pushed.x in 5f..395f)
+        assertTrue("the old one goes left, was ${place(null)}", place(null)!!.x < -5f)
+
+        path.value = emptyList()
+        frames(2)
+        assertTrue("$pushed then ${place("model")}", kotlin.math.abs(place("model")!!.x - pushed.x) < 60f)
+        frames(TroupeDurations.SHEET_CLOSE / FRAME_MS + 8)
+        assertEquals(rest, place(null))
+        assertEquals(null, place("model"))
+
+        path.value = listOf("model")
+        frames(TroupeDurations.SHEET_OPEN / FRAME_MS + 8)
+        // 100dp less, so the page starts 100dp lower.
+        assertEquals(rest.y + 100f, place("model")!!.y, 1f)
+        assertEquals(0f, place("model")!!.x, 0f)
+    }
+
+    @Test
+    fun theSheetFollowsTheFingerAndComesBackWhenItWasNotFar() {
+        sheetWithTwoViews(reduced = true)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithText("Sheet").performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(0f, 10f)) }
+        }
+        composeRule.waitForIdle()
+        assertEquals("also without animations", rest + 40f, place(null)!!.y, 1f)
+        composeRule.onNodeWithText("Sheet").performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(rest, place(null)!!.y, 0f)
+        assertTrue(open.value)
+    }
+
+    @Test
+    fun aBodyAtItsTopPullsTheSheetDownAndAFlickClosesIt() {
+        sheetWithTwoViews()
+        composeRule.onNodeWithTag("root").performTouchInput { swipeDown(startY = 20f, endY = 200f, durationMillis = 120) }
+        composeRule.waitForIdle()
+        assertFalse(open.value)
+        assertEquals(null, place(null))
+    }
+
+    @Test
+    fun aSheetItsOwnerKeepsComesBackAfterAPull() {
+        sheetWithTwoViews(keeps = true)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithTag("root").performTouchInput { swipeDown(startY = 20f, endY = 200f, durationMillis = 120) }
+        composeRule.mainClock.advanceTimeBy(1_500)
+        composeRule.waitForIdle()
+        assertEquals(rest, place(null)!!.y, 0.5f)
     }
 }
