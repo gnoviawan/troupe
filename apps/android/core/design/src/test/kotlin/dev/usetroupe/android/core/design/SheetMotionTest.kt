@@ -1,7 +1,9 @@
 package dev.usetroupe.android.core.design
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -15,19 +17,28 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
+import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -198,5 +209,243 @@ class SheetMotionTest {
         restoration.emulateSavedInstanceStateRestore()
         frames(1)
         assertEquals(open, bodyTop(), 1f)
+    }
+
+    private val open = mutableStateOf(true)
+    private val path = mutableStateOf(emptyList<String>())
+    private val views = mutableMapOf<String?, LayoutCoordinates>()
+
+    private var taps = 0
+
+    /** Two views, of [root] and 200dp, that count their taps; a drag closes the sheet unless [keeps]. */
+    private fun sheetWithTwoViews(reduced: Boolean = false, keeps: Boolean = false, root: Dp = 300.dp) = composeRule.setContent {
+        TroupeTheme(dark = true, reducedMotion = reduced) {
+            Box(Modifier.fillMaxSize().testTag("screen")) {
+                TroupeMobileSheet(
+                    visible = open.value,
+                    onDismissRequest = { if (!keeps) open.value = false },
+                    title = "Sheet",
+                    path = path.value,
+                    bodyPadding = PaddingValues(0.dp),
+                ) { route ->
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(if (route == null) root else 200.dp)
+                            .testTag(route ?: "root")
+                            .onGloballyPositioned { views[route] = it }
+                            .clickable { taps++ },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun place(route: String?) = composeRule.runOnUiThread { views[route]?.takeIf { it.isAttached }?.positionInRoot() }
+
+    @Test
+    fun aPageInASheetTurnsRoundHalfWayAndTheSheetFollowsItsHeight() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!
+        composeRule.mainClock.autoAdvance = false
+        path.value = listOf("model")
+        frames(7)
+        val pushed = place("model")!!
+        assertTrue("on its way in, was $pushed", pushed.x in 5f..395f)
+        assertTrue("the old one goes left, was ${place(null)}", place(null)!!.x < -5f)
+
+        path.value = emptyList()
+        frames(2)
+        assertTrue("$pushed then ${place("model")}", kotlin.math.abs(place("model")!!.x - pushed.x) < 60f)
+        // A move that is turned round goes back on a spring, so give it longer than the plain 200ms.
+        frames(60)
+        assertEquals(rest, place(null))
+        assertEquals(null, place("model"))
+
+        path.value = listOf("model")
+        frames(TroupeDurations.SHEET_OPEN / FRAME_MS + 8)
+        // 100dp less, so the page starts 100dp lower.
+        assertEquals(rest.y + 100f, place("model")!!.y, 1f)
+        assertEquals(0f, place("model")!!.x, 0f)
+    }
+
+    @Test
+    fun theSheetFollowsTheFingerAndComesBackWhenItWasNotFar() {
+        sheetWithTwoViews(reduced = true)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithText("Sheet").performTouchInput {
+            down(center)
+            repeat(4) { moveBy(Offset(0f, 10f)) }
+        }
+        composeRule.waitForIdle()
+        assertEquals("also without animations", rest + 40f, place(null)!!.y, 1f)
+        composeRule.onNodeWithText("Sheet").performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertEquals(rest, place(null)!!.y, 0f)
+        assertTrue(open.value)
+    }
+
+    @Test
+    fun aBodyAtItsTopPullsTheSheetDownAndAFlickClosesIt() {
+        sheetWithTwoViews()
+        composeRule.onNodeWithTag("root").performTouchInput { swipeDown(startY = 20f, endY = 200f, durationMillis = 120) }
+        composeRule.waitForIdle()
+        assertFalse(open.value)
+        assertEquals(null, place(null))
+    }
+
+    @Test
+    fun theButtonsOfASheetStayOnTheScreenUnderALongBody() {
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                Box(Modifier.fillMaxSize().testTag("screen")) {
+                    TroupeMobileSheet(
+                        visible = true,
+                        onDismissRequest = {},
+                        title = "Run this command?",
+                        footer = { Box(Modifier.fillMaxWidth().height(100.dp).testTag("buttons")) },
+                    ) { Box(Modifier.fillMaxWidth().height(3000.dp).testTag("body")) }
+                }
+            }
+        }
+        val buttons = composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot()
+        assertTrue(buttons.bottom <= composeRule.onNodeWithTag("screen").getUnclippedBoundsInRoot().bottom)
+        composeRule.onNodeWithTag("body").performTouchInput { swipeUp(startY = 300f, endY = 50f) }
+        composeRule.waitForIdle()
+        assertEquals(buttons, composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot())
+    }
+
+    @Test
+    fun aSheetItsOwnerKeepsComesBackAfterAPull() {
+        sheetWithTwoViews(keeps = true)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithTag("root").performTouchInput { swipeDown(startY = 20f, endY = 200f, durationMillis = 120) }
+        composeRule.mainClock.advanceTimeBy(1_500)
+        composeRule.waitForIdle()
+        assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    /** Pulls the sheet 100dp down by its title, past the point where letting go closes it. */
+    private fun pullByTheTitle(end: TouchInjectionScope.() -> Unit) = composeRule.onNodeWithText("Sheet").performTouchInput {
+        down(center)
+        repeat(10) { moveBy(Offset(0f, 10f)) }
+        end()
+    }
+
+    @Test
+    fun aSheetCaughtOnItsWayOutAndPulledBackUpIsOpenAndWorks() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.mainClock.autoAdvance = false
+        pullByTheTitle {
+            advanceEventTime(300)
+            up()
+        }
+        frames(4)
+        val leaving = place(null)!!.y
+        assertTrue("on its way out, was $leaving, rest $rest", leaving > rest + 100f && leaving < 800f)
+
+        // By place, not by its words: a closing sheet has no semantics.
+        composeRule.onNodeWithTag("screen").performTouchInput {
+            down(Offset(200f, leaving - 30f))
+            repeat(10) { moveBy(Offset(0f, (rest - leaving) / 10f)) }
+            advanceEventTime(300)
+            up()
+        }
+        frames(60)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+        assertTrue("its owner still shows it", open.value)
+        composeRule.onNodeWithTag("screen").performTouchInput { click(Offset(200f, rest + 100f)) }
+        frames(2)
+        assertEquals(1, taps)
+    }
+
+    @Test
+    fun aPullPastThePointClosesTheSheetAlsoWithoutAnimations() {
+        sheetWithTwoViews(reduced = true)
+        pullByTheTitle {
+            advanceEventTime(300)
+            up()
+        }
+        composeRule.waitForIdle()
+        assertFalse(open.value)
+        assertEquals(null, place(null))
+    }
+
+    @Test
+    fun aPullTheSystemTakesAwayKeepsTheSheet() {
+        sheetWithTwoViews()
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        pullByTheTitle { cancel() }
+        composeRule.waitForIdle()
+        assertTrue("by its title", open.value)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+
+        composeRule.onNodeWithTag("root").performTouchInput {
+            down(Offset(200f, 20f))
+            repeat(15) { moveBy(Offset(0f, 10f)) }
+            cancel()
+        }
+        composeRule.waitForIdle()
+        assertTrue("by its body", open.value)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    @Test
+    fun aQuickScrollBackToTheTopOfALongSheetKeepsIt() {
+        sheetWithTwoViews(root = 3_000.dp)
+        composeRule.waitForIdle()
+        val rest = place(null)!!.y
+        composeRule.onNodeWithTag("screen").performTouchInput {
+            down(Offset(200f, 600f))
+            repeat(5) { moveBy(Offset(0f, -30f)) }
+            advanceEventTime(300)
+            up()
+        }
+        composeRule.waitForIdle()
+        val scrolled = rest - place(null)!!.y
+        assertTrue("scrolled by $scrolled", scrolled > 50f)
+
+        // Ten more than the list can take, at about 2000dp/s.
+        composeRule.onNodeWithTag("screen").performTouchInput {
+            down(Offset(200f, 300f))
+            repeat(5) { moveBy(Offset(0f, (scrolled + viewConfiguration.touchSlop + 10f) / 5f)) }
+            up()
+        }
+        composeRule.waitForIdle()
+        assertTrue(open.value)
+        assertEquals(rest, place(null)!!.y, 0.5f)
+    }
+
+    @Test
+    fun aSheetOpenedFromACardHasItsOwnEdges() {
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                RaisedCard(padding = RaisedCardPadding) {
+                    Box(Modifier.fillMaxSize().testTag("screen")) {
+                        TroupeMobileSheet(
+                            visible = true,
+                            onDismissRequest = {},
+                            title = "Sheet",
+                            bodyPadding = PaddingValues(0.dp),
+                            footer = { ButtonRow { Box(Modifier.size(44.dp).testTag("button")) } },
+                        ) { SheetRow("Model", end = { Box(Modifier.size(20.dp).testTag("end")) }) }
+                    }
+                }
+            }
+        }
+        val screen = composeRule.onNodeWithTag("screen").getUnclippedBoundsInRoot()
+        val end = composeRule.onNodeWithTag("end", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val button = composeRule.onNodeWithTag("button").getUnclippedBoundsInRoot()
+        assertEquals(20f, (screen.right - end.right).value, 0.5f)
+        assertEquals(20f, (button.left - screen.left).value, 0.5f)
     }
 }
