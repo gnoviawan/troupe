@@ -69,7 +69,8 @@ sealed interface MoveResult {
  *
  * It runs in [scope], so leaving the screen does not stop it. A second call for the same chat waits
  * for the first. A call after a failure goes on where that one stopped, also to another account than
- * before, and the notice keeps its turn id, so the agent never gets it twice.
+ * before, after more messages, or after a restart of the app. The notice keeps its turn id, so the
+ * agent never gets it twice.
  */
 class AccountMoves(
     private val link: HostLink,
@@ -82,20 +83,17 @@ class AccountMoves(
     private val scope: CoroutineScope,
     private val idFactory: () -> String = ::randomUuid,
 ) {
-    /** What this phone did about one stop, kept until the chat went on. */
+    /** What this phone did to move one chat, kept until the chat really moved. */
     private class Attempt {
         /** The accounts it put the chat on, or may have when no answer came. */
         val asked = mutableSetOf<AccountId>()
 
-        /** Agents that started before the last of these choices, so on another account. */
-        val stale = mutableSetOf<AgentId>()
-
-        val notices = mutableMapOf<AccountId, TurnId>()
+        val notices = mutableMapOf<Pair<ChatStop, AccountId>, TurnId>()
     }
 
     private val lock = Mutex()
     private val running = mutableMapOf<SessionId, Deferred<MoveResult>>()
-    private val attempts = ConcurrentMap<ChatStop, Attempt>()
+    private val attempts = ConcurrentMap<SessionId, Attempt>()
 
     private val _moving = MutableStateFlow<Map<SessionId, AccountId>>(emptyMap())
 
@@ -111,7 +109,7 @@ class AccountMoves(
                 try {
                     move(stop, limit, to)
                 } finally {
-                    if (attempts[stop]?.asked.isNullOrEmpty()) actions.release(chat) else actions.pause(chat)
+                    if (attempts[chat]?.asked.isNullOrEmpty()) actions.release(chat) else actions.pause(chat)
                     _moving.update { it - chat }
                 }
             }.also { running[chat] = it }
@@ -129,26 +127,35 @@ class AccountMoves(
             return MoveResult.Failed("This chat cannot change to that account.")
         }
         actions.hold(chat)
+        // An agent that starts for a typed message may still get the old account.
+        actions.awaitOpening(chat)
         accounts.list(provider, fresh = true)
         val listed = accounts.loaded(provider) ?: return MoveResult.Failed("The accounts could not be read.")
         val target = listed.find(to) ?: return MoveResult.Failed("That account is not on the computer any more.")
         val current = listed.accountFor(project, chat) ?: return MoveResult.Failed("The accounts could not be read.")
-        val owner = (agents.refresh() ?: return noAnswer()).firstOrNull { it.owns(chat) }?.id
+        val owner = (agents.refresh() ?: return noAnswer()).holderOf(chat)
 
-        val attempt = attempts.computeIfAbsent(stop) { Attempt() }
         val own = listed.ownAccountOf(chat)
-        if (own != null && own.id != from.id && own.id !in attempt.asked) return movedElsewhere(stop, own)
+        // The account it was put on ran out in its turn, so that move is behind it.
+        if (own?.id == from.id && attempts[chat]?.asked?.contains(from.id) == true) attempts.remove(chat)
+        val attempt = attempts.computeIfAbsent(chat) { Attempt() }
+        if (own != null && own.id != from.id && own.id !in attempt.asked) {
+            val leftBehind = isLeftBehind(stop, owner, own) ?: return noAnswer()
+            if (!leftBehind) return movedElsewhere(chat, own)
+        }
         if (current.id != to || to !in attempt.asked) {
+            if (owner != null) agents.noteAccount(owner, from.id)
             val choice = ChatAccountPayload(project, chat, to, expectedAccountId = current.id)
-            choose(provider, stop, choice, to, owner, attempt)?.let { return it }
+            choose(provider, choice, to, attempt)?.let { return it }
         }
         if (limits.resumeAt(stop) != null) accounts.setResume(provider, chat, null)
 
         val holder = agents.agentFor(chat)?.id
-        if (holder != null && holder in attempt.stale) leaveAgent(provider, chat, holder)?.let { return it }
+        val runsOn = holder?.let(agents::accountOf)
+        if (holder != null && runsOn != null && runsOn != to) leaveAgent(provider, chat, holder)?.let { return it }
         val agent = when (val opened = actions.openChat(row)) {
             is ReopenResult.AlreadyLive -> opened.agentId
-            is ReopenResult.Reopened -> opened.agentId
+            is ReopenResult.Reopened -> opened.agentId.also { agents.noteAccount(it, to) }
             is ReopenResult.ReadOnly -> {
                 endUnlessShared(opened.agentId, leaving = null)
                 return MoveResult.Failed("This agent cannot open the chat again.")
@@ -158,30 +165,42 @@ class AccountMoves(
                 return MoveResult.Failed(opened.message)
             }
         }
-        agents.refresh()
         agents.retire(provider.configId) { it.id == agent }
-        val turn = attempt.notices.getOrPut(to) { TurnId(idFactory()) }
+        val turn = attempt.notices.getOrPut(stop to to) { TurnId(idFactory()) }
         val refusal = tellToGoOn(chat, agent, notice(from, target, limit.window), turn)
         if (refusal != null) return refusal
-        attempts.remove(stop)
+        attempts.remove(chat)
         return MoveResult.Moved(target)
     }
+
+    /**
+     * The chat was put on [own] and not by this phone, as far as it knows. Somebody else moves it right
+     * now, or a move ended after its first step, for example with this app. Only in the second case the
+     * chat stays at [stop] with [holder]. Null when the host did not say.
+     */
+    private suspend fun isLeftBehind(stop: ChatStop, holder: AgentId?, own: Account): Boolean? {
+        if (!limits.isAt(stop) || holder?.let(agents::accountOf) == own.id) return false
+        // The other one waits for a hanging turn first, and without an agent it is starting the new one.
+        val wait = if (holder != null && turnOver(stop.chat).first()) SETTLE_MS else WAIT_MS
+        val changed = withTimeoutOrNull(wait) { agents.agents.first { it.holderOf(stop.chat) != holder } }
+        if (changed != null) return false
+        val now = agents.refresh() ?: return null
+        return now.holderOf(stop.chat) == holder && limits.isAt(stop)
+    }
+
+    private fun List<LiveAgent>.holderOf(chat: SessionId): AgentId? = firstOrNull { it.owns(chat) }?.id
 
     /** Null when the chat is on its new account. */
     private suspend fun choose(
         provider: AccountProvider,
-        stop: ChatStop,
         choice: ChatAccountPayload,
         to: AccountId,
-        owner: AgentId?,
         attempt: Attempt,
     ): MoveResult? {
         // Noted before the request goes out: it can take effect without an answer.
         val firstAsk = attempt.asked.add(to)
-        val newlyStale = owner?.takeIf { attempt.stale.add(it) }
         fun nothingChanged(result: MoveResult): MoveResult {
             attempt.asked -= to
-            if (newlyStale != null) attempt.stale -= newlyStale
             return result
         }
         // Not a journaled command: the host does not remember this one, so a resend by itself would
@@ -190,9 +209,9 @@ class AccountMoves(
         return when (val result = reply.toResult(provider) { it.applied }) {
             is AccountResult.Done -> {
                 accounts.list(provider, fresh = true)
-                val now = accounts.loaded(provider)?.accountFor(choice.projectId, stop.chat)
+                val now = accounts.loaded(provider)?.accountFor(choice.projectId, choice.sessionId)
                 // Not applied, but on the right account: the request whose answer got lost landed late.
-                if (result.value || (!firstAsk && now?.id == to)) null else movedElsewhere(stop, now)
+                if (result.value || (!firstAsk && now?.id == to)) null else movedElsewhere(choice.sessionId, now)
             }
             AccountResult.ViewOnly -> nothingChanged(MoveResult.ViewOnly)
             is AccountResult.SignedOut -> nothingChanged(MoveResult.SignedOut(result.message))
@@ -250,8 +269,8 @@ class AccountMoves(
         }
     }
 
-    private fun movedElsewhere(stop: ChatStop, account: Account?): MoveResult {
-        attempts.remove(stop)
+    private fun movedElsewhere(chat: SessionId, account: Account?): MoveResult {
+        attempts.remove(chat)
         return MoveResult.MovedElsewhere(account)
     }
 
@@ -271,5 +290,8 @@ class AccountMoves(
 
     private companion object {
         const val WAIT_MS = 20_000L
+
+        /** Between the choice of an account and the end of the old agent, on the computer or another phone. */
+        const val SETTLE_MS = 5_000L
     }
 }

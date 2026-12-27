@@ -78,6 +78,7 @@ internal data class ChatStop(val chat: SessionId, val prompt: String?)
 class ChatLimits(
     private val transcripts: TranscriptRepository,
     private val chats: ChatsRepository,
+    private val agents: AgentsRepository,
     private val accounts: AccountsRepository,
     scope: CoroutineScope,
     private val clock: () -> Long,
@@ -153,12 +154,13 @@ class ChatLimits(
     }
 
     /**
-     * The host does not say which account an agent runs on, only which one the chat would start on now.
-     * That is another one when the choice changed after the agent started, or while another phone moves
+     * The account the chat's agent runs on, when this phone knows it from a move that stopped half way.
+     * The host does not say, only which one the chat would start on now. That is another one when the choice changed after the agent started, or while another phone moves
      * the chat. The usage gives that away: an account with room did not run out, and one whose full
      * window was already open when the message was sent did.
      */
     private fun whoRanOut(stop: Stop, choices: ProviderAccounts, usage: ProviderAccounts?): AccountId? {
+        agents.agentFor(stop.at.chat)?.let { agents.accountOf(it.id) }?.let { return it }
         val chosen = choices.accountFor(stop.project, stop.at.chat)?.id ?: return null
         if (usage?.find(chosen)?.hasRoom(stop) != true) return chosen
         val out = usage.accounts.filter { it.wasFullAt(stop) }
@@ -188,7 +190,7 @@ class ChatLimits(
                 accounts.alternatives(account.id, now).sortedByDescending { it.id == chosen?.id }
             },
             resumeAt = stop.heard.resumeAt,
-            roomAgain = usageIsNew && told == null && (account ?: chosen)?.hasRoom(stop) == true,
+            roomAgain = usageIsNew && told == null && hasRoomAgain(stop, accounts, account, chosen),
             prompt = stop.at.prompt,
         )
     }
@@ -199,16 +201,30 @@ class ChatLimits(
     private fun Account.full(stop: Stop): UsageWindow? =
         windowsOf(stop).filter { it.openAt(clock()) && it.level != UsageLevel.Normal }.maxByOrNull { it.percentUsed }
 
+    /** [wasFullAt], also when nothing says when the message was sent or when the window started. */
+    private fun Account.mayHaveRunOut(stop: Stop): Boolean {
+        val full = full(stop) ?: return false
+        val started = full.startedAt
+        return stop.sentAt == null || started == null || stop.sentAt >= started
+    }
+
     private fun Account.wasFullAt(stop: Stop): Boolean {
         val started = full(stop)?.startedAt ?: return false
         return stop.sentAt != null && stop.sentAt >= started
     }
+
+    /** Without a name, an account that is still full may be the one that ran out. */
+    private fun hasRoomAgain(stop: Stop, accounts: ProviderAccounts?, out: Account?, chosen: Account?): Boolean =
+        if (out != null) out.hasRoom(stop) else chosen?.hasRoom(stop) == true && accounts?.accounts.orEmpty().none { it.mayHaveRunOut(stop) }
 
     /** Its usage was read and none of the windows is full, or all of them started again. */
     private fun Account.hasRoom(stop: Stop): Boolean = windowsOf(stop).isNotEmpty() && full(stop) == null
 
     /** When the computer sends the chat of [stop] on by itself, if this phone heard it promise that. */
     internal fun resumeAt(stop: ChatStop): Long? = heard.value[stop]?.resumeAt
+
+    /** The chat is still at [stop]: no message came after it. */
+    internal fun isAt(stop: ChatStop): Boolean = promptOf(stop.chat, Long.MAX_VALUE) == stop.prompt
 
     private fun promptOf(chat: SessionId, seq: Long): String? = transcripts.observe(chat)?.value?.prompt(seq)?.key
 

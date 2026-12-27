@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.simpleNameOf
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AgentBackgroundCommands
 import dev.usetroupe.android.core.model.AgentCapabilities
 import dev.usetroupe.android.core.model.AgentId
@@ -70,6 +71,9 @@ class AgentsRepository(
     /** By config: which agents, also those still to come, no new chat joins. */
     private val apart = MutableStateFlow<Map<String, (LiveAgent) -> Boolean>>(emptyMap())
 
+    /** The host does not say which account an agent runs on; this is what an account change on this phone found out. */
+    private val accounts = MutableStateFlow<Map<AgentId, AccountId>>(emptyMap())
+
     init {
         scope.launch {
             link.watch(WsWatchName.Agents)
@@ -106,6 +110,12 @@ class AgentsRepository(
 
     /** The live agent that owns [chat], if any. */
     fun agentFor(chat: SessionId): LiveAgent? = _agents.value.firstOrNull { it.owns(chat) }
+
+    /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
+    internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]
+
+    /** Notes [accountOf]; what was noted first stays. */
+    internal fun noteAccount(agent: AgentId, account: AccountId) = accounts.update { if (agent in it) it else it + (agent to account) }
 
     /** The live agent started from a stored config, if any: reuse it instead of spawning. */
     fun agentForConfig(configId: String): LiveAgent? = _agents.value.firstOrNull { it.runs(configId) && it.id !in retired.value }

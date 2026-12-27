@@ -142,7 +142,7 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
         hostBusy = { id -> chats.chats.value.any { it.id == id && it.busy } },
     )
     val accounts = AccountsRepository(link, agents, picker, clock, idFactory)
-    val limits = ChatLimits(transcripts, chats, accounts, scope, clock)
+    val limits = ChatLimits(transcripts, chats, agents, accounts, scope, clock)
     val moves = AccountMoves(link, accounts, agents, chats, transcripts, actions, limits, scope, idFactory)
     runCurrent()
     return AccountHost(link, accounts, agents, chats, transcripts, actions, limits, moves)

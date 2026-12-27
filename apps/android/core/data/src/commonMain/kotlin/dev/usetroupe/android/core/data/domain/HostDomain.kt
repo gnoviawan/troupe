@@ -94,7 +94,7 @@ class HostDomain(
 
     val accounts: AccountsRepository = AccountsRepository(link, agents, picker, clock, idFactory)
 
-    val limits: ChatLimits = ChatLimits(transcript, chats, accounts, scope, clock)
+    val limits: ChatLimits = ChatLimits(transcript, chats, agents, accounts, scope, clock)
 
     val moves: AccountMoves = AccountMoves(link, accounts, agents, chats, transcript, actions, limits, scope, idFactory)
 

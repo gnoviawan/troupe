@@ -43,6 +43,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -293,6 +295,11 @@ class ChatActions(
     /** The newest rename per chat and the title the host last stored before it, for a rollback. */
     private val renames = ConcurrentMap<String, PendingRename>()
     private val renameSeq = atomic(0L)
+
+    private val openingLock = Mutex()
+
+    /** The reopen that runs for a chat; a second caller gets the first one's result. */
+    private val openings = mutableMapOf<SessionId, Deferred<ReopenResult>>()
 
     private data class PendingRename(val seq: Long, val confirmed: String, val confirmedSource: TitleSource?)
 
@@ -609,10 +616,24 @@ class ChatActions(
      * Makes [chat] writable again when no live agent owns it: spawn its stored config with
      * `sessionId`, then replay per the agent's capabilities. [entry] is the picker row for the
      * chat's `config:` namespace; when null it is looked up, and a missing config is a failure
-     * (the chat stays readable from history).
+     * (the chat stays readable from history). One reopen per chat runs at a time, in [scope]: the
+     * host runs two one after the other, and the second takes the chat off the first one's agent.
      */
     suspend fun openChat(chat: ChatSummary, entry: ComposerAgentEntry? = null): ReopenResult {
         agents.agentFor(chat.id)?.let { return ReopenResult.AlreadyLive(it.id) }
+        val opening = openingLock.withLock {
+            openings[chat.id]?.takeIf { it.isActive }
+                ?: scope.async { startAgentFor(chat, entry) }.also { openings[chat.id] = it }
+        }
+        return opening.await()
+    }
+
+    /** Waits for a reopen of [chatId] that already runs. */
+    internal suspend fun awaitOpening(chatId: SessionId) {
+        openingLock.withLock { openings[chatId] }?.join()
+    }
+
+    private suspend fun startAgentFor(chat: ChatSummary, entry: ComposerAgentEntry?): ReopenResult {
         val config = (entry ?: picker.entryForConfig(chat.agentConfigId))?.config
             ?: return ReopenResult.Failed("agent_missing", "This chat's agent is no longer configured.")
         val spawnReply = spawn(config, chat.projectId, sessionId = chat.id)
@@ -639,6 +660,8 @@ class ChatActions(
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage(), spawned = agentId)
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        // Read before this reopen counts as over, so the next caller finds the agent.
+        agents.refresh()
         return ReopenResult.Reopened(agentId, method)
     }
 
