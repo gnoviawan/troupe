@@ -250,6 +250,32 @@ impl World {
         Ok(())
     }
 
+    async fn run(&mut self, steps: &[Step]) -> Result<(), TestCaseError> {
+        for step in steps {
+            self.step(step).await?;
+        }
+        self.check().await?;
+        // Opened again, everything that has to be in the log is, with the next event.
+        self.step(&Step::Reopen).await?;
+        self.step(&Step::Emit("message_chunk")).await?;
+        for (seq, text) in self.on_disk().await {
+            prop_assert_eq!(self.truth.get(&seq).map(|(text, _)| text), Some(&text));
+        }
+        let disk = self.on_disk().await;
+        for (seq, (text, durable)) in &self.truth {
+            prop_assert!(!self.registered || !durable || disk.contains_key(seq), "{} {} is not in the log", seq, text);
+        }
+        let waiting = self.relay.pre_registration_events.lock();
+        prop_assert!(!self.registered || waiting.is_empty(), "written events are still kept");
+        Ok(())
+    }
+
+    /// Stops the writer, which would wait for ever for its next record.
+    async fn end(self) {
+        let _ = self.persistence.shutdown().await;
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+
     /// Everyone read what waits: they all know the log.
     async fn check(&mut self) -> Result<(), TestCaseError> {
         if !self.registered {
@@ -282,22 +308,9 @@ proptest! {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async {
             let mut world = World::new(ring, queue).await;
-            for step in &steps {
-                world.step(step).await?;
-            }
-            world.check().await?;
-            // Opened again, everything that has to be in the log is, with the next event.
-            world.step(&Step::Reopen).await?;
-            world.step(&Step::Emit("message_chunk")).await?;
-            for (seq, text) in world.on_disk().await {
-                prop_assert_eq!(world.truth.get(&seq).map(|(text, _)| text), Some(&text));
-            }
-            let disk = world.on_disk().await;
-            for (seq, (text, durable)) in &world.truth {
-                prop_assert!(!world.registered || !durable || disk.contains_key(seq), "{} {} is not in the log", seq, text);
-            }
-            let _ = std::fs::remove_dir_all(&world.root);
-            Ok(())
+            let result = world.run(&steps).await;
+            world.end().await;
+            result
         })?;
     }
 }
@@ -336,7 +349,7 @@ async fn a_client_that_opens_a_killed_chat_gets_its_late_event() {
     world.relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": "next" }), tier_of("message_chunk"));
     let (_, _, written, _) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
     assert_eq!(shown(&written), Some(before), "the same as once it is written");
-    let _ = std::fs::remove_dir_all(&world.root);
+    world.end().await;
 }
 
 #[tokio::test]
@@ -352,7 +365,7 @@ async fn a_late_event_the_restart_loses_does_not_leave_its_number_to_another() {
     }
     assert_eq!(world.truth.get(&2).map(|(text, _)| text.as_str()), Some("message_chunk 3"));
     assert_eq!(world.clients[0].known.get(&2).map(String::as_str), Some("message_chunk 3"), "the client has it too");
-    let _ = std::fs::remove_dir_all(&world.root);
+    world.end().await;
 }
 
 /// A client that opens the chat has read the disk when the late event is written, and one that
@@ -387,6 +400,31 @@ async fn a_late_event_that_is_written_while_a_client_reads_the_log_is_not_missed
         hook.release();
         let seqs: Vec<u64> = client.await.unwrap();
         assert!(seqs.contains(&2), "{cursor:?} got {seqs:?}");
-        let _ = std::fs::remove_dir_all(&world.root);
+        world.end().await;
     }
+}
+
+/// Between a flush taking the late event and the writer having it, readers still find it and no
+/// other flush can take it: the writer stops at a number it already has.
+#[tokio::test]
+async fn an_event_on_its_way_to_the_writer_is_seen_and_not_taken_twice() {
+    let world = killed_chat_with_a_late_event().await;
+    let seqs = |records: Vec<PersistedEventRecord>| records.iter().map(|record| record.seq).collect::<Vec<_>>();
+    assert_eq!(seqs(world.relay.claim_waiting(SID)), [2]);
+    assert!(world.relay.claim_waiting(SID).is_empty(), "a second flush does not get it");
+    let (_, _, events, _) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
+    assert_eq!(events.iter().map(|event| event.seq).collect::<Vec<_>>(), [1, 2]);
+    world.end().await;
+}
+
+#[tokio::test]
+async fn a_new_chat_with_a_deleted_ones_id_does_not_get_its_late_event() {
+    let mut world = killed_chat_with_a_late_event().await;
+    world.persistence.delete_session(SID).await.unwrap();
+    world.relay.forget_session(SID).await;
+    world.registered = false;
+    world.step(&Step::Register).await.unwrap();
+    let (_, _, events, head) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
+    assert!(events.is_empty() && head.head_seq == 0, "{events:?}");
+    world.end().await;
 }
