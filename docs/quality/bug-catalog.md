@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 111, tested 37, todo 712.
+Progress on rows that aren't skipped: no property 3, partial 113, tested 37, todo 710.
 
 ## Rows
 
@@ -666,7 +666,7 @@ Progress on rows that aren't skipped: no property 3, partial 111, tested 37, tod
 | `307746e07` | 2026-09-29 | #740 | acp | needs Rune check | todo |  |  | fix(acp): dedupe scroll-up backfill by content, not just message id (#740) |
 | `746c62ba7` | 2026-09-28 | #732 | agents | needs Rune check | todo |  |  | fix(agents): preserve Factory Droid update state (#732) |
 | `673581538` | 2026-09-28 | #736 | acp | needs Rune check | todo |  |  | fix(acp): render skill chips on resumed chats via wire-to-display reconstruction (#736) |
-| `1f5903409` | 2026-09-28 | #733 | acp | in scope | todo |  |  | fix(acp): restore full scroll-back on resumed chats via fold-safe tail window (#733) |
+| `1f5903409` | 2026-09-28 | #733 | acp | in scope | partial | For any log (prompts, steers, replies, thoughts, tools, sub-agents, switches, interrupted turns), the last N messages, by both tail reads, are those of the whole chat, and scrolling up page by page from there shows exactly the whole chat (tested). The working folder of new terminals: not covered. | `the_end_of_a_chat_and_its_pages_are_the_whole_chat` in `src-tauri/src/acp/session_persistence/tail_props_tests.rs` | fix(acp): restore full scroll-back on resumed chats via fold-safe tail window (#733) |
 | `fcd6f71f6` | 2026-09-28 | #734 | ui | skipped | CSS only |  |  | fix(ui): restore custom app-wide scrollbar (#734) |
 | `d2f211744` | 2026-09-28 | #729 | acp | needs Rune check | todo |  |  | fix(acp): authenticate on session auth-required instead of preemptively (#729) |
 | `48c9c1c8f` | 2026-09-27 | #727 | chat | needs Rune check | todo |  |  | fix(chat): require path evidence before linkifying slash-separated tokens (#727) |
@@ -698,7 +698,7 @@ Progress on rows that aren't skipped: no property 3, partial 111, tested 37, tod
 | `9a551b569` | 2026-09-01 | #687 | server | in scope | partial | A login shell is trusted only as an absolute path to an existing file named exactly like a known login shell, and the choice is SHELL when trusted, else the account database's shell when trusted, else /bin/sh (tested with real files in a temp dir, in a harness of the production code and in CI). The onboard env file's SHELL/HOME lines and the sh -lc probe fallback: not covered | `the_login_shell_is_the_first_trusted_choice` in `src-tauri/src/pty/env_refresh/props_tests.rs` | fix(server): resolve login PATH under systemd for agent spawns (#687) |
 | `025c47951` | 2026-08-27 | #679 | security | in scope | todo |  |  | fix(security): redact session IDs in logs and sanitize path taint (#679) |
 | `984f972be` | 2026-08-27 | #676 | chat | needs Rune check | todo |  |  | fix(chat): resolve changed-files panel path from ACP locations field (#676) |
-| `81fa66996` | 2026-08-27 | #675 | acp | in scope | todo |  |  | fix(acp): read only tail records from disk for lazy-load chat history (#675) |
+| `81fa66996` | 2026-08-27 | #675 | acp | in scope | partial | For any log, the last N messages, read from the end of the file, are those of the whole chat (tested). Broken lines are in example tests only. | `the_end_of_a_chat_and_its_pages_are_the_whole_chat` in `src-tauri/src/acp/session_persistence/tail_props_tests.rs` | fix(acp): read only tail records from disk for lazy-load chat history (#675) |
 | `2d4fa4d29` | 2026-08-27 | #672 | acp | in scope | todo |  |  | fix(acp): strip verbatim cwd prefix so session/resume works on Windows (#672) |
 | `eb57601bf` | 2026-08-26 | #670 | chat | needs Rune check | todo |  |  | fix(chat): resolve composer cursor dead-space and add multi-line scroll (#670) |
 | `f77d692e3` | 2026-08-24 | #665 | web | needs Rune check | todo |  |  | fix(web): remove no-op window controls, relocate panel toggles to panel sides (#665) |

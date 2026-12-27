@@ -1752,11 +1752,11 @@ impl SessionPersistence {
     /// wrong `snapshot:<role>:<seq>` bubble id with truncated content — an id
     /// the full materialize never contains, so the renderer's
     /// `loadOlderMessages` anchor misses and scroll-back stalls. To prevent
-    /// that, the window is deepened (doubling `max_lines`) until the fold
-    /// state at the window edge is provably clean — the first fold-relevant
-    /// record starts a fresh bubble — or the file head is reached. Meta
-    /// records (plan/usage/mode/session-info updates, `tool_call_update`)
-    /// are transparent to the fold and never satisfy the check on their own.
+    /// that, the window is deepened (doubling `max_lines`) until the
+    /// oldest bubble shown is a whole one ([`shows_a_cut_bubble`]) or the file
+    /// head is reached. Records the fold passes over (plan/usage/mode/
+    /// session-info updates, `tool_call_update`, empty text, an `interrupted`
+    /// marker) never satisfy the check on their own.
     /// A single run spanning more than `TAIL_DEEPEN_MAX_LINES` records is
     /// pathological; beyond the cap we fall back to a full replay.
     ///
@@ -1803,16 +1803,18 @@ impl SessionPersistence {
         tool_calls.sort_by_key(|record| record.seq);
         loop {
             let tail = load_jsonl_tail(&messages_path, session_id, max_lines)?;
-            // Merge the message tail with every tool-call record so boundary
-            // detection sees `tool_call` splits that precede the window.
-            let mut universe = tail.records;
-            universe.extend(tool_calls.iter().cloned());
-            validate_and_sort(&mut universe)?;
+            let mut window = tail.records;
+            window.sort_by_key(|record| record.seq);
+            let tool_call_seqs = tool_calls.iter().filter(|record| record.type_ == "tool_call");
+            let crosses_edge = !tail.reached_head
+                && shows_a_cut_bubble(&window, tool_call_seqs.map(|record| record.seq), limit, metadata.message_count);
+            let mut records = window;
+            records.extend(tool_calls.iter().cloned());
+            validate_and_sort(&mut records)?;
             // Determine the oldest message-record seq in the tail so tool
             // calls older than the tail are dropped from the RESULT (they
-            // belong to scrolled-away messages the renderer no longer shows)
-            // — they still participate in boundary detection via `universe`.
-            let oldest_tail_seq = universe
+            // belong to scrolled-away messages the renderer no longer shows).
+            let oldest_tail_seq = records
                 .iter()
                 .filter(|r| !is_tool_log_record(&r.type_, &r.payload))
                 .map(|r| r.seq)
@@ -1822,37 +1824,8 @@ impl SessionPersistence {
             // records (the tail scan already bounded them). Tool calls with
             // no seq (a corrupt edge) are always retained — the renderer
             // tolerates them.
-            let mut records = universe.clone();
             records
                 .retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
-            // Find the first fold-relevant record the fold will process.
-            // Only a `message_chunk` can open mid-run; any other type starts
-            // deterministically regardless of preceding state.
-            let first = records.iter().find(|r| is_fold_relevant(r));
-            let crosses_edge = match first {
-                Some(first) if first.type_ == "message_chunk" && !tail.reached_head => {
-                    // The window opens on a chunk: safe only when the
-                    // immediately preceding fold-relevant record ends the
-                    // prior run — a boundary (`user_prompt`, `tool_call`,
-                    // `prompt_complete`) or a chunk of a different role.
-                    // Meta records before it are transparent and carry no
-                    // boundary information. `None` means no loaded
-                    // fold-relevant record precedes it while the file may
-                    // still hold more — the window must grow.
-                    match universe
-                        .iter()
-                        .rev()
-                        .find(|r| is_fold_relevant(r) && r.seq < first.seq)
-                    {
-                        None => true,
-                        Some(prev) => {
-                            prev.type_ == "message_chunk"
-                                && chunk_fold_role(prev) == chunk_fold_role(first)
-                        }
-                    }
-                }
-                _ => false,
-            };
             if !crosses_edge {
                 log::info!(
                     "[acp-history] replay_tail session_id={} limit={} tail_records={} oldest_seq={}",
@@ -3003,6 +2976,8 @@ mod rename_tests;
 mod store_hygiene_tests;
 #[cfg(test)]
 mod sweep_tests;
+#[cfg(test)]
+mod tail_props_tests;
 #[cfg(test)]
 mod tail_scan_tests;
 #[cfg(test)]

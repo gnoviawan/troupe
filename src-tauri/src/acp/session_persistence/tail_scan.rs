@@ -50,16 +50,6 @@ impl ToolLogScan {
             .binary_search_by_key(&seq, |entry| entry.seq)
             .is_ok()
     }
-
-    /// The newest `tool_call` older than `seq`.
-    pub(super) fn tool_call_before(&self, seq: u64) -> Option<u64> {
-        let end = self.entries.partition_point(|entry| entry.seq < seq);
-        self.entries[..end]
-            .iter()
-            .rev()
-            .find(|entry| entry.tool_call)
-            .map(|entry| entry.seq)
-    }
 }
 
 /// What [`scan_tool_log`] found.
@@ -741,43 +731,9 @@ impl SessionPersistence {
             let kept = |record: &PersistedEventRecord| {
                 !is_tool_log(record) || record.seq >= oldest_tail_seq
             };
-            // The first fold-relevant record of the result: a window record,
-            // or a `tool_call` at or after the oldest tail seq.
-            let first_window = window
-                .iter()
-                .find(|record| kept(record) && is_fold_relevant(record));
-            let first_tool = tools
-                .entries
-                .iter()
-                .skip(tools.entries.partition_point(|entry| entry.seq < oldest_tail_seq))
-                .find(|entry| entry.tool_call)
-                .map(|entry| entry.seq);
-            let first = match (first_window, first_tool) {
-                (Some(record), Some(tool)) if tool < record.seq => None,
-                (Some(record), _) => Some(record),
-                (None, _) => None,
-            };
-            let crosses_edge = match first {
-                Some(first) if first.type_ == "message_chunk" && !tail.reached_head => {
-                    // The newest fold-relevant record before it, in the
-                    // window or the tool log; a tool log one is a `tool_call`,
-                    // which ends any run.
-                    let prev_window = window
-                        .iter()
-                        .rev()
-                        .find(|record| is_fold_relevant(record) && record.seq < first.seq);
-                    let prev_tool = tools.tool_call_before(first.seq);
-                    match (prev_window, prev_tool) {
-                        (None, None) => true,
-                        (Some(prev), tool) if tool.is_none_or(|tool| tool < prev.seq) => {
-                            prev.type_ == "message_chunk"
-                                && chunk_fold_role(prev) == chunk_fold_role(first)
-                        }
-                        _ => false,
-                    }
-                }
-                _ => false,
-            };
+            let tool_calls = tools.entries.iter().filter(|entry| entry.tool_call);
+            let crosses_edge = !tail.reached_head
+                && shows_a_cut_bubble(&window, tool_calls.map(|entry| entry.seq), limit, metadata.message_count);
             if !crosses_edge {
                 let mut records: Vec<_> = window.into_iter().filter(|record| kept(record)).collect();
                 records.extend(tool_stubs(&tools, oldest_tail_seq));

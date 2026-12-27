@@ -51,29 +51,6 @@ pub(super) fn is_tool_log_record(type_: &str, payload: &Value) -> bool {
     is_tool_event(type_) || (type_ == "message_chunk" && is_subagent_chunk(payload))
 }
 
-/// True when the record participates in the transcript fold
-/// (`session_payload::fold_session_records`): boundaries (`user_prompt`,
-/// `tool_call`, `prompt_complete`, `agent_switch` — CAP-2: a switch splits
-/// any open chunk run so the new agent's first chunk opens a fresh bubble)
-/// plus `message_chunk`s that carry content. Null-content chunks and every
-/// other durable event (plan/usage/mode/session-info updates,
-/// `tool_call_update`, …) are transparent — they neither open nor close a
-/// coalesced run, so they may sit at a tail window edge without changing
-/// bubble identity.
-pub(super) fn is_fold_relevant(record: &PersistedEventRecord) -> bool {
-    match record.type_.as_str() {
-        "user_prompt" | "user_steer" | "tool_call" | "prompt_complete" | "agent_switch" => true,
-        "message_chunk" => {
-            !is_subagent_chunk(&record.payload)
-                && record
-                    .payload
-                    .get("content")
-                    .is_some_and(|content| !content.is_null())
-        }
-        _ => false,
-    }
-}
-
 /// True for a `message_chunk` written by a subagent (`parentToolCallId`).
 /// Its text belongs to the subagent, not the main reply, so every fold
 /// treats it as transparent: it neither opens nor closes a bubble.
@@ -85,13 +62,57 @@ pub fn is_subagent_chunk(payload: &Value) -> bool {
         .is_some_and(|id| !id.is_empty())
 }
 
-/// The fold bucket a `message_chunk` joins — mirrors `fold_session_records`.
-pub(super) fn chunk_fold_role(record: &PersistedEventRecord) -> &'static str {
-    if record.payload.get("role").and_then(Value::as_str) == Some("thought") {
-        "thought"
-    } else {
-        "agent"
+/// Whether the oldest message the tail shows may be only the end of one: a
+/// bubble that goes on from before `window` (the end of `messages.jsonl`, in
+/// seq order). Folded alone, such a bubble gets a wrong
+/// `snapshot:<role>:<seq>` id and only the end of its text, so the window has
+/// to grow.
+///
+/// `tool_calls` are the seqs of the session's `tool_call`s, ascending. One
+/// ends a run, but one from before the window says nothing: messages that are
+/// not loaded can follow it, unless the window starts right after it.
+///
+/// The oldest bubble doesn't matter when the window folds more than `limit`
+/// (it is cut off), or fewer while `on_disk` says there are more (the caller
+/// reads further back then anyway).
+pub(super) fn shows_a_cut_bubble(
+    window: &[PersistedEventRecord],
+    tool_calls: impl IntoIterator<Item = u64>,
+    limit: usize,
+    on_disk: u64,
+) -> bool {
+    let Some(oldest) = window.first().map(|record| record.seq) else {
+        return false;
+    };
+    let from = oldest.saturating_sub(1);
+    let mut tool_calls = tool_calls
+        .into_iter()
+        .skip_while(|seq| *seq < from)
+        .peekable();
+    let mut state = FoldState::default();
+    let mut bubbles = 0;
+    // Until something known ends a run, the first bubble may be a cut one.
+    let mut ended = false;
+    let mut cut = false;
+    for record in window {
+        while tool_calls.next_if(|seq| *seq < record.seq).is_some() {
+            state = FoldState::default();
+            ended = true;
+        }
+        let (next, opens) = fold_step(state, &record.type_, &record.payload);
+        if opens {
+            cut |= bubbles == 0 && !ended && next.open_role.is_some();
+            bubbles += 1;
+        }
+        // An `interrupted` marker ends the turn, not the bubble.
+        ended |= match record.type_.as_str() {
+            "user_prompt" | "user_steer" | "agent_switch" => true,
+            "prompt_complete" => !crate::acp::session_payload::is_interrupted_marker(record),
+            _ => false,
+        };
+        state = next;
     }
+    cut && (bubbles == limit || bubbles as u64 >= on_disk)
 }
 
 /// Issue #844c: the message-fold state tracked incrementally by
