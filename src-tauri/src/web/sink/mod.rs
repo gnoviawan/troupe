@@ -29,9 +29,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tracing::warn;
 
-use crate::acp::session_persistence::{
-    PersistedEventRecord, SessionPersistence, SessionPersistenceError,
-};
+use crate::acp::session_persistence::{SessionPersistence, SessionPersistenceError};
 use crate::web::prompt_turn::TurnOrigin;
 
 mod activity;

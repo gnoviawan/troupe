@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 use crate::acp::session_persistence::{
-    PersistedSessionStatus, ReplayTestHook, SessionPersistence, SessionRegistration,
+    PersistedEventRecord, PersistedSessionStatus, ReplayTestHook, SessionPersistence, SessionRegistration,
 };
 use crate::web::ws::{tier_of, SequencedEvent};
 
