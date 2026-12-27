@@ -71,8 +71,9 @@ internal fun ChatScreenPane(app: NavScope) {
             ChatTopBar(state = shell, onBack = app.nav::pop, onEvent = app.onShell, status = status, branch = branch)
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val chat = app.vms.chat
+                val atFirst = remember(chat) { chat.transcript.value.rows.isNotEmpty() }
                 val hasMessages by remember(chat) { chat.transcript.map { it.rows.isNotEmpty() }.distinctUntilChanged() }
-                    .collectAsStateWithLifecycle(chat.transcript.value.rows.isNotEmpty())
+                    .collectAsStateWithLifecycle(atFirst)
                 val offline = cover.unreachable()
                 if (offline != null && !hasMessages) {
                     OfflineChatPane(chat, offline.hostName) { app.vms.hosts.onOffline(OfflineHostEvent.Retry) }
