@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -43,7 +44,7 @@ private fun String.longerThan(bytes: Int): Boolean = length > bytes || (length *
 
 /** What the page on screen has to show. */
 @Immutable
-private data class CardText(val program: String, val whole: Boolean, val settled: Boolean)
+private data class Wanted(val program: String, val whole: Boolean, val settled: Boolean)
 
 /**
  * The card an `openui` fence draws, keyed [key] among all chats. While the fence still arrives the
@@ -54,7 +55,7 @@ private data class CardText(val program: String, val whole: Boolean, val settled
 internal fun ReplyCard(block: MdCodeBlock, key: String, hooks: CardHooks, code: @Composable () -> Unit) {
     val streaming = LocalProseStreaming.current
     val card = remember(hooks.store, key) { hooks.store.card(key) }
-    val text = CardText(block.code, whole = !streaming, settled = block.closed || !streaming)
+    val text = Wanted(block.code, whole = !streaming, settled = block.closed || !streaming)
     val latest by rememberUpdatedState(text)
     val currentHooks by rememberUpdatedState(hooks)
 
@@ -98,28 +99,45 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
     val actions = LocalMarkdownActions.current
     val currentActions by rememberUpdatedState(actions)
     val currentHooks by rememberUpdatedState(hooks)
-    val scope = remember(card, drawn, streaming) {
-        CardScope(
+    val reading = LocalCardReading.current
+    val face = remember(card, drawn, streaming, reading) {
+        CardFace(
             page = drawn.page,
-            place = "0",
             streaming = streaming,
-            form = null,
-            edit = card::edit,
-            onPress = { run, form ->
-                card.press(run, form, currentHooks.store.world).forEach { answer(it, currentHooks, currentActions) }
+            fills = drawn.fills,
+            now = card::view,
+            edit = {
+                reading.touched()
+                card.edit(it)
+            },
+            press = { run, form ->
+                reading.touched()
+                val store = currentHooks.store
+                card.press(run, form, store.world, store.clock()).forEach { answer(it, currentHooks, currentActions) }
             },
         )
     }
-    Column(
-        Modifier.fillMaxWidth().semantics { isTraversalGroup = true },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        key(drawn.page.list) { scope.Element(root) }
-        if (settled && (drawn.page.broken || drawn.cut)) {
-            CardWords("Part of this card could not be drawn.", TroupeTheme.typography.caption, TroupeTheme.colors.mutedForeground)
+    val celebrating = remember(drawn) { celebrates(root) }
+    Box(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.fillMaxWidth().semantics { isTraversalGroup = true },
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            key(drawn.page.list) { CardScope(face, ROOT).Element(root) }
+            if (settled && (drawn.page.broken || drawn.cut)) Note("Part of this card could not be drawn.")
+            if (drawn.page.needed.isNotEmpty() || card.view.running > 0) {
+                if (hooks.tools) ShimmerText("Loading") else Note("Live data in cards is not available on the phone yet.")
+            }
         }
+        Confetti(card, celebrating, Modifier.matchParentSize())
     }
 }
+
+@Composable
+private fun Note(words: String) = CardWords(words, TroupeTheme.typography.caption, TroupeTheme.colors.mutedForeground)
+
+/** The place of a card's outermost component. */
+private const val ROOT = "0"
 
 private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions) = when (ask) {
     is CardAsk.Send -> hooks.onSend(ask.text)

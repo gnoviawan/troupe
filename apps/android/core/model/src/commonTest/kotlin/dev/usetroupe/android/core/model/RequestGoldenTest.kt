@@ -247,6 +247,13 @@ class RequestGoldenTest {
     fun storeReadNamesItsKey() {
         assertEquals("device/fixture-device/fixture/key", (roundTrip("store_read", WsMethods.StoreRead) as StoreReadPayload).key)
     }
+
+    @Test
+    fun storeWriteNamesTheRevisionItCameFrom() {
+        assertEquals("device/fixture-device/fixture/key", (roundTrip("store_write", WsMethods.StoreWrite) as StoreWritePayload).key)
+        val shared = WsMethods.StoreWrite.request("s", StoreWritePayload("shared/lww/settings/app", JsonObject(emptyMap()), 7)).payload.jsonObject
+        assertEquals(setOf("key", "value", "baseRevision"), shared.keys, "deny_unknown_fields: no key more")
+    }
 }
 
 /** The v1 fixture labels and the methods that type them. */
@@ -274,6 +281,7 @@ object V1 {
         "answer_question" to WsMethods.AnswerQuestion,
         "respond_elicitation" to WsMethods.RespondElicitation,
         "store_read" to WsMethods.StoreRead,
+        "store_write" to WsMethods.StoreWrite,
         "list_acp_catalog" to WsMethods.ListAcpCatalog,
         "get_acp_agent_overlay" to WsMethods.GetAcpAgentOverlay,
         "spawn_agent" to WsMethods.SpawnAgent,

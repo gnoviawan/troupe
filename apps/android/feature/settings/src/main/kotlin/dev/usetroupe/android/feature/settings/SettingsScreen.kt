@@ -133,6 +133,12 @@ fun SettingsScreen(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
                     Group { ActionRow(SettingsCopy.DICTATION_LANGUAGE, value = language, chevron = true) { onEvent(SettingsEvent.OpenDictationLanguage) } }
                 }
 
+                state.cards?.let { on ->
+                    Section(SettingsCopy.CHATS)
+                    Group { SwitchRow(SettingsCopy.CARDS, SettingsCopy.CARDS_DETAIL, checked = on, onChange = { onEvent(SettingsEvent.SetCards(it)) }) }
+                    Note(if (state.cardsNotSaved) SettingsCopy.CARDS_NOT_SAVED else SettingsCopy.CARDS_NOTE)
+                }
+
                 Section(SettingsCopy.NOTIFICATIONS)
                 Group {
                     SwitchRow(SettingsCopy.NOTIFY_NEEDS_YOU, checked = false, enabled = false) {}

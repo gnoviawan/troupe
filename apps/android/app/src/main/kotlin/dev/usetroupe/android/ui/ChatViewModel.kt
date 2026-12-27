@@ -59,6 +59,8 @@ import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
+import dev.usetroupe.android.feature.chat.transcript.cards.CardStore
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
@@ -269,6 +271,7 @@ class ChatViewModel(
     private val compute: CoroutineDispatcher = Dispatchers.Default,
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
     private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
+    private val cardStore: CardStore = CardStore(),
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val projections = ProjectionMemo(project)
@@ -332,6 +335,14 @@ class ChatViewModel(
 
     /** Reply images, posters and durations, cached across chats; built on first draw. */
     val mediaLoader: ReplyMediaLoader by lazy { ReplyMediaLoader() }
+
+    /** What the shown chat's cards read and ask; null while "Cards in replies" is off. */
+    val cards: StateFlow<CardHooks?> = combine(sessions.workspace, chatId) { ws, id -> ws to id }
+        .flatMapLatest { (ws, id) ->
+            if (ws == null || id == null) return@flatMapLatest flowOf(null)
+            ws.cards.map { on -> if (on) CardHooks(cardStore, chat = "${ws.hostId}/$id", onSend = { sendText(ws, SessionId(id), it) }) else null }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val editing = local.map { it.editing }.distinctUntilChanged()
 
@@ -1024,7 +1035,7 @@ class ChatViewModel(
         if (id == chatId.value) local.update { it.with(back) } else returned[id] = back
     }
 
-    /** Sends plain [text] (a retry or "ask to fix"), which comes back into the composer if it does not go out. */
+    /** Sends plain [text] (a retry, "ask to fix" or a card's button), which comes back into the composer if it does not go out. */
     private fun sendText(ws: HostWorkspace, id: SessionId, text: String) {
         sendComposed(ws, id, composePrompt(text), restore = ComposerDraft(text))
     }

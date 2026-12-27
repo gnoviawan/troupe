@@ -75,6 +75,8 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.cards.CardReading
+import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardReading
 import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -142,6 +144,7 @@ internal fun TranscriptList(
     val rowCount by rememberUpdatedState(rows.size)
     val event by rememberUpdatedState(onEvent)
     val scope = rememberCoroutineScope()
+    val reading = remember { CardReading() }
 
     val connection = remember(listState, follow) {
         object : NestedScrollConnection {
@@ -219,14 +222,16 @@ internal fun TranscriptList(
             if (!fits.value) outgrown.value = true
             // Folding a turn can bring the end up to a reader who had let go of it.
             if (!listState.canScrollForward) follow.pinned = true
-            if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) listState.scrollToEnd()
+            if (follow.pinned && listState.canScrollForward && !listState.isScrollInProgress) {
+                if (reading.holds) follow.unpin(rowCount) else listState.scrollToEnd()
+            }
         }
     }
 
-    // The keyboard opening jumps to the end once (`AgentChatPanel.tsx:316-337`).
+    // The keyboard opening jumps to the end once (`AgentChatPanel.tsx:316-337`), but not for a card's own field.
     val imeVisible = WindowInsets.isImeVisible
     LaunchedEffect(imeVisible) {
-        if (imeVisible) {
+        if (imeVisible && !reading.typing) {
             follow.pinned = true
             listState.scrollToEnd()
         }
@@ -252,7 +257,7 @@ internal fun TranscriptList(
     val place = remember(listState, follow) { TranscriptPlace(listState, follow, rowCount = { rowCount }) }
 
     Box(modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalTranscriptPlace provides place) {
+        CompositionLocalProvider(LocalTranscriptPlace provides place, LocalCardReading provides reading) {
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(start = ChatGutter, end = ChatGutter, top = ListTop, bottom = 24.dp),

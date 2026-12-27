@@ -10,13 +10,16 @@ internal const val MAX_ELEMENTS = 1500
 /** How deep a card's components nest (Rune's `MAX_DEPTH`). */
 internal const val MAX_DEPTH = 24
 
-/** A page and what of it draws: [root] without what is over the limits, and whether that left something out. */
-internal class DrawnCard(val page: CardPage, val root: CardElement?, val cut: Boolean) {
+/**
+ * A page and what of it draws: [root] without what is over the limits, whether that left something
+ * out ([cut]), and whether it has one filled button at the most ([fills]).
+ */
+internal class DrawnCard(val page: CardPage, val root: CardElement?, val cut: Boolean, val fills: Boolean) {
     companion object {
         fun of(page: CardPage): DrawnCard {
             val limits = CardLimits(cardDrawings(page.list).keys)
             val root = page.root?.let { limits.keep(it, depth = 1) }
-            return DrawnCard(page, root, limits.cut)
+            return DrawnCard(page, root, limits.cut, fills = limits.filled < 2)
         }
     }
 }
@@ -30,6 +33,10 @@ internal class CardLimits(private val counted: Set<String>) {
     var cut = false
         private set
 
+    /** How many buttons ask to be filled. */
+    var filled = 0
+        private set
+
     fun keep(element: CardElement, depth: Int): CardElement? {
         val counts = element.name in counted
         if (counts && (left == 0 || depth > MAX_DEPTH)) {
@@ -37,6 +44,7 @@ internal class CardLimits(private val counted: Set<String>) {
             return null
         }
         if (counts) left--
+        if (element.name == "Button" && element.asksToFill()) filled++
         var changed = false
         val props = element.props.mapValues { (_, value) ->
             keep(value, if (counts) depth + 1 else depth).also { if (it !== value) changed = true }
@@ -53,3 +61,6 @@ internal class CardLimits(private val counted: Set<String>) {
         else -> value
     }
 }
+
+/** A `solid` or, on the standard list, `primary` button. It is what a button is without a variant. */
+internal fun CardElement.asksToFill(): Boolean = text("variant").let { it.isEmpty() || it == "solid" || it == "primary" }

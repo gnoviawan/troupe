@@ -36,6 +36,7 @@ value class WsRequestType(val value: String) {
         val AnswerQuestion = WsRequestType("answer_question")
         val RespondElicitation = WsRequestType("respond_elicitation")
         val StoreRead = WsRequestType("store_read")
+        val StoreWrite = WsRequestType("store_write")
         val ListAcpCatalog = WsRequestType("list_acp_catalog")
         val GetAcpAgentOverlay = WsRequestType("get_acp_agent_overlay")
         val SpawnAgent = WsRequestType("spawn_agent")

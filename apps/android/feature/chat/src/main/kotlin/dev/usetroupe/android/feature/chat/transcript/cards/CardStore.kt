@@ -52,6 +52,8 @@ class CardStore(
     }
 }
 
+private const val DOUBLE_TAP_SECONDS = 0.6
+
 /** One card: what the reader did in it, and the page that shows it. */
 @Stable
 internal class CardState(val key: String) {
@@ -61,15 +63,26 @@ internal class CardState(val key: String) {
     /** The page on screen. It is a moment behind [view] while the next one opens. */
     var drawn by mutableStateOf<DrawnCard?>(null)
 
+    /** Whether the last page on screen had a `Celebration` that came true. */
+    var celebrated = false
+
+    private var sentAt = Double.NEGATIVE_INFINITY
+
     fun edit(edit: CardEdit) {
         view = view.apply(edit)
     }
 
-    /** Runs a button's steps in the card and returns what they ask of the app. */
-    fun press(run: CardRun, form: CardForm?, world: CardWorld): List<CardAsk> {
+    /**
+     * Runs a button's steps in the card and returns what they ask of the app. The second tap of a
+     * double tap sends nothing: one press is one message.
+     */
+    fun press(run: CardRun, form: CardForm?, world: CardWorld, now: Double): List<CardAsk> {
         val outcome = view.press(run, form, world)
         view = outcome.view
-        return outcome.asks
+        if (outcome.asks.none { it is CardAsk.Send }) return outcome.asks
+        val again = now - sentAt < DOUBLE_TAP_SECONDS
+        sentAt = now
+        return if (again) outcome.asks.filterNot { it is CardAsk.Send } else outcome.asks
     }
 
     /** Moves countdowns and notices to [now], and says when to do it next. */
