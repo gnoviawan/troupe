@@ -31,6 +31,7 @@ appId: ${APP_ID}
 - takeScreenshot: cards-setting
 - assertNotVisible: "The computer did not save this.*"
 
+- tapOn: "Back"
 - startRecording: R9-cards
 - runFlow: common/open-seeded-chat.yaml
 - extendedWaitUntil:
