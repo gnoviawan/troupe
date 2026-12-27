@@ -351,7 +351,15 @@ fn a_failed_reopen_of_a_crashed_chat_keeps_the_prompt_queued_for_the_next_send()
 
 #[test]
 fn steer_on_a_queued_prompt_of_a_crashed_chat_reopens_it_first() {
-    let mut rt = crashed_chat();
+    steer_reopens_the_chat_and_leads_the_queue(crashed_chat());
+}
+
+#[test]
+fn steer_on_a_queued_prompt_of_a_stopped_chat_reopens_it_first() {
+    steer_reopens_the_chat_and_leads_the_queue(stopped_chat());
+}
+
+fn steer_reopens_the_chat_and_leads_the_queue(mut rt: Runtime<State>) {
     let host = Host::Chat("chat-1".into());
     let queued = |id: &str| json!({ "id": id, "createdAt": 1, "blocks": [{ "type": "text", "text": id }] });
     set(&mut rt, |s| {

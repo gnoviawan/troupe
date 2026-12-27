@@ -723,8 +723,10 @@ impl State {
             return fx.push(Effect::rejected(format!("unknown session {session_id}")));
         };
         if session.status == SessionStatus::Closed {
-            // A reopen in flight (a stopped chat's automatic resume) flushes the item.
+            // A reopen in flight (a stopped chat's automatic resume) flushes the item: it
+            // waits at the head.
             if self.book.history.opening(session_id) {
+                self.move_queued_prompt(session_id, queue_id, 0.0, fx);
                 return;
             }
             return fx.push(Effect::rejected("session is closed"));
