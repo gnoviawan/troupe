@@ -125,7 +125,7 @@ internal fun CoroutineScope.collectChats(app: NavScope) {
     launch { app.vms.launcher.starts.collect { settleStarts(app) } }
 }
 
-private fun onShellNav(app: NavScope, nav: ShellNav) {
+private suspend fun onShellNav(app: NavScope, nav: ShellNav) {
     when (nav) {
         is ShellNav.OpenChat -> {
             val tappedFrom = app.nav.tabs.current
@@ -179,7 +179,7 @@ private fun CoroutineScope.onChatNav(app: NavScope, nav: ChatNav) {
     }
 }
 
-private fun onLauncherNav(app: NavScope, nav: LauncherNav) {
+private suspend fun onLauncherNav(app: NavScope, nav: LauncherNav) {
     when (nav) {
         LauncherNav.Close -> if (app.nav.tabs.visible.lastOrNull() is ChatsRoute.Launcher) app.nav.pop() else app.exit()
         is LauncherNav.Starting -> {
