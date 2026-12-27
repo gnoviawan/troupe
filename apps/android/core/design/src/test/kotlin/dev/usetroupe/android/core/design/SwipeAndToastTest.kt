@@ -106,6 +106,33 @@ class SwipeAndToastTest {
     }
 
     @Test
+    fun aSwipeTheSystemTakesAwayArchivesNothing() {
+        row()
+        composeRule.onNodeWithTag("row").performTouchInput {
+            down(center)
+            repeat(10) { moveBy(Offset(-19f, 0f)) }
+            cancel()
+        }
+        composeRule.waitForIdle()
+        assertEquals(0, gone)
+    }
+
+    @Test
+    fun aRowCaughtAfterItWentGoesOnlyOnceAndCanGoAgainOnceItIsBack() {
+        row()
+        composeRule.mainClock.autoAdvance = false
+        pull(-190f)
+        repeat(60) { if (gone == 0) composeRule.mainClock.advanceTimeByFrame() }
+        assertEquals(1, gone)
+        pull(-190f)
+        composeRule.mainClock.advanceTimeBy(3_000)
+        assertEquals(1, gone)
+        pull(-190f)
+        composeRule.mainClock.advanceTimeBy(3_000)
+        assertEquals(2, gone)
+    }
+
+    @Test
     fun aScreenReaderCanArchiveWithoutASwipe() {
         row()
         val actions = composeRule.onNodeWithTag("row").fetchSemanticsNode().config[SemanticsActions.CustomActions]
@@ -159,5 +186,21 @@ class SwipeAndToastTest {
         composeRule.mainClock.advanceTimeBy(500)
         assertEquals(1, undone)
         composeRule.onNodeWithText("Undo").assertDoesNotExist()
+    }
+
+    @Test
+    fun undoCanShowTheNextNotice() {
+        var toast by mutableStateOf<ToastMessage?>(ToastMessage(1, "Archived", action = "Undo"))
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                TroupeToast(toast, onGone = { toast = null }, onAction = { toast = ToastMessage(2, "Restored") })
+            }
+        }
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Undo").performClick()
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Restored").assertExists()
+        composeRule.onNodeWithText("Archived").assertDoesNotExist()
     }
 }
