@@ -124,6 +124,14 @@ class WorktreeApiTest {
     }
 
     @Test
+    fun `include files are asked for once more after a drop`() = runTest {
+        on("/worktree/create", made)
+        replies["/worktree/copy-include-files"] = ArrayDeque(listOf(WsResult.Failed(RequestFailure.Closed), ok("""{"success":true,"data":{"copied":1}}""")))
+        api.create("/src/web", "chat/1a2b3c4d", "main")
+        assertEquals(listOf("/worktree/create", "/worktree/copy-include-files", "/worktree/copy-include-files"), sent.map { it.path })
+    }
+
+    @Test
     fun `a typed name becomes a branch name`() {
         assertEquals("Fix-the-login", WorktreeApi.branchName(" Fix the  login! "))
         assertEquals("feat/login_v1.2", WorktreeApi.branchName("feat/login_v1.2"))

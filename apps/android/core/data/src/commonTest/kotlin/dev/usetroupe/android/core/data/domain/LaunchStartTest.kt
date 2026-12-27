@@ -18,6 +18,7 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsRequestType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -129,6 +130,28 @@ class LaunchStartTest : PlatformTest() {
         )
         assertEquals(AgentSessionPayload(agent, SessionId("s1")), link.callsOf(WsRequestType.DisposeEphemeralSession).single().payload)
         assertEquals("opus", domain.catalogs.catalogs.value["fake"]?.currentModelId)
+    }
+
+    @Test
+    fun `a chat that starts while the agent is asked shares its agent`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host()
+        val spawned = link.hold(WsRequestType.SpawnAgent)
+        val actions = domain(link, backgroundScope).actions
+        val asked = async { actions.askControls(project, entry) }
+        val chat = async { actions.newChat(project, entry, draft = "go") }
+        spawned.complete(Unit)
+        assertIs<AskResult.Offered>(asked.await())
+        assertEquals(agent, assertIs<NewChatResult.Started>(chat.await()).agentId)
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
+    fun `an agent that did not start is started again`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host().apply { refuse(WsRequestType.SpawnAgent, "spawn_failed", "npx not found") }
+        val actions = domain(link, backgroundScope).actions
+        assertIs<NewChatResult.Failed>(actions.newChat(project, entry, draft = "go"))
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+        assertIs<NewChatResult.Started>(actions.newChat(project, entry, draft = "go"))
     }
 
     @Test

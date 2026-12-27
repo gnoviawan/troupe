@@ -1,13 +1,18 @@
 package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.core.data.workspace.ProjectWorktrees
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.HttpInvokeReply
 import dev.usetroupe.android.core.model.HttpInvokeRequest
+import dev.usetroupe.android.core.model.SessionMode
+import dev.usetroupe.android.core.model.SessionModeState
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
 import dev.usetroupe.android.fakes.FakeSessions
@@ -22,6 +27,7 @@ import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
 import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
 import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
+import dev.usetroupe.android.feature.chat.composer.launcherModes
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -45,12 +51,15 @@ class LauncherChoicesTest {
     val main = MainDispatcherRule()
 
     private val sent = mutableListOf<HttpInvokeRequest>()
+    /** Requests to make a worktree that get no answer. */
+    private var createsLost = 0
     private var createReply = """{"success":true,"data":{"name":"fix-login","branch":"fix-login","path":"/src/troupe-web/.termul/worktrees/fix-login","headCommit":"c"}}"""
 
     /** troupe-web is on `dev`, with one worktree that a chat uses and one outside the project; billing-api is no repository. */
     private val worktrees = WorktreeApi(
         WorkspaceHttp {
             sent += it
+            if (it.path == "/worktree/create" && createsLost-- > 0) return@WorkspaceHttp WsResult.Failed(RequestFailure.Closed)
             val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
             val body = when {
                 !web -> """{"success":false,"error":"Not a git repository.","code":"NOT_A_GIT_REPO"}"""
@@ -283,5 +292,126 @@ class LauncherChoicesTest {
         ws.historyControls["c1"] = Fixtures.controls
         on(launcher(), pick(ModelPickerEvent.OpenModels))
         assertFalse(Fixtures.claude.configId in ws.asked)
+    }
+
+    private val bypass = pick(ModelPickerEvent.SetOption("mode", "bypassPermissions"))
+    private val elsewhere = "/src/troupe-web/.termul/worktrees/rate-limit"
+
+    /** An agent with one chat in troupe-web that ran in the first of [modes]; the phone has no list of its own. */
+    private fun agent(name: String, vararg modes: String): Pair<ComposerAgentEntry, FakeWorkspace> {
+        val entry = Fixtures.gemini.copy(id = name, configId = "acp-registry:$name", name = name)
+        val chat = Fixtures.chat("a1", "Earlier").copy(stableAgentNamespace = "config:acp-registry:$name")
+        val ws = FakeWorkspace(chats = listOf(chat), entries = listOf(entry))
+        ws.historyControls["a1"] = Fixtures.controls.copy(modes = SessionModeState(modes.first(), modes.map { SessionMode(it, it) }))
+        return entry to ws
+    }
+
+    @Test
+    fun anAgentsModeIsOnlyGuessedWhenItAsks() = runTest(main.dispatcher) {
+        val (_, goose) = agent("goose", "auto", "approve", "smart_approve", "chat")
+        val vm = launcher(FakeSessions(goose))
+        assertEquals("approve", vm.state.value.mode?.id)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals(null to "approve", goose.newChatPlaces.single())
+
+        val (_, unclear) = agent("somebody", "turbo", "auto")
+        val second = launcher(FakeSessions(unclear))
+        assertNull("nobody knows what it starts in", second.state.value.mode)
+        assertEquals("it can still be picked", listOf("turbo", "auto"), second.state.value.picker.launcherModes.map { it.id })
+        on(second, type, LauncherEvent.Launch)
+        assertEquals("the agent keeps its own", null to null, unclear.newChatPlaces.single())
+    }
+
+    @Test
+    fun anAgentsOwnModeThatNeverAsksIsNotSentForTheUser() = runTest(main.dispatcher) {
+        ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to Fixtures.controls)
+        val vm = launcher()
+        assertEquals("Bypass", vm.state.value.mode?.chip)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals(null to null, ws.newChatPlaces.single())
+    }
+
+    @Test
+    fun aModeThatNeverAsksIsNotKeptForTheNextChat() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        on(launcher(), pick(ModelPickerEvent.SelectModel("opus")), bypass, type, LauncherEvent.Launch)
+        assertEquals(LaunchPicks(Fixtures.claude.configId, modelId = "opus"), picks.last(ws.hostId, "p-web"))
+
+        val (entry, devin) = agent("devin", "accept-edits", "bypass")
+        val vm = launcher(FakeSessions(devin))
+        assertEquals(listOf(false, true), vm.state.value.picker.launcherModes.map { it.risky })
+        on(vm, pick(ModelPickerEvent.SetOption("mode", "bypass")), type, LauncherEvent.Launch)
+        assertEquals(null to "bypass", devin.newChatPlaces.single())
+        assertEquals(LaunchPicks(entry.configId), picks.last(devin.hostId, "p-web"))
+    }
+
+    @Test
+    fun aSecondMessageDoesNotRunOnTheYesOfTheFirst() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        val agent = CompletableDeferred<Unit>()
+        ws.agentStart = { agent.await() }
+        val vm = launcher()
+        val left = on(vm, bypass, LauncherEvent.UseWorktree(elsewhere), type, LauncherEvent.Launch)
+        assertEquals("Ask" to "dev", left.mode?.chip to left.branchLabel)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals(listOf(elsewhere to "bypassPermissions", null to "default"), ws.newChatPlaces)
+    }
+
+    @Test
+    fun whatIsPickedWhileAChatStartsStays() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        for (result in listOf(ws.newChatResult, NewChatResult.Failed("spawn_failed", "npx not found"))) {
+            val agent = CompletableDeferred<Unit>()
+            ws.agentStart = { agent.await() }
+            ws.newChatResult = result
+            val vm = launcher()
+            on(vm, LauncherEvent.UseNewWorktree, bypass, type, LauncherEvent.Launch, LauncherEvent.UseWorktree(elsewhere), LauncherEvent.DraftChanged(ComposerDraft("Next")))
+            agent.complete(Unit)
+            runCurrent()
+            assertEquals("$result", "feat/rate-limit", vm.state.value.branchLabel)
+            assertEquals("a message that is being written needs its own yes", "Ask", vm.state.value.mode?.chip)
+        }
+    }
+
+    @Test
+    fun aStartThatFailsGivesItsChoicesBack() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val state = on(launcher(), LauncherEvent.UseWorktree(elsewhere), bypass, type, LauncherEvent.Launch)
+        assertEquals("Bypass" to "feat/rate-limit", state.mode?.chip to state.branchLabel)
+        assertEquals("Fix the login", state.draft.text)
+    }
+
+    @Test
+    fun aYesForAQuickChatIsNotForAnotherComputer() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        val other = FakeWorkspace(hostId = Fixtures.HOST_B, chats = listOf(Fixtures.chat("c1", "There"))).apply { historyControls["c1"] = Fixtures.controls }
+        val sessions = FakeSessions(ws)
+        val vm = launcher(sessions, projectId = null)
+        assertEquals("Bypass", on(vm, bypass).mode?.chip)
+        sessions.workspace.value = other
+        vm.open(null)
+        runCurrent()
+        assertEquals("Ask", vm.state.value.mode?.chip)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals(null to "default", other.newChatPlaces.single())
+    }
+
+    @Test
+    fun retryAfterNoAnswerAsksForTheSameWorktree() = runTest(main.dispatcher) {
+        createsLost = 3
+        val vm = launcher()
+        val state = on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        assertEquals("Worktree creation failed: The computer did not answer.", state.banner?.body)
+        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        val creates = sent.filter { it.path == "/worktree/create" }
+        assertEquals(4, creates.size)
+        assertEquals("the computer's ledger answers with the first one", 1, creates.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
+        assertEquals(1, ws.newChats.size)
+
+        createReply = """{"success":false,"error":"Branch 'main' not found.","code":"BRANCH_NOT_FOUND"}"""
+        sent.clear()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals("a refusal is asked anew", 2, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] }.distinct().size)
     }
 }
