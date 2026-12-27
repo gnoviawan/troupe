@@ -102,6 +102,7 @@ class Connector private constructor(
     override fun toString(): String = "Connector($id, $name, ${transport.wire}, ${if (enabled) "on" else "off"})"
 
     companion object {
+        private val WEB_ADDRESS = Regex("^https?://[^/\\s]", RegexOption.IGNORE_CASE)
         private val LAUNCH_FIELDS = setOf("type", "command", "args", "env", "url", "headers")
 
         /** The connector in [element], or null when it is not one this app can start. */
@@ -124,7 +125,7 @@ class Connector private constructor(
                     env = raw.values("env") ?: return null,
                 )
                 ConnectorTransport.Http.wire, ConnectorTransport.Sse.wire -> ConnectorLaunch.Remote(
-                    url = raw.text("url")?.takeIf { it.isNotBlank() } ?: return null,
+                    url = raw.text("url")?.takeIf { WEB_ADDRESS.containsMatchIn(it) } ?: return null,
                     headers = raw.values("headers") ?: return null,
                     sse = type == ConnectorTransport.Sse.wire,
                 )

@@ -1,0 +1,186 @@
+package dev.usetroupe.android.core.data.connectors
+
+import dev.usetroupe.android.core.data.connectors.StoreScript.Companion.API
+import dev.usetroupe.android.core.data.connectors.StoreScript.Companion.FILES
+import dev.usetroupe.android.core.data.connectors.StoreScript.Companion.list
+import dev.usetroupe.android.core.data.domain.AgentsRepository
+import dev.usetroupe.android.core.data.domain.ChatActions
+import dev.usetroupe.android.core.data.domain.ChatSummary
+import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
+import dev.usetroupe.android.core.data.domain.FakeHostLink
+import dev.usetroupe.android.core.data.domain.Fixtures
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.PickerRepository
+import dev.usetroupe.android.core.data.domain.ReopenResult
+import dev.usetroupe.android.core.data.domain.SwitchGateInputs
+import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.ChatConnectorsReply
+import dev.usetroupe.android.core.model.ConnectorTransport
+import dev.usetroupe.android.core.model.CreateSessionPayload
+import dev.usetroupe.android.core.model.Empty
+import dev.usetroupe.android.core.model.PersistedSessionStatus
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionReopenOutcome
+import dev.usetroupe.android.core.model.SessionReopenPayload
+import dev.usetroupe.android.core.model.StoreReadPayload
+import dev.usetroupe.android.core.model.StoreReadReply
+import dev.usetroupe.android.core.model.WsAgentSummary
+import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+/** Chats that start, reopen and restart with connectors, on a fake host with one configured agent. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatConnectorsTest : PlatformTest() {
+    private val chatId = SessionId(Fixtures.CHAT)
+    private val link = FakeHostLink()
+    private val idle = SwitchGateInputs()
+
+    private val chat = ChatSummary(
+        id = chatId,
+        projectId = null,
+        title = "Chat",
+        createdAt = 1,
+        updatedAt = 1,
+        cwd = "/fixture/work/proj-a",
+        status = PersistedSessionStatus.Active,
+        stableAgentNamespace = "config:fake-longrun",
+    )
+
+    private inner class Host(val chats: ChatConnectors, val actions: ChatActions, val entry: ComposerAgentEntry)
+
+    private fun owning(vararg chats: String): List<WsAgentSummary> =
+        Fixtures.agents(Fixtures.LIST_AGENTS).map { it.copy(ownsSession = chats.map(::SessionId)) }
+
+    private fun TestScope.host(live: List<WsAgentSummary>, spawn: String = Fixtures.SPAWN_REPLY_RESUME): Host {
+        link.respond(WsRequestType.ListAgents, live)
+        link.on(WsRequestType.StoreRead) { payload ->
+            val key = (payload as StoreReadPayload).key
+            WsResult.Ok(StoreReadReply(Fixtures.json(if (key == "shared/lww/acp/agents") Fixtures.STORE_AGENTS else list(FILES, API)), revision = 1))
+        }
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(spawn))
+        link.respond(WsRequestType.CreateSession, Fixtures.create(Fixtures.CREATE_REPLY))
+        link.respond(WsRequestType.ResumeSession, SessionReopenOutcome())
+        link.respond(WsRequestType.KillAgent, Empty)
+        link.respond(WsRequestType.CloseSession, Empty)
+        val agents = AgentsRepository(link, backgroundScope)
+        val picker = PickerRepository(link, backgroundScope)
+        val list = ConnectorsRepository(link, backgroundScope)
+        val actions = ChatActions(link, agents, picker, backgroundScope, connectors = list)
+        runCurrent()
+        val entry = checkNotNull(picker.entryForConfig("fake-longrun"))
+        return Host(ChatConnectors(link, list, agents, picker, actions, backgroundScope), actions, entry)
+    }
+
+    private fun resumed() = link.callsOf(WsRequestType.ResumeSession).map { it.payload as SessionReopenPayload }
+
+    @Test
+    fun `a new chat gets the connectors that are on and names the one its agent cannot use`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = emptyList())
+
+        val started = assertIs<NewChatResult.Started>(host.actions.newChat(project = null, entry = host.entry))
+
+        val create = link.callsOf(WsRequestType.CreateSession).single().payload as CreateSessionPayload
+        assertEquals(
+            listOf(Fixtures.json("""{"type":"stdio","name":"Files","command":"npx","args":["-y","files"],"env":[{"name":"KEY","value":"sk-1"}]}""")),
+            create.mcpServers,
+        )
+        assertEquals(listOf("stdio"), started.connectors.ids)
+        assertEquals(listOf(SkippedConnector("http", "HTTP API", ConnectorTransport.Http)), started.connectors.skipped)
+    }
+
+    @Test
+    fun `a chat still starts when the list cannot be read and says so`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = emptyList())
+        link.failWith(WsRequestType.StoreRead, RequestFailure.Timeout)
+
+        val started = assertIs<NewChatResult.Started>(host.actions.newChat(project = null, entry = host.entry))
+
+        assertTrue((link.callsOf(WsRequestType.CreateSession).single().payload as CreateSessionPayload).mcpServers.isEmpty())
+        assertTrue(started.connectors.listUnread)
+    }
+
+    @Test
+    fun `a reopened chat gets the connectors of now or keeps its own when the list is not readable`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = emptyList())
+        assertEquals(listOf("stdio"), assertIs<ReopenResult.Reopened>(host.actions.openChat(chat)).connectors.ids)
+        assertEquals(1, resumed().single().mcpServers?.size)
+
+        link.failWith(WsRequestType.StoreRead, RequestFailure.Timeout)
+        host.actions.openChat(chat)
+        assertNull(resumed().last().mcpServers)
+    }
+
+    @Test
+    fun `a chat runs with the previous connectors only when the host names other ones`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        suspend fun held(ids: List<String>?): ChatConnectorList {
+            link.respond(WsRequestType.GetChatMcpServers, ChatConnectorsReply(chatId, ids, 64))
+            return host.chats.listOf(chatId)
+        }
+        assertEquals(ChatConnectorList.Current, held(listOf("stdio")))
+        assertEquals(ChatConnectorList.Previous, held(emptyList()))
+        assertEquals(ChatConnectorList.Previous, held(listOf("stdio", "removed")))
+        assertEquals(ChatConnectorList.Unknown, held(null))
+        link.refuse(WsRequestType.GetChatMcpServers, "unsupported")
+        assertEquals(ChatConnectorList.Unknown, host.chats.listOf(chatId), "an older computer cannot say")
+        assertEquals(ChatConnectorList.Unknown, host.chats.listOf(SessionId("closed")))
+    }
+
+    @Test
+    fun `a restart ends the agent and opens the chat on a fresh one with the connectors of now`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        assertEquals(RestartCheck.Ready(stopsBackgroundWork = false), host.chats.check(chat, idle))
+
+        val restarted = assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+
+        assertEquals(listOf("stdio"), restarted.connectors.ids)
+        assertEquals(listOf("kill_agent", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+        assertEquals(1, resumed().single().mcpServers?.size)
+        assertTrue(host.chats.restarting.value.isEmpty())
+    }
+
+    @Test
+    fun `a restart leaves an agent alone that holds other chats`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT, "another"))
+        link.refuse(WsRequestType.CloseSession, "unsupported")
+
+        assertIs<RestartResult.Restarted>(host.chats.restart(chat, idle))
+
+        assertEquals(listOf("close_session", "spawn_agent", "resume_session"), link.calls.map { it.type }.filter { it in RESTART_FRAMES })
+    }
+
+    @Test
+    fun `a restart that cannot end the agent leaves the chat open`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        link.failWith(WsRequestType.KillAgent, RequestFailure.NotConnected)
+
+        assertEquals(false, assertIs<RestartResult.Failed>(host.chats.restart(chat, idle)).closed)
+        assertTrue(link.callsOf(WsRequestType.SpawnAgent).isEmpty())
+    }
+
+    @Test
+    fun `a chat that is busy or gone says why it cannot restart and nothing is touched`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = owning(Fixtures.CHAT))
+        assertEquals(RestartResult.Blocked(RestartBlock.Busy), host.chats.restart(chat, SwitchGateInputs(turnRunning = true)))
+        assertEquals(RestartResult.Blocked(RestartBlock.BackgroundAgents), host.chats.restart(chat, SwitchGateInputs(turnRunning = true, backgroundSubagents = true)))
+        assertEquals(RestartResult.Blocked(RestartBlock.NotOpen), host.chats.restart(chat.copy(id = SessionId("closed")), idle))
+        assertEquals(RestartResult.Blocked(RestartBlock.AgentMissing), host.chats.restart(chat.copy(stableAgentNamespace = "config:gone"), idle))
+        assertEquals(RestartCheck.Ready(stopsBackgroundWork = true), host.chats.check(chat, SwitchGateInputs(backgroundCommands = true)))
+        assertTrue(link.calls.none { it.type in RESTART_FRAMES })
+    }
+
+    private companion object {
+        val RESTART_FRAMES = setOf("kill_agent", "close_session", "spawn_agent", "resume_session", "load_session")
+    }
+}
