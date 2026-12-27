@@ -8,6 +8,7 @@ import androidx.compose.animation.core.AnimationVector
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.TwoWayConverter
 import androidx.compose.animation.core.VectorizedFiniteAnimationSpec
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -21,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 
 /**
@@ -93,12 +95,16 @@ fun LazyItemScope.travelItem(): Modifier {
     if (motion.reduced) return Modifier
     return Modifier.animateItem(
         fadeInSpec = motion.part(appearing = true),
-        placementSpec = motion.travel(),
+        placementSpec = motion.travel(IntOffset.VisibilityThreshold),
         fadeOutSpec = motion.part(appearing = false),
     )
 }
 
-/** The height follows the content: 250ms when it grows, 200ms when it shrinks. */
+/**
+ * The height follows the content: 250ms when it grows, 200ms when it shrinks. It clips to the moving
+ * height, so it goes inside a shadow: `Modifier.raised(shape).cardHeight()`. A [RaisedCard] has
+ * `animateHeight` for it.
+ */
 fun Modifier.cardHeight(): Modifier = composed {
     val motion = TroupeTheme.motion
     if (motion.reduced) Modifier else Modifier.animateContentSize(CardHeight)

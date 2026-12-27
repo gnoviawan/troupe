@@ -85,6 +85,8 @@ data class HomeChat(
     val agentLogo: AgentLogoSpec? = null,
     /** The chat on screen. */
     val open: Boolean = false,
+    /** Out of Home and its counts; search lists it apart. */
+    val archived: Boolean = false,
     val canRename: Boolean = true,
     val canDelete: Boolean = true,
 ) {

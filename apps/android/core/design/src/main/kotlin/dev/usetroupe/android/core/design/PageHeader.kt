@@ -27,7 +27,8 @@ import androidx.compose.ui.unit.dp
  * [line] under the title. No line under the header. The caller pads the status bar.
  *
  * @param onBack leave it out on the root of a tab; the title then is larger and starts at the text edge
- * @param lineDot the 7dp lamp in front of [line]: `connection` when the computer is there
+ * @param lineDot the 7dp lamp in front of [line]: `connection` when the computer is there. A screen reader
+ *   does not see it, so [line] says the state in words ("Studio, offline")
  */
 @Composable
 fun PageHeader(
