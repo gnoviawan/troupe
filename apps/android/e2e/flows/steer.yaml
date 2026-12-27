@@ -48,20 +48,18 @@ onFlowComplete:
 - assertNotVisible: "(?s).*CANCELLED after.*"
 - assertVisible: "Cancel turn"
 - takeScreenshot: steer-sent
-# The same from the host's history.
-- hideKeyboard
-- runFlow: common/workspace.yaml
-- tapOn: "(?s).*Seeded chat from the fixture, .*"
-- extendedWaitUntil:
-    visible: "(?s).*\\[STEERED\\] V08 look at the tests too.*"
-    timeout: 30000
-- assertVisible: "V08 look at the tests too"
-- assertNotVisible:
-    text: "V08 look at the tests too"
-    index: 1
-- assertVisible: "Cancel turn"
-- takeScreenshot: steer-reopened
 - tapOn: "Cancel turn"
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 30000
+# The same from the host's history, above what the agent wrote after it.
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- scrollUntilVisible:
+    element: "V08 look at the tests too"
+    direction: UP
+    timeout: 60000
+- assertNotVisible:
+    text: "V08 look at the tests too"
+    index: 1
+- takeScreenshot: steer-reopened

@@ -748,7 +748,9 @@ object WorkMapping {
         // More than one when a message was steered into the turn: a step from before it can still run.
         val parts = timeline.drop(lastPrompt + 1).filterIsInstance<TurnActivityItem>()
         val activity = parts.lastOrNull()
-        val startedAt = parts.firstOrNull()?.startedAt
+        // A first part that was only text has no activity, so the turn's own start is the prompt's.
+        val promptAt = (timeline.getOrNull(lastPrompt) as? TimelineItem.Message)?.message?.timestamp?.takeIf { it > 0 }
+        val startedAt = parts.firstOrNull()?.let { promptAt ?: it.startedAt }
         if (activeTurn(model)) {
             val tools = parts.flatMap { it.items }.mapNotNull { (it as? TimelineItem.Tool)?.tool }
             val running = tools.lastOrNull { it.isRunning && !it.planTool && !it.isSubagentCall }
