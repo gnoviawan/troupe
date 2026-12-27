@@ -44,6 +44,8 @@ appId: ${APP_ID}
 # The button shows its tick ("Copied") for 1.5 s, as the web does; Maestro's wait after a tap
 # outlasts that, so the flow reads the clipboard instead: it pastes into the composer.
 - tapOn: "Copy code"
+- tapOn: "Message"
+- waitForAnimationToEnd
 - longPressOn: "Message"
 - tapOn: "Paste"
 # The code card shows the same text, so the composer is picked by its focus.

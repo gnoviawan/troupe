@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.media.InstantMediaLoader
 import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import org.junit.Rule
 import org.junit.Test
