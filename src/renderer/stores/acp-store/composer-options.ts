@@ -336,7 +336,7 @@ export function modelsOnTheWay(sessionId: SessionId): string[] {
 
 /**
  * The options the user set while a model pick runs: it doesn't bring their
- * saved values back. `early` ones were set before its model was sent. `newer`
+ * saved values back. `early` ones were set before `modelDone`. `newer`
  * values the agent took from the user on the picked model meanwhile; they go
  * before the saved ones. Rune: `Kind::Pick` in `restore.rs`.
  */
@@ -344,7 +344,8 @@ export interface KeptFromPick {
   modelId: string
   /** The user chose the pick's values too. */
   favorite: boolean
-  modelSent: boolean
+  /** Its model is sent, or the chat was on it already. */
+  modelDone: boolean
   options: Set<string>
   early: Set<string>
   newer: Record<string, string>
@@ -359,7 +360,7 @@ export async function keepingUserPicks(
 ): Promise<void> {
   const kept: KeptFromPick = {
     ...pick,
-    modelSent: false,
+    modelDone: false,
     options: new Set(),
     early: new Set(),
     newer: {}
@@ -379,7 +380,7 @@ export async function keepingUserPicks(
 /** Note a user pick for the model picks and the reopen restore that run on the chat. */
 export function noteUserPick(sessionId: SessionId, optionId: string): void {
   for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
-    ;(kept.modelSent ? kept.options : kept.early).add(optionId)
+    ;(kept.modelDone ? kept.options : kept.early).add(optionId)
   }
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()

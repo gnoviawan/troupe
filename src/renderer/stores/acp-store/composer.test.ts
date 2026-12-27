@@ -1695,6 +1695,25 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
   })
 
+  it('an effort set while a favorite of the same model is applied stays (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    const answerPermission = answerLater()
+    const favorite = useAcpStore
+      .getState()
+      .pickModel('s1', 'opus', { permission: 'bypass', effort: 'low' })
+    await settleWrites()
+    expect(wire).toEqual(['permission=bypass'])
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    answerPermission()
+    await settleWrites()
+    answerEffort()
+    await Promise.all([favorite, effort])
+    await settleWrites()
+    expect(wire).toEqual(['permission=bypass', 'effort=high'])
+    expect(agent.effort).toBe('high')
+  })
+
   it('a favorite whose effort is there already stays and is saved (#3640)', async () => {
     seedChat('s1', 'sonnet', 'medium')
     // Its own, older effort for the model, which a later heal would go by.

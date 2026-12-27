@@ -1365,6 +1365,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         noteOwnPick(sessionId, patch)
         if (configId) persistComposerOptions(configId, patch, sessionId)
       }
+      kept.modelDone = true
       const last = modelsOnTheWay(sessionId).at(-1) ?? modelId
       // Not with another model on the way: the chat would end on that.
       if (currentSessionModel(live) === modelId && last === modelId) {
@@ -1375,7 +1376,6 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
           if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
         }
       } else {
-        kept.modelSent = true
         const modelOption = live.configOptions.find(
           (o) => o.category === MODEL_CATEGORY && isUsableConfigOption(o)
         )
