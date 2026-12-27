@@ -832,7 +832,8 @@ class ChatViewModel(
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
-            ComposerEvent.RetryTurn -> retryLastTurn()
+            // A message that did not go out is back in the draft, so that is what Retry sends.
+            ComposerEvent.RetryTurn -> if (current.draft.isBlank || local.value.localError == null) retryLastTurn() else onComposer(ComposerEvent.Send)
             ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id, restore = null) }
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)

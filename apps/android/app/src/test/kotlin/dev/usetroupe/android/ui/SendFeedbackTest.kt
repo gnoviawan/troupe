@@ -260,6 +260,12 @@ class SendFeedbackTest {
         assertEquals("What is this\nnever mind", phone.composer.draft.text)
         assertEquals(listOf<PendingAttachment>(photo), phone.composer.draft.attachments)
         assertEquals("Sign in to Claude first.", phone.notice)
+
+        phone.chat.onComposer(ComposerEvent.RetryTurn)
+        runCurrent()
+        assertEquals("Retry sends what came back", 1, phone.bubbles("What is this\nnever mind").size)
+        assertTrue(phone.composer.draft.isBlank)
+        assertEquals(2, phone.ws.submitted.size)
     }
 
     @Test

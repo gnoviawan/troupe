@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
@@ -45,6 +46,9 @@ class NavTransitionTest {
     private val taps = mutableListOf<Route>()
     private val swipe = DirectNavigationEventInput()
 
+    /** How often each page was built from nothing, by the route it opened with. */
+    private val opened = mutableListOf<Route>()
+
     private fun show(reduced: Boolean = false) {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = reduced) {
@@ -65,7 +69,10 @@ class NavTransitionTest {
                         stack.value = stack.value.dropLast(1)
                     },
                     entryProvider = { route ->
-                        routeEntry(route) { Box(Modifier.fillMaxSize().testTag(tag(it)).clickable { taps += it }) }
+                        routeEntry(route) {
+                            LaunchedEffect(Unit) { opened += it }
+                            Box(Modifier.fillMaxSize().testTag(tag(it)).clickable { taps += it })
+                        }
                     },
                 )
             }
@@ -222,6 +229,23 @@ class NavTransitionTest {
         assertEquals(Offset.Zero, position(chat))
         play(3 * FRAME_MS)
         composeRule.onAllNodesWithTag(tag(launcher)).assertCountEquals(0)
+    }
+
+    @Test
+    fun aStartingChatBecomesItsChatInTheSamePage() {
+        show()
+        val starting = Route.Starting("new:t1", from = null)
+        val started = Route.Chat("c1", screen = "new:t1")
+        go(home, starting)
+        play(60)
+        val x = x(starting)
+        assertTrue("slides in like a chat, was $x", x > 0f)
+        go(home, started)
+        assertTrue("and goes on from there: $x then ${x(started)}", x(started) in 0f..x)
+        settle()
+        assertEquals(Offset.Zero, position(started))
+        composeRule.onAllNodesWithTag(tag(starting)).assertCountEquals(0)
+        assertEquals("one page all the way", listOf(home, starting), opened)
     }
 
     @Test

@@ -113,6 +113,15 @@ object ComposerFakes {
         ),
     )
 
+    /** A message is on its way and nothing runs yet, so Send spins. */
+    val composerSending = composerEmpty.copy(sending = true)
+
+    /** The agent did not start: the message is back in the field under the reason. */
+    val composerSendFailed = composerEmpty.copy(
+        draft = ComposerDraft("Now do the same for the signup test"),
+        notice = ComposerNotice.TurnError(message = "The agent process exited (code 1).", title = "The message was not sent."),
+    )
+
     val composerStopped = composerEmpty.copy(
         enabled = false,
         disabledPlaceholder = "Resume the chat to send a message",

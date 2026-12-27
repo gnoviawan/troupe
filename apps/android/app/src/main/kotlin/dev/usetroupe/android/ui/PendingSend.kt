@@ -58,14 +58,14 @@ data class ChatStart(
 
     companion object {
         private const val PREFIX = "new:"
+        private const val MAX_TITLE = 48
 
         fun of(send: PendingSend, project: Project?, entry: ComposerAgentEntry, controls: SessionControls, nowMs: Long) = ChatStart(
             send = send,
             chat = ChatSummary(
                 id = SessionId(PREFIX + send.turnId.value),
                 projectId = project?.id,
-                // The host names a chat after its first prompt's first line (`derive_title`, `normalize.rs`).
-                title = send.text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim(),
+                title = titleFrom(send.text),
                 createdAt = nowMs,
                 updatedAt = nowMs,
                 cwd = project?.path.orEmpty(),
@@ -75,6 +75,12 @@ data class ChatStart(
             ),
             controls = controls,
         )
+
+        /** The name the host will give the chat: its first prompt's first line, cut short (`normalize_title`, `normalize.rs`). */
+        private fun titleFrom(text: String): String {
+            val line = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
+            return if (line.length > MAX_TITLE) line.take(MAX_TITLE) + "…" else line
+        }
 
         /** [chatId] stands for a chat the host has not created yet. */
         fun isStart(chatId: String): Boolean = chatId.startsWith(PREFIX)

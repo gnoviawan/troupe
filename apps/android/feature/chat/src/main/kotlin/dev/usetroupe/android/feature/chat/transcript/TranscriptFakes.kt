@@ -179,6 +179,20 @@ object TranscriptFakes {
         agent = ClaudeCode,
     )
 
+    /** The next message right after Send: on its way, its answer not started. */
+    val SendingTurn = LoginTestReply.copy(
+        rows = LoginTestReply.rows.map { if (it is TranscriptRow.Assistant) it.copy(retryOffered = false) else it } +
+            TranscriptRow.User(key = "turn:t2", messageId = "t2", text = "Now do the same for the signup test", pending = true),
+        editEnabled = false,
+        thinking = Thinking(startedAtMs = null),
+    )
+
+    /** The same message in a chat whose agent has to start first. */
+    val StartingAgentTurn = SendingTurn.copy(thinking = Thinking(startedAtMs = null, step = ThinkingStep.StartingAgent(ClaudeCode)))
+
+    /** The same message while the connection to the host is down. */
+    val WaitingForConnectionTurn = SendingTurn.copy(thinking = Thinking(startedAtMs = null, step = ThinkingStep.Connecting))
+
     /** Mockup `c-chat-error`: the restore failed with the host's raw error behind "Show details". */
     val RestoreFailed = ChatTranscriptUiState(
         phase = ChatPhase.RestoreFailed("""{"code":-32603,"message":"session/load failed","data":{"reason":"connection closed"}}"""),
