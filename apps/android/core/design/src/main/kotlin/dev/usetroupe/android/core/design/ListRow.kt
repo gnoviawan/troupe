@@ -1,0 +1,220 @@
+package dev.usetroupe.android.core.design
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * What hangs in the gutter left of a row's words. [label] is what a screen reader says for it: leave it
+ * out only when the row says the same in words.
+ */
+@Immutable
+sealed interface RowMark {
+    val label: String?
+
+    /** 8dp: `warning` needs you, `info` or `primary` unread, `success` runs. */
+    data class Dot(val color: Color, override val label: String? = null) : RowMark
+
+    /** 12dp, muted: it works. */
+    data class Spinner(override val label: String? = null) : RowMark
+
+    /** 14dp for a failure, 12dp for a pin. */
+    data class Glyph(
+        val icon: ImageVector,
+        val tint: Color = Color.Unspecified,
+        val size: Dp = 14.dp,
+        override val label: String? = null,
+    ) : RowMark
+}
+
+/** Weight does the work of a list: unread stands out, old steps back. */
+enum class RowWeight(internal val font: FontWeight) {
+    Unread(FontWeight.SemiBold),
+    Live(FontWeight.Medium),
+    Old(FontWeight.Normal),
+}
+
+/**
+ * A row of a page's list: a mark in the gutter, a title with a time or count at its end, and a second
+ * line with a strong part (the project) and a quiet part that fades (what happens). At least 58dp, or
+ * 44dp without a second line. A press fills it after 50ms.
+ *
+ * @param meta a time, a count or a stat, tabular; an `AnnotatedString` colours its parts
+ * @param quietColor `warning` when it needs you, `destructive` when it failed; muted otherwise
+ * @param glyph 13dp in front of the second line, for an agent's mark
+ * @param leading takes the 48dp in front of the words and moves them over, for a [TickBox]
+ * @param trailing follows [meta] on the first line
+ * @param onLongClick ticks the phone by itself. [onLongClickLabel] says what it does ("Open the chat menu")
+ */
+@Composable
+fun ListRow(
+    title: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    mark: RowMark? = null,
+    weight: RowWeight = RowWeight.Live,
+    meta: CharSequence? = null,
+    strong: String? = null,
+    quiet: CharSequence? = null,
+    quietColor: Color = Color.Unspecified,
+    glyph: (@Composable () -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
+) {
+    val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
+    val edge = LocalTextEdge.current
+    val second = strong != null || quiet != null || glyph != null
+    Box(
+        modifier
+            .fillMaxWidth()
+            .combinedClickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+                onClick = onClick,
+            )
+            .pressFill()
+            .heightIn(min = if (second) TroupeLayout.RowTwoLines else TroupeLayout.RowOneLine),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val vertical = if (second) 9.dp else 11.dp
+        if (mark != null) {
+            MarkSlot(mark, edge, Modifier.align(Alignment.TopStart).padding(top = vertical))
+        }
+        if (leading != null) {
+            Box(Modifier.padding(start = edge - LEADING_OVERHANG).size(TroupeTouch.Target), contentAlignment = Alignment.Center) { leading() }
+        }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = if (leading == null) edge else edge - LEADING_OVERHANG + TroupeTouch.Target,
+                    end = TroupeLayout.RowEnd,
+                    top = vertical,
+                    bottom = vertical,
+                ),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                NameLine(title, type.listTitle.copy(fontWeight = weight.font), colors.foreground, Modifier.weight(1f).alignByBaseline())
+                if (meta != null) {
+                    Text(meta.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
+                }
+                trailing?.invoke(this)
+            }
+            if (second) SecondLine(strong, quiet, quietColor, glyph)
+        }
+    }
+}
+
+private val LEADING_OVERHANG = 14.dp
+
+@Composable
+private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color, glyph: (@Composable () -> Unit)?) {
+    val colors = TroupeTheme.colors
+    val style = TroupeTheme.typography.listSecond
+    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (glyph != null) Box(Modifier.size(13.dp), contentAlignment = Alignment.Center) { glyph() }
+        if (strong != null) {
+            Text(
+                strong,
+                style = style,
+                color = colors.secondaryForeground,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthAtMost(if (quiet == null) 1f else 0.45f),
+            )
+        }
+        if (quiet != null) {
+            Text(
+                quiet.annotated(),
+                style = style,
+                color = if (quietColor.isSpecified) quietColor else colors.mutedForeground,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                modifier = Modifier.weight(1f).fadeEnd(20.dp),
+            )
+        }
+    }
+}
+
+/** Centres the mark in the gutter on the first line: 15dp from the side on a page, 11dp in a card. */
+@Composable
+private fun MarkSlot(mark: RowMark, edge: Dp, modifier: Modifier) {
+    val line = sizeOf("0", TroupeTheme.typography.listTitle).height
+    Box(modifier.size(width = edge * (30f / 28f), height = line), contentAlignment = Alignment.Center) {
+        val named = mark.label?.let { words -> Modifier.semantics { contentDescription = words } } ?: Modifier
+        when (mark) {
+            is RowMark.Dot -> Box(named.size(8.dp).background(mark.color, TroupeRadii.Full))
+            is RowMark.Spinner -> TroupeSpinner(named, size = 12.dp)
+            is RowMark.Glyph -> Icon(
+                mark.icon,
+                contentDescription = null,
+                tint = if (mark.tint.isSpecified) mark.tint else TroupeTheme.colors.mutedForeground,
+                modifier = named.size(mark.size),
+            )
+        }
+    }
+}
+
+/**
+ * The label over a group of rows, a heading for a screen reader. [count] sits at the end. With
+ * [onEndClick] the end is a quiet button instead ("All"). In a sheet use `top = 14.dp`.
+ */
+@Composable
+fun SectionLabel(
+    text: String,
+    modifier: Modifier = Modifier,
+    count: Int? = null,
+    end: String? = count?.toString(),
+    onEndClick: (() -> Unit)? = null,
+    top: Dp = 18.dp,
+) {
+    val colors = TroupeTheme.colors
+    val type = TroupeTheme.typography
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(start = LocalTextEdge.current, end = TroupeLayout.RowEnd, top = top, bottom = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = type.sectionLabel, color = colors.mutedForeground, modifier = Modifier.weight(1f).semantics { heading() })
+        if (end != null) {
+            val tap = if (onEndClick == null) Modifier else Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick)
+            Text(end, tap, style = type.meta, color = colors.mutedForeground)
+        }
+    }
+}

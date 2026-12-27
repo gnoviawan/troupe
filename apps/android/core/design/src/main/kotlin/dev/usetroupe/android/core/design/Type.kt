@@ -10,6 +10,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
@@ -112,6 +113,24 @@ data class TroupeTypography(
     val code: TextStyle,
     /** Counts and times that change: [row] with tabular figures. */
     val numeric: TextStyle,
+    /** The title of a tab, 20/26 semibold. */
+    val pageTitle: TextStyle,
+    /** The title in a [PageHeader], 17/24 semibold. */
+    val headerTitle: TextStyle,
+    /** The title of a sheet with its words at the text edge, 18/24 semibold. */
+    val sheetHeading: TextStyle,
+    /** Line one of a list row, 15/21 medium; the row sets another weight for old and unread. */
+    val listTitle: TextStyle,
+    /** Line two of a row, and a row's value, 14/19. */
+    val listSecond: TextStyle,
+    /** Times, counts and the line under a page title, 13/18 with tabular figures. */
+    val meta: TextStyle,
+    /** A section label, 13/18 medium. */
+    val sectionLabel: TextStyle,
+    /** Segments and the small button, 14/20 medium. */
+    val control: TextStyle,
+    /** A command in a card: Paper Mono 13/19, always left to right. */
+    val command: TextStyle,
 ) {
     companion object {
         val Default = TroupeTypography(
@@ -133,6 +152,24 @@ data class TroupeTypography(
                 lineHeightStyle = WebLineHeight,
             ),
             numeric = inter(15.sp, 24.sp, features = INTER_NUMERIC_FEATURES),
+            pageTitle = inter(20.sp, 26.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.2).sp),
+            headerTitle = inter(17.sp, 24.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.1).sp),
+            sheetHeading = inter(18.sp, 24.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.1).sp),
+            listTitle = inter(15.sp, 21.sp, FontWeight.Medium),
+            listSecond = inter(14.sp, 19.sp),
+            meta = inter(13.sp, 18.sp, features = INTER_NUMERIC_FEATURES),
+            sectionLabel = inter(13.sp, 18.sp, FontWeight.Medium),
+            control = inter(14.sp, 20.sp, FontWeight.Medium),
+            command = TextStyle(
+                fontFamily = PaperMonoFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                // Ligatures would hide what a command really says.
+                fontFeatureSettings = "liga 0, calt 0",
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+                lineHeightStyle = WebLineHeight,
+                textDirection = TextDirection.Ltr,
+            ),
         )
     }
 }
