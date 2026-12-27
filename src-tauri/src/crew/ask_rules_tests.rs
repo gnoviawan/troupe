@@ -3,6 +3,7 @@
 //! timers, and that of one that asks with rules that make Claude ask, whatever
 //! its settings files allow. A scripted agent writes down the requests it gets.
 
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,6 +26,7 @@ use crate::acp::manager::{
     AskRules, BackgroundWork, ChildOrigin, ConfigOptionValue, NoAskRules, SessionCreationContext,
 };
 use crate::acp::orchestrator::SubagentApprovals::{AllowAll, Ask};
+use crate::acp::session_persistence::PersistedSessionStatus;
 use crate::acp::work_turn::WorkTurn;
 use crate::automation::agents::{AgentRegistry, FILE_NAME};
 use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
@@ -243,7 +245,7 @@ impl Crew {
     pub(super) fn opened(&self) -> Vec<(String, Value)> {
         let requests = self.requests().into_iter();
         requests
-            .filter(|(method, _)| !method.starts_with("session/set_"))
+            .filter(|(method, _)| !method.starts_with("session/set_") && method != "session/close")
             .map(|(method, params)| (method, params["_meta"]["claudeCode"]["options"].clone()))
             .collect()
     }
@@ -576,6 +578,72 @@ async fn a_turn_does_not_start_before_an_older_reopen_is_over() {
             request("resume", "all"),
         ]
     );
+    crew.stop_agents().await;
+}
+
+/// Close `chat` while `reopens` waits for its agent, which answers the close
+/// first and the reopen after it. It may have the chat again then, so it is
+/// asked to close it once more.
+async fn close_during<T>(
+    crew: &Crew,
+    agent: &AgentId,
+    chat: &SessionId,
+    reopens: impl Future<Output = T>,
+) -> T {
+    let acp = &crew.host.acp;
+    let closed = || {
+        let requests = crew.requests().into_iter();
+        let closes = requests.filter(|(method, _)| method == "session/close");
+        closes.filter(|(_, of)| of["sessionId"] == *chat.0).count()
+    };
+    let (opened, closed_before) = (crew.opened().len(), closed());
+    let closes = async {
+        soon(async || crew.opened().len() > opened).await;
+        acp.close_session(agent, chat.clone()).await.unwrap();
+        assert_eq!(acp.owns_session(agent, chat.clone()).await, Ok(false));
+        // The mock answers the late reopen once it has answered another one.
+        let other = SessionId("another-chat".to_string());
+        let opens = acp.resume_session(agent, other, crew.host.cwd(), Vec::new(), None);
+        opens.await.unwrap();
+    };
+    let (reopened, ()) = tokio::join!(reopens, closes);
+    assert_eq!(closed() - closed_before, 2);
+    assert_eq!(acp.owns_session(agent, chat.clone()).await, Ok(false));
+    reopened
+}
+
+/// The host's own reopen of a chat the agent has.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_closed_during_a_reopen_stays_closed() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let late = [("MOCK_RESUME_LATE", "1")];
+    let chat = crew.hire("rules-closed", &late, |_| {}).await;
+    let agent = crew.agent(&chat).await;
+    let acp = &crew.host.acp;
+    let reopens = acp.hold_ask_rules(&agent, &chat, AskRules::NoTimers);
+    let held = close_during(&crew, &agent, &chat, reopens).await;
+    assert_eq!(held, Err(NoAskRules::Reopening));
+    crew.stop_agents().await;
+}
+
+/// The same when the user opens the chat and the agent has to load it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_chat_closed_during_its_load_stays_closed() {
+    let Some(crew) = Crew::start().await else {
+        return;
+    };
+    let late = [("MOCK_LOAD_LATE", "1")];
+    let chat = crew.hire("rules-closed-load", &late, |_| {}).await;
+    let agent = crew.agent(&chat).await;
+    let acp = &crew.host.acp;
+    acp.close_session(&agent, chat.clone()).await.unwrap();
+    let loads = acp.load_session(&agent, chat.clone(), crew.host.cwd(), Vec::new(), None);
+    let loaded = close_during(&crew, &agent, &chat, loads).await;
+    assert!(loaded.unwrap_err().starts_with("ACP_SESSION_CLOSING"));
+    let saved = crew.host.persistence.metadata(&chat.0).unwrap();
+    assert_eq!(saved.status, PersistedSessionStatus::Closed);
     crew.stop_agents().await;
 }
 

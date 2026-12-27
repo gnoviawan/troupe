@@ -1,12 +1,25 @@
+use std::sync::Arc;
+use std::time::Duration;
+
 use agent_client_protocol::schema::v1::{ContentBlock, TextContent};
 use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{timeout, Instant};
 
-use super::{value_to_set, with_approval_of};
+use super::{recorded_options, value_to_set, with_approval_of};
 use crate::acp::claude_limit::real_loop_tests::{
     actions, eventually, has_config_dir_chunk, texts, Host, OpenChat,
 };
 use crate::acp::config::{AgentId, SessionId};
-use crate::acp::manager::ConfigOptionValue;
+use crate::acp::manager::{
+    AcpCommand, AcpManager, AgentEntry, ConfigOptionValue, OptionSet, SessionReopenOutcome,
+};
+use crate::acp::session_persistence::{
+    PersistedEventRecord, SessionPersistence, SessionRegistration, WriterGate,
+    SESSION_SCHEMA_VERSION,
+};
+use crate::web::prompt_turn::{run_prompt_turn, PromptTurnError, PromptTurnRequest, TurnOrigin};
+use crate::web::WsRelaySink;
 
 const EFFORT: (&str, &str) = ("MOCK_EFFORT", "medium;low,medium,high");
 
@@ -176,6 +189,260 @@ async fn a_prompt_during_the_restore_waits_for_it() {
     host.acp.wait_prompt(started).await.unwrap();
     reopen.await.unwrap().unwrap();
     let _ = host.acp.kill(&new).await;
+}
+
+/// A turn still waits for the options of its chat when the chat goes to another
+/// agent. The host closes it on the old one, which must not get the turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_turn_that_gets_ready_while_its_chat_moves_learns_that() {
+    let Some(host) = Host::start(&[("default", 0.0)], "default").await else {
+        return;
+    };
+    let OpenChat {
+        agent_id: old,
+        session_id: chat,
+    } = host.open_chat().await;
+    let new = host.spawn_agent(&[]).await;
+    let restoring = host.acp.begin_restoring(&old, &chat);
+    restoring.opened();
+
+    let content = vec![ContentBlock::Text(TextContent::new("ok"))];
+    let request = PromptTurnRequest {
+        agent_id: old.clone(),
+        session_id: chat.clone(),
+        content: content.clone(),
+        record_content: content,
+        turn_id: Some("turn-1".to_string()),
+        origin: TurnOrigin::User,
+    };
+    // Polled first, so the old agent still says that it has the chat.
+    let turn = run_prompt_turn(&host.acp, &host.relay, request);
+    let moves = async {
+        let (acp, chat) = (&host.acp, chat.clone());
+        let opens = acp.resume_session(&new, chat, host.cwd(), Vec::new(), None);
+        opens.await.expect("the chat reopens");
+        drop(restoring);
+    };
+    let (ran, ()) = tokio::join!(turn, moves);
+    let refused = ran.expect_err("the old agent gets no turn");
+    assert!(matches!(refused, PromptTurnError::NotOwned), "{refused:?}");
+    let _ = host.acp.kill(&old).await;
+    let _ = host.acp.kill(&new).await;
+}
+
+/// An agent whose commands the test answers.
+fn agent_of(acp: &AcpManager) -> (AgentId, mpsc::UnboundedReceiver<AcpCommand>) {
+    let agent = AgentId("agent-of-test".to_string());
+    let (command_tx, commands) = mpsc::unbounded_channel();
+    let entry = AgentEntry {
+        command_tx,
+        capabilities: Default::default(),
+        stable_namespace: None,
+        name: "test-agent".to_string(),
+        config_id: None,
+        join_handle: None,
+        exit: Default::default(),
+        stamp: Default::default(),
+    };
+    acp.agents.lock().insert(agent.clone(), entry);
+    (agent, commands)
+}
+
+/// The options after a reopen, those the agent was asked to set, and how long
+/// that took.
+struct Restored {
+    options: Value,
+    asked: Vec<String>,
+    took: Duration,
+}
+
+/// Reopen a chat with the `saved` options on an agent that never answers a
+/// switch of one in `hangs`. After its answer for `late` the time is up.
+async fn restore_with(
+    hangs: &'static [&'static str],
+    late: &'static str,
+    saved: Value,
+    now: Value,
+) -> Restored {
+    let acp = AcpManager::new(Vec::new());
+    let (agent, mut commands) = agent_of(&acp);
+    let answers = tokio::spawn(async move {
+        let mut unanswered = Vec::new();
+        let mut asked = Vec::new();
+        while let Some(command) = commands.recv().await {
+            let AcpCommand::SetConfigOption {
+                config_id, reply, ..
+            } = command
+            else {
+                continue;
+            };
+            asked.push(config_id.clone());
+            if hangs.contains(&config_id.as_str()) {
+                unanswered.push(reply);
+                continue;
+            }
+            let _ = reply.send(Ok(OptionSet {
+                options: None,
+                reported: Vec::new(),
+            }));
+            if config_id == late {
+                tokio::time::advance(super::RESTORE_WAIT).await;
+            }
+        }
+        asked
+    });
+    let mut outcome = SessionReopenOutcome {
+        modes: None,
+        models: None,
+        config_options: Some(serde_json::from_value(now).unwrap()),
+        answered_by_host: false,
+        recovered_cwd: None,
+    };
+    let start = Instant::now();
+    let chat = SessionId("chat".to_string());
+    acp.restore_options(&agent, &chat, saved.as_array().unwrap(), &mut outcome)
+        .await;
+    let took = start.elapsed();
+    // The agent is gone then, and the task ends.
+    acp.agents.lock().clear();
+    Restored {
+        options: json!(outcome.config_options),
+        asked: answers.await.unwrap(),
+        took,
+    }
+}
+
+fn select(id: &str, value: &str) -> Value {
+    let offered = ["true", "false"].map(|value| json!({"value": value, "name": value}));
+    json!({"id": id, "name": id, "type": "select", "currentValue": value, "options": offered})
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_option_that_takes_too_long_does_not_keep_the_others_back() {
+    let saved = json!([select("auto_approve", "false"), select("fast", "true")]);
+    let now = json!([select("auto_approve", "true"), select("fast", "false")]);
+    let restored = restore_with(&["auto_approve"], "", saved, now).await;
+    let options = restored.options;
+    let has = |at: usize| {
+        (
+            options[at]["id"].clone(),
+            options[at]["currentValue"].clone(),
+        )
+    };
+    assert_eq!(has(0), (json!("auto_approve"), json!("true")));
+    assert_eq!(has(1), (json!("fast"), json!("true")));
+    assert_eq!(restored.took.as_secs(), 10);
+}
+
+/// The caller waits for the reopen, so an agent that takes none is not asked for
+/// all of them, and one that takes some gets half a minute.
+#[tokio::test(start_paused = true)]
+async fn a_restore_ends_when_the_agent_leaves_too_many_options_unanswered() {
+    let all = |value| json!(["a", "b", "c", "d", "e", "f"].map(|id| select(id, value)));
+    let set = |restored: &Restored| -> Vec<Value> {
+        let options = restored.options.as_array().unwrap().iter();
+        let options = options.filter(|option| option["currentValue"] == "true");
+        options.map(|option| option["id"].clone()).collect()
+    };
+
+    let restored = restore_with(&["b", "c"], "", all("true"), all("false")).await;
+    assert_eq!(restored.asked, ["a", "b", "c"], "two in a row");
+    assert_eq!(set(&restored), ["a"]);
+    assert_eq!(restored.took.as_secs(), 20);
+
+    let restored = restore_with(&["a", "c", "e"], "", all("true"), all("false")).await;
+    assert_eq!(restored.asked, ["a", "b", "c", "d", "e"], "not in a row");
+    assert_eq!(set(&restored), ["b", "d"]);
+    assert_eq!(restored.took.as_secs(), 30);
+
+    let restored = restore_with(&[], "b", all("true"), all("false")).await;
+    assert_eq!(restored.asked, ["a", "b"], "no switch once the time is up");
+    assert_eq!(set(&restored), ["a", "b"], "an answer in time counts");
+}
+
+/// The agent may be busy and not say whether it has the chat. A Stop ends the
+/// turn all the same.
+#[tokio::test(start_paused = true)]
+async fn a_stop_does_not_wait_for_an_agent_that_does_not_say_whether_it_has_the_chat() {
+    let acp = Arc::new(AcpManager::new(Vec::new()));
+    let relay = Arc::new(WsRelaySink::new());
+    let (agent, mut commands) = agent_of(&acp);
+    let content = vec![ContentBlock::Text(TextContent::new("ok"))];
+    let request = PromptTurnRequest {
+        agent_id: agent,
+        session_id: SessionId("chat".to_string()),
+        content: content.clone(),
+        record_content: content,
+        turn_id: Some("turn-1".to_string()),
+        origin: TurnOrigin::User,
+    };
+    let stops = async {
+        let mut asked = 0;
+        loop {
+            match commands.recv().await.expect("the turn asks the agent") {
+                AcpCommand::OwnsSession { reply, .. } if asked == 0 => {
+                    asked += 1;
+                    let _ = reply.send(Ok(true));
+                }
+                AcpCommand::OwnsSession { reply, .. } => {
+                    assert!(acp.starting_turns().stop("chat", Some("turn-1")));
+                    // Kept, so that the question stays open.
+                    return reply;
+                }
+                AcpCommand::IsEphemeralSession { reply, .. } => {
+                    let _ = reply.send(Ok(true));
+                }
+                _ => {}
+            }
+        }
+    };
+    let turn = async { tokio::join!(run_prompt_turn(&acp, &relay, request), stops) };
+    let (ran, _open) = timeout(Duration::from_secs(60), turn)
+        .await
+        .expect("the turn ends");
+    let refused = ran.expect_err("the agent gets no turn");
+    assert!(matches!(refused, PromptTurnError::Stopped), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_reopen_goes_on_without_the_record_when_the_disk_hangs() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("cwd");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let store = SessionPersistence::open(root.path().join("sessions"));
+    let store = store.await.unwrap();
+    let registration = SessionRegistration {
+        session_id: "chat".to_string(),
+        cwd,
+        ..Default::default()
+    };
+    store.register_session(registration).await.unwrap();
+    let options = json!([select("fast", "true")]);
+    let record = PersistedEventRecord {
+        schema_version: SESSION_SCHEMA_VERSION,
+        session_id: "chat".to_string(),
+        seq: 1,
+        type_: "config_options_update".to_string(),
+        recorded_at: 1,
+        payload: json!({"agentId": "a", "sessionId": "chat", "configOptions": options}),
+    };
+    store.enqueue_event(record).unwrap();
+    assert_eq!(recorded_options(Some(&store), "chat").await, Some(options));
+
+    let (entered, _) = oneshot::channel();
+    let gate = WriterGate::new(entered);
+    store.set_writer_gate(Arc::clone(&gate));
+    tokio::time::pause();
+    let start = Instant::now();
+    let read = timeout(
+        Duration::from_secs(60),
+        recorded_options(Some(&store), "chat"),
+    )
+    .await;
+    let took = start.elapsed();
+    gate.release();
+    assert_eq!(read.expect("the reopen goes on"), None);
+    assert_eq!(took.as_secs(), 5);
 }
 
 #[test]

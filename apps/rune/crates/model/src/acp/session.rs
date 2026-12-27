@@ -522,6 +522,7 @@ impl State {
         self.forget_prompt_turn(session_id);
         self.set_other_turn(session_id, None);
         self.book.backfill_counts.remove(session_id);
+        self.book.backfill_calls.remove(session_id);
         self.book.loading_older.remove(session_id);
         self.book.older_from.remove(session_id);
         self.book.at_oldest.remove(session_id);

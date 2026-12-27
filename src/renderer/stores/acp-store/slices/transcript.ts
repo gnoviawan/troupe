@@ -54,7 +54,6 @@ import {
   SWITCH_SPLICE_ID_PREFIX,
   sessionTurnBusy,
   toolIntervened,
-  trimLiveToolCalls,
   withCommands,
   writeOptionsCacheFromSession
 } from '../helpers'
@@ -67,6 +66,14 @@ import {
   noteHistoryHead
 } from '../history-head'
 import { useAcpStore } from '../index'
+import {
+  _resetBackfilledCallsForTesting,
+  dropCallsBefore,
+  forgetBackfilledCalls,
+  pageToolCalls,
+  prependToolCalls,
+  trimSessionToolCalls
+} from '../older-tool-calls'
 import { withRateLimit } from '../rate-limit'
 import { forgetRegistryMcpServers } from '../registry-mcp-fingerprints'
 import {
@@ -785,7 +792,7 @@ async function visiblePagePastHidden(
   head: ChatMessage,
   count: number,
   first: SessionPayload
-): Promise<ChatMessage[]> {
+): Promise<{ rows: ChatMessage[]; payload: SessionPayload }> {
   let payload = first
   let cursor = pageCursor(sessionId, head)
   for (let hop = 0; hop < 8; hop++) {
@@ -795,7 +802,7 @@ async function visiblePagePastHidden(
       anchorHostSeq(head, payload.messages),
       count
     )
-    if (anchored && anchored.length > 0) return anchored
+    if (anchored && anchored.length > 0) return { rows: anchored, payload }
     // The count window can be only the hidden turn. Visible rows further
     // before the head on this page are still this scroll-back.
     const rawIndex = anchorIndex(payload.messages, head.id, anchorHostSeq(head, payload.messages))
@@ -803,16 +810,16 @@ async function visiblePagePastHidden(
       rawIndex > 0
         ? dropHiddenTranscriptTurns(payload.messages.slice(0, rawIndex)).slice(-count)
         : dropHiddenTranscriptTurns(payload.messages).slice(-count)
-    if (further.length > 0) return further
-    if (payload.exhausted !== false) return []
+    if (further.length > 0) return { rows: further, payload }
+    if (payload.exhausted !== false) break
     const floor = oldestSeqBelow(payload, cursor)
-    if (floor === undefined || cursor === undefined || floor >= cursor) return []
+    if (floor === undefined || cursor === undefined || floor >= cursor) break
     const next = await loadSessionPayloadBefore(sessionId, floor, count)
-    if (!next) return []
+    if (!next) break
     cursor = floor
     payload = next
   }
-  return []
+  return { rows: [], payload }
 }
 
 /**
@@ -855,6 +862,7 @@ export function dropSessionBookkeeping(
   opts: { keepLiveSwitchLinks?: boolean } = {}
 ): void {
   backfillCounts.delete(sessionId)
+  forgetBackfilledCalls(sessionId)
   // A pending (unconfirmed) prompt command — its reconcile timer, store flag and
   // wire-turn tracking — dies with the session: nothing may resend into it.
   clearPromptReconcile(sessionId)
@@ -990,6 +998,7 @@ const backfillCounts = new Map<SessionId, number>()
 /** Test-only: clear the backfill counts between tests to avoid cross-test leakage. */
 export function _resetBackfillForTesting(): void {
   backfillCounts.clear()
+  _resetBackfilledCallsForTesting()
 }
 
 /**
@@ -1036,9 +1045,12 @@ function flushCoalescedTier(tier: FlushTier): void {
         messages[sessionId] = trimLiveWindow(list, sessionId)
       }
       const calls = toolCalls[sessionId]
-      if (calls && calls.length > MAX_LIVE_TOOL_CALLS) {
-        if (toolCalls === mergedToolCalls) toolCalls = { ...toolCalls }
-        toolCalls[sessionId] = trimLiveToolCalls(calls)
+      if (calls) {
+        const trimmed = trimSessionToolCalls(sessionId, calls)
+        if (trimmed !== calls) {
+          if (toolCalls === mergedToolCalls) toolCalls = { ...toolCalls }
+          toolCalls[sessionId] = trimmed
+        }
       }
     }
     if (messages === mergedMessages && toolCalls === mergedToolCalls) return merged
@@ -1313,10 +1325,14 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
             )
           : older
         if (page === null) return 'failed'
+        // A page of this chat's own log. A spliced band's calls came with its splice.
+        let source = origin || crossedSeam ? null : payload
         // Hidden-only rows are not the chat head while the host still has
         // older stored messages (`exhausted: false`).
         if (page.length === 0 && payload.exhausted === false && !origin) {
-          page = await visiblePagePastHidden(sessionId, head, count, payload)
+          const past = await visiblePagePastHidden(sessionId, head, count, payload)
+          page = past.rows
+          source = past.payload
         }
         if (page.length === 0) {
           if (payload.exhausted === false && !origin) return 'loaded'
@@ -1372,9 +1388,15 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
           // while a turn streams and the reader is scrolled up).
           backfillCounts.set(sessionId, (backfillCounts.get(sessionId) ?? 0) + deduped.length)
           if (!spliceOrigin(deduped[0].id)) noteDurableHistory(sessionId, deduped[0])
-          return {
-            messages: { ...s.messages, [sessionId]: [...deduped, ...live] }
-          }
+          const messages = { ...s.messages, [sessionId]: [...deduped, ...live] }
+          if (!source) return { messages }
+          const shown = s.toolCalls[sessionId] ?? []
+          const at = anchorIndex(source.messages, head.id, anchorHostSeq(head, source.messages))
+          const before = source.messages[at]?.seq ?? Number.POSITIVE_INFINITY
+          const older = pageToolCalls(source, deduped[0], before)
+          const calls = prependToolCalls(sessionId, shown, older)
+          if (calls === shown) return { messages }
+          return { messages, toolCalls: { ...s.toolCalls, [sessionId]: calls } }
         })
         return 'loaded'
       } finally {
@@ -1397,7 +1419,11 @@ export const createTranscriptSlice: StateCreator<AcpState, [], [], TranscriptSli
       // backfill just cleared → trimLiveWindow keeps MAX (+ in-flight tail).
       const trimmed = trimLiveWindow(list, sessionId)
       if (trimmed.length === list.length) return {}
-      return { messages: { ...s.messages, [sessionId]: trimmed } }
+      const messages = { ...s.messages, [sessionId]: trimmed }
+      const calls = s.toolCalls[sessionId]
+      if (!calls) return { messages }
+      const kept = dropCallsBefore(sessionId, calls, trimmed[0])
+      return { messages, toolCalls: { ...s.toolCalls, [sessionId]: kept } }
     })
   },
 

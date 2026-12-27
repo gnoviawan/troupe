@@ -2,8 +2,8 @@
   "stores": {
     "acp": {
       "sources": {
-        "src/renderer/stores/acp-store/slices/transcript.ts": "810a742d6a18e2ae82c8cdcd755ea091299baa57",
-        "src/renderer/stores/acp-store/helpers.ts": "d4c674eed5a5b98f5fe1994588195fb8148098aa",
+        "src/renderer/stores/acp-store/slices/transcript.ts": "1b46ddde760062d34022cd0a4c83581e02b1561a",
+        "src/renderer/stores/acp-store/helpers.ts": "8c58077af405603832db69b77e7a6119d470b677",
         "src/renderer/stores/acp-store/shared-state.ts": "9ed690a8cabe3488ca08040c712b256cc2db11fe",
         "src/renderer/stores/acp-store/rate-limit.ts": "29fce98761782e12f4d2ac499bb3788453d50124",
         "src/renderer/stores/prompt-queue-orchestration.ts": "d186f309a8c1bcb68d89f21c4cd2ebb6fd296e3d",
@@ -13,6 +13,7 @@
         "src/renderer/components/chat/terminal-output.ts": "f56f716d789cac981a1988ca541127a9910635db",
         "src/renderer/components/chat/handoff-summary.ts": "4cd9cf9efe800cc401e5f5a48f27e844633d2fb6",
         "src/renderer/stores/acp-store/subagent-lifecycle.ts": "8aa743c4830592d827fa349b2e1eddf72982769a",
+        "src/renderer/stores/acp-store/older-tool-calls.ts": "b25ae26844a88ec2edcd72a2ab90525b94906d13",
         "src/renderer/stores/acp-store/subagent-transcript.ts": "b5669f195d70dca628699e3b966557a4d26a1bfe",
         "src/renderer/stores/acp-store/child-approvals.ts": "c0f312dcbacdca1535eac1450397a2b6f0410bda",
         "src/renderer/stores/acp-store/slices/prompt.ts": "e5b687978bc683cba280ec72478404228d465e7c",

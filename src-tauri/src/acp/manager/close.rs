@@ -139,6 +139,26 @@ impl EndingSession {
     }
 }
 
+/// Send `request`, another close, when the agent took `reopen` although the
+/// session was closed meanwhile. The clients heard of the first close, so
+/// nothing else follows.
+pub(super) async fn close_overtaken_reopen<T>(
+    reopen: &ReopenReservation,
+    session_id: &SessionId,
+    request: impl Future<Output = Result<T, agent_client_protocol::Error>>,
+) {
+    let Some(_reserved) = reopen.close_again() else {
+        return;
+    };
+    let chat = crate::logging::redact_session_id(&session_id.0);
+    match answer_in_time("session/close", request).await {
+        Ok(Ok(_)) => log::info!("[acp] closed session {chat} again after a late reopen"),
+        // It closed the session already.
+        Ok(Err(error)) => log::debug!("[acp] session {chat} is not closed again: {error}"),
+        Err(error) => log::warn!("[acp] session {chat} may stay on its agent: {error}"),
+    }
+}
+
 /// The answer to `request`, or an error when it did not come within
 /// [`ANSWER_LIMIT`]. The connection drops an answer that comes later.
 async fn answer_in_time<T>(method: &str, request: impl Future<Output = T>) -> Result<T, String> {

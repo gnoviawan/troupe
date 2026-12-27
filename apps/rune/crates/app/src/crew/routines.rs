@@ -398,7 +398,8 @@ impl State {
     /// The host refused the watch. The plain read says why: an older host does not know it.
     pub(crate) fn crew_routines_refused(&mut self, error: &WsError) {
         log::warn!("[crew.routines] watch refused: {}", error.code);
-        // The link asks a refused watch again a few times; one answer is enough.
+        // The link asks for a refused watch again for as long as it is wanted. Each refusal is
+        // read once, so the page says what is wrong now, until the host turns out to be too old.
         if error.code != "rate_limited" && self.crew_ui.routines.list.status != Status::Unsupported {
             self.read_routines();
         }

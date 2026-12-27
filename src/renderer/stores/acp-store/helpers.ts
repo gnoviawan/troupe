@@ -964,7 +964,7 @@ export const MAX_LIVE_TOOL_CALLS = 500
  * which the changed files list reads, without the diff text. Null for a call
  * that changes no file.
  */
-function fileChangeSummary(call: ToolCall): ToolCall | null {
+export function fileChangeSummary(call: ToolCall): ToolCall | null {
   if (call.kind !== 'edit' && call.kind !== 'delete' && call.kind !== 'move') return null
   const paths = toolCallChangedPaths(call)
   if (paths.length === 0) return null
@@ -983,7 +983,7 @@ function fileChangeSummary(call: ToolCall): ToolCall | null {
 }
 
 /**
- * Cap a session's live tool calls at {@link MAX_LIVE_TOOL_CALLS}: drop the
+ * Cap a session's live tool calls at `bound`: drop the
  * OLDEST FINISHED calls (status `completed`/`failed`), always retaining
  * in-flight ones (`pending`/`in_progress`/absent status — never drop what we
  * can't prove finished). Subagent dispatches are never dropped either: each
@@ -992,11 +992,11 @@ function fileChangeSummary(call: ToolCall): ToolCall | null {
  * summaries never count toward the cap, so the changed files list keeps every
  * file the session touched. The result preserves relative order of survivors.
  */
-export function trimLiveToolCalls(calls: ToolCall[]): ToolCall[] {
-  if (calls.length <= MAX_LIVE_TOOL_CALLS) return calls
+export function trimLiveToolCalls(calls: ToolCall[], bound = MAX_LIVE_TOOL_CALLS): ToolCall[] {
+  if (calls.length <= bound) return calls
   const liveCount = calls.reduce((count, call) => (call.restoredSummary ? count : count + 1), 0)
-  if (liveCount <= MAX_LIVE_TOOL_CALLS) return calls
-  let dropCount = liveCount - MAX_LIVE_TOOL_CALLS
+  if (liveCount <= bound) return calls
+  let dropCount = liveCount - bound
   const survivors: ToolCall[] = []
   let liveSurvivors = 0
   // Walk oldest→newest; finished calls (completed/failed — provably done) drop
@@ -1022,7 +1022,7 @@ export function trimLiveToolCalls(calls: ToolCall[]): ToolCall[] {
   }
   // Degenerate guard: more in-flight calls than the cap — keep the newest
   // (never trim in-flight, and the array must not grow without bound).
-  let excess = liveSurvivors - MAX_LIVE_TOOL_CALLS
+  let excess = liveSurvivors - bound
   if (excess <= 0) return survivors
   return survivors.filter((call) => call.restoredSummary || excess-- <= 0)
 }

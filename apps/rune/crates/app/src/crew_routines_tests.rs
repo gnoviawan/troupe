@@ -299,6 +299,28 @@ fn an_older_host_shows_what_is_missing_instead_of_the_controls() {
 }
 
 #[test]
+fn a_watch_refused_for_long_says_so_until_the_routines_come() {
+    let mut s = tab();
+    let refused = |code: &str| WsError { code: code.into(), message: "no".into(), details: None };
+    s.crew_routines_refused(&refused("rate_limited"));
+    assert_eq!(s.crew_ui.routines.list.status, Status::Loading, "it only has to wait");
+    assert!(calls(&s, "crew_routines").is_empty());
+    let failed = Status::Error("The routines could not be read.".into());
+    for asked in 1..=6 {
+        s.crew_routines_refused(&refused("CREW_ROUTINES_FAILED"));
+        assert_eq!(calls(&s, "crew_routines").len(), asked, "one read for each refusal");
+        assert!(asked == 1 || s.crew_ui.routines.list.status == failed, "no flicker while it is read");
+        answer(&mut s, "crew_routines", Err(("CREW_ROUTINES_FAILED", "The routines could not be read.")));
+        assert_eq!(s.crew_ui.routines.list.status, failed);
+    }
+    assert_eq!(watches(&s), 1, "the client asks again, not the page");
+    frame(&mut s, &[routine("a")]);
+    assert_eq!(s.crew_ui.routines.list.status, Status::Ready);
+    let rt = runtime_with(s, DESKTOP);
+    assert!(present(&rt, "crew-routine-a") && !present(&rt, "crew-routines-retry"));
+}
+
+#[test]
 fn a_routine_set_up_by_hand_is_saved_whole_and_turned_on() {
     let mut rt = runtime_with(with(&[]), DESKTOP);
     tap_settled(&mut rt, "crew-routine-new");

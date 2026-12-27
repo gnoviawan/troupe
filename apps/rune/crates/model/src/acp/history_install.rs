@@ -253,6 +253,11 @@ pub(crate) fn project_transcript(state: &mut State, payload: &Value) -> Option<B
     project_payload(state, payload, true)
 }
 
+/// The tool calls of an older page, without those of its hidden turns.
+pub(super) fn project_page_calls(state: &mut State, payload: &Value) -> Vec<Object> {
+    project_payload(state, payload, false).map(|band| band.tool_calls).unwrap_or_default()
+}
+
 /// `projectTranscript`. A tail window may start mid-turn (not `head_anchored`): its
 /// leading agent rows belong to a turn whose prompt lies before the window and stay.
 fn project_payload(state: &mut State, payload: &Value, head_anchored: bool) -> Option<Band> {

@@ -36,6 +36,7 @@ mod commands;
 mod drained;
 mod mode_switches;
 mod quota_hits;
+mod reopening;
 pub(crate) mod replay_import;
 mod sign_in;
 mod subagents;
@@ -51,6 +52,7 @@ pub(crate) use drained::{
     cancel_permissions, ClosingReservation, DrainedPermissions, ReopenRefused,
 };
 pub(crate) use mode_switches::ReportedControls;
+pub(crate) use reopening::ReopenReservation;
 pub(crate) use sign_in::{RequestElicitationRoute, SignInPrompt, SignInSlot};
 pub(crate) use subagents::ChildRoute;
 pub use tool_policy::ToolAllowlist;
@@ -188,7 +190,7 @@ pub(crate) struct DriverState {
     /// `replay_windows` so overlapping reopens of one session hold the
     /// reservation until ALL complete. Released on every outcome via
     /// [`ReopenReservation`]'s `Drop`.
-    reopen_reservations: HashMap<String, usize>,
+    reopen_reservations: HashMap<String, reopening::Reopens>,
     /// Sessions with a close or delete in flight (see
     /// [`ClosingReservation`]), with the number of guards.
     closing: HashMap<String, usize>,
@@ -297,51 +299,6 @@ impl Drop for ReplayWindowGuard {
                 crate::logging::redact_session_id(&self.session_id)
             );
         }
-    }
-}
-
-/// RAII guard holding a session's reopen reservation (see
-/// [`DriverState::reopen_reservations`]).
-///
-/// Created by the manager's `session/load` / `session/resume` handlers at
-/// admission time — BEFORE the durable-writer reinstall await — so a prompt
-/// turn cannot start while the reopen prepares; the replay window (which
-/// suppresses replayed updates before fan-out) is opened separately via
-/// [`ReplayWindowGuard`] immediately before the ACP request is sent. Dropped
-/// when the reopen task finishes (success, agent error, timeout, or early
-/// return alike), so the reservation covers exactly the reopen's in-flight
-/// lifetime. Ref-counted: overlapping reopens of one session keep the
-/// reservation until the last guard drops.
-/// Admission is refused while a prompt turn is active for the session
-/// (`try_new` returns the refusal): the caller must fail the reopen instead of
-/// racing history replay against a live turn.
-///
-/// NEVER drop this guard while holding the `DriverState` lock on the same
-/// thread: `Drop` locks the (non-reentrant) `parking_lot` mutex, which would
-/// deadlock.
-pub(crate) struct ReopenReservation {
-    state: Arc<Mutex<DriverState>>,
-    session_id: String,
-}
-
-impl ReopenReservation {
-    /// Reserve `session_id` for an in-flight reopen (or add a reference to an
-    /// existing reservation). Reserves nothing when a prompt turn is active for
-    /// the session or it is being closed.
-    pub(crate) fn try_new(
-        state: Arc<Mutex<DriverState>>,
-        session_id: String,
-    ) -> Result<Self, ReopenRefused> {
-        state.lock().try_begin_reopen_reservation(&session_id)?;
-        Ok(Self { state, session_id })
-    }
-}
-
-impl Drop for ReopenReservation {
-    fn drop(&mut self) {
-        self.state
-            .lock()
-            .finish_reopen_reservation(&self.session_id);
     }
 }
 
@@ -719,6 +676,9 @@ impl DriverState {
         &mut self,
         session_id: &str,
     ) -> (DrainedPermissions, Option<BackgroundCommandList>) {
+        if let Some(reopens) = self.reopen_reservations.get_mut(session_id) {
+            reopens.closes += 1;
+        }
         let pending = self.finish_turn(session_id);
         let cleared_commands = self.background_commands.forget(session_id);
         self.remove_session_root(session_id);
@@ -891,10 +851,10 @@ impl DriverState {
             return Err(ReopenRefused::TurnActive);
         }
         self.last_active.touch();
-        *self
-            .reopen_reservations
+        self.reopen_reservations
             .entry(session_id.to_string())
-            .or_default() += 1;
+            .or_default()
+            .count += 1;
         Ok(())
     }
 
@@ -903,11 +863,11 @@ impl DriverState {
     /// sessions are ignored.
     pub(crate) fn finish_reopen_reservation(&mut self, session_id: &str) {
         self.last_active.touch();
-        let Some(count) = self.reopen_reservations.get_mut(session_id) else {
+        let Some(reopens) = self.reopen_reservations.get_mut(session_id) else {
             return;
         };
-        *count = count.saturating_sub(1);
-        if *count == 0 {
+        reopens.count = reopens.count.saturating_sub(1);
+        if reopens.count == 0 {
             self.reopen_reservations.remove(session_id);
         }
     }
@@ -1188,7 +1148,11 @@ impl DriverState {
                 + usize::from(self.sign_in.is_pending()),
             running_terminals,
             running_subagents: self.subagents.running_count(),
-            reopens_in_flight: self.reopen_reservations.values().sum::<usize>()
+            reopens_in_flight: self
+                .reopen_reservations
+                .values()
+                .map(|r| r.count)
+                .sum::<usize>()
                 + self
                     .replay_windows
                     .values()
