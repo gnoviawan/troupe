@@ -348,17 +348,29 @@ class PushNotificationsTest {
         assertEquals(0, w.board.standing.size)
     }
 
-    private fun waitingRequest() = SessionEvent.PermissionRequested(
+    private fun waitingRequest(command: String? = null) = SessionEvent.PermissionRequested(
         agentId = AgentId("agent-1"),
         sessionId = SessionId("c2"),
         requestId = "e1",
-        toolCall = ToolCallUpdate("tool-1"),
+        toolCall = ToolCallUpdate("tool-1", title = command),
         options = listOf(
             PermissionOption("yes-always", "Always", PermissionOptionKind.AllowAlways),
             PermissionOption("yes", "Allow", PermissionOptionKind.AllowOnce),
             PermissionOption("no", "Reject", PermissionOptionKind.RejectOnce),
         ),
     )
+
+    private fun shown(w: World) = w.board.standing.values.single().let { it.text to it.buttons }
+
+    /** A computer whose message names no command (`push/payload.rs` before its answer buttons). */
+    @Test
+    fun aMessageWithoutTheCommandGetsItFromTheChat() = runTest(main.dispatcher) {
+        val w = World(this, needsYou.copy(showCommand = true, answerButtons = true))
+        w.studio.waiting = listOf(waitingRequest("npm test -- auth"))
+        w.receive("permission-needed", body = "Approval needed")
+        runCurrent()
+        assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
+    }
 
     @Test
     fun aButtonAnswersTheRequestAndTakesTheNotificationAway() = runTest(main.dispatcher) {
