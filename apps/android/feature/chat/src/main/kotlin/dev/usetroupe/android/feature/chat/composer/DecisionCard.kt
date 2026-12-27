@@ -111,8 +111,7 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
     private val Density.titleGap get() = 9.dp.roundToPx()
     private val Density.buttonGap get() = 12.dp.roundToPx()
 
-    /** Over the buttons, under a row that is tall enough to tap and so has air of its own. */
-    private val Density.rowGap get() = 4.dp.roundToPx()
+    /** Over a brief row. Under one, and under "Show all", there is no gap: a row tall enough to tap has air of its own. */
     private val Density.briefTop get() = 2.dp.roundToPx()
     private val Density.leastBody get() = lineOf(TextStyle(fontSize = 16.sp, lineHeight = 22.sp))
     private val Density.start get() = TroupeLayout.RaisedInset.roundToPx()
@@ -127,7 +126,7 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
         fun Measurable.inText() = measure(Constraints(maxWidth = (wide - start - end).coerceAtLeast(0), maxHeight = MAX_ROOM))
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM)
         val brief = briefs.firstOrNull()?.inText()
-        val least = if (brief == null) titleGap + leastBody + buttonGap else briefTop + brief.height + rowGap
+        val least = if (brief == null) titleGap + leastBody + buttonGap else briefTop + brief.height
         val under = (wide - 2 * end).coerceAtLeast(0)
         val answers = measurables.last().single().let {
             it.measure(Constraints(maxWidth = under, maxHeight = maxOf(room - bottom - least, it.minIntrinsicHeight(under))))
@@ -147,8 +146,8 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
                 val text = minOf(all, most).coerceAtLeast(0)
                 return Open(note, text, null, over + text + buttonGap)
             }
-            val text = minOf(bodyMax.roundToPx(), left - more.height - rowGap).coerceAtLeast(0)
-            return Open(note, text, more, over + text + more.height + rowGap)
+            val text = minOf(bodyMax.roundToPx(), left - more.height).coerceAtLeast(0)
+            return Open(note, text, more, over + text + more.height)
         }
         val enough = minOf(all, 2 * leastBody)
         val note = if (title == null) null else notes.firstOrNull()?.inText()
@@ -160,7 +159,7 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
         }
 
         val row = brief?.takeIf { it.height <= free - head }
-        val short = if (row == null) 0 else row.height + buttonGap
+        val short = if (row == null) 0 else briefTop + row.height
         val middle = (open.height + (short - open.height) * folded).roundToInt().coerceIn(0, (free - head).coerceAtLeast(0))
         val text = if (folded == 1f) null else body.measure(Constraints(maxWidth = wide, maxHeight = (open.text + middle - open.height).coerceAtLeast(0)))
         return layout(wide, head + middle + answers.height + bottom) {
@@ -180,7 +179,7 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int {
         val answers = measurables.last().single().minIntrinsicHeight((width - 2 * end).coerceAtLeast(0))
         val brief = measurables[4].firstOrNull()?.minIntrinsicHeight((width - start - end).coerceAtLeast(0))
-        return answers + bottom + if (brief == null) top + leastBody + buttonGap else briefTop + brief + rowGap
+        return answers + bottom + if (brief == null) top + leastBody + buttonGap else briefTop + brief
     }
 }
 
