@@ -159,7 +159,7 @@ internal val CardValue.weight: Int
         is CardValue.Items -> size
         is CardValue.Fields -> size
         is CardElement -> size
-        is CardValue.Text -> 1 + value.length / 16
+        is CardValue.Text -> 1 + value.length / 4
         else -> 1
     }
 

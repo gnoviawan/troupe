@@ -1,0 +1,26 @@
+root = Col([intro,diagram,controls,metrics,explanation,quiz])
+$front = 40
+$rear = 20
+$turn = 0
+$q1 = ""
+$q2 = ""
+$checked = false
+intro = Row([Title("Bicycle drivetrain","lg"),Spacer(),Badge(ratio < 1.5 ? "Easy gear" : ratio < 3 ? "Medium gear" : "Hard gear",ratio < 1.5 ? "success" : ratio < 3 ? "info" : "warning")])
+ratio = $front / $rear
+fr = $front * 0.95
+rr = $rear * 0.95
+a = (fr - rr) / 170
+b = @Sqrt(1 - a * a)
+fx = 78 + fr * a
+fy = 91 - fr * b
+rx = 248 + rr * a
+ry = 91 - rr * b
+wheel = G([Circle(248,91,67,"none","muted",4,0.5),Circle(248,91,62,"none","muted",1,0.5),Line(248,29,248,153,"muted",1,0.4),Line(186,91,310,91,"muted",1,0.4),Line(204,47,292,135,"muted",1,0.4),Line(204,135,292,47,"muted",1,0.4),Circle(248,30,4,"#e89037")],"rotate(" + ($turn * ratio) + " 248 91)")
+chain = Path("M " + fx + " " + fy + " L " + rx + " " + ry + " A " + rr + " " + rr + " 0 0 1 " + rx + " " + (182 - ry) + " L " + fx + " " + (182 - fy) + " A " + fr + " " + fr + " 0 0 1 " + fx + " " + fy + " Z","none","muted",4)
+frontGear = G([Circle(78,91,fr - 2,"#dbeafe","#2563eb",2),Circle(78,91,fr * 0.7,"surface","#2563eb",1.5),Line(78 - fr * 0.7,91,78 + fr * 0.7,91,"#2563eb",4),Line(78,91 - fr * 0.7,78,91 + fr * 0.7,"#2563eb",4),Circle(78,91,6,"#2563eb"),Line(78,91,78,48,"#334155",6),Rect(68,44,20,7,"#64748b",null,null,1,3),Circle(78,91 - fr + 5,3,"#2563eb")],"rotate(" + $turn + " 78 91)")
+rearGear = G([Circle(248,91,rr - 1,"#ffedd5","#ea580c",2),Line(248 - rr + 3,91,248 + rr - 3,91,"#ea580c",2),Line(248,91 - rr + 3,248,91 + rr - 3,"#ea580c",2),Circle(248,91,4,"#ea580c"),Circle(248,91 - rr + 4,2.5,"#9a3412")],"rotate(" + ($turn * ratio) + " 248 91)")
+diagram = Card([Svg([wheel,chain,frontGear,rearGear,SvgText("Chain",160,20,11,"muted","middle"),Line(143,30,177,30,"muted",1.5),Polygon("177,26 185,30 177,34","muted"),SvgText("Front · " + $front + "T",78,177,12,"#2563eb","middle","semibold"),SvgText("Rear · " + $rear + "T",248,177,12,"#ea580c","middle","semibold"),SvgText("Pedals",78,192,10,"muted","middle"),SvgText("Driven wheel",248,192,10,"muted","middle")],"0 0 326 202","A chain connects the blue front chainring to the orange rear sprocket. The rear wheel rotates with the sprocket."),Slider($turn,0,720,5,"Turn the pedals","°"),Row([Button("¼ turn",@Set($turn,($turn + 90) % 720),"outline",null,"sm","rotate-cw"),Button("Reset pedals",@Set($turn,0),"ghost",null,"sm","rotate-ccw")]),Caption("Watch the orange dot on the wheel as you move the slider. T means teeth.")])
+controls = Col([Slider($front,24,52,2,"Front chainring"," teeth"),Slider($rear,10,42,1,"Rear sprocket"," teeth"),Row([Button("Climbing",Action([@Set($front,28),@Set($rear,36),@Set($turn,0)]),"outline",null,"sm"),Button("Cruising",Action([@Set($front,40),@Set($rear,20),@Set($turn,0)]),"outline",null,"sm"),Button("Fast riding",Action([@Set($front,50),@Set($rear,12),@Set($turn,0)]),"outline",null,"sm")],2,null,null,true)],3)
+metrics = Grid([Card([Caption("Gear ratio"),Title(@Round(ratio,2) + " : 1","xl"),Caption("Wheel turns per pedal turn")],"soft"),Card([Caption("Wheel revolutions"),Title("" + @Round($turn / 360 * ratio,2),"xl"),Caption("For the current pedal rotation")],"soft")],2)
+explanation = Col([Math("\\text{Gear ratio} = \\frac{" + $front + "}{" + $rear + "} = " + @Round(ratio,2)),Text("One full pedal revolution pulls **" + $front + " teeth** of chain past the rear sprocket, turning the wheel about **" + @Round(ratio,2) + " times**.","sm"),Text(ratio < 1.5 ? "This low gear gives you more turning force at the wheel, making climbs easier." : ratio < 3 ? "This gear balances wheel speed and pedalling effort for everyday riding." : "This high gear covers more ground per pedal turn, but requires more pedal force for the same force at the wheel.","sm"),Caption("Assumes an engaged rear hub, with no slipping or drivetrain losses.")],2)
+quiz = Card([Title("Quick quiz","lg"),RadioGroup($q1,[{value:"a",label:"A larger rear sprocket"},{value:"b",label:"A smaller rear sprocket"}],"1. Which makes climbing easier with the same front chainring?","cards"),$checked ? Text($q1 == "a" ? "Correct! A larger rear sprocket increases wheel torque for the same pedal force." : "A larger rear sprocket lowers the gear ratio and makes climbing easier.","sm",$q1 == "a" ? "success" : "danger") : null,Divider(),RadioGroup($q2,[{value:"a",label:"Half a turn"},{value:"b",label:"Two turns"},{value:"c",label:"Four turns"}],"2. With 40 front teeth and 20 rear teeth, how many wheel turns does one pedal revolution produce?","cards"),$checked ? Text($q2 == "b" ? "Correct! 40 ÷ 20 = 2 wheel turns." : "Divide front teeth by rear teeth. 40 ÷ 20 = 2 wheel turns.","sm",$q2 == "b" ? "success" : "danger") : null,$checked ? Title("Score: " + (($q1 == "a" ? 1 : 0) + ($q2 == "b" ? 1 : 0)) + "/2","lg") : null,Row([Button("Check answers",@Set($checked,true),"solid",null,"md",null,$q1 == "" || $q2 == ""),Button("Try again",Action([@Reset($q1),@Reset($q2),@Reset($checked)]),"outline")]),Celebration($checked && $q1 == "a" && $q2 == "b")])

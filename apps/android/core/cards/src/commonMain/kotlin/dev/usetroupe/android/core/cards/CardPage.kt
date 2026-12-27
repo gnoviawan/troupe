@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.cards
 
+import dev.usetroupe.android.core.cards.forms.problemOf
+
 /** Which list of components a program is written in. Some names are on both and draw differently. */
 enum class CardList {
     /** The standard components: `Stack`, `Card`, `Table`, `Tabs`. */
@@ -46,8 +48,7 @@ class CardPage internal constructor(
     }
 
     /** Whether a flag prop is set, read through its `$name` when it is bound to one. */
-    fun flag(element: CardElement, prop: String): Boolean =
-        value(element, prop).let { it == CardValue.Bool(true) || it == CardValue.Text("true") }
+    fun flag(element: CardElement, prop: String): Boolean = state.flag(element, prop)
 
     /**
      * What names a widget's pick and value: the statement it was written as, which holds while the
@@ -59,14 +60,51 @@ class CardPage internal constructor(
      * The control [element] draws at [place]: where the value of its [prop] is, and what that is
      * now. [form] is the [widget] of the form around it.
      */
-    fun field(element: CardElement, prop: String, place: String, form: String? = null): CardField = TODO()
+    fun field(element: CardElement, prop: String, place: String, form: String? = null): CardField {
+        val held = element[prop] ?: CardValue.Null
+        val slot = if (held is CardValue.Bind) CardSlot.State(held.name) else CardSlot.Own(widget(element, place))
+        val entered = view.entered(slot)
+        val now = if (slot is CardSlot.State) state(slot.name) else entered ?: held
+        val value = if (now == CardValue.Null && entered == null) element["defaultValue"] ?: CardValue.Null else now
+        // A box that is not ticked is false, and still empty to a rule that wants it.
+        val problem = problemOf(if (value == CardValue.Bool(false)) CardValue.Null else value, element["rules"])
+        val label = element.words("label")
+        val said = said(value)
+        val name = label.ifEmpty { element.words("name") }.ifEmpty { slot.name.trimStart('$') }
+        // A message stays in the chat for good, so a secret is not in it.
+        val shown = if (element.words("type") == "password") "(entered, not sent)" else said
+        return CardField(
+            slot = slot,
+            value = value,
+            label = label,
+            problem = problem.takeIf { form != null && form in view.tried },
+            entry = if (said.isEmpty()) null else CardEntry(name, shown),
+            wrong = problem != null,
+        )
+    }
 
     /**
      * What a press on [element] runs, for [CardView.press]. Null when it can do nothing here now: a
      * step no card can do, or a message while the reply it would answer is still arriving.
-     * [plainSends]: without an action the press sends [label].
+     * [plainSends]: without an action the press sends [label]. [item] is the row or the card of a
+     * list that was pressed, which goes with what the action sends.
      */
-    fun run(element: CardElement, label: String, plainSends: Boolean): CardRun? = TODO()
+    fun run(element: CardElement, label: String, plainSends: Boolean, item: Map<String, CardValue>? = null): CardRun? {
+        val plan = when (val action = element["action"] ?: CardValue.Null) {
+            is CardPlan -> action
+            is CardValue.Fields -> planOf(action, label) ?: return null
+            CardValue.Null -> if (plainSends && label.isNotEmpty()) null else return null
+            else -> return null
+        }
+        if (flag(element, "disabled") || plan?.canRun() == false || (!whole && plan.sends())) return null
+        return CardRun(
+            card = card,
+            program = program,
+            plan = if (item == null) plan else plan?.with(item),
+            label = label,
+            checks = element["checks"] != CardValue.Bool(false),
+        )
+    }
 
     companion object {
         /** The longest program drawn as a card, in bytes. A longer one draws nothing. */
@@ -83,6 +121,25 @@ class CardPage internal constructor(
             view: CardView = CardView(),
             whole: Boolean = true,
             world: CardWorld = CardWorld.Device,
-        ): CardPage = TODO()
+        ): CardPage {
+            if (program.length > MAX_PROGRAM || program.encodeToByteArray().size > MAX_PROGRAM) {
+                val problem = CardProblem("too-large", "The program is longer than a card may be")
+                return CardPage(card, program, view, whole, CardList.Tool, null, listOf(problem), emptyList(), emptyMap(), emptyMap())
+            }
+            val opened = OpenCard.open(program, card, view, whole, world)
+            val (root, problems) = opened.runtime.tree()
+            return CardPage(
+                card = card,
+                program = program,
+                view = view,
+                whole = whole,
+                list = opened.list,
+                root = root,
+                problems = opened.program.problems + problems,
+                needed = opened.needed,
+                state = opened.runtime.values,
+                defaults = opened.program.state,
+            )
+        }
     }
 }
