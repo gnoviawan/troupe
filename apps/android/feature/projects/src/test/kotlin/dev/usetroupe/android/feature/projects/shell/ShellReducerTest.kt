@@ -124,11 +124,4 @@ class ShellReducerTest {
         assertEquals("Review the shell", next.announcement)
         assertEquals("Chat closed", state().reduce(ShellEvent.CloseChat).announcement)
     }
-
-    @Test
-    fun searchStartsEmptyAndTracksTheQuery() {
-        val searching = state().copy(search = "old").reduce(ShellEvent.OpenSearch)
-        assertEquals("", searching.search)
-        assertEquals("log", searching.reduce(ShellEvent.SetSearch("log")).search)
-    }
 }

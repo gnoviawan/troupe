@@ -6,6 +6,16 @@ package dev.usetroupe.android.feature.hosts
  * A wiring unit replaces them with mapped session state; nothing here is reachable at runtime.
  */
 object HostsFakes {
+    private val archived = listOf(
+        HostRowUi(
+            id = "host-old-mini",
+            name = "old-mini",
+            status = HostStatusWord.Offline,
+            lastSeenLabel = "2w",
+            archived = true,
+        ),
+    )
+
     // --- Getting connected (flow A): Studio, Pixel 8, code 482913, login gn ---------
     private const val LOGIN = "gn"
     private const val STUDIO = "Studio"
