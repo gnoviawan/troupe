@@ -157,7 +157,10 @@ onFlowComplete:
     index: 1
 - tapOn: "Start a task"
 - eraseText: 30
-- tapOn: "All"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - runFlow:
     file: common/delete-chat.yaml
     env:

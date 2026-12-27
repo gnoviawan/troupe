@@ -202,7 +202,7 @@ object SearchModel {
     }
 
     private fun HomeChat.passes(filter: SearchFilter?): Boolean = archived == (filter == SearchFilter.Archived) && when (filter) {
-        SearchFilter.NeedsYou -> status == RowStatus.NeedsYou
+        SearchFilter.NeedsYou -> waits
         SearchFilter.Working -> status == RowStatus.Working
         SearchFilter.Unread -> unread
         SearchFilter.Archived, null -> true

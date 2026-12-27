@@ -60,4 +60,3 @@ appId: ${APP_ID}
     visible: "Search chats"
     timeout: 15000
 - waitForAnimationToEnd
-- tapOn: "All"

@@ -1,4 +1,6 @@
-# M5 lane 6: stop the server. Pass: the offline screen lists the cached chats (offline.png).
+# M5 lane 6: stop the server. Pass: Home keeps its chats and its composer, and the header says
+# the computer is offline (offline.png). A cold start with the server still down lists them too
+# (offline-cold.png).
 appId: ${APP_ID}
 onFlowComplete:
   # The server comes back even when a step fails, so later lanes find it up.
@@ -8,5 +10,15 @@ onFlowComplete:
         PATH_AND_QUERY: /server/start
 ---
 - runFlow: common/offline-with-cache.yaml
-- assertVisible: "(?s).*Seeded chat from the fixture.*"
+- assertVisible: "(?s).*Seeded chat from the fixture, .*"
+- assertVisible: "Sends when .* is back"
 - takeScreenshot: offline
+- launchApp:
+    appId: ${APP_ID}
+    stopApp: true
+- runFlow: common/home.yaml
+- extendedWaitUntil:
+    visible: "(?s).*Seeded chat from the fixture, .*"
+    timeout: 15000
+- runFlow: common/home-offline.yaml
+- takeScreenshot: offline-cold

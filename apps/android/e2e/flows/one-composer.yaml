@@ -111,7 +111,10 @@ appId: ${APP_ID}
 - pressKey: back
 - tapOn: "Close new chat"
 - runFlow: common/home.yaml
-- tapOn: "All"
+- runFlow:
+    file: common/show.yaml
+    env:
+      WHAT: All chats
 - runFlow:
     file: common/delete-chat.yaml
     env:
