@@ -49,15 +49,56 @@ object TroupeRadii {
     /** `rounded-2xl`: centred dialogs. */
     val Xxl: Dp = 16.dp
 
+    /** What floats: the composer dock, then a raised card. */
+    val Dock: Dp = 26.dp
+    val Card: Dp = 22.dp
+
+    /** What you press: a button and the track of a segment, the small button, a tile. */
+    val Button: Dp = 13.dp
+    val ButtonSmall: Dp = 11.dp
+    val Segment: Dp = 13.dp
+    val Tile: Dp = 10.dp
+
     val SmShape = RoundedCornerShape(Sm)
     val MdShape = RoundedCornerShape(Md)
     val LgShape = RoundedCornerShape(Lg)
     val XlShape = RoundedCornerShape(Xl)
     val XxlShape = RoundedCornerShape(Xxl)
+    val DockShape = RoundedCornerShape(Dock)
+    val CardShape = RoundedCornerShape(Card)
+    val ButtonShape = RoundedCornerShape(Button)
+    val ButtonSmallShape = RoundedCornerShape(ButtonSmall)
+    val SegmentShape = RoundedCornerShape(Segment)
+    val TileShape = RoundedCornerShape(Tile)
     val SheetShape = RoundedCornerShape(topStart = Sheet, topEnd = Sheet)
 
     /** `rounded-full`: icon buttons, the grab handle. */
     val Full = CircleShape
+}
+
+/** Where things sit on a phone page. Heights are minimums: they grow with the text size. */
+object TroupeLayout {
+    /** Every title, row and label of a page starts here. State marks hang in the gutter left of it. */
+    val TextEdge: Dp = 28.dp
+
+    /** A raised surface: 8 + 20 puts its text on the same 28dp line. */
+    val RaisedMargin: Dp = 8.dp
+    val RaisedInset: Dp = 20.dp
+
+    /** The text edge in a sheet. */
+    val SheetInset: Dp = 24.dp
+
+    /** The right side of a row, on a page and in a sheet. */
+    val RowEnd: Dp = 20.dp
+
+    val RowTwoLines: Dp = 58.dp
+    val RowOneLine: Dp = 44.dp
+    val SheetRow: Dp = 52.dp
+    val PageHeader: Dp = 56.dp
+    val PageHeaderTwoLines: Dp = 60.dp
+
+    /** The most a card's text takes before it scrolls. */
+    val CardScroll: Dp = 264.dp
 }
 
 /** Tap target floors (`DESIGN.md:21`, `ui/button.tsx:60`). */
