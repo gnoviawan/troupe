@@ -3,7 +3,9 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.model.SessionMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The table of `docs/api-contracts.md`, "Devices that may not approve". */
 class ModeReachTest {
@@ -39,6 +41,21 @@ class ModeReachTest {
     fun `a name that says nothing is not taken for one that asks`() {
         assertEquals(listOf(ModeReach.Unknown), of("somebody", "auto", "agent", "smart", "turbo", "code"))
         assertEquals(listOf(ModeReach.Unknown), of("goose", "turbo"))
+    }
+
+    @Test
+    fun `a mode that may do more than the one shown goes past it`() {
+        fun past(agent: String, real: String, shown: String) = goesPast("acp-registry:$agent", real, shown)
+        assertTrue(past("codex-acp", real = "agent-full-access", shown = "agent"))
+        assertTrue(past("somebody", real = "turbo", shown = "accept-edits"))
+        assertTrue(past("somebody", real = "yolo", shown = "turbo"))
+        assertTrue(past("somebody", real = "turbo", shown = "zoom"), "nobody knows which one does more")
+        assertTrue(past("opencode", real = "build", shown = "plan"))
+
+        assertFalse(past("codex-acp", real = "read-only", shown = "agent"))
+        assertFalse(past("somebody", real = "accept-edits", shown = "turbo"))
+        assertFalse(past("opencode", real = "plan", shown = "build"))
+        assertFalse(past("somebody", real = "yolo", shown = "bypass"), "one that never asks is not set for the user")
     }
 
     @Test

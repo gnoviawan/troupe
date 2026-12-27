@@ -768,6 +768,9 @@ class FakeWorkspace(
     /** The (folder, mode id) each [newChat] asked for; a null folder is the project's own. */
     val newChatPlaces = mutableListOf<Pair<String?, String?>>()
 
+    /** Whether the user picked the mode of each [newChat]. */
+    val newChatModesPicked = mutableListOf<Boolean>()
+
     /** The project's worktrees, over whatever the test answers; null is a computer without the routes. */
     override var worktrees: WorktreeApi? = null
 
@@ -796,6 +799,7 @@ class FakeWorkspace(
         modePicked: Boolean,
     ): NewChatResult {
         newChatPlaces += cwd to modeId
+        newChatModesPicked += modePicked
         newChats += project to draft
         newChatBlocks += blocks
         newChatPicks += modelId to effort

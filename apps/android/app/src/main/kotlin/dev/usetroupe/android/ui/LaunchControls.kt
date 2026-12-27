@@ -1,9 +1,7 @@
 package dev.usetroupe.android.ui
 
-import dev.usetroupe.android.core.data.domain.ModeReach
 import dev.usetroupe.android.core.data.domain.SessionControls
 import dev.usetroupe.android.core.data.domain.askingMode
-import dev.usetroupe.android.core.data.domain.modeReach
 import dev.usetroupe.android.core.data.session.LaunchPicks
 import dev.usetroupe.android.feature.chat.composer.ModelListState
 import dev.usetroupe.android.feature.chat.composer.ModelPickerState
@@ -50,13 +48,6 @@ internal fun SessionControls.with(picks: LaunchPicks): SessionControls {
 
 /** A mode that never asks is picked anew for every chat. */
 internal fun LaunchPicks.withoutRisk(): LaunchPicks = if (isRiskyMode(agentId, modeId)) copy(modeId = null) else this
-
-/**
- * The mode to set before the first turn, of the one [shown]. One that nobody picked is the agent's
- * own as this phone knew it last: it is set only when it asks, so an old list cannot loosen a chat.
- */
-internal fun LaunchPicks.modeToSet(shown: String?): String? =
-    shown?.takeIf { it.isNotEmpty() && (it == modeId || modeReach(agentId, it) == ModeReach.Asks) }
 
 /** What the agent said when it was asked what it offers. */
 internal sealed interface Ask {

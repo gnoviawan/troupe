@@ -53,6 +53,7 @@ class LauncherChoicesTest {
     private val sent = mutableListOf<HttpInvokeRequest>()
     /** Requests to make a worktree that get no answer. */
     private var createsLost = 0
+    private var defaultBase = "main"
     private var createReply = """{"success":true,"data":{"name":"fix-login","branch":"fix-login","path":"/src/troupe-web/.termul/worktrees/fix-login","headCommit":"c"}}"""
 
     /** troupe-web is on `dev`, with one worktree that a chat uses and one outside the project; billing-api is no repository. */
@@ -63,7 +64,7 @@ class LauncherChoicesTest {
             val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
             val body = when {
                 !web -> """{"success":false,"error":"Not a git repository.","code":"NOT_A_GIT_REPO"}"""
-                it.path == "/worktree/resolve-base-branch" -> """{"success":true,"data":{"defaultBase":"main","currentBranch":"dev","isDetached":false}}"""
+                it.path == "/worktree/resolve-base-branch" -> """{"success":true,"data":{"defaultBase":"$defaultBase","currentBranch":"dev","isDetached":false}}"""
                 it.path.startsWith("/worktree/branches") -> """{"success":true,"data":[{"name":"dev"},{"name":"main"},{"name":"next"}]}"""
                 it.path == "/worktree/list" ->
                     """{"success":true,"data":[{"name":"rate-limit","branch":"feat/rate-limit","path":"/src/troupe-web/.termul/worktrees/rate-limit"},{"name":"old","branch":"old","path":"/old","outsideProjectRoot":true}]}"""
@@ -323,12 +324,40 @@ class LauncherChoicesTest {
     }
 
     @Test
-    fun anAgentsOwnModeThatNeverAsksIsNotSentForTheUser() = runTest(main.dispatcher) {
-        ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to Fixtures.controls)
-        val vm = launcher()
-        assertEquals("Bypass", vm.state.value.mode?.chip)
-        on(vm, type, LauncherEvent.Launch)
-        assertEquals(null to null, ws.newChatPlaces.single())
+    fun aChatStartsWithTheModeShownAndWhetherItWasPicked() = runTest(main.dispatcher) {
+        val modes = SessionModeState("auto", listOf(SessionMode("default", "Default"), SessionMode("auto", "Auto"), SessionMode("bypassPermissions", "Bypass")))
+        for (own in listOf("auto", "bypassPermissions")) {
+            ws.agentCatalogs.value = mapOf(Fixtures.claude.configId to Fixtures.controls.copy(modes = modes.copy(currentModeId = own)))
+            val vm = launcher()
+            assertEquals(own, vm.state.value.mode?.id)
+            on(vm, type, LauncherEvent.Launch)
+            assertEquals(null to own, ws.newChatPlaces.last())
+            assertFalse(ws.newChatModesPicked.last())
+        }
+        on(launcher(), pick(ModelPickerEvent.SetOption("mode", "default")), type, LauncherEvent.Launch)
+        assertEquals(null to "default", ws.newChatPlaces.last())
+        assertTrue(ws.newChatModesPicked.last())
+    }
+
+    @Test
+    fun aKeptModeTheAgentNoLongerHasIsNoPick() = runTest(main.dispatcher) {
+        picks.save(ws.hostId, "p-web", LaunchPicks(Fixtures.claude.configId, modeId = "gone"))
+        ws.historyControls["c1"] = Fixtures.controls
+        on(launcher(), type, LauncherEvent.Launch)
+        assertEquals(null to "default", ws.newChatPlaces.single())
+        assertFalse(ws.newChatModesPicked.single())
+    }
+
+    @Test
+    fun aQuickChatOpenedBeforeTheComputerAnswersIsOfferedItsLastPicks() = runTest(main.dispatcher) {
+        picks.save(ws.hostId, null, LaunchPicks(Fixtures.claude.configId, modelId = "opus"))
+        ws.historyControls["c1"] = Fixtures.controls
+        val sessions = FakeSessions(ws).also { it.workspace.value = null }
+        val vm = launcher(sessions, projectId = null)
+        on(vm, type)
+        sessions.workspace.value = ws
+        runCurrent()
+        assertEquals("Opus 5.5" to "Fix the login", vm.state.value.modelLabel to vm.state.value.draft.text)
     }
 
     @Test
@@ -382,6 +411,66 @@ class LauncherChoicesTest {
         assertEquals("Fix the login", state.draft.text)
     }
 
+    /** Holds each start until its own gate opens; what a start then answers is [FakeWorkspace.newChatResult]. */
+    private fun gates(count: Int): List<CompletableDeferred<Unit>> {
+        val gates = List(count) { CompletableDeferred<Unit>() }
+        val waiting = ArrayDeque(gates)
+        ws.agentStart = { waiting.removeFirst().await() }
+        return gates
+    }
+
+    @Test
+    fun theFirstOfTwoStartsGetsItsWorktreeBackWithItsBypass() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val (first, second) = gates(3)
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, bypass, type, LauncherEvent.Launch, LauncherEvent.DraftChanged(ComposerDraft("Second")), LauncherEvent.Launch)
+        assertEquals("Ask" to "dev", vm.state.value.mode?.chip to vm.state.value.branchLabel)
+
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("Fix the login", vm.state.value.draft.text)
+        assertEquals("Bypass" to "fix-login", vm.state.value.mode?.chip to vm.state.value.branchLabel)
+
+        second.complete(Unit)
+        runCurrent()
+        assertEquals("the second one leaves the worktree alone", "fix-login", vm.state.value.branchLabel)
+        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals("/src/troupe-web/.termul/worktrees/fix-login" to "bypassPermissions", ws.newChatPlaces.last())
+        assertEquals(1, sent.count { it.path == "/worktree/create" })
+    }
+
+    @Test
+    fun aStartThatFailsAfterALaterOneStillGetsItsWorktreeBack() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val (first, second) = gates(2)
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, bypass, type, LauncherEvent.Launch, LauncherEvent.DraftChanged(ComposerDraft("Second")), LauncherEvent.Launch)
+        second.complete(Unit)
+        runCurrent()
+        first.complete(Unit)
+        runCurrent()
+        assertEquals("the yes was not for both messages", "Ask" to "fix-login", vm.state.value.mode?.chip to vm.state.value.branchLabel)
+    }
+
+    @Test
+    fun aBypassDoesNotComeBackForAnotherFolder() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        for (since in listOf(LauncherEvent.UseWorktree(elsewhere), LauncherEvent.UseProjectFolder)) {
+            val (start) = gates(1)
+            val vm = launcher()
+            on(vm, LauncherEvent.UseNewWorktree, bypass, type, LauncherEvent.Launch, since)
+            val picked = vm.state.value.branchLabel
+            start.complete(Unit)
+            runCurrent()
+            assertEquals("Fix the login", vm.state.value.draft.text)
+            assertEquals("Ask" to picked, vm.state.value.mode?.chip to vm.state.value.branchLabel)
+        }
+    }
+
     @Test
     fun aYesForAQuickChatIsNotForAnotherComputer() = runTest(main.dispatcher) {
         ws.historyControls["c1"] = Fixtures.controls
@@ -395,6 +484,26 @@ class LauncherChoicesTest {
         assertEquals("Ask", vm.state.value.mode?.chip)
         on(vm, type, LauncherEvent.Launch)
         assertEquals(null to "default", other.newChatPlaces.single())
+    }
+
+    @Test
+    fun aChatThatStartsNamesTheWorktreeItGot() = runTest(main.dispatcher) {
+        ws.agentStart = { CompletableDeferred<Unit>().await() }
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        val chat = vm.starts.value.values.single().chat
+        assertEquals("fix-login" to "/src/troupe-web/.termul/worktrees/fix-login", chat.worktreeBranch to chat.cwd)
+    }
+
+    @Test
+    fun retryAfterNoAnswerKeepsTheBaseItAskedWith() = runTest(main.dispatcher) {
+        createsLost = 3
+        val vm = launcher()
+        on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        defaultBase = "next"
+        on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals(1, sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] to it.bodyB64 }.distinct().size)
+        assertEquals(1, ws.newChats.size)
     }
 
     @Test

@@ -537,9 +537,10 @@ class ChatActions(
      * [Project.path]; the host tells a worktree chat by its folder (`web/ws/projects.rs`). A quick
      * chat ([project] null) omits `cwd` and lets the host pick a folder. A pre-picked [modelId],
      * [modeId] or [configOption] is applied after `create_session`, because all three are per
-     * session, and before the prompt. Without the picked mode nothing is sent and the chat goes
-     * again: the agent could otherwise do more, or less, than the user allowed. A mode that is only
-     * the shown default ([modePicked] false) is no loss with an agent that turns out to have none.
+     * session, and before the prompt. A mode that is only the shown default ([modePicked] false)
+     * comes from what this phone knew last, so it is set only when the agent starts in one that
+     * [goesPast] it. When the agent refuses the mode nothing is sent and the chat goes again: it
+     * could otherwise do more, or less, than the user allowed.
      * [turnId] is the caller's id for the first prompt, as in [submit].
      */
     suspend fun newChat(
@@ -578,11 +579,13 @@ class ChatActions(
         val offered = SessionControls(models = created.models, modes = created.modes, configOptions = created.configOptions.orEmpty())
         scope.launch { onAgentControls(entry.configId, offered) }
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
-        val mode = modeId?.takeIf { modePicked || !created.modes?.availableModes.isNullOrEmpty() }
-        val refusal = applyPicks(created.sessionId, agentId, modelId, mode, configOption)
+        val refusal = applyPicks(created.sessionId, agentId, modelId, configOption) { real ->
+            modeId?.takeIf { modePicked || (!real.isNullOrEmpty() && goesPast(entry.configId, real, shown = it)) }
+        }
         if (refusal != null) {
-            delete(created.sessionId)
-            return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to the mode you picked, so nothing was sent. $refusal".trim())
+            val left = if (delete(created.sessionId) is DeleteResult.Failed) " An empty chat stayed on the computer." else ""
+            val mode = if (modePicked) "the mode you picked" else "the mode shown"
+            return NewChatResult.Failed("mode_refused", "${entry.name} did not switch to $mode, so nothing was sent. $refusal".trim() + left)
         }
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
@@ -604,8 +607,9 @@ class ChatActions(
         )
         val session = reply.valueOrNull() ?: return AskResult.Failed(reply.failureCode(), reply.failureMessage())
         val controls = SessionControls(models = session.models, modes = session.modes, configOptions = session.configOptions.orEmpty())
+        // On the host's own scope: the session goes also when the launcher is left before this is done.
+        scope.launch { attempt(WsMethods.DisposeEphemeralSession, AgentSessionPayload(agentId, session.sessionId), CommandId(idFactory())) }
         onAgentControls(entry.configId, controls)
-        attempt(WsMethods.DisposeEphemeralSession, AgentSessionPayload(agentId, session.sessionId), CommandId(idFactory()))
         return AskResult.Offered(controls)
     }
 
@@ -678,17 +682,22 @@ class ChatActions(
         return ReopenResult.Reopened(agentId, method, launch)
     }
 
-    /** Applies the picks to a new session. Why the mode was not set, when it was not; the other two may fail without harm. */
+    /**
+     * Applies the picks to a new session; [modeFor] says which mode to set, if any, on one that runs
+     * in the given mode. Why the mode was not set, when it was not; the other two may fail without harm.
+     */
     private suspend fun applyPicks(
         chatId: SessionId,
         agentId: AgentId,
         modelId: String?,
-        modeId: String?,
         configOption: Pair<String, JsonPrimitive>?,
+        modeFor: (real: String?) -> String?,
     ): String? {
         val controls = picker.controlsFor(chatId)
         if (modelId != null && controls.value.accepts(modelId)) picker.setModel(chatId, agentId, modelId)
-        if (modeId != null && modeId != controls.value.currentModeId) {
+        val real = controls.value.currentModeId
+        val modeId = modeFor(real)
+        if (modeId != null && modeId != real) {
             val set = picker.setMode(chatId, agentId, modeId)
             if (set is ControlResult.Failed) return set.message.orEmpty()
         }
