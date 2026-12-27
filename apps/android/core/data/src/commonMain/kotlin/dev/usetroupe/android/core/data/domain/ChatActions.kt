@@ -542,7 +542,13 @@ class ChatActions(
             openings[chat.id]?.takeIf { it.isActive }
                 ?: scope.async { startAgentFor(chat, entry) }.also { openings[chat.id] = it }
         }
-        return opening.await()
+        return try {
+            opening.await()
+        } catch (e: CancellationException) {
+            // The reopen ended with its computer; a caller that still waits gets its message back.
+            currentCoroutineContext().ensureActive()
+            ReopenResult.Failed(null, "The computer did not answer.")
+        }
     }
 
     /** Waits for a reopen of [chatId] that already runs. */

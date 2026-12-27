@@ -32,7 +32,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -512,6 +515,20 @@ class ChatActionsTest : PlatformTest() {
         assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Load), result)
         assertEquals(1, link.callsOf(WsRequestType.LoadSession).size)
         assertTrue(link.callsOf(WsRequestType.ResumeSession).isEmpty())
+    }
+
+    @Test
+    fun `a reopen that ends with its computer tells the one who waits`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        link.hold(WsRequestType.SpawnAgent)
+        val computer = CoroutineScope(coroutineContext + Job())
+        val actions = ChatActions(link, AgentsRepository(link, computer), PickerRepository(link, computer), computer)
+
+        val waiting = async { actions.openChat(chatRow(), entry) }
+        computer.cancel()
+
+        assertEquals(ReopenResult.Failed(null, "The computer did not answer."), waiting.await())
     }
 
     @Test
