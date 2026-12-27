@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.composer.wireBlocksToDisplay
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.ChunkRole
@@ -80,16 +81,18 @@ object TranscriptFold {
                 val key = event.turnId?.let { "turn:${it.value}" } ?: "user:seq-$seq"
                 if (items.none { it.key == key }) {
                     closeStreams(items)
-                    val blocks = SwitchChain.displayBlocks(event.content)
+                    val draft = SwitchChain.displayBlocks(event.content)
+                    val shown = wireBlocksToDisplay(draft)
                     items.add(
                         TranscriptItem.UserMessage(
                             key = key,
                             seq = seq,
                             turnId = event.turnId,
-                            blocks = blocks,
-                            text = blocks.blockText(),
+                            blocks = shown.blocks,
+                            text = shown.text,
                             atMs = atMs,
-                            handoffBoundary = blocks.isEmpty() && event.content.isNotEmpty(),
+                            handoffBoundary = draft.isEmpty() && event.content.isNotEmpty(),
+                            skillPaths = shown.skillPaths,
                         ),
                     )
                 }
@@ -307,6 +310,13 @@ object TranscriptFold {
         return model.copy(restoredPermissions = cards).recompute()
     }
 
+    /** Drops the waiting cards that are not [listed]: they ended unseen, and the log does not carry that. */
+    fun dropSettledPermissions(model: TranscriptModel, listed: List<SessionEvent.PermissionRequested>): TranscriptModel {
+        val waiting = listed.mapTo(HashSet()) { it.requestId }
+        val kept = model.items.filterNot { it is TranscriptItem.Permission && it.answeredBy == null && it.card.requestId !in waiting }
+        return if (kept.size == model.items.size) model else model.copy(items = kept).recompute()
+    }
+
     private fun permissionCard(event: SessionEvent.PermissionRequested, seq: Long) = PermissionCard(
         requestId = event.requestId,
         sessionId = event.sessionId,
@@ -431,15 +441,19 @@ object TranscriptFold {
         for (message in payload.messages) {
             val key = message.id.ifBlank { "${message.role.value}:${message.seq}" }
             val item = when (message.role) {
-                ChunkRole.User -> TranscriptItem.UserMessage(
-                    key = key,
-                    seq = message.seq,
-                    turnId = message.id.removePrefix("turn:").takeIf { message.id.startsWith("turn:") }?.let(::TurnId),
-                    blocks = message.blocks,
-                    text = message.blocks.blockText(),
-                    atMs = message.timestamp,
-                    handoffBoundary = message.handoffBoundary,
-                )
+                ChunkRole.User -> {
+                    val shown = wireBlocksToDisplay(message.blocks)
+                    TranscriptItem.UserMessage(
+                        key = key,
+                        seq = message.seq,
+                        turnId = message.id.removePrefix("turn:").takeIf { message.id.startsWith("turn:") }?.let(::TurnId),
+                        blocks = shown.blocks,
+                        text = shown.text,
+                        atMs = message.timestamp,
+                        handoffBoundary = message.handoffBoundary,
+                        skillPaths = shown.skillPaths,
+                    )
+                }
                 ChunkRole.Thought -> TranscriptItem.Thought(
                     key = key,
                     seq = message.seq,
@@ -548,16 +562,18 @@ object TranscriptFold {
         val role = event.role
         if (role == ChunkRole.User) {
             val key = event.messageId?.let { "chunk-user:$it" } ?: "chunk-user:$seq"
-            if (items.none { it.key == key }) {
+            val shown = wireBlocksToDisplay(listOf(event.content))
+            if (shown.blocks.isNotEmpty() && items.none { it.key == key }) {
                 closeStreams(items)
                 items.add(
                     TranscriptItem.UserMessage(
                         key = key,
                         seq = seq,
                         turnId = null,
-                        blocks = listOf(event.content),
-                        text = text,
+                        blocks = shown.blocks,
+                        text = shown.text,
                         atMs = atMs,
+                        skillPaths = shown.skillPaths,
                     ),
                 )
             }
@@ -777,7 +793,7 @@ object TranscriptFold {
     }
 
     /** The visible text of a block list: text blocks joined, no reasoning, no images. */
-    internal fun List<ContentBlock>.blockText(): String = mapNotNull { block ->
+    private fun List<ContentBlock>.blockText(): String = mapNotNull { block ->
         when (block) {
             is ContentBlock.Text -> block.text
             is ContentBlock.ResourceLink -> block.title ?: block.name

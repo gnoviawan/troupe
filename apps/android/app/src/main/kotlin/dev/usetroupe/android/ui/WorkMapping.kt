@@ -156,6 +156,7 @@ object WorkMapping {
                             key = item.key,
                             messageId = user?.turnId?.value ?: item.key,
                             text = user?.text ?: agentText(item.message),
+                            attachments = user?.attachments.orEmpty(),
                         )
                     }
                     MessageRole.Agent -> {

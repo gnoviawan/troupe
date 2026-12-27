@@ -193,6 +193,14 @@ class ComposerAssistTest {
     }
 
     @Test
+    fun `an attachment opens and closes and leaves the draft alone`() {
+        var state = MenuFakes.attachments.reduce(ComposerEvent.Assist(AssistEvent.OpenAttachment("a1")))
+        assertEquals("a1", state.assist.local.openAttachment)
+        state = state.reduce(ComposerEvent.Assist(AssistEvent.CloseAttachment))
+        assertEquals(MenuFakes.attachments, state)
+    }
+
+    @Test
     fun `a refused pick shows its reason until the next edit`() {
         var state = MenuFakes.slashMenu.reduce(ComposerEvent.Assist(AssistEvent.Refused("too big")))
         assertEquals("too big", state.assist.local.notice)

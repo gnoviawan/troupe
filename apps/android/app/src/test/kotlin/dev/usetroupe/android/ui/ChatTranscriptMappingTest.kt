@@ -1,5 +1,6 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.domain.SwitchMarker
 import dev.usetroupe.android.core.data.domain.TranscriptItem
 import dev.usetroupe.android.core.data.domain.TranscriptModel
@@ -113,6 +114,18 @@ class ChatTranscriptMappingTest {
         assertFalse(map(unanswered).rows.filterIsInstance<TranscriptRow.Assistant>().any { it.retryOffered })
         // That unanswered prompt offers "Retry from here" itself; the earlier prompt does not.
         assertEquals(listOf(false, true), map(unanswered).rows.filterIsInstance<TranscriptRow.User>().map { it.retryOffered })
+    }
+
+    @Test
+    fun aPhotoWithNoWordsIsItsOwnRowAndCanBeRetried() {
+        val photo = ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg")
+        val alone = TranscriptItem.UserMessage("turn:t2", 3, TurnId("t2"), listOf(photo), "")
+        val rows = map(settled.copy(items = settled.items + alone, completedTurns = setOf(TurnId("t1"), TurnId("t2")))).rows
+        val row = rows.last() as TranscriptRow.User
+        assertEquals("", row.text)
+        assertTrue(row.attachments.single() is SentAttachment.Image)
+        assertTrue(row.retryOffered)
+        assertEquals(emptyList<SentAttachment>(), rows.filterIsInstance<TranscriptRow.User>().first().attachments)
     }
 
     @Test

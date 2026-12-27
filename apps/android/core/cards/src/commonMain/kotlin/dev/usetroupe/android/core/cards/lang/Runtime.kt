@@ -57,7 +57,14 @@ internal class Runtime(
     override fun result(name: String): CardValue {
         results[name]?.let { return it }
         val query = program.queries[name]
-        if (query != null) return saved[name] ?: query.defaults?.let { eval(it) } ?: CardValue.Null
+        return if (query != null) saved[name] ?: default(query) else written(name)
+    }
+
+    /** What [query] shows before its answer. That may read another query, or itself. */
+    private fun default(query: Query): CardValue =
+        budget.nested(CardValue.Null) { if (query.defaults == null) CardValue.Null else eval(query.defaults) }
+
+    private fun written(name: String): CardValue {
         if (name !in program.mutations) return CardValue.Null
         val write = writes[name]
         val status = when (write) {

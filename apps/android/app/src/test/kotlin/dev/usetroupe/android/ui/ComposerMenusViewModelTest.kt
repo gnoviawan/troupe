@@ -255,6 +255,14 @@ class ComposerMenusViewModelTest {
         transcript("c1", transcriptOf("c1").value.copy(items = listOf(user)))
     }
 
+    private val photo = ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg")
+
+    private fun FakeWorkspace.saysWithPhoto(display: String, skillPaths: Map<String, String> = emptyMap()) {
+        val blocks = listOf(ContentBlock.Text(display), photo)
+        val user = TranscriptItem.UserMessage("turn:t9", 90, TurnId("t9"), blocks, display, skillPaths = skillPaths)
+        transcript("c1", transcriptOf("c1").value.copy(items = listOf(user)))
+    }
+
     private fun text(value: String): List<ContentBlock> = listOf(ContentBlock.Text(value))
 
     @Test
@@ -267,6 +275,46 @@ class ComposerMenusViewModelTest {
         vm.onComposer(ComposerEvent.Send)
         runCurrent()
         assertEquals(PromptBlocks(text("/review the diff"), text("$command the diff")), ws.submittedBlocks.single())
+    }
+
+    @Test
+    fun editBringsThePhotoBackAndSendsItAgain() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            live("c1")
+            saysWithPhoto("what is this")
+        }
+        val vm = openChat(ws)
+        vm.onTranscript(TranscriptEvent.Edit("t9", "what is this"))
+        runCurrent()
+        assertTrue(vm.composer.value.draft.attachments.single() is PendingAttachment.Image)
+        vm.onComposer(ComposerEvent.DraftChanged(vm.composer.value.draft.withText("and what is that")))
+        vm.onComposer(ComposerEvent.Send)
+        runCurrent()
+        assertEquals(PromptBlocks(text("and what is that") + photo), ws.submittedBlocks.single())
+    }
+
+    @Test
+    fun retrySendsThePhotoAndTheSkillOfAPromptAnotherAppSent() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply {
+            live("c1")
+            saysWithPhoto("$skillPill now", skillPaths = mapOf("bmad-build" to skill.path))
+        }
+        val vm = openChat(ws)
+        vm.onTranscript(TranscriptEvent.Retry("t9"))
+        runCurrent()
+        val sent = ws.submittedBlocks.single()!!
+        assertEquals(text("# Agent Skills\n\nbmad-build: ${skill.path}\n\n---\n\n(bmad-build) now") + photo, sent.wire)
+        assertEquals(text("$skillPill now") + photo, sent.display)
+    }
+
+    @Test
+    fun aQueuedPhotoSaysSo() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace().apply { live("c1") }
+        val vm = openChat(ws)
+        (ws.prompt(SessionId("c1")) as MutableStateFlow<PromptState>).value =
+            PromptState(running = true, queued = listOf(QueuedPrompt("q1", "", 1, PromptBlocks(listOf(photo)))))
+        runCurrent()
+        assertEquals("Photo", vm.composer.value.queue.single().summary)
     }
 
     @Test

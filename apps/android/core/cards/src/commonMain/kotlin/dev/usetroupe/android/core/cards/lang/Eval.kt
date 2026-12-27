@@ -71,17 +71,34 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
         is Node.State -> host.state(node.name)
         is Node.Ref -> resolve(node.name)
         is Node.Result -> resolve(node.name)
-        is Node.Items -> budget.hold(CardValue.Items(node.items.map { eval(it, draws = false) }))
-        is Node.Fields -> budget.hold(CardValue.Fields(node.entries.associate { it.name to eval(it.node, draws = false) }))
+        is Node.Items -> budget.hold(CardValue.Items(all(node.items)))
+        is Node.Fields -> budget.hold(CardValue.Fields(byName(node.entries)))
         is Node.Call -> call(node, draws)
         is Node.Bin -> binary(node)
         is Node.Not -> CardValue.Bool(!truthy(eval(node.value, draws = false)))
         is Node.Neg -> CardValue.Num(-toNumber(eval(node.value, draws = false)))
-        is Node.Cond -> eval(if (truthy(eval(node.test, draws = false))) node.then else node.other, draws = false)
-        is Node.Member -> eval(node.target, draws = false).let { if (budget.work(it.count)) member(it, node.field) else CardValue.Null }
+        is Node.Cond -> eval(picked(node), draws = false)
+        is Node.Member -> memberOf(eval(node.target, draws = false), node.field)
         is Node.Index -> index(eval(node.target, draws = false), eval(node.index, draws = false))
         is Node.Assign -> CardValue.Bind(node.name)
     }
+
+    private fun all(nodes: List<Node>): List<CardValue> {
+        val out = ArrayList<CardValue>(nodes.size)
+        for (node in nodes) out += eval(node, draws = false)
+        return out
+    }
+
+    private fun byName(entries: List<Arg>): Map<String, CardValue> {
+        val out = LinkedHashMap<String, CardValue>()
+        for (entry in entries) out[entry.name] = eval(entry.node, draws = false)
+        return out
+    }
+
+    private fun picked(node: Node.Cond): Node = if (truthy(eval(node.test, draws = false))) node.then else node.other
+
+    private fun memberOf(value: CardValue, field: String): CardValue =
+        if (budget.work(value.count)) member(value, field) else CardValue.Null
 
     private fun binary(node: Node.Bin): CardValue {
         val left = eval(node.left, draws = false)
@@ -90,17 +107,20 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
             Op.Or -> return if (truthy(left)) left else eval(node.right, draws = false)
             else -> {}
         }
-        val right = eval(node.right, draws = false)
-        if (node.op == Op.Eq || node.op == Op.Ne) {
+        return binary(node.op, left, eval(node.right, draws = false))
+    }
+
+    private fun binary(op: Op, left: CardValue, right: CardValue): CardValue {
+        if (op == Op.Eq || op == Op.Ne) {
             if (!budget.work(left.weight) || !budget.work(right.weight)) return CardValue.Null
-            return CardValue.Bool(looseEquals(left, right) == (node.op == Op.Eq))
+            return CardValue.Bool(looseEquals(left, right) == (op == Op.Eq))
         }
-        if (node.op == Op.Add && (left is CardValue.Text || right is CardValue.Text)) {
+        if (op == Op.Add && (left is CardValue.Text || right is CardValue.Text)) {
             return budget.hold(CardValue.Text(text(left) + text(right)))
         }
         val a = toNumber(left)
         val b = toNumber(right)
-        return when (node.op) {
+        return when (op) {
             Op.Add -> CardValue.Num(a + b)
             Op.Sub -> CardValue.Num(a - b)
             Op.Mul -> CardValue.Num(a * b)
@@ -118,10 +138,8 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
         if (value == null || value == CardValue.Null || !budget.work(value.weight)) "" else jsText(value)
 
     /** The args of a built-in by name. */
-    private fun args(call: Node.Call, params: List<Param>): Map<String, CardValue> {
-        val named = call.named ?: params.zip(call.args) { param, arg -> Arg(param.name, arg) }
-        return named.associate { it.name to eval(it.node, draws = false) }
-    }
+    private fun args(call: Node.Call, params: List<Param>): Map<String, CardValue> =
+        byName(call.named ?: params.zip(call.args) { param, arg -> Arg(param.name, arg) })
 
     private fun call(call: Node.Call, draws: Boolean): CardValue {
         val def = library.call(call.name)
@@ -140,32 +158,39 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
         if (!budget.work(ELEMENT_WORK)) return CardValue.Null
         val component = library.component(call.name)
         val props = LinkedHashMap<String, CardValue>()
-        for ((name, node) in named) {
-            val value = when {
-                node !is Node.State -> eval(node, draws)
-                !draws -> CardValue.Unresolved(node)
-                component?.byName?.get(name)?.bindable == true -> CardValue.Bind(node.name)
-                else -> host.state(node.name)
-            }
-            props[name] = if (draws) drawn(value) else value
+        for (arg in named) {
+            val value = if (arg.node is Node.State) stateProp(component, arg.name, arg.node, draws) else eval(arg.node, draws)
+            props[arg.name] = if (draws) drawn(value) else value
         }
         return CardElement(call.name, props, dynamic = true)
+    }
+
+    private fun stateProp(component: Component?, prop: String, state: Node.State, draws: Boolean): CardValue = when {
+        !draws -> CardValue.Unresolved(state)
+        component?.byName?.get(prop)?.bindable == true -> CardValue.Bind(state.name)
+        else -> host.state(state.name)
     }
 
     /** [value] with the components it is or lists worked out. */
     private fun drawn(value: CardValue): CardValue = when (value) {
         is CardElement -> element(value)
         is CardValue.Items ->
-            if (value.items.any { it is CardElement }) {
-                CardValue.Items(value.items.map { if (it is CardElement) element(it) else it })
-            } else {
-                value
-            }
+            if (value.items.any { it is CardElement }) drawnItems(value.items) else value
         else -> value
     }
 
+    private fun drawnItems(items: List<CardValue>): CardValue {
+        val out = ArrayList<CardValue>(items.size)
+        for (item in items) out += if (item is CardElement) element(item) else item
+        return CardValue.Items(out)
+    }
+
     private fun function(call: Node.Call, def: CallDef): CardValue {
-        val given = libraryArgs(call, def) ?: return CardValue.Null
+        val given = libraryArgs(args(call, def.params), def) ?: return CardValue.Null
+        return function(def, given)
+    }
+
+    private fun function(def: CallDef, given: Map<String, CardValue>): CardValue {
         val args = checked(CardValue.Fields(given), def.paramsSchema, def.name, "") as? CardValue.Fields ?: return CardValue.Null
         if (!budget.work(FUNCTION_WORK)) return CardValue.Null
         val result = try {
@@ -175,12 +200,17 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
             report("@${def.name} threw: ${fault.message}")
             return CardValue.Null
         }
+        if (!budget.work(result.count * RESULT_WORK)) return CardValue.Null
         return budget.hold(checked(result, def.returns, def.name, "/returns") ?: CardValue.Null)
     }
 
     /** An action of the library as one step. Any arg that is not valid leaves no step. */
     private fun custom(call: Node.Call, def: CallDef): CardValue {
-        val given = libraryArgs(call, def) ?: return CardPlan(emptyList())
+        val given = libraryArgs(args(call, def.params), def) ?: return CardPlan(emptyList())
+        return custom(def, given)
+    }
+
+    private fun custom(def: CallDef, given: Map<String, CardValue>): CardValue {
         val report = Report()
         val args = CardValue.Fields(given)
         val checked = def.paramsSchema?.let { check(args, it, def.name, "", library, report) } ?: Checked.Same
@@ -190,10 +220,10 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
     }
 
     /** Every arg by name. One that is null is left out, so that its default holds. Null when a required one is missing. */
-    private fun libraryArgs(call: Node.Call, def: CallDef): Map<String, CardValue>? {
+    private fun libraryArgs(given: Map<String, CardValue>, def: CallDef): Map<String, CardValue>? {
         val schema = def.paramsSchema
         val required = schema?.required.orEmpty()
-        val args = args(call, def.params).filter { (name, value) -> value != CardValue.Null || name in required }
+        val args = given.filter { (name, value) -> value != CardValue.Null || name in required }
         val missing = required.any { (args[it] ?: CardValue.Null) == CardValue.Null && schema?.properties?.get(it)?.default == null }
         return args.takeUnless { missing }
     }
@@ -218,14 +248,8 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
     /** A built-in action as a plan. One that is not whole is an empty plan. */
     private fun action(call: Node.Call, def: CallDef): CardValue {
         val step = when (call.name) {
-            "Action" -> {
-                val list = call.args.firstOrNull()?.let { eval(it, draws = false) }
-                return CardPlan((list as? CardValue.Items)?.items.orEmpty().flatMap { (it as? CardPlan)?.steps.orEmpty() })
-            }
-            "ToAssistant" -> {
-                val args = args(call, def.params)
-                CardStep.ToAssistant(text(args["message"]), args["context"]?.takeUnless { it == CardValue.Null })
-            }
+            "Action" -> return CardPlan(stepsOf(call.args.firstOrNull()?.let { eval(it, draws = false) }))
+            "ToAssistant" -> toAssistant(args(call, def.params))
             "OpenUrl" -> CardStep.OpenUrl(text(args(call, def.params)["url"]))
             "Run" -> (call.args.firstOrNull() as? Node.Result)?.let { CardStep.Run(it.name, it.mutation) }
             "Set" -> (call.args.firstOrNull() as? Node.State)?.let { target ->
@@ -236,23 +260,32 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
         return CardPlan(listOfNotNull(step))
     }
 
+    private fun stepsOf(list: CardValue?): List<CardStep> =
+        (list as? CardValue.Items)?.items.orEmpty().flatMap { (it as? CardPlan)?.steps.orEmpty() }
+
+    private fun toAssistant(args: Map<String, CardValue>): CardStep =
+        CardStep.ToAssistant(text(args["message"]), args["context"]?.takeUnless { it == CardValue.Null })
+
     /** `@Each(array, var, template)`: the item is put in the template first, so that an action in it keeps its own. */
     private fun each(args: List<Node>, draws: Boolean): CardValue {
         val none = CardValue.Items(emptyList())
         if (args.size < 3) return none
         val items = (eval(args[0], draws = false) as? CardValue.Items)?.items ?: return none
         val name = loopVariable(args[1]) ?: return none
-        var size = 0
-        args[2].walk { size++ }
+        val size = args[2].size()
         val out = ArrayList<CardValue>()
         for (item in items) {
             if (!budget.work(size)) break
-            locals += name to item
-            val value = eval(args[2].with(name, item), draws)
-            locals.removeAt(locals.lastIndex)
-            out += if (draws && value is CardElement) element(value) else value
+            out += one(args[2].with(name, item), name, item, draws)
         }
         return budget.hold(CardValue.Items(out))
+    }
+
+    private fun one(template: Node, name: String, item: CardValue, draws: Boolean): CardValue {
+        locals += name to item
+        val value = eval(template, draws)
+        locals.removeAt(locals.lastIndex)
+        return if (draws && value is CardElement) element(value) else value
     }
 
     /** [element] with its props worked out: a control's `$name` stays bound, the rest is plain. */
@@ -262,34 +295,45 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
         val outer = this.element
         val outerProp = prop
         this.element = element
-        val props = element.props.mapValues { (name, value) ->
+        val props = LinkedHashMap<String, CardValue>()
+        for (name in element.props.keys) {
             prop = name
-            prop(value, component?.byName?.get(name)?.bindable == true)
+            props[name] = prop(element.props.getValue(name), component?.byName?.get(name)?.bindable == true)
         }
         this.element = outer
         prop = outerProp
         return element.copy(props = props)
     }
 
-    private fun prop(value: CardValue, bindable: Boolean): CardValue = budget.nested(CardValue.Null) {
-        when (value) {
-            is CardValue.Bind -> if (bindable) value else host.state(value.name)
-            is CardValue.Unresolved -> {
-                val node = value.node
-                if (bindable && node is Node.State) {
-                    CardValue.Bind(node.name)
-                } else {
-                    when (val result = eval(node, draws = true)) {
-                        is CardValue.Bind -> if (bindable) result else host.state(result.name)
-                        else -> drawn(result)
-                    }
-                }
+    private fun prop(value: CardValue, bindable: Boolean): CardValue =
+        budget.nested(CardValue.Null) { propIn(value, bindable) }
+
+    private fun propIn(value: CardValue, bindable: Boolean): CardValue = when (value) {
+        is CardValue.Bind -> if (bindable) value else host.state(value.name)
+        is CardValue.Unresolved -> if (bindable && value.node is Node.State) {
+            CardValue.Bind(value.node.name)
+        } else {
+            when (val result = eval(value.node, draws = true)) {
+                is CardValue.Bind -> if (bindable) result else host.state(result.name)
+                else -> drawn(result)
             }
-            is CardValue.Items -> if (settled(value)) value else CardValue.Items(value.items.map { prop(it, bindable) })
-            is CardElement -> element(value)
-            is CardValue.Fields -> if (settled(value)) value else CardValue.Fields(value.fields.mapValues { prop(it.value, bindable) })
-            else -> value
         }
+        is CardValue.Items -> if (settled(value)) value else itemProps(value.items, bindable)
+        is CardElement -> element(value)
+        is CardValue.Fields -> if (settled(value)) value else fieldProps(value.fields, bindable)
+        else -> value
+    }
+
+    private fun itemProps(items: List<CardValue>, bindable: Boolean): CardValue {
+        val out = ArrayList<CardValue>(items.size)
+        for (item in items) out += prop(item, bindable)
+        return CardValue.Items(out)
+    }
+
+    private fun fieldProps(fields: Map<String, CardValue>, bindable: Boolean): CardValue {
+        val out = LinkedHashMap<String, CardValue>()
+        for (name in fields.keys) out[name] = prop(fields.getValue(name), bindable)
+        return CardValue.Fields(out)
     }
 
     /** Whether nothing in the value is left to work out, as in most data. */
@@ -299,6 +343,9 @@ internal class Eval(val library: Library, private val host: Host, val budget: Bu
 /** What any call of a function costs of the budget, and what one without an answer costs on top. */
 private const val FUNCTION_WORK = 10
 private const val FAULT_WORK = 500
+
+/** What each item that a function makes costs. It keeps all that one card can make near 50 MB. */
+private const val RESULT_WORK = 8
 
 private val CardValue.count: Int get() = (this as? CardValue.Items)?.items?.size ?: 1
 
@@ -350,14 +397,11 @@ private fun Node.with(name: String, value: CardValue): Node = when (this) {
         is Node.Fields -> inner.entries.firstOrNull { it.name == field }?.node ?: Node.Member(inner, field)
         else -> Node.Member(inner, field)
     }
-    is Node.Index -> Node.Index(target.with(name, value), index.with(name, value))
-    is Node.Bin -> Node.Bin(op, left.with(name, value), right.with(name, value))
-    is Node.Not -> Node.Not(this.value.with(name, value))
-    is Node.Neg -> Node.Neg(this.value.with(name, value))
-    is Node.Cond -> Node.Cond(test.with(name, value), then.with(name, value), other.with(name, value))
-    is Node.Items -> Node.Items(items.map { it.with(name, value) })
-    is Node.Fields -> Node.Fields(entries.map { Arg(it.name, it.node.with(name, value)) })
-    is Node.Call -> copy(args = args.map { it.with(name, value) }, named = named?.map { Arg(it.name, it.node.with(name, value)) })
-    is Node.Assign -> Node.Assign(this.name, this.value.with(name, value))
-    else -> this
+    else -> mapped { it.with(name, value) }
+}
+
+private fun Node.size(): Int {
+    var size = 0
+    walk { size++ }
+    return size
 }

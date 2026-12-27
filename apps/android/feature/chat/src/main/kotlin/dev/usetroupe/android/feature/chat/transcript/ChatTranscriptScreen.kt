@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheetLayer
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheets
@@ -45,8 +44,8 @@ import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MdTable
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableGrid
 import dev.usetroupe.android.feature.chat.transcript.markdown.TableToolbar
-import dev.usetroupe.android.feature.chat.transcript.media.MediaLightbox
-import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
+import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
+import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
 
 /**
  * The chat transcript (`AgentChatPanel` + `ChatTimelineStage` on the phone): the restore states,
@@ -73,9 +72,9 @@ fun ChatTranscriptScreen(
     var selectingKey by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingLink by remember { mutableStateOf<String?>(null) }
     var fullscreenTable by remember { mutableStateOf<MdTable?>(null) }
-    var lightbox by remember { mutableStateOf<LightboxTarget?>(null) }
+    var preview by remember { mutableStateOf<AttachmentPreview?>(null) }
 
-    BackHandler(enabled = selectingKey != null && menuTarget == null && fullscreenTable == null && pendingLink == null && lightbox == null) {
+    BackHandler(enabled = selectingKey != null && menuTarget == null && fullscreenTable == null && pendingLink == null && preview == null) {
         selectingKey = null
     }
 
@@ -84,7 +83,7 @@ fun ChatTranscriptScreen(
             onCopy = { onEvent(TranscriptEvent.Copy(it)) },
             onExternalLink = { pendingLink = it },
             onFilePath = { path, line -> onEvent(TranscriptEvent.OpenFilePath(path, line)) },
-            onMedia = { items, index -> lightbox = LightboxTarget(items, index) },
+            onMedia = { items, index -> preview = AttachmentPreview.Media(items, index) },
             onFullscreenTable = { fullscreenTable = it },
         )
     }
@@ -93,6 +92,7 @@ fun ChatTranscriptScreen(
         MessageCallbacks(
             onEvent = onEvent,
             openSheet = { menuTarget = MenuTarget(it, positions[it.key]) },
+            openAttachment = { preview = it },
             exitSelect = { selectingKey = null },
             positions = positions,
         )
@@ -151,19 +151,12 @@ fun ChatTranscriptScreen(
                 FullscreenTable(table, onExit = { fullscreenTable = null })
             }
 
-            SheetHost(lightbox) { target ->
-                val motion = rememberMenuMotion(visible = true)
-                AboveHeader {
-                    MediaLightbox(
-                        items = target.items,
-                        startIndex = target.index,
-                        onDismiss = { lightbox = null },
-                        onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
-                        onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
-                        motion = motion,
-                    )
-                }
-            }
+            AttachmentPreviewHost(
+                preview = preview,
+                onDismiss = { preview = null },
+                onSave = { onEvent(TranscriptEvent.SaveMedia(it)) },
+                onShare = { onEvent(TranscriptEvent.ShareMedia(it)) },
+            )
 
             // Under the link question, which a link in one of them asks.
             CardSheetLayer(cardSheets)
@@ -258,6 +251,3 @@ private fun FullscreenTable(table: MdTable, onExit: () -> Unit) {
         }
     }
 }
-
-/** The lightbox's items (`lightboxItems` of one media run) and the one it opened on. */
-private data class LightboxTarget(val items: List<ReplyMediaItem>, val index: Int)

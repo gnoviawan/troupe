@@ -1,11 +1,17 @@
 package dev.usetroupe.android.core.cards.lang
 
 import dev.usetroupe.android.core.cards.CardPage
+import dev.usetroupe.android.core.cards.CardReply
 import dev.usetroupe.android.core.cards.CardView
+import dev.usetroupe.android.core.cards.all
+import dev.usetroupe.android.core.cards.json
 import dev.usetroupe.android.core.cards.onSmallStack
 import dev.usetroupe.android.core.cards.readFixture
 import dev.usetroupe.android.core.cards.shown
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -60,12 +66,59 @@ class HostileProgramTest {
         assertCut("too-deep", "root = Col([Text(\"\" + s0)])\n" + (0 until 2_000).joinToString("\n") { "s$it = s${it + 1} + 1" })
     }
 
+    /** Each level needs stack in the parser, the evaluator and where a card is stored, and most on iOS. */
+    @Test
+    fun whatever_nests_fits_the_stack_of_a_phones_thread() {
+        val links = listOf<Pair<String, String>>(
+            "" to "", "[" to "]", "{a: " to "}", "Col([" to "])", "Col(@Each([1], \"a\", " to "))", "@Each([1], \"a\", " to ")", "@Abs(" to ")",
+            "@Append([], " to ")", "@Sum([" to "])", "1 + " to "", "!" to "", "\$x ? 1 : " to "", "@ToAssistant(\"a\", {a: Action([" to "])})",
+        )
+        var programs = 0
+        for ((open, close) in links) {
+            val names = (0 until 200).joinToString("\n") { "s$it = ${open}s${it + 1}$close" } + "\ns200 = 1"
+            val inline = open.repeat(62) + "1" + close.repeat(62)
+            for ((value, rest) in listOf("s0" to names, inline to "")) for (program in listOf(
+                "root = Col([$value, Text(\"\" + $value)])",
+                "\$v = $value\nroot = Col([\$v, Text(\"\" + \$v)])",
+                "q = Query(\"t\", {a: $value}, $value)\nroot = Col([q, Text(\"\" + q)])",
+                "m = Mutation(\"t\", {})\nroot = Col([Button(\"Go\", Action([@Set(\$w, $value), @Run(m), @Set(\$v, $value), @ToAssistant(\"a\", $value)]))])",
+            )) {
+                onSmallStack { useAll("$program\n$rest") }
+                programs++
+            }
+        }
+        assertEquals(13 * 2 * 4, programs)
+    }
+
+    /** Opens it, answers its reads, presses its button, and stores the card and reads it back at each turn. */
+    private fun useAll(program: String) {
+        fun stored(view: CardView): CardView {
+            val back = Json.decodeFromString(CardView.serializer(), Json.encodeToString(CardView.serializer(), view))
+            assertTrue(back == view, program.take(80))
+            return back
+        }
+        var view = CardView()
+        val page = CardPage.open(program, "card", view)
+        for (call in page.needed) view = stored(view.answer(call, CardReply.Done(deep)).view)
+        val button = page.all("Button").firstOrNull()
+        if (button != null) view = stored(view.press(page.run(button, "Go", plainSends = true) ?: return).view)
+        CardPage.open(program, "card", view)
+    }
+
+    private val deep = (0 until 100).fold(json("1")) { inner, _ -> JsonArray(listOf(inner)) }
+
+    @Test
+    fun a_page_as_deep_as_a_person_can_follow_is_whole() {
+        val page = open("root = Col([s0])\n" + (0 until 30).joinToString("\n") { "s$it = Col([s${it + 1}])" } + "\ns30 = Text(\"end\")")
+        assertEquals(listOf("end") to emptyList(), page.shown() to page.problems)
+    }
+
     @Test
     fun names_that_double_are_cut_off() {
-        val doubling = (0 until 60).joinToString("\n") { "s$it = Col([s${it + 1}, s${it + 1}])" }
-        assertCut("too-large", "root = Col([s0])\n$doubling\ns60 = Text(\"leaf\")")
-        val numbers = (0 until 60).joinToString("\n") { "s$it = @Abs(s${it + 1}) + @Abs(s${it + 1})" }
-        assertCut("too-large", "root = Col([Text(\"\" + s0)])\n$numbers\ns60 = 1")
+        val doubling = (0 until 25).joinToString("\n") { "s$it = Col([s${it + 1}, s${it + 1}])" }
+        assertCut("too-large", "root = Col([s0])\n$doubling\ns25 = Text(\"leaf\")")
+        val numbers = (0 until 25).joinToString("\n") { "s$it = @Abs(s${it + 1}) + @Abs(s${it + 1})" }
+        assertCut("too-large", "root = Col([Text(\"\" + s0)])\n$numbers\ns25 = 1")
     }
 
     @Test
@@ -107,7 +160,10 @@ class HostileProgramTest {
         val rows = "r = @Range(0, 10000)\n"
         codes("${rows}root = Text(\"\" + @Count(@Each(r, \"n\", @Includes(r, 0 - n))))")
         codes("${rows}root = Text(\"\" + @Count(@Each(r, \"n\", @Sort(r, \"\", \"desc\"))))")
-        codes("${rows}root = Text(\"\" + @Count(@MovingAvg(r, 5000)))")
+        codes("${rows}root = Text(\"\" + @Count(@MovingAvg(@Each(r, \"n\", {n: n}), \"n\", 5000)))")
+        for (made in listOf("@Range(0, 10000)", "@Append(r, n)", "@Shuffle(r)", "@Reverse(r)")) {
+            assertCut("too-large", "${rows}root = Text(\"\" + @Count(@Each(r, \"n\", $made)))")
+        }
         codes("${rows}root = Text(\"\" + @Count(@Unique(@Each(r, \"n\", {n: n}))))")
         codes("root = Text(\"\" + @Count(@Bucket([{d: \"0100-01-01\"}, {d: \"9999-01-01\"}], \"d\", \"day\", \"v\", \"avg\")))")
     }

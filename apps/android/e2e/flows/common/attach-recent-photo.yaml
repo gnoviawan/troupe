@@ -1,0 +1,18 @@
+# In a chat with nothing attached: attaches the newest photo from the Add sheet's Recent photos.
+appId: ${APP_ID}
+---
+- tapOn: "Add to chat"
+- extendedWaitUntil:
+    visible: "Recent photo 1"
+    timeout: 15000
+- tapOn: "Recent photo 1"
+- extendedWaitUntil:
+    visible: "Recent photo 1, attached"
+    timeout: 15000
+- back
+- extendedWaitUntil:
+    notVisible: "Recent photo 1, attached"
+    timeout: 10000
+- extendedWaitUntil:
+    visible: "Photo .*"
+    timeout: 10000

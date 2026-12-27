@@ -14,8 +14,8 @@ private const val MAX_WORK = 20_000_000
 /** What a component costs of [MAX_WORK]. It keeps the most one card holds near 50,000 of them. */
 internal const val ELEMENT_WORK = 400
 
-/** How deep an evaluation may go. A lowered program nests at most 200 deep, and its state can add to that. */
-private const val MAX_FRAMES = 300
+/** How deep an evaluation may go. A lowered program nests at most 100 deep, and its state can add to that. */
+private const val MAX_FRAMES = 150
 
 /** The most one value may hold, counting a shared part each time it is used. */
 private const val MAX_WEIGHT = 1_000_000

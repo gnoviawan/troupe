@@ -62,6 +62,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -112,16 +114,16 @@ internal fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
 /**
  * v2 E5: the reply's images and videos full screen on `overlay`. Swipe between items, pinch or
  * double-tap to zoom (the pager holds still while zoomed), swipe down at 1x to close. Save and
- * share act on the current item. Back closes. Opens and closes like a menu ([motion]); a swipe down
- * fades out from where it was let go.
+ * share act on the current item and show only when given. Back closes. Opens and closes like a menu
+ * ([motion]); a swipe down fades out from where it was let go.
  */
 @Composable
 fun MediaLightbox(
     items: List<ReplyMediaItem>,
     startIndex: Int,
     onDismiss: () -> Unit,
-    onSave: (ReplyMediaItem) -> Unit,
-    onShare: (ReplyMediaItem) -> Unit,
+    onSave: ((ReplyMediaItem) -> Unit)?,
+    onShare: ((ReplyMediaItem) -> Unit)?,
     motion: MenuMotion = rememberMenuMotion(visible = true),
 ) {
     if (items.isEmpty()) {
@@ -145,6 +147,14 @@ fun MediaLightbox(
     val overlay = colors.overlay
     val onBar = colors.primaryForeground.copy(alpha = 0.9f)
 
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The composer may have left the keyboard up, which would cover the thumbnails.
+    LaunchedEffect(Unit) {
+        focus.clearFocus()
+        keyboard?.hide()
+    }
+
     BackHandler(onBack = onDismiss)
 
     Box(Modifier.fillMaxSize().then(with(motion) { Modifier.menuFade() }).drawBehind { drawRect(overlay.copy(alpha = 1f - (drag / fadePx).coerceIn(0f, 1f) * 0.8f)) }) {
@@ -160,8 +170,8 @@ fun MediaLightbox(
                     )
                 }
                 Row(Modifier.align(Alignment.CenterEnd)) {
-                    BarButton(TroupeIcons.Download, "Save", { onSave(items[current]) })
-                    BarButton(TroupeIcons.Share, "Share", { onShare(items[current]) })
+                    onSave?.let { save -> BarButton(TroupeIcons.Download, "Save", { save(items[current]) }) }
+                    onShare?.let { share -> BarButton(TroupeIcons.Share, "Share", { share(items[current]) }) }
                 }
             }
             Box(

@@ -1,8 +1,5 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -15,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -36,8 +34,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -55,13 +51,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.FileMention
 import dev.usetroupe.android.core.data.composer.PendingAttachment
+import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.SlashItem
 import dev.usetroupe.android.core.data.composer.matchedIndices
+import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.transcript.media.AttachmentCard
+import dev.usetroupe.android.feature.chat.transcript.media.MediaImageState
+import dev.usetroupe.android.feature.chat.transcript.media.fileKind
+import dev.usetroupe.android.feature.chat.transcript.media.rememberMediaImage
 
 private val MenuShape = RoundedCornerShape(16.dp)
 
@@ -329,20 +331,23 @@ private val ChipShape = RoundedCornerShape(12.dp)
 
 /**
  * The picked photos and files above the editor (`AttachmentPreviewGroup.tsx`): a 56dp thumbnail
- * per photo and a name chip per file, each with a remove button, then the refusal of the last pick.
+ * per photo and a name chip per file, each with a remove button, then the refusal of the last pick. A
+ * tap opens it as the sent message will.
  */
 @Composable
 internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: String?, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     if (attachments.isEmpty() && notice == null) return
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 0.dp)) {
         if (attachments.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("composer-attachments"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("composer-attachments")) {
                 attachments.forEach { attachment ->
                     androidx.compose.runtime.key(attachment.id) {
-                        AttachmentChip(attachment, enabled = enabled, onRemove = { onAssist(AssistEvent.RemoveAttachment(attachment.id)) })
+                        AttachmentChip(
+                            attachment,
+                            enabled = enabled,
+                            onOpen = { onAssist(AssistEvent.OpenAttachment(attachment.id)) },
+                            onRemove = { onAssist(AssistEvent.RemoveAttachment(attachment.id)) },
+                        )
                     }
                 }
             }
@@ -359,13 +364,14 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: Strin
 }
 
 @Composable
-private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onRemove: () -> Unit) {
-    // The chip sits 16dp in from the top and end so the remove button's 48dp target fits round its corner.
+private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+    // The remove button's 48dp target reaches past the chip's corner, so a tap on the middle of a photo opens it.
     Box {
-        Box(Modifier.padding(top = 16.dp, end = 16.dp)) {
-            when (attachment) {
-                is PendingAttachment.Image -> PhotoChip(attachment)
-                is PendingAttachment.TextFile -> FileChip(attachment)
+        Box(Modifier.padding(top = 20.dp, end = 28.dp)) {
+            when (val sent = remember(attachment) { attachment.sent() }) {
+                is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.url, onOpen)
+                is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
+                is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
             }
         }
         Box(
@@ -378,7 +384,7 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onRe
             contentAlignment = Alignment.Center,
         ) {
             val colors = TroupeTheme.colors
-            Box(Modifier.size(20.dp).background(colors.foreground, CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.offset(x = (-12).dp, y = 4.dp).size(20.dp).background(colors.foreground, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(TroupeIcons.X, contentDescription = null, tint = colors.background, modifier = Modifier.size(12.dp))
             }
         }
@@ -386,20 +392,21 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onRe
 }
 
 @Composable
-private fun PhotoChip(attachment: PendingAttachment.Image) {
+private fun PhotoChip(name: String, url: String, onOpen: () -> Unit) {
     val colors = TroupeTheme.colors
-    val thumb = remember(attachment.id) { thumbnail(attachment.data) }
+    val image = rememberMediaImage(url, CHIP_IMAGE_PX)
     Box(
         Modifier
             .size(56.dp)
             .clip(ChipShape)
             .background(colors.muted)
             .border(TroupeHairline.Thin, colors.border, ChipShape)
-            .semantics { contentDescription = "Photo ${attachment.name}" },
+            .clickable(role = Role.Image, onClickLabel = "Open image", onClick = onOpen)
+            .semantics { contentDescription = "Photo $name" },
         contentAlignment = Alignment.Center,
     ) {
-        if (thumb != null) {
-            Image(thumb, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp))
+        if (image is MediaImageState.Ready) {
+            Image(image.bitmap, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.size(56.dp))
         } else {
             Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(20.dp))
         }
@@ -407,40 +414,21 @@ private fun PhotoChip(attachment: PendingAttachment.Image) {
 }
 
 @Composable
-private fun FileChip(attachment: PendingAttachment.TextFile) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .heightIn(min = 56.dp)
-            .widthIn(max = 200.dp)
-            .clip(ChipShape)
-            .background(colors.muted)
-            .border(TroupeHairline.Thin, colors.border, ChipShape)
-            .padding(start = 12.dp, end = 18.dp)
-            .semantics(mergeDescendants = true) { contentDescription = "File ${attachment.name}" },
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(TroupeIcons.FileText, contentDescription = null, tint = colors.secondaryForeground, modifier = Modifier.size(18.dp))
-        Column(Modifier.weight(1f, fill = false)) {
-            Text(attachment.name, style = TroupeTheme.typography.row.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sizeLabel(attachment.text.encodeToByteArray().size), style = TroupeTheme.typography.caption.copy(fontSize = 11.sp, lineHeight = 14.sp), color = colors.mutedForeground, maxLines = 1)
-        }
-    }
-}
+private fun FileChip(name: String, detail: String, onOpen: (() -> Unit)?) = AttachmentCard(
+    icon = TroupeIcons.FileText,
+    name = name,
+    detail = detail,
+    description = "File $name",
+    modifier = Modifier
+        .widthIn(max = 200.dp)
+        .then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Open file", onClick = onOpen)),
+)
+
+private fun detailOf(attachment: PendingAttachment): String =
+    if (attachment is PendingAttachment.TextFile) sizeLabel(attachment.text.encodeToByteArray().size) else fileKind(attachment.name, attachment.mimeType)
 
 /** A chip's size line (chat v2 A5 "212 KB"): bytes under 1 KB, else whole KB. */
 internal fun sizeLabel(bytes: Int): String = if (bytes < 1024) "$bytes B" else "${(bytes + 512) / 1024} KB"
 
-private const val THUMB_PX = 168
-
-/** A small bitmap of the photo for its chip; null when the bytes do not decode. */
-private fun thumbnail(base64: String): ImageBitmap? = runCatching {
-    val bytes = Base64.decode(base64, Base64.DEFAULT)
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-    var sample = 1
-    while (bounds.outWidth / (sample * 2) >= THUMB_PX && bounds.outHeight / (sample * 2) >= THUMB_PX) sample *= 2
-    val options = BitmapFactory.Options().apply { inSampleSize = sample; inPreferredConfig = Bitmap.Config.ARGB_8888 }
-    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap()
-}.getOrNull()
+/** The long edge a chip asks for: its 56dp square stays sharp on a 3x screen with a 2:1 photo. */
+private const val CHIP_IMAGE_PX = 336

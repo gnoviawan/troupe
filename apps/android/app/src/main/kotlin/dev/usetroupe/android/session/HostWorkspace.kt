@@ -88,7 +88,8 @@ interface HostWorkspace {
 
     suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel>
 
-    fun closeTranscript(chatId: SessionId)
+    /** [keep] leaves the messages in memory, so the next [openTranscript] shows them at once. */
+    fun closeTranscript(chatId: SessionId, keep: Boolean = true)
 
     suspend fun loadOlder(chatId: SessionId): OlderResult
 
@@ -234,7 +235,7 @@ class DomainWorkspace(
     override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =
         domain.transcript.open(chatId, domain.agents.agentFor(chatId)?.id)
 
-    override fun closeTranscript(chatId: SessionId) = domain.transcript.close(chatId)
+    override fun closeTranscript(chatId: SessionId, keep: Boolean) = domain.transcript.close(chatId, keep)
 
     override suspend fun loadOlder(chatId: SessionId): OlderResult = domain.transcript.older(chatId)
 

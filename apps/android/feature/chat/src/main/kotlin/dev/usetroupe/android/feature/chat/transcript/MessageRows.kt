@@ -65,6 +65,8 @@ import dev.usetroupe.android.feature.chat.composer.tokenText
 import dev.usetroupe.android.feature.chat.transcript.markdown.AgentProse
 import dev.usetroupe.android.feature.chat.transcript.markdown.CopyAction
 import dev.usetroupe.android.feature.chat.transcript.markdown.IconAction
+import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreview
+import dev.usetroupe.android.feature.chat.transcript.media.SentAttachments
 
 /** The PWA's 14px action glyph (`icon-action-button.tsx:53,61`); at 18dp Retry's dashed circle read as a spinner. */
 private val ActionGlyph = 14.dp
@@ -73,6 +75,7 @@ private val ActionGlyph = 14.dp
 internal class MessageCallbacks(
     val onEvent: (TranscriptEvent) -> Unit,
     val openSheet: (TranscriptRow) -> Unit,
+    val openAttachment: (AttachmentPreview) -> Unit,
     val exitSelect: () -> Unit,
     /** Where each message last laid out, so the long-press menu can open beside it. */
     val positions: MessagePositions = MessagePositions(),
@@ -91,8 +94,9 @@ internal class MessagePositions {
 
 /**
  * The user bubble (`ChatMessage.tsx:450-547`): right-aligned, at most 85% of the column, `secondary`
- * fill, 16dp radius, 16x10 padding, 15/24.4 text with the user's newlines kept. Its action row
- * shows only while keyboard focus is on it; long-press opens the sheet.
+ * fill, 16dp radius, 16x10 padding, 15/24.4 text with the user's newlines kept. What was sent with it
+ * sits above, and a message that is only that has no bubble. Its action row shows only while keyboard
+ * focus is on it; long-press opens the sheet.
  */
 @Composable
 internal fun UserMessage(
@@ -103,15 +107,17 @@ internal fun UserMessage(
     callbacks: MessageCallbacks,
 ) {
     val colors = TroupeTheme.colors
-    val canEdit = editEnabled && row.text.isNotBlank()
+    val hasText = row.text.isNotBlank()
+    val canEdit = editEnabled && (hasText || row.attachments.isNotEmpty())
+    val hasActions = !selecting && sheetActions(row, notesEnabled, editEnabled).isNotEmpty()
     MessageFrame(
         row = row,
         selecting = selecting,
-        longPressEnabled = !selecting,
+        longPressEnabled = hasActions,
         actionsLabel = "Message",
         callbacks = callbacks,
         accessibilityActions = buildList {
-            add("Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) })
+            if (hasText) add("Copy" to { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) })
             if (canEdit) add("Edit" to { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) })
         },
     ) { revealed ->
@@ -120,17 +126,27 @@ internal fun UserMessage(
                 row.from?.let { author ->
                     Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
                 }
-                SelectableText(selecting) {
-                    PromptText(
-                        row.text,
-                        Modifier
-                            .bubbleSurface()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                if (row.attachments.isNotEmpty()) {
+                    SentAttachments(
+                        row.attachments,
+                        onOpen = callbacks.openAttachment,
+                        onLongPress = if (hasActions) ({ callbacks.openSheet(row) }) else null,
+                        modifier = if (hasText) Modifier.padding(bottom = 4.dp) else Modifier,
                     )
                 }
-                if (!selecting) {
+                if (hasText) {
+                    SelectableText(selecting) {
+                        PromptText(
+                            row.text,
+                            Modifier
+                                .bubbleSurface()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        )
+                    }
+                }
+                if (hasActions) {
                     ActionRow(alignEnd = true, visible = revealed) {
-                        CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = ActionGlyph)
+                        if (hasText) CopyAction(onCopy = { callbacks.onEvent(TranscriptEvent.Copy(row.copyText)) }, size = 44.dp, glyph = ActionGlyph)
                         if (canEdit) {
                             IconAction(TroupeIcons.Edit, "Edit", onClick = { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) }, size = 44.dp, glyph = ActionGlyph)
                         }

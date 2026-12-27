@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.currentCompositionLocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,7 +37,10 @@ fun TranscriptOverlayBox(modifier: Modifier = Modifier, content: @Composable () 
     }
 }
 
-/** Draws [content] in the nearest [TranscriptOverlayBox], or in place when there is none. */
+/**
+ * Draws [content] in the nearest [TranscriptOverlayBox], or in place when there is none. It keeps the
+ * composition locals of where it is called, so a sheet still finds its `SheetHost`.
+ */
 @Composable
 internal fun AboveHeader(content: @Composable () -> Unit) {
     val overlay = LocalTranscriptOverlay.current
@@ -45,8 +49,14 @@ internal fun AboveHeader(content: @Composable () -> Unit) {
         return
     }
     val latest by rememberUpdatedState(content)
+    val locals by rememberUpdatedState(currentCompositionLocalContext)
     DisposableEffect(overlay) {
-        val slot: @Composable () -> Unit = { latest() }
+        val slot: @Composable () -> Unit = {
+            CompositionLocalProvider(locals) {
+                // One drawn from in here goes in place, on top of this.
+                CompositionLocalProvider(LocalTranscriptOverlay provides null) { latest() }
+            }
+        }
         overlay.content = slot
         onDispose { if (overlay.content === slot) overlay.content = null }
     }

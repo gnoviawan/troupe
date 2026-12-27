@@ -134,6 +134,25 @@ internal fun Node.walk(visit: (Node) -> Unit) {
     }
 }
 
+/** This node with [change] made to each node right inside it, in order. */
+internal fun Node.mapped(change: (Node) -> Node): Node = when (this) {
+    is Node.Call -> copy(args = nodes(args, change), named = named?.let { args(it, change) })
+    is Node.Items -> Node.Items(nodes(items, change))
+    is Node.Fields -> Node.Fields(args(entries, change))
+    is Node.Bin -> Node.Bin(op, change(left), change(right))
+    is Node.Not -> Node.Not(change(value))
+    is Node.Neg -> Node.Neg(change(value))
+    is Node.Cond -> Node.Cond(change(test), change(then), change(other))
+    is Node.Member -> Node.Member(change(target), field)
+    is Node.Index -> Node.Index(change(target), change(index))
+    is Node.Assign -> Node.Assign(name, change(value))
+    else -> this
+}
+
+private fun nodes(nodes: List<Node>, change: (Node) -> Node): List<Node> = nodes.map { change(it) }
+
+private fun args(args: List<Arg>, change: (Node) -> Node): List<Arg> = args.map { Arg(it.name, change(it.node)) }
+
 /** The node that gives [value]. */
 internal fun Node.Companion.of(value: CardValue): Node = when (value) {
     CardValue.Null -> Node.Null

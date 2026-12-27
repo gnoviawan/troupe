@@ -3,8 +3,12 @@ package dev.usetroupe.android.core.cards.lang
 import dev.usetroupe.android.core.cards.CardElement
 import dev.usetroupe.android.core.cards.CardValue
 
-/** How deep a program may nest, references followed. */
-private const val MAX_DEPTH = 200
+/**
+ * How deep a program may nest, references followed. The deepest known sample comes to about 50. The
+ * steps of the recursion are small functions, because a native debug build gives each call room for
+ * all its branches, and a phone's thread may have only 512 KB.
+ */
+private const val MAX_DEPTH = 100
 
 /** How many nodes one program may come to, references followed: each use counts. */
 private const val MAX_SIZE = 200_000
@@ -138,7 +142,10 @@ internal class Lowering(
 
     private fun call(call: Node.Call, scoped: Set<String>): Node {
         each(call, scoped)?.let { return it }
-        val args = call.args.map { node(it, scoped) }
+        return named(call, nodes(call.args, scoped))
+    }
+
+    private fun named(call: Node.Call, args: List<Node>): Node {
         val def = library.call(call.name)
         if (def == null || def.lazy) return call.copy(args = args)
         val named = if (def.builtin) def.params.zip(args) { param, arg -> Arg(param.name, arg) } else named(def, args)
@@ -154,7 +161,15 @@ internal class Lowering(
     private fun each(call: Node.Call, scoped: Set<String>): Node? {
         if (call.name != "Each" || call.args.size < 3) return null
         val inner = scoped + (loopVariable(call.args[1]) ?: return null)
-        return call.copy(args = call.args.mapIndexed { at, arg -> if (at == 1) arg else node(arg, inner) })
+        val args = ArrayList<Node>()
+        for ((at, arg) in call.args.withIndex()) args += if (at == 1) arg else node(arg, inner)
+        return call.copy(args = args)
+    }
+
+    private fun nodes(list: List<Node>, scoped: Set<String>): List<Node> {
+        val out = ArrayList<Node>(list.size)
+        for (item in list) out += node(item, scoped)
+        return out
     }
 
     /** What the evaluator reads: references resolved and args named. */
@@ -169,38 +184,27 @@ internal class Lowering(
             tooDeep()
             Node.Null
         }
-        is Node.Ref -> if (node.name in scoped) {
-            node
-        } else {
-            resolve(node.name, nodes, missing = Node.Missing(node.name), cutOff = Node.Null, result = { it }) { node(it) }
-        }
+        is Node.Ref -> if (node.name in scoped) node else nodeOf(node.name)
         is Node.Call -> when {
             known(node.name) -> call(node, scoped)
             node.func -> {
                 unknownFunction(node.name)
                 Node.Null
             }
-            else -> {
-                val args = node.args.map { node(it, scoped) }
-                val def = library.component(node.name)
-                if (def == null) {
-                    unknownComponent(node.name)
-                    node.copy(args = args)
-                } else {
-                    node.copy(args = emptyList(), named = def.params.zip(args) { param, arg -> Arg(param.name, arg) })
-                }
-            }
+            else -> drawing(node, nodes(node.args, scoped))
         }
-        is Node.Items -> Node.Items(node.items.map { node(it, scoped) })
-        is Node.Fields -> Node.Fields(node.entries.map { Arg(it.name, node(it.node, scoped)) })
-        is Node.Bin -> Node.Bin(node.op, node(node.left, scoped), node(node.right, scoped))
-        is Node.Not -> Node.Not(node(node.value, scoped))
-        is Node.Neg -> Node.Neg(node(node.value, scoped))
-        is Node.Cond -> Node.Cond(node(node.test, scoped), node(node.then, scoped), node(node.other, scoped))
-        is Node.Member -> Node.Member(node(node.target, scoped), node.field)
-        is Node.Index -> Node.Index(node(node.target, scoped), node(node.index, scoped))
-        is Node.Assign -> Node.Assign(node.name, node(node.value, scoped))
-        else -> node
+        else -> node.mapped { node(it, scoped) }
+    }
+
+    private fun nodeOf(name: String): Node =
+        resolve(name, nodes, missing = Node.Missing(name), cutOff = Node.Null, result = { it }) { node(it) }
+
+    /** A component's call inside an expression, its [args] lowered. */
+    private fun drawing(call: Node.Call, args: List<Node>): Node {
+        val def = library.component(call.name)
+        if (def != null) return call.copy(args = emptyList(), named = def.params.zip(args) { param, arg -> Arg(param.name, arg) })
+        unknownComponent(call.name)
+        return call.copy(args = args)
     }
 
     /** A value: components built and checked, literals plain, the rest left for the evaluator. */
@@ -215,27 +219,35 @@ internal class Lowering(
             tooDeep()
             CardValue.Null
         }
-        is Node.Ref -> resolve(
-            node.name,
-            values,
-            missing = CardValue.Null,
-            cutOff = CardValue.Null,
-            result = { CardValue.Unresolved(it) },
-        ) { target -> value(target).let { if (it is CardElement) it.copy(statement = node.name) else it } }
+        is Node.Ref -> valueOf(node.name).let { if (it is CardElement) it.copy(statement = node.name) else it }
         is Node.Str -> CardValue.Text(node.value)
         is Node.Num -> node.value
         is Node.Bool -> CardValue.Bool(node.value)
         Node.Null, is Node.Missing -> CardValue.Null
         is Node.Lit -> node.value
-        is Node.Items -> CardValue.Items(
-            node.items.mapNotNull { item ->
-                // A component that was dropped, or a reference that did not resolve, leaves no hole.
-                value(item).takeUnless { it == CardValue.Null && (item is Node.Call || item is Node.Ref) }
-            },
-        )
-        is Node.Fields -> CardValue.Fields(node.entries.associate { it.name to value(it.node) })
+        is Node.Items -> items(node.items)
+        is Node.Fields -> fields(node.entries)
         is Node.Call -> component(node)
         else -> CardValue.Unresolved(node(node))
+    }
+
+    private fun valueOf(name: String): CardValue =
+        resolve(name, values, missing = CardValue.Null, cutOff = CardValue.Null, result = { CardValue.Unresolved(it) }) { value(it) }
+
+    private fun items(items: List<Node>): CardValue {
+        val out = ArrayList<CardValue>(items.size)
+        for (item in items) {
+            val value = value(item)
+            // A component that was dropped, or a reference that did not resolve, leaves no hole.
+            if (value != CardValue.Null || (item !is Node.Call && item !is Node.Ref)) out += value
+        }
+        return CardValue.Items(out)
+    }
+
+    private fun fields(entries: List<Arg>): CardValue {
+        val out = LinkedHashMap<String, CardValue>()
+        for (entry in entries) out[entry.name] = value(entry.node)
+        return CardValue.Fields(out)
     }
 
     private fun component(call: Node.Call): CardValue {
@@ -256,22 +268,33 @@ internal class Lowering(
         }
         val props = LinkedHashMap<String, CardValue>()
         var refused = false
-        for ((param, arg) in def.params.zip(call.args)) {
-            val value = value(arg)
-            val schema = param.schema
-            when (val checked = schema?.let { check(value, it, name, "/${param.name}", library, report) } ?: Checked.Same) {
-                Checked.Same -> props[param.name] = value
-                is Checked.Changed -> props[param.name] = checked.value
-                Checked.Invalid -> when (val other = instead(param.required, schema?.default)) {
-                    is Instead.Value -> props[param.name] = other.value
-                    Instead.Nothing -> {}
-                    Instead.Refused -> {
-                        props[param.name] = value
-                        refused = true
-                    }
+        for (at in 0 until minOf(def.params.size, call.args.size)) {
+            if (!put(props, name, def.params[at], value(call.args[at]))) refused = true
+        }
+        return built(call, def, props, refused)
+    }
+
+    /** Checks [value] and puts it, or what stands in for it, in [props]. False when the component cannot be without it. */
+    private fun put(props: MutableMap<String, CardValue>, name: String, param: Param, value: CardValue): Boolean {
+        val schema = param.schema
+        when (val checked = schema?.let { check(value, it, name, "/${param.name}", library, report) } ?: Checked.Same) {
+            Checked.Same -> props[param.name] = value
+            is Checked.Changed -> props[param.name] = checked.value
+            Checked.Invalid -> when (val other = instead(param.required, schema?.default)) {
+                is Instead.Value -> props[param.name] = other.value
+                Instead.Nothing -> {}
+                Instead.Refused -> {
+                    props[param.name] = value
+                    return false
                 }
             }
         }
+        return true
+    }
+
+    private fun built(call: Node.Call, def: Component, props: MutableMap<String, CardValue>, invalid: Boolean): CardValue {
+        val name = call.name
+        var refused = invalid
         if (call.args.size > def.params.size) excess(name, def.params.size, call.args.size)
         for (param in def.params) {
             if (!param.required || (props[param.name] ?: CardValue.Null) != CardValue.Null) continue

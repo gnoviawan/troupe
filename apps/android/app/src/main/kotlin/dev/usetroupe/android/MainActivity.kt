@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.LocalDictationSettings
 import dev.usetroupe.android.feature.chat.composer.dictationLanguageName
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import dev.usetroupe.android.nav.AppViewModels
 import dev.usetroupe.android.nav.TroupeApp
 import dev.usetroupe.android.ui.AboutThisPhone
@@ -100,7 +101,7 @@ class MainActivity : ComponentActivity() {
                     // A cold start from a pairing link; a recreated activity already handled it.
                     if (savedInstanceState == null) intent?.let(::handleLink)
                 }
-                CompositionLocalProvider(LocalDictationSettings provides c.dictation) {
+                CompositionLocalProvider(LocalDictationSettings provides c.dictation, LocalMediaLoader provides vms.chat.mediaLoader) {
                     TroupeApp(
                         vms = vms,
                         lastChat = { c.appState.load().chatId },
