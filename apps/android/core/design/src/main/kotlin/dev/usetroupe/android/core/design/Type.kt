@@ -119,6 +119,8 @@ data class TroupeTypography(
     val headerTitle: TextStyle,
     /** The title of a sheet with its words at the text edge, 18/24 semibold. */
     val sheetHeading: TextStyle,
+    /** The question or title of a [RaisedCard], 16/22 semibold. [CardTitle] draws it with its mark. */
+    val cardTitle: TextStyle,
     /** Line one of a list row, 15/21 medium; the row sets another weight for old and unread. */
     val listTitle: TextStyle,
     /** Line two of a row, and a row's value, 14/19. */
@@ -155,6 +157,7 @@ data class TroupeTypography(
             pageTitle = inter(20.sp, 26.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.2).sp),
             headerTitle = inter(17.sp, 24.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.1).sp),
             sheetHeading = inter(18.sp, 24.sp, FontWeight.SemiBold).copy(letterSpacing = (-0.1).sp),
+            cardTitle = inter(16.sp, 22.sp, FontWeight.SemiBold),
             listTitle = inter(15.sp, 21.sp, FontWeight.Medium),
             listSecond = inter(14.sp, 19.sp),
             meta = inter(13.sp, 18.sp, features = INTER_NUMERIC_FEATURES),

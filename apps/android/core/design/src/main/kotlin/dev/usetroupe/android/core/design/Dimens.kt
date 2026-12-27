@@ -91,6 +91,9 @@ object TroupeLayout {
     /** The right side of a row, on a page and in a sheet. */
     val RowEnd: Dp = 20.dp
 
+    /** The right side of everything in a raised card, and the left side of its buttons. */
+    val RaisedEnd: Dp = 14.dp
+
     val RowTwoLines: Dp = 58.dp
     val RowOneLine: Dp = 44.dp
     val SheetRow: Dp = 52.dp
