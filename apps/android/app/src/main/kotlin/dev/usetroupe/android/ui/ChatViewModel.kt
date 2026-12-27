@@ -35,6 +35,10 @@ import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.drafts.ChatField
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.DraftKey
+import dev.usetroupe.android.drafts.keep
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
@@ -186,6 +190,8 @@ private data class ComposerLocal(
     val assist: AssistLocal = AssistLocal(),
     /** A sent message is back in the draft for Edit and resend (v2 G2). */
     val editing: Boolean = false,
+    /** Whose [draft] this is on disk; null until that one has been read. */
+    val draftOf: DraftKey? = null,
 ) {
     /** A message that did not go out is back, ahead of what was typed since. */
     fun with(back: Returned): ComposerLocal =
@@ -275,6 +281,8 @@ class ChatViewModel(
     /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
     private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
     private val cardStore: CardStore = CardStore(),
+    /** Keeps each chat's unsent message while the app is closed. */
+    private val drafts: DraftKeeper? = null,
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val projections = ProjectionMemo(project)
@@ -567,6 +575,13 @@ class ChatViewModel(
     }.flowOn(compute)
 
     init {
+        if (drafts != null) {
+            viewModelScope.launch {
+                drafts.keep(local.map { ChatField(it.draftOf, it.draft, it.editing) }.distinctUntilChanged()) { key, own ->
+                    local.update { if (it.draftOf == key && !it.editing) it.copy(draft = own.backBefore(it.draft)) else it }
+                }
+            }
+        }
         // A chat that turns unread while it is on screen is read.
         viewModelScope.launch {
             inputs.map { it.workspace to it.chat?.takeIf { chat -> chat.unread } }
@@ -690,7 +705,9 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         val back = id?.let { returned.remove(it) }
-        val kept = if (continuing) local.value else ComposerLocal(dismissedError = id?.let(refused::get))
+        // The new session takes the draft along.
+        if (continuing) local.value.draftOf?.let { drafts?.changed(it, ComposerDraft()) }
+        val kept = if (continuing) local.value.copy(draftOf = null) else ComposerLocal(dismissedError = id?.let(refused::get))
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
@@ -707,6 +724,13 @@ class ChatViewModel(
         openJob = viewModelScope.launch {
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
+            if (drafts != null) {
+                launch {
+                    val key = DraftKey.Chat(ws.hostId, id)
+                    val own = drafts.load(key)
+                    local.update { it.copy(draft = own?.backBefore(it.draft) ?: it.draft, draftOf = key) }
+                }
+            }
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
             launch {
                 try {
