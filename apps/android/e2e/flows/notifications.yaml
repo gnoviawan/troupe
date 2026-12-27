@@ -6,6 +6,8 @@
 # - A tap starts the app on that chat, not on the last one, and takes the notification away.
 # - With both lock screen switches on, the command shows, and "Allow once" answers the agent
 #   from the shade while the app is closed.
+# The agent asks after 2 s, as one that has to think does: asked in the same instant the chat is
+# made, the host may not have stored its title yet, and the message says "Troupe".
 appId: ${APP_ID}
 onFlowComplete:
   - runScript:
@@ -60,11 +62,11 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /chats/create?prompt=Clean%20up%20the%20build%20cache%20%5BASK%3Apermission%5D%5BDURATION%3A300%5D
+      PATH_AND_QUERY: /chats/create?prompt=Clean%20up%20the%20build%20cache%20%5BASK%3Apermission%3A2%5D%5BDURATION%3A300%5D
 - runScript:
     file: scripts/wait.js
     env:
-      SECONDS: 8
+      SECONDS: 10
 - runScript:
     file: scripts/control.js
     env:
@@ -141,11 +143,11 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%5D%5BDURATION%3A300%5D
+      PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%3A2%5D%5BDURATION%3A300%5D
 - runScript:
     file: scripts/wait.js
     env:
-      SECONDS: 8
+      SECONDS: 10
 - runScript:
     file: scripts/control.js
     env:
