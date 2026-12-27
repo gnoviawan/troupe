@@ -352,10 +352,15 @@ fn working_tree(dir: &str, seed: &str) -> Result<String, String> {
 /// time and size as they were. A copy with a time of its own is newer than all
 /// files, and such an edit would be missing from the tree (#3661).
 /// It is a new file, not `fs::copy`: a read-only index would give a read-only copy.
+/// Only the user may read it, as it lies in the shared folder for temporary files.
 fn copy_index(from: &Path, to: &Path) -> std::io::Result<()> {
     let mut from = std::fs::File::open(from)?;
     let modified = from.metadata()?.modified()?;
-    let mut to = std::fs::File::create(to)?;
+    let mut new = std::fs::OpenOptions::new();
+    new.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut new, 0o600);
+    let mut to = new.open(to)?;
     std::io::copy(&mut from, &mut to)?;
     to.set_modified(modified)
 }

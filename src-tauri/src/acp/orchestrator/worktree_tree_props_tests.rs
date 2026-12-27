@@ -8,7 +8,7 @@ use proptest::prelude::*;
 use proptest::sample::select;
 
 use super::worktree_tests::git;
-use super::working_tree;
+use super::{copy_index, working_tree};
 
 /// A file's text in the commit and on disk now: none where it is not there.
 type File = (Option<String>, Option<String>);
@@ -105,4 +105,16 @@ fn a_read_only_index_is_copied_too() {
     let tree = working_tree(root.to_str().unwrap(), "HEAD");
     std::fs::set_permissions(&index, writable).unwrap();
     assert_eq!(git(root, &["show", &format!("{}:kept.log", tree.unwrap())]), "kept");
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_may_read_the_copy() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (from, to) = (dir.path().join("index"), dir.path().join("copy"));
+    std::fs::write(&from, "").unwrap();
+    std::fs::set_permissions(&from, std::fs::Permissions::from_mode(0o644)).unwrap();
+    copy_index(&from, &to).unwrap();
+    assert_eq!(std::fs::metadata(&to).unwrap().permissions().mode() & 0o777, 0o600);
 }
