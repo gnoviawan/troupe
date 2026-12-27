@@ -174,7 +174,7 @@ private fun PhotoStrip(
         Modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
-            .padding(start = LocalTextEdge.current, end = LocalTextEdge.current, top = 2.dp, bottom = 10.dp)
+            .padding(start = LocalTextEdge.current, end = LocalTextEdge.current, top = 4.dp, bottom = 10.dp)
             .testTag("recent-photos"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
