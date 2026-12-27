@@ -113,14 +113,19 @@ class ChatConnectorsTest : PlatformTest() {
     }
 
     @Test
-    fun `a reopened chat gets the connectors of now or keeps its own when the list is not readable`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a reopened chat gets the connectors of now`() = runTest(UnconfinedTestDispatcher()) {
         val host = host(live = emptyList())
         assertEquals(listOf("stdio"), assertIs<ReopenResult.Reopened>(host.actions.openChat(chat)).connectors.ids)
         assertEquals(1, resumed().single().mcpServers?.size)
+    }
 
+    @Test
+    fun `a reopened chat keeps its own connectors when the list was never read`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host(live = emptyList())
         link.failWith(WsRequestType.StoreRead, RequestFailure.Timeout)
-        host.actions.openChat(chat)
-        assertNull(resumed().last().mcpServers)
+
+        assertTrue(assertIs<ReopenResult.Reopened>(host.actions.openChat(chat)).connectors.listUnread)
+        assertNull(resumed().single().mcpServers)
     }
 
     @Test
