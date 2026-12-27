@@ -65,9 +65,10 @@ appId: ${APP_ID}
     timeout: 10000
 - waitForAnimationToEnd
 - takeScreenshot: devices-raise
+# The sheet behind the question has a row with the same words, under it.
 - tapOn:
     text: "Make changes"
-    below: "(?s)It can then prompt agents.*"
+    above: "Cancel"
 - extendedWaitUntil:
     notVisible: "Let Firefox on Linux make changes\\?"
     timeout: 15000
