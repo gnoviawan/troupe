@@ -581,11 +581,14 @@ class ChatViewModel(
         val send = i.pending?.takeIf { it.stage is PendingSend.Stage.Sent } ?: return null
         val id = i.id ?: return null
         val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache } ?: return null
+        // [ChatInputs.prompt] can be from before the send that [ChatInputs.pending] is of, so read the state itself.
+        // Only a message put back in the queue leaves no turn open: one that ends opens the next queued one's.
+        val prompt = i.workspace?.prompt(SessionId(id))?.value ?: return null
         val how = when {
             model.items.any { it.key == send.key } -> Settled.How.Echoed
-            i.prompt.turnId == send.turnId -> return null
-            i.prompt.lastError == null && i.prompt.queued.isNotEmpty() -> Settled.How.Queued
-            else -> Settled.How.Ended(i.prompt.lastError?.message)
+            prompt.turnId == send.turnId -> return null
+            prompt.turnId == null && prompt.lastError == null && prompt.queued.isNotEmpty() -> Settled.How.Queued
+            else -> Settled.How.Ended(prompt.lastError?.message)
         }
         return Settled(id, send, how)
     }

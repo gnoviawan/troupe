@@ -31,6 +31,7 @@ import dev.usetroupe.android.nav.InMemoryLastPlaceStore
 import dev.usetroupe.android.session.LinkState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -277,6 +279,48 @@ class SendFeedbackTest {
         phone.ws.echo("c2", "Later then")
         runCurrent()
         assertEquals(1, phone.bubbles("Later then").size)
+    }
+
+    /** On a queued main thread the message reaches the screen's inputs ahead of the turn it opened. */
+    @Test
+    fun aMessageInAnIdleChatWithAHeldQueueNeverLeavesTheScreen() {
+        val queued = StandardTestDispatcher(main.dispatcher.scheduler)
+        Dispatchers.setMain(queued)
+        runTest(queued) {
+            val phone = Phone(this, FakeWorkspace().apply { live("c2") }, compute = queued)
+            prompt(phone.ws, "c2").update { it.copy(queued = listOf(QueuedPrompt("q1", "Held", 1))) }
+            phone.open("c2")
+            phone.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Keep going")))
+            runCurrent()
+            phone.shown.clear()
+
+            phone.chat.onComposer(ComposerEvent.Send)
+            runCurrent()
+            assertEquals(1, phone.bubbles("Keep going").size)
+            phone.ws.echo("c2", "Keep going")
+            runCurrent()
+            advanceTimeBy(ChatViewModel.ECHO_DRAWN_MS + 1)
+
+            assertEquals("the echo has it now", false, (phone.transcript.rows.last() as TranscriptRow.User).pending)
+            assertEquals(listOf(1), phone.shown.map { state -> state.rows.count { it is TranscriptRow.User && it.text == "Keep going" } }.distinct())
+            assertEquals(listOf("q1"), phone.composer.queue.map { it.id })
+        }
+    }
+
+    @Test
+    fun aTurnThatEndsAheadOfItsEchoKeepsItsMessageWhileTheQueueMovesOn() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { live("c2") })
+        phone.open("c2")
+        phone.send("Quick one")
+        val turn = prompt(phone.ws, "c2").value.turnId!!
+        prompt(phone.ws, "c2").update { it.copy(turnId = TurnId("t-next"), queued = listOf(QueuedPrompt("q2", "Last one", 2))) }
+        runCurrent()
+        assertEquals(1, phone.bubbles("Quick one").size)
+
+        phone.ws.echo("c2", "Quick one", turn)
+        runCurrent()
+        advanceTimeBy(ChatViewModel.ECHO_GRACE_MS + 1)
+        assertEquals(1, phone.bubbles("Quick one").size)
     }
 
     @Test
