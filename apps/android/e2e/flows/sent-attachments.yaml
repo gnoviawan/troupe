@@ -37,6 +37,8 @@ appId: ${APP_ID}
 - waitForAnimationToEnd
 - takeScreenshot: sent-photo
 
+# The keyboard is still up, and its own Back would be tapped for the chat's.
+- hideKeyboard
 - runFlow: common/home.yaml
 - tapOn: "(?s).*R7 sent photo, .*"
 - extendedWaitUntil:

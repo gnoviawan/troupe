@@ -458,7 +458,7 @@ class TranscriptFoldTest : PlatformTest() {
             ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg"),
             ContentBlock.ResourceLink(uri = "file:///w/login.ts", name = "login.ts"),
         )
-        val shown = "${PromptToken.Skill("bmad-build").raw} for ${PromptToken.File("login.ts", "/w/login.ts").raw}"
+        val shown = "\uE000bmad-build\uE001 for ${PromptToken.File("login.ts", "/w/login.ts").raw}"
 
         val live = TranscriptFold.apply(empty(), 1, SessionEvent.UserPrompt(AgentId(Fixtures.AGENT), chat, TurnId("t1"), content))
         val page = MaterializedSessionPayload(

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -338,10 +339,7 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: Strin
     if (attachments.isEmpty() && notice == null) return
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 0.dp)) {
         if (attachments.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("composer-attachments"),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("composer-attachments")) {
                 attachments.forEach { attachment ->
                     androidx.compose.runtime.key(attachment.id) {
                         AttachmentChip(
@@ -367,9 +365,9 @@ internal fun AttachmentStrip(attachments: List<PendingAttachment>, notice: Strin
 
 @Composable
 private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
-    // The chip sits 16dp in from the top and end so the remove button's 48dp target fits round its corner.
+    // The remove button's 48dp target reaches past the chip's corner, so a tap on the middle of a photo opens it.
     Box {
-        Box(Modifier.padding(top = 16.dp, end = 16.dp)) {
+        Box(Modifier.padding(top = 20.dp, end = 28.dp)) {
             when (val sent = remember(attachment) { attachment.sent() }) {
                 is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.url, onOpen)
                 is SentAttachment.TextFile -> FileChip(attachment.name, sizeLabel((attachment as? PendingAttachment.TextFile)?.text ?: sent.text), onOpen)
@@ -386,7 +384,7 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOp
             contentAlignment = Alignment.Center,
         ) {
             val colors = TroupeTheme.colors
-            Box(Modifier.size(20.dp).background(colors.foreground, CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.offset(x = (-12).dp, y = 4.dp).size(20.dp).background(colors.foreground, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(TroupeIcons.X, contentDescription = null, tint = colors.background, modifier = Modifier.size(12.dp))
             }
         }

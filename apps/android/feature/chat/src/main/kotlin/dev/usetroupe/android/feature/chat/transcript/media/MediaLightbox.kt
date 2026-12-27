@@ -114,8 +114,8 @@ internal fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
 /**
  * v2 E5: the reply's images and videos full screen on `overlay`. Swipe between items, pinch or
  * double-tap to zoom (the pager holds still while zoomed), swipe down at 1x to close. Save and
- * share act on the current item and show only when given. Back closes. Opens and closes like a menu ([motion]); a swipe down
- * fades out from where it was let go.
+ * share act on the current item and show only when given. Back closes. Opens and closes like a menu
+ * ([motion]); a swipe down fades out from where it was let go.
  */
 @Composable
 fun MediaLightbox(

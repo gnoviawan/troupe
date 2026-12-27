@@ -213,7 +213,7 @@ internal fun AttachmentCard(icon: ImageVector, name: String, detail: String, des
             .background(colors.muted)
             .border(TroupeHairline.Thin, colors.border, CardShape)
             .then(modifier)
-            .padding(start = 12.dp, end = 18.dp)
+            .padding(start = 12.dp, top = 8.dp, end = 18.dp, bottom = 8.dp)
             .semantics(mergeDescendants = true) { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
