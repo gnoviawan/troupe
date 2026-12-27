@@ -218,6 +218,13 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Upload the names that R8 shortened
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
+        with:
+          name: android-e2e-mapping
+          path: apps/android/app/build/outputs/mapping/staging/mapping.txt
+          retention-days: 3
+
   # The flows run on several emulators at once, split by apps/android/e2e/shards.txt so each
   # job stays under its 20 min budget. A dispatch that names flows runs them in one job.
   plan:

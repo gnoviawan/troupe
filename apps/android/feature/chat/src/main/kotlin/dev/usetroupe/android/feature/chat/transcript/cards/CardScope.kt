@@ -94,12 +94,16 @@ internal class CardScope(val face: CardFace, val place: String, val form: CardFo
         val drawing = cardDrawings(page.list)[element.name]
         when {
             drawing != null -> drawing(element)
-            element.children.isNotEmpty() -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            element.children.any(::draws) -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 element.children.forEachIndexed { n, child -> Draw(child, n) }
             }
             else -> CannotDraw(element.name)
         }
     }
+
+    /** Whether anything of [value] can be drawn: a component of the list, or words, at any depth. */
+    private fun draws(value: CardValue): Boolean =
+        value !is CardElement || value.name in cardDrawings(page.list) || value.children.any(::draws)
 
     /** The control [element] draws here, and its value to the [form] around it. [entered] has that value at once. */
     @Composable

@@ -3,9 +3,12 @@ package dev.usetroupe.android.feature.chat.transcript.cards
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -130,7 +133,7 @@ class ReplyCardTest : CardsTestBase() {
             $city = ""
             root = Card([Input($city, "City", "text", "Where to?"), Button("Go", @ToAssistant("Go to " + $city))])
         """.trimIndent()))
-        rule.onNodeWithText("Where to?").performTextReplacement("Solo")
+        rule.onNodeWithContentDescription("City").performTextReplacement("Solo")
         rule.onNodeWithText("Go").performClick()
         assertEquals(listOf("Go to Solo"), sent)
     }
@@ -155,5 +158,12 @@ class ReplyCardTest : CardsTestBase() {
         assertEquals(emptyList<TranscriptEvent>(), events)
         rule.onNodeWithText("Open").performClick()
         assertEquals(listOf<TranscriptEvent>(TranscriptEvent.OpenExternalLink("https://example.com/rules")), events)
+    }
+
+    @Test
+    fun `a drawing this app does not know says so once`() {
+        show(fence("""root = Card([Svg([Circle(5, 5, 4), G([Line(0, 0, 9, 9)])], "0 0 10 10"), Text("Still here")])"""))
+        rule.onAllNodesWithText("cannot be drawn", substring = true).assertCountEquals(1)
+        sees("Still here")
     }
 }
