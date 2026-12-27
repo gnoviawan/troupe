@@ -11,10 +11,12 @@ import dev.usetroupe.android.core.model.SessionEvents
 import dev.usetroupe.android.core.model.SessionSnapshot
 import dev.usetroupe.android.core.model.SpawnOutcome
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsEventType
+import dev.usetroupe.android.core.model.WsWatchFrame
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -194,6 +196,9 @@ object Fixtures {
     fun json(text: String): JsonElement = TroupeJson.parseToJsonElement(text)
 
     fun obj(element: JsonElement): JsonObject = element as JsonObject
+
+    /** Decodes a full watch frame exactly as the socket would. */
+    fun watch(json: String): WatchUpdate = (WsCodec.decodeServerFrame(json) as WsWatchFrame).decode()
 
     fun projects(text: String): ProjectList =
         TroupeJson.decodeFromJsonElement(

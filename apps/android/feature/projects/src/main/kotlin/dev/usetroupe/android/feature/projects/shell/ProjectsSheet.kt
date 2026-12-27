@@ -74,7 +74,7 @@ fun ProjectsSheet(sheet: ShellSheet.Projects, state: ShellUiState, onEvent: (She
 
 @Composable
 private fun ProjectList(state: ShellUiState, computer: String, onEvent: (ShellEvent) -> Unit) {
-    val quickCount = state.chats.count { it.quick }
+    val quickCount = state.chats.count { it.quick && !it.archived }
     SheetNote("on $computer")
     SheetGroup {
         state.projects.filter { !it.archived }.forEach { project ->

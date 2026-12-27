@@ -22,7 +22,8 @@ object HomeModel {
         locale: Locale = Locale.getDefault(),
     ): HomeLists {
         if (chats.isEmpty()) return HomeLists(firstDay = loaded)
-        val shown = chats.filter { it.matches(filter) }
+        val listed = chats.filterNot { it.archived }
+        val shown = listed.filter { it.matches(filter) }
         val today = localDate(nowMs, zone)
         val buckets = LinkedHashMap<HomeSectionKind, MutableList<HomeChat>>()
         for (chat in shown.sortedByDescending { it.updatedAt }) {
@@ -43,7 +44,7 @@ object HomeModel {
         }
         return HomeLists(
             sections = sections,
-            chips = chips(chats, projects, filter),
+            chips = chips(listed, projects, filter),
             emptyMessage = if (shown.isEmpty()) emptyMessage(filter, projects) else null,
         )
     }
@@ -92,7 +93,7 @@ object HomeModel {
     const val NO_CHATS: String = "No chats yet."
 }
 
-/** Title search across every project and quick chat on the computer, grouped by where each lives. */
+/** Title search across every project and quick chat on the computer, grouped by where each lives, the archived ones last. */
 object SearchModel {
     fun build(
         chats: List<HomeChat>,
@@ -113,6 +114,7 @@ object SearchModel {
         val order = projects.map { it.id }
         val byPlace = hits.groupBy { chat ->
             when {
+                chat.archived -> PlaceKey.Archived
                 chat.quick -> PlaceKey.Quick
                 chat.legacy || chat.projectId == null -> PlaceKey.Older
                 else -> PlaceKey.Project(chat.projectId)
@@ -124,7 +126,7 @@ object SearchModel {
                 val rows = byPlace.getValue(key)
                 SearchGroup(rows.first().placeLabel, rows.map { HomeModel.row(it, showPlace = false, nowMs, zone, locale) })
             }
-        val tail = listOf(PlaceKey.Quick to QUICK_CHATS, PlaceKey.Older to OLDER_CHATS).mapNotNull { (key, label) ->
+        val tail = listOf(PlaceKey.Quick to QUICK_CHATS, PlaceKey.Older to OLDER_CHATS, PlaceKey.Archived to ARCHIVED).mapNotNull { (key, label) ->
             byPlace[key]?.let { rows -> SearchGroup(label, rows.map { HomeModel.row(it, showPlace = false, nowMs, zone, locale) }) }
         }
         return SearchResults(groups = projectGroups + tail)
@@ -136,10 +138,13 @@ object SearchModel {
         data object Quick : PlaceKey
 
         data object Older : PlaceKey
+
+        data object Archived : PlaceKey
     }
 
     const val QUICK_CHATS: String = "Quick chats"
     const val OLDER_CHATS: String = "Older chats"
+    const val ARCHIVED: String = "Archived"
 }
 
 /**
