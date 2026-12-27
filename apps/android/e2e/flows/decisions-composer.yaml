@@ -39,7 +39,7 @@ appId: ${APP_ID}
 - runFlow:
     file: common/send.yaml
     env:
-      PROMPT: "[ASK:permission][DURATION:3] U04 own words"
+      PROMPT: "[ASK:permission][DURATION:10] U04 own words"
 - extendedWaitUntil:
     visible: "Allow once"
     timeout: 30000
@@ -51,6 +51,9 @@ appId: ${APP_ID}
 - tapOn: "Send message"
 - extendedWaitUntil:
     notVisible: "Allow once"
+    timeout: 30000
+- extendedWaitUntil:
+    visible: "(?s).*ANSWERED permission reject-once.*"
     timeout: 30000
 - extendedWaitUntil:
     visible: "(?s).*U04 run the unit tests instead.*"
