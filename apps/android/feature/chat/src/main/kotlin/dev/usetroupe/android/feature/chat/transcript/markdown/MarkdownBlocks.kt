@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.ContentMemo
+import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
+import dev.usetroupe.android.feature.chat.transcript.cards.ReplyCard
+import dev.usetroupe.android.feature.chat.transcript.cards.isCard
 import dev.usetroupe.android.feature.chat.transcript.media.FileChip
 import dev.usetroupe.android.feature.chat.transcript.media.HtmlPreviewCard
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaBlock
@@ -45,7 +48,8 @@ import kotlinx.coroutines.delay
  * An assistant reply's markdown (`AgentProse`, `chat-agent-prose.tsx:253-403`). [markdown] is the
  * raw reply; while [streaming] it is committed at most every 100ms, parsed incrementally (settled
  * blocks keep their instances, so Compose skips them) and new words fade in. Reduced motion shows
- * words at once.
+ * words at once. [cardId] names the message in its chat: with it, and with cards on
+ * ([LocalCardHooks]), a top-level `openui` fence draws as a card.
  */
 @Composable
 fun AgentProse(
@@ -53,6 +57,7 @@ fun AgentProse(
     streaming: Boolean,
     modifier: Modifier = Modifier,
     filePathLinks: Boolean = true,
+    cardId: String? = null,
 ) {
     val text = rememberThrottledText(markdown, streaming)
     val parser = remember(filePathLinks) { MarkdownStreamParser(MarkdownOptions(filePathLinks = filePathLinks)) }
@@ -64,7 +69,7 @@ fun AgentProse(
         LocalProseStreaming provides streaming,
         LocalProseColor provides TroupeTheme.colors.foreground,
     ) {
-        MarkdownBlocks(blocks, caret = streaming, animate = animate, modifier = modifier)
+        MarkdownBlocks(blocks, caret = streaming, animate = animate, modifier = modifier, cardId = cardId)
     }
 }
 
@@ -132,17 +137,23 @@ internal fun MarkdownBlocks(
     modifier: Modifier = Modifier,
     gap: (MdBlock, MdBlock) -> Dp = ::blockGap,
     firstPrefix: AnnotatedString? = null,
+    cardId: String? = null,
 ) {
+    val cards = LocalCardHooks.current
     Column(modifier) {
         blocks.forEachIndexed { index, block ->
             if (index > 0) Spacer(Modifier.height(gap(blocks[index - 1], block)))
             key(index) {
-                MarkdownBlock(
-                    block = block,
-                    caret = caret && index == blocks.lastIndex,
-                    animate = animate,
-                    prefix = if (index == 0) firstPrefix else null,
-                )
+                if (cardId != null && cards != null && block is MdCodeBlock && isCard(block)) {
+                    ReplyCard(block, key = "${cards.chat}/$cardId/$index", hooks = cards) { CodeBlockView(block) }
+                } else {
+                    MarkdownBlock(
+                        block = block,
+                        caret = caret && index == blocks.lastIndex,
+                        animate = animate,
+                        prefix = if (index == 0) firstPrefix else null,
+                    )
+                }
             }
         }
     }

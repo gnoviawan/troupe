@@ -1,0 +1,130 @@
+package dev.usetroupe.android.feature.chat.transcript.cards
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.cards.CardAsk
+import dev.usetroupe.android.core.cards.CardCall
+import dev.usetroupe.android.core.cards.CardEdit
+import dev.usetroupe.android.core.cards.CardElement
+import dev.usetroupe.android.core.cards.CardField
+import dev.usetroupe.android.core.cards.CardForm
+import dev.usetroupe.android.core.cards.CardPage
+import dev.usetroupe.android.core.cards.CardRun
+import dev.usetroupe.android.core.cards.CardValue
+import dev.usetroupe.android.core.cards.CardView
+import dev.usetroupe.android.core.cards.words
+
+/** What a chat's cards read and ask of the app. Links and copies go through the reply's own `MarkdownActions`. */
+@Immutable
+class CardHooks(
+    val store: CardStore,
+    /** The chat, in the key of each of its cards. */
+    val chat: String,
+    /** Sends a message as the reader. */
+    val onSend: (String) -> Unit = {},
+    /** The reads a whole card needs, each time its page opens. The answer goes to the card's view. */
+    val onReads: (card: String, reads: List<CardCall>) -> Unit = { _, _ -> },
+    /** A tool a press calls. */
+    val onCall: (CardAsk.Call) -> Unit = {},
+)
+
+/** The cards of the replies drawn here. Null while the setting is off, and outside a chat: an `openui` fence is code. */
+val LocalCardHooks = staticCompositionLocalOf<CardHooks?> { null }
+
+/** Draws one component in its [CardScope]. */
+internal typealias CardDrawing = @Composable CardScope.(element: CardElement) -> Unit
+
+/**
+ * What a component draws with. Each page makes new ones, so a drawing reads from it and keeps
+ * nothing of it in a `remember`.
+ *
+ * - [page]: the program worked out. Read a prop that can be bound to a `$name` through it.
+ * - [view]: what the reader did in the card, as [page] shows it.
+ * - [place]: the component's path in the card (`0.2.1`). It names what the component keeps when it
+ *   was not written as a statement of its own: `page.widget(element, place)`.
+ * - [streaming]: the reply still arrives. Controls work; what sends a message or copies waits.
+ * - [form]: the form around the component, or null.
+ *
+ * What a component does goes through [edit], which changes this card alone, and [press], which runs
+ * a button's steps and passes on what they ask of the app.
+ */
+@Immutable
+internal class CardScope(
+    val page: CardPage,
+    val place: String,
+    val streaming: Boolean,
+    val form: CardFormFields?,
+    val edit: (CardEdit) -> Unit,
+    private val onPress: (CardRun, CardForm?) -> Unit,
+) {
+    val view: CardView get() = page.view
+
+    /** Draws [value], a child of this component: a component, or bare text. [step] is its place in this one. */
+    @Composable
+    fun Draw(value: CardValue?, step: Any, form: CardFormFields? = this.form) {
+        if (value is CardElement) {
+            CardScope(page, "$place.$step", streaming, form, edit, onPress).Element(value)
+        } else {
+            val words = value?.words().orEmpty()
+            if (words.isNotEmpty()) CardWords(words)
+        }
+    }
+
+    /** Draws [element] at this scope's own [place]. */
+    @Composable
+    fun Element(element: CardElement) {
+        val drawing = cardDrawings(page.list)[element.name]
+        when {
+            drawing != null -> drawing(element)
+            element.children.isNotEmpty() -> Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                element.children.forEachIndexed { n, child -> Draw(child, n) }
+            }
+            else -> CannotDraw(element.name)
+        }
+    }
+
+    /** The control [element] draws here, and its value to the [form] around it. */
+    @Composable
+    fun field(element: CardElement, prop: String = "value"): CardField {
+        val field = page.field(element, prop, place, form?.name)
+        if (form != null) {
+            SideEffect { form[place] = field }
+            DisposableEffect(form, place) { onDispose { form[place] = null } }
+        }
+        return field
+    }
+
+    /** Runs a button's steps. The fields of the [form] around it go with a message it sends. */
+    fun press(run: CardRun) = onPress(run, form?.read())
+}
+
+/** The fields of one form that are on screen, for its buttons. Plain memory: only a press reads it. */
+internal class CardFormFields(val name: String) {
+    private val fields = HashMap<String, CardField>()
+
+    operator fun set(place: String, field: CardField?) {
+        if (field == null) fields.remove(place) else fields[place] = field
+    }
+
+    /** What the form holds, its fields in the order they are drawn. */
+    fun read(): CardForm = CardForm(name, fields.entries.sortedWith { a, b -> comparePlaces(a.key, b.key) }.map { it.value })
+}
+
+/** `0.2` comes before `0.10`. */
+internal fun comparePlaces(a: String, b: String): Int {
+    val (left, right) = a.split('.') to b.split('.')
+    for (n in 0 until minOf(left.size, right.size)) {
+        val (x, y) = left[n].toIntOrNull() to right[n].toIntOrNull()
+        val order = if (x != null && y != null) x.compareTo(y) else left[n].compareTo(right[n])
+        if (order != 0) return order
+    }
+    return left.size - right.size
+}

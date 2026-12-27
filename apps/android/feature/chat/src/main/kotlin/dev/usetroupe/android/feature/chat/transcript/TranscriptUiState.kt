@@ -147,6 +147,8 @@ sealed interface TranscriptRow {
         val lastReply: Boolean = false,
         val retryOffered: Boolean = false,
         val turnText: String = markdown,
+        /** Names the message for its cards, the same live and after the chat was loaded again. */
+        val cardId: String = messageId,
     ) : TranscriptRow
 
     /** Agent handoff divider (`AgentSwitchSeparator.tsx`). Null names use the web fallbacks. */

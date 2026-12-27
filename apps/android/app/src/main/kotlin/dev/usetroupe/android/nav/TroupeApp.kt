@@ -686,6 +686,7 @@ private val MarkdownNarration: NarrationContent = { message, isLast ->
         markdown = agentText(message),
         streaming = message.streaming && isLast,
         filePathLinks = false,
+        cardId = message.cardId,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
     )
 }

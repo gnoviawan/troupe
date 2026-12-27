@@ -169,6 +169,7 @@ object WorkMapping {
                             lastReply = item.key == lastReplyKey,
                             retryOffered = false,
                             turnText = item.turnText ?: markdown,
+                            cardId = item.message.cardId,
                         )
                     }
                     MessageRole.Thought -> null
