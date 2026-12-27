@@ -12,6 +12,7 @@ import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.PromptBlocks
 import dev.usetroupe.android.core.data.domain.ControlResult
 import dev.usetroupe.android.core.data.domain.DeleteResult
+import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.ElicitationReply
 import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
@@ -84,6 +85,9 @@ interface HostWorkspace {
 
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
+
+    /** Who may open this computer; null where no host answers it. */
+    val devices: DevicesApi? get() = null
 
     fun selectProject(projectId: ProjectId?)
 
@@ -229,12 +233,15 @@ class DomainWorkspace(
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
+    override val devices: DevicesApi get() = domain.devices
+
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 
     override suspend fun refresh() {
         domain.chats.refresh()
         domain.agents.refresh()
         domain.picker.refresh()
+        domain.devices.refresh()
     }
 
     override suspend fun openTranscript(chatId: SessionId): StateFlow<TranscriptModel> =

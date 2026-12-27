@@ -622,7 +622,7 @@ class ChatActionsTest : PlatformTest() {
         val result = actions.rename(chat, "Offline title") as RenameResult.Failed
 
         assertNull(result.code)
-        assertEquals("Not connected to the host.", result.message)
+        assertEquals("Not connected to the computer.", result.message)
         assertEquals("record fixtures", titleOf(chats, chat))
     }
 
