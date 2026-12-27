@@ -78,6 +78,8 @@ struct World {
     clients: Vec<Client>,
     count: usize,
     registered: bool,
+    /// Events were published that may not be on disk yet.
+    unsaved: bool,
     /// What each seq of the log is, and whether it has to be written to it.
     truth: BTreeMap<u64, (String, bool)>,
 }
@@ -114,13 +116,14 @@ impl World {
         std::fs::create_dir_all(root.join("cwd")).unwrap();
         let (persistence, relay) = start(&root, ring, queue).await;
         let clients = (0..CLIENTS).map(|_| Client::default()).collect();
-        World { root, ring, queue, persistence, relay, clients, count: 0, registered: false, truth: BTreeMap::new() }
+        World { root, ring, queue, persistence, relay, clients, count: 0, registered: false, unsaved: false, truth: BTreeMap::new() }
     }
 
     fn numbered(&mut self, seq: u64, text: String, durable: bool) -> Result<(), TestCaseError> {
         let head = self.truth.last_key_value().map_or(0, |(seq, _)| *seq);
         prop_assert!(seq > head, "{} got number {}, but {} is taken: {:?}", text, seq, head, self.truth);
         self.truth.insert(seq, (text, durable));
+        self.unsaved = true;
         Ok(())
     }
 
@@ -190,7 +193,10 @@ impl World {
     }
 
     async fn crash(&mut self, lost: usize) -> Result<(), TestCaseError> {
-        let _ = self.persistence.flush_session(SID).await;
+        // Only for what was published: right after a reopen the disk is as that left it.
+        if std::mem::take(&mut self.unsaved) {
+            let _ = self.persistence.flush_session(SID).await;
+        }
         // Without a writer the mark of a late event is on disk before the next one.
         let writes = self.persistence.metadata(SID).unwrap().status == PersistedSessionStatus::Active;
         let lost = if writes { lost } else { 0 };
@@ -512,5 +518,49 @@ async fn an_event_from_before_the_chat_was_found_marks_its_log() {
     world.persistence.register_discovered_session(registration, None, None).await.unwrap();
     world.relay.note_session_registered_inherent(SID);
     assert!(world.persistence.metadata(SID).unwrap().head_ahead_of_durable);
+    world.end().await;
+}
+
+fn metadata_file(world: &World) -> PathBuf {
+    let storage_key = world.persistence.metadata(SID).unwrap().storage_key;
+    world.root.join("sessions").join(storage_key).join("metadata.json")
+}
+
+fn read_json(file: &std::path::Path) -> serde_json::Value {
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+/// A start that finds the chat active knows that the host crashed.
+#[tokio::test]
+async fn a_chat_with_a_writer_is_active_on_disk_before_its_first_event() {
+    let mut world = World::new(4, 4).await;
+    world.step(&Step::Register).await.unwrap();
+    let file = metadata_file(&world);
+    for (step, status) in [(Step::Kill, "closed"), (Step::Reopen, "active"), (Step::Kill, "closed")] {
+        world.step(&step).await.unwrap();
+        assert_eq!(read_json(&file)["status"], json!(status), "{step:?}");
+    }
+    world.end().await;
+}
+
+/// The disk fails while the writer closes, and works again after: the next event without a writer
+/// writes the mark that is missing.
+#[tokio::test]
+async fn a_mark_the_disk_refused_is_written_with_the_next_event() {
+    let mut world = World::new(4, 4).await;
+    world.step(&Step::Register).await.unwrap();
+    world.persistence.flush_session(SID).await.unwrap();
+    let file = metadata_file(&world);
+    let before = std::fs::read(&file).unwrap();
+    // A folder in the file's place: nothing can be written there.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    world.step(&Step::Emit("agent_working")).await.unwrap();
+    world.step(&Step::Kill).await.unwrap();
+    std::fs::remove_dir(&file).unwrap();
+    std::fs::write(&file, before).unwrap();
+    assert!(read_json(&file).get("headAheadOfDurable").is_none());
+    world.step(&Step::Emit("agent_working")).await.unwrap();
+    assert_eq!(read_json(&file)["headAheadOfDurable"], json!(true));
     world.end().await;
 }

@@ -52,6 +52,9 @@ impl SessionPersistence {
         let mut metadata = self.metadata(session_id)?;
         metadata.status = PersistedSessionStatus::Active;
         metadata.last_activity_at = now_millis();
+        // On disk before the writer takes an event: a start that finds the
+        // session active knows that it was not closed (see `recover`).
+        self.persist_metadata(&metadata)?;
         self.install_runtime(metadata)?;
         let runtime = self.runtime(session_id)?;
         *runtime.owner.lock() = owner.map(str::to_string);
