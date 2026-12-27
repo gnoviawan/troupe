@@ -78,6 +78,11 @@ failed or left no results.
 - To rebalance after adding flows, download the logs artifact of a green run and run
   `python3 -I apps/android/e2e/shards.py balance shard-*/results.tsv > apps/android/e2e/shards.txt`.
 - A dispatch with `-f flows=<names>` runs only those flows, in one job.
+- `notifications` sends a real push, so it needs the internet and Google's push service. It has
+  an emulator of its own that may fail without failing the round (`OUTSIDE` in `shards.py`,
+  `continue-on-error` in the workflow). A failure is a red job, a note in the summary and a
+  warning on the run. Look at it before a release. Run by name, `-f flows=notifications`, it
+  counts like any other flow.
 
 Each lane screenshot in `android-e2e-screenshots`:
 

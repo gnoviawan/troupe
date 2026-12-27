@@ -24,6 +24,10 @@ NOT_FLOWS = {"terminal-live"}
 # gone once its turn ends ("stopped" subagents), which holds only after chat-actions ran on the
 # same fixture; first on a fresh fixture its subagents still read working.
 RUNS_AFTER = {"dead-ui": "chat-actions"}
+# Flows that need a service outside the repository, and whose. Each runs on an emulator of its own
+# that may fail: the job goes red, the round does not, and the summary says why. Named in a
+# dispatch (`-f flows=notifications`), such a flow counts like any other.
+OUTSIDE = {"notifications": "the internet and Google's push service"}
 # Flows that run first on their shard: chat-open reads the seeded chat's own reply, which a
 # flow that sends into that chat (send, stop, review, ...) replaces.
 RUNS_FIRST = {"chat-open"}
@@ -64,7 +68,7 @@ def assign() -> dict[int, list[str]]:
         load[shard] = load.get(shard, 0) + seconds
     listed = {flow for flow, _, _ in rows}
     for flow in all_flows():
-        if flow in listed:
+        if flow in listed or flow in OUTSIDE:
             continue
         lightest = min(load, key=lambda s: (load[s], s))
         print(f"::warning::{flow} is not in shards.txt; it runs on shard {lightest}", file=sys.stderr)
@@ -80,12 +84,15 @@ def plan(requested: list[str]) -> dict:
     if requested:
         return {"include": []}
     shards = assign()
-    return {
-        "include": [
-            {"shard": str(n), "name": f"shard {n} of {len(shards)}", "flows": " ".join(flows)}
-            for n, flows in shards.items()
-        ]
-    }
+    rounds = [
+        {"shard": str(n), "name": f"shard {n} of {len(shards)}", "flows": " ".join(flows)}
+        for n, flows in shards.items()
+    ]
+    outside = [
+        {"shard": flow, "name": f"{flow}, may fail", "flows": flow, "service": service}
+        for flow, service in OUTSIDE.items()
+    ]
+    return {"include": rounds + outside}
 
 
 def balance(paths: list[str], count: int) -> str:
@@ -93,12 +100,13 @@ def balance(paths: list[str], count: int) -> str:
     for path in paths:
         for line in Path(path).read_text().splitlines()[1:]:
             parts = line.split("\t")
-            if len(parts) >= 3 and parts[2].isdigit():
+            if len(parts) >= 3 and parts[2].isdigit() and parts[0] not in OUTSIDE:
                 seconds[parts[0]] = int(parts[2])
     for flow, _, old in read_shards():
         seconds.setdefault(flow, old)
     for flow in all_flows():
-        seconds.setdefault(flow, UNMEASURED_S)
+        if flow not in OUTSIDE:
+            seconds.setdefault(flow, UNMEASURED_S)
     # A flow and the flows that must follow it are placed as one unit, in that order.
     units: dict[str, list[str]] = {f: [f] for f in seconds if RUNS_AFTER.get(f) not in seconds}
     for follower, leader in RUNS_AFTER.items():

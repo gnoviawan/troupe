@@ -3,6 +3,7 @@ start-to-workspace timer from the marks the flows record through the fixture.
 
     python3 -I summarize.py <out-dir> <suite-seconds>
     python3 -I summarize.py --shards <shard-out-dir>...   every shard's flows in one table
+                                                          (a shard of `OUTSIDE` in shards.py may fail)
 
 A shard's out dir is one run of run-suite.sh (results.tsv, suite-seconds.txt, marks.jsonl and a
 directory per flow).
@@ -11,6 +12,11 @@ directory per flow).
 import json
 import sys
 from pathlib import Path
+
+# `python3 -I` leaves the script's own directory out.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from shards import OUTSIDE  # noqa: E402
 
 SUITE_LIMIT_S = 20 * 60
 START_TO_WORKSPACE_LIMIT_MS = 10_000
@@ -61,16 +67,28 @@ def merged(dirs: list[Path]) -> None:
     found: dict[tuple[str, str], int] = {}
     walls = []
     failed = False
+    notes = []
     for out in dirs:
         rows = flow_rows(out, prefix=f"{out.name} / ")
-        if not rows:
+        good = bool(rows) and all(r[1] == "PASS" for r in results(out))
+        service = OUTSIDE.get(out.name.removeprefix("shard-"))
+        if service and not good:
+            notes.append(
+                f"{out.name} did not pass. It needs {service}, so it does not fail this round. "
+                f"Look before you release: `push service response` in its server.log says whether the "
+                f"message left the computer, and its failure screenshot what the phone showed."
+            )
+        elif not good:
             failed = True
+        if not rows:
             lines.append(f"| {out.name} | NO RESULTS | 0 | none |")
         lines += rows
-        failed = failed or any(r[1] != "PASS" for r in results(out))
         found.update(marks(out))
         seconds = out / "suite-seconds.txt"
         walls.append(wall_line(f"{out.name} flow", int(seconds.read_text())) if seconds.exists() else f"- {out.name}: did not finish.")
+    for note in notes:
+        lines += ["", f"> **Note:** {note}"]
+        print(f"::warning::{note}", file=sys.stderr)
     lines += ["", "### Timers", ""] + walls
     timers(lines, found)
     print("\n".join(lines))
