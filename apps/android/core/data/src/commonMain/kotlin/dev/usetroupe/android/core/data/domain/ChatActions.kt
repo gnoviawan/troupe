@@ -34,9 +34,12 @@ import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.atomicfu.atomic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -625,7 +628,13 @@ class ChatActions(
             openings[chat.id]?.takeIf { it.isActive }
                 ?: scope.async { startAgentFor(chat, entry) }.also { openings[chat.id] = it }
         }
-        return opening.await()
+        return try {
+            opening.await()
+        } catch (e: CancellationException) {
+            // The reopen ended with its computer; a caller that still waits gets its message back.
+            currentCoroutineContext().ensureActive()
+            ReopenResult.Failed(null, "The computer did not answer.")
+        }
     }
 
     /** Waits for a reopen of [chatId] that already runs. */
