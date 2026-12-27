@@ -29,7 +29,7 @@ appId: ${APP_ID}
 - takeScreenshot: launch-new-worktree
 - tapOn: "Agent prompt"
 - inputText: "[REPLY:40] V07 worktree"
-- tapOn: "Send message"
+- tapOn: "Start chat"
 - extendedWaitUntil:
     visible: "(?s).*Replied to:.*V07 worktree.*"
     timeout: 90000
