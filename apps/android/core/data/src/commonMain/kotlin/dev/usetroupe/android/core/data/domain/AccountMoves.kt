@@ -128,6 +128,7 @@ class AccountMoves(
         if (provider == null || project == null || from == null || limit.alternatives.none { it.id == to }) {
             return MoveResult.Failed("This chat cannot change to that account.")
         }
+        actions.hold(chat)
         accounts.list(provider, fresh = true)
         val listed = accounts.loaded(provider) ?: return MoveResult.Failed("The accounts could not be read.")
         val target = listed.find(to) ?: return MoveResult.Failed("That account is not on the computer any more.")
@@ -137,7 +138,6 @@ class AccountMoves(
         val attempt = attempts.computeIfAbsent(stop) { Attempt() }
         val own = listed.ownAccountOf(chat)
         if (own != null && own.id != from.id && own.id !in attempt.asked) return movedElsewhere(stop, own)
-        actions.hold(chat)
         if (current.id != to || to !in attempt.asked) {
             val choice = ChatAccountPayload(project, chat, to, expectedAccountId = current.id)
             choose(provider, stop, choice, to, owner, attempt)?.let { return it }
