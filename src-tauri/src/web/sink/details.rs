@@ -4,8 +4,9 @@
 //! wins.
 //!
 //! Lock order: the view of the details is taken after the watch hub (whose
-//! state closure reads it) and before the activity table and the ticket tables
-//! it reads. Nothing here holds the view while calling into the hub.
+//! state closure reads it) and before the activity table, the ticket tables and
+//! the persisted session catalog it reads. Nothing here holds the view while
+//! calling into the hub.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -126,12 +127,18 @@ impl WsRelaySink {
     }
 
     fn detail_inputs(&self, sid: &str) -> DetailInputs {
-        let permissions = self.rendezvous().map(|tickets| tickets.waiting(sid));
+        let permissions = self
+            .rendezvous()
+            .map(|tickets| tickets.waiting(sid))
+            .unwrap_or_default();
+        let folder = (!permissions.is_empty())
+            .then(|| self.chat_folder(sid))
+            .flatten();
         let questions = self
             .question_rendezvous()
             .map(|tickets| tickets.waiting(sid));
         let kinds = [
-            (ChatAskKind::Permission, permissions.unwrap_or_default()),
+            (ChatAskKind::Permission, permissions),
             (ChatAskKind::Question, questions.unwrap_or_default()),
             (ChatAskKind::Form, self.elicitations.waiting(sid)),
             (ChatAskKind::Install, self.mcp_installs.waiting(sid)),
@@ -146,7 +153,14 @@ impl WsRelaySink {
                         .map(move |(since, request)| (kind, since, request))
                 })
                 .collect(),
+            folder,
         }
+    }
+
+    /// The folder the agent of `sid` was started in, from its saved record.
+    fn chat_folder(&self, sid: &str) -> Option<String> {
+        let metadata = self.persistence.as_ref()?.metadata(sid).ok()?;
+        Some(metadata.worktree_path.unwrap_or(metadata.cwd))
     }
 }
 

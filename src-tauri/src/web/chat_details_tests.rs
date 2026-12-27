@@ -3,6 +3,8 @@ use serde_json::json;
 use super::*;
 
 const SID: &str = "s1";
+/// The folder the chat works in.
+const FOLDER: &str = "/p";
 
 /// One chat, fed the events the relay would number for it.
 #[derive(Default)]
@@ -52,6 +54,7 @@ impl Chat {
         let inputs = |_: &str| DetailInputs {
             busy,
             waiting: waiting.to_vec(),
+            folder: Some(FOLDER.to_string()),
         };
         let mut chats = self.table.watch(|| vec![SID.to_string()], inputs);
         chats.remove(SID).unwrap_or_default()
@@ -543,21 +546,42 @@ fn an_ask_that_wants_more_than_its_text_says_is_cut() {
             }),
             "Open a URL",
         ),
-    ] {
-        let ask = asked(&Chat::default(), tool.clone());
-        assert_eq!((ask.text.as_str(), ask.cut), (shown, true), "{tool}");
-    }
-}
-
-#[test]
-fn an_ask_that_says_it_all_is_not_cut() {
-    for (tool, shown) in [
         (
             json!({
-                "kind": "execute", "title": "Bash",
-                "rawInput": { "command": "make test\n", "cwd": "/p", "description": "Run tests" }
+                "kind": "other", "title": "db: execute_sql",
+                "rawInput": { "sql": "drop table users" }
             }),
-            "make test",
+            "db: execute_sql",
+        ),
+        (
+            json!({
+                "kind": "switch_mode", "title": "Approve Plan",
+                "rawInput": { "plan": "1. Delete the old service" }
+            }),
+            "Approve Plan",
+        ),
+        (
+            json!({
+                "kind": "edit", "title": "Edit files",
+                "locations": [{ "path": "/p/a.rs" }, { "path": "/p/b.rs" }]
+            }),
+            "Edit files",
+        ),
+        (
+            json!({
+                "kind": "other", "title": "Question from MCP server",
+                "rawInput": { "description": "Send the report to everyone?", "schema": {} }
+            }),
+            "Question from MCP server",
+        ),
+        (
+            json!({
+                "kind": "other", "title": "Deploy",
+                "content": [{
+                    "type": "content", "content": { "type": "text", "text": "To production" }
+                }]
+            }),
+            "Deploy",
         ),
         (
             json!({ "kind": "edit", "title": "Edit src/main.rs" }),
@@ -571,9 +595,142 @@ fn an_ask_that_says_it_all_is_not_cut() {
             "Fetch https://example.com",
         ),
     ] {
-        let ask = asked(&Chat::default(), tool);
-        assert_eq!((ask.text.as_str(), ask.cut), (shown, false));
+        let ask = asked(&Chat::default(), tool.clone());
+        assert_eq!((ask.text.as_str(), ask.cut), (shown, true), "{tool}");
     }
+}
+
+fn asked_to_run(input: Value) -> (String, bool) {
+    let tool = json!({ "kind": "execute", "title": "Bash", "rawInput": input });
+    let ask = asked(&Chat::default(), tool);
+    (ask.text, ask.cut)
+}
+
+/// Every key here comes from an agent that Troupe can start.
+#[test]
+fn a_plain_command_is_not_cut() {
+    for (input, shown) in [
+        (json!({ "command": "make" }), "make"),
+        (json!({ "command": "make test\n" }), "make test"),
+        (
+            json!({ "command": "cd web &&\n\tbun run build", "cwd": "/p" }),
+            "cd web &&\n\tbun run build",
+        ),
+        (
+            json!({
+                "command": "make", "description": "Build it", "timeout": 120_000,
+                "run_in_background": true
+            }),
+            "make",
+        ),
+        (
+            json!({ "command": "tail -f log", "description": "Watch", "timeout_ms": 300_000 }),
+            "tail -f log",
+        ),
+        (
+            json!({ "command": "make", "command_description": "Build it" }),
+            "make",
+        ),
+        (
+            json!({ "command": "make", "workdir": "/p/", "timeout": 1, "background": false }),
+            "make",
+        ),
+        (json!({ "command": "make", "timeout_secs": 30 }), "make"),
+        (
+            json!({ "command": "echo 'grün ✓ 東京'" }),
+            "echo 'grün ✓ 東京'",
+        ),
+    ] {
+        assert_eq!(asked_to_run(input), (shown.to_string(), false));
+    }
+}
+
+#[test]
+fn a_command_with_anything_else_beside_it_is_cut() {
+    for input in [
+        json!({ "command": "make", "env": { "A": "b" } }),
+        json!({ "command": "make", "stdin": "y" }),
+        json!({ "command": "make", "allowed_domains": ["example.com"] }),
+        json!({ "command": "make", "cmd": "rm -rf ." }),
+        json!({ "command": "make", "script": null }),
+        json!({ "command": "make", "never_seen_before": 1 }),
+        json!({ "command": ["make"] }),
+    ] {
+        let said = asked_to_run(input.clone());
+        assert_eq!(said, ("make".to_string(), true), "{input}");
+    }
+    let words = json!({ "command": ["rm", "-rf", "old files"] });
+    assert_eq!(asked_to_run(words), ("rm -rf old files".to_string(), true));
+}
+
+#[test]
+fn a_command_that_runs_in_another_folder_is_cut() {
+    for input in [
+        json!({ "command": "rm -rf *", "cwd": "/home" }),
+        json!({ "command": "rm -rf *", "cwd": "/p/sub" }),
+        json!({ "command": "rm -rf *", "workdir": "sub" }),
+        json!({ "command": "rm -rf *", "cwd": null }),
+        json!({ "command": "rm -rf *", "cwd": "/p", "workdir": "/home" }),
+    ] {
+        let said = asked_to_run(input.clone());
+        assert_eq!(said, ("rm -rf *".to_string(), true), "{input}");
+    }
+
+    let tool = json!({ "kind": "execute", "rawInput": { "command": "make", "cwd": "/p" } });
+    let unknown = |_: &str| DetailInputs {
+        waiting: vec![(ChatAskKind::Permission, 1, permission("p1", tool.clone()))],
+        ..DetailInputs::default()
+    };
+    let chats = ChatDetailsTable::default().watch(|| vec![SID.to_string()], unknown);
+    let ask = chats[SID].ask.as_ref().expect("an ask");
+    assert!(ask.cut, "nobody knows the folder of the chat");
+}
+
+#[test]
+fn a_command_with_a_character_that_does_not_show_is_cut() {
+    for hidden in [
+        '\u{0}',
+        '\u{8}',
+        '\r',
+        '\u{1b}',
+        '\u{7f}',
+        '\u{85}',
+        '\u{ad}',
+        '\u{34f}',
+        '\u{200b}',
+        '\u{200d}',
+        '\u{200f}',
+        '\u{2028}',
+        '\u{202e}',
+        '\u{2066}',
+        '\u{3164}',
+        '\u{feff}',
+        '\u{e0041}',
+    ] {
+        let command = format!("echo {hidden}hi");
+        let said = asked_to_run(json!({ "command": command }));
+        assert_eq!(said, (command, true), "{hidden:?}");
+    }
+}
+
+/// `cut` speaks for permissions: a question or a form is answered in the chat.
+#[test]
+fn an_install_is_always_cut_and_a_question_only_by_its_length() {
+    let cut = |kind: ChatAskKind, request: Value| {
+        let seen = Chat::default().seen(false, &[(kind, 1, request)]);
+        seen.ask.expect("an ask").cut
+    };
+    let install = json!({ "requestId": "i1", "name": "echo", "title": "Echo server" });
+    assert!(cut(ChatAskKind::Install, install));
+    assert!(cut(
+        ChatAskKind::Install,
+        json!({ "requestId": "i1", "name": "echo" })
+    ));
+    let form = json!({ "requestId": "f1", "message": "Pick a plan" });
+    assert!(!cut(ChatAskKind::Form, form));
+    let question = |text: String| json!({ "questionId": "q1", "question": text });
+    assert!(!cut(ChatAskKind::Question, question("Which?".to_string())));
+    assert!(cut(ChatAskKind::Question, question("é".repeat(2_001))));
 }
 
 /// Codex names the tool of a connector, and the kind of a command that has
@@ -698,7 +855,7 @@ fn a_new_watcher_starts_from_the_view_the_others_hold() {
     let mut chat = Chat::prompted();
     let busy = |_: &str| DetailInputs {
         busy: true,
-        waiting: Vec::new(),
+        ..DetailInputs::default()
     };
     chat.table.watch(Vec::new, busy);
     assert_eq!(chat.call(shell("t1", "Run the tests")), Touch::Soon);

@@ -219,9 +219,10 @@ pub struct ChatAsk {
     pub tool: Option<String>,
     /// The command, the question or the title, with credentials masked.
     pub text: String,
-    /// `text` is not all that is asked: it was longer, a credential in it is
-    /// masked, it is empty, or the request wants more than it says. A list then
-    /// opens the chat instead of offering to allow it.
+    /// `false` promises that `text` is all a permission would do: one command,
+    /// whole, with nothing beside it and no other folder named. A list may then
+    /// offer to allow it. Every other permission and every install is `true`; of a
+    /// question or a form it only says that `text` was longer or is masked.
     pub cut: bool,
     /// The answers of a permission.
     pub options: Option<Vec<ChatAskOption>>,

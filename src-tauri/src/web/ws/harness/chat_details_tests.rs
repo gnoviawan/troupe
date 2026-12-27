@@ -7,6 +7,7 @@ use super::chat_activity_tests::{emit, hold_host, ticket_host};
 use super::wire::{authenticate, request, ChannelPeer, Wire};
 use super::*;
 use crate::acp::manager::FakeTurn;
+use crate::web::permissions::PermissionRendezvous;
 
 const INSTANT: Duration = Duration::from_millis(50);
 /// Longer than the pace of every change but `ask`.
@@ -120,9 +121,11 @@ fn end_turn(host: &Host) {
 }
 
 fn ask_to_run(host: &Host, agent_id: &str, request_id: &str, command: &str) {
-    let tool = json!({
-        "toolCallId": request_id, "kind": "execute", "rawInput": { "command": command }
-    });
+    ask_with(host, agent_id, request_id, json!({ "command": command }));
+}
+
+fn ask_with(host: &Host, agent_id: &str, request_id: &str, input: Value) {
+    let tool = json!({ "toolCallId": request_id, "kind": "execute", "rawInput": input });
     emit(
         host,
         Some(SESSION),
@@ -217,6 +220,49 @@ async fn an_ask_goes_out_at_once_and_the_next_one_follows_its_answer() {
         watcher.peer.read_for(INSTANT).await;
         assert_eq!(details(&watcher.peer), then);
     }
+}
+
+/// The host knows the folder of a chat from its saved record.
+#[tokio::test(start_paused = true)]
+async fn a_command_is_whole_only_in_the_folder_of_its_chat() {
+    let root = std::env::temp_dir().join(format!("troupe-chat-details-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let persistence = crate::acp::SessionPersistence::open(root.join("sessions"))
+        .await
+        .unwrap();
+    persistence
+        .register_session(crate::acp::SessionRegistration {
+            session_id: SESSION.to_string(),
+            runtime_agent_id: Some(AGENT.to_string()),
+            cwd: root.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let relay = Arc::new(WsRelaySink::with_persistence(8, persistence.clone()));
+    let acp = Arc::new(AcpManager::new(vec![relay.clone()]));
+    relay.set_rendezvous(Arc::new(PermissionRendezvous::new(Arc::clone(&acp))));
+    let host = Host::from_parts(relay, acp, HistoryMode::Server);
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+
+    for (id, cwd, cut) in [
+        ("perm-1", root.clone(), false),
+        ("perm-2", root.join("sub"), true),
+    ] {
+        let input = json!({ "command": "rm -rf *", "cwd": cwd });
+        ask_with(&host, AGENT, id, input);
+        watcher.peer.read_for(INSTANT).await;
+        let mut ask = run_ask(AGENT, id, "rm -rf *", 1);
+        ask["cut"] = json!(cut);
+        assert_eq!(details(&watcher.peer), only("ask", ask));
+        host.relay.release_session_tickets(SESSION, None);
+        watcher.peer.read_for(INSTANT).await;
+        assert_eq!(details(&watcher.peer), None);
+    }
+    persistence.shutdown().await.unwrap();
+    let _ = std::fs::remove_dir_all(root);
 }
 
 /// An answered question and released tickets come with no session event.

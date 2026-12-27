@@ -18,8 +18,10 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::LazyLock;
 
 use parking_lot::Mutex;
+use regex::Regex;
 use serde_json::{Map, Value};
 use troupe_protocol::ws::{
     ChatAsk, ChatAskKind, ChatAskOption, ChatDetails, ChatFailure, ChatLastLine, ChatStep,
@@ -30,6 +32,7 @@ use crate::acp::session_persistence::{
     changes_files, file_change_paths, is_file_change_kind, is_plan_tool, is_subagent_chunk,
 };
 use crate::web::store::unix_ms;
+use crate::worktree::worktree_path_key;
 
 /// Longest `ask.text` (characters).
 pub const MAX_ASK_CHARS: usize = 2_000;
@@ -45,6 +48,19 @@ const MAX_FACT_BYTES: usize = 2 * 1024;
 const MAX_CALLS: usize = 32;
 /// Most changed files counted in one turn.
 const MAX_FILES: usize = 10_000;
+/// Where the input of a tool can hold its command.
+const COMMAND_KEYS: [&str; 4] = ["command", "cmd", "script", "commandLine"];
+/// What agents send along with a command that changes neither what runs nor
+/// what it may touch. Every key that is not here makes an ask `cut`.
+const HARMLESS_KEYS: [&str; 7] = [
+    "description",
+    "command_description",
+    "timeout",
+    "timeout_ms",
+    "timeout_secs",
+    "run_in_background",
+    "background",
+];
 
 /// What an event asks of the watchers' view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +80,8 @@ pub struct DetailInputs {
     pub busy: bool,
     /// The requests that wait: kind, when each was raised, its payload.
     pub waiting: Vec<(ChatAskKind, u64, Value)>,
+    /// The folder the chat works in, when a permission waits and it is known.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -493,8 +511,10 @@ impl ChatDetailsTable {
                 details = facts.raw_details(inputs.busy);
             }
         }
-        details.ask =
-            oldest.map(|(kind, since, request)| ask(*kind, *since, request, count, call.as_ref()));
+        details.ask = oldest.map(|(kind, since, request)| {
+            let folder = inputs.folder.as_deref();
+            ask(*kind, *since, request, count, call.as_ref(), folder)
+        });
         if let Some(step) = &mut details.step {
             step.text = one_line(&step.text, MAX_LINE_CHARS);
         }
@@ -605,13 +625,15 @@ impl ChatDetailsTable {
     }
 }
 
-/// `request` as a list shows it. `call` is the running call it is about.
+/// `request` as a list shows it. `call` is the running call it is about,
+/// `folder` the one of the chat.
 fn ask(
     kind: ChatAskKind,
     since: u64,
     request: &Value,
     count: u64,
     call: Option<&RunningCall>,
+    folder: Option<&str>,
 ) -> ChatAsk {
     let field = |name: &str| text(request, name).unwrap_or_default();
     let tool = &request["toolCall"];
@@ -619,12 +641,13 @@ fn ask(
     let tool_kind = text(tool, "kind").or_else(|| call?.tool.as_deref());
     let is_permission = kind == ChatAskKind::Permission;
     let (raw, whole) = match kind {
-        ChatAskKind::Permission => permission_text(tool, tool_kind, call),
+        ChatAskKind::Permission => permission_text(tool, tool_kind, call, folder),
         ChatAskKind::Question => (field("question").to_string(), true),
         ChatAskKind::Form => (field("message").to_string(), true),
+        // The name of a server does not say what installing it would start.
         ChatAskKind::Install => match field("title") {
-            "" => (field("name").to_string(), true),
-            title => (title.to_string(), true),
+            "" => (field("name").to_string(), false),
+            title => (title.to_string(), false),
         },
     };
     let raw = raw.trim();
@@ -647,36 +670,61 @@ fn ask(
 }
 
 /// The command a permission would run, else its title, else the title of its
-/// `call`, and whether that is all it asks for.
-fn permission_text(tool: &Value, kind: Option<&str>, call: Option<&RunningCall>) -> (String, bool) {
+/// `call`, and whether that is all it asks for. Only a command can say it all:
+/// a title does not tell what it leaves out.
+fn permission_text(
+    tool: &Value,
+    kind: Option<&str>,
+    call: Option<&RunningCall>,
+    folder: Option<&str>,
+) -> (String, bool) {
     let input = &tool["rawInput"];
     let title = text(tool, "title").filter(|title| !title.trim().is_empty());
-    let url = text(input, "url");
-    // Codex asks for file rights and for network access along with a command.
-    // Only the title names a network protocol that has no `url`.
-    let more = ["additionalPermissions", "permissions", "args"]
-        .iter()
-        .any(|key| !input[*key].is_null())
-        || input["dangerouslyDisableSandbox"] == true
-        || title.is_some_and(|title| title.contains(" network access to "));
-    let runs = kind == Some("execute");
-    match (command(input), title) {
-        (Some(command), _) if runs => (command, !more && url.is_none()),
-        (command, Some(title)) => {
-            let names_url = url.is_none_or(|url| title.contains(url));
-            let whole = !runs && command.is_none() && !more && names_url;
-            (title.to_string(), whole)
-        }
-        (_, None) => (
-            call.map(|call| call.title.clone()).unwrap_or_default(),
-            false,
-        ),
+    if let Some(command) = command(input).filter(|_| kind == Some("execute")) {
+        // Codex asks for network access along with a command, and names a
+        // protocol other than HTTP only in the title.
+        let network = title.is_some_and(|title| title.contains(" network access to "));
+        let whole = !network && !hides(&command) && only_a_command(input, folder);
+        return (command, whole);
     }
+    let said = title.or(call.map(|call| call.title.as_str()));
+    (said.unwrap_or_default().to_string(), false)
+}
+
+/// Whether `input` is one command line that runs in `folder`, and nothing else
+/// that matters. Words are no line: joined, they do not say where one ends.
+fn only_a_command(input: &Value, folder: Option<&str>) -> bool {
+    let Some(input) = input.as_object() else {
+        return false;
+    };
+    let commands = COMMAND_KEYS
+        .iter()
+        .filter(|key| input.contains_key(**key))
+        .count();
+    commands == 1
+        && input.iter().all(|(key, value)| match key.as_str() {
+            "cwd" | "workdir" => value
+                .as_str()
+                .zip(folder)
+                .is_some_and(|(cwd, chat)| worktree_path_key(cwd) == worktree_path_key(chat)),
+            key if COMMAND_KEYS.contains(&key) => value.is_string(),
+            key => HARMLESS_KEYS.contains(&key),
+        })
+}
+
+/// Whether `command` holds a character that does not show, or turns the
+/// direction of the text: it can then read as another command.
+fn hides(command: &str) -> bool {
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}&&[^\n\t]]")
+            .expect("static regex")
+    });
+    HIDDEN.is_match(command)
 }
 
 /// The command in the input of a tool, as a line or as words.
 fn command(input: &Value) -> Option<String> {
-    ["command", "cmd", "script", "commandLine"]
+    COMMAND_KEYS
         .iter()
         .find_map(|key| match &input[*key] {
             Value::String(command) => Some(command.clone()),
