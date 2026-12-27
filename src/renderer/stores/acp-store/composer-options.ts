@@ -301,6 +301,11 @@ const picksOnTheWay = new Map<SessionId, SentPick[]>()
 export interface SentPick {
   modelId?: string
   optionId?: string
+  /**
+   * The app sent it by itself, as a restore or a reapply does with a model. It
+   * holds up nothing, but the chat will be on its model.
+   */
+  own?: true
 }
 
 /** A user pick is sent; call the result once it has its answer. */
@@ -314,12 +319,14 @@ export function notePickSent(sessionId: SessionId, pick: SentPick): () => void {
 }
 
 export function pickOnTheWay(sessionId: SessionId): boolean {
-  return picksOnTheWay.has(sessionId)
+  return (picksOnTheWay.get(sessionId) ?? []).some((pick) => !pick.own)
 }
 
 /** The chat doesn't show yet what the user set the option to. */
 export function optionOnTheWay(sessionId: SessionId, optionId: string): boolean {
-  return (picksOnTheWay.get(sessionId) ?? []).some((pick) => pick.optionId === optionId)
+  return (picksOnTheWay.get(sessionId) ?? []).some(
+    (pick) => !pick.own && pick.optionId === optionId
+  )
 }
 
 /** The models of the picks on the way, in the order the agent gets them. */
@@ -329,25 +336,34 @@ export function modelsOnTheWay(sessionId: SessionId): string[] {
 
 /**
  * The options the user set while a model pick runs: it doesn't bring their
- * saved values back. `early` ones were set before its model was sent, so on the
- * model before it: they count only if the chat is on the picked model by
- * itself by then. Rune: `Kind::Pick` in `restore.rs`.
+ * saved values back. `early` ones were set before its model was sent. `newer`
+ * values the agent took from the user on the picked model meanwhile; they go
+ * before the saved ones. Rune: `Kind::Pick` in `restore.rs`.
  */
 export interface KeptFromPick {
   modelId: string
+  /** The user chose the pick's values too. */
+  favorite: boolean
   modelSent: boolean
   options: Set<string>
   early: Set<string>
+  newer: Record<string, string>
 }
 
 const keptFromModelPicks = new Map<SessionId, Set<KeptFromPick>>()
 
 export async function keepingUserPicks(
   sessionId: SessionId,
-  modelId: string,
+  pick: Pick<KeptFromPick, 'modelId' | 'favorite'>,
   run: (kept: KeptFromPick) => Promise<void>
 ): Promise<void> {
-  const kept: KeptFromPick = { modelId, modelSent: false, options: new Set(), early: new Set() }
+  const kept: KeptFromPick = {
+    ...pick,
+    modelSent: false,
+    options: new Set(),
+    early: new Set(),
+    newer: {}
+  }
   const running = keptFromModelPicks.get(sessionId) ?? new Set()
   keptFromModelPicks.set(sessionId, running.add(kept))
   try {
@@ -360,19 +376,31 @@ export async function keepingUserPicks(
   }
 }
 
-/**
- * Note a user pick for the model picks and the reopen restore that run on the
- * chat; `modelId` is the model the agent sets it on.
- */
-export function noteUserPick(sessionId: SessionId, optionId: string, modelId: string | null): void {
+/** Note a user pick for the model picks and the reopen restore that run on the chat. */
+export function noteUserPick(sessionId: SessionId, optionId: string): void {
   for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
-    const early = !kept.modelSent && modelId !== kept.modelId
-    ;(early ? kept.early : kept.options).add(optionId)
+    ;(kept.modelSent ? kept.options : kept.early).add(optionId)
   }
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()
   picks.add(optionId)
   restoreUserPicks.set(sessionId, picks)
+}
+
+/**
+ * The agent took a value of the user that is saved for a model. A pick of that
+ * model brings it, not the older one it read; a favorite's own is newer, unless
+ * the user set the option after it.
+ */
+export function noteNewerValues(
+  sessionId: SessionId,
+  modelValues: PersistedComposerOptions['modelValues']
+): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    for (const [optionId, stored] of Object.entries(modelValues?.[kept.modelId] ?? {})) {
+      if (!kept.favorite || kept.early.has(optionId)) kept.newer[optionId] = stored
+    }
+  }
 }
 
 export function userPickedDuringRestore(sessionId: SessionId, optionId: string): boolean {

@@ -43,10 +43,17 @@ pub struct Run {
 enum Kind {
     /// The user picked `model_id`; `restore` is the favorite's snapshot or,
     /// once read, the values saved for that model, without those of `kept`: options
-    /// set by hand since. `early` ones were set on the model before it; they are kept
-    /// only if the chat is on `model_id` by itself when the model's turn comes.
+    /// set by hand since its model was sent. `early` ones were set before that. `newer` values
+    /// the agent took from the user on `model_id` meanwhile; they go before those of `restore`.
     /// `favorite`: the user chose the values of `restore` too.
-    Pick { model_id: String, restore: Values, kept: BTreeSet<String>, early: BTreeSet<String>, favorite: bool },
+    Pick {
+        model_id: String,
+        restore: Values,
+        kept: BTreeSet<String>,
+        early: BTreeSet<String>,
+        newer: Values,
+        favorite: bool,
+    },
     /// The heal from the saved record, started by an options event.
     Heal {
         config_id: String,
@@ -270,6 +277,7 @@ impl State {
                     restore: values.unwrap_or_default(),
                     kept: BTreeSet::new(),
                     early: BTreeSet::new(),
+                    newer: Values::new(),
                 },
                 phase: Phase::Reading,
             },
@@ -525,8 +533,10 @@ impl State {
             let model = config_options(live).iter().find(|option| category(option) == Some(MODEL_CATEGORY));
             let patch = model_patch(model.and_then(|option| option.get("id")), &json!(model_id));
             self.found_as_picked(&session_id, patch, fx);
-            if let Some(Run { kind: Kind::Pick { restore, early, .. }, .. }) = self.book.runs.get_mut(&run) {
-                restore.retain(|id, _| !early.contains(id));
+            if let Some(Run { kind: Kind::Pick { kept, early, .. }, .. }) = self.book.runs.get_mut(&run) {
+                // Those on the way are for this model, and newer.
+                let on_the_way = |id: &&String| self.book.picks_on_the_way.sets(&session_id, id);
+                kept.extend(early.iter().filter(on_the_way).cloned());
             }
             return self.pick_apply(run, fx);
         }
@@ -548,7 +558,7 @@ impl State {
     fn pick_apply(&mut self, run: RunId, fx: &mut Vec<Effect>) {
         let Some(Run {
             session_id,
-            kind: Kind::Pick { model_id, restore, .. },
+            kind: Kind::Pick { model_id, restore, newer, kept, .. },
             ..
         }) = self.book.runs.get(&run).cloned()
         else {
@@ -557,6 +567,8 @@ impl State {
         if !self.is_latest_pick(&session_id, run) {
             return self.finish_run(run, fx);
         }
+        let mut restore = merged(restore, newer);
+        restore.retain(|id, _| !kept.contains(id));
         let baseline = baseline(self.sessions.get(&session_id));
         self.start_apply(run, restore, baseline, Some(model_id), fx);
     }
@@ -723,6 +735,7 @@ impl State {
             };
             let source = entry.kind.source();
             let set_options = entry.kind.set_options();
+            let picking = matches!(entry.kind, Kind::Pick { .. });
             let chosen = matches!(entry.kind, Kind::Pick { favorite: true, .. });
             let Phase::Applying {
                 sent,
@@ -780,10 +793,15 @@ impl State {
                 continue;
             };
             if option.get("currentValue") == Some(&wire) && !self.book.picks_on_the_way.sets(&session_id, &id) {
-                if chosen {
+                if picking {
                     let options = session.map(config_options).unwrap_or_default();
                     let patch = value_patch(&id, stored, current_model(session).as_deref(), options);
-                    self.found_as_picked(&session_id, patch, fx);
+                    if chosen {
+                        self.found_as_picked(&session_id, patch, fx);
+                    } else {
+                        // Looked up: the chat's own from now on, but no news for the others.
+                        self.book.own_options.picked(&session_id, &patch);
+                    }
                 }
                 continue;
             }
@@ -835,12 +853,11 @@ impl State {
     }
 
     /// The user set `option`: a model pick under way no longer brings its saved value back. One
-    /// whose model isn't sent yet may, as the option goes to the model before it.
+    /// whose model isn't sent yet may, as the option goes to the model before it: the answer tells.
     pub(super) fn keep_from_model_pick(&mut self, session_id: &str, option: &str) {
-        let model = self.model_to_be(session_id);
         for run in self.book.runs.values_mut().filter(|run| run.session_id == session_id) {
-            let Kind::Pick { model_id, restore, kept, early, .. } = &mut run.kind else { continue };
-            if run.phase == Phase::Reading && model.as_ref() != Some(model_id) {
+            let Kind::Pick { restore, kept, early, .. } = &mut run.kind else { continue };
+            if run.phase == Phase::Reading {
                 early.insert(option.to_owned());
                 continue;
             }
@@ -848,6 +865,20 @@ impl State {
             kept.insert(option.to_owned());
             if let Phase::Applying { rest, .. } = &mut run.phase {
                 rest.retain(|(id, _)| id != option);
+            }
+        }
+    }
+
+    /// The agent took a value of the user that is saved for a model. A pick of that model brings
+    /// it, not the older one it read; a favorite's own is newer, unless the user set the option
+    /// after it.
+    pub(super) fn note_newer_values(&mut self, session_id: &str, model_values: &Value) {
+        for run in self.book.runs.values_mut().filter(|run| run.session_id == session_id) {
+            let Kind::Pick { model_id, early, newer, favorite, .. } = &mut run.kind else { continue };
+            for (option, value) in values_of(model_values.get(model_id.as_str())) {
+                if !*favorite || early.contains(&option) {
+                    newer.insert(option, value);
+                }
             }
         }
     }

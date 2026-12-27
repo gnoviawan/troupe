@@ -1957,6 +1957,20 @@ export async function sendingUserPick(
   }
 }
 
+/** `send` sends a model by itself, for a restore or a reapply. */
+export async function sendingOwnModel(
+  sessionId: SessionId,
+  modelId: string,
+  send: () => Promise<void>
+): Promise<void> {
+  const answered = notePickSent(sessionId, { modelId, own: true })
+  try {
+    await send()
+  } finally {
+    answered()
+  }
+}
+
 /** Chats a launch is setting its picks on: a heal beside it would send them twice. */
 const launchesApplying = new Set<SessionId>()
 

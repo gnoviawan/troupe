@@ -482,6 +482,7 @@ proptest! {
             prop_assert_eq!(world.undoing, Vec::<String>::new(), "sent after the user's pick");
         }
         prop_assert!(!world.state.book.picks_on_the_way.any("s1"));
+        prop_assert_eq!(world.state.models_to_be("s1").len(), 1, "a model still on its way");
         prop_assert!(!world.state.book.heal_rerun.contains("s1"), "a heal is still held up");
     }
 }
@@ -615,4 +616,83 @@ fn an_effort_the_app_looked_up_is_not_saved_again() {
     assert_ne!(elsewhere["effort"], "low");
     world.settle().expect("it comes to rest");
     assert_eq!(world.saved["modelValues"]["m3"], elsewhere);
+}
+
+/// The user picks m2, m1 again and an effort. The agent refuses m2, so the effort is m1's.
+#[test]
+fn an_effort_set_while_the_agent_refuses_a_model_stays_with_the_one_picked_again() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Effort(0));
+    world.settle().expect("it comes to rest");
+    world.step(&Step::Model(1));
+    world.step(&Step::Refuse);
+    world.answer(0);
+    world.step(&Step::Model(0));
+    world.step(&Step::Effort(1));
+    // The saved options are read before the refusal comes.
+    world.answer(1);
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m1", "high"));
+    assert_eq!(world.saved["modelValues"]["m1"]["effort"], "high");
+}
+
+/// m2 has another effort in this chat than another chat saved for it since. The pick brings the
+/// saved one, also when the agent is on it already.
+#[test]
+fn an_effort_the_app_looked_up_is_not_undone() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    for step in [Step::Model(1), Step::Effort(1), Step::Model(0)] {
+        world.step(&step);
+        world.settle().expect("it comes to rest");
+    }
+    // What the agent starts m2 with.
+    world.saved = merge_picks(&world.saved, &json!({ "modelValues": { "m2": { "effort": "low" } } }));
+    world.step(&Step::Model(1));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m2", "low"));
+}
+
+/// A favorite whose effort the agent starts its model with is saved for the other chats too.
+#[test]
+fn a_favorites_effort_that_is_there_already_is_saved() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Favorite(1, 0));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m2", "low"));
+    assert_eq!(world.saved["modelValues"]["m2"]["effort"], "low");
+}
+
+/// The app's restore brings the chat back to m3 when the user sets an effort: it is m3's.
+#[test]
+fn an_effort_set_while_the_restore_sends_its_model_is_saved_for_that_model() {
+    let mut world = World::new(Case { native: false, running: false, own: (2, 0), offered: 3, saved: None, resets_mode: false });
+    // The chat's log, then the agent, which opens it on m1.
+    world.answer(0);
+    world.answer(0);
+    assert_eq!((world.model.as_str(), world.state.current_model("s1").as_deref()), ("m3", Some("m1")));
+    world.step(&Step::Effort(1));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m3", "high"));
+    assert_eq!(world.saved["modelValues"]["m3"]["effort"], "high");
+}
+
+/// The app is bringing back m2 when the user picks m1, which the chat still shows. The agent has
+/// to hear of it, or the chat would end on m2.
+#[test]
+fn a_model_picked_while_the_app_sends_another_wins() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Model(1));
+    world.settle().expect("it comes to rest");
+    world.model = "m1".into();
+    let options = json!([select("model", "model", "m1", &["m1"]), select("effort", "thought_level", "low", &EFFORTS)]);
+    let update = json!({ "_onConfigOptionsUpdate": { "agentId": "agent-1", "sessionId": "s1", "configOptions": options } });
+    world.apply(serde_json::from_value(update).expect("an update"));
+    world.settle().expect("it comes to rest");
+    world.update();
+    assert_eq!(world.model, "m2", "the app has sent it");
+    world.step(&Step::Model(0));
+    // The saved options are read before the agent's answer comes.
+    world.answer(1);
+    world.settle().expect("it comes to rest");
+    assert_eq!(world.model, "m1");
 }

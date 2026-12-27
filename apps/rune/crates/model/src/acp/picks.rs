@@ -128,7 +128,9 @@ impl State {
             .find(|option| category(option) == Some(MODEL_CATEGORY))
             .map(|option| option.get("id").cloned().unwrap_or(Value::Null));
         let agent_id = session.agent_id.clone();
-        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, Sent { model: Some(model_id.clone()), option: None }));
+        let own = !PickOptions::saves(options.as_ref());
+        let sent = Sent { model: Some(model_id.clone()), option: None, own };
+        let pick = Some(self.book.picks_on_the_way.send(&session_id, sent)).filter(|_| !own);
         fx.push(Effect::SetModel {
             agent_id,
             session_id,
@@ -159,8 +161,13 @@ impl State {
         });
         let agent_id = session.agent_id.clone();
         let models_at_request = self.models_to_be(&session_id);
-        let sent = Sent { model: value.as_str().filter(|_| is_model).map(str::to_owned), option: Some(config_id.clone()) };
-        let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, sent));
+        let own = !PickOptions::saves(options.as_ref());
+        let model = value.as_str().filter(|_| is_model).map(str::to_owned);
+        let pick = (!own || model.is_some()).then(|| {
+            let sent = Sent { model, option: Some(config_id.clone()), own };
+            self.book.picks_on_the_way.send(&session_id, sent)
+        });
+        let pick = pick.filter(|_| !own);
         if pick.is_some() {
             // Before the agent answers: a restore's next value may go out meanwhile.
             self.book.reopened.picked(&session_id, &config_id);
@@ -327,11 +334,11 @@ impl State {
                 ),
             ));
         }
+        let value = stored(&set.value);
         let Some(config_id) = self.config_id_for_agent(&set.agent_id) else {
             return;
         };
         self.write_options_cache(&config_id, &updated, env, fx);
-        let value = stored(&set.value);
         let patch = if set.is_model {
             model_patch(Some(&json!(set.config_id)), &value)
         } else {
@@ -341,6 +348,7 @@ impl State {
             value_patch(&set.config_id, value, model.as_deref(), &updated)
         };
         if set.persist {
+            self.note_newer_values(&set.session_id, &patch["modelValues"]);
             self.book.own_options.picked(&set.session_id, &patch);
             fx.push(Effect::PersistComposerOptions { config_id, patch });
         }

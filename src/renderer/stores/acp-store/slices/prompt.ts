@@ -53,8 +53,10 @@ import {
   modelsOnTheWay,
   modelValuesPatch,
   nextPickSeq,
+  noteNewerValues,
   noteOwnPick,
   noteUserPick,
+  optionOnTheWay,
   readComposerOptions,
   savedModelValues
 } from '../composer-options'
@@ -76,6 +78,7 @@ import {
   reapplyAfterPick,
   recoverPromptToQueue,
   SWITCH_SPLICE_ID_PREFIX,
+  sendingOwnModel,
   sendingUserPick,
   sessionProjectId,
   waitForReadvertisedOptions,
@@ -1170,7 +1173,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       // A restore running on this chat leaves a user's own pick alone, also
       // while the agent hasn't answered it yet.
       if (opts?.persist !== false) {
-        noteUserPick(sessionId, configId, modelsAtRequest[modelsAtRequest.length - 1])
+        noteUserPick(sessionId, configId)
       }
       const response = await withAuthRetry(
         get,
@@ -1236,7 +1239,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         // A model pick is the record's model; a scoped value also belongs to
         // the model the session runs, so that model brings it back.
         const model = currentSessionModel(get().sessions[sessionId])
-        const patch = isModel
+        const patch: PersistedComposerOptions = isModel
           ? { modelId: stored, configValues: { [configId]: stored } }
           : {
               configValues: { [configId]: stored },
@@ -1245,12 +1248,14 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
                 : {})
             }
         if (opts?.persist !== false) {
+          noteNewerValues(sessionId, patch.modelValues)
           noteOwnPick(sessionId, patch)
           persistComposerOptions(agentConfigId, patch, sessionId)
         }
       }
     }
-    if (opts?.persist === false) await send()
+    if (opts?.persist === false)
+      await (isModel ? sendingOwnModel(sessionId, String(valueId), send) : send())
     else {
       const pick = { optionId: configId, ...(isModel ? { modelId: String(valueId) } : {}) }
       await sendingUserPick(get, sessionId, pick, send)
@@ -1332,7 +1337,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       }
       cacheOptionsFromSession(set, get, sessionId)
     }
-    if (opts?.persist === false) await send()
+    if (opts?.persist === false) await sendingOwnModel(sessionId, modelId, send)
     else await sendingUserPick(get, sessionId, { modelId }, send)
   },
 
@@ -1365,7 +1370,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (currentSessionModel(live) === modelId && last === modelId) {
         const option = live.configOptions.find((o) => o.category === MODEL_CATEGORY)
         foundAsPicked({ modelId, ...(option ? { configValues: { [option.id]: modelId } } : {}) })
-        for (const optionId of kept.early) kept.options.add(optionId)
+        // Those on the way are for this model, and newer.
+        for (const optionId of kept.early) {
+          if (optionOnTheWay(sessionId, optionId)) kept.options.add(optionId)
+        }
       } else {
         kept.modelSent = true
         const modelOption = live.configOptions.find(
@@ -1381,24 +1389,31 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         }
       }
       if (latestModelPick.get(sessionId) !== seq) return
-      await applyOptionValues(get, sessionId, restore, {
-        source: 'acp.pickModel',
-        modelId,
-        kept: kept.options,
-        superseded: () => latestModelPick.get(sessionId) !== seq,
-        onFound: (optionId, stored) => {
-          // Only a favorite's values are the user's choice.
-          if (!values) return
-          const options = get().sessions[sessionId]?.configOptions ?? []
-          foundAsPicked({
-            configValues: { [optionId]: stored },
-            ...modelValuesPatch(modelId, { [optionId]: stored }, options)
-          })
+      await applyOptionValues(
+        get,
+        sessionId,
+        { ...restore, ...kept.newer },
+        {
+          source: 'acp.pickModel',
+          modelId,
+          kept: kept.options,
+          superseded: () => latestModelPick.get(sessionId) !== seq,
+          onFound: (optionId, stored) => {
+            const options = get().sessions[sessionId]?.configOptions ?? []
+            const patch = {
+              configValues: { [optionId]: stored },
+              ...modelValuesPatch(modelId, { [optionId]: stored }, options)
+            }
+            // Only a favorite's values are the user's choice. One that was looked
+            // up is the chat's own from now on, but no news for the others.
+            if (values) foundAsPicked(patch)
+            else noteOwnPick(sessionId, patch)
+          }
         }
-      })
+      )
     }
     try {
-      await keepingUserPicks(sessionId, modelId, run)
+      await keepingUserPicks(sessionId, { modelId, favorite: values !== undefined }, run)
     } finally {
       if (latestModelPick.get(sessionId) === seq) {
         latestModelPick.delete(sessionId)

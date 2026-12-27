@@ -1645,6 +1645,56 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'low' } } })
   })
 
+  it('an effort set on a model that stays, as the agent refuses the next, survives picking it again (#3640)', async () => {
+    seedChat('s1', 'opus', 'low')
+    stored[RECORD_KEY] = { modelId: 'opus', modelValues: { opus: { effort: 'low' } } }
+    const refused = deferred<void>()
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await refused.promise
+      throw new Error('refused')
+    })
+    const other = useAcpStore.getState().pickModel('s1', 'sonnet', {})
+    await settleWrites()
+    const back = useAcpStore.getState().pickModel('s1', 'opus')
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    refused.resolve()
+    await expect(other).rejects.toThrow('refused')
+    await Promise.all([back, effort])
+    await settleWrites()
+    expect(agent).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
+  it('an effort looked up that is there already is not undone, nor saved for others (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    noteOwnPick('s1', { modelId: 'sonnet', modelValues: { opus: { effort: 'low' } } })
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'medium' } } }
+    await useAcpStore.getState().pickModel('s1', 'opus')
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    expect(agent).toMatchObject({ model: 'opus', effort: 'medium' })
+  })
+
+  it('an effort set while the app brings a model back is saved for that model (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    noteOwnPick('s1', { modelId: 'opus' })
+    const answerModel = answerLater()
+    agentSendsOptions()
+    await settleWrites()
+    expect(wire).toEqual(['model=opus'])
+    const answerEffort = answerLater()
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'high')
+    // The host answers a chat's commands in order.
+    answerModel()
+    await settleWrites()
+    answerEffort()
+    await effort
+    await settleWrites()
+    expect(agent).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'high' } } })
+  })
+
   it('a favorite whose effort is there already stays and is saved (#3640)', async () => {
     seedChat('s1', 'sonnet', 'medium')
     // Its own, older effort for the model, which a later heal would go by.

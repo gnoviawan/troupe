@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use super::restore::RunId;
 use super::{Effect, State};
 
@@ -22,6 +24,9 @@ pub(crate) struct Sent {
     pub(crate) model: Option<String>,
     /// The id of the option it sets.
     pub(crate) option: Option<String>,
+    /// The app sent it by itself, as a restore or a heal does with a model. It holds up nothing,
+    /// but the chat will be on its model.
+    pub(crate) own: bool,
 }
 
 impl PicksOnTheWay {
@@ -33,11 +38,20 @@ impl PicksOnTheWay {
 
     /// The chat doesn't show yet what the user set `option` to.
     pub(crate) fn sets(&self, session_id: &str, option: &str) -> bool {
-        self.chats.get(session_id).is_some_and(|picks| picks.values().any(|sent| sent.option.as_deref() == Some(option)))
+        self.chats.get(session_id).is_some_and(|picks| picks.values().any(|sent| !sent.own && sent.option.as_deref() == Some(option)))
     }
 
     pub(crate) fn any(&self, session_id: &str) -> bool {
-        self.chats.get(session_id).is_some_and(|picks| !picks.is_empty())
+        self.chats.get(session_id).is_some_and(|picks| picks.values().any(|sent| !sent.own))
+    }
+
+    /// The agent answered a model that the app sent by itself.
+    fn own_answered(&mut self, session_id: &str, model: &str) {
+        let Some(picks) = self.chats.get_mut(session_id) else { return };
+        let sent = picks.iter().find(|(_, sent)| sent.own && sent.model.as_deref() == Some(model));
+        if let Some(seq) = sent.map(|(seq, _)| *seq) {
+            picks.remove(&seq);
+        }
     }
 
     pub(crate) fn forget(&mut self, session_id: &str) {
@@ -46,7 +60,7 @@ impl PicksOnTheWay {
 }
 
 impl State {
-    /// The model the user's next pick is for: one the agent hasn't confirmed yet counts, as the
+    /// The model the chat will be on: one the agent hasn't confirmed yet counts, as the
     /// agent gets the picks in order.
     pub(super) fn model_to_be(&self, session_id: &str) -> Option<String> {
         let picks = self.book.picks_on_the_way.chats.get(session_id);
@@ -54,7 +68,7 @@ impl State {
         on_the_way.or_else(|| self.current_model(session_id))
     }
 
-    /// The models the user's next pick may be set on: the last one picked, or one before it when
+    /// The models the user's next pick may be set on: the last one sent, or one before it when
     /// the agent refuses that.
     pub(super) fn models_to_be(&self, session_id: &str) -> Vec<String> {
         let picks = self.book.picks_on_the_way.chats.get(session_id);
@@ -64,6 +78,12 @@ impl State {
 
     /// A set command got its final answer. After the chat's last pick, the heal it held up runs.
     pub(crate) fn pick_answered(&mut self, command: &Effect, fx: &mut Vec<Effect>) {
+        if let Effect::SetModel { session_id, model_id: model, pick: None, .. } = command {
+            self.book.picks_on_the_way.own_answered(session_id, model);
+        }
+        if let Effect::SetConfigOption { session_id, value: Value::String(model), is_model: true, pick: None, .. } = command {
+            self.book.picks_on_the_way.own_answered(session_id, model);
+        }
         let (Effect::SetMode { agent_id, session_id, pick: Some(seq), .. }
         | Effect::SetModel { agent_id, session_id, pick: Some(seq), .. }
         | Effect::SetConfigOption { agent_id, session_id, pick: Some(seq), .. }) = command
