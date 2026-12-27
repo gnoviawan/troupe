@@ -19,7 +19,9 @@ import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsEvent
+import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.model.installRequests
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.SessionUpdate
 import kotlin.coroutines.CoroutineContext
@@ -374,6 +376,18 @@ class TranscriptRepository(
         }
     }
 
+    /** Drops the install request [requestId] from whichever open chat holds it: the host no longer does. */
+    fun settleInstall(requestId: String) {
+        scope.launch {
+            for (entry in opened.values) {
+                val model = entry.state.value
+                if (model.pendingInstalls.any { it.requestId == requestId }) {
+                    entry.state.value = TranscriptFold.settleInstall(model, requestId)
+                }
+            }
+        }
+    }
+
     /**
      * Closes the stream of [chatId] and persists its cursor. With [keep] its model stays among the
      * [recent] ones for the next [open]; without, that open loads the chat from the host again.
@@ -439,8 +453,9 @@ class TranscriptRepository(
                 val withElicitations = snapshot.pendingElicitations
                     ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
                     ?: withQuestions
+                val withInstalls = TranscriptFold.restoreInstalls(withElicitations, snapshot.pendingMcpInstalls.orEmpty().installRequests())
                 // A reset replaces the log, and the snapshot carries the pending list of the same moment.
-                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
+                entry.state.value = TranscriptFold.restorePermissions(withInstalls, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
                 entry.loaded = true
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
@@ -449,6 +464,8 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreQuestions(entry.state.value, update.questions, update.headSeq)
             is SessionUpdate.PendingElicitations ->
                 entry.state.value = TranscriptFold.restoreElicitations(entry.state.value, update.elicitations, update.headSeq)
+            is SessionUpdate.PendingInstalls ->
+                entry.state.value = TranscriptFold.restoreInstalls(entry.state.value, update.installs)
             is SessionUpdate.CaughtUp -> {
                 val current = entry.state.value.copy(catchingUp = false)
                 entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
@@ -504,8 +521,10 @@ class TranscriptRepository(
         }
     }
 
-    private suspend fun cache(chatId: SessionId, events: List<WsEvent>) {
+    private suspend fun cache(chatId: SessionId, frames: List<WsEvent>) {
         val store = cache ?: return
+        // An install request can quote a pasted configuration, so it never reaches the disk.
+        val events = frames.filter { it.type != WsEventType.McpInstallRequest }
         if (events.isEmpty()) return
         val rendered = withContext(compute) { events.map { CachedEvent(it.seq, WsCodec.encodeServerFrame(it).toString()) } }
         store.appendEvents(chatId.value, rendered, CACHE_WINDOW)

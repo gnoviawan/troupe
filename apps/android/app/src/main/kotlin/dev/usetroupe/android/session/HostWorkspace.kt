@@ -1,6 +1,7 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -92,6 +93,9 @@ interface HostWorkspace {
 
     /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
     val cardTools: CardToolsApi? get() = null
+
+    /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
+    val connectors: HostConnectors? get() = null
 
     /** The project's branches and worktrees (`/worktree/`); null where no host answers them. */
     val worktrees: WorktreeApi? get() = null
@@ -212,7 +216,7 @@ interface HostWorkspace {
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
      * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
      * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
-     * default the launcher shows, which an agent without modes may ignore.
+     * default the launcher shows, which only holds back an agent that starts in a looser mode.
      */
     suspend fun newChat(
         project: Project?,
@@ -293,6 +297,7 @@ class DomainWorkspace(
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
+    override val connectors: HostConnectors get() = domain.connectors
 
     override val worktrees: WorktreeApi = WorktreeApi(http)
     override val agentCatalogs: StateFlow<Map<String, SessionControls>> get() = domain.catalogs.catalogs

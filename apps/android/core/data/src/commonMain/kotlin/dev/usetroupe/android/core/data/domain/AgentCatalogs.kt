@@ -35,6 +35,9 @@ class AgentCatalogs(
     private val known = MutableStateFlow<Map<String, SessionControls>>(emptyMap())
     val catalogs: StateFlow<Map<String, SessionControls>> = known.asStateFlow()
 
+    /** The config ids whose catalog in [known] the host has not stored. */
+    private val unsaved = MutableStateFlow<Set<String>>(emptySet())
+
     /** Reads [configId]'s stored catalog, unless this phone has a newer one already. */
     suspend fun load(configId: String) {
         val key = key(configId)?.takeUnless { configId in known.value } ?: return
@@ -50,11 +53,12 @@ class AgentCatalogs(
             modes = controls.modes,
             configOptions = listOfNotNull(controls.modelOption, controls.thoughtLevelOption),
         )
-        if (offered == SessionControls() || known.value[configId] == offered) return
+        if (offered == SessionControls() || (known.value[configId] == offered && configId !in unsaved.value)) return
         known.update { it + (configId to offered) }
+        unsaved.update { it + configId }
         val key = key(configId) ?: return
         val reply = link.request(WsMethods.StoreWrite, StoreWritePayload(key, encode(offered)))
-        if (reply.okOrNull() == null) DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}")
+        if (reply.okOrNull() == null) DataLog.warn("store_write of a model catalog failed: ${reply.failureLabel()}") else unsaved.update { it - configId }
     }
 
     private fun key(configId: String): String? = deviceId()?.let { "device/$it/agents/model-catalog/$configId" }
