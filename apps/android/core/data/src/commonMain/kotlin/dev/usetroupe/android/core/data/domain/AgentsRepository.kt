@@ -63,7 +63,7 @@ class AgentsRepository(
     private val _agents = MutableStateFlow<List<LiveAgent>>(emptyList())
     val agents: StateFlow<List<LiveAgent>> = _agents.asStateFlow()
 
-    /** The agent this phone last opened each chat on. */
+    /** The agent this phone last started or opened each chat on. */
     private val openedOn = mutableMapOf<SessionId, AgentId>()
 
     init {
@@ -102,8 +102,8 @@ class AgentsRepository(
     }
 
     /**
-     * [chat] was opened again on [agent]. The `agents` watch announced the agent, before it had the
-     * chat, and says nothing now that it has, so the list is read again.
+     * [chat] was started or opened again on [agent]. The `agents` watch tells of a new agent, before
+     * it has the chat, and says nothing once it does, so the list is read again.
      */
     fun opened(chat: SessionId, agent: AgentId) {
         openedOn[chat] = agent

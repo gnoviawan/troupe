@@ -519,6 +519,25 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `a new chat is known to be live`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
+        link.on(WsRequestType.CreateSession) {
+            link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+            WsResult.Ok(Fixtures.create(Fixtures.CREATE_REPLY))
+        }
+        val actions = actions(link)
+        runCurrent()
+
+        assertTrue(actions.newChat(project, entry) is NewChatResult.Started)
+        runCurrent()
+
+        assertEquals(ReopenResult.AlreadyLive(agent), actions.openChat(chatRow(), entry))
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size, "the second message does not start a second agent")
+    }
+
+    @Test
     fun `an agent that cannot replay history leaves the chat read-only`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())

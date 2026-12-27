@@ -562,6 +562,7 @@ class ChatActions(
         )
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
+        agents.opened(created.sessionId, agentId)
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true

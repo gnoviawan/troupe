@@ -48,6 +48,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -69,7 +70,7 @@ import org.robolectric.RuntimeEnvironment
  * A fresh install and its first pairing link, over the app's own database, session manager and
  * start ("open the first saved computer"). The pairing runs on a dispatcher the test steps by
  * hand, so the app always wakes in the worst moment: the computer is saved, the pairing has not
- * gone on.
+ * gone on. The sockets come last, so what they still have to close is still open.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -80,6 +81,8 @@ class FirstPairingTest {
     @get:Rule
     val folder = TemporaryFolder()
 
+    /** The connection's own thread. */
+    private val sockets = TestCoroutineScheduler()
     private val io = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val appScope by lazy { CoroutineScope(main.dispatcher + SupervisorJob()) }
     private val phone by lazy { Phone() }
@@ -113,13 +116,27 @@ class FirstPairingTest {
         assertEquals(listOf("ABCD-1234"), phone.host.codes)
     }
 
-    /** Runs what is due, and gives the database's own threads the time to answer: 300 ms, or up to 5 s for [done]. */
-    private fun settle(done: (() -> Boolean)? = null) {
-        val rounds = if (done == null) 30 else 500
-        for (round in 0 until rounds) {
+    /** Runs what is due on the main thread, and gives the database's own threads the time to answer. */
+    private fun runMain(rounds: Int, done: () -> Boolean = { false }): Boolean {
+        repeat(rounds) {
             main.dispatcher.scheduler.runCurrent()
-            if (done?.invoke() == true) return
+            if (done()) return true
             Thread.sleep(10)
+        }
+        return false
+    }
+
+    /** The app goes as far as it can before the sockets do anything, as on a phone that opens its first one. */
+    private fun settle() {
+        runMain(30)
+        sockets.runCurrent()
+        runMain(1)
+    }
+
+    private fun waitFor(done: () -> Boolean) {
+        repeat(100) {
+            if (runMain(5, done)) return
+            sockets.runCurrent()
         }
     }
 
@@ -144,7 +161,7 @@ class FirstPairingTest {
                     credentials = store,
                     enrollment = enrollment,
                     sockets = host,
-                    dispatcher = main.dispatcher,
+                    dispatcher = StandardTestDispatcher(this@FirstPairingTest.sockets),
                 )
             },
             foreground = object : ForegroundSignal {
@@ -188,10 +205,10 @@ class FirstPairingTest {
             }
             while (runBlocking { repository.findHost(HOST) } == null) {
                 steps.next()
-                settle { steps.waiting }
+                waitFor { steps.waiting }
             }
             check(!result.isCompleted) { "the pairing ran past the saved computer" }
-            settle { controller.hosts.value.orEmpty().isNotEmpty() }
+            waitFor { controller.hosts.value.orEmpty().isNotEmpty() }
             settle()
             return result
         }
@@ -199,11 +216,11 @@ class FirstPairingTest {
         fun finish(pairing: CompletableDeferred<OpenHostResult>): OpenHostResult {
             while (!pairing.isCompleted) {
                 steps.next()
-                settle { steps.waiting || pairing.isCompleted }
+                waitFor { steps.waiting || pairing.isCompleted }
             }
             settle()
             host.answers.complete(Unit)
-            settle { sessions.links.value[HOST] is LinkState.Connected }
+            waitFor { sessions.links.value[HOST] is LinkState.Connected }
             return pairing.getCompleted()
         }
     }
