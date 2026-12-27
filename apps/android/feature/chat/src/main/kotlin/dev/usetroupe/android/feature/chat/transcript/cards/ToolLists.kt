@@ -88,27 +88,31 @@ private fun CardScope.Entries(element: CardElement) {
     }
 }
 
-/** The height of a line of body text, at the reader's font size. */
+/**
+ * The height of a line of body text at the reader's font size: what a mark beside it is centred in.
+ * Text keeps the ratio of its line to its size, where a large `sp` alone grows less.
+ */
 @Composable
-private fun lineHeight(): Dp = with(LocalDensity.current) { TroupeTheme.typography.body.lineHeight.toDp() }
+internal fun lineHeight(): Dp {
+    val body = TroupeTheme.typography.body
+    return with(LocalDensity.current) { body.fontSize.toDp() } * (body.lineHeight.value / body.fontSize.value)
+}
 
 /** [mark] in a lane beside [body], and when [joined] a line from under it to the entry below. */
 @Composable
 private fun MarkedLine(joined: Boolean, mark: @Composable () -> Unit, body: @Composable () -> Unit) {
     val line = TroupeTheme.colors.border
-    val from = lineHeight() + 2.dp
+    val lane = lineHeight()
     Row(
         Modifier.fillMaxWidth().drawBehind {
-            if (joined) drawLine(line, Offset(LANE.toPx() / 2, from.toPx()), Offset(LANE.toPx() / 2, size.height), TroupeHairline.Regular.toPx())
+            if (joined) drawLine(line, Offset(lane.toPx() / 2, (lane + 2.dp).toPx()), Offset(lane.toPx() / 2, size.height), TroupeHairline.Regular.toPx())
         },
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Box(Modifier.widthIn(min = LANE, max = 96.dp)) { mark() }
+        Box(Modifier.widthIn(min = lane, max = maxOf(lane, 96.dp))) { mark() }
         Box(Modifier.weight(1f)) { body() }
     }
 }
-
-private val LANE = 20.dp
 
 @Composable
 private fun Marker(own: String, kind: String, number: Int, timeline: Boolean, wide: Boolean) {
@@ -116,25 +120,24 @@ private fun Marker(own: String, kind: String, number: Int, timeline: Boolean, wi
     val quiet = cardInk().quiet
     val words = TroupeTheme.typography.caption.copy(fontFeatureSettings = INTER_NUMERIC_FEATURES)
     val step = own.ifEmpty { if (kind == "number") "$number" else "" }
-    // Centred on the first line of the 24 sp text beside it, whatever the font scale.
     val line = lineHeight()
     when {
         step.isNotEmpty() && (own.isEmpty() || (!wide && isStep(own))) -> Box(
             Modifier
                 .heightIn(min = line)
-                .widthIn(min = LANE)
+                .widthIn(min = line)
                 .background(if (timeline || kind != "number") colors.muted else Color.Transparent, TroupeRadii.Full)
                 .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
             BasicText(step, style = words.copy(color = if (timeline) colors.foreground else quiet), softWrap = false)
         }
-        own.length > 2 && hasIcon(own) -> Box(Modifier.size(LANE, line), contentAlignment = Alignment.Center) {
+        own.length > 2 && hasIcon(own) -> Box(Modifier.size(line), contentAlignment = Alignment.Center) {
             Icon(cardIcon(own)!!, contentDescription = null, tint = quiet, modifier = Modifier.size(16.dp))
         }
-        own.isNotEmpty() -> CardWords(own, words, quiet, Modifier.widthIn(min = if (wide) 56.dp else LANE))
+        own.isNotEmpty() -> CardWords(own, words, quiet, Modifier.widthIn(min = if (wide) 56.dp else line))
         kind == "none" && !timeline -> Unit
-        else -> Box(Modifier.size(LANE, line), contentAlignment = Alignment.Center) {
+        else -> Box(Modifier.size(line), contentAlignment = Alignment.Center) {
             Box(Modifier.size(5.dp).background(quiet, TroupeRadii.Full))
         }
     }

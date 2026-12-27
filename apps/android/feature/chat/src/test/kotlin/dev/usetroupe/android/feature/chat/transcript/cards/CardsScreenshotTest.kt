@@ -73,9 +73,9 @@ class CardsScreenshotTest : CardsTestBase() {
     @Test
     @Config(qualifiers = "w412dp-h915dp-xhdpi")
     fun aListOpensInASheet() {
-        show(sample("t-fields"))
-        rule.onNodeWithText("Double").performClick()
-        capture("t-fields_select_dark")
+        show("```openui\n\$sort = \"new\"\nroot = Card([Select(\$sort, [{value: \"new\", label: \"Recently updated\"}, {value: \"old\", label: \"Oldest first\"}, {value: \"top\", label: \"Most replies, then the ones nobody answered yet\"}], \"Sort by\")])\n```")
+        rule.onNodeWithText("Recently updated").performClick()
+        capture("select_dark")
     }
 
     @Test

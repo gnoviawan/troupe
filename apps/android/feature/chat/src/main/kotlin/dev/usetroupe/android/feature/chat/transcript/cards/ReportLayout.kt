@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CollectionInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collectionInfo
@@ -336,23 +335,16 @@ private fun CardScope.FoldList(items: List<CardElement>, isOpen: (Int) -> Boolea
     }
 }
 
-/** The height of one line of body text. Text keeps the ratio of its line to its size, where a large `sp` alone grows less. */
-@Composable
-private fun bodyLine(): Dp {
-    val body = TroupeTheme.typography.body
-    return with(LocalDensity.current) { body.fontSize.toDp() } * (body.lineHeight.value / body.fontSize.value)
-}
-
 /** A [mark] in the middle of the first line of the words beside it, whatever their size and its own. */
 @Composable
 internal fun OnFirstLine(mark: @Composable () -> Unit) {
-    Box(Modifier.height(bodyLine()).wrapContentHeight(unbounded = true)) { mark() }
+    Box(Modifier.height(lineHeight()).wrapContentHeight(unbounded = true)) { mark() }
 }
 
 /** A number in a disc, as tall as the first line of the words beside it. */
 @Composable
 internal fun NumberDisc(number: Int) {
-    val line = bodyLine()
+    val line = lineHeight()
     Box(
         Modifier.widthIn(min = line).height(line).background(TroupeTheme.colors.muted, TroupeRadii.Full).padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,
