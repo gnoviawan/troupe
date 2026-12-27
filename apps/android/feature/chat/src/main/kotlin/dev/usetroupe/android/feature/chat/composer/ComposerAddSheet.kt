@@ -133,28 +133,26 @@ private fun SectionLabel(text: String) {
 @Composable
 private fun SkillsAndCommands(assist: ComposerAssist, enabled: Boolean, onAssist: (AssistEvent) -> Unit) {
     CommandSearchField(assist.local.sheetQuery, onChange = { onAssist(AssistEvent.SheetQuery(it)) })
-    val items = assist.sheetItems
-    if (items.isEmpty()) {
+    val sections = assist.sheetSections
+    if (sections.isEmpty()) {
         slashEmptyText(assist, assist.local.sheetQuery)?.let { MenuNote(it, Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) }
         SkillsNote(assist, onAssist)
         return
     }
-    listOf("Skills" to items.filterIsInstance<SlashItem.Skill>(), "Commands" to items.filterIsInstance<SlashItem.Command>())
-        .filter { it.second.isNotEmpty() }
-        .forEach { (heading, rows) ->
-            MenuHeader(heading)
-            rows.forEach { item ->
-                key(item.key) {
-                    SlashMenuRow(
-                        SlashRow.Item(item),
-                        query = assist.local.sheetQuery,
-                        highlighted = false,
-                        enabled = enabled,
-                        onClick = { onAssist(AssistEvent.PickSlash(item, null)) },
-                    )
-                }
+    sections.forEach { section ->
+        MenuHeader(section.heading)
+        section.rows.filterIsInstance<SlashRow.Item>().forEach { row ->
+            key(row.key) {
+                SlashMenuRow(
+                    row,
+                    query = assist.local.sheetQuery,
+                    highlighted = false,
+                    enabled = enabled,
+                    onClick = { onAssist(AssistEvent.PickSlash(row.item, null)) },
+                )
             }
         }
+    }
     SkillsNote(assist, onAssist)
 }
 

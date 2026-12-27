@@ -49,24 +49,39 @@ class ComposerMenusTest {
         assertNull(findSlashTrigger("/review", 0))
     }
 
+    private fun skillNames(filter: String) = skillItems(skills, filter).map { it.value.name }
+
+    private fun commandNames(filter: String) = commandItems(commands, skills, filter).map { it.value.name }
+
     @Test
-    fun `skills come before commands and a command that repeats a skill is hidden`() {
-        val items = slashItems(commands, skills, "")
-        assertEquals(listOf("bmad-build", "review", "compact", "init"), items.map { it.name })
-        assertEquals(SlashItem.Skill("bmad-build", "build a story end to end", "/s/bmad-build/SKILL.md"), items.first())
+    fun `no filter lists every skill and command in order and hides a command that repeats a skill`() {
+        assertEquals(SlashItem.Skill("bmad-build", "build a story end to end", "/s/bmad-build/SKILL.md"), skillItems(skills, "").single().value)
+        assertEquals(listOf("review", "compact", "init"), commandNames(""))
     }
 
     @Test
     fun `the filter matches name or description ignoring case`() {
-        assertEquals(listOf("compact"), slashItems(commands, skills, "COMP").map { it.name })
-        assertEquals(listOf("init"), slashItems(commands, skills, "agents.md").map { it.name })
-        assertEquals(listOf("bmad-build"), slashItems(commands, skills, "story").map { it.name })
-        assertEquals(emptyList(), slashItems(commands, skills, "zzz"))
+        assertEquals(listOf("compact"), commandNames("COMP"))
+        assertEquals(listOf("init"), commandNames("agents.md"))
+        assertEquals(listOf("bmad-build"), skillNames("story"))
+        assertEquals(emptyList(), skillNames("zzz") + commandNames("zzz"))
     }
 
     @Test
-    fun `before a session there are skills only`() {
-        assertEquals(listOf("bmad-build"), slashItems(emptyList(), skills, "").map { it.name })
+    fun `a skill is found without its dash or by the starts of its words or with a space`() {
+        listOf("bmadbuild", "bmbu", "bmad build", "bmad-build").forEach { assertEquals(listOf("bmad-build"), skillNames(it), it) }
+    }
+
+    @Test
+    fun `the closest name comes first and a description hit comes last`() {
+        val many = listOf(
+            AgentSkill("notes", "uses poteto-mode to write", "global", "/s/notes/SKILL.md"),
+            AgentSkill("poteto-help", "guides users to the right skill", "global", "/s/poteto-help/SKILL.md"),
+            AgentSkill("poteto-mode", "the agent style", "global", "/s/poteto-mode/SKILL.md"),
+        )
+        assertEquals(listOf("poteto-mode", "notes"), skillItems(many, "poteto-mode").map { it.value.name })
+        assertEquals(listOf("poteto-mode"), skillItems(many, "potetomode").map { it.value.name })
+        assertEquals(listOf("poteto-help", "poteto-mode", "notes"), skillItems(many, "poteto").map { it.value.name })
     }
 
     @Test
@@ -99,6 +114,8 @@ class ComposerMenusTest {
     fun `the bold letters are the query run or else its letters in order`() {
         assertEquals(listOf(0, 1, 2, 3, 4), matchedIndices("login.css", "Login"))
         assertEquals(listOf(0, 3, 7), matchedIndices("login.css", "lis"))
+        assertEquals((0..9).toList(), matchedIndices("bmad-build", "bmad build"))
+        assertEquals(listOf(0, 1, 2, 3, 5, 6, 7, 8, 9), matchedIndices("bmad-build", "bmadbuild"))
         assertEquals(emptyList(), matchedIndices("login.css", "zz"))
         assertEquals(emptyList(), matchedIndices("login.css", " "))
     }
