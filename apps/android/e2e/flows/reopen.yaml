@@ -20,6 +20,8 @@ onFlowComplete:
 - extendedWaitUntil:
     notVisible: "Cancel turn"
     timeout: 30000
+# Its own close button is called "Back" too.
+- hideKeyboard
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "(?s).*Seeded chat from the fixture, .*"
