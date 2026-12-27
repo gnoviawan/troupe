@@ -265,7 +265,7 @@ class TranscriptRepositoryTest : PlatformTest() {
         val reopened = async(start = CoroutineStart.UNDISPATCHED) { repo.open(chat) }
 
         assertTrue(reopened.isCompleted)
-        assertEquals(left, reopened.await().value)
+        assertEquals(left.copy(catchingUp = true), reopened.await().value)
         assertEquals(1, link.subscribeCount)
 
         answer.complete(Unit)
@@ -273,8 +273,26 @@ class TranscriptRepositoryTest : PlatformTest() {
         assertEquals(1, link.tails())
         assertEquals(2, link.subscribeCount)
         assertEquals(SessionCursor(epoch, 63, 0), link.subscribeCursor)
+        assertFalse(reopened.await().value.catchingUp)
         link.stream(chat.value).event(chunkAt(64, " and what it missed"))
         assertEquals("after the tail and what it missed", (reopened.await().value.items.last() as TranscriptItem.AssistantText).text)
+    }
+
+    @Test
+    fun `a permission that ended while its chat was closed is not asked again`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.logEndsAt(70)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        link.stream(chat.value).event(Fixtures.at(Fixtures.PERMISSION_REQUEST.replace(""""seq":9""", """"seq":70""")))
+        assertEquals("perm-fixture", repo.observe(chat)!!.value.pendingPermissions.single().requestId)
+        repo.close(chat)
+
+        val model = repo.open(chat)
+        runCurrent()
+
+        assertTrue(model.value.pendingPermissions.isEmpty())
     }
 
     @Test

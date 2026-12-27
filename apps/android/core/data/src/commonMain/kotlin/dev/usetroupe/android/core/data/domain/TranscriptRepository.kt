@@ -202,13 +202,16 @@ class TranscriptRepository(
 
     /** Shows [model] as the chat was left and catches up with the host behind it. */
     private fun reopen(chatId: SessionId, model: TranscriptModel, agentId: AgentId?): StateFlow<TranscriptModel> {
-        val entry = OpenChat(MutableStateFlow(model.copy(agentId = agentId ?: model.agentId).withHostActivity()))
+        val entry = OpenChat(MutableStateFlow(model.copy(agentId = agentId ?: model.agentId, catchingUp = true).withHostActivity()))
         entry.loaded = true
         entry.lastCachedSeq = model.lastSeq
         opened[chatId.value] = entry
         entry.job = scope.launch {
             if (missed(chatId, model) > RESUME_LIMIT) refresh(chatId, agentId)
             subscribe(chatId, entry)
+            val listed = entry.stream?.pendingPermissions?.value
+            val current = entry.state.value.copy(catchingUp = false)
+            entry.state.value = if (listed == null) current else TranscriptFold.dropSettledPermissions(current, listed)
         }
         return entry.view
     }

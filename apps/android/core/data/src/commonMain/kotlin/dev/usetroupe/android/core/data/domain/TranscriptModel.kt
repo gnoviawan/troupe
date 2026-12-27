@@ -44,6 +44,8 @@ data class TranscriptModel(
     val hasOlder: Boolean = true,
     /** The model is the cached render: the host tail has not arrived yet. */
     val fromCache: Boolean = false,
+    /** Drawn as the chat was left: what the host logged since then has not been asked for yet. */
+    val catchingUp: Boolean = false,
     /** `not_found` from the host: the chat no longer exists; the screen offers a new chat. */
     val gone: Boolean = false,
     /** Turn ids already ended in this model: a replayed `prompt_complete` for one of them is a no-op. */

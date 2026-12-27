@@ -584,7 +584,7 @@ class ChatViewModel(
     private fun settled(i: ChatInputs): Settled? {
         val send = i.pending?.takeIf { it.stage is PendingSend.Stage.Sent } ?: return null
         val id = i.id ?: return null
-        val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache } ?: return null
+        val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache && !it.catchingUp } ?: return null
         // [ChatInputs.prompt] can be from before the send that [ChatInputs.pending] is of, so read the state itself.
         // Only a message put back in the queue leaves no turn open: one that ends opens the next queued one's.
         val prompt = i.workspace?.prompt(SessionId(id))?.value ?: return null
@@ -668,7 +668,15 @@ class ChatViewModel(
             val ws = sessions.workspace.filterNotNull().first()
             sessions.setVisibleChats(ws.hostId, listOf(SessionId(id)))
             // Beside the open, not before it: a chat closed lately opens without waiting for the disk.
-            launch { lastPlace.save(lastPlace.load().copy(hostId = ws.hostId, chatId = id)) }
+            launch {
+                try {
+                    lastPlace.save(lastPlace.load().copy(hostId = ws.hostId, chatId = id))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Only the next cold start misses it. The chat still opens.
+                }
+            }
             try {
                 val model = ws.openTranscript(SessionId(id))
                 modelSource.value = model

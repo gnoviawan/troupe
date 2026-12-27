@@ -232,8 +232,10 @@ fun TroupeApp(
             vms.shell.nav.collect { nav ->
                 when (nav) {
                     is ShellNav.OpenChat -> {
+                        val tappedFrom = tabs.current
                         vms.chat.showBeforePage(nav.chatId)
-                        openChat(nav.chatId)
+                        // A reader who picked another tab in between stays there.
+                        if (tabs.current == tappedFrom) openChat(nav.chatId)
                     }
                     is ShellNav.NewChat -> {
                         if (nav.draft != null) vms.launcher.open(nav.projectId, nav.draft)
