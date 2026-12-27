@@ -436,6 +436,30 @@ describe('acp-store', () => {
     expect(commands).not.toContain('acp_send_prompt')
   })
 
+  it('a queued prompt steered behind the reopen of a crashed chat waits at the head of the queue', async () => {
+    seedSession('s-steer', 'agent-dead', false)
+    const queued = (id: string) => ({ id, createdAt: 1, blocks: [{ type: 'text', text: id }] })
+    useAcpStore.setState((s) => ({
+      agentStatus: { ...s.agentStatus, 'agent-dead': 'error' },
+      sessions: { ...s.sessions, 's-steer': { ...s.sessions['s-steer'], status: 'error' } },
+      promptQueues: { ...s.promptQueues, 's-steer': [queued('q1'), queued('q2')] }
+    }))
+    const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
+    ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('history unreadable')
+    )
+
+    const open = useAcpStore.getState().openHistorySession('s-steer')
+    await useAcpStore.getState().sendQueuedPromptNow('s-steer', 'q2')
+    await expect(open).rejects.toThrow()
+
+    const state = useAcpStore.getState()
+    expect(state.promptQueues['s-steer'].map((item) => item.id)).toEqual(['q2', 'q1'])
+    expect(state.suppressQueueFlush['s-steer']).toBeUndefined()
+    const commands = (invoke as ReturnType<typeof vi.fn>).mock.calls.map(([cmd]) => cmd)
+    expect(commands).not.toContain('acp_send_prompt')
+  })
+
   it('openHistorySession restores persisted tool calls alongside the transcript', async () => {
     const { loadSessionPayload } = await import('@/lib/acp-history-persistence')
     ;(loadSessionPayload as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

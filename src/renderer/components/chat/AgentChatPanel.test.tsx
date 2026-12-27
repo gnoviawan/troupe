@@ -23,6 +23,7 @@ const {
   agentStatusRef,
   mockMarkResumeFailed,
   mockSendPrompt,
+  mockSendQueuedNow,
   mockSendPromptBlocks,
   promptQueueRef,
   mockSetSwitchPendingOption,
@@ -86,6 +87,7 @@ const {
   // Composer text sends (handleSend): the idle-stop resume orders the open
   // before this call.
   mockSendPrompt: vi.fn(),
+  mockSendQueuedNow: vi.fn(),
   // usePromptQueue answer (the idle-stop resume failure toast reads it).
   promptQueueRef: { current: [] as Array<{ id: string }> },
   // spec-acp-composer-option-fidelity: while a switch is armed, composer picks
@@ -278,7 +280,7 @@ vi.mock('@/stores/acp-store', () => {
     sendPromptBlocks: mockSendPromptBlocks,
     cancelPrompt: vi.fn(),
     removeQueuedPrompt: vi.fn(),
-    sendQueuedPromptNow: vi.fn(),
+    sendQueuedPromptNow: mockSendQueuedNow,
     retryCrashedSession: mockRetryCrashed,
     retryFailedLaunch: mockRetryFailed,
     markResumeFailed: mockMarkResumeFailed,
@@ -782,6 +784,7 @@ describe('AgentChatPanel idle-stopped chat seamless resume', () => {
     sessionsMapRef.current = {}
     mockOpen.mockReset().mockResolvedValue(undefined)
     mockSendPrompt.mockReset().mockResolvedValue(undefined)
+    mockSendQueuedNow.mockReset().mockResolvedValue(undefined)
     mockSendPromptBlocks.mockReset().mockResolvedValue(undefined)
     mockRetryCrashed.mockReset().mockResolvedValue(undefined)
     mockMarkResumeFailed.mockReset()
@@ -920,6 +923,20 @@ describe('AgentChatPanel idle-stopped chat seamless resume', () => {
         lastComposerProps()?.onSend?.('again')
       })
       expect(mockOpen).toHaveBeenCalledTimes(2)
+    })
+
+    it('gets a new agent before Steer sends a queued message', () => {
+      promptQueueRef.current = [{ id: 'q1' }]
+      render(<AgentChatPanel sessionId="s1" isVisible />)
+      mockOpen.mockClear()
+      act(() => {
+        lastComposerProps()?.onSendQueuedNow?.('q1')
+      })
+      expect(mockOpen).toHaveBeenCalledTimes(1)
+      expect(mockSendQueuedNow).toHaveBeenCalledWith('s1', 'q1')
+      expect(mockOpen.mock.invocationCallOrder[0]).toBeLessThan(
+        mockSendQueuedNow.mock.invocationCallOrder[0]
+      )
     })
 
     it('keeps its error notice and does not resume on a keystroke', () => {

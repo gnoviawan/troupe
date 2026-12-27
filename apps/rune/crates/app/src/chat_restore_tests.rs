@@ -350,6 +350,22 @@ fn a_failed_reopen_of_a_crashed_chat_keeps_the_prompt_queued_for_the_next_send()
 }
 
 #[test]
+fn steer_on_a_queued_prompt_of_a_crashed_chat_reopens_it_first() {
+    let mut rt = crashed_chat();
+    let host = Host::Chat("chat-1".into());
+    let queued = |id: &str| json!({ "id": id, "createdAt": 1, "blocks": [{ "type": "text", "text": id }] });
+    set(&mut rt, |s| {
+        s.session.chat.acp.prompt_queues.insert("chat-1".into(), vec![queued("q1"), queued("q2")]);
+        s.composer_queue(&host, ui::composer::view::QueueAct::Steer("q2".into()), &mut rune::Tx::default());
+    });
+    let acp = &rt.state.session.chat.acp;
+    assert!(acp.history_opening("chat-1"), "the chat gets a new agent first");
+    let ids: Vec<&str> = acp.prompt_queues["chat-1"].iter().filter_map(|q| q["id"].as_str()).collect();
+    assert_eq!(ids, ["q2", "q1"], "the steered prompt waits at the head of the queue");
+    assert!(!acp.suppress_queue_flush.contains_key("chat-1"), "the open can send it");
+}
+
+#[test]
 fn a_send_into_a_crashed_chat_resumes_it_and_queues_the_prompt() {
     let mut rt = crashed_chat();
     let host = Host::Chat("chat-1".into());
