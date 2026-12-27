@@ -87,6 +87,17 @@ class ShownLinkTest {
     }
 
     @Test
+    fun theBranchIsReadAgainWhenAPageShows() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace()
+        val vm = shell(FakeSessions(ws))
+        runCurrent()
+        ws.files.branch = "feature"
+        vm.tick()
+        runCurrent()
+        assertEquals("feature", vm.state.value.branch)
+    }
+
+    @Test
     fun aFolderWithoutGitHasNoBranch() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { files.isRepo = false }
         val vm = shell(FakeSessions(ws))
