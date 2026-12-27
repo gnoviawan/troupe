@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,8 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -45,6 +43,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -69,7 +68,7 @@ import dev.usetroupe.android.core.design.keycap
  * The Chats tab (`#home`): the computer chip, search and the avatar; the large title; the project
  * chips; one list across projects in Needs you, Working and day sections; the composer and the
  * tab bar. With no chat yet it shows the first-day welcome instead of chips and list. The
- * keyboard lifts the composer and hides the tab bar. [banner] sits under the app bar.
+ * keyboard lifts the composer and covers the tab bar. [banner] sits under the app bar.
  *
  * [composer] is a slot: the shared composer lives in `feature/chat`, which this module does not
  * depend on, so the app fills it. While its `@` or `/` menu is open ([composerMenuOpen]) the title
@@ -110,21 +109,29 @@ fun HomeScreen(
                 else -> HomeList(home = state.home, onEvent = onEvent)
             }
         }
-        composer(
-            Modifier
-                .imePadding()
-                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
-        )
-        HiddenWhileTyping(tabBar)
+        AboveTheKeyboard(composer, tabBar)
     }
 }
 
-/** Reads the keyboard in its own scope, so Home does not recompose when it opens. */
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * [composer] over the tab bar, or over the keyboard once that is the taller of the two: the keyboard
+ * comes up over the tab bar and takes the composer with it, without a jump. The keyboard is read
+ * while measuring, so its frames compose nothing.
+ */
 @Composable
-private fun HiddenWhileTyping(content: @Composable () -> Unit) {
-    // 8dp more under the composer makes the 16dp it keeps above the keyboard in a chat.
-    if (WindowInsets.isImeVisible) Spacer(Modifier.height(8.dp)) else content()
+private fun AboveTheKeyboard(composer: @Composable (Modifier) -> Unit, tabBar: @Composable () -> Unit) {
+    val keyboard = WindowInsets.ime
+    Layout(contents = listOf({ composer(Modifier.padding(bottom = 8.dp)) }, tabBar)) { (composers, bars), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val bar = bars.map { it.measure(loose) }
+        val under = maxOf(keyboard.getBottom(this), bar.maxOfOrNull { it.height } ?: 0).coerceAtMost(constraints.maxHeight)
+        val placed = composers.map { it.measure(loose.copy(maxHeight = constraints.maxHeight - under)) }
+        val height = (placed.maxOfOrNull { it.height } ?: 0) + under
+        layout(constraints.maxWidth, height) {
+            placed.forEach { it.placeRelative(0, 0) }
+            bar.forEach { it.placeRelative(0, height - it.height) }
+        }
+    }
 }
 
 @Composable
@@ -329,7 +336,8 @@ private fun HomeList(home: HomeLists, onEvent: (ShellEvent) -> Unit) {
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 8.dp),
+        // The last row ends over the composer's fade.
+        contentPadding = PaddingValues(bottom = 32.dp),
     ) {
         items(home.sections, key = { it.kind.name }) { section ->
             Column(Modifier.fillMaxWidth()) {

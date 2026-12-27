@@ -335,9 +335,10 @@ data class ComposerUiState(
         !enabled -> disabledPlaceholder
         reconnecting -> RECONNECTING_PLACEHOLDER
         permission != null || elicitation != null -> DECIDING_PLACEHOLDER
-        question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
+        // Files cannot be an answer, so a draft with files is sent as a message.
+        question?.steps?.getOrNull(question.index)?.allowFreeText == true && draft.attachments.isEmpty() -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
-        else -> PLACEHOLDER
+        else -> "Message $agentName"
     }
     val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
 
@@ -345,8 +346,7 @@ data class ComposerUiState(
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
 
     companion object {
-        const val PLACEHOLDER = "Ask anything…"
-        const val QUEUE_PLACEHOLDER = "Steer or queue a message"
+        const val QUEUE_PLACEHOLDER = "Queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
         const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
         const val RECONNECTING_PLACEHOLDER = "Messages send when back online"
@@ -354,8 +354,8 @@ data class ComposerUiState(
 }
 
 /**
- * The composer's trailing action. [Queue] draws Stop beside it, so a running turn can always be
- * stopped (mockup `c-queue`); [Stop] alone is the round Stop of `chat-working`.
+ * The composer's trailing action. [Queue] is Send while a turn runs; it draws Stop beside it, so a
+ * running turn can always be stopped.
  */
 enum class SendMode(val label: String, val enabled: Boolean) {
     SendDisabled("Send message", false),

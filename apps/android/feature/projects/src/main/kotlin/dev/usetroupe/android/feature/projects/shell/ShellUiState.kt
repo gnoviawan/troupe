@@ -204,10 +204,7 @@ data class SearchResults(
 
 /** Where a new chat from Home's composer goes: a project, or a quick chat when [projectId] is null. */
 @Immutable
-data class ComposerTarget(val projectId: String?, val projectName: String?) {
-    val placeholder: String
-        get() = if (projectName != null) "Start a task in $projectName…" else "Start a quick chat…"
-}
+data class ComposerTarget(val projectId: String?, val projectName: String?)
 
 /** One header title per screen; the chat top bar's fallbacks. */
 object ShellTitles {

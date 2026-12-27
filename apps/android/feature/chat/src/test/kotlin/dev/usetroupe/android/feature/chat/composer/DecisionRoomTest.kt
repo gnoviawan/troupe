@@ -170,7 +170,7 @@ class DecisionRoomTest {
             seen.width >= place.width - 1 && seen.height >= place.height - 1
     }
 
-    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config }
+    private fun SemanticsNode.scrolls() = generateSequence(parent) { it.parent }.any { SemanticsProperties.VerticalScrollAxisRange in it.config || SemanticsProperties.HorizontalScrollAxisRange in it.config }
 
     private fun command(name: String, words: String) =
         ComposerFakes.approval.copy(permission = ComposerFakes.approval.permission!!.copy(requestId = name, toolTitle = words))

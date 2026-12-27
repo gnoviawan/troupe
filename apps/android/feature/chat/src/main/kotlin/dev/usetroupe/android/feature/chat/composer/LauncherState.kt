@@ -149,7 +149,11 @@ data class LauncherUiState(
         else -> null
     }
     val recentTitle: String get() = if (projectName != null) "Recent in $projectName" else "Recent quick chats"
-    val placeholder: String get() = if (enabled) ComposerUiState.PLACEHOLDER else "Composer unavailable"
+    val placeholder: String get() = when {
+        !enabled -> "Composer unavailable"
+        projectName != null -> "New task in $projectName"
+        else -> "Ask anything"
+    }
     val canLaunch: Boolean get() = canLaunch(this)
 
     /** Send spins in the emptied card until the chat it sent is up; the next message brings the arrow back. */
@@ -191,6 +195,9 @@ sealed interface LauncherEvent {
     data object OpenAddSheet : LauncherEvent
     data object OpenProjects : LauncherEvent
     data object OpenWorkspace : LauncherEvent
+
+    /** The connector logos over the draft. */
+    data object OpenConnectors : LauncherEvent
     data object CloseSheet : LauncherEvent
     data class Assist(val event: AssistEvent) : LauncherEvent
     /** Null picks a quick chat, with no project. */

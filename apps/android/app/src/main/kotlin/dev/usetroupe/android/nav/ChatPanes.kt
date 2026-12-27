@@ -28,6 +28,8 @@ import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.composer.ChatComposer
 import dev.usetroupe.android.feature.chat.composer.ComposerOverlays
+import dev.usetroupe.android.feature.chat.composer.closesComposer
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatOfflineState
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.OFFLINE_PLACEHOLDER
@@ -125,6 +127,7 @@ private fun ChatPane(chat: ChatViewModel) {
     // The strip steps aside while the keyboard is up or the link is reconnecting (`ChatStatusChips.tsx`).
     // The reconnect strip above the pane says why; nothing is drawn over the transcript.
     val stripHidden = WindowInsets.isImeVisible || banner.transport != null
+    val opening = rememberComposerOpening()
     Column(Modifier.fillMaxSize()) {
         if (banner.resuming) ResumingChatRow()
         Box(Modifier.fillMaxWidth().weight(1f)) {
@@ -139,9 +142,11 @@ private fun ChatPane(chat: ChatViewModel) {
                 ChatTranscriptScreen(
                     state = transcript,
                     onEvent = chat::onTranscript,
-                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime),
+                    modifier = Modifier.consumeWindowInsets(WindowInsets.ime).closesComposer(opening, take = false),
                     agentWork = { row -> TranscriptWorkRow(row, narration = MarkdownNarration) },
-                    composer = { ChatComposer(composer.copy(reconnecting = banner.transport != null), chat::onComposer, dock = strip) },
+                    composer = {
+                        ChatComposer(composer.copy(reconnecting = banner.transport != null), chat::onComposer, opening = opening, dock = strip)
+                    },
                 )
                 }
             }

@@ -1,17 +1,11 @@
 package dev.usetroupe.android.feature.chat.composer
 
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -21,29 +15,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.usetroupe.android.core.design.TroupeDurations
-import dev.usetroupe.android.core.design.TroupeEasing
-import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
@@ -63,30 +48,21 @@ fun filterModels(models: List<ModelChoice>, query: String): List<ModelChoice> {
 }
 
 /**
- * The pill's spoken label: `{model}. {effort}. {Mode} mode. {agent}` (`AgentModelSelector.tsx:382-389`).
- * Before a chat starts on an agent whose model is not known, the pill shows the agent alone, so
- * the model part says "Default model" rather than the agent's name twice.
+ * The model chip's spoken label: `{model}. {effort}. {agent}`. Before a chat starts on an agent whose
+ * model is not known the model part says "Default model" rather than the agent's name twice.
  */
-fun pillDescription(picker: ModelPickerState): String {
-    val mode = picker.options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }?.current
-    return listOfNotNull(
-        if (picker.models == ModelListState.UntilStart) DEFAULT_MODEL else picker.label,
-        picker.note ?: picker.effortLabel,
-        mode?.let { "${modeChipLabel(it.value, it.name)} mode" },
-        modeWarning(picker.agentId, mode?.value),
-        picker.agentName,
-    ).joinToString(". ")
-}
+fun pillDescription(picker: ModelPickerState): String = listOfNotNull(
+    if (picker.models == ModelListState.UntilStart) DEFAULT_MODEL else picker.label,
+    picker.note ?: picker.effortLabel,
+    picker.agentName,
+).joinToString(". ")
 
 /** What the mode's colour says, for TalkBack. */
-private fun modeWarning(agentId: String?, modeId: String?): String? = when {
+internal fun modeWarning(agentId: String?, modeId: String?): String? = when {
     isRiskyMode(agentId, modeId) -> "Never asks"
     isUnknownMode(agentId, modeId) -> UNKNOWN_MODE
     else -> null
 }
-
-/** The pill shows the mode's icon for any mode but Ask first (chat spec v2 B3). */
-fun pillShowsMode(modeId: String?): Boolean = !modeId.isNullOrEmpty() && modeId != "default"
 
 /** The effort follows the model name only once a model is known (`AgentModelSelector.tsx:299-301`). */
 fun pillEffort(picker: ModelPickerState): String? = picker.effortLabel?.takeIf { picker.modelName != null }
@@ -94,7 +70,6 @@ fun pillEffort(picker: ModelPickerState): String? = picker.effortLabel?.takeIf {
 /** The muted words after the label: the [ModelPickerState.note] when set (`→ Agent · next message`), else the effort. */
 fun pillTail(picker: ModelPickerState): String? = picker.note ?: pillEffort(picker)
 
-private val ChipShape = RoundedCornerShape(17.dp)
 private val OptionShape = RoundedCornerShape(12.dp)
 
 /** The root row that opens the agents that cannot start yet, and that list's title. */
@@ -105,119 +80,6 @@ const val MORE_AGENTS_NOTE = "Set these up or add them in Troupe on the computer
 
 /** Picks in the model list take effect on the next send (B2). */
 const val MODEL_PICK_NOTE = "Picks apply to your next message."
-
-private val PillText: TextStyle
-    @Composable get() = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
-
-@Composable
-internal fun ChipFrame(
-    description: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    height: Dp,
-    content: @Composable RowScope.() -> Unit,
-) {
-    val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val bg by animateColorAsState(
-        if (pressed && enabled) colors.foreground.copy(alpha = 0.06f) else colors.foreground.copy(alpha = 0f),
-        tween(TroupeDurations.QUICK, easing = TroupeEasing.Out),
-        label = "chip",
-    )
-    Row(
-        modifier
-            .heightIn(min = 48.dp)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier
-                .height(height)
-                .background(bg, ChipShape)
-                .border(TroupeHairline.Thin, colors.popoverEdge, ChipShape)
-                .padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
-    }
-}
-
-@Composable
-private fun PendingOrChevron(pending: Boolean, tint: Color) {
-    if (pending) {
-        TroupeSpinner(size = 12.dp, tint = TroupeTheme.colors.mutedForeground)
-    } else {
-        Icon(TroupeIcons.ChevronDown, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
-    }
-}
-
-/**
- * The chat's agent pill (chat spec v2 `.cmp .tl.pill`; labels as `AgentModelSelector.tsx:235-294`):
- * 36dp, the provider logo at 16dp, the model in `secondary-foreground`, `· {effort}` in
- * `muted-foreground` once a model is known, the mode's icon at 15dp unless the mode is Ask first
- * (`warning` for Bypass), then a 14dp chevron, or a spinner while [ModelPickerState.pending].
- */
-@Composable
-internal fun ModelPill(picker: ModelPickerState, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = TroupeTheme.colors
-    val enabled = picker.enabled
-    val quiet = if (enabled) colors.mutedForeground else colors.disabledForeground
-    ChipFrame(pillDescription(picker), enabled, onClick, modifier, height = 36.dp) {
-        AgentGlyph(logo = picker.logo, size = 16.dp, tint = if (enabled) colors.foreground.copy(alpha = 0.8f) else colors.disabledForeground)
-        val tail = pillTail(picker)
-        LabelThenTail(
-            label = {
-                Text(
-                    picker.label,
-                    style = PillText,
-                    color = if (enabled) colors.secondaryForeground else colors.disabledForeground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
-            tail = tail?.let { words -> { Text("\u00B7 $words", style = PillText, color = quiet, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) } },
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        val mode = picker.modeId
-        if (pillShowsMode(mode)) {
-            Icon(
-                modeIcon(picker.agentId, mode),
-                contentDescription = null,
-                tint = if (modeWarning(picker.agentId, mode) != null && enabled) colors.warning else quiet,
-                modifier = Modifier.size(15.dp).testTag("pill-mode"),
-            )
-        }
-        PendingOrChevron(picker.pending, quiet)
-    }
-}
-
-/** Narrower than this, the tail is left out rather than shown as a lone ellipsis. */
-private val TailMin = 28.dp
-
-/**
- * The pill's label, then its muted tail, 6dp apart. The label is measured first, so a narrow pill
- * (Stop and Queue beside it while a turn runs) cuts the tail, never the armed `→ Agent`.
- */
-@Composable
-private fun LabelThenTail(label: @Composable () -> Unit, tail: (@Composable () -> Unit)?, modifier: Modifier = Modifier) {
-    Layout(content = { label(); tail?.invoke() }, modifier = modifier) { measurables, constraints ->
-        val loose = constraints.copy(minWidth = 0)
-        val labelPlaceable = measurables[0].measure(loose)
-        val gap = 6.dp.roundToPx()
-        val room = constraints.maxWidth - labelPlaceable.width - gap
-        val tailPlaceable = measurables.getOrNull(1)?.takeIf { room >= TailMin.roundToPx() }?.measure(loose.copy(maxWidth = room))
-        val width = labelPlaceable.width + (tailPlaceable?.let { gap + it.width } ?: 0)
-        val height = maxOf(labelPlaceable.height, tailPlaceable?.height ?: 0)
-        layout(width, height) {
-            labelPlaceable.placeRelative(0, (height - labelPlaceable.height) / 2)
-            tailPlaceable?.placeRelative(labelPlaceable.width + gap, (height - tailPlaceable.height) / 2)
-        }
-    }
-}
 
 private fun ModelPickerState.routeFor(key: String?): ModelSheetRoute? = when {
     key == null -> null
@@ -231,7 +93,7 @@ private fun ModelPickerState.routeFor(key: String?): ModelSheetRoute? = when {
 private fun ModelPickerState.optionLabel(optionId: String): String? = options.firstOrNull { it.id == optionId }?.label
 
 /**
- * The agent sheet (chat spec v2 B1-B3), opened from the pill: every agent, then Effort, Mode and
+ * The agent sheet (chat spec v2 B1-B3), opened from the model chip: every agent, then Effort, Mode and
  * the agent's switches. The current agent's row pushes its models (B2), the Mode row pushes the
  * modes (B3), a risky mode pushes its confirm. Pushed views keep the root's height; system back
  * pops one level, then closes.

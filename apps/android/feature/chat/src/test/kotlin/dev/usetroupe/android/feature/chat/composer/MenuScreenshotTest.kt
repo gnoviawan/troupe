@@ -39,7 +39,7 @@ class MenuScreenshotTest {
     }
 
     private fun composer(name: String, state: ComposerUiState, dark: Boolean = true) =
-        capture(name, dark) { ComposerScreen(state, onEvent = {}) }
+        capture(name, dark) { ComposerScreen(state, onEvent = {}, opening = rememberComposerOpening(open = true)) }
 
     private fun launcher(name: String, state: LauncherUiState, dark: Boolean = true) =
         capture(name, dark) { NewChatLauncherScreen(state, onEvent = {}, autoFocus = false) }

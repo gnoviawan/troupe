@@ -18,7 +18,7 @@ appId: ${APP_ID}
 # A project chip makes that project the active one, which the Files tab shows.
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:
-    visible: "Start a task in alpha-app.*"
+    visible: "New task in alpha-app.*"
     timeout: 15000
 
 - startRecording: U08-review

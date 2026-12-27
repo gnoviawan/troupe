@@ -59,8 +59,8 @@ class DecisionsComposerTest {
 
     @Test
     fun placeholderSaysWhatASendWillDo() {
-        assertEquals("Ask anything…", ComposerFakes.working.copy(busy = false).placeholder)
-        assertEquals("Steer or queue a message", ComposerFakes.working.placeholder)
+        assertEquals("Message Claude Code", ComposerFakes.working.copy(busy = false).placeholder)
+        assertEquals("Queue a message", ComposerFakes.working.placeholder)
         assertEquals("Or tell it what to do instead", ComposerFakes.approval.placeholder)
     }
 
@@ -144,6 +144,8 @@ class DecisionsComposerTest {
     @Test
     fun thePlaceholderFollowsWhatWaits() {
         assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        val files = MenuFakes.attachments.draft.attachments
+        assertEquals("files are sent, not answered", "Queue a message", ComposerFakes.question.copy(busy = true, draft = ComposerDraft(attachments = files)).placeholder)
         assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
     }
 
