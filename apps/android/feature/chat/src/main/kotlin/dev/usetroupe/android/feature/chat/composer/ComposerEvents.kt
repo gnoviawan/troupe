@@ -75,6 +75,9 @@ sealed interface ComposerEvent {
     /** "Always allow" opens a confirm naming [scope] before it answers. */
     data class AskAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerEvent
 
+    /** "Show all": the whole command of this request in a sheet. */
+    data class ShowCommand(val requestId: String) : ComposerEvent
+
     /** View-only: ask the computer's owner to let this phone make changes (`devices.request_changes`). */
     data object AskToMakeChanges : ComposerEvent
 
@@ -102,7 +105,8 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
         copy(draft = result.draft, assist = assist.copy(local = result.local), sheet = if (event.event.closesSheet) null else sheet)
     }
     is ComposerEvent.AskAlways -> copy(sheet = ComposerSheet.ConfirmAlways(event.requestId, event.optionId, event.label, event.scope))
-    is ComposerEvent.RespondPermission -> if (sheet is ComposerSheet.ConfirmAlways) copy(sheet = null) else this
+    is ComposerEvent.ShowCommand -> copy(sheet = ComposerSheet.Command(event.requestId))
+    is ComposerEvent.RespondPermission -> if (sheet is ComposerSheet.ConfirmAlways || sheet is ComposerSheet.Command) copy(sheet = null) else this
     ComposerEvent.ToggleErrorDetails -> when (val n = notice) {
         is ComposerNotice.TurnError -> copy(notice = n.copy(detailsOpen = !n.detailsOpen))
         else -> this

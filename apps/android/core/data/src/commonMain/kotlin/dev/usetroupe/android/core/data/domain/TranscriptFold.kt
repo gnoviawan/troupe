@@ -106,6 +106,7 @@ object TranscriptFold {
                     agentWorking = false,
                     lastError = null,
                     stopped = false,
+                    installEnded = null,
                 )
             }
 
@@ -175,6 +176,7 @@ object TranscriptFold {
                     stopped = event.stopReason == StopReason.Cancelled,
                     pendingQuestions = next.pendingQuestions.filter { it.agentId != event.agentId },
                     pendingElicitations = next.pendingElicitations.filter { it.agentId != event.agentId },
+                    pendingInstalls = next.pendingInstalls.filter { it.agentId != event.agentId },
                     // The host releases a turn's tickets when it ends (`web/sink/tickets.rs` `release_turn_tickets`).
                     restoredPermissions = next.restoredPermissions.filter { it.agentId != event.agentId },
                 )
@@ -259,6 +261,13 @@ object TranscriptFold {
                 )
             }
 
+            is SessionEvent.InstallRequested -> next = next.copy(pendingInstalls = next.pendingInstalls.upsert(installCard(event)))
+
+            is SessionEvent.InstallResolved -> next = next.copy(
+                pendingInstalls = next.pendingInstalls.filter { it.requestId != event.requestId },
+                installEnded = installEnded(event),
+            )
+
             is SessionEvent.SessionCreated -> next = next.copy(agentId = next.agentId ?: event.agentId)
 
             is SessionEvent.AgentSwitched -> {
@@ -326,6 +335,39 @@ object TranscriptFold {
         val ids = restored.mapTo(HashSet()) { it.requestId }
         val later = model.pendingElicitations.filter { it.seq > throughSeq && it.requestId !in ids }
         return model.copy(pendingElicitations = restored + later).recompute()
+    }
+
+    /** The host's pending install requests replace the known ones: none is in the log. */
+    fun restoreInstalls(model: TranscriptModel, listed: List<SessionEvent.InstallRequested>): TranscriptModel =
+        model.copy(pendingInstalls = listed.map(::installCard)).recompute()
+
+    /** The host no longer holds the install request: it leaves the model. */
+    fun settleInstall(model: TranscriptModel, requestId: String): TranscriptModel =
+        model.copy(pendingInstalls = model.pendingInstalls.filter { it.requestId != requestId }).recompute()
+
+    private fun List<InstallCard>.upsert(card: InstallCard): List<InstallCard> =
+        if (any { it.requestId == card.requestId }) map { if (it.requestId == card.requestId) card else it } else this + card
+
+    private fun installCard(event: SessionEvent.InstallRequested): InstallCard {
+        val view = event.consent
+        val planId = event.planId
+        val digest = event.launchDigest
+        return InstallCard(
+            requestId = event.requestId,
+            sessionId = event.sessionId,
+            agentId = event.agentId,
+            name = event.name,
+            title = event.title,
+            transport = event.transport,
+            fields = event.form.fields,
+            review = if (view != null && planId != null && digest != null) InstallCardReview(view, planId, digest) else null,
+            error = event.error,
+        )
+    }
+
+    private fun installEnded(event: SessionEvent.InstallResolved): InstallEnded? = when (event.outcome) {
+        "declined", "cancelled" -> null
+        else -> InstallEnded(event.requestId, event.outcome, event.name, event.serverId, event.nextSteps, event.oauth)
     }
 
     /**
@@ -421,6 +463,7 @@ object TranscriptFold {
             agentWorking = false,
             pendingQuestions = emptyList(),
             pendingElicitations = emptyList(),
+            pendingInstalls = emptyList(),
             lastError = null,
             notices = emptyList(),
             lastSeq = 0,
@@ -826,8 +869,8 @@ object TranscriptFold {
     private fun TranscriptModel.recompute(): TranscriptModel {
         val state = when {
             openTurn != null || agentWorking -> RunState.Running
-            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ->
-                RunState.NeedsInput
+            pendingPermissions.isNotEmpty() || pendingQuestions.isNotEmpty() || pendingElicitations.isNotEmpty() ||
+                pendingInstalls.isNotEmpty() -> RunState.NeedsInput
             lastError != null -> RunState.Failed
             else -> RunState.Idle
         }

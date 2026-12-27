@@ -15,9 +15,12 @@
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
+ *   POST /chats/archive?sessionId=&archived=1|0   archive a chat, or bring it back, as the desktop does
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
+ *   POST /connectors/seed?servers=1   the host's connector list: one program and one address that are on,
+ *                          and one program that is off. No parameter: an empty list. {ids}
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
@@ -67,6 +70,9 @@
  *   (`tests/e2e/helpers.ts` wsRequest, `remote-access.spec.ts` operatorSocket).
  * - `store_read` / `store_write` `shared/lww/acp/agents` with `baseRevision`
  *   (`tests/e2e/helpers.ts` storeWrite; the app reads the same key, `PickerRepository.kt`).
+ * - the same two for `shared/lww/acp/mcp-servers` (`src/renderer/lib/acp-mcp-persistence.ts`).
+ * - `store_write` `shared/cas/sidebar/layout` with `expected`, the whole value it replaces
+ *   (`src/renderer/lib/sidebar-layout-sync.ts`; the app writes the same key, `SidebarLayoutRepository.kt`).
  * - `spawn_agent` {config, projectId}, `create_session` {agentId, cwd, mcpServers, ephemeral,
  *   projectId}, `send_prompt` {agentId, sessionId, text, turnId[, displayContent]}
  *   (`crates/troupe-protocol` `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt`
@@ -110,6 +116,12 @@ const START_PLAN = join(OUT, 'agent-start.json')
 const GITHUB_REMOTE = 'https://github.com/troupe-e2e/alpha-app.git'
 
 const run = promisify(execFile)
+
+/** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
+interface SidebarRecord {
+  data: { chats: Record<string, { archivedAt?: number }>; [field: string]: unknown }
+  [field: string]: unknown
+}
 
 /**
  * alpha-app is a git repository with one commit, for the Files tab flow (`flows/files-git.yaml`):
@@ -650,6 +662,53 @@ class Fixture {
     }
   }
 
+  /** The fake agent takes programs only, so a chat must start with the first and without the second. */
+  async seedConnectors(filled: boolean): Promise<{ ids: string[] }> {
+    const key = 'shared/lww/acp/mcp-servers'
+    const data = filled
+      ? [
+          {
+            id: 'e2e-notes',
+            type: 'stdio',
+            name: 'Notes',
+            command: 'true',
+            args: [],
+            env: [{ name: 'NOTES_KEY', value: 'e2e-secret' }],
+            enabled: true
+          },
+          {
+            id: 'e2e-docs',
+            type: 'http',
+            name: 'Docs',
+            url: 'https://docs.example.invalid/mcp',
+            headers: [],
+            enabled: true
+          },
+          {
+            id: 'e2e-off',
+            type: 'stdio',
+            name: 'Switched off',
+            command: 'true',
+            args: [],
+            env: [],
+            enabled: false
+          }
+        ]
+      : []
+    const ws = await Ws.open()
+    try {
+      const current = await ws.request<{ revision?: number }>('store_read', { key })
+      await ws.request('store_write', {
+        key,
+        value: { _version: 1, data },
+        baseRevision: current.revision ?? 0
+      })
+      return { ids: data.map((server) => server.id) }
+    } finally {
+      ws.close()
+    }
+  }
+
   /**
    * `rename_session` {sessionId, title} answers {sessionId, title}; it is idempotent, so it goes
    * without a command id (`src-tauri/src/web/ws/sessions.rs` handle_rename_session,
@@ -659,6 +718,37 @@ class Fixture {
     const ws = await Ws.open()
     try {
       return await ws.request('rename_session', { sessionId, title })
+    } finally {
+      ws.close()
+    }
+  }
+
+  async archiveChat(sessionId: string, archived: boolean): Promise<Record<string, unknown>> {
+    const key = 'shared/cas/sidebar/layout'
+    const ws = await Ws.open()
+    try {
+      const { value } = await ws.request<{ value?: SidebarRecord | null }>('store_read', { key })
+      const data = value?.data ?? {
+        version: 1,
+        groups: {},
+        projects: {},
+        folders: {},
+        chats: {},
+        sections: {},
+        focusMode: true
+      }
+      const { archivedAt: _, ...place } = data.chats[sessionId] ?? {}
+      const chats = {
+        ...data.chats,
+        [sessionId]: archived ? { ...place, archivedAt: Date.now() } : place
+      }
+      await ws.request('store_write', {
+        key,
+        value: { ...(value ?? { _version: 1 }), data: { ...data, chats } },
+        expected: value ?? null,
+        commandId: randomUUID()
+      })
+      return { sessionId, archived }
     } finally {
       ws.close()
     }
@@ -940,11 +1030,20 @@ async function main(): Promise<void> {
               return json({ error: 'sessionId and title are required' }, 400)
             return json(await fixture.renameChat(sessionId, title))
           }
+          case 'POST /chats/archive': {
+            const sessionId = url.searchParams.get('sessionId') ?? ''
+            if (!sessionId) return json({ error: 'sessionId is required' }, 400)
+            return json(
+              await fixture.archiveChat(sessionId, url.searchParams.get('archived') !== '0')
+            )
+          }
           case 'POST /chats/switch': {
             const sessionId = url.searchParams.get('sessionId') ?? ''
             if (!sessionId) return json({ error: 'sessionId is required' }, 400)
             return json(await fixture.switchChat(sessionId, url.searchParams.get('draft') ?? ''))
           }
+          case 'POST /connectors/seed':
+            return json(await fixture.seedConnectors(url.searchParams.get('servers') === '1'))
           case 'POST /server/stop':
             await fixture.stop()
             return json({ serverUp: fixture.up })

@@ -128,6 +128,11 @@
  * turn at once. The host relays it as `commands_update` and keeps the list on
  * the session, so the composer's `/` menu shows them.
  *
+ * `[CONNECTORS]` (Android connectors suite): one line that names the MCP
+ * servers of the session's last `session/new`, `session/load` or
+ * `session/resume`, without the host's own `troupe`, each with its transport
+ * and the names of its variables, then the turn ends at once.
+ *
  * Android chat-states suite (additive):
  * - `[MD]` answers with one markdown reply (headings, a nested list, inline
  *   code, a code block, a table, a quote and a long bare URL) and ends the turn.
@@ -1103,6 +1108,39 @@ function rememberCwd(sid: string, p: Record<string, JsonValue>): void {
   if (isAbsolute(cwd)) cwdBySession.set(sid, cwd)
 }
 
+/** What `[CONNECTORS]` says about each session. */
+const connectorsBySession = new Map<string, string>()
+
+/** Never a value: the chat's reply lands in screenshots. */
+function rememberConnectors(sid: string, params: Record<string, JsonValue>): void {
+  const servers = (Array.isArray(params.mcpServers) ? params.mcpServers : []) as {
+    name?: string
+    type?: string
+    env?: { name: string }[]
+  }[]
+  const listed = servers
+    .filter((server) => server.name !== 'troupe')
+    .map((server) =>
+      [server.name, server.type ?? 'stdio', ...(server.env ?? []).map((v) => v.name)].join(' ')
+    )
+  connectorsBySession.set(sid, listed.join(', ') || 'none')
+}
+
+/** `[CONNECTORS]`: what the session was started with, then the turn ends. */
+function replyConnectorsTurn(id: number | string | undefined, sessionId: string): void {
+  notify('session/update', {
+    sessionId,
+    update: {
+      sessionUpdate: 'agent_message_chunk',
+      content: {
+        type: 'text',
+        text: `Connectors here: ${connectorsBySession.get(sessionId) ?? 'unknown'}.`
+      }
+    }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
 /** The `troupe` stdio entry of a `mcpServers` param list, else null. */
 function troupeMcpConfig(params: Record<string, JsonValue>): StdioMcpConfig | null {
   const list = params.mcpServers
@@ -1589,6 +1627,7 @@ function handle(msg: JsonRpcMessage): void {
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
+      rememberConnectors(sid, p)
       if (String(p.cwd ?? '').includes(COMPOSER_CWD_MARKER)) {
         composerValuesBySession.set(sid, {})
         respond(id, {
@@ -1630,6 +1669,7 @@ function handle(msg: JsonRpcMessage): void {
       const troupeMcp = troupeMcpConfig(p)
       if (troupeMcp) troupeMcpBySession.set(sid, troupeMcp)
       rememberCwd(sid, p)
+      rememberConnectors(sid, p)
       respond(id, { sessionId: sid, modes: [], models: [] })
       break
     }
@@ -1642,6 +1682,10 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[COMMANDS]')) {
         replyCommandsTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CONNECTORS]')) {
+        replyConnectorsTurn(id, sessionId)
         return
       }
       if (promptText(p.prompt).includes('[CONTROLS]')) pushControls(sessionId)

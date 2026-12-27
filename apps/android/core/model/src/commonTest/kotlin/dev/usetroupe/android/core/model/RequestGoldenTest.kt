@@ -1,5 +1,6 @@
 package dev.usetroupe.android.core.model
 
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -254,6 +255,12 @@ class RequestGoldenTest {
         assertEquals("device/fixture-device/fixture/key", (roundTrip("store_write", WsMethods.StoreWrite) as StoreWritePayload).key)
         val shared = WsMethods.StoreWrite.request("s", StoreWritePayload("shared/lww/settings/app", JsonObject(emptyMap()), 7)).payload.jsonObject
         assertEquals(setOf("key", "value", "baseRevision"), shared.keys, "deny_unknown_fields: no key more")
+        val layout = StoreWritePayload("shared/cas/sidebar/layout", JsonObject(emptyMap()), expected = JsonNull, commandId = "cmd-1")
+        assertEquals(
+            """{"key":"shared/cas/sidebar/layout","value":{},"expected":null,"commandId":"cmd-1"}""",
+            WsMethods.StoreWrite.request("s", layout).payload.toString(),
+            "an absent key is expected as null, not left out",
+        )
     }
 }
 
@@ -340,6 +347,9 @@ object V1 {
         "question_cancelled" to SessionEvent.QuestionCancelled::class,
         "elicitation_request" to SessionEvent.ElicitationRequested::class,
         "agent_switch" to SessionEvent.AgentSwitched::class,
+        "mcp_install_request" to SessionEvent.InstallRequested::class,
+        "mcp_install_resolved" to SessionEvent.InstallResolved::class,
+        "mcp_registry_changed" to SessionEvent.ConnectorsChanged::class,
     )
 
     /** ws-watch labels this model types. */

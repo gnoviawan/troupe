@@ -108,7 +108,10 @@ data class AgentsDelta(val event: AgentsWatchEvent, val payload: JsonElement)
 
 /** `store` state and delta (`watch.rs` `StoreWatchState`). */
 @Serializable
-data class StoreWatchState(val exists: Boolean, val value: JsonElement? = null)
+data class StoreWatchState(val exists: Boolean, val value: JsonElement? = null) {
+    // A stored value can hold a connector's secrets.
+    override fun toString(): String = "StoreWatchState(exists=$exists)"
+}
 
 /** A typed watch frame body. */
 sealed interface WatchUpdate {
@@ -123,6 +126,10 @@ sealed interface WatchUpdate {
 
     data class ChatActivityChanged(val delta: ChatActivityDelta) : WatchUpdate
 
+    data class ChatDetails(val state: ChatDetailsState) : WatchUpdate
+
+    data class ChatDetailsChanged(val delta: ChatDetailsDelta) : WatchUpdate
+
     data class AgentsState(val agents: List<WsAgentSummary>) : WatchUpdate
 
     data class AgentsChanged(val delta: AgentsDelta) : WatchUpdate
@@ -136,10 +143,15 @@ sealed interface WatchUpdate {
     data object Resync : WatchUpdate
 
     /** A watch this model does not cover, kept verbatim. */
-    data class Unknown(val watch: WsWatchName, val body: JsonElement) : WatchUpdate
+    data class Unknown(val watch: WsWatchName, val body: JsonElement) : WatchUpdate {
+        override fun toString(): String = "Unknown($watch)"
+    }
 
     /** A covered watch whose body does not decode. */
-    data class Malformed(val watch: WsWatchName, val body: JsonElement, val reason: String) : WatchUpdate
+    data class Malformed(val watch: WsWatchName, val body: JsonElement, val reason: String) : WatchUpdate {
+        // [reason] quotes the body.
+        override fun toString(): String = "Malformed($watch)"
+    }
 }
 
 /** One terminal of the `terminals` watch (`watch.rs` `WsTerminalSetEntry`). It never carries a claim. */
@@ -178,6 +190,11 @@ object WatchUpdates {
                     WatchUpdate.ChatActivity(parse(ChatActivityState.serializer(), body))
                 } else {
                     WatchUpdate.ChatActivityChanged(parse(ChatActivityDelta.serializer(), body))
+                }
+                WsWatchName.ChatDetails -> if (isState) {
+                    WatchUpdate.ChatDetails(parse(ChatDetailsState.serializer(), body))
+                } else {
+                    WatchUpdate.ChatDetailsChanged(parse(ChatDetailsDelta.serializer(), body))
                 }
                 WsWatchName.Agents -> if (isState) {
                     WatchUpdate.AgentsState(parse(ListSerializer(WsAgentSummary.serializer()), body))

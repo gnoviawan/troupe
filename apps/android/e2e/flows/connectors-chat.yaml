@@ -1,0 +1,55 @@
+# V04: a chat gets the host's connectors. The list has a program that is on, an address that is on
+# but that the fake agent cannot use, and a program that is off. The agent says what its
+# session started with. Once the list is empty and the server restarted, the chat opens again with none.
+# Pass screenshots: connectors-chat, connectors-chat-reopened.
+appId: ${APP_ID}
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /connectors/seed
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed?servers=1
+- runFlow: common/workspace.yaml
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- inputText: "[CONNECTORS] V04 what do you have"
+- tapOn: "Start chat"
+- extendedWaitUntil:
+    visible: "(?s).*Connectors here: Notes stdio NOTES_KEY\\..*"
+    timeout: 60000
+- takeScreenshot: connectors-chat
+
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /connectors/seed
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/start
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[CONNECTORS] and now"
+- extendedWaitUntil:
+    visible: "(?s).*Connectors here: none\\..*"
+    timeout: 90000
+- takeScreenshot: connectors-chat-reopened
+- back
+- runFlow: common/home.yaml
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: V04 what do you have

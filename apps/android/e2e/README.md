@@ -26,6 +26,7 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `POST /pair`                          | Gets a fresh pairing link on `http://10.0.2.2:8188`               |
      | `POST /chats/create?prompt=P&project=ID&subdir=D` | Makes a chat in project ID (alpha-app without one) whose first prompt is P; `subdir=composer-row-e2e` gives it the fake's modes, model and effort options. A turn still running after 5 s, such as one waiting on a permission, keeps running |
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
+     | `POST /chats/archive?sessionId=S&archived=1` | Archives a chat as the desktop does; `archived=0` brings it back |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
@@ -115,6 +116,7 @@ Flows after the lanes:
 | `drafts`       | V08: a chat's words and photo and a project's words on Home come back after the app was killed; a sent message leaves none | `drafts-typed`, `drafts-back`, `drafts-sent`, `drafts-home`, `drafts-home-back` |
 | `steer`        | V08: "Send now" puts a queued message into the running turn, which goes on | `steer-queued`, `steer-sent`, `steer-reopened` |
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+| `connectors-chat` | V04: a chat started on Home gets the host's connector that is on and that its agent can use, and opens again with the list as it is then | `connectors-chat`, `connectors-chat-reopened` |
 
 ### Terminal flow
 
