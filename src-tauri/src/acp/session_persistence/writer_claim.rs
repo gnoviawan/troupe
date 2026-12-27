@@ -54,10 +54,14 @@ impl SessionPersistence {
         metadata.last_activity_at = now_millis();
         // On disk before the writer takes an event: a start that finds the
         // session active knows that it was not closed (see `recover`).
-        let before = self.metadata(session_id)?;
-        self.persist_metadata(&metadata)?;
-        if let Err(error) = self.install_runtime(metadata) {
-            if let Err(error) = self.persist_metadata(&before) {
+        let installed = self
+            .persist_metadata(&metadata)
+            .and_then(|()| self.install_runtime(metadata));
+        if let Err(error) = installed {
+            // The catalog still has the session as it was, with any mark set
+            // meanwhile.
+            let restored = self.metadata(session_id).and_then(|metadata| self.persist_metadata(&metadata));
+            if let Err(error) = restored {
                 log::warn!(
                     "[acp-history] session {} has no writer and stays active on disk: {error}",
                     crate::logging::redact_session_id(session_id)

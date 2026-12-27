@@ -565,3 +565,23 @@ async fn a_mark_the_disk_refused_is_written_with_the_next_event() {
     assert_eq!(read_json(&file)["headAheadOfDurable"], json!(true));
     world.end().await;
 }
+
+/// A reopen that can't start leaves the chat closed on disk, with its mark.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_reopen_that_fails_leaves_the_chat_as_it_was() {
+    let mut world = World::new(4, 4).await;
+    for step in [Step::Register, Step::Emit("message_chunk"), Step::Kill, Step::Emit("message_chunk")] {
+        world.step(&step).await.unwrap();
+    }
+    let file = metadata_file(&world);
+    // The metadata can be written, and then the log can't be made: a link to nothing is there.
+    let log = file.with_file_name("messages.jsonl");
+    std::fs::remove_file(&log).unwrap();
+    std::os::unix::fs::symlink(file.with_file_name("nothing"), &log).unwrap();
+    let reopened = world.persistence.reopen_writer(SID).await;
+    let left = read_json(&file);
+    assert!(reopened.is_err(), "the reopen fails");
+    assert_eq!((&left["status"], &left["headAheadOfDurable"]), (&json!("closed"), &json!(true)));
+    world.end().await;
+}
