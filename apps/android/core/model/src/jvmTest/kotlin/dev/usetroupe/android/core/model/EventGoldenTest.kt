@@ -121,6 +121,19 @@ class EventGoldenTest {
     }
 
     @Test
+    fun steerAndUsageEvents() {
+        val steer = event("user_steer") as SessionEvent.UserSteered
+        assertEquals("steer-fixture-1", steer.steerId)
+        assertEquals(TurnId("turn-fixture"), steer.turnId)
+        assertEquals("Use the staging config instead", (steer.content.single() as ContentBlock.Text).text)
+
+        val usage = event("usage_update") as SessionEvent.UsageUpdated
+        assertEquals(20_000L, usage.used)
+        assertEquals(200_000L, usage.size)
+        assertNull(usage.cost)
+    }
+
+    @Test
     fun titleAndErrorEvents() {
         val info = event("session_info_update") as SessionEvent.SessionInfoUpdated
         assertEquals(TitleChange.Set("Fix the login redirect"), info.title)

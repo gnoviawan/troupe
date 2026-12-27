@@ -276,6 +276,7 @@ object V1 {
         "get_session_payload_tail" to WsMethods.GetSessionPayloadTail,
         "get_session_payload_before" to WsMethods.GetSessionPayloadBefore,
         "send_prompt" to WsMethods.SendPrompt,
+        "steer_prompt" to WsMethods.SteerPrompt,
         "cancel_prompt" to WsMethods.CancelPrompt,
         "stop_subagent" to WsMethods.StopSubagent,
         "respond_permission" to WsMethods.RespondPermission,
@@ -305,6 +306,7 @@ object V1 {
 
     /** Second replies to a v1 request, labelled `<request>.<case>`. */
     val replyCases: List<Pair<String, WsMethod<*, *>>> = listOf(
+        "steer_prompt.prompt_required" to WsMethods.SteerPrompt,
         "authenticate.device" to WsMethods.AuthenticateDevice,
         "authenticate.routes" to WsMethods.AuthenticateDevice,
         "list_persisted_sessions.quick_chat" to WsMethods.ListPersistedSessions,
@@ -316,6 +318,8 @@ object V1 {
         "authChallenge" to SessionEvent.AuthChallengeReceived::class,
         "session_created" to SessionEvent.SessionCreated::class,
         "user_prompt" to SessionEvent.UserPrompt::class,
+        "user_steer" to SessionEvent.UserSteered::class,
+        "usage_update" to SessionEvent.UsageUpdated::class,
         "message_chunk" to SessionEvent.MessageChunk::class,
         "tool_call" to SessionEvent.ToolCallStarted::class,
         "tool_call_update" to SessionEvent.ToolCallUpdated::class,
