@@ -3069,6 +3069,8 @@ mod mcp_list_tests;
 #[cfg(test)]
 mod model_tests;
 #[cfg(test)]
+mod cut_turns_props_tests;
+#[cfg(test)]
 mod open_turn_props_tests;
 #[cfg(test)]
 mod open_work_tests;
