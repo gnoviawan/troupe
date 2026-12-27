@@ -58,7 +58,7 @@ fun reopenMethod(capabilities: AgentCapabilities?): ReopenMethod = when {
  */
 class AgentsRepository(
     private val link: HostLink,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
 ) {
     private val _agents = MutableStateFlow<List<LiveAgent>>(emptyList())
     val agents: StateFlow<List<LiveAgent>> = _agents.asStateFlow()
@@ -101,9 +101,13 @@ class AgentsRepository(
         return owners.firstOrNull { it.id == openedOn[chat] } ?: owners.firstOrNull()
     }
 
-    /** [chat] was opened again on [agent]. */
+    /**
+     * [chat] was opened again on [agent]. The `agents` watch announced the agent, before it had the
+     * chat, and says nothing now that it has, so the list is read again.
+     */
     fun opened(chat: SessionId, agent: AgentId) {
         openedOn[chat] = agent
+        scope.launch { refresh() }
     }
 
     /** The live agent started from a stored config, if any: reuse it instead of spawning. */
