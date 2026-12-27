@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -23,11 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -43,11 +47,14 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -64,8 +71,8 @@ class PartsTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private fun show(fontScale: Float = 1f, content: @androidx.compose.runtime.Composable () -> Unit) = composeRule.setContent {
-        TroupeTheme(dark = true, reducedMotion = false) {
+    private fun show(fontScale: Float = 1f, dark: Boolean = true, content: @androidx.compose.runtime.Composable () -> Unit) = composeRule.setContent {
+        TroupeTheme(dark = dark, reducedMotion = false) {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) { content() }
         }
     }
@@ -181,6 +188,96 @@ class PartsTest {
         composeRule.onNodeWithText("Allow once").assertExists()
     }
 
+    private fun textOf(words: String): TextLayoutResult {
+        val found = mutableListOf<TextLayoutResult>()
+        val node = composeRule.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode()
+        composeRule.runOnIdle { node.config[SemanticsActions.GetTextLayoutResult].action!!(found) }
+        return found.single()
+    }
+
+    @Test
+    fun aLongOptionKeepsAllItsWordsAndOneWithoutEndShowsThatItIsCut() {
+        val option = "Yes, and don't ask again for bun run test commands in this project"
+        val endless = List(60) { "word$it" }.joinToString(" ")
+        show(fontScale = 2f) {
+            ButtonRow(Modifier.width(320.dp)) {
+                listOf("Yes", option, endless).forEach { TroupeButton(it, {}, Modifier.testTag(it), size = TroupeButtonSize.Phone) }
+            }
+        }
+        assertFalse(textOf(option).hasVisualOverflow)
+        assertTrue(composeRule.onNodeWithTag(option).getUnclippedBoundsInRoot().right <= 320.dp)
+        val cut = textOf(endless)
+        assertTrue(cut.isLineEllipsized(cut.lineCount - 1))
+    }
+
+    @Test
+    fun theButtonsAndRowsOfARaisedCardEndFourteenFromItsSides() {
+        show {
+            Column {
+                RaisedCard(padding = RaisedCardPadding) {
+                    CardTitle("Run this command?", Modifier.testTag("title"), mark = RowMark.Dot(Color.Yellow, "Needs you"))
+                    ButtonRow { TroupeButton("Allow once", {}, Modifier.testTag("button"), size = TroupeButtonSize.Phone) }
+                }
+                RaisedCard { ListRow("Clean up", {}, meta = "now") }
+            }
+        }
+        fun sides(node: SemanticsNodeInteraction) = node.getUnclippedBoundsInRoot().let { it.left.value to it.right.value }
+        assertEquals(28f to 338f, sides(composeRule.onNodeWithTag("title")))
+        assertEquals(22f to 338f, sides(composeRule.onNodeWithTag("button")))
+        assertEquals(338f, sides(composeRule.onNodeWithText("now", useUnmergedTree = true)).second, 0f)
+    }
+
+    /** From above the card to below it, through its middle. */
+    private fun edgeColours(tag: String) = composeRule.onNodeWithTag(tag).captureToImage().toPixelMap().let { map -> List(map.height) { map[180, it] } }
+
+    @Test
+    fun aCardThatFollowsItsContentKeepsItsShadowAndHairline() {
+        var tall by mutableStateOf(false)
+        show(dark = false) {
+            Column {
+                listOf("still" to false, "moving" to true).forEach { (tag, moves) ->
+                    Box(Modifier.testTag(tag).background(TroupeTheme.colors.background).padding(vertical = 30.dp)) {
+                        RaisedCard(animateHeight = moves) { Box(Modifier.height(if (tall) 160.dp else 60.dp)) }
+                    }
+                }
+                Box(Modifier.testTag("outside").background(TroupeTheme.colors.background).padding(vertical = 30.dp)) {
+                    RaisedCard(Modifier.cardHeight()) { Box(Modifier.height(60.dp)) }
+                }
+            }
+        }
+        assertEquals(edgeColours("still"), edgeColours("moving"))
+        assertNotEquals("control", edgeColours("still"), edgeColours("outside"))
+
+        composeRule.mainClock.autoAdvance = false
+        tall = true
+        composeRule.mainClock.advanceTimeBy(80)
+        val height = composeRule.onNodeWithTag("moving").getUnclippedBoundsInRoot().height
+        assertTrue("$height", height > 121.dp && height < 219.dp)
+        composeRule.mainClock.advanceTimeBy(400)
+        assertEquals(edgeColours("still"), edgeColours("moving"))
+    }
+
+    @Test
+    fun aFileNameStaysWholeAtALargeTextSize() {
+        show(fontScale = 2f) {
+            ListRow("settings.tsx", {}, meta = "+86 −12", quiet = "src/pages", leading = { TickBox(true, {}, "settings.tsx in the commit") })
+        }
+        assertEquals(1, textOf("settings.tsx").lineCount)
+        assertFalse(textOf("+86 −12").hasVisualOverflow)
+    }
+
+    @Test
+    fun onlyARowOfAPickOneListSaysThatItIsNotSelected() {
+        show {
+            Column {
+                SheetRow("Notifications", Modifier.testTag("plain"), onClick = {})
+                SheetRow("Haiku", Modifier.testTag("pick"), selected = false, onClick = {})
+            }
+        }
+        composeRule.onNodeWithTag("plain").assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Selected))
+        composeRule.onNodeWithTag("pick").assertIsNotSelected()
+    }
+
     @Test
     fun aLongCommandScrollsAndTheButtonUnderItStays() {
         show(fontScale = 2f) {
@@ -244,6 +341,13 @@ class PartsTest {
         val path = path(from = -40f, to = 0f, velocity = 9000f)
         assertEquals(0f, path.last(), 0f)
         assertTrue("$path", path.none { it > 0f })
+    }
+
+    @Test
+    fun aThingThrownAwayFromItsPlaceFliesOnBeforeItTurnsRound() {
+        val path = path(from = -40f, to = 0f, velocity = -2000f)
+        assertTrue("$path", path.min() < -55f)
+        assertEquals(0f, path.last(), 0f)
     }
 
     @Test

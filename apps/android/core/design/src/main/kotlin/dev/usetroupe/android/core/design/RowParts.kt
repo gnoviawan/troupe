@@ -44,6 +44,9 @@ import androidx.compose.ui.unit.dp
  */
 val LocalTextEdge = compositionLocalOf { TroupeLayout.TextEdge }
 
+/** Where a row ends: 20dp from the side on a page and in a sheet, 14dp in a [RaisedCard]. The surface sets it. */
+val LocalRowEnd = compositionLocalOf { TroupeLayout.RowEnd }
+
 /** From here on a title takes two lines and a value goes under it, so large text is still read. */
 private const val LARGE_TEXT = 1.5f
 
@@ -138,7 +141,7 @@ fun RowNote(text: CharSequence, modifier: Modifier = Modifier) {
         text = text.annotated(),
         style = TroupeTheme.typography.listSecond,
         color = TroupeTheme.colors.mutedForeground,
-        modifier = modifier.fillMaxWidth().padding(start = LocalTextEdge.current, end = TroupeLayout.TextEdge, top = 6.dp, bottom = 6.dp),
+        modifier = modifier.fillMaxWidth().padding(start = LocalTextEdge.current, end = LocalTextEdge.current, top = 6.dp, bottom = 6.dp),
     )
 }
 

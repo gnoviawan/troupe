@@ -21,12 +21,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -110,7 +115,7 @@ fun ListRow(
     ) {
         val vertical = if (second) 9.dp else 11.dp
         if (mark != null) {
-            MarkSlot(mark, edge, Modifier.align(Alignment.TopStart).padding(top = vertical))
+            MarkSlot(mark, edge, type.listTitle, Modifier.align(Alignment.TopStart).padding(top = vertical))
         }
         if (leading != null) {
             Box(Modifier.padding(start = edge - LEADING_OVERHANG).size(TroupeTouch.Target), contentAlignment = Alignment.Center) { leading() }
@@ -120,25 +125,57 @@ fun ListRow(
                 .fillMaxWidth()
                 .padding(
                     start = if (leading == null) edge else edge - LEADING_OVERHANG + TroupeTouch.Target,
-                    end = TroupeLayout.RowEnd,
+                    end = LocalRowEnd.current,
                     top = vertical,
                     bottom = vertical,
                 ),
             verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                NameLine(title, type.listTitle.copy(fontWeight = weight.font), colors.foreground, Modifier.weight(1f).alignByBaseline())
-                if (meta != null) {
-                    Text(meta.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
-                }
-                trailing?.invoke(this)
-            }
+            FirstLine(
+                title = { NameLine(title, type.listTitle.copy(fontWeight = weight.font), colors.foreground) },
+                end = {
+                    if (meta != null) {
+                        Text(meta.annotated(), style = type.meta, color = colors.mutedForeground, maxLines = 1, modifier = Modifier.alignByBaseline())
+                    }
+                    trailing?.invoke(this)
+                },
+            )
             if (second) SecondLine(strong, quiet, quietColor, glyph)
         }
     }
 }
 
 private val LEADING_OVERHANG = 14.dp
+
+/**
+ * The title with [end] beside it. At a large text size [end] goes under a title whose longest word would
+ * break in the middle: a file is known by its whole name.
+ */
+@Composable
+private fun FirstLine(title: @Composable () -> Unit, end: @Composable RowScope.() -> Unit) {
+    val large = largeText()
+    Layout(
+        content = {
+            title()
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), content = end)
+        },
+    ) { (words, side), constraints ->
+        val width = constraints.maxWidth
+        val sidePart = side.measure(Constraints(maxWidth = width))
+        val room = if (sidePart.width == 0) width else (width - sidePart.width - 12.dp.roundToPx()).coerceAtLeast(0)
+        val under = large && words.minIntrinsicWidth(Constraints.Infinity) > room
+        val wordsPart = words.measure(Constraints.fixedWidth(if (under) width else room))
+        val wordsLine = wordsPart[FirstBaseline]
+        val sideLine = sidePart[FirstBaseline]
+        val drop = if (wordsLine == AlignmentLine.Unspecified || sideLine == AlignmentLine.Unspecified) 0 else wordsLine - sideLine
+        val wordsTop = if (under) 0 else (-drop).coerceAtLeast(0)
+        val sideTop = if (under) wordsPart.height else drop.coerceAtLeast(0)
+        layout(width, maxOf(wordsTop + wordsPart.height, sideTop + sidePart.height)) {
+            wordsPart.placeRelative(0, wordsTop)
+            sidePart.placeRelative(if (under) 0 else width - sidePart.width, sideTop)
+        }
+    }
+}
 
 @Composable
 private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color, glyph: (@Composable () -> Unit)?) {
@@ -172,8 +209,8 @@ private fun SecondLine(strong: String?, quiet: CharSequence?, quietColor: Color,
 
 /** Centres the mark in the gutter on the first line: 15dp from the side on a page, 11dp in a card. */
 @Composable
-private fun MarkSlot(mark: RowMark, edge: Dp, modifier: Modifier) {
-    val line = sizeOf("0", TroupeTheme.typography.listTitle).height
+internal fun MarkSlot(mark: RowMark, edge: Dp, firstLine: TextStyle, modifier: Modifier) {
+    val line = sizeOf("0", firstLine).height
     Box(modifier.size(width = edge * (30f / 28f), height = line), contentAlignment = Alignment.Center) {
         val named = mark.label?.let { words -> Modifier.semantics { contentDescription = words } } ?: Modifier
         when (mark) {
@@ -190,8 +227,8 @@ private fun MarkSlot(mark: RowMark, edge: Dp, modifier: Modifier) {
 }
 
 /**
- * The label over a group of rows, a heading for a screen reader. [count] sits at the end. With
- * [onEndClick] the end is a quiet button instead ("All"). In a sheet use `top = 14.dp`.
+ * The label over a group of rows, a heading for a screen reader. [count] sits at the end, muted. With
+ * [onEndClick] the end is a button instead ("All"), darker and heavier than a count. In a sheet use `top = 14.dp`.
  */
 @Composable
 fun SectionLabel(
@@ -207,14 +244,22 @@ fun SectionLabel(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(start = LocalTextEdge.current, end = TroupeLayout.RowEnd, top = top, bottom = 3.dp),
+            .padding(start = LocalTextEdge.current, end = LocalRowEnd.current, top = top, bottom = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, style = type.sectionLabel, color = colors.mutedForeground, modifier = Modifier.weight(1f).semantics { heading() })
         if (end != null) {
-            val tap = if (onEndClick == null) Modifier else Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick)
-            Text(end, tap, style = type.meta, color = colors.mutedForeground)
+            if (onEndClick == null) {
+                Text(end, style = type.meta, color = colors.mutedForeground)
+            } else {
+                Text(
+                    end,
+                    Modifier.clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onEndClick),
+                    style = type.sectionLabel,
+                    color = colors.secondaryForeground,
+                )
+            }
         }
     }
 }
