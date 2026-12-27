@@ -30,7 +30,10 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /** An install from the catalog, with the frames of `src/renderer/hooks/use-mcp-catalog-install.test.ts`. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -48,8 +51,9 @@ class ConnectorInstallTest : PlatformTest() {
         replies(WsMethods.PlanMcpInstall, """{"outcome":"plan","plan":$PLAN}""")
         replies(WsMethods.CommitMcpInstall, COMMITTED)
         link.respond(WsRequestType.CancelMcpInstall, Empty)
-        val connectors = ConnectorsRepository(link, backgroundScope)
-        return ConnectorInstall(link, connectors, backgroundScope, idFactory = { "id-1" }).also { runCurrent() }
+        var ids = 0
+        val connectors = ConnectorsRepository(link, backgroundScope, idFactory = { "id-${++ids}" })
+        return ConnectorInstall(link, connectors, backgroundScope).also { runCurrent() }
     }
 
     private fun payloads(type: WsRequestType) = link.callsOf(type).map { it.payload }
@@ -165,6 +169,25 @@ class ConnectorInstallTest : PlatformTest() {
         install.start(target)
         install.approve()
         assertIs<InstallFailure.Save>(assertIs<InstallState.Failed>(install.state.value).failure)
+    }
+
+    @Test
+    fun `an install made again after a lost answer is one entry with what was typed last`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val install = install(fields = "")
+        store.lostAnswers = 1
+        install.start(target)
+        install.approve()
+        assertIs<InstallState.Failed>(install.state.value)
+
+        install.startOver()
+        replies(WsMethods.CommitMcpInstall, COMMITTED.replace("sk-live", "sk-second"))
+        install.approve()
+
+        assertEquals("weather-tools", assertIs<InstallState.Done>(install.state.value).connector.name)
+        val entries = (store.value.jsonObject["data"] as JsonArray).map { it.jsonObject }
+        assertEquals(listOf("Files", "weather-tools"), entries.map { it["name"]?.jsonPrimitive?.content })
+        assertTrue("Bearer sk-second" in entries.last().toString())
     }
 
     /** `acp-mcp-persistence.test.ts` `catalogInstallEntry`. */

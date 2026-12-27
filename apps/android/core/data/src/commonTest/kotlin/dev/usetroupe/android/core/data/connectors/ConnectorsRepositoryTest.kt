@@ -16,6 +16,7 @@ import dev.usetroupe.android.core.model.StoreWritePayload
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -24,6 +25,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -33,7 +36,9 @@ import kotlinx.coroutines.test.runTest
 class ConnectorsRepositoryTest : PlatformTest() {
     private val link = FakeHostLink()
 
-    private fun TestScope.repository() = ConnectorsRepository(link, backgroundScope, idFactory = { "new-id" }).also { runCurrent() }
+    private var ids = 0
+
+    private fun TestScope.repository() = ConnectorsRepository(link, backgroundScope, idFactory = { "new-${++ids}" }).also { runCurrent() }
 
     private fun ConnectorsRepository.shown() = assertIs<ConnectorsState.Ready>(state.value).connectors.map { "${it.name} ${if (it.enabled) "on" else "off"}" }
 
@@ -150,14 +155,46 @@ class ConnectorsRepositoryTest : PlatformTest() {
             Fixtures.json(
                 list(
                     """{"id":"stdio","type":"stdio","name":"Notes","command":"notes","args":[],"env":[],"enabled":true,"color":"teal"}""",
-                    """{"id":"new-id","type":"http","name":"Docs","url":"https://docs.example/mcp","headers":[],"enabled":true}""",
+                    """{"id":"new-1","type":"http","name":"Docs","url":"https://docs.example/mcp","headers":[],"enabled":true}""",
                 ),
             ),
             store.value,
         )
         assertTrue(repository.nameTaken("Docs"))
-        assertFalse(repository.nameTaken("Docs", except = "new-id"))
+        assertFalse(repository.nameTaken("Docs", except = "new-1"))
         assertIs<ConnectorSave.Failed>(repository.add("Docs", ConnectorLaunch.Remote("docs.example")))
+    }
+
+    @Test
+    fun `the same add after a lost answer is one entry`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val repository = repository()
+        store.watch()
+        val docs = ConnectorLaunch.Remote("https://docs.example/mcp")
+        store.lostAnswers = 1
+
+        assertIs<ConnectorSave.Failed>(repository.add("Docs", docs))
+        assertEquals("Docs", assertIs<ConnectorSave.Saved>(repository.add(" Docs", docs)).connector?.name)
+        assertEquals(listOf("Files on", "Docs on"), repository.shown())
+
+        assertIs<ConnectorSave.Saved>(repository.add("Docs", docs))
+        assertEquals(listOf("Files on", "Docs on", "Docs on"), repository.shown(), "a later add is a new one")
+    }
+
+    @Test
+    fun `a change goes on when the screen that made it is left`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        val answer = link.hold(WsRequestType.StoreRead)
+
+        val screen = launch { repository.setEnabled("stdio", false) }
+        screen.cancel()
+        answer.complete(Unit)
+        runCurrent()
+
+        assertEquals(Fixtures.json(list(FILES.replace("\"enabled\":true", "\"enabled\":false"), API)), store.value)
+        assertEquals(listOf("Files off", "HTTP API on"), repository.shown())
     }
 
     @Test
@@ -179,6 +216,45 @@ class ConnectorsRepositoryTest : PlatformTest() {
         assertIs<ConnectorSave.Failed>(repository.add("Docs", ConnectorLaunch.Remote("https://docs.example/mcp")))
         assertTrue(writes().isEmpty())
         assertTrue(repository.forLaunch(null).listUnread)
+    }
+
+    /** The host saves an agent's install without a watch frame (`acp/host_mcp/mcp_install.rs` `update_as_host`). */
+    @Test
+    fun `a chat gets a connector the watch did not tell about`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val repository = repository()
+        store.watch()
+        store.value = Fixtures.json(list(FILES, API))
+
+        assertEquals(listOf("stdio", "http"), repository.forLaunch(null).ids)
+        assertEquals(listOf("Files on", "HTTP API on"), repository.shown())
+    }
+
+    @Test
+    fun `a chat gets the list the watch told when the computer does not answer`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES))
+        val repository = repository()
+        store.watch()
+        link.failWith(WsRequestType.StoreRead, RequestFailure.Timeout)
+
+        val launch = repository.forLaunch(null)
+
+        assertEquals(listOf("stdio"), launch.ids)
+        assertFalse(launch.listUnread)
+    }
+
+    @Test
+    fun `a chat that starts while a switch is on its way starts with the switch`() = runTest(UnconfinedTestDispatcher()) {
+        val store = StoreScript(link, list(FILES, API))
+        val repository = repository()
+        store.watch()
+        val answer = link.hold(WsRequestType.StoreRead)
+
+        launch { repository.setEnabled("stdio", false) }
+        val launch = async { repository.forLaunch(null) }
+        answer.complete(Unit)
+
+        assertEquals(listOf("http"), launch.await().ids)
     }
 
     /** `acp-mcp-persistence.test.ts` `selects enabled supported transports and reports unsupported servers`. */

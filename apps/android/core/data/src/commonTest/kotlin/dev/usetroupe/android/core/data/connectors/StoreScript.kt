@@ -11,18 +11,21 @@ import dev.usetroupe.android.core.model.StoreWriteReply
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.serialization.json.JsonElement
 
 /**
  * The host's shared store for the connector list, as `src-tauri/src/store/lww.rs` keeps it: the whole
  * list is one field, so a write over an old revision changes nothing and still answers ok, with the
- * value it kept. [others] are lists other devices write right before the next writes of this phone.
+ * value it kept. [others] are lists other devices write right before the next writes of this phone,
+ * and the answers to the next [lostAnswers] writes never arrive.
  */
 internal class StoreScript(private val link: FakeHostLink, initial: String) {
     var value: JsonElement = Fixtures.json(initial)
     var revision = 7L
     val others = ArrayDeque<String>()
+    var lostAnswers = 0
 
     init {
         link.on(WsRequestType.StoreRead) { payload ->
@@ -40,7 +43,7 @@ internal class StoreScript(private val link: FakeHostLink, initial: String) {
                 value = write.value
                 revision++
             }
-            WsResult.Ok(StoreWriteReply(revision, value, merged = !fresh))
+            if (lostAnswers-- > 0) WsResult.Failed(RequestFailure.Closed) else WsResult.Ok(StoreWriteReply(revision, value, merged = !fresh))
         }
     }
 

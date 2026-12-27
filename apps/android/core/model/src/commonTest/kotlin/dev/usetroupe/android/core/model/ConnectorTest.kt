@@ -53,11 +53,41 @@ class ConnectorTest {
     @Test
     fun anEditToAnAddressDropsTheProgramAndKeepsTheRest() {
         val edited = connector(files).edited("weather", ConnectorLaunch.Remote("https://weather.example/mcp", listOf(ConnectorValue("X-Region", "eu"))))
-        assertEquals(setOf("id", "type", "name", "url", "headers", "enabled", "catalog", "color"), edited.stored().keys)
+        assertEquals(setOf("id", "type", "name", "url", "headers", "enabled", "color"), edited.stored().keys)
         assertEquals(
             json("""{"type":"http","name":"weather","url":"https://weather.example/mcp","headers":[{"name":"X-Region","value":"eu"}]}"""),
             edited.wire(),
         )
+    }
+
+    /** `acp-mcp-persistence.test.ts` `sameLaunch`: the mark says that this very command or address was reviewed. */
+    @Test
+    fun anEditKeepsTheCatalogMarkOnlyWhileItStartsTheSame() {
+        val program = connector(files)
+        val launch = program.launch as ConnectorLaunch.Command
+        val origin = ConnectorOrigin("io.github.example/files", "2.0.1")
+        fun after(edit: ConnectorLaunch) = program.edited("renamed", edit)
+
+        val newKey = after(launch.copy(env = listOf(ConnectorValue("FILES_ROOT", "/other"))))
+        assertEquals(origin, newKey.origin)
+        assertEquals((json(files) as JsonObject)["catalog"], newKey.stored()["catalog"])
+        for (other in listOf(
+            launch.copy(command = "bunx"),
+            launch.copy(args = launch.args + "--write"),
+            launch.copy(env = launch.env + ConnectorValue("NODE_OPTIONS", "x")),
+            ConnectorLaunch.Remote("https://weather.example/mcp"),
+        )) {
+            assertNull(after(other).origin, other.toString())
+            assertFalse("catalog" in after(other).stored(), other.toString())
+        }
+
+        val headers = listOf(ConnectorValue("Authorization", "Bearer old"))
+        val remote = ConnectorLaunch.Remote("https://weather.example/mcp", headers)
+        val address = assertNotNull(Connector.create("id-2", "weather", remote, (json(files) as JsonObject)["catalog"] as JsonObject))
+        assertEquals(origin, address.edited("weather", remote.copy(headers = listOf(ConnectorValue("Authorization", "Bearer new")))).origin)
+        assertNull(address.edited("weather", remote.copy(url = "https://other.example/mcp")).origin)
+        assertNull(address.edited("weather", remote.copy(headers = listOf(ConnectorValue("X-Key", "k")))).origin)
+        assertNull(address.edited("weather", remote.copy(sse = true)).origin)
     }
 
     @Test
@@ -84,6 +114,56 @@ class ConnectorTest {
             WsMethods.CommitMcpInstall.decodeReply(WsReply.Ok("1", json(COMMITTED))),
         ).map { it.toString() }
         for (line in printed) assertFalse("sk-" in line, line)
+    }
+
+    /** The list and an install request, as they come in: the frame, what it reads as, and one that does not fit. */
+    @Test
+    fun noFrameOfTheComputerPrintsWhatItCarries() {
+        val list = """{"exists":true,"value":{"_version":1,"data":[$files]}}"""
+        val broken = """{"exists":"sk-switch","value":{"data":[$files]}}"""
+        val request = """{"agentId":"agent-fixture","requestId":"r","form":{"source":{"kind":"import","json":"{\"env\":{\"KEY\":\"sk-pasted\"}}"}}}"""
+        fun watch(name: String, body: String) = """{"type":"watch","watch":"$name","scope":"shared","revision":{"hostEpoch":"e","n":1},$body}"""
+        fun event(type: String) = """{"sid":"sess-fixture","seq":7,"type":"$type","payload":$request}"""
+
+        val frames = listOf(
+            watch("store", """"reset":true,"state":$list"""),
+            watch("store", """"delta":$list"""),
+            watch("store", """"reset":true,"state":$broken"""),
+            watch("later", """"reset":true,"state":$list"""),
+            event("mcp_install_request"),
+            event("later"),
+            """{"type":"events","events":[${event("mcp_install_request")}]}""",
+            """{"type":"canvas_call","callId":1,"input":$list}""",
+            """{"hello":$list}""",
+        ).map { WsCodec.decodeServerFrame(it) }
+        val read = frames.mapNotNull {
+            when (it) {
+                is WsWatchFrame -> it.decode()
+                is WsEvent -> it.decode()
+                else -> null
+            }
+        }
+        val replies = listOf(
+            WsMethods.Subscribe.decodeReply(
+                WsReply.Ok("r", json("""{"sessionId":"s","replayed":0,"logEpoch":"e","headSeq":0,"pendingMcpInstalls":[$request],"comuState":{"key":"sk-state"}}""")),
+            ),
+            WsMethods.RecoverSessionSnapshot.decodeReply(
+                WsReply.Ok(
+                    "r",
+                    json(
+                        """{"sessionId":"s","watermark":0,"headSeq":0,"logEpoch":"e","events":[${event("mcp_install_request")}],
+                            "pendingMcpInstalls":[$request],"comuState":{"key":"sk-state"}}""",
+                    ),
+                ),
+            ),
+        )
+
+        assertEquals(
+            listOf("Store", "Store", "Malformed", "Unknown", "Malformed", "Unknown"),
+            read.map { it::class.simpleName },
+        )
+        for (line in (frames + read + replies).map { it.toString() }) assertFalse("sk-" in line, line)
+        assertTrue("mcp_install_request" in frames[4].toString(), "a frame still says what it is")
     }
 
     @Test
