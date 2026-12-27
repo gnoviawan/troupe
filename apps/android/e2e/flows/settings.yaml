@@ -9,7 +9,7 @@ appId: ${APP_ID}
     file: scripts/state.js
 - runFlow: common/open-settings.yaml
 - assertVisible: "(?s).*${output.state.hostName}.*"
-- assertVisible: "Skills.*"
+- assertVisible: "Projects.*"
 - takeScreenshot: settings
 
 # The value of a row is what its page lists: the fixture has more than one project.
@@ -31,15 +31,20 @@ appId: ${APP_ID}
     visible: "This phone"
     timeout: 10000
 
-- tapOn: "Skills.*"
-- extendedWaitUntil:
-    visible: "(?s)(No skills yet.*|Search skills)"
-    timeout: 15000
-- takeScreenshot: settings-skills
-- tapOn: "Back"
-- extendedWaitUntil:
-    visible: "This phone"
-    timeout: 10000
+# No Skills row on a server from before it listed skills over the socket.
+- runFlow:
+    when:
+      visible: "Skills.*"
+    commands:
+      - tapOn: "Skills.*"
+      - extendedWaitUntil:
+          visible: "(?s)(No skills yet.*|Search skills)"
+          timeout: 15000
+      - takeScreenshot: settings-skills
+      - tapOn: "Back"
+      - extendedWaitUntil:
+          visible: "This phone"
+          timeout: 10000
 
 - tapOn: "(?s).*(Signed in with GitHub|This phone reaches your computers by pairing).*"
 - extendedWaitUntil:

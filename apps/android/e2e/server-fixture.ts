@@ -19,6 +19,7 @@
  *                          that id (alpha-app without one): {sessionId, title}. A turn that
  *                          does not end within 5 s (a pending permission) keeps running.
  *   POST /chats/rename?sessionId=&title=   rename a chat as another device would
+ *   POST /chats/archive?sessionId=&archived=1|0   archive a chat, or bring it back, as the desktop does
  *   POST /chats/switch?sessionId=&draft=   switch that chat from Fake Longrun to Fake Second the way
  *                          the PWA does (spawn, create, record_agent_switch, handoff send_prompt);
  *                          waits up to 30 s for the handoff turn: {sessionId, sourceId, summaryText}
@@ -70,6 +71,8 @@
  *   (`tests/e2e/helpers.ts` wsRequest, `remote-access.spec.ts` operatorSocket).
  * - `store_read` / `store_write` `shared/lww/acp/agents` with `baseRevision`
  *   (`tests/e2e/helpers.ts` storeWrite; the app reads the same key, `PickerRepository.kt`).
+ * - `store_write` `shared/cas/sidebar/layout` with `expected`, the whole value it replaces
+ *   (`src/renderer/lib/sidebar-layout-sync.ts`; the app writes the same key, `SidebarLayoutRepository.kt`).
  * - `spawn_agent` {config, projectId}, `create_session` {agentId, cwd, mcpServers, ephemeral,
  *   projectId}, `send_prompt` {agentId, sessionId, text, turnId[, displayContent]}
  *   (`crates/troupe-protocol` `src/ws/names.rs`; payloads as `apps/android/core/model/.../Agents.kt`
@@ -114,6 +117,12 @@ const START_PLAN = join(OUT, 'agent-start.json')
 const GITHUB_REMOTE = 'https://github.com/troupe-e2e/alpha-app.git'
 
 const run = promisify(execFile)
+
+/** The stored `shared/cas/sidebar/layout` value, as far as `/chats/archive` reads it. */
+interface SidebarRecord {
+  data: { chats: Record<string, { archivedAt?: number }>; [field: string]: unknown }
+  [field: string]: unknown
+}
 
 /**
  * alpha-app is a git repository with one commit, for the Files tab flow (`flows/files-git.yaml`):
@@ -695,6 +704,37 @@ class Fixture {
     }
   }
 
+  async archiveChat(sessionId: string, archived: boolean): Promise<Record<string, unknown>> {
+    const key = 'shared/cas/sidebar/layout'
+    const ws = await Ws.open()
+    try {
+      const { value } = await ws.request<{ value?: SidebarRecord | null }>('store_read', { key })
+      const data = value?.data ?? {
+        version: 1,
+        groups: {},
+        projects: {},
+        folders: {},
+        chats: {},
+        sections: {},
+        focusMode: true
+      }
+      const { archivedAt: _, ...place } = data.chats[sessionId] ?? {}
+      const chats = {
+        ...data.chats,
+        [sessionId]: archived ? { ...place, archivedAt: Date.now() } : place
+      }
+      await ws.request('store_write', {
+        key,
+        value: { ...(value ?? { _version: 1 }), data: { ...data, chats } },
+        expected: value ?? null,
+        commandId: randomUUID()
+      })
+      return { sessionId, archived }
+    } finally {
+      ws.close()
+    }
+  }
+
   /**
    * Switches [sessionId] from Fake Longrun to Fake Second in place, as the PWA's `switchAgent` does
    * (`src/renderer/stores/acp-store/slices/switch.ts`): spawn the target, create the new session in
@@ -980,6 +1020,13 @@ async function main(): Promise<void> {
             if (!sessionId || !title)
               return json({ error: 'sessionId and title are required' }, 400)
             return json(await fixture.renameChat(sessionId, title))
+          }
+          case 'POST /chats/archive': {
+            const sessionId = url.searchParams.get('sessionId') ?? ''
+            if (!sessionId) return json({ error: 'sessionId is required' }, 400)
+            return json(
+              await fixture.archiveChat(sessionId, url.searchParams.get('archived') !== '0')
+            )
           }
           case 'POST /chats/switch': {
             const sessionId = url.searchParams.get('sessionId') ?? ''

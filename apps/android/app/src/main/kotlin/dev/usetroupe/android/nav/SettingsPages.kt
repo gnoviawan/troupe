@@ -3,6 +3,9 @@ package dev.usetroupe.android.nav
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.usetroupe.android.feature.chat.composer.DictationLanguageSetting
@@ -126,6 +129,12 @@ internal fun CoroutineScope.collectSettings(app: NavScope) {
 private fun SettingsHome(settings: SettingsViewModel) {
     val state by settings.state.collectAsStateWithLifecycle()
     val rows by settings.rows.collectAsStateWithLifecycle()
+    // Saved with the page, so a rotation or a page on top of this one is still the same visit.
+    var opened by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!opened) settings.onOpened()
+        opened = true
+    }
     SettingsScreen(state, rows, settings::onEvent)
     DictationLanguageSetting(state.choosingDictationLanguage, onDismiss = { settings.onEvent(SettingsEvent.CloseDictationLanguage) })
 }

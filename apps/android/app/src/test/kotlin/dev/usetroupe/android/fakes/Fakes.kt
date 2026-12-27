@@ -12,6 +12,13 @@ import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchState
 import dev.usetroupe.android.core.data.domain.SwitchTarget
 import dev.usetroupe.android.core.data.domain.switchGate
+import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.domain.MarkAllReadResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
+import dev.usetroupe.android.core.model.ChatAsk
+import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.CloseResult
 import dev.usetroupe.android.core.data.domain.PromptBlocks
@@ -486,6 +493,54 @@ class FakeWorkspace(
     var refusesCards = false
 
     override suspend fun setCards(on: Boolean): Boolean = !refusesCards.also { if (!it) cards.value = on }
+
+    override val chatDetails = MutableStateFlow<Map<SessionId, ChatDetail>>(emptyMap())
+
+    /** The uncommitted changes of each folder. */
+    val changes = mutableMapOf<String, MutableStateFlow<GitDiffStat?>>()
+    override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
+
+    override val noLayoutYet = MutableStateFlow(false)
+
+    /** `setPinned` and `setArchived` calls, and what the computer says to them. */
+    val pins = mutableListOf<Pair<String, Boolean>>()
+    val archives = mutableListOf<Pair<String, Boolean>>()
+    var placeResult: PlaceResult = PlaceResult.Saved
+
+    override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult {
+        pins += chatId.value to pinned
+        if (placeResult == PlaceResult.Saved) place(chatId) { it.copy(pinKey = if (pinned) "V" else null) }
+        return placeResult
+    }
+
+    override suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult {
+        archives += chatId.value to archived
+        if (placeResult == PlaceResult.Saved) place(chatId) { it.copy(archivedAt = if (archived) Fixtures.NOW else null) }
+        return placeResult
+    }
+
+    private fun place(chatId: SessionId, change: (ChatSummary) -> ChatSummary) {
+        chats.value = chats.value.map { if (it.id == chatId) change(it) else it }
+    }
+
+    override suspend fun markAllRead(chatIds: Collection<SessionId>): MarkAllReadResult {
+        read += chatIds.map { it.value }
+        return MarkAllReadResult(chatIds.size, emptyList())
+    }
+
+    /** Answers given from a list, as (request id, option id or the values). */
+    val listAnswers = mutableListOf<Pair<String, Any?>>()
+    var listAnswer: ListAnswer = ListAnswer.Done
+
+    override suspend fun answerPermissionAsk(ask: ChatAsk, option: PermissionOption?): ListAnswer {
+        listAnswers += ask.requestId to option?.optionId
+        return listAnswer
+    }
+
+    override suspend fun answerQuestionAsk(ask: ChatAsk, values: List<String>?): ListAnswer {
+        listAnswers += ask.requestId to values
+        return listAnswer
+    }
 
     private val transcripts = mutableMapOf<String, MutableStateFlow<TranscriptModel>>()
     private val prompts = mutableMapOf<String, MutableStateFlow<PromptState>>()

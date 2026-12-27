@@ -89,6 +89,10 @@ class SettingsViewModelTest {
         runCurrent()
         assertEquals(true, vm.state.value.cards)
         assertTrue(vm.state.value.cardsNotSaved)
+
+        vm.onOpened()
+        runCurrent()
+        assertFalse("another visit", vm.state.value.cardsNotSaved)
     }
 
     @Test

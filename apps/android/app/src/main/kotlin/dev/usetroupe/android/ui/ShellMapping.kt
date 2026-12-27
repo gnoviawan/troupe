@@ -39,7 +39,7 @@ object ShellMapping {
         ProjectColor.entries.firstOrNull { it.name.equals(token.trim(), ignoreCase = true) } ?: ProjectColor.Blue
 
     fun project(project: Project, activeId: String?, chats: List<ChatSummary> = emptyList()): ProjectEntry {
-        val own = chats.filter { !it.quick && !it.legacy && it.projectId == project.id }
+        val own = chats.filter { !it.archived && !it.quick && !it.legacy && it.projectId == project.id }
         return ProjectEntry(
             id = project.id.value,
             name = project.name,
@@ -101,6 +101,7 @@ object ShellMapping {
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
                 open = chat.id.value == onScreenChatId,
+                archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
                 canDelete = canWrite,
             )
@@ -115,7 +116,7 @@ object ShellMapping {
 
     /** Chats on the host that need the user, other than the one on screen: the amber count on Chats. */
     fun attention(all: List<ChatSummary>, onScreenChatId: String?): Int =
-        all.count { it.needsYou && it.id.value != onScreenChatId }
+        all.count { it.needsYou && !it.archived && it.id.value != onScreenChatId }
 
     fun title(onScreen: ChatSummary?): String = when {
         onScreen == null -> ShellTitles.NO_TAB

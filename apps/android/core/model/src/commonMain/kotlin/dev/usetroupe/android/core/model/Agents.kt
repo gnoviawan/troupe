@@ -249,11 +249,19 @@ data class StoreReadPayload(val key: String)
 data class StoreReadReply(val value: JsonElement, val revision: Long, val clientInstanceId: String? = null)
 
 /**
- * `store_write` request (`payloads.rs` `StoreWritePayload`). A shared key needs [baseRevision], the
- * revision the value came from: the host merges what this write changed field by field.
+ * `store_write` request (`payloads.rs` `StoreWritePayload`). A `shared/lww/` key needs [baseRevision],
+ * the revision the value came from: the host merges what this write changed field by field. A
+ * `shared/cas/` key needs [expected], the whole stored value this one replaces (`JsonNull`: the key
+ * must be absent), and a [commandId]; any other stored value is `STORE_CAS_FAILED`.
  */
 @Serializable
-data class StoreWritePayload(val key: String, val value: JsonElement, val baseRevision: Long? = null)
+data class StoreWritePayload(
+    val key: String,
+    val value: JsonElement,
+    val baseRevision: Long? = null,
+    val expected: JsonElement? = null,
+    val commandId: String? = null,
+)
 
 /**
  * `store_write` reply (`payloads.rs` `StoreDeviceWriteReply`, `StoreSharedWriteReply`). A shared

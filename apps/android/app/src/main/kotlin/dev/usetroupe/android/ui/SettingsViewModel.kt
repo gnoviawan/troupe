@@ -121,7 +121,7 @@ class SettingsViewModel(
     val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage, cards) { s, l, language, cards ->
         s.copy(
             cards = cards,
-            cardsNotSaved = l.cardsNotSaved,
+            cardsNotSaved = l.cardsNotSavedOn != null && l.cardsNotSavedOn == workspace.value?.hostId,
             dictationLanguage = language,
             choosingDictationLanguage = l.choosingDictationLanguage,
             logCopied = l.logCopied,
@@ -147,12 +147,12 @@ class SettingsViewModel(
     /** Text the screen puts on the clipboard. */
     val clipboard: SharedFlow<String> = _clipboard.asSharedFlow()
 
+    /** The user came to Settings: what went wrong on an earlier visit is over. */
+    fun onOpened() = local.update { it.copy(cardsNotSavedOn = null) }
+
     fun onEvent(event: SettingsEvent) {
         when (event) {
-            SettingsEvent.Back -> {
-                local.update { it.copy(cardsNotSaved = false) }
-                _nav.tryEmit(SettingsNav.Back)
-            }
+            SettingsEvent.Back -> _nav.tryEmit(SettingsNav.Back)
             is SettingsEvent.Open -> _nav.tryEmit(SettingsNav.Open(event.link))
             SettingsEvent.OpenAccount -> _nav.tryEmit(SettingsNav.Account)
             SettingsEvent.OpenComputers -> _nav.tryEmit(SettingsNav.Computers)
@@ -197,10 +197,10 @@ class SettingsViewModel(
 
     private fun setCards(on: Boolean) {
         val ws = workspace.value ?: return
-        local.update { it.copy(cardsNotSaved = false) }
+        local.update { it.copy(cardsNotSavedOn = null) }
         viewModelScope.launch {
             val saved = ws.setCards(on)
-            local.update { it.copy(cardsNotSaved = !saved) }
+            if (!saved) local.update { it.copy(cardsNotSavedOn = ws.hostId) }
         }
     }
 
@@ -242,7 +242,8 @@ class SettingsViewModel(
         val choosingDictationLanguage: Boolean = false,
         val logCopied: Boolean = false,
         val signingOut: Boolean = false,
-        val cardsNotSaved: Boolean = false,
+        /** The computer that refused the last change of the cards setting. */
+        val cardsNotSavedOn: String? = null,
         val bugReport: BugReportUi? = null,
     )
 
