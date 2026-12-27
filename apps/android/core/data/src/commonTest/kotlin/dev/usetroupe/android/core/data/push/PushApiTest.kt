@@ -1,0 +1,120 @@
+package dev.usetroupe.android.core.data.push
+
+import dev.usetroupe.android.core.data.domain.FakeHostLink
+import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.CommandId
+import dev.usetroupe.android.core.model.Empty
+import dev.usetroupe.android.core.model.LastTurnError
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
+import dev.usetroupe.android.core.model.PermissionOption
+import dev.usetroupe.android.core.model.PermissionOptionKind
+import dev.usetroupe.android.core.model.PushConfigReply
+import dev.usetroupe.android.core.model.PushKeys
+import dev.usetroupe.android.core.model.PushMethods
+import dev.usetroupe.android.core.model.PushSubscribePayload
+import dev.usetroupe.android.core.model.PushSubscribeReply
+import dev.usetroupe.android.core.model.PushSubscription
+import dev.usetroupe.android.core.model.RespondPermissionPayload
+import dev.usetroupe.android.core.model.SessionEvent
+import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionPayloadMetadata
+import dev.usetroupe.android.core.model.StopReason
+import dev.usetroupe.android.core.model.ToolCallUpdate
+import dev.usetroupe.android.core.model.WsMethods
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.SessionUpdate
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class PushApiTest {
+    private val link = FakeHostLink()
+    private val api = PushApi(link)
+    private val chat = SessionId("chat-1")
+    private val subscription = PushSubscription("https://push.example/1", PushKeys("p", "a"))
+
+    private val request = SessionEvent.PermissionRequested(
+        agentId = AgentId("agent-1"),
+        sessionId = chat,
+        requestId = "req-1",
+        toolCall = ToolCallUpdate("tool-1"),
+        options = listOf(
+            PermissionOption("always", "Always", PermissionOptionKind.AllowAlways),
+            PermissionOption("once", "Allow", PermissionOptionKind.AllowOnce),
+            PermissionOption("no", "Reject", PermissionOptionKind.RejectOnce),
+        ),
+    )
+
+    private fun page(error: LastTurnError?) =
+        MaterializedSessionPayload(SessionPayloadMetadata(chat, messageCount = 1, lastSeq = 1, lastTurnError = error), messages = emptyList())
+
+    @Test
+    fun aComputerThatCannotSendIsTooOldAndOneThatIsSilentIsNot() = runTest {
+        link.respond(PushMethods.Config.type, PushConfigReply("key", supported = true))
+        assertEquals(PushReply.Ok("key"), api.publicKey())
+        link.respond(PushMethods.Config.type, PushConfigReply("key", supported = false))
+        assertEquals(PushReply.TooOld, api.publicKey())
+        link.refuse(PushMethods.Config.type, "unsupported")
+        assertEquals(PushReply.TooOld, api.publicKey())
+        link.failWith(PushMethods.Config.type, RequestFailure.Timeout)
+        assertEquals(PushReply.NoAnswer, api.publicKey())
+    }
+
+    @Test
+    fun subscribeSendsTheEndpointAndNamesARefusal() = runTest {
+        link.respond(PushMethods.Subscribe.type, PushSubscribeReply("sub-1"))
+        assertEquals(PushReply.Ok("sub-1"), api.subscribe(subscription))
+        assertEquals(
+            PushSubscribePayload(subscription, origin = "https://app.usetroupe.dev", hideContent = false),
+            link.callsOf(PushMethods.Subscribe.type).single().payload,
+        )
+        link.refuse(PushMethods.Subscribe.type, "PUSH_LIMIT")
+        assertEquals(PushReply.Refused("PUSH_LIMIT"), api.subscribe(subscription))
+    }
+
+    @Test
+    fun theEndOfATurnComesFromTheChat() = runTest {
+        val tail = WsMethods.GetSessionPayloadTail.type
+        link.respond(tail, page(null))
+        assertEquals(TurnEnd.Finished, link.turnEnd(chat))
+        link.respond(tail, page(LastTurnError(StopReason.Error, "broke")))
+        assertEquals(TurnEnd.Failed, link.turnEnd(chat))
+        link.respond(tail, page(LastTurnError(StopReason.Error, "limit", providerCode = "provider_session_limit")))
+        assertEquals(TurnEnd.AtLimit, link.turnEnd(chat))
+        link.failWith(tail, RequestFailure.Timeout)
+        assertEquals(null, link.turnEnd(chat))
+    }
+
+    @Test
+    fun anAnswerPicksTheOneTimeOptionOfTheWaitingRequest() = runTest(UnconfinedTestDispatcher()) {
+        link.respond(WsMethods.RespondPermission.type, Empty)
+        val answer = async { link.answerRequest(chat, "req-1", RequestAnswer.AllowOnce, CommandId("cmd-1")) }
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request)))
+
+        assertEquals(AnswerOutcome.Answered, answer.await())
+        val sent = link.callsOf(WsMethods.RespondPermission.type).single()
+        assertEquals(RespondPermissionPayload(AgentId("agent-1"), "req-1", "once"), sent.payload)
+        assertEquals("cmd-1", sent.commandId)
+        assertTrue(link.stream("chat-1").closed)
+    }
+
+    @Test
+    fun aRequestSomeoneAnsweredBeforeIsNotAnsweredAgain() = runTest(UnconfinedTestDispatcher()) {
+        val answer = async { link.answerRequest(chat, "req-1", RequestAnswer.Reject, CommandId("cmd-1")) }
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(emptyList()))
+
+        assertEquals(AnswerOutcome.NoLongerWaiting, answer.await())
+        assertTrue(link.callsOf(WsMethods.RespondPermission.type).isEmpty())
+    }
+
+    @Test
+    fun aSilentComputerIsAFailedAnswerAndNotAnEndlessWait() = runTest {
+        assertEquals(AnswerOutcome.Failed, link.answerRequest(chat, "req-1", RequestAnswer.Reject, CommandId("cmd-1")))
+        assertTrue(link.stream("chat-1").closed)
+    }
+}
