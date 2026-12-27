@@ -133,7 +133,8 @@ class AccountMoves(
         val listed = accounts.loaded(provider) ?: return MoveResult.Failed("The accounts could not be read.")
         val target = listed.find(to) ?: return MoveResult.Failed("That account is not on the computer any more.")
         val current = listed.accountFor(project, chat) ?: return MoveResult.Failed("The accounts could not be read.")
-        val owner = (agents.refresh() ?: return noAnswer()).holderOf(chat)
+        if (agents.refresh() == null) return noAnswer()
+        val owner = agents.agentFor(chat)?.id
 
         val own = listed.ownAccountOf(chat)
         // The account it was put on ran out in its turn, so that move is behind it.
@@ -182,13 +183,11 @@ class AccountMoves(
         if (!limits.isAt(stop) || holder?.let(agents::accountOf) == own.id) return false
         // The other one waits for a hanging turn first, and without an agent it is starting the new one.
         val wait = if (holder != null && turnOver(stop.chat).first()) SETTLE_MS else WAIT_MS
-        val changed = withTimeoutOrNull(wait) { agents.agents.first { it.holderOf(stop.chat) != holder } }
+        val changed = withTimeoutOrNull(wait) { agents.agents.first { agents.agentFor(stop.chat, it)?.id != holder } }
         if (changed != null) return false
-        val now = agents.refresh() ?: return null
-        return now.holderOf(stop.chat) == holder && limits.isAt(stop)
+        if (agents.refresh() == null) return null
+        return agents.agentFor(stop.chat)?.id == holder && limits.isAt(stop)
     }
-
-    private fun List<LiveAgent>.holderOf(chat: SessionId): AgentId? = firstOrNull { it.owns(chat) }?.id
 
     /** Null when the chat is on its new account. */
     private suspend fun choose(

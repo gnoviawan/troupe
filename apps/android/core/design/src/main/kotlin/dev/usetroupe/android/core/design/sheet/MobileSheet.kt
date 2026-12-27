@@ -45,6 +45,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -80,13 +81,16 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
+import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.troupeShadow
 import kotlinx.coroutines.Job
@@ -123,6 +127,7 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  * - Reduced motion: every move is instant and views swap with a 150ms fade.
  *
  * @param title the title of the view on top; it cross-fades when it changes
+ * @param footer stays under the body, which scrolls above it: the buttons that decide something
  * @param content the body of the view [route] (`null` is the root)
  */
 @Composable
@@ -135,6 +140,7 @@ fun TroupeMobileSheet(
     onBack: () -> Unit = {},
     bodyPadding: PaddingValues = SheetBodyPadding,
     bodySpacing: Dp = 8.dp,
+    footer: (@Composable () -> Unit)? = null,
     content: @Composable ColumnScope.(route: String?) -> Unit,
 ) {
     val colors = TroupeTheme.colors
@@ -299,7 +305,16 @@ fun TroupeMobileSheet(
                     bodySpacing = bodySpacing,
                     content = content,
                     modifier = Modifier.weight(1f, fill = false),
+                    footed = footer != null,
                 )
+                if (footer != null) {
+                    Box(
+                        Modifier
+                            .hairlineTop(colors.border)
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                            .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 12.dp),
+                    ) { footer() }
+                }
             }
         }
     }
@@ -401,12 +416,14 @@ private fun SheetViews(
     bodySpacing: Dp,
     content: @Composable ColumnScope.(route: String?) -> Unit,
     modifier: Modifier = Modifier,
+    footed: Boolean = false,
 ) {
     val colors = TroupeTheme.colors
     val density = LocalDensity.current
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    // A footer keeps clear of the navigation bar itself.
+    val navBottom = if (footed) 0.dp else WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     // Zero with gesture navigation, the bar's height with buttons.
-    val buttons = WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
+    val buttons = if (footed) 0.dp else WindowInsets.tappableElement.asPaddingValues().calculateBottomPadding()
     val bottomPadding = max(12.dp, navBottom - buttons)
     var rootHeightPx by remember { mutableIntStateOf(0) }
     val pathTransition = updateTransition(targetState = path, label = "sheet-views")
@@ -460,7 +477,9 @@ private fun SheetViews(
                     .padding(bottom = bottomPadding),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
             ) {
-                OverlayContent { content(viewPath.lastOrNull()) }
+                OverlayContent {
+                    CompositionLocalProvider(LocalTextEdge provides TroupeLayout.SheetInset) { content(viewPath.lastOrNull()) }
+                }
             }
         }
     }

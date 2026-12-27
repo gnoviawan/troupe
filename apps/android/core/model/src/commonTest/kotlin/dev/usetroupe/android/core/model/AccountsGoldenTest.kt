@@ -83,7 +83,7 @@ class AccountsGoldenTest {
         val usage = AccountUsageEntry(AccountId("a1"), AccountUsageStatus.Error, message = "me@example.com has no plan")
         assertEquals("AccountUsageEntry(accountId=a1, status=Error, checkedAt=0)", usage.toString())
         val event = SessionEvents.decode(WsEventType("claude_limit_action"), TroupeJson.parseToJsonElement("""{"to":{"id":"a1","name":"me@example.com"}}"""))
-        assertEquals("Unknown(type=claude_limit_action)", event.toString())
+        assertEquals("Unknown(claude_limit_action)", event.toString())
     }
 
     private fun <P, R> roundTrip(method: WsMethod<P, R>) {

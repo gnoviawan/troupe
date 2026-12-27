@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -321,13 +325,67 @@ sealed interface SessionEvent {
         override val type: WsEventType get() = WsEventType.AgentSwitch
     }
 
+    /**
+     * `mcp_install_request` (`acp/host_mcp/parent/mcp_install/mod.rs` `Card`): the agent asks to add
+     * a connector. Live only, and listed in `pendingMcpInstalls`. The host sends it again with the
+     * same [requestId] to change the card: a fresh [consent] with its [planId] and [launchDigest],
+     * or an [error] such as an expired review.
+     */
+    @Serializable
+    data class InstallRequested(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val requestId: String,
+        val name: String,
+        val title: String,
+        val transport: String? = null,
+        val form: InstallForm,
+        val consent: InstallReview? = null,
+        val planId: String? = null,
+        val launchDigest: String? = null,
+        val error: String? = null,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.McpInstallRequest
+    }
+
+    /** `mcp_install_resolved` (`mcp_install/mod.rs` `Resolved`): the request ended, on this device or another. */
+    @Serializable
+    data class InstallResolved(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val requestId: String,
+        /** `installed`, `already_exists`, `declined`, `cancelled`, `error` or `unsupported`. */
+        val outcome: String,
+        val name: String? = null,
+        val serverId: String? = null,
+        @EncodeDefault val nextSteps: List<InstallNextStep> = emptyList(),
+        /** The new connector needs a sign-in before it works. */
+        @EncodeDefault val oauth: Boolean = false,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.McpInstallResolved
+    }
+
+    /** `mcp_registry_changed` (`mcp_install/mod.rs`): the host added a connector to the list itself. */
+    @Serializable
+    data class ConnectorsChanged(
+        val agentId: AgentId,
+        val sessionId: SessionId,
+        val serverId: String,
+        val name: String,
+    ) : SessionEvent {
+        override val type: WsEventType get() = WsEventType.McpRegistryChanged
+    }
+
     /** An event type this model does not cover; the payload is kept verbatim. It can name an account, so [toString] leaves it out. */
     data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent {
-        override fun toString(): String = "Unknown(type=$type)"
+        override fun toString(): String = "Unknown($type)"
     }
 
     /** A covered event type whose payload does not decode; kept so the stream never fails on it. */
-    data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent
+    data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent {
+        // [reason] quotes the payload.
+        override fun toString(): String = "Malformed($type)"
+    }
 }
 
 /**
@@ -489,6 +547,11 @@ object SessionEvents {
         is SessionEvent.ConfigOptionsUpdated ->
             TroupeJson.encodeToJsonElement(SessionEvent.ConfigOptionsUpdated.serializer(), event)
         is SessionEvent.AgentSwitched -> TroupeJson.encodeToJsonElement(SessionEvent.AgentSwitched.serializer(), event)
+        is SessionEvent.InstallRequested ->
+            TroupeJson.encodeToJsonElement(SessionEvent.InstallRequested.serializer(), event)
+        is SessionEvent.InstallResolved -> TroupeJson.encodeToJsonElement(SessionEvent.InstallResolved.serializer(), event)
+        is SessionEvent.ConnectorsChanged ->
+            TroupeJson.encodeToJsonElement(SessionEvent.ConnectorsChanged.serializer(), event)
         is SessionEvent.Unknown -> event.payload
         is SessionEvent.Malformed -> event.payload
     }
@@ -519,6 +582,9 @@ object SessionEvents {
         WsEventType.ModeUpdate -> SessionEvent.ModeUpdated.serializer()
         WsEventType.ConfigOptionsUpdate -> SessionEvent.ConfigOptionsUpdated.serializer()
         WsEventType.AgentSwitch -> SessionEvent.AgentSwitched.serializer()
+        WsEventType.McpInstallRequest -> SessionEvent.InstallRequested.serializer()
+        WsEventType.McpInstallResolved -> SessionEvent.InstallResolved.serializer()
+        WsEventType.McpRegistryChanged -> SessionEvent.ConnectorsChanged.serializer()
         else -> null
     }
 }

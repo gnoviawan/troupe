@@ -74,6 +74,9 @@ class AgentsRepository(
     /** The host does not say which account an agent runs on; this is what an account change on this phone found out. */
     private val accounts = MutableStateFlow<Map<AgentId, AccountId>>(emptyMap())
 
+    /** The agent this phone last opened each chat on. */
+    private val openedOn = mutableMapOf<SessionId, AgentId>()
+
     init {
         scope.launch {
             link.watch(WsWatchName.Agents)
@@ -108,8 +111,22 @@ class AgentsRepository(
         if (ids.isNotEmpty()) retired.update { it + ids }
     }
 
-    /** The live agent that owns [chat], if any. */
-    fun agentFor(chat: SessionId): LiveAgent? = _agents.value.firstOrNull { it.owns(chat) }
+    /**
+     * The live agent that owns [chat], if any. An agent that cannot close a chat keeps a copy when
+     * the chat moves to another one, and the host then lists both: the one it was opened on goes first.
+     */
+    fun agentFor(chat: SessionId): LiveAgent? = agentFor(chat, _agents.value)
+
+    /** [agentFor] as [list] shows it. */
+    internal fun agentFor(chat: SessionId, list: List<LiveAgent>): LiveAgent? {
+        val owners = list.filter { it.owns(chat) }
+        return owners.firstOrNull { it.id == openedOn[chat] } ?: owners.firstOrNull()
+    }
+
+    /** [chat] was opened again on [agent]. */
+    fun opened(chat: SessionId, agent: AgentId) {
+        openedOn[chat] = agent
+    }
 
     /** The account [agent] runs on, when this phone knows it. It never changes while the agent lives. */
     internal fun accountOf(agent: AgentId): AccountId? = accounts.value[agent]

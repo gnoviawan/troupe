@@ -1,6 +1,7 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.domain.AccountMoves
 import dev.usetroupe.android.core.data.domain.AccountsRepository
 import dev.usetroupe.android.core.data.domain.ChatLimit
@@ -91,6 +92,9 @@ interface HostWorkspace {
 
     /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
     val cardTools: CardToolsApi? get() = null
+
+    /** The computer's connectors: list, catalog, installs, sign-in and restarts; null where there is no computer to ask. */
+    val connectors: HostConnectors? get() = null
 
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
@@ -270,6 +274,7 @@ class DomainWorkspace(
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
+    override val connectors: HostConnectors get() = domain.connectors
     override val accounts: AccountsRepository get() = domain.accounts
     override val accountMoves: AccountMoves get() = domain.moves
 
