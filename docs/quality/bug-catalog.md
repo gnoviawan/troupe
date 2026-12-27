@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 115, tested 41, todo 704.
+Progress on rows that aren't skipped: no property 3, partial 117, tested 41, todo 702.
 
 ## Rows
 
@@ -617,7 +617,7 @@ Progress on rows that aren't skipped: no property 3, partial 115, tested 41, tod
 | `e1c86742d` | 2026-10-05 | #889 | server | in scope | todo |  |  | fix(server): backpressure the session writer instead of dropping burst records (#889) |
 | `fb18fbee2` | 2026-10-05 | #892 | acp | in scope | todo |  |  | fix(acp): keep session state on reopen and prefer resume (#892) |
 | `2f9f8bc37` | 2026-10-04 | #888 | chat | needs review | todo |  |  | fix(chat): re-subscribe instead of resume when a turn is still active after reload (#888) |
-| `d88b13948` | 2026-10-04 | #887 | acp | in scope | todo |  |  | fix(acp): append interrupted markers after writer drain on shutdown (#887) |
+| `d88b13948` | 2026-10-04 | #887 | acp | in scope | partial | over random chats with shutdowns, crashes and starts: the interrupted end is written after everything in both logs (tested); behind what still waits for the writer: `shutdown_marker_follows_appends_held_in_the_writer_queue`. An agent started while the host ends: not covered | `a_turn_that_is_cut_off_ends_once` in `src-tauri/src/acp/session_persistence/cut_turns_props_tests.rs` | fix(acp): append interrupted markers after writer drain on shutdown (#887) |
 | `79d37c39d` | 2026-10-04 |  | ui | needs review | todo |  |  | fix(ui): raise mobile header and context-bar touch targets to 44px |
 | `b4db26651` | 2026-10-04 | #885 | server | in scope | todo |  |  | fix(server): resolve --state-dir before HOME/XDG defaults (#885) |
 | `23f65a528` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): post-merge union repair for session persistence tests + fold parity with #842 markers |
@@ -640,7 +640,7 @@ Progress on rows that aren't skipped: no property 3, partial 115, tested 41, tod
 | `c46c99951` | 2026-10-04 |  | web | in scope | todo |  |  | fix(web): clear web filename-search state in test reset; correct endpoint doc param |
 | `cdb79315b` | 2026-10-04 |  | web,server | in scope | todo |  |  | fix(web,server): @mention filename search transport, sessionless project switch, active-project restore (#848, #849, #855) |
 | `c7d555d56` | 2026-10-04 |  | web | in scope | todo |  |  | fix(web): filename search transport, sessionless project switch, active project restore (#848 #849 #855) |
-| `662cc6c19` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): state-dir derived defaults, question disconnect grace, interrupted turn markers (#839, #841, #842) |
+| `662cc6c19` | 2026-10-04 |  | server | in scope | partial | however the host ends, a turn that was running gets one interrupted end with its name, no other turn does, and later starts add nothing (tested). The default paths: `the_default_paths_share_one_root` and #3296. `--state-dir` itself: not covered. The question timer is gone | `a_turn_that_is_cut_off_ends_once` in `src-tauri/src/acp/session_persistence/cut_turns_props_tests.rs` | fix(server): state-dir derived defaults, question disconnect grace, interrupted turn markers (#839, #841, #842) |
 | `6098b6433` | 2026-10-03 | #861 | server | in scope | partial | With no linked Connect app origin, origin_allowed lets a WebSocket upgrade or state-changing request through exactly when its origin is a valid http(s) origin that is listed or names the request's own host and port (letter case, trailing dot, default ports), refuses lookalikes and origins with a path, query, fragment, user info or space, passes reads and requests without an Origin, and an allow-list entry matches every spelling of itself and no other (tested against a parts-based oracle, in a harness of the production code and in CI). Linked Connect app origins (accepted regardless of the allow-list and Host), the CORS headers, the Host allow-list and the env/CLI parsing: example tests only | `a_checked_request_is_allowed_only_from_its_own_or_a_listed_origin`, `reads_and_requests_without_an_origin_pass`, `a_listed_origin_matches_every_spelling_of_itself`, `a_host_without_a_port_is_the_default_port` in `src-tauri/src/web/origin/props_tests.rs` | fix(server): validate request origin (#861) |
 | `65cffbf40` | 2026-10-03 | #860 | terminal | needs review | todo |  |  | fix(terminal): refocus xterm on a touch tap after blur (#860) |
 | `ace3ad93d` | 2026-10-03 | #833 | acp | in scope | todo |  |  | fix(acp): carry wire error code and arg key names in browser boundary logs (#833) |
