@@ -64,6 +64,8 @@ class HostsController(
     private val keyProbe: HostKeyProbe = HostKeyProbe(http),
     /** Ends what this phone keeps on a computer (push messages) while the connection still stands. */
     private val beforeRemove: suspend (hostId: String) -> Unit = {},
+    /** The same for every computer, while the account still opens the way to them. */
+    private val beforeSignOut: suspend () -> Unit = {},
 ) : HostsPort, SignInSink {
     override val hosts: StateFlow<List<SavedHost>?> =
         repository.observeHosts().stateIn(scope, SharingStarted.Eagerly, null)
@@ -220,6 +222,7 @@ class HostsController(
     }
 
     override suspend fun signOut() {
+        withTimeoutOrNull(BEFORE_REMOVE_MS) { beforeSignOut() }
         val session = sessions.load()
         if (session != null) runCatching { gateway.logout(session.sessionToken) }
         sessions.clear()

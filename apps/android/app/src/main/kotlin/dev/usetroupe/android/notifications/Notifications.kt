@@ -17,6 +17,8 @@ import dev.usetroupe.android.session.SessionPort
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /** What the Notifications page shows. */
@@ -60,6 +63,9 @@ interface Notifications {
     /** [hostId] is about to be forgotten. */
     suspend fun forget(hostId: String)
 
+    /** The account leaves this phone: every kind goes off, and every computer is told. */
+    suspend fun signOut()
+
     fun onEndpoint(hostId: String, subscription: PushSubscription)
 
     fun onRegistrationFailed(hostId: String)
@@ -84,6 +90,8 @@ interface Notifications {
         override fun showing(place: ChatPlace?) = Unit
 
         override suspend fun forget(hostId: String) = Unit
+
+        override suspend fun signOut() = Unit
 
         override fun onEndpoint(hostId: String, subscription: PushSubscription) = Unit
 
@@ -176,6 +184,18 @@ class PushNotifications(
     override suspend fun forget(hostId: String) {
         board.clearComputer(hostId)
         registry.drop(hostId, tellComputer = hostId in reach.connected.value)
+    }
+
+    override suspend fun signOut() {
+        try {
+            coroutineScope {
+                settings.registrations.value.keys.forEach { launch { forget(it) } }
+            }
+        } finally {
+            withContext(NonCancellable) {
+                settings.setChoices(settings.choices.value.copy(needsYou = false, problems = false, finished = false))
+            }
+        }
     }
 
     override fun onEndpoint(hostId: String, subscription: PushSubscription) {

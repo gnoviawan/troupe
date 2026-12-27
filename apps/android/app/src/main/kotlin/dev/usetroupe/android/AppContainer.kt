@@ -153,6 +153,7 @@ class AppContainer(context: Context) : AppGraph {
         http = http,
         scope = appScope,
         beforeRemove = { notifications.forget(it) },
+        beforeSignOut = { notifications.signOut() },
     )
 
     override val notifications: Notifications = PushNotifications(

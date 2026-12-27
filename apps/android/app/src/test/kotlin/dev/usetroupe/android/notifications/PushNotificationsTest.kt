@@ -225,6 +225,25 @@ class PushNotificationsTest {
     }
 
     @Test
+    fun signingOutTurnsEverythingOffAndTellsTheComputers() = runTest(main.dispatcher) {
+        val w = off(this, listOf(HOST_A, HOST_B))
+        w.push.setChoices(needsYou.copy(showCommand = true))
+        w.reach.connected.value = setOf(HOST_A, HOST_B)
+        runCurrent()
+        w.receive("permission-needed")
+        runCurrent()
+
+        w.push.signOut()
+        runCurrent()
+
+        assertEquals(NotificationChoices(showCommand = true), w.push.state.value.choices)
+        assertEquals(setOf(HOST_A, HOST_B), w.transport.ended.toSet())
+        assertEquals(listOf(PushUnsubscribePayload("sub-a")), w.studio.payloads("push.unsubscribe"))
+        assertEquals(listOf(PushUnsubscribePayload("sub-b")), w.laptop.payloads("push.unsubscribe"))
+        assertEquals(0, w.board.standing.size)
+    }
+
+    @Test
     fun aMessageBecomesANotificationAndSaysWhichComputer() = runTest(main.dispatcher) {
         val w = World(this, saved = listOf(HOST_A, HOST_B))
         w.receive("permission-needed", host = HOST_B)
