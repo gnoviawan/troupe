@@ -250,6 +250,25 @@ fn a_prompt_that_lands_mid_browse_does_not_shift_it() {
 }
 
 #[test]
+fn two_arrows_in_one_frame_read_the_recalled_prompts_own_lines() {
+    let mut rt = desktop();
+    let long = wrapped_prompt();
+    rt.update_if(|s, _| {
+        let messages = vec![message("1", "user", "first"), message("2", "user", &long)];
+        s.session.chat.acp.messages.insert("chat-1".into(), messages);
+        true
+    });
+    rt.frame(1.0);
+    focus_field(&mut rt, FIELD);
+    for _ in 0..2 {
+        rt.key(KeyEvent { key: Key::Up, mods: Mods::default() });
+    }
+    rt.frame(0.1);
+    assert_eq!(rt.state.history_position(&host()), Some((1, 2)), "the second Up goes up a line of the long prompt");
+    assert!(caret_at(&rt) < draft(&rt).len(), "and it did move the caret");
+}
+
+#[test]
 fn undoing_a_note_pill_does_not_revive_the_browse() {
     let mut rt = desktop();
     with_history(&mut rt);
