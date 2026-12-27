@@ -108,7 +108,14 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
     )
     link.respond(
         WsRequestType.ListAcpCatalog,
-        TroupeJson.decodeFromJsonElement(AcpCatalog.serializer(), Fixtures.json("""{"host":{"os":"linux","arch":"x86_64","runtimes":{}},"agents":[]}""")),
+        TroupeJson.decodeFromJsonElement(
+            AcpCatalog.serializer(),
+            Fixtures.json(
+                """{"host":{"os":"linux","arch":"x86_64","runtimes":{"npx":true,"uvx":true,"node":true}},"agents":[{"id":"${provider.configId.removePrefix(REGISTRY_PREFIX)}",""" +
+                    """"name":"${provider.label}","version":"1.0.0","description":"","source":"bundled","distribution":{"npx":{"package":"agent@1.0.0"}},""" +
+                    """"runtimeRequirements":["npx"],"status":"ready","platformTargets":[]}]}""",
+            ),
+        ),
     )
     link.on(WsRequestType.GetSessionPayloadTail) {
         WsResult.Ok(MaterializedSessionPayload(SessionPayloadMetadata(SessionId(Fixtures.CHAT), messageCount = 0, lastSeq = 1), messages = emptyList()))
