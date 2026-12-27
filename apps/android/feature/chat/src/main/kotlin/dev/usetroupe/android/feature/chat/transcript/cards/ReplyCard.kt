@@ -136,7 +136,7 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
                     running = card.view.running,
                     onAgain = { card.edit(CardEdit.Retry(it.statement)) },
                     onDecide = { call, allow ->
-                        card.decide(call, allow, currentHooks.store.world).forEach { answer(it, currentHooks, currentActions) }
+                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions) }
                     },
                 )
             }

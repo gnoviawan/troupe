@@ -83,7 +83,7 @@ internal class CardState(val key: String) {
     fun answer(call: CardCall, reply: CardReply, world: CardWorld): List<CardAsk> = take(view.answer(call, reply, world))
 
     /** The reader's word on a call that waits for it. */
-    fun decide(call: CardCall, allow: Boolean, world: CardWorld): List<CardAsk> = take(view.decide(call, allow, world))
+    fun decide(call: CardCall, allow: Boolean): List<CardAsk> = take(view.decide(call, allow))
 
     private fun take(outcome: CardOutcome): List<CardAsk> {
         view = outcome.view
