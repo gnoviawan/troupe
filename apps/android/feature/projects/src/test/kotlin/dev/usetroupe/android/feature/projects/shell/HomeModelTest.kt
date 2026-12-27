@@ -137,4 +137,30 @@ class HomeModelTest {
         assertEquals("No chats on Studio match “zzz”", SearchModel.build(chats, projects, "zzz", "Studio", now, zone).emptyMessage)
         assertTrue(SearchModel.build(chats, projects, "  ", "Studio", now, zone).groups.isEmpty())
     }
+
+    @Test
+    fun anArchivedChatLeavesHomeAndItsCountsAndSearchListsItLast() {
+        val put = chats.map { if (it.id == "working-web" || it.id == "quick") it.copy(archived = true) else it }
+        assertEquals(
+            mapOf(
+                HomeSectionKind.NeedsYou to listOf("waiting-now", "waiting-long"),
+                HomeSectionKind.Working to listOf("working-api"),
+                HomeSectionKind.Today to listOf("failed"),
+                HomeSectionKind.Yesterday to listOf("yesterday"),
+                HomeSectionKind.Earlier to listOf("legacy"),
+            ),
+            build(list = put).ids(),
+        )
+        assertEquals(listOf("All", "troupe-web, 4 chats", "api-server, 1 chat"), build(list = put).chips.map { it.a11yLabel })
+        val found = SearchModel.build(put, projects, "w", "Studio", now, zone, Locale.US)
+        assertEquals(listOf("troupe-web", "api-server", "Archived"), found.groups.map { it.label })
+        assertEquals(listOf("working-web"), found.groups.last().rows.map { it.id })
+    }
+
+    @Test
+    fun aComputerWithOnlyArchivedChatsHasNoFirstDay() {
+        val home = build(list = listOf(chat("done", hour).copy(archived = true)))
+        assertFalse(home.firstDay)
+        assertEquals("No chats yet.", home.emptyMessage)
+    }
 }

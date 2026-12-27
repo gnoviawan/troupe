@@ -23,6 +23,8 @@ import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.StoreWatchState
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsAgentSummary
+import dev.usetroupe.android.core.model.WsError
+import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsEventType
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
@@ -48,8 +50,11 @@ class HostConnectorsTest : PlatformTest() {
         link.respond(WsRequestType.ListAgents, live)
         link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS))
         link.on(WsRequestType.StoreRead) { payload ->
-            val connectors = (payload as StoreReadPayload).key == CONNECTORS_STORE_KEY
-            WsResult.Ok(StoreReadReply(Fixtures.json(if (connectors) stored else AGENTS), revision = 1))
+            when ((payload as StoreReadPayload).key) {
+                CONNECTORS_STORE_KEY -> WsResult.Ok(StoreReadReply(Fixtures.json(stored), revision = 1))
+                "shared/lww/acp/agents" -> WsResult.Ok(StoreReadReply(Fixtures.json(AGENTS), revision = 1))
+                else -> WsResult.Err(WsError(WsErrorCode.NotFound, "absent"))
+            }
         }
         link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY))
         link.respond(WsRequestType.CreateSession, NewSessionOutcome(sessionId = SessionId("sess-next")))

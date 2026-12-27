@@ -305,6 +305,22 @@ class ViewModelsTest {
     }
 
     @Test
+    fun anArchivedChatLeavesHomeAndEveryCount() = runTest(main.dispatcher) {
+        val ws = FakeWorkspace(chats = Fixtures.chats.map { if (it.id.value == "c2") it.copy(needsYou = true) else it })
+        val vm = shell(ws)
+        assertEquals(1, vm.state.value.attentionCount)
+
+        ws.setArchived(SessionId("c2"), true)
+        runCurrent()
+
+        assertEquals(listOf("c1", "c4", "c3"), vm.state.value.home.sections.flatMap { it.rows }.map { it.id })
+        assertEquals(0, vm.state.value.attentionCount)
+        val project = vm.state.value.projects.first { it.id == "p-web" }
+        assertEquals(1, project.chatCount)
+        assertEquals(0, project.needsYouCount)
+    }
+
+    @Test
     fun anEmptyComputerIsTheFirstDayOnlyOnceTheChatIndexArrived() = runTest(main.dispatcher) {
         val ws = FakeWorkspace(chats = emptyList())
         ws.chatsLoaded.value = false

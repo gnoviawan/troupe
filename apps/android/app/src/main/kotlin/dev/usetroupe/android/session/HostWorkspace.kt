@@ -18,9 +18,12 @@ import dev.usetroupe.android.core.data.domain.ElicitationResult
 import dev.usetroupe.android.core.data.domain.HeldBackgroundCommands
 import dev.usetroupe.android.core.data.domain.HostDomain
 import dev.usetroupe.android.core.data.domain.HostLink
+import dev.usetroupe.android.core.data.domain.ListAnswer
+import dev.usetroupe.android.core.data.domain.MarkAllReadResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.domain.OlderResult
 import dev.usetroupe.android.core.data.domain.PermissionResult
+import dev.usetroupe.android.core.data.domain.PlaceResult
 import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.domain.PromptState
@@ -38,10 +41,14 @@ import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
 import dev.usetroupe.android.core.data.workspace.CardToolsApi
+import dev.usetroupe.android.core.data.workspace.GitDiffStat
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
+import dev.usetroupe.android.core.model.ChatAsk
+import dev.usetroupe.android.core.model.ChatDetail
+import dev.usetroupe.android.core.model.PermissionOption
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
@@ -49,6 +56,7 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.serialization.json.JsonPrimitive
@@ -88,6 +96,30 @@ interface HostWorkspace {
 
     /** False when the computer did not save it. */
     suspend fun setCards(on: Boolean): Boolean
+
+    /** What each chat asks, does and last said, while someone collects it; empty on an older computer. */
+    val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = MutableStateFlow(emptyMap())
+
+    /** The uncommitted changes of a project's path or a chat's worktree; null when there is nothing to say. */
+    fun changesIn(folder: String): StateFlow<GitDiffStat?> = MutableStateFlow(null)
+
+    /** The computer has no list to keep pins and the archive in until Troupe was opened on it once. */
+    val noLayoutYet: StateFlow<Boolean> get() = MutableStateFlow(false)
+
+    /** Pins a chat, or takes the pin away, on every device. */
+    suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = PlaceResult.Failed(null, null)
+
+    /** Takes a chat out of the lists of every device, or brings it back. */
+    suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult = PlaceResult.Failed(null, null)
+
+    /** Marks the unread ones of [chatIds] as read. */
+    suspend fun markAllRead(chatIds: Collection<SessionId>): MarkAllReadResult = MarkAllReadResult(0, chatIds.toList())
+
+    /** Picks [option] for a permission of a chat that is not open; null cancels the request. */
+    suspend fun answerPermissionAsk(ask: ChatAsk, option: PermissionOption?): ListAnswer = ListAnswer.Lost
+
+    /** Answers a question of a chat that is not open; null dismisses it. */
+    suspend fun answerQuestionAsk(ask: ChatAsk, values: List<String>?): ListAnswer = ListAnswer.Lost
 
     fun selectProject(projectId: ProjectId?)
 
@@ -233,6 +265,22 @@ class DomainWorkspace(
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
 
     override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
+
+    override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
+
+    override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
+
+    override val noLayoutYet: StateFlow<Boolean> get() = domain.chats.noLayoutYet
+
+    override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = domain.chats.setPinned(chatId, pinned)
+
+    override suspend fun setArchived(chatId: SessionId, archived: Boolean): PlaceResult = domain.chats.setArchived(chatId, archived)
+
+    override suspend fun markAllRead(chatIds: Collection<SessionId>): MarkAllReadResult = domain.chats.markAllRead(chatIds)
+
+    override suspend fun answerPermissionAsk(ask: ChatAsk, option: PermissionOption?): ListAnswer = domain.answers.permission(ask, option)
+
+    override suspend fun answerQuestionAsk(ask: ChatAsk, values: List<String>?): ListAnswer = domain.answers.question(ask, values)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 

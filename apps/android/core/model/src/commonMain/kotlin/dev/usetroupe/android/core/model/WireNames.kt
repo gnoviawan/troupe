@@ -130,6 +130,9 @@ value class WsWatchName(val value: String) {
         val Projects = WsWatchName("projects")
         val ChatHistory = WsWatchName("chat_history")
         val ChatActivity = WsWatchName("chat_activity")
+
+        /** What each chat asks and does ([ChatDetailsState]). An older host refuses it. */
+        val ChatDetails = WsWatchName("chat_details")
         val Agents = WsWatchName("agents")
         val Store = WsWatchName("store")
 
