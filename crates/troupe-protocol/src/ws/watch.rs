@@ -219,7 +219,9 @@ pub struct ChatAsk {
     pub tool: Option<String>,
     /// The command, the question or the title, with credentials masked.
     pub text: String,
-    /// `text` was longer than the host sends.
+    /// `text` is not all that is asked: it was longer, a credential in it is
+    /// masked, it is empty, or the request wants more than it says. A list then
+    /// opens the chat instead of offering to allow it.
     pub cut: bool,
     /// The answers of a permission.
     pub options: Option<Vec<ChatAskOption>>,

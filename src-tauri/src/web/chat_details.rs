@@ -66,7 +66,7 @@ pub struct DetailInputs {
     pub waiting: Vec<(ChatAskKind, u64, Value)>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct RunningCall {
     id: String,
     title: String,
@@ -157,6 +157,14 @@ impl Facts {
             }
             _ => Turn::Finished,
         };
+    }
+
+    /// Whether `payload` comes from the agent that runs the chat.
+    fn is_owner(&self, payload: &Value) -> bool {
+        match (self.agent_id.as_deref(), text(payload, "agentId")) {
+            (Some(owner), Some(agent_id)) => owner == agent_id,
+            _ => true,
+        }
     }
 
     fn stop_work(&mut self) {
@@ -284,11 +292,7 @@ impl Facts {
     /// news then, and not after somebody closed the chat. Returns whether the
     /// facts may go.
     fn closed(&mut self, payload: &Value) -> bool {
-        let owned = match (self.agent_id.as_deref(), text(payload, "agentId")) {
-            (Some(owner), Some(agent_id)) => owner == agent_id,
-            _ => true,
-        };
-        if !owned {
+        if !self.is_owner(payload) {
             return false;
         }
         let exited = matches!(text(payload, "reason"), Some("reaped" | "crashed"));
@@ -296,6 +300,21 @@ impl Facts {
         self.message = FirstLine::default();
         self.files.clear();
         !(exited && matches!(self.turn, Turn::Failed(_)))
+    }
+
+    /// The details but `ask`, their texts neither masked nor cut.
+    fn raw_details(&self, busy: bool) -> ChatDetails {
+        ChatDetails {
+            ask: None,
+            step: self.step().filter(|_| busy),
+            failure: match &self.turn {
+                Turn::Failed(failure) => Some(failure.clone()),
+                _ => None,
+            },
+            last: self
+                .last()
+                .filter(|_| !busy && matches!(self.turn, Turn::Finished)),
+        }
     }
 
     fn step(&self) -> Option<ChatStep> {
@@ -306,13 +325,13 @@ impl Facts {
             .find(|call| !call.hidden && !call.title.is_empty());
         if let Some(call) = call {
             return Some(ChatStep {
-                text: one_line(&call.title, MAX_LINE_CHARS),
+                text: call.title.clone(),
                 tool: call.tool.clone(),
                 since: call.since,
             });
         }
         self.plan.as_ref().map(|(step, since)| ChatStep {
-            text: one_line(step, MAX_LINE_CHARS),
+            text: step.clone(),
             tool: None,
             since: *since,
         })
@@ -320,7 +339,7 @@ impl Facts {
 
     fn last(&self) -> Option<ChatLastLine> {
         self.message.says_something().then(|| ChatLastLine {
-            text: one_line(&self.message.text, MAX_LAST_CHARS),
+            text: self.message.text.clone(),
             files: self.files.len() as u64,
         })
     }
@@ -420,6 +439,8 @@ impl ChatDetailsTable {
             "agent_working" => {
                 if begins {
                     facts.agent_id = agent_id().or_else(|| facts.agent_id.take());
+                } else if facts.is_owner(payload) {
+                    facts.calls.clear();
                 }
                 true
             }
@@ -449,28 +470,41 @@ impl ChatDetailsTable {
     }
 
     fn derive(&self, session_id: &str, inputs: DetailInputs) -> ChatDetails {
-        // Before the facts are locked: a long command takes a while to mask,
-        // and every publish waits for them.
-        let ask = ask(inputs.waiting);
-        let known = self.known.lock();
-        if known.deleted.contains(session_id) {
-            return ChatDetails::default();
+        let count = inputs.waiting.len() as u64;
+        let oldest = inputs.waiting.iter().min_by_key(|(_, since, _)| *since);
+        let asked_call = oldest
+            .and_then(|(_, _, request)| request.pointer("/toolCall/toolCallId"))
+            .and_then(Value::as_str);
+        let mut call = None;
+        let mut details = ChatDetails::default();
+        // Every publish waits for the facts, so they are only copied here and
+        // masked after the lock.
+        {
+            let known = self.known.lock();
+            if known.deleted.contains(session_id) {
+                return details;
+            }
+            if let Some(facts) = known.chats.get(session_id) {
+                call = facts
+                    .calls
+                    .iter()
+                    .find(|call| Some(call.id.as_str()) == asked_call)
+                    .cloned();
+                details = facts.raw_details(inputs.busy);
+            }
         }
-        let facts = known.chats.get(session_id);
-        ChatDetails {
-            ask,
-            step: facts.filter(|_| inputs.busy).and_then(Facts::step),
-            failure: facts.and_then(|facts| match &facts.turn {
-                Turn::Failed(failure) => Some(ChatFailure {
-                    text: one_line(&failure.text, MAX_LINE_CHARS),
-                    code: failure.code.clone(),
-                }),
-                _ => None,
-            }),
-            last: facts
-                .filter(|facts| !inputs.busy && matches!(facts.turn, Turn::Finished))
-                .and_then(Facts::last),
+        details.ask =
+            oldest.map(|(kind, since, request)| ask(*kind, *since, request, count, call.as_ref()));
+        if let Some(step) = &mut details.step {
+            step.text = one_line(&step.text, MAX_LINE_CHARS);
         }
+        if let Some(failure) = &mut details.failure {
+            failure.text = one_line(&failure.text, MAX_LINE_CHARS);
+        }
+        if let Some(last) = &mut details.last {
+            last.text = one_line(&last.text, MAX_LAST_CHARS);
+        }
+        details
     }
 
     /// The view for a new watcher. The first one derives it; `needing_you`
@@ -571,22 +605,31 @@ impl ChatDetailsTable {
     }
 }
 
-fn ask(waiting: Vec<(ChatAskKind, u64, Value)>) -> Option<ChatAsk> {
-    let count = waiting.len() as u64;
-    let (kind, since, request) = waiting.into_iter().min_by_key(|(_, since, _)| *since)?;
-    let field = |name: &str| text(&request, name).unwrap_or_default();
+/// `request` as a list shows it. `call` is the running call it is about.
+fn ask(
+    kind: ChatAskKind,
+    since: u64,
+    request: &Value,
+    count: u64,
+    call: Option<&RunningCall>,
+) -> ChatAsk {
+    let field = |name: &str| text(request, name).unwrap_or_default();
+    let tool = &request["toolCall"];
+    // A request may leave out what its call already said.
+    let tool_kind = text(tool, "kind").or_else(|| call?.tool.as_deref());
     let is_permission = kind == ChatAskKind::Permission;
-    let raw = match kind {
-        ChatAskKind::Permission => permission_text(&request["toolCall"]),
-        ChatAskKind::Question => field("question").to_string(),
-        ChatAskKind::Form => field("message").to_string(),
+    let (raw, whole) = match kind {
+        ChatAskKind::Permission => permission_text(tool, tool_kind, call),
+        ChatAskKind::Question => (field("question").to_string(), true),
+        ChatAskKind::Form => (field("message").to_string(), true),
         ChatAskKind::Install => match field("title") {
-            "" => field("name").to_string(),
-            title => title.to_string(),
+            "" => (field("name").to_string(), true),
+            title => (title.to_string(), true),
         },
     };
-    let (text, cut) = masked(&raw, MAX_ASK_CHARS);
-    Some(ChatAsk {
+    let raw = raw.trim();
+    let text = masked(raw, MAX_ASK_CHARS);
+    ChatAsk {
         kind,
         request_id: match kind {
             ChatAskKind::Question => field("questionId"),
@@ -594,39 +637,56 @@ fn ask(waiting: Vec<(ChatAskKind, u64, Value)>) -> Option<ChatAsk> {
         }
         .to_string(),
         agent_id: field("agentId").to_string(),
-        tool: request
-            .pointer("/toolCall/kind")
-            .and_then(Value::as_str)
-            .filter(|_| is_permission)
-            .map(str::to_string),
+        tool: tool_kind.filter(|_| is_permission).map(str::to_string),
+        cut: !whole || text.is_empty() || text != raw,
         text,
-        cut,
-        options: is_permission.then(|| options(&request)),
+        options: is_permission.then(|| options(request)),
         count,
         since,
-    })
+    }
 }
 
-/// The command a permission would run, else its title.
-fn permission_text(tool: &Value) -> String {
-    if text(tool, "kind") == Some("execute") {
-        let input = &tool["rawInput"];
-        let command = ["command", "cmd", "script", "commandLine"]
-            .iter()
-            .find_map(|key| match &input[*key] {
-                Value::String(command) => Some(command.clone()),
-                Value::Array(words) => {
-                    let words: Vec<&str> = words.iter().filter_map(Value::as_str).collect();
-                    Some(words.join(" "))
-                }
-                _ => None,
-            })
-            .filter(|command| !command.trim().is_empty());
-        if let Some(command) = command {
-            return command;
+/// The command a permission would run, else its title, else the title of its
+/// `call`, and whether that is all it asks for.
+fn permission_text(tool: &Value, kind: Option<&str>, call: Option<&RunningCall>) -> (String, bool) {
+    let input = &tool["rawInput"];
+    let title = text(tool, "title").filter(|title| !title.trim().is_empty());
+    let url = text(input, "url");
+    // Codex asks for file rights and for network access along with a command.
+    // Only the title names a network protocol that has no `url`.
+    let more = ["additionalPermissions", "permissions", "args"]
+        .iter()
+        .any(|key| !input[*key].is_null())
+        || input["dangerouslyDisableSandbox"] == true
+        || title.is_some_and(|title| title.contains(" network access to "));
+    let runs = kind == Some("execute");
+    match (command(input), title) {
+        (Some(command), _) if runs => (command, !more && url.is_none()),
+        (command, Some(title)) => {
+            let names_url = url.is_none_or(|url| title.contains(url));
+            let whole = !runs && command.is_none() && !more && names_url;
+            (title.to_string(), whole)
         }
+        (_, None) => (
+            call.map(|call| call.title.clone()).unwrap_or_default(),
+            false,
+        ),
     }
-    text(tool, "title").unwrap_or_default().to_string()
+}
+
+/// The command in the input of a tool, as a line or as words.
+fn command(input: &Value) -> Option<String> {
+    ["command", "cmd", "script", "commandLine"]
+        .iter()
+        .find_map(|key| match &input[*key] {
+            Value::String(command) => Some(command.clone()),
+            Value::Array(words) => {
+                let words: Option<Vec<&str>> = words.iter().map(Value::as_str).collect();
+                words.map(|words| words.join(" "))
+            }
+            _ => None,
+        })
+        .filter(|command| !command.trim().is_empty())
 }
 
 fn options(request: &Value) -> Vec<ChatAskOption> {
@@ -694,15 +754,12 @@ fn clip(text: &str, max: usize) -> String {
     kept
 }
 
-/// `raw` with credentials masked, at most `max` characters, and whether it
-/// was longer.
-fn masked(raw: &str, max: usize) -> (String, bool) {
-    let raw = raw.trim();
-    let masked = redact_line(&clip(raw, MAX_RAW_BYTES));
-    let mut chars = masked.chars();
-    let text: String = chars.by_ref().take(max).collect();
-    let cut = raw.len() > MAX_RAW_BYTES || chars.next().is_some();
-    (text, cut)
+/// `raw` with credentials masked, at most `max` characters.
+fn masked(raw: &str, max: usize) -> String {
+    redact_line(&clip(raw, MAX_RAW_BYTES))
+        .chars()
+        .take(max)
+        .collect()
 }
 
 /// The first line of `raw` that is not blank, credentials masked, at most

@@ -219,6 +219,53 @@ async fn an_ask_goes_out_at_once_and_the_next_one_follows_its_answer() {
     }
 }
 
+/// An answered question and released tickets come with no session event.
+#[tokio::test(start_paused = true)]
+async fn an_answered_or_released_request_leaves_at_once() {
+    let host = ticket_host();
+    let mut watcher = host.connect();
+    watcher.authenticate().await;
+    watch_details(&mut watcher.peer, "w").await;
+
+    emit(
+        &host,
+        Some(SESSION),
+        "acp:question_request",
+        json!({
+            "agentId": AGENT, "sessionId": SESSION, "questionId": "q-1",
+            "question": "Which plan?", "options": [{ "value": "plan-a", "label": "Plan A" }],
+        }),
+    );
+    watcher.peer.read_for(INSTANT).await;
+    let question = json!({
+        "kind": "question", "requestId": "q-1", "agentId": AGENT, "tool": null,
+        "text": "Which plan?", "cut": false, "options": null, "count": 1,
+    });
+    assert_eq!(details(&watcher.peer), only("ask", question));
+    let answer = json!({ "questionId": "q-1", "values": ["plan-a"] });
+    let answered = watcher.request("a", "answer_question", answer).await;
+    assert_eq!(answered["ok"], true, "{answered}");
+    watcher.peer.read_for(INSTANT).await;
+    assert_eq!(details(&watcher.peer), None, "answered");
+
+    ask_to_run(&host, AGENT, "perm-1", "rm -rf dist");
+    watcher.peer.read_for(INSTANT).await;
+    let first = run_ask(AGENT, "perm-1", "rm -rf dist", 1);
+    assert_eq!(details(&watcher.peer), only("ask", first));
+    host.relay.release_session_tickets(SESSION, None);
+    watcher.peer.read_for(INSTANT).await;
+    assert_eq!(details(&watcher.peer), None, "the session ended");
+
+    ask_to_run(&host, "child-1", "perm-2", "bun run build");
+    watcher.peer.read_for(INSTANT).await;
+    let second = run_ask("child-1", "perm-2", "bun run build", 1);
+    assert_eq!(details(&watcher.peer), only("ask", second));
+    host.relay
+        .release_agent_tickets(&AgentId("child-1".to_string()));
+    watcher.peer.read_for(INSTANT).await;
+    assert_eq!(details(&watcher.peer), None, "the subagent died");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_chat_sends_one_change_a_second_the_newest_but_an_ask_at_once() {
     let host = ticket_host();

@@ -230,7 +230,11 @@ export type ChatAsk = {
   agentId: string
   /** How many requests of the chat wait, this one included. */
   count: number
-  /** `text` was longer than the host sends. */
+  /**
+   * `text` is not all that is asked: it was longer, a credential in it is
+   * masked, it is empty, or the request wants more than it says. A list then
+   * opens the chat instead of offering to allow it.
+   */
   cut: boolean
   kind: ChatAskKind
   /** The answers of a permission. */

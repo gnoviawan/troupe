@@ -486,7 +486,7 @@
           "type": "integer"
         },
         "cut": {
-          "description": "`text` was longer than the host sends.",
+          "description": "`text` is not all that is asked: it was longer, a credential in it is\nmasked, it is empty, or the request wants more than it says. A list then\nopens the chat instead of offering to allow it.",
           "type": "boolean"
         },
         "kind": {
