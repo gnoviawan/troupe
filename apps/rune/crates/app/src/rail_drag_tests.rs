@@ -246,6 +246,19 @@ fn a_placement_rejects_chats_of_no_or_another_project_and_a_gone_pane_opens_in_p
 }
 
 #[test]
+fn a_stopped_chat_placed_in_a_pane_reopens_from_its_history() {
+    let mut rt = desktop();
+    rt.update_if(|s, _| {
+        s.install_new_chat("chat-1", "agent-1");
+        let chat = s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat");
+        chat.status = model::acp::types::SessionStatus::Closed;
+        s.open_chat_placed("chat-1", &first_pane_of(s), Position::Center, "pane-dnd");
+        true
+    });
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "as a press on its row does");
+}
+
+#[test]
 fn a_placement_before_the_workspace_record_loads_changes_nothing() {
     let mut s = crate::tests::showing_alpha();
     let chat = json!({ "sessionId": "chat-1", "projectId": "p-a", "title": "First", "lastActivityAt": 0.0 });
