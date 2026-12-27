@@ -5,8 +5,10 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.projects.shell.ShellSamples
 import dev.usetroupe.android.feature.projects.shell.Tab
 import dev.usetroupe.android.feature.projects.shell.TroupeTabBar
+import dev.usetroupe.android.feature.projects.shell.scope
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +41,7 @@ class TerminalScreenshotTest {
     private fun list(name: String, state: TerminalListUiState, dark: Boolean = true) = capture(name, dark) {
         TerminalsScreen(
             state = state,
+            scope = ShellSamples.home().scope(Tab.Terminal),
             onEvent = {},
             tabBar = { TroupeTabBar(current = Tab.Terminal, attentionCount = 1, onSelect = {}) },
         )

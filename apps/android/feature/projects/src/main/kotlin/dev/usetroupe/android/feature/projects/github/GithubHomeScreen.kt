@@ -60,7 +60,6 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -75,11 +74,13 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.github.GithubGlyph
+import dev.usetroupe.android.core.design.HeaderAction
 import dev.usetroupe.android.core.design.INTER_NUMERIC_FEATURES
 import dev.usetroupe.android.core.design.TroupeColors
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIconButton
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -95,8 +96,8 @@ import dev.usetroupe.android.feature.projects.files.FilesLoading
 import dev.usetroupe.android.feature.projects.files.FilesNote
 import dev.usetroupe.android.feature.projects.shell.CenteredNote
 import dev.usetroupe.android.feature.projects.shell.MetaDot
-import dev.usetroupe.android.feature.projects.shell.ProjectChip
-import dev.usetroupe.android.feature.projects.shell.ProjectEntry
+import dev.usetroupe.android.feature.projects.shell.ScopeHeader
+import dev.usetroupe.android.feature.projects.shell.ScopeUi
 import dev.usetroupe.android.feature.projects.shell.ShellCardShape
 import dev.usetroupe.android.feature.projects.shell.ShellHairline
 import dev.usetroupe.android.feature.projects.shell.ShellSectionLabel
@@ -105,15 +106,15 @@ import dev.usetroupe.android.feature.projects.shell.pressedRowFill
 import dev.usetroupe.android.feature.projects.shell.shellCard
 
 /**
- * The GitHub tab root (mockups `g-home`, `g-issues`, `g-signin`): the project chip, search and ⋯,
- * the large title over the repo line, the `Pull requests | Issues | Checks` segment and the filter
+ * The GitHub tab root (mockups `g-home`, `g-issues`, `g-signin`): the header with search and ⋯, the repo line,
+ * the `Pull requests | Issues | Checks` segment and the filter
  * chips, then the rows, the setup card or a state. Sheets draw over the screen, topmost last, so
  * system back closes the topmost one first; with no sheet open it closes the search field.
  */
 @Composable
 fun GithubHomeScreen(
     state: GithubHomeUiState,
-    project: ProjectEntry?,
+    scope: ScopeUi,
     onEvent: (GithubHomeEvent) -> Unit,
     tabBar: @Composable () -> Unit,
     modifier: Modifier = Modifier,
@@ -130,14 +131,16 @@ fun GithubHomeScreen(
                 .statusBarsPadding()
                 .imePadding(),
         ) {
-            GithubAppBar(
-                project = project,
-                canSearch = listing,
-                searchOpen = state.searchOpen,
-                onEvent = onEvent,
-                onMore = { menuOpen = true },
-            )
-            GithubTitle()
+            ScopeHeader(scope, onOpen = { onEvent(GithubHomeEvent.OpenProjects) }) {
+                if (listing) {
+                    HeaderAction(
+                        icon = if (state.searchOpen) TroupeIcons.X else TroupeIcons.Search,
+                        label = if (state.searchOpen) "Close search" else "Search GitHub",
+                        onClick = { onEvent(GithubHomeEvent.SearchOpen(!state.searchOpen)) },
+                    )
+                }
+                HeaderAction(TroupeIcons.MoreHorizontal, "More for GitHub", onClick = { menuOpen = true })
+            }
             if (state.repo != null || state.signedOut) RepoLine(repo = state.repo, signedOut = state.signedOut)
             if (listing && state.searchOpen) {
                 SearchField(
@@ -176,65 +179,12 @@ private fun HiddenWhileTyping(content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun GithubAppBar(
-    project: ProjectEntry?,
-    canSearch: Boolean,
-    searchOpen: Boolean,
-    onEvent: (GithubHomeEvent) -> Unit,
-    onMore: () -> Unit,
-) {
-    val colors = TroupeTheme.colors
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .padding(start = 16.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ProjectChip(project = project, onClick = { onEvent(GithubHomeEvent.OpenProjects) })
-        Spacer(Modifier.weight(1f))
-        if (canSearch) {
-            TroupeIconButton(
-                icon = if (searchOpen) TroupeIcons.X else TroupeIcons.Search,
-                contentDescription = if (searchOpen) "Close search" else "Search issues and pull requests",
-                onClick = { onEvent(GithubHomeEvent.SearchOpen(!searchOpen)) },
-                iconSize = 20.dp,
-                tint = colors.secondaryForeground,
-            )
-        }
-        TroupeIconButton(
-            icon = TroupeIcons.MoreHorizontal,
-            contentDescription = "More GitHub actions",
-            onClick = onMore,
-            iconSize = 20.dp,
-            tint = colors.secondaryForeground,
-        )
-    }
-}
-
-/** `.lt` with no bottom padding: the repo line sits right under it. */
-@Composable
-private fun GithubTitle() {
-    Text(
-        text = "GitHub",
-        style = ShellText.largeTitle,
-        color = TroupeTheme.colors.foreground,
-        maxLines = 1,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 4.dp)
-            .semantics { heading() },
-    )
-}
-
-/** `.g-repo`: the mark and `owner/name`, then `· ● Not signed in` with a muted lamp. */
-@Composable
 private fun RepoLine(repo: String?, signedOut: Boolean) {
     val colors = TroupeTheme.colors
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
+            .padding(start = TroupeLayout.TextEdge, end = 20.dp, bottom = 12.dp)
             .semantics(mergeDescendants = true) {},
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,

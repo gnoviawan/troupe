@@ -11,8 +11,8 @@ sealed interface ShellEvent {
     /** A chip, or a row of the projects sheet. A project also becomes the active project. */
     data class SetFilter(val filter: ChatFilter) : ShellEvent
 
-    /** A long press on a project chip, or the project chip on Terminal, Files and GitHub. */
-    data object OpenProjects : ShellEvent
+    /** The header of [tab]: what the app shows, which project and which computer. */
+    data class OpenScope(val tab: Tab = Tab.Chats) : ShellEvent
 
     /** A long press on a row of the projects sheet: its actions view. */
     data class OpenProjectActions(val projectId: String) : ShellEvent
@@ -25,7 +25,7 @@ sealed interface ShellEvent {
 
     data class SetProjectDefault(val projectId: String) : ShellEvent
 
-    /** The computer chip. */
+    /** The sheet's computer row. */
     data object OpenComputers : ShellEvent
 
     data object OpenManageComputers : ShellEvent
@@ -98,7 +98,7 @@ object ShellReducer {
         val projects = state.sheet as? ShellSheet.Projects
         return when (event) {
             is ShellEvent.SetFilter -> state.copy(filter = event.filter, sheet = null)
-            ShellEvent.OpenProjects -> state.copy(sheet = ShellSheet.Projects())
+            is ShellEvent.OpenScope -> state.copy(sheet = ShellSheet.Projects())
             is ShellEvent.OpenProjectActions -> state.copy(sheet = ShellSheet.Projects(actionsFor = event.projectId))
             ShellEvent.OpenAddProjectNote -> state.copy(sheet = ShellSheet.Projects(addNote = true))
             ShellEvent.ProjectsBack -> if (projects == null) state else state.copy(sheet = ShellSheet.Projects())

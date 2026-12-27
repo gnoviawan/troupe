@@ -1,11 +1,8 @@
 package dev.usetroupe.android.feature.projects.files
 
-import dev.usetroupe.android.feature.projects.shell.ProjectColor
-import dev.usetroupe.android.feature.projects.shell.ProjectEntry
 
 /** Files tab states matching the approved mockup frames, for screenshots and previews. */
 object FilesSamples {
-    val project = ProjectEntry(id = "p-web", name = "troupe-web", color = ProjectColor.Blue, isCurrent = true)
 
     private const val DIR = "src/settings"
 

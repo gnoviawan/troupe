@@ -2,12 +2,9 @@ package dev.usetroupe.android.feature.projects.github
 
 import dev.usetroupe.android.core.data.github.GithubGlyph
 import dev.usetroupe.android.core.data.github.GithubItemKind
-import dev.usetroupe.android.feature.projects.shell.ProjectColor
-import dev.usetroupe.android.feature.projects.shell.ProjectEntry
 
 /** GitHub tab states matching the approved mockup frames (`g-home`, `g-issues`, `g-signin`), for screenshots and previews. */
 object GithubHomeSamples {
-    val project = ProjectEntry(id = "p-web", name = "troupe-web", color = ProjectColor.Blue, isCurrent = true)
 
     private const val REPO = "gn/troupe-web"
 

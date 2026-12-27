@@ -49,6 +49,9 @@ enum class ChatHeaderStatus(val label: String) {
 
     /** The link to the computer dropped and retries on its own. */
     Reconnecting("Reconnecting"),
+
+    /** The computer has been out of reach for a while. */
+    Offline("Offline"),
 }
 
 /** The top bar's place text: the project, then the branch when there is one. */

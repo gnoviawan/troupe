@@ -97,6 +97,12 @@ private fun ProjectList(state: ShellUiState, computer: String, onEvent: (ShellEv
             icon = TroupeIcons.FolderPlus,
             onClick = { onEvent(ShellEvent.OpenAddProjectNote) },
         )
+        SheetRow(
+            title = "Switch computer",
+            icon = TroupeIcons.Monitor,
+            chevron = true,
+            onClick = { onEvent(ShellEvent.OpenComputers) },
+        )
     }
 }
 

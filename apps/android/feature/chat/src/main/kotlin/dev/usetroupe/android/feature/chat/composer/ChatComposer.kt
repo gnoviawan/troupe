@@ -75,7 +75,6 @@ fun ChatComposer(
                 }
                 state.elicitation?.let { form -> ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
                 state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
-                if (state.reconnecting) ReconnectingBanner()
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
             },
             dock = dock,

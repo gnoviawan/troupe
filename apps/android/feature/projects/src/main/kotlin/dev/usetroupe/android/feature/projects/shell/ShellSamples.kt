@@ -106,6 +106,7 @@ object ShellSamples {
         return ShellUiState(
             attentionCount = chats.count { it.status == RowStatus.NeedsYou },
             project = troupeWeb,
+            branch = "main",
             host = studio,
             projects = projects,
             hosts = hosts,
@@ -128,7 +129,7 @@ object ShellSamples {
     fun firstDay(): ShellUiState = shell(emptyList())
 
     /** `b-projects.png`: the projects sheet over Home. */
-    fun projectsSheet(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenProjects)
+    fun projectsSheet(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenScope())
 
     /** `b-switch-computer.png`: the computers sheet over Home. */
     fun computersSheet(): ShellUiState = ShellReducer.reduce(home(), ShellEvent.OpenComputers)
@@ -150,7 +151,4 @@ object ShellSamples {
 
     /** v2 `J2`: the delete confirm sheet, from the menu. */
     fun deleteConfirm(): ShellUiState = ShellReducer.reduce(chatMenu(), ShellEvent.RequestDeleteChat("c-flaky"))
-
-    /** Terminal, Files or GitHub before its unit lands: the same shell state as Home. */
-    fun stubTab(): ShellUiState = home()
 }

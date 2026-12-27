@@ -31,7 +31,7 @@ appId: ${APP_ID}
       MATCH: M4 actions target
 - tapOn: "Back"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 10000
 
 # The review video (M4-review.mp4) covers lanes 1, 5, 9 and 3.
@@ -127,7 +127,7 @@ appId: ${APP_ID}
 - tapOn: "More options"
 - tapOn: "Close chat"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - assertNotVisible: "More options"
 - takeScreenshot: close-closed
@@ -149,7 +149,7 @@ appId: ${APP_ID}
 - takeScreenshot: undo
 - tapOn: "Delete chat"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 15000
 - assertNotVisible: "More options"
 - takeScreenshot: delete-open
@@ -233,11 +233,11 @@ appId: ${APP_ID}
 - takeScreenshot: viewonly-connected
 - tapOn: "Open chats"
 - extendedWaitUntil:
-    visible: "(?s).*switch computer.*"
+    visible: "Search chats"
     timeout: 60000
 - tapOn: "Terminal"
 - extendedWaitUntil:
-    visible: "Project beta-service, switch project"
+    visible: "(?s)beta-service\\. .*\\. Change"
     timeout: 15000
 - takeScreenshot: default
 - tapOn: "Chats.*"
