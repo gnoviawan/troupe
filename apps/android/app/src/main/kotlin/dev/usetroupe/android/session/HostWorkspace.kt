@@ -99,6 +99,9 @@ interface HostWorkspace {
     /** The uncommitted changes of a project's path or a chat's worktree; null when there is nothing to say. */
     fun changesIn(folder: String): StateFlow<GitDiffStat?> = MutableStateFlow(null)
 
+    /** The computer has no list to keep pins and the archive in until Troupe was opened on it once. */
+    val noLayoutYet: StateFlow<Boolean> get() = MutableStateFlow(false)
+
     /** Pins a chat, or takes the pin away, on every device. */
     suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = PlaceResult.Failed(null, null)
 
@@ -261,6 +264,8 @@ class DomainWorkspace(
     override val chatDetails: StateFlow<Map<SessionId, ChatDetail>> get() = domain.chatDetails.details
 
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = domain.changes.of(folder)
+
+    override val noLayoutYet: StateFlow<Boolean> get() = domain.chats.noLayoutYet
 
     override suspend fun setPinned(chatId: SessionId, pinned: Boolean): PlaceResult = domain.chats.setPinned(chatId, pinned)
 

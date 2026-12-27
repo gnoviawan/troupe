@@ -1,7 +1,6 @@
 package dev.usetroupe.android.core.data.domain
 
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -76,22 +75,8 @@ internal object StoredLayout {
     private const val VERSION = "_version"
     private const val DATA = "data"
 
-    /** A layout with nothing placed (`emptySidebarLayout`). Projects it does not list keep the computer's order. */
-    private val EMPTY = JsonObject(
-        mapOf(
-            "version" to JsonPrimitive(1),
-            "groups" to JsonObject(emptyMap()),
-            "projects" to JsonObject(emptyMap()),
-            "folders" to JsonObject(emptyMap()),
-            "chats" to JsonObject(emptyMap()),
-            "sections" to JsonObject(emptyMap()),
-            "focusMode" to JsonPrimitive(true),
-        ),
-    )
-
-    /** The record in [stored], empty when the key is absent, or null for a version this app cannot read. */
+    /** The record in [stored], or null when the key is absent or holds a version this app cannot read. */
     fun record(stored: JsonElement): JsonObject? {
-        if (stored is JsonNull) return EMPTY
         val envelope = stored as? JsonObject ?: return null
         val record = (if (VERSION in envelope) envelope[DATA] else envelope) as? JsonObject ?: return null
         return record.takeIf { it.number("version") == 1.0 }

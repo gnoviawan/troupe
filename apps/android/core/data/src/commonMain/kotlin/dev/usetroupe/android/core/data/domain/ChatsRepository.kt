@@ -169,6 +169,9 @@ class ChatsRepository(
         combine(sessions, activity, places?.layout ?: flowOf(SidebarLayout())) { index, records, layout -> build(index, records, layout) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
+    /** True when no chat can be pinned or archived yet ([SidebarLayoutRepository.noLayoutYet]). */
+    val noLayoutYet: StateFlow<Boolean> = places?.noLayoutYet ?: MutableStateFlow(false)
+
     init {
         scope.launch {
             link.watch(WsWatchName.ChatHistory)

@@ -201,20 +201,88 @@ class SidebarLayoutTest : PlatformTest() {
     }
 
     @Test
-    fun `a computer without a layout gets its first one`() = runTest(UnconfinedTestDispatcher()) {
+    fun `without a layout on the computer nothing is written and nothing moves`() = runTest(UnconfinedTestDispatcher()) {
         val host = host()
-        host.layout("""{"exists":false,"value":null}""")
+        assertFalse(host.chats.noLayoutYet.value)
+        host.layout("""{"exists":false}""")
+        assertTrue(host.chats.noLayoutYet.value)
+        host.link.respond(WsRequestType.StoreRead, NO_LAYOUT)
+        val gate = host.link.hold(WsRequestType.StoreRead)
 
-        assertEquals(PlaceResult.Saved, host.chats.setArchived(SessionId("a"), true))
+        val pin = async { host.chats.setPinned(SessionId("a"), true) }
+        runCurrent()
+        assertFalse(host.row("a").pinned)
+        gate.complete(Unit)
+
+        assertEquals(PlaceResult.NoLayoutYet, pin.await())
+        assertEquals(PlaceResult.NoLayoutYet, host.chats.setArchived(SessionId("a"), true))
+        assertTrue(host.written().isEmpty())
+        assertFalse(host.row("a").pinned)
+        assertFalse(host.row("a").archived)
+    }
+
+    @Test
+    fun `a layout that is gone after a lost race is not made again`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host()
+        val stored = """{"_version":1,"data":{"version":1,"groups":{"g":{"name":"Work","key":"V"}},"chats":{}}}"""
+        host.layout("""{"exists":true,"value":$stored}""")
+        assertFalse(host.chats.noLayoutYet.value)
+        host.link.on(WsRequestType.StoreWrite) { CAS_FAILED }
+        host.link.respond(WsRequestType.StoreRead, NO_LAYOUT)
+
+        assertEquals(PlaceResult.NoLayoutYet, host.chats.setArchived(SessionId("a"), true))
+
+        assertEquals(Fixtures.json(stored), host.written().single().expected)
+        assertFalse(host.row("a").archived)
+        assertTrue(host.chats.noLayoutYet.value)
+    }
+
+    @Test
+    fun `a layout the watch missed is read and written over`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host()
+        host.layout("""{"exists":false}""")
+        val stored = """{"_version":1,"data":{"version":1,"groups":{"g":{"name":"Work","key":"V"}},"chats":{}}}"""
+        host.link.respond(WsRequestType.StoreRead, StoreReadReply(Fixtures.json(stored), revision = 8))
+
+        assertEquals(PlaceResult.Saved, host.chats.setPinned(SessionId("a"), true))
 
         val sent = host.written().single()
-        assertEquals(JsonNull, sent.expected)
+        assertEquals(Fixtures.json(stored), sent.expected)
         assertEquals(
-            Fixtures.json(
-                """{"_version":1,"data":{"version":1,"groups":{},"projects":{},"folders":{},"chats":{"a":{"archivedAt":1798390000000}},"sections":{},"focusMode":true}}""",
-            ),
+            Fixtures.json("""{"_version":1,"data":{"version":1,"groups":{"g":{"name":"Work","key":"V"}},"chats":{"a":{"pinKey":"V"}}}}"""),
             sent.value,
         )
+        assertFalse(host.chats.noLayoutYet.value)
+    }
+
+    @Test
+    fun `a computer that cannot read its store is a failure and not a missing layout`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host()
+        host.layout("""{"exists":false}""")
+        host.link.refuse(WsRequestType.StoreRead, "STORE_UNAVAILABLE", "the store is not available")
+
+        assertEquals(
+            PlaceResult.Failed("STORE_UNAVAILABLE", "the store is not available"),
+            host.chats.setPinned(SessionId("a"), true),
+        )
+        assertTrue(host.written().isEmpty())
+    }
+
+    @Test
+    fun `what another device writes while a write is out stays on screen`() = runTest(UnconfinedTestDispatcher()) {
+        val host = host()
+        host.layout("""{"exists":true,"value":{"_version":1,"data":{"version":1,"chats":{}}}}""")
+        val gate = host.link.hold(WsRequestType.StoreWrite)
+
+        val result = async { host.chats.setArchived(SessionId("a"), true) }
+        runCurrent()
+        // The computer took this write, then another device's on top of it, and both came before the reply.
+        host.layout("""{"exists":true,"value":{"_version":1,"data":{"version":1,"chats":{"a":{"archivedAt":1798390000000},"b":{"pinKey":"V"}}}}}""")
+        gate.complete(Unit)
+
+        assertEquals(PlaceResult.Saved, result.await())
+        assertTrue(host.row("a").archived)
+        assertTrue(host.row("b").pinned)
     }
 
     @Test
@@ -240,6 +308,9 @@ class SidebarLayoutTest : PlatformTest() {
     }
 
     private companion object {
+        /** `store_read` of a key the store does not have (`ws/store.rs` `handle_store_read`). */
+        val NO_LAYOUT = StoreReadReply(JsonNull, revision = 0)
+
         val CAS_FAILED = WsResult.Err(WsError(WsErrorCode("STORE_CAS_FAILED"), "store write rejected: value changed concurrently"))
 
         fun chat(id: String, at: Long, project: String = "p", more: String = "") =

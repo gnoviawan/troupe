@@ -497,6 +497,8 @@ class FakeWorkspace(
     val changes = mutableMapOf<String, MutableStateFlow<GitDiffStat?>>()
     override fun changesIn(folder: String): StateFlow<GitDiffStat?> = changes.getOrPut(folder) { MutableStateFlow(null) }
 
+    override val noLayoutYet = MutableStateFlow(false)
+
     /** `setPinned` and `setArchived` calls, and what the computer says to them. */
     val pins = mutableListOf<Pair<String, Boolean>>()
     val archives = mutableListOf<Pair<String, Boolean>>()
