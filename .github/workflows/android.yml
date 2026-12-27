@@ -1,4 +1,5 @@
 name: Android
+run-name: ${{ inputs.tasks && format('Quick check of {0}', inputs.tasks) || '' }}
 
 # Builds the Android app in apps/android: debug and staging APKs, JVM unit and
 # Roborazzi screenshot tests, Android lint, Compose compiler stability reports.
@@ -70,6 +71,10 @@ jobs:
           TASKS: ${{ inputs.tasks }}
         run: |
           read -ra tasks <<<"$TASKS"
+          if [ "${#tasks[@]}" -eq 0 ]; then
+            echo "::error::The tasks input names no Gradle task." >&2
+            exit 1
+          fi
           ./gradlew "${tasks[@]}" --continue -Proborazzi.test.record=true
 
       - name: Upload screenshots
@@ -313,8 +318,8 @@ jobs:
             whats_new="$(git log -1 --format='- %s' "$SHA")"
           fi
           cat > release-notes.md <<EOF
-          Staging build of the Android app from \`feat/android\`, republished on
-          every push to that branch.
+          Staging build of the Android app from \`feat/android\`, published again
+          when that branch moves.
 
           - Version: \`${VERSION_NAME}\` (versionCode ${VERSION_CODE})
           - Commit: ${SHA}
