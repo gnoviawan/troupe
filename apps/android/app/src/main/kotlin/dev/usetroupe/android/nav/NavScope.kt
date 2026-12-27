@@ -1,0 +1,59 @@
+package dev.usetroupe.android.nav
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import dev.usetroupe.android.feature.hosts.HostPickerEvent
+import dev.usetroupe.android.feature.projects.shell.ShellEvent
+import dev.usetroupe.android.ui.ChatViewModel
+import dev.usetroupe.android.ui.FilesViewModel
+import dev.usetroupe.android.ui.GithubViewModel
+import dev.usetroupe.android.ui.HostsViewModel
+import dev.usetroupe.android.ui.LauncherViewModel
+import dev.usetroupe.android.ui.NotificationsViewModel
+import dev.usetroupe.android.ui.SettingsViewModel
+import dev.usetroupe.android.ui.ShellViewModel
+import dev.usetroupe.android.ui.TerminalViewModel
+
+/** The screen models the app shows; one of each per activity. */
+class AppViewModels(
+    val hosts: HostsViewModel,
+    val shell: ShellViewModel,
+    val chat: ChatViewModel,
+    val launcher: LauncherViewModel,
+    val settings: SettingsViewModel,
+    val terminal: TerminalViewModel,
+    val files: FilesViewModel,
+    val github: GithubViewModel,
+    val notifications: NotificationsViewModel,
+)
+
+/** What every feature's pages get: the screen models, the back stacks and the phone around the app. */
+internal class NavScope(
+    val vms: AppViewModels,
+    val nav: AppNav,
+    val context: Context,
+    val openUrl: (String) -> Unit,
+    /** Leaves the app, as back on Home does. */
+    val exit: () -> Unit,
+    /** Stands in for the camera in tests. */
+    val scanPreview: (@Composable (Modifier, Boolean, (String) -> Unit) -> Unit)?,
+) {
+    val onShell: (ShellEvent) -> Unit = { event ->
+        if (event is ShellEvent.SelectHost) vms.hosts.onPicker(HostPickerEvent.SelectHost(event.hostId))
+        vms.shell.onEvent(event)
+    }
+
+    fun copy(text: String) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Troupe", text))
+    }
+
+    fun share(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
