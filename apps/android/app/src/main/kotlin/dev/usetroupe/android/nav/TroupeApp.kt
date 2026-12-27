@@ -358,9 +358,11 @@ fun TroupeApp(
                     LauncherNav.Close -> if (tabs.visible.lastOrNull() is Route.Launcher) edit(BackStack::pop) else onExit()
                     is LauncherNav.Starting -> {
                         // The chat's state is ready before its page is, so the page's first frame has the message.
+                        val sentFrom = tabs
                         vms.shell.setChatOnScreen(nav.startId)
                         vms.chat.showStart(nav.startId)
-                        tabs = tabs.edit(Tab.Chats) { BackStack.openStart(it, nav.startId) }
+                        // A reader who went elsewhere in between stays there; the start goes on.
+                        if (tabs == sentFrom) tabs = tabs.edit(Tab.Chats) { BackStack.openStart(it, nav.startId) }
                         settleStarts()
                     }
                     is LauncherNav.OpenChat -> openChat(nav.chatId)

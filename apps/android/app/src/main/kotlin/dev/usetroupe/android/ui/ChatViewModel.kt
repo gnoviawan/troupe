@@ -551,7 +551,7 @@ class ChatViewModel(
             inputs.map(::settled).distinctUntilChanged().collectLatest { end ->
                 if (end == null) return@collectLatest
                 when (end.how) {
-                    Settled.How.Echoed -> withTimeoutOrNull(ECHO_GRACE_MS) {
+                    Settled.How.Echoed -> withTimeoutOrNull(ECHO_DRAWN_MS) {
                         transcript.first { shown -> shown.rows.any { it is TranscriptRow.User && it.key == end.send.key && !it.pending } }
                     }
                     Settled.How.Queued -> Unit
@@ -988,7 +988,8 @@ class ChatViewModel(
     private fun onSwitchOutcome(outcome: SwitchOutcome) {
         val id = outcome.chatId.value
         val send = pendings.value[id]
-        pendings.update { it - id }
+        // Cancelled sent nothing to the other agent, so a message on its way here is the chat's own.
+        if (outcome !is SwitchOutcome.Cancelled) pendings.update { it - id }
         val refusal = when (outcome) {
             is SwitchOutcome.Switched -> {
                 val next = outcome.to.value
@@ -1063,7 +1064,7 @@ class ChatViewModel(
         if (live != null) return submit(ws, id, live, prompt, restore, turnId)
         if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
-            val agent = ensureAgent(ws, id, restore) ?: return@launch
+            val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
             submit(ws, id, agent, prompt, restore, turnId)
         }
     }
@@ -1071,22 +1072,26 @@ class ChatViewModel(
     private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, prompt: OutgoingPrompt, restore: ComposerDraft, turnId: TurnId) {
         when (val result = ws.submit(id, agent, prompt.text, prompt.blocks, turnId)) {
             is SubmitResult.Sent -> pendings.update { it + (id.value to prompt.pending(turnId, restore, PendingSend.Stage.Sent(clock()))) }
-            is SubmitResult.Queued -> pendings.update { it - id.value }
-            is SubmitResult.Rejected -> notSent(id, result.message ?: "The message was not sent.", restore)
+            is SubmitResult.Queued -> dropPending(id, turnId)
+            is SubmitResult.Rejected -> notSent(id, turnId, result.message ?: "The message was not sent.", restore)
         }
     }
 
-    /** The message on its way in [id] did not go out: its bubble goes and [restore] comes back. */
-    private fun notSent(id: SessionId, message: String, restore: ComposerDraft?) {
-        pendings.update { it - id.value }
+    /** The bubble of [turnId] goes; an earlier message's, still waiting for its echo, stays. */
+    private fun dropPending(id: SessionId, turnId: TurnId?) =
+        pendings.update { if (it[id.value]?.turnId == turnId) it - id.value else it }
+
+    /** The message [turnId] did not go out: its bubble goes and [restore] comes back. */
+    private fun notSent(id: SessionId, turnId: TurnId?, message: String, restore: ComposerDraft?) {
+        dropPending(id, turnId)
         giveBack(id.value, Returned(SEND_FAILED, message, restore))
     }
 
     /**
      * The chat's live agent, reopening the chat first when no agent owns it (W2 `openChat`). Null
-     * when it cannot be had: the composer then says why, with [restore] back in it.
+     * when it cannot be had: the composer then says why, with [restore], the message [turnId], back in it.
      */
-    private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId, restore: ComposerDraft?): AgentId? {
+    private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId, turnId: TurnId?, restore: ComposerDraft?): AgentId? {
         ws.agentFor(id)?.let { return it }
         val chat = chatOf(ws, id)
         val failure = when (val result = chat?.let { ws.reopen(it) }) {
@@ -1096,14 +1101,14 @@ class ChatViewModel(
             is ReopenResult.ReadOnly -> READ_ONLY
             is ReopenResult.Failed -> result.message ?: "This chat could not be resumed."
         }
-        notSent(id, failure, restore)
+        notSent(id, turnId, failure, restore)
         return null
     }
 
     /** Brings the chat's agent back with nothing to send. */
     private fun resume(ws: HostWorkspace, id: SessionId) {
         local.update { it.copy(localError = null) }
-        viewModelScope.launch { ensureAgent(ws, id, restore = null) }
+        viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
     }
 
     private fun chatOf(ws: HostWorkspace, id: SessionId): ChatSummary? = ws.chats.value.firstOrNull { it.id == id }
@@ -1291,6 +1296,7 @@ class ChatViewModel(
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
         const val ECHO_GRACE_MS = 300L
+        const val ECHO_DRAWN_MS = 2_000L
         const val START_READY_MS = 500L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 

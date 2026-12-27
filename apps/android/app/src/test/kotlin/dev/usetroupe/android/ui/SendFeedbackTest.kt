@@ -251,6 +251,20 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun aMessageWaitingForItsEchoOutlivesTheNextOneAndACancelledSwitch() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace(entries = listOf(Fixtures.claude, Fixtures.gemini)).apply { live("c2") })
+        phone.open("c2")
+        phone.send("First")
+        phone.send("Second")
+        assertEquals(1, phone.composer.queue.size)
+        assertEquals("First has no echo yet", 1, phone.bubbles("First").size)
+
+        phone.ws.switchOutcomes.emit(SwitchOutcome.Cancelled(SessionId("c2")))
+        runCurrent()
+        assertEquals(1, phone.bubbles("First").size)
+    }
+
+    @Test
     fun aSendWithoutTheConnectionSaysSoAndGoesOutOnce() = runTest(main.dispatcher) {
         val phone = Phone(this, FakeWorkspace().apply { live("c2") })
         phone.open("c2")

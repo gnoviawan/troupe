@@ -79,7 +79,7 @@ data class ChatStart(
         /** The name the host will give the chat: its first prompt's first line, cut short (`normalize_title`, `normalize.rs`). */
         private fun titleFrom(text: String): String {
             val line = text.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty().trim()
-            return if (line.length > MAX_TITLE) line.take(MAX_TITLE) + "…" else line
+            return if (line.codePointCount(0, line.length) > MAX_TITLE) line.take(line.offsetByCodePoints(0, MAX_TITLE)) + "…" else line
         }
 
         /** [chatId] stands for a chat the host has not created yet. */

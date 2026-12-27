@@ -5,6 +5,16 @@
 # The taps go through the emulator's touch screen with the finger drawn, so the videos hold the
 # moment of the tap; perf.jsonl holds the frames of the 1.5 s after it.
 appId: ${APP_ID}
+# The next flow gets agents that start at once and the emulator as it was.
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /agent/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /device?animations=0&touches=0
 ---
 - runScript:
     file: scripts/control.js
@@ -147,16 +157,6 @@ appId: ${APP_ID}
     index: 1
 - tapOn: "Start a task"
 - eraseText: 30
-
-# The next flow gets agents that start at once and the emulator as it was.
-- runScript:
-    file: scripts/control.js
-    env:
-      PATH_AND_QUERY: /device?animations=0&touches=0
-- runFlow:
-    file: common/restart-agents.yaml
-    env:
-      START: ""
 - tapOn: "All"
 - runFlow:
     file: common/delete-chat.yaml
