@@ -122,7 +122,7 @@ class ComputersScreenTest {
 
     @Test
     fun anArchivedComputerComesBackFromItsPage() {
-        page("laptop", HostPickerUiState(archived = listOf(laptop)))
+        page("laptop", HostPickerUiState(archived = listOf(laptop.copy(archived = true))))
         tap("Move back to your computers")
         assertEquals(listOf<Any>(HostPickerEvent.ToggleArchive("laptop")), events)
     }
