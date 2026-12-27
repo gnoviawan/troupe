@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 115, tested 39, todo 706.
+Progress on rows that aren't skipped: no property 3, partial 115, tested 40, todo 705.
 
 ## Rows
 
@@ -633,7 +633,7 @@ Progress on rows that aren't skipped: no property 3, partial 115, tested 39, tod
 | `61fab083d` | 2026-10-04 | #837 | server | in scope | todo |  |  | fix(server): redact session id in cross-agent reopen rejection log (#837) |
 | `00982e795` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): mobile touch polish, updater + remote-access gating, notification doc (#843, #859) |
 | `34e1f2f95` | 2026-10-04 | #840 | web | needs Rune check | todo |  |  | fix(web): launcher defaults to a configured agent on web (#840) |
-| `ca71d5f06` | 2026-10-04 | #857 | server | in scope | todo |  |  | fix(server): guard immutable asset cache against the SPA fallback (#857) |
+| `ca71d5f06` | 2026-10-04 | #857 | server | in scope | tested | through every layer, a response may be kept for a year only when it is the whole file the address names and no page; any page is revalidated | `only_the_file_itself_is_kept_for_a_year` in `src-tauri/src/web/assets/props_tests.rs` | fix(server): guard immutable asset cache against the SPA fallback (#857) |
 | `1d60d2a66` | 2026-10-04 |  | acp/web | in scope | todo |  |  | fix(acp/web): reuse host-owned agent on web reload + reject mid-turn cross-agent resume + idle agent reaper; gate web prewarm (#837, #840) |
 | `fd9cce9f3` | 2026-10-04 |  | server | in scope | todo |  |  | fix(server): make file-names route testable — drop Deserialize on DTO, local urlencoding + test DTOs |
 | `b01c67092` | 2026-10-04 |  | web | needs Rune check | todo |  |  | fix(web): gate desktop-only UI and add web-safe default keybindings (#843, #858) |
