@@ -3,13 +3,17 @@ package dev.usetroupe.android.feature.chat.transcript.cards
 import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.usetroupe.android.core.cards.CardAsk
+import dev.usetroupe.android.core.cards.CardCall
 import dev.usetroupe.android.core.cards.CardEdit
 import dev.usetroupe.android.core.cards.CardForm
 import dev.usetroupe.android.core.cards.CardPage
+import dev.usetroupe.android.core.cards.CardReply
 import dev.usetroupe.android.core.cards.CardRun
+import dev.usetroupe.android.core.cards.CardOutcome
 import dev.usetroupe.android.core.cards.CardView
 import dev.usetroupe.android.core.cards.CardWorld
 import kotlinx.coroutines.CoroutineDispatcher
@@ -61,13 +65,23 @@ internal class CardState(val key: String) {
     /** The page on screen. It is a moment behind [view] while the next one opens. */
     var drawn by mutableStateOf<DrawnCard?>(null)
 
+    /** What its `HtmlView` pages were like when they last ran. */
+    val pages = mutableStateMapOf<String, PageMemory>()
+
     fun edit(edit: CardEdit) {
         view = view.apply(edit)
     }
 
     /** Runs a button's steps in the card and returns what they ask of the app. */
-    fun press(run: CardRun, form: CardForm?, world: CardWorld): List<CardAsk> {
-        val outcome = view.press(run, form, world)
+    fun press(run: CardRun, form: CardForm?, world: CardWorld): List<CardAsk> = take(view.press(run, form, world))
+
+    /** Takes a tool's answer, and returns what the steps that waited for it ask of the app. */
+    fun answer(call: CardCall, reply: CardReply, world: CardWorld): List<CardAsk> = take(view.answer(call, reply, world))
+
+    /** The reader's word on a call that waits for it. */
+    fun decide(call: CardCall, allow: Boolean, world: CardWorld): List<CardAsk> = take(view.decide(call, allow, world))
+
+    private fun take(outcome: CardOutcome): List<CardAsk> {
         view = outcome.view
         return outcome.asks
     }

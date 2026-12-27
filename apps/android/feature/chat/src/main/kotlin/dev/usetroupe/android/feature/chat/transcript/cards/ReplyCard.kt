@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.core.cards.CardAsk
+import dev.usetroupe.android.core.cards.CardEdit
 import dev.usetroupe.android.core.cards.CardElement
 import dev.usetroupe.android.core.cards.CardPage
 import dev.usetroupe.android.core.design.ShimmerText
@@ -115,15 +116,26 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         key(drawn.page.list) { scope.Element(root) }
+        if (!streaming) {
+            CardToolRows(
+                held = card.view.held,
+                needed = drawn.page.needed,
+                running = card.view.running,
+                onAgain = { card.edit(CardEdit.Retry(it.statement)) },
+                onDecide = { call, allow ->
+                    card.decide(call, allow, currentHooks.store.world).forEach { answer(it, currentHooks, currentActions) }
+                },
+            )
+        }
         if (settled && (drawn.page.broken || drawn.cut)) {
             CardWords("Part of this card could not be drawn.", TroupeTheme.typography.caption, TroupeTheme.colors.mutedForeground)
         }
     }
 }
 
-private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions) = when (ask) {
+private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions): Unit = when (ask) {
     is CardAsk.Send -> hooks.onSend(ask.text)
     is CardAsk.OpenUrl -> actions.onExternalLink(ask.url)
     is CardAsk.Copy -> actions.onCopy(ask.text)
-    is CardAsk.Call -> hooks.onCall(ask)
+    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions) }
 }

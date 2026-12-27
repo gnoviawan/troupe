@@ -73,7 +73,7 @@ fun AgentProse(
     }
 }
 
-private data class SettledMarkdown(val source: String, val filePathLinks: Boolean)
+private data class SettledMarkdown(val source: String, val filePathLinks: Boolean, val math: Boolean)
 
 /**
  * Parsed settled replies by content. A row's `remember` is lost when it scrolls out of the list,
@@ -85,8 +85,8 @@ internal object MarkdownMemo {
 }
 
 /** The blocks of a settled reply: from [MarkdownMemo] when this text was parsed before, else [parse]. */
-internal fun settledMarkdown(source: String, filePathLinks: Boolean, parse: () -> List<MdBlock>): List<MdBlock> =
-    MarkdownMemo.settled.getOrPut(SettledMarkdown(source, filePathLinks), parse)
+internal fun settledMarkdown(source: String, filePathLinks: Boolean, math: Boolean = false, parse: () -> List<MdBlock>): List<MdBlock> =
+    MarkdownMemo.settled.getOrPut(SettledMarkdown(source, filePathLinks, math), parse)
 
 /** Commits [text] at most every [intervalMs] while streaming; the final text commits at once. */
 @Composable
@@ -168,7 +168,9 @@ private fun MarkdownBlock(block: MdBlock, caret: Boolean, animate: Boolean, pref
         is MdParagraph -> {
             val single = block.inlines.singleOrNull()
             val link = if (prefix == null) standaloneLink(block) else null
-            if (single is MdImage && prefix == null) {
+            if (single is MdMath && single.display && prefix == null) {
+                FormulaBlock(single.tex, color)
+            } else if (single is MdImage && prefix == null) {
                 ReplyMedia(listOf(single))
             } else if (single is MdFilePath && prefix == null) {
                 LoneFile(single)

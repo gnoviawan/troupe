@@ -10,4 +10,7 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     // FileProvider and ContextCompat for the composer's Camera tile.
     implementation(libs.androidx.core.ktx)
+    // Formulas in the text of a card.
+    implementation(libs.latex.renderer)
+    runtimeOnly(libs.latex.fonts.katex)
 }
