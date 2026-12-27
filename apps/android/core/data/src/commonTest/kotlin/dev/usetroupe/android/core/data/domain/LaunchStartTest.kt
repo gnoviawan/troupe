@@ -8,6 +8,8 @@ import dev.usetroupe.android.core.model.DeleteSessionReply
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionMode
+import dev.usetroupe.android.core.model.SessionModeState
 import dev.usetroupe.android.core.model.SetModePayload
 import dev.usetroupe.android.core.model.StoreReadPayload
 import dev.usetroupe.android.core.model.StoreReadReply
@@ -19,6 +21,8 @@ import dev.usetroupe.android.core.model.WsRequestType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -114,6 +118,80 @@ class LaunchStartTest : PlatformTest() {
         assertIs<NewChatResult.Started>(actions.newChat(project, entry, draft = "go", modeId = "default", modePicked = false))
         assertTrue(link.callsOf(WsRequestType.SetMode).isEmpty())
         assertIs<NewChatResult.Failed>(actions.newChat(project, entry, draft = "go", modeId = "plan"))
+    }
+
+    /** Claude, as it starts a session in [mode]. */
+    private fun claudeIn(mode: String) = host(
+        """{"sessionId":"s1","modes":{"currentModeId":"$mode","availableModes":[{"id":"default","name":"Default"},{"id":"acceptEdits","name":"Accept edits"},{"id":"plan","name":"Plan"},{"id":"auto","name":"Auto"},{"id":"bypassPermissions","name":"Bypass"}]}}""",
+    )
+    private val claude = entry.copy(configId = "acp-registry:claude-acp", name = "Claude Code")
+
+    /** The modes set before the first prompt of a chat that shows [shown], which nobody picked, on an agent that starts in [real]. */
+    private suspend fun TestScope.modesSet(shown: String, real: String): List<String> {
+        val link = claudeIn(real)
+        assertIs<NewChatResult.Started>(domain(link, backgroundScope).actions.newChat(project, claude, draft = "go", modeId = shown, modePicked = false))
+        runCurrent()
+        assertEquals(1, link.sentPrompts.size)
+        return link.calls.takeWhile { it.type != "send_prompt" }.mapNotNull { (it.payload as? SetModePayload)?.modeId }
+    }
+
+    @Test
+    fun `an agent that starts in a looser mode than the one shown is put on the one shown`() = runTest(UnconfinedTestDispatcher()) {
+        assertEquals(listOf("auto"), modesSet(shown = "auto", real = "bypassPermissions"))
+        assertEquals(listOf("acceptEdits"), modesSet(shown = "acceptEdits", real = "bypassPermissions"))
+        assertEquals(listOf("acceptEdits"), modesSet(shown = "acceptEdits", real = "auto"))
+        assertEquals(listOf("default"), modesSet(shown = "default", real = "auto"))
+        assertEquals(listOf("plan"), modesSet(shown = "plan", real = "default"))
+    }
+
+    @Test
+    fun `an old mode on the phone never loosens a chat`() = runTest(UnconfinedTestDispatcher()) {
+        assertEquals(emptyList(), modesSet(shown = "auto", real = "default"))
+        assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "auto"))
+        assertEquals(emptyList(), modesSet(shown = "default", real = "plan"))
+        assertEquals(emptyList(), modesSet(shown = "bypassPermissions", real = "bypassPermissions"))
+    }
+
+    @Test
+    fun `an agent that stays in its looser mode gets no prompt`() = runTest(UnconfinedTestDispatcher()) {
+        val link = claudeIn("bypassPermissions").apply { refuse(WsRequestType.SetMode, "agent_error", "Unknown mode.") }
+        val result = domain(link, backgroundScope).actions.newChat(project, claude, draft = "go", modeId = "auto", modePicked = false)
+        assertEquals(NewChatResult.Failed("mode_refused", "Claude Code did not switch to the mode shown, so nothing was sent. Unknown mode."), result)
+        assertTrue(link.sentPrompts.isEmpty())
+        assertEquals(1, link.callsOf(WsRequestType.DeleteSession).size)
+    }
+
+    @Test
+    fun `an empty chat that could not be deleted is named`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host().apply {
+            refuse(WsRequestType.SetMode, "agent_error", "Unknown mode.")
+            refuse(WsRequestType.DeleteSession, "SESSION_DELETE_FAILED")
+        }
+        assertEquals(
+            NewChatResult.Failed("mode_refused", "Fake did not switch to the mode you picked, so nothing was sent. Unknown mode. An empty chat stayed on the computer."),
+            domain(link, backgroundScope).actions.newChat(project, entry, draft = "go", modeId = "plan"),
+        )
+    }
+
+    @Test
+    fun `the session an agent was asked with goes even when nobody waits any more`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host()
+        link.hold(WsRequestType.StoreWrite)
+        val asked = backgroundScope.launch { domain(link, backgroundScope).actions.askControls(project, entry) }
+        asked.cancel()
+        runCurrent()
+        assertEquals(AgentSessionPayload(agent, SessionId("s1")), link.callsOf(WsRequestType.DisposeEphemeralSession).single().payload)
+    }
+
+    @Test
+    fun `a catalog the host did not store is sent again with the next chat`() = runTest(UnconfinedTestDispatcher()) {
+        val link = host().apply { refuse(WsRequestType.StoreWrite, "store_failed") }
+        val catalogs = AgentCatalogs(link, deviceId = { "phone-1" })
+        val controls = SessionControls(modes = SessionModeState("default", listOf(SessionMode("default", "Default"))))
+        catalogs.keep("fake", controls)
+        link.respond(WsRequestType.StoreWrite, StoreWriteReply(revision = 1))
+        repeat(2) { catalogs.keep("fake", controls) }
+        assertEquals(2, link.callsOf(WsRequestType.StoreWrite).size)
     }
 
     @Test

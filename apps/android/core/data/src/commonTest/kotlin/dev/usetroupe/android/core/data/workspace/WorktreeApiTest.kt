@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
 
 /** The `/worktree/` routes as `src-tauri/src/web/worktree_api.rs` serves them. */
 class WorktreeApiTest {
@@ -101,9 +102,8 @@ class WorktreeApiTest {
         assertEquals(json("""{"projectPath":"/src/web","name":"1a2b3c4d-2","branch":"chat/1a2b3c4d-2","isNewBranch":true,"startRef":"main"}"""), bodyOf(sent[1]))
 
         sent.clear()
-        ids.addAll(0, listOf("id-a", "beef0000", "id-b"))
         on("/worktree/create", taken)
-        assertEquals(WorkspaceResult.Failed("BRANCH_EXISTS", "Branch already exists."), api.create("/src/web", "fix-login", "dev"))
+        assertEquals(WorkspaceResult.Failed("BRANCH_EXISTS", "Branch already exists."), api.create("/src/web", "fix-login", "dev", "beef0000"))
         assertEquals(
             listOf("fix-login", "fix-login-beef"),
             sent.map { bodyOf(it).toString().substringAfter("\"branch\":\"").substringBefore('"') },
@@ -121,6 +121,20 @@ class WorktreeApiTest {
         )
         api.create("/src/web", "chat/1a2b3c4d", "main")
         assertEquals(listOf("id-1", "id-1", "id-1"), sent.take(3).map { it.headers["x-command-id"] })
+    }
+
+    @Test
+    fun `a lost answer to the second name is asked for again under the same name and id`() = runTest {
+        val taken = ok("""{"success":false,"error":"Branch already exists.","code":"BRANCH_EXISTS"}""")
+        val lost = WsResult.Failed(RequestFailure.Closed)
+        replies["/worktree/create"] = ArrayDeque(listOf(taken, lost, lost, lost, taken, ok(made)))
+        assertEquals("UNREACHABLE", (api.create("/src/web", "fix-login", "main", "beef0000") as WorkspaceResult.Failed).code)
+        assertIs<WorkspaceResult.Ok<Worktree>>(api.create("/src/web", "fix-login", "main", "beef0000"))
+
+        val creates = sent.filter { it.path == "/worktree/create" }.map { it.headers["x-command-id"] to bodyOf(it) }
+        assertEquals(6, creates.size)
+        assertEquals(2, creates.distinct().size)
+        assertEquals("beef0000-2", creates.last().first)
     }
 
     @Test
