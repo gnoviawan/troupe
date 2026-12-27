@@ -13,6 +13,7 @@ appId: ${APP_ID}
     centerElement: true
 - tapOn: "Cards in replies.*"
 - waitForAnimationToEnd
+- tapOn: "Back"
 - runFlow: common/open-seeded-chat.yaml
 - runFlow:
     file: common/send.yaml
