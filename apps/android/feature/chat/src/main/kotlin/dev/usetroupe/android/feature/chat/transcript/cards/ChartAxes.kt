@@ -137,7 +137,8 @@ private class AxisWords(
             if ((n - zero) % step != 0) return@mapIndexedNotNull null
             AxisWord(number, Offset(lane - 6.dp.toPx() - number.size.width, plot.bottom - up.share(up.ticks[n]) * plot.height - number.size.height / 2f))
         }
-        val top = plot.bottom + 6.dp.toPx()
+        // Clear of the lowest number beside the plot, which reaches half its height below it.
+        val top = plot.bottom + half - 3.dp.toPx()
         val below = when (under) {
             is Under.Names -> names(under.names, plot, top)
             is Under.Numbers -> numbers(under.scale, plot, top)
