@@ -87,6 +87,7 @@ class AccountHost(
     val link: FakeHostLink,
     val accounts: AccountsRepository,
     val agents: AgentsRepository,
+    val chats: ChatsRepository,
     val transcripts: TranscriptRepository,
     val actions: ChatActions,
     val limits: ChatLimits,
@@ -144,7 +145,7 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
     val limits = ChatLimits(transcripts, chats, accounts, scope, clock)
     val moves = AccountMoves(link, accounts, agents, chats, transcripts, actions, limits, scope, idFactory)
     runCurrent()
-    return AccountHost(link, accounts, agents, transcripts, actions, limits, moves)
+    return AccountHost(link, accounts, agents, chats, transcripts, actions, limits, moves)
 }
 
 const val NEW_AGENT = "agent-on-the-new-account"

@@ -145,7 +145,7 @@ class ChatLimitsTest : PlatformTest() {
         assertEquals("5-hour", w.limit?.window)
         assertNull(w.limit?.account, "Work has used 71%, so it is not the one that ran out")
         assertEquals(emptyList(), w.limit?.alternatives?.map { it.name })
-        assertTrue(w.limit?.over(AccountFrames.NOW) == true)
+        assertTrue(w.limit?.over(AccountFrames.NOW) == false, "Personal is still full, and the agent may run on it")
     }
 
     @Test

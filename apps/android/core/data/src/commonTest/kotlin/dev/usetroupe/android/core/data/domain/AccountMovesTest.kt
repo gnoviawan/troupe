@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AccountChoiceReply
+import dev.usetroupe.android.core.model.AccountId
 import dev.usetroupe.android.core.model.AccountProvider
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AgentSessionPayload
@@ -116,6 +117,13 @@ class AccountMovesTest : PlatformTest() {
             scope.runCurrent()
         }
 
+        /** Another device put the chat on [account], and its new agent has the notice. */
+        suspend fun movedByAnother(account: AccountId) {
+            state.own = account.value
+            state.owner = NEW_AGENT
+            userPrompt("notice-of-the-other-device")
+        }
+
         /** The turn that hung at the limit ends, as the host reports it after a cancel. */
         suspend fun turnCancelled() {
             event("prompt_complete", """"stopReason":"cancelled","turnId":"${Fixtures.TURN}"""")
@@ -140,7 +148,7 @@ class AccountMovesTest : PlatformTest() {
     private suspend fun TestScope.stopped(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped =
         open(others, configure).apply {
             userPrompt(Fixtures.TURN)
-            event("prompt_complete", LIMIT_ERROR)
+            event("prompt_complete", limitError(Fixtures.TURN))
         }
 
     /** The limit holds the turn this phone started open. */
@@ -307,6 +315,87 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
+    fun `a message typed after a half done move leaves the way to the new account open`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.on(setChat) {
+            s.state.listsAgents = false
+            WsResult.Ok(s.state.setChat(it as ChatAccountPayload))
+        }
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.state.listsAgents = true
+
+        s.h.actions.submit(chat, oldAgent, "continue", turnId = TurnId("turn-typed"))
+        s.userPrompt("turn-typed")
+        s.event("prompt_complete", limitError("turn-typed"))
+        assertEquals("Personal", s.limit.account?.name)
+        assertEquals(listOf("Work", "Spare"), s.limit.alternatives.map { it.name })
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account.name)
+        assertEquals(listOf("set_chat_claude_account", "send_prompt", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals(newAgent to "You moved this chat", s.h.link.sentPrompts.last().let { it.agentId to it.start })
+    }
+
+    @Test
+    fun `a move that ended with the app is finished`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { it.own = AccountFrames.WORK.value }
+        assertEquals("Personal", s.limit.account?.name)
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account.name)
+
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+        assertEquals("You moved this chat from Claude account Personal to Work", s.h.link.sentPrompts.single().text?.substringBefore(" because"))
+    }
+
+    @Test
+    fun `a move that ended with the app can go to a third account`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { it.own = AccountFrames.WORK.value }
+
+        assertEquals("Spare", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.SPARE)).account.name)
+
+        assertEquals(
+            ChatAccountPayload(ProjectId("fixture-proj-a"), chat, AccountFrames.SPARE, expectedAccountId = AccountFrames.WORK),
+            s.h.link.callsOf(setChat).single().payload,
+        )
+        assertEquals(KillAgentPayload(oldAgent), s.h.link.callsOf(WsRequestType.KillAgent).single().payload)
+    }
+
+    @Test
+    fun `a message typed while the new agent starts goes to that agent`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val row = s.h.chats.chats.value.single { it.id == chat }
+        val started = s.h.link.hold(WsRequestType.SpawnAgent)
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent"), s.moveFrames)
+
+        val opened = async { s.h.actions.openChat(row) }
+        started.complete(Unit)
+
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(ReopenResult.Reopened(newAgent, ReopenMethod.Load), opened.await())
+        assertEquals(listOf("set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"), s.moveFrames)
+    }
+
+    @Test
+    fun `an agent that starts for a typed message is not taken for one on the new account`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        val row = s.h.chats.chats.value.single { it.id == chat }
+        s.state.owner = null
+        s.h.agents.refresh()
+        val started = s.h.link.hold(WsRequestType.SpawnAgent)
+        val opened = async { s.h.actions.openChat(row) }
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.WORK) }
+        assertEquals(listOf("spawn_agent"), s.moveFrames)
+        started.complete(Unit)
+
+        assertIs<ReopenResult.Reopened>(opened.await())
+        assertIs<MoveResult.Moved>(move.await())
+        assertEquals(
+            listOf("spawn_agent", "load_session", "set_chat_claude_account", "kill_agent", "spawn_agent", "load_session", "send_prompt"),
+            s.moveFrames,
+        )
+    }
+
+    @Test
     fun `an agent that did not get the chat back is ended`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
         s.h.link.on(WsRequestType.LoadSession) {
@@ -324,7 +413,7 @@ class AccountMovesTest : PlatformTest() {
         val s = open()
         s.state.default = AccountFrames.WORK.value
         s.userPrompt(Fixtures.TURN)
-        s.event("prompt_complete", LIMIT_ERROR)
+        s.event("prompt_complete", limitError(Fixtures.TURN))
         assertEquals("Personal", s.limit.account?.name)
 
         assertEquals("Work", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account.name)
@@ -355,9 +444,10 @@ class AccountMovesTest : PlatformTest() {
         val s = stopped()
         s.h.link.failWith(setChat, RequestFailure.NotConnected)
         assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
-        s.state.own = AccountFrames.WORK.value
+        val limit = s.limit
+        s.movedByAnother(AccountFrames.WORK)
 
-        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account?.name)
+        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, limit, AccountFrames.WORK)).account?.name)
         assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
     }
 
@@ -369,16 +459,19 @@ class AccountMovesTest : PlatformTest() {
         runCurrent()
 
         assertEquals("Personal", s.limit.account?.name)
-        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.SPARE)).account?.name)
+        val move = async { s.h.moves.goOn(chat, s.limit, AccountFrames.SPARE) }
+        s.state.owner = NEW_AGENT
+        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(move.await()).account?.name)
         assertEquals(emptyList(), s.moveFrames)
     }
 
     @Test
     fun `somebody else moved the chat first`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
-        s.state.own = AccountFrames.SPARE.value
+        val limit = s.limit
+        s.movedByAnother(AccountFrames.SPARE)
 
-        assertEquals("Spare", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account?.name)
+        assertEquals("Spare", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, limit, AccountFrames.WORK)).account?.name)
         assertEquals(emptyList(), s.moveFrames)
     }
 
@@ -496,7 +589,7 @@ class AccountMovesTest : PlatformTest() {
     }
 
     private companion object {
-        val LIMIT_ERROR = """"stopReason":"error","turnId":"${Fixtures.TURN}","error":{"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"}"""
+        fun limitError(turn: String) = """"stopReason":"error","turnId":"$turn","error":{"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"}"""
 
         val MOVE_FRAMES = setOf(
             "set_chat_claude_account", "set_claude_resume", "cancel_prompt", "close_session", "kill_agent",
