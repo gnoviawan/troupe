@@ -1,7 +1,12 @@
 package dev.usetroupe.android.ui
 
+import dev.usetroupe.android.core.data.domain.ModeReach
 import dev.usetroupe.android.core.data.domain.SessionControls
+import dev.usetroupe.android.core.data.domain.askingMode
+import dev.usetroupe.android.core.data.domain.modeReach
 import dev.usetroupe.android.core.data.session.LaunchPicks
+import dev.usetroupe.android.feature.chat.composer.ModelListState
+import dev.usetroupe.android.feature.chat.composer.ModelPickerState
 import dev.usetroupe.android.feature.chat.composer.isRiskyMode
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -12,14 +17,11 @@ internal val SessionControls.known: Boolean get() = modelChoices.isNotEmpty() ||
  * What a new chat is offered: the models and efforts of the agent's last chat ([ran]), and what
  * the phone has in the agent's [catalog] for the rest. The modes start on the agent's own one. The
  * last chat's mode is no guide to it, so Bypass is never carried over unseen; without a catalog the
- * chat is put on the mode that asks first.
+ * chat is put on a mode of [agentId] that is known to ask, and on [NO_MODE] when there is none.
  */
-internal fun offered(ran: SessionControls?, catalog: SessionControls?): SessionControls {
+internal fun offered(agentId: String?, ran: SessionControls?, catalog: SessionControls?): SessionControls {
     if (ran == null) return catalog ?: SessionControls()
-    val modes = catalog?.modes ?: ran.modes?.let { modes ->
-        val asks = modes.availableModes.firstOrNull { it.id == ASKS_FIRST } ?: modes.availableModes.firstOrNull { !isRiskyMode(it.id) }
-        asks?.let { modes.copy(currentModeId = it.id) }
-    }
+    val modes = catalog?.modes ?: ran.modes?.let { it.copy(currentModeId = askingMode(agentId, it.availableModes)?.id ?: NO_MODE) }
     return SessionControls(
         models = if (ran.modelChoices.isEmpty()) catalog?.models else ran.models,
         modes = modes,
@@ -27,7 +29,8 @@ internal fun offered(ran: SessionControls?, catalog: SessionControls?): SessionC
     )
 }
 
-private const val ASKS_FIRST = "default"
+/** Nobody knows the mode the agent starts in: no chip names it, and none is sent. */
+private const val NO_MODE = ""
 
 /** These controls with this launcher's picks over them. A pick the agent does not offer any more is dropped. */
 internal fun SessionControls.with(picks: LaunchPicks): SessionControls {
@@ -46,4 +49,25 @@ internal fun SessionControls.with(picks: LaunchPicks): SessionControls {
 }
 
 /** A mode that never asks is picked anew for every chat. */
-internal fun LaunchPicks.withoutRisk(): LaunchPicks = if (isRiskyMode(modeId)) copy(modeId = null) else this
+internal fun LaunchPicks.withoutRisk(): LaunchPicks = if (isRiskyMode(agentId, modeId)) copy(modeId = null) else this
+
+/**
+ * The mode to set before the first turn, of the one [shown]. One that nobody picked is the agent's
+ * own as this phone knew it last: it is set only when it asks, so an old list cannot loosen a chat.
+ */
+internal fun LaunchPicks.modeToSet(shown: String?): String? =
+    shown?.takeIf { it.isNotEmpty() && (it == modeId || modeReach(agentId, it) == ModeReach.Asks) }
+
+/** What the agent said when it was asked what it offers. */
+internal sealed interface Ask {
+    data object Asking : Ask
+
+    data class Failed(val message: String?) : Ask
+}
+
+/** The model list while the agent is asked for it, and when it did not answer. */
+internal fun ModelPickerState.asking(ask: Ask?): ModelPickerState = when {
+    ask == null || models is ModelListState.Loaded -> this
+    ask is Ask.Failed -> copy(models = ModelListState.Failed("$agentName did not list its models", ask.message))
+    else -> copy(models = ModelListState.Loading())
+}

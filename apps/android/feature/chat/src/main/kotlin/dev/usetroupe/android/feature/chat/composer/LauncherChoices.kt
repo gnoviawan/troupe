@@ -71,17 +71,20 @@ data class LauncherMode(
     val chip: String,
     /** Picking it needs a yes first. */
     val risky: Boolean,
+    /** This app cannot tell whether it asks; it is drawn in the warning colour too. */
+    val unknown: Boolean = false,
 ) {
     companion object {
-        fun of(id: String, name: String, description: String? = null): LauncherMode {
-            val (title, detail, chip) = when (id) {
+        fun of(agentId: String?, id: String, name: String, description: String? = null): LauncherMode {
+            val risky = isRiskyMode(agentId, id)
+            val (title, detail, chip) = when (id.takeIf { !risky || it == "bypassPermissions" }) {
                 "default" -> Triple("Always ask", "Asks before edits and commands", "Ask")
                 "acceptEdits" -> Triple("Accept edits", "Edits on its own, asks before commands", "Accept edits")
                 "plan" -> Triple("Plan mode", "Reads and plans, changes nothing", "Plan")
                 "bypassPermissions" -> Triple("Bypass permissions", "Never asks. For throwaway folders", "Bypass")
-                else -> Triple(name, description, name)
+                else -> Triple(name, if (risky) description ?: "Never asks" else modeDetail(agentId, id, description), name)
             }
-            return LauncherMode(id, title, detail, chip, isRiskyMode(id))
+            return LauncherMode(id, title, detail, chip, risky, unknown = isUnknownMode(agentId, id))
         }
     }
 }
@@ -92,7 +95,7 @@ data class LauncherConnector(val id: String, val name: String, val logoUrl: Stri
 
 /** The modes the picked agent offers; empty when it has none or none is known yet. */
 val ModelPickerState.launcherModes: List<LauncherMode>
-    get() = modeOption?.choices.orEmpty().map { LauncherMode.of(it.value, it.name, it.description) }
+    get() = modeOption?.choices.orEmpty().map { LauncherMode.of(agentId, it.value, it.name, it.description) }
 
 private val ModelPickerState.modeOption: AgentOption.Choice?
     get() = options.filterIsInstance<AgentOption.Choice>().firstOrNull { it.isMode }
