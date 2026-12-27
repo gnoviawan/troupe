@@ -34,7 +34,6 @@ appId: ${APP_ID}
     visible: "(?s).*Replied to:.*What is in this photo.*"
     timeout: 30000
 - assertVisible: "Image"
-- hideKeyboard
 - waitForAnimationToEnd
 - takeScreenshot: sent-photo
 
