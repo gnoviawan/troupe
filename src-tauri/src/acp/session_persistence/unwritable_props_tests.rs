@@ -21,13 +21,22 @@ struct Chat {
     /// From before chats had a project: the first start gives it one.
     no_project: bool,
     events: u64,
+    /// The crash was before the counts of its messages were saved.
+    uncounted: bool,
     /// Its log file is gone. Only for a chat without events, which loses nothing by it.
     no_log: bool,
 }
 
 fn a_chat() -> impl Strategy<Value = Chat> {
-    (any::<bool>(), any::<bool>(), any::<bool>(), 0..4u64, any::<bool>()).prop_map(
-        |(crashed, locked, no_project, events, no_log)| Chat { crashed, locked, no_project, events, no_log: no_log && events == 0 },
+    (any::<bool>(), any::<bool>(), any::<bool>(), 0..4u64, any::<bool>(), any::<bool>()).prop_map(
+        |(crashed, locked, no_project, events, uncounted, no_log)| Chat {
+            crashed,
+            locked,
+            no_project,
+            events,
+            uncounted: uncounted && crashed,
+            no_log: no_log && events == 0,
+        },
     )
 }
 
@@ -75,6 +84,9 @@ async fn left_behind(root: &Path, chats: &[Chat]) -> Vec<(PathBuf, String)> {
         if chat.crashed {
             metadata["status"] = json!("active");
         }
+        if chat.uncounted {
+            (metadata["messageCount"], metadata["lastSeq"]) = (json!(0), json!(0));
+        }
         if chat.no_project {
             metadata.as_object_mut().unwrap().remove("projectId");
         }
@@ -98,6 +110,8 @@ async fn start(store: &Path, chats: &[Chat], left: &[(PathBuf, String)], locked:
         let metadata = host.metadata(&id(at)).unwrap();
         prop_assert_eq!(&metadata.status, &PersistedSessionStatus::Closed);
         prop_assert!(metadata.project_id.is_some(), "chat {} has no project", at);
+        // An empty chat may be thrown away, one with messages never.
+        prop_assert_eq!(metadata.may_have_messages(), chat.events > 0, "the messages of chat {}", at);
         let epoch = metadata.log_epoch.unwrap();
         prop_assert_eq!(&epoch != old, chat.crashed, "the epoch of chat {}", at);
         // As the clients open it, the whole chat and its end, and as they go on in it.

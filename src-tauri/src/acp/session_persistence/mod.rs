@@ -1642,7 +1642,11 @@ impl SessionPersistence {
         // `session_cache`).
         self.remove_catalog_entry(session_id);
         fs::remove_dir_all(&dir)?;
-        self.persist_index().await?;
+        // The session is gone, whether or not the index can say so: the next
+        // start builds it anew.
+        if let Err(error) = self.persist_index().await {
+            log::warn!("[acp-history] could not save the index error={error}");
+        }
         log::info!(
             "[acp-history] host store delete success storage_key={}",
             metadata.storage_key
