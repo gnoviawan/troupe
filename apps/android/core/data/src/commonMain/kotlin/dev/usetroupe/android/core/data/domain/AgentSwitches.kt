@@ -3,6 +3,8 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
+import dev.usetroupe.android.core.data.connectors.LaunchConnectors
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.CommandId
@@ -94,6 +96,8 @@ data class SwitchAttempt(
     val handoffTurn: TurnId,
     val agentId: AgentId? = null,
     val spawned: Boolean = false,
+    /** Chosen once: the host refuses a resent `create_session` whose payload changed. */
+    val connectors: LaunchConnectors? = null,
 )
 
 /** Why a switch cannot run now, with the PWA's sentence (`switchBlockedReason`, `stores/acp-store/helpers.ts`). */
@@ -188,7 +192,14 @@ sealed interface SwitchOutcome {
      * the marker, so reopening the old chat later reconnects to its agent. [handoffError] is a
      * handoff the new chat refused before it went out; that chat then owes it.
      */
-    data class Switched(override val chatId: SessionId, val to: SessionId, val markerSaved: Boolean, val handoffError: String?) : SwitchOutcome
+    data class Switched(
+        override val chatId: SessionId,
+        val to: SessionId,
+        val markerSaved: Boolean,
+        val handoffError: String?,
+        /** The connectors the new agent got, and the ones it cannot use. */
+        val connectors: LaunchConnectors = LaunchConnectors.None,
+    ) : SwitchOutcome
 
     /** The gate was shut at send time: nothing went out. A running turn keeps the switch armed. */
     data class Refused(override val chatId: SessionId, val block: SwitchBlock) : SwitchOutcome
@@ -261,6 +272,8 @@ class AgentSwitches(
     private val scope: CoroutineScope,
     private val handoff: HandoffBuilder,
     private val idFactory: () -> String = ::randomUuid,
+    /** What the new agent starts with; null starts it without connectors. */
+    private val connectors: ConnectorsRepository? = null,
 ) {
     private val states = ConcurrentMap<String, MutableStateFlow<SwitchState>>()
 
@@ -362,7 +375,7 @@ class AgentSwitches(
         if (attempt.agentId == null) {
             val live = if (attempt.spawned) null else agents.agentForConfig(target.configId)
             if (live != null) {
-                attempt = attempt.copy(agentId = live.id)
+                attempt = attempt.copy(agentId = live.id, connectors = connectors?.forLaunch(live.capabilities))
             } else {
                 attempt = attempt.copy(spawned = true)
                 step(SwitchStep.Spawning)
@@ -372,10 +385,11 @@ class AgentSwitches(
                     attempt.spawnCommand,
                 )
                 val spawned = reply.okOrNull() ?: return fail(chat.id, target, attempt, SwitchStep.Spawning, reply, flow)
-                attempt = attempt.copy(agentId = spawned.agentId)
+                attempt = attempt.copy(agentId = spawned.agentId, connectors = connectors?.forLaunch(spawned.capabilities))
             }
         }
         val agentId = checkNotNull(attempt.agentId)
+        val launch = attempt.connectors ?: LaunchConnectors.None
 
         step(SwitchStep.Session)
         val createReply = link.command(
@@ -384,7 +398,7 @@ class AgentSwitches(
                 agentId = agentId,
                 // A quick chat names its folder too, or the host mints a new one (`projects.rs` quick-folder reuse).
                 cwd = chat.cwd.ifBlank { null },
-                mcpServers = emptyList(),
+                mcpServers = launch.servers,
                 ephemeral = false,
                 projectId = chat.projectId,
                 kind = if (chat.quick) ChatActions.KIND_QUICK else null,
@@ -424,7 +438,7 @@ class AgentSwitches(
         markDispatched(next, result)
         flow.value = SwitchState.Idle
         val handoffError = (result as? SubmitResult.Rejected)?.let { it.message ?: it.code ?: "The handoff was not sent." }
-        _outcomes.emit(SwitchOutcome.Switched(chat.id, next, markerSaved, handoffError))
+        _outcomes.emit(SwitchOutcome.Switched(chat.id, next, markerSaved, handoffError, launch))
     }
 
     /** A refusal rolls back; no answer at all waits for a retry with the same ids. */

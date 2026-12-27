@@ -108,7 +108,10 @@ data class AgentsDelta(val event: AgentsWatchEvent, val payload: JsonElement)
 
 /** `store` state and delta (`watch.rs` `StoreWatchState`). */
 @Serializable
-data class StoreWatchState(val exists: Boolean, val value: JsonElement? = null)
+data class StoreWatchState(val exists: Boolean, val value: JsonElement? = null) {
+    // A stored value can hold a connector's secrets.
+    override fun toString(): String = "StoreWatchState(exists=$exists)"
+}
 
 /** A typed watch frame body. */
 sealed interface WatchUpdate {

@@ -11,6 +11,7 @@ import dev.usetroupe.android.core.model.WsEvent
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsReply
 import dev.usetroupe.android.core.model.WsRequest
+import dev.usetroupe.android.core.model.installRequests
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -49,6 +50,13 @@ sealed interface SessionUpdate {
      * truth for every request raised at or before [headSeq].
      */
     data class PendingElicitations(val elicitations: List<SessionEvent.ElicitationRequested>, val headSeq: Long) : SessionUpdate
+
+    /**
+     * The install requests of agents the host still holds for the session, from a `subscribe` reply
+     * (`pending_mcp_installs`). They are live only: no replay carries one, so the list replaces what
+     * was known, and what came while the reply was on its way follows it.
+     */
+    data class PendingInstalls(val installs: List<SessionEvent.InstallRequested>) : SessionUpdate
 
     /**
      * The host answered a subscribe and everything it replayed was sent before this. [permissions]
@@ -343,6 +351,7 @@ internal class SessionRegistry(private val host: LinkHost) {
         )
         entry.liveOnly = false
         entry.pending.value = body.pendingPermissions.orEmpty()
+        body.pendingMcpInstalls?.let { entry.out.trySend(SessionUpdate.PendingInstalls(it.installRequests())) }
         val outcome = goLive(link, entry, syncing)
         body.pendingQuestions?.let { entry.out.trySend(SessionUpdate.PendingQuestions(it, body.headSeq)) }
         body.pendingElicitations?.let { entry.out.trySend(SessionUpdate.PendingElicitations(it, body.headSeq)) }

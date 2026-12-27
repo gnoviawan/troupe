@@ -26,7 +26,10 @@ data class WsRequest(
     val type: WsRequestType,
     val payload: JsonElement = JsonNull,
     val commandId: CommandId? = null,
-)
+) {
+    // Payloads can hold a credential or a connector's secrets.
+    override fun toString(): String = "WsRequest($id, $type, commandId=$commandId)"
+}
 
 /** Any frame the host writes on `/ws` (`frames.rs` `WsServerFrame`). */
 sealed interface WsServerFrame
@@ -46,7 +49,9 @@ sealed interface WsReply : WsServerFrame {
         override val id: String,
         val payload: JsonElement? = null,
         override val visibleAt: Long? = null,
-    ) : WsReply
+    ) : WsReply {
+        override fun toString(): String = "Ok($id, visibleAt=$visibleAt)"
+    }
 
     /** `ok: false`. */
     data class Err(

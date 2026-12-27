@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
+import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.SessionId
@@ -18,6 +20,8 @@ import kotlinx.coroutines.launch
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
  * - [settings] is what the app settings of every device say on this host.
+ * - [connectors] are the MCP servers of this host: the list, the catalog, installs and sign-ins.
+ *   [actions] and [switches] start chats with the ones that are on.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
@@ -49,6 +53,8 @@ class HostDomain(
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)
 
+    private val connectorList = ConnectorsRepository(link, scope, idFactory)
+
     val actions: ChatActions = ChatActions(
         link = link,
         agents = agents,
@@ -61,7 +67,10 @@ class HostDomain(
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,
+        connectors = connectorList,
     )
+
+    val connectors: HostConnectors = HostConnectors(link, scope, connectorList, agents, picker, actions, transcript::settleInstall)
 
     val switches: AgentSwitches = AgentSwitches(
         link = link,
@@ -73,6 +82,7 @@ class HostDomain(
         scope = scope,
         handoff = handoff,
         idFactory = idFactory,
+        connectors = connectorList,
     )
 
     init {
