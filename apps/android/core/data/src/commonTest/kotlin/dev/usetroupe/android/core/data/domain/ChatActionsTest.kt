@@ -467,6 +467,22 @@ class ChatActionsTest : PlatformTest() {
     }
 
     @Test
+    fun `a reopened chat belongs to its agent before the host tells of another change`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(Fixtures.LIST_AGENTS))
+        link.respond(WsRequestType.SpawnAgent, Fixtures.spawn(Fixtures.SPAWN_REPLY_RESUME))
+        link.respond(WsRequestType.ResumeSession, SessionReopenOutcome())
+        val actions = actions(link)
+        runCurrent()
+        link.respond(WsRequestType.ListAgents, Fixtures.agents(ownedAgents()))
+
+        assertEquals(ReopenResult.Reopened(agent, ReopenMethod.Resume), actions.openChat(chatRow(), entry))
+        runCurrent()
+        assertEquals(ReopenResult.AlreadyLive(agent), actions.openChat(chatRow(), entry))
+        assertEquals(1, link.callsOf(WsRequestType.SpawnAgent).size)
+    }
+
+    @Test
     fun `reopening resumes when the agent advertises resume`() = runTest(UnconfinedTestDispatcher()) {
         val link = FakeHostLink()
         link.respond(WsRequestType.ListAgents, emptyList<dev.usetroupe.android.core.model.WsAgentSummary>())

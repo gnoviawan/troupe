@@ -34,6 +34,8 @@ import dev.usetroupe.android.core.net.ws.DeviceIdentity
 import dev.usetroupe.android.core.net.ws.EnrollmentSource
 import dev.usetroupe.android.core.net.ws.HostConnection
 import dev.usetroupe.android.core.net.ws.OkHttpSocketFactory
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.FileDraftStore
 import dev.usetroupe.android.hosts.HostsController
 import dev.usetroupe.android.nav.AppStateStore
 import dev.usetroupe.android.session.AppSessions
@@ -42,6 +44,7 @@ import dev.usetroupe.android.terminal.DataStoreTerminalNotes
 import dev.usetroupe.android.terminal.HostTerminals
 import dev.usetroupe.android.terminal.TerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -134,6 +137,8 @@ class AppContainer(context: Context) : AppGraph {
         cacheFor = { hostId -> ChatCacheTranscriptCache(chatCache, hostId) },
         scope = appScope,
     )
+
+    override val drafts = DraftKeeper(FileDraftStore(File(app.noBackupFilesDir, "drafts")), appScope).also { it.follow(sessions.workspace) }
 
     override val hosts = HostsController(
         repository = hostRepository,

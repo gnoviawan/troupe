@@ -826,6 +826,7 @@ class HostSessionManager(
         /** Requests whose journal entries can be re-sent after a restart: the ledgered mutations (protocol.md §4.4). */
         val JOURNALED: Map<String, WsMethod<*, *>> = listOf(
             WsMethods.SendPrompt,
+            WsMethods.SteerPrompt,
             WsMethods.RespondPermission,
             WsMethods.AnswerQuestion,
             WsMethods.CancelPrompt,

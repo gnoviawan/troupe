@@ -19,6 +19,7 @@ import dev.usetroupe.android.core.model.ToolCallLocation
 import dev.usetroupe.android.core.model.ToolCallStatus
 import dev.usetroupe.android.core.model.ToolKind
 import dev.usetroupe.android.core.model.TurnId
+import dev.usetroupe.android.core.model.UsageCost
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -88,6 +89,8 @@ data class TranscriptModel(
      * `MaterializedSessionPayload.commands`. Null until either says, so "none" and "not heard yet" differ.
      */
     val commands: List<AvailableCommand>? = null,
+    /** The agent's context window as it last reported it; null until it does. */
+    val usage: ContextUsage? = null,
     /** The session this chat continues after an in-chat agent switch (`SessionPayloadMetadata.continuedFrom`). */
     val continuedFrom: SessionId? = null,
     /** Agent-switch markers: this chat's own, then those of the earlier sessions it shows ([earlier]). */
@@ -99,7 +102,7 @@ data class TranscriptModel(
     val canLoadOlder: Boolean
         get() = hasOlder || SwitchChain.nextEarlierStep(this) != null
 
-    /** The transcript split at each user message; items before the first prompt form a leading turn. */
+    /** The transcript split at each user message that opened a turn (a steered one did not); items before the first prompt form a leading turn. */
     val turns: List<Turn>
         get() = turnsOf(items, completedTurns, runState)
 
@@ -143,7 +146,7 @@ data class TranscriptModel(
             }
 
             for (item in items) {
-                if (item is TranscriptItem.UserMessage) {
+                if (item is TranscriptItem.UserMessage && !item.steered) {
                     flush(isLast = false)
                     id = item.turnId
                 }
@@ -200,6 +203,8 @@ sealed interface TranscriptItem {
         val handoffBoundary: Boolean = false,
         /** The skills a wire prompt framed, by name (`DisplayPrompt.skillPaths`). */
         val skillPaths: Map<String, String> = emptyMap(),
+        /** It joined the turn that was running (`user_steer`), so it is never the prompt of a turn. */
+        val steered: Boolean = false,
     ) : TranscriptItem {
         /** Kept, so the same bytes stay one object however often the rows are made again. */
         val attachments: List<SentAttachment> by lazy { sentAttachments(blocks) }
@@ -494,6 +499,12 @@ enum class FormFieldKind {
     /** A kind a newer host sent that this app does not know. */
     Unknown,
 }
+
+/**
+ * The tokens in the agent's context window ([used] of [size]) and what the session cost so far, when
+ * the agent says (`usage_update`).
+ */
+data class ContextUsage(val used: Long, val size: Long, val cost: UsageCost? = null)
 
 /** A status line under the working row. */
 data class Notice(val kind: NoticeKind, val text: String)

@@ -1,0 +1,65 @@
+# V08: "Send now" puts a queued message into the running turn when the agent takes one, and the turn
+# goes on. The fake agent answers it with `[STEERED] <text>` (`_session/steering`).
+# Pass screenshots: steer-queued, steer-sent, steer-reopened.
+appId: ${APP_ID}
+# The next flow gets agents that take no message into a turn.
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/stop
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /agent/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /server/start
+---
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "steer=1"
+- runFlow: common/open-seeded-chat.yaml
+- runFlow:
+    file: common/send.yaml
+    env:
+      PROMPT: "[DURATION:120] V08 long turn"
+- extendedWaitUntil:
+    visible: "Cancel turn"
+    timeout: 30000
+- tapOn: "Message"
+- inputText: "V08 look at the tests too"
+- tapOn: "Queue message"
+- extendedWaitUntil:
+    visible: "Send next now: V08 look at the tests too"
+    timeout: 20000
+- takeScreenshot: steer-queued
+- tapOn: "Send next now: V08 look at the tests too"
+- extendedWaitUntil:
+    visible: "(?s).*\\[STEERED\\] V08 look at the tests too.*"
+    timeout: 30000
+- assertVisible: "V08 look at the tests too"
+- assertNotVisible:
+    text: "V08 look at the tests too"
+    index: 1
+- assertNotVisible: "Send next now: .*"
+- assertNotVisible: "(?s).*CANCELLED after.*"
+- assertVisible: "Cancel turn"
+- takeScreenshot: steer-sent
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
+# The same from the host's history, above what the agent wrote after it.
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- scrollUntilVisible:
+    element: "V08 look at the tests too"
+    direction: UP
+    timeout: 60000
+- assertNotVisible:
+    text: "V08 look at the tests too"
+    index: 1
+- takeScreenshot: steer-reopened

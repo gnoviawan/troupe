@@ -114,6 +114,9 @@ object WsMethods {
 
     val SendPrompt = WsMethod(WsRequestType.SendPrompt, SendPromptPayload.serializer(), SendPromptReplySerializer)
 
+    /** Ledgered with a payload replay (`src-tauri/src/web/command_ledger/class.rs`), so it carries a command id of its own. */
+    val SteerPrompt = WsMethod(WsRequestType.SteerPrompt, SteerPromptPayload.serializer(), SteerPromptReply.serializer())
+
     val CancelPrompt = WsMethod(WsRequestType.CancelPrompt, AgentSessionPayload.serializer(), Empty.serializer())
 
     val StopSubagent = WsMethod(WsRequestType.StopSubagent, StopSubagentPayload.serializer(), StopSubagentReply.serializer())

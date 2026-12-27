@@ -166,6 +166,10 @@ class TranscriptRepository(
     private fun TranscriptModel.withHostActivity(): TranscriptModel =
         TranscriptFold.hostActivity(this, idle = busyChats?.contains(chatId.value) == false)
 
+    /** A chat this phone still holds, open or closed lately, shows [key]. */
+    fun shows(chatId: SessionId, key: String): Boolean =
+        (opened[chatId.value]?.state?.value ?: recent[chatId.value])?.items.orEmpty().any { it.key == key }
+
     /** Every open chat, newest open first; for a UI that re-attaches after a recomposition. */
     fun openChats(): Set<String> = opened.keys.toSet()
 
@@ -264,6 +268,8 @@ class TranscriptRepository(
                     // Only the stream that follows ends this: the page may be older than the newest message.
                     catchingUp = current.catchingUp,
                     commands = history.commands ?: current.commands,
+                    // A history page has no usage: the last report stays until the next one.
+                    usage = current.usage,
                 ),
             )
         }
