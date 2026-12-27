@@ -151,7 +151,10 @@ class DecisionRoomTest {
         val typing = ask.listening == null
         val field = if (typing && (input == null || input.size.height < 24 || !input.whole())) listOf("the input is cut: ${input?.place()}") else emptyList()
         val others = pinned.filter { !it.whole() }.map { "\"${it.words()}\" is cut: ${it.place()}" }
-        return (wanted + field + others).distinct()
+        val covered = pinned.filter { button -> ask.buttons.any { button.words().startsWith(it) } }.flatMap { button ->
+            pinned.filter { it.id != button.id && it.place().deflate(1f).overlaps(button.place()) }.map { "\"${button.words()}\" shares its place with \"${it.words()}\"" }
+        }
+        return (wanted + field + others + covered).distinct()
     }
 
     private fun SemanticsNode.words(): String =

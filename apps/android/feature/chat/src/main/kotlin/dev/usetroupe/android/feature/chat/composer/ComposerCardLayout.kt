@@ -51,8 +51,8 @@ internal class ComposerCardParts(
  * for Send, when Send is not there yet ([sendInLine] is false). The draft's line rises from beside `+`
  * to a row of its own.
  *
- * On a short screen the files and the context leave first, then the draft scrolls down to one line. With
- * no room for the draft and the tools under each other, the open card is the line.
+ * On a short screen the context and the files leave first, then the draft scrolls down to one line, and
+ * with no room for the draft and the tools under each other the open card is the line. The band leaves last.
  */
 @Composable
 internal fun ComposerCardLayout(parts: ComposerCardParts, style: TextStyle, progress: () -> Float, sendInLine: Boolean, modifier: Modifier = Modifier) {
@@ -81,10 +81,11 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
         val (bands, contexts, files, texts, notes) = measurables
         val (adds, chips, mores, microphones, sends) = measurables.drop(5)
 
-        val band = bands.firstOrNull()?.measure(full)
-        val note = notes.firstOrNull()?.measure(full)
+        val room = constraints.maxHeight.coerceAtMost(MAX_ROOM) - row
+        val band = bands.firstOrNull()?.measure(full)?.takeIf { it.height + (notes.firstOrNull()?.minIntrinsicHeight(width) ?: 0) <= room }
+        val note = notes.firstOrNull()?.measure(Constraints(maxWidth = width, maxHeight = (room - (band?.height ?: 0)).coerceAtLeast(0)))
         val fixed = (band?.height ?: 0) + (note?.height ?: 0) + row
-        var spare = constraints.maxHeight.coerceAtMost(MAX_ROOM) - fixed - top - line
+        var spare = room + row - fixed - top - line
         val opens = spare >= 0
         val p = if (opens) progress() else 0f
 
@@ -147,10 +148,9 @@ private class CardPolicy(private val style: TextStyle, private val progress: () 
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicHeight(measurables: List<List<IntrinsicMeasurable>>, width: Int): Int =
-        (measurables[BAND] + measurables[NOTE]).sumOf { it.minIntrinsicHeight(width) } + row
+        measurables[NOTE].sumOf { it.minIntrinsicHeight(width) } + row
 
     private companion object {
-        const val BAND = 0
         const val NOTE = 4
     }
 }

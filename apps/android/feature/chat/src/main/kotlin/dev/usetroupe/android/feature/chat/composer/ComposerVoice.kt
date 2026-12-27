@@ -324,7 +324,11 @@ internal fun VoiceProblemRow(problem: VoiceProblem, voice: VoiceInput, onLanguag
             message,
             style = TroupeTheme.typography.row.copy(fontSize = 14.sp, lineHeight = 19.sp),
             color = TroupeTheme.colors.foreground,
-            modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+            modifier = Modifier
+                .weight(1f)
+                .leastHeight(32.dp)
+                .verticalScroll(rememberScrollState())
+                .semantics { liveRegion = LiveRegionMode.Polite },
         )
         if (action != null) {
             ComposerButton(

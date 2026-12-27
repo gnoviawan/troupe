@@ -42,8 +42,8 @@ internal const val MAX_ROOM = 1 shl 15
 
 /**
  * The one build of a card over the input: [title], [note], [body], which is the only part that
- * scrolls, [more] when the body does not fit, then [buttons]. When height is short the body shrinks
- * to a line, then the note, [more] and the title are left out, in that order. The buttons stay.
+ * scrolls, [more] when the body does not fit, then [buttons]. When height is short the body shrinks,
+ * then the note is left out, then the body, the title and [more], in that order. The buttons stay.
  */
 @Composable
 internal fun DecisionCard(
@@ -88,11 +88,12 @@ private class DecisionCardPolicy(private val bodyMax: Dp) : MultiContentMeasureP
         left -= (title?.height ?: 0) + top
         val cut = mores.isNotEmpty() && body.maxIntrinsicHeight(width) > minOf(bodyMax.roundToPx(), left)
         // Tall enough to tap, so it needs no gap of its own above the buttons.
-        val more = if (cut) mores.single().upTo(MAX_ROOM).takeIf { it.height - buttonGap + leastBody <= left } else null
+        val more = if (cut) mores.single().upTo(MAX_ROOM).takeIf { it.height - buttonGap <= left } else null
         if (more != null) left -= more.height - buttonGap
         val note = if (title == null) null else notes.firstOrNull()?.upTo(MAX_ROOM)?.takeIf { it.height + leastBody <= left }
         left -= note?.height ?: 0
-        val text = body.upTo(minOf(bodyMax.roundToPx(), left))
+        // Less than a line says nothing: [more] opens all of it.
+        val text = body.upTo(if (more != null && left < leastBody) 0 else minOf(bodyMax.roundToPx(), left))
 
         val bottom = more?.height ?: buttonGap
         val height = (title?.height ?: 0) + (note?.height ?: 0) + top + text.height + bottom + answers.height
