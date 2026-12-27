@@ -6,15 +6,19 @@ import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
 import dev.usetroupe.android.core.data.domain.DeleteResult
 import dev.usetroupe.android.core.data.domain.ProjectsState
+import dev.usetroupe.android.core.data.domain.RenameProjectResult
 import dev.usetroupe.android.core.data.domain.RenameResult
 import dev.usetroupe.android.core.data.domain.SetDefaultResult
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeModel
+import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.HostLink
 import dev.usetroupe.android.feature.projects.shell.SearchModel
+import dev.usetroupe.android.feature.projects.shell.SearchUi
 import dev.usetroupe.android.feature.projects.shell.ShellEvent
 import dev.usetroupe.android.feature.projects.shell.ShellReducer
 import dev.usetroupe.android.feature.projects.shell.ShellSheet
@@ -43,6 +47,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Navigation the shell asks for. */
@@ -60,7 +65,7 @@ sealed interface ShellNav {
 
     data object OpenSettings : ShellNav
 
-    /** Settings › Computers, from "Manage computers" in the switch sheet. */
+    /** Settings › Computers, from the gear of the sheet behind the header. */
     data object OpenComputers : ShellNav
 
     data object OpenSearch : ShellNav
@@ -82,10 +87,10 @@ private data class WorkspaceData(
 )
 
 /**
- * The shell: Home's one list across projects, its chips and composer target, the projects and
- * computers sheets, search and the chat actions. Presentation (which sheet is open, the filter,
- * search, the rename draft) is [ShellReducer]'s; data comes from the active host's workspace.
- * Picking a project chip is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
+ * The shell: Home's one list across projects, its composer target, the sheet behind the header,
+ * search and the chat actions. Presentation (which sheet is open, the filter, the rename draft) is
+ * [ShellReducer]'s; data comes from the active host's workspace. The app has one project, so a
+ * filter on a project and the active project are always the same one. Picking it is device-local ([dev.usetroupe.android.session.HostWorkspace.selectProject]):
  * no frame, the connection is untouched.
  *
  * The chat row actions and the host default go to the host. Their words are the PWA's: a refused
@@ -164,7 +169,7 @@ class ShellViewModel(
             val current = listed?.takeIf { starting == null || it.title.isNotBlank() } ?: starting
             val agent = ShellMapping.agent(current, entries)
             val hostEntries = rows.map(ShellMapping::hostEntry)
-            val projectEntries = ShellMapping.projects(projects, chats)
+            val projectEntries = ShellMapping.projects(projects)
             val filter = ui.filter.takeIf { f ->
                 f !is ChatFilter.Project || projectEntries.any { it.id == f.id && !it.archived }
             } ?: ChatFilter.All
@@ -194,11 +199,35 @@ class ShellViewModel(
         ui.copy(
             nowMs = nowMs,
             home = HomeModel.build(ui.chats, ui.projects, ui.filter, ui.loaded, nowMs),
-            searchResults = SearchModel.build(ui.chats, ui.projects, ui.search, ui.host?.name, nowMs),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ShellUiState())
 
+    private val asked = MutableStateFlow(SearchUi())
+
+    /** The search page. Apart from [state], so a letter typed here does not lay out Home again. */
+    val search: StateFlow<SearchUi> = combine(state, asked) { ui, asked ->
+        asked.copy(rows = SearchModel.build(ui.chats, asked.query, asked.filter, ui.nowMs), loaded = ui.loaded)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchUi())
+
+    /** The uncommitted lines of each project that has some, by its id. The computer reads them while this is collected. */
+    val projectChanges: StateFlow<Map<String, DiffStat>> = sessions.workspace.flatMapLatest { ws ->
+        if (ws == null) return@flatMapLatest flowOf(emptyMap())
+        ws.projects
+            .map { all -> all.projects.filterNot { it.archived }.mapNotNull { p -> p.path?.let { p.id.value to it } } }
+            .distinctUntilChanged()
+            .flatMapLatest { folders ->
+                if (folders.isEmpty()) return@flatMapLatest flowOf(emptyMap())
+                combine(folders.map { (id, path) -> ws.changesIn(path).map { id to it } }) { all ->
+                    all.mapNotNull { (id, stat) -> stat?.takeIf { it.added + it.removed > 0 }?.let { id to DiffStat(it.added, it.removed) } }.toMap()
+                }
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(), emptyMap())
+
     init {
+        viewModelScope.launch {
+            val saved = lastPlace.homeView()
+            HomeView.entries.firstOrNull { it.name == saved }?.let { view -> presentation.update { it.copy(homeView = view) } }
+        }
         // Process death: re-select the project the user last had, once per host workspace.
         viewModelScope.launch {
             sessions.workspace.collect { workspace ->
@@ -228,7 +257,7 @@ class ShellViewModel(
                 filter = next.filter,
                 sheet = next.sheet,
                 confirm = next.confirm,
-                search = next.search,
+                homeView = next.homeView,
                 announcement = next.announcement,
                 toast = next.toast,
             )
@@ -248,15 +277,11 @@ class ShellViewModel(
             ShellEvent.ConfirmDeleteChat -> before.confirm?.chatId?.let(::delete)
             is ShellEvent.SetProjectDefault -> setDefault(event.projectId, before)
             is ShellEvent.SelectChat -> _nav.tryEmit(ShellNav.OpenChat(event.chatId))
-            // The Computers page replaced the old picker overlay: the switch sheet closes and the page opens.
             ShellEvent.OpenManageComputers -> _nav.tryEmit(ShellNav.OpenComputers)
-            is ShellEvent.SetFilter -> (event.filter as? ChatFilter.Project)?.let { picked ->
-                workspace?.selectProject(ProjectId(picked.id))
-                viewModelScope.launch {
-                    val place = lastPlace.load()
-                    lastPlace.save(place.copy(hostId = workspace?.hostId ?: place.hostId, projectId = picked.id))
-                }
-            }
+            is ShellEvent.SetFilter -> (event.filter as? ChatFilter.Project)?.let { select(it.id) }
+            is ShellEvent.UseProject -> select(event.projectId)
+            is ShellEvent.SetHomeView -> viewModelScope.launch { lastPlace.saveHomeView(event.view.name) }
+            ShellEvent.CommitRenameProject -> (before.sheet as? ShellSheet.Scope)?.let { renameProject(it, before) }
             is ShellEvent.StartFromStarter -> _nav.tryEmit(ShellNav.NewChat(before.composerTarget.projectId, event.text))
             ShellEvent.CopyChatReference -> {
                 val chatId = actions?.chatId ?: onScreen.value
@@ -272,13 +297,53 @@ class ShellViewModel(
             ShellEvent.ReloadChat -> _nav.tryEmit(ShellNav.ReloadChat)
             ShellEvent.OpenTerminalHere -> {
                 val cwd = onScreen.value?.let { id -> workspace?.chats?.value?.firstOrNull { it.id.value == id }?.cwd }
-                _nav.tryEmit(ShellNav.OpenTerminal(cwd))
+                inProjectOfChat(before, ShellNav.OpenTerminal(cwd))
             }
-            ShellEvent.OpenFiles -> _nav.tryEmit(ShellNav.OpenFiles)
+            ShellEvent.OpenFiles -> inProjectOfChat(before, ShellNav.OpenFiles)
             ShellEvent.AddHost -> _nav.tryEmit(ShellNav.AddHost)
             ShellEvent.OpenSettings -> _nav.tryEmit(ShellNav.OpenSettings)
-            ShellEvent.OpenSearch -> _nav.tryEmit(ShellNav.OpenSearch)
+            ShellEvent.OpenSearch -> {
+                asked.value = SearchUi()
+                _nav.tryEmit(ShellNav.OpenSearch)
+            }
+            is ShellEvent.SetSearch -> asked.update { it.copy(query = event.query) }
+            is ShellEvent.SetSearchFilter -> asked.update { it.copy(filter = event.filter) }
             else -> Unit
+        }
+    }
+
+    private fun select(projectId: String) {
+        val workspace = sessions.workspace.value ?: return
+        workspace.selectProject(ProjectId(projectId))
+        viewModelScope.launch { lastPlace.save(lastPlace.load().copy(hostId = workspace.hostId, projectId = projectId)) }
+    }
+
+    /** Goes to a tab that shows one project, which has to be the one of the chat on screen. */
+    private fun inProjectOfChat(before: ShellUiState, nav: ShellNav) {
+        val chatId = onScreen.value
+        val project = before.chats.firstOrNull { it.id == chatId }?.projectId?.takeIf { id -> before.projects.any { it.id == id } }
+        if (project == null || project == before.project?.id) {
+            _nav.tryEmit(nav)
+            return
+        }
+        onEvent(ShellEvent.UseProject(project))
+        viewModelScope.launch {
+            state.first { it.project?.id == project }
+            _nav.emit(nav)
+        }
+    }
+
+    private fun renameProject(sheet: ShellSheet.Scope, before: ShellUiState) {
+        val workspace = sessions.workspace.value ?: return
+        val project = before.projects.firstOrNull { it.id == sheet.actionsFor } ?: return
+        val name = sheet.renameDraft?.trim().orEmpty()
+        if (name.isEmpty() || name == project.name) return
+        if (currentLink() !is LinkState.Connected) {
+            toast(PROJECT_RENAME_FAILED, error = true)
+            return
+        }
+        viewModelScope.launch {
+            if (workspace.renameProject(ProjectId(project.id), name) is RenameProjectResult.Failed) toast(PROJECT_RENAME_FAILED, error = true)
         }
     }
 
@@ -371,6 +436,8 @@ class ShellViewModel(
     companion object {
         /** `lib/chat-rename.ts`. */
         const val RENAME_FAILED: String = "Could not rename the chat. Try again."
+
+        const val PROJECT_RENAME_FAILED: String = "Could not rename the project. Try again."
 
         /** `components/chat/delete-conversation.ts`. */
         const val DELETE_FAILED: String = "Could not delete that chat. Try again."

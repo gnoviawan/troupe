@@ -3,7 +3,6 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.ChatActivity
 import dev.usetroupe.android.core.data.domain.ChatSummary
 import dev.usetroupe.android.core.data.domain.ComposerAgentEntry
-import dev.usetroupe.android.core.data.domain.Project
 import dev.usetroupe.android.core.data.domain.ProjectsState
 import dev.usetroupe.android.core.data.host.SavedHost
 import dev.usetroupe.android.core.model.PersistedSessionStatus
@@ -35,24 +34,17 @@ object ShellMapping {
     fun color(token: String): ProjectColor =
         ProjectColor.entries.firstOrNull { it.name.equals(token.trim(), ignoreCase = true) } ?: ProjectColor.Blue
 
-    fun project(project: Project, activeId: String?, chats: List<ChatSummary> = emptyList()): ProjectEntry {
-        val own = chats.filter { !it.archived && !it.quick && !it.legacy && it.projectId == project.id }
-        return ProjectEntry(
+    fun projects(state: ProjectsState): List<ProjectEntry> = state.projects.map { project ->
+        ProjectEntry(
             id = project.id.value,
             name = project.name,
             color = color(project.color),
-            isCurrent = project.id.value == activeId,
+            isCurrent = project.id == state.activeProjectId,
             isDefault = project.isDefault,
             archived = project.archived,
             hasPath = project.path != null,
-            chatCount = own.size,
-            workingCount = own.count { status(it) == RowStatus.Working },
-            needsYouCount = own.count { it.needsYou },
         )
     }
-
-    fun projects(state: ProjectsState, chats: List<ChatSummary> = emptyList()): List<ProjectEntry> =
-        state.projects.map { project(it, state.activeProjectId?.value, chats) }
 
     /**
      * A row's one status (`chat_activity`, `watch.rs` `ChatActivityRecord`): needs you beats busy,
@@ -98,6 +90,8 @@ object ShellMapping {
                 agentName = agent?.name,
                 agentLogo = agent?.let(ChatMapping::logo),
                 open = chat.id.value == onScreenChatId,
+                branch = chat.worktreeBranch,
+                model = chat.modelName ?: chat.modelId,
                 archived = chat.archived,
                 canRename = canWrite && !chat.legacy,
                 canDelete = canWrite,
@@ -135,7 +129,7 @@ object ShellMapping {
     fun agent(onScreen: ChatSummary?, entries: List<ComposerAgentEntry>): ComposerAgentEntry? =
         onScreen?.agentConfigId?.let { id -> entries.firstOrNull { it.configId == id } }
 
-    /** Where Home's composer starts a chat: the picked project, a quick chat, or the active project. */
+    /** Where Home's composer starts a chat: the picked project, a quick chat, or on all chats the active project. */
     fun composerTarget(filter: ChatFilter, state: ProjectsState): ComposerTarget {
         val startable = state.projects.filter { it.canStartChats }
         val project = when (filter) {

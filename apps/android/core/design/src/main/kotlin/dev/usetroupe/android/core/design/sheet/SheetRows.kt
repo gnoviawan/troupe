@@ -3,7 +3,7 @@ package dev.usetroupe.android.core.design.sheet
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -206,6 +206,7 @@ private fun rowSizes(inGroup: Boolean): RowSizes {
  * @param danger the row deletes: words and icon in `destructive`
  * @param reason why the row is not [enabled], in place of [subtitle]. A row that is off says why
  * @param end a control of its own after the value: a `TroupeSwitch`, a small button
+ * @param onLongClickLabel what a long press does, for a screen reader ("Project actions")
  */
 @Composable
 fun SheetRow(
@@ -222,6 +223,8 @@ fun SheetRow(
     danger: Boolean = false,
     reason: String? = null,
     end: (@Composable () -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null,
 ) {
     val inGroup = LocalInSheetGroup.current
@@ -230,11 +233,13 @@ fun SheetRow(
         Modifier
     } else {
         Modifier
-            .clickable(
+            .combinedClickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,
                 role = Role.Button,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
                 onClick = onClick,
             )
             .then(if (selected == null) Modifier else Modifier.semantics { this.selected = selected })

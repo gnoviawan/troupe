@@ -112,7 +112,7 @@ internal fun CoroutineScope.collectHosts(app: NavScope) {
                 HostsNav.BackToShell -> app.nav.startOver()
                 HostsNav.Paired -> app.nav.showPaired()
                 HostsNav.AddAnother -> app.nav.edit(BackStack::addAnother)
-                HostsNav.SwitchComputer -> app.vms.shell.onEvent(ShellEvent.OpenComputers)
+                HostsNav.SwitchComputer -> app.vms.shell.onEvent(ShellEvent.OpenScope(app.nav.tabs.current))
             }
         }
     }

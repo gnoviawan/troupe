@@ -90,7 +90,7 @@ fun ShellUiState.scope(tab: Tab): ScopeUi {
         title = when {
             shown != null -> shown.name
             tab != Tab.Chats -> HomeChat.NO_PROJECT
-            filter == ChatFilter.Quick -> SearchModel.QUICK_CHATS
+            filter == ChatFilter.Quick -> ShellTitles.QUICK_CHATS
             else -> ShellTitles.ALL_CHATS
         },
         computer = host?.name,

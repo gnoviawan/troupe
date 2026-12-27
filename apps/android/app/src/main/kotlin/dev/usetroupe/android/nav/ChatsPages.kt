@@ -99,8 +99,8 @@ internal fun ChatsPage(app: NavScope, route: ChatsRoute) {
         is ChatsRoute.Chat, is ChatsRoute.Starting -> ChatScreenPane(app)
         is ChatsRoute.Launcher -> LauncherPane(app.vms.launcher, route.projectId)
         ChatsRoute.Search -> {
-            val shell by app.vms.shell.state.collectAsStateWithLifecycle()
-            SearchScreen(shell, app.onShell, onBack = app.nav::pop)
+            val search by app.vms.shell.search.collectAsStateWithLifecycle()
+            SearchScreen(search, app.onShell, onBack = app.nav::pop)
         }
         is ChatsRoute.Subagent -> SubagentPane(app.vms.chat, route, onBack = app.nav::pop)
         is ChatsRoute.Diff -> DiffPane(app.vms.chat, route) { event ->
@@ -215,9 +215,9 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
     val settings by app.vms.settings.state.collectAsStateWithLifecycle()
     val onLauncher: (LauncherEvent) -> Unit = { event ->
         app.vms.launcher.onEvent(event)
-        // Home's filter chips say where a new chat goes, so a project picked from `@` moves them too.
+        // The header and the composer name the same project, unless Home shows all chats.
         if (event is LauncherEvent.PickProject) {
-            app.onShell(ShellEvent.SetFilter(event.projectId?.let(ChatFilter::Project) ?: ChatFilter.Quick))
+            app.onShell(event.projectId?.let(ShellEvent::UseProject) ?: ShellEvent.SetFilter(ChatFilter.Quick))
         }
     }
     Box(Modifier.fillMaxSize()) {
