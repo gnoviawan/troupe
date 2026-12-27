@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 110, tested 37, todo 713.
+Progress on rows that aren't skipped: no property 3, partial 111, tested 37, todo 712.
 
 ## Rows
 
@@ -308,7 +308,7 @@ Progress on rows that aren't skipped: no property 3, partial 110, tested 37, tod
 | `fd3aec5cb` | 2026-11-19 | #1913 | remote | in scope | todo |  |  | fix(remote): accept the OWNER RIGHTS ACE the token file is created with (#1913) |
 | `104308a8f` | 2026-11-18 | #1910 | mobile | needs Rune check | todo |  |  | fix(mobile): stop stray Enter confirms and clear select mode on unmount (#1910) |
 | `f7f7549cc` | 2026-11-18 | #1901 | mobile | needs review | todo |  |  | fix(mobile): phone responsiveness audit and touch patterns (#1901) |
-| `33f070e9c` | 2026-11-18 | #1892 | terminal | in scope | todo |  |  | fix(terminal): complete command names and quoted paths in the bash command editor (#1892) |
+| `33f070e9c` | 2026-11-18 | #1892 | terminal | in scope | partial | For any candidate, and any quoting typed up to anywhere in it, real bash reads the completed word as one argument that is the candidate, with history, brace, tilde and file name expansion on (tested). The host's completion scripts and zsh are in example tests only. | `bash_reads_a_completed_word_as_the_candidate` in `apps/rune/crates/model/src/terminal/words_bash_props_tests.rs` | fix(terminal): complete command names and quoted paths in the bash command editor (#1892) |
 | `90f36a37b` | 2026-11-18 | #1897 | automation | needs Rune check | todo |  |  | fix(automation): keep canvas undo and redo shortcuts working after add-step and redo (#1897) |
 | `8fbd5f424` | 2026-11-17 | #1896 | remote | in scope | todo |  |  | fix(remote): find cloudflared in Homebrew dirs when the app starts from the Dock (#1896) |
 | `2548d092f` | 2026-11-17 | #1891 | terminal | needs Rune check | todo |  |  | fix(terminal): bring the command editor back after a fullscreen program exits (#1891) |
