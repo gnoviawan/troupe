@@ -377,10 +377,15 @@ sealed interface SessionEvent {
     }
 
     /** An event type this model does not cover; the payload is kept verbatim. */
-    data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent
+    data class Unknown(override val type: WsEventType, val payload: JsonElement) : SessionEvent {
+        override fun toString(): String = "Unknown($type)"
+    }
 
     /** A covered event type whose payload does not decode; kept so the stream never fails on it. */
-    data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent
+    data class Malformed(override val type: WsEventType, val payload: JsonElement, val reason: String) : SessionEvent {
+        // [reason] quotes the payload.
+        override fun toString(): String = "Malformed($type)"
+    }
 }
 
 /**

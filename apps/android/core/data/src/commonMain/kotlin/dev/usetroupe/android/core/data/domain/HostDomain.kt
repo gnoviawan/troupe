@@ -4,8 +4,11 @@ import dev.usetroupe.android.core.data.connectors.ConnectorsRepository
 import dev.usetroupe.android.core.data.connectors.HostConnectors
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
+import dev.usetroupe.android.core.model.SessionEvent
 import dev.usetroupe.android.core.model.SessionId
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 /**
@@ -26,9 +29,10 @@ import kotlinx.coroutines.launch
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
- * released by the transcript's turn ends, and an answered question leaves the transcript through
- * the actions, and an open chat stops working when the chat list's activity watch says so. Doing
- * that here keeps the classes independently testable.
+ * released by the transcript's turn ends, an answered question leaves the transcript through the
+ * actions, an open chat stops working when the chat list's activity watch says so, and the
+ * connector list is read again when the agent of an open chat installed one. Doing that here keeps
+ * the classes independently testable.
  */
 class HostDomain(
     link: HostLink,
@@ -88,6 +92,9 @@ class HostDomain(
     init {
         scope.launch {
             transcript.liveEvents.collect { event -> picker.apply(event.event) }
+        }
+        scope.launch {
+            transcript.liveEvents.filter { it.event is SessionEvent.ConnectorsChanged }.conflate().collect { connectorList.refresh() }
         }
         scope.launch { chats.busyChats.collect(transcript::onHostActivity) }
     }

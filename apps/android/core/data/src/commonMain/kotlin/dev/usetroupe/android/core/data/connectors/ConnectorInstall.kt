@@ -4,7 +4,6 @@ import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.domain.HostLink
 import dev.usetroupe.android.core.data.domain.failureLabel
 import dev.usetroupe.android.core.data.domain.okOrNull
-import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.model.CatalogItem
 import dev.usetroupe.android.core.model.CatalogReason
@@ -124,7 +123,6 @@ class ConnectorInstall(
     private val link: HostLink,
     private val connectors: ConnectorsRepository,
     private val scope: CoroutineScope,
-    private val idFactory: () -> String = ::randomUuid,
 ) {
     private val _state = MutableStateFlow<InstallState>(InstallState.Idle)
     val state: StateFlow<InstallState> = _state.asStateFlow()
@@ -228,15 +226,13 @@ class ConnectorInstall(
         }
     }
 
-    private suspend fun save(target: InstallTarget, approved: InstallCommitReply): InstallState {
-        val id = idFactory()
-        return when (val saved = connectors.add { taken -> approved.connector(id, taken) }) {
+    private suspend fun save(target: InstallTarget, approved: InstallCommitReply): InstallState =
+        when (val saved = connectors.install(target, approved::connector)) {
             is ConnectorSave.Saved -> saved.connector?.let { InstallState.Done(target, it) }
                 ?: InstallState.Failed(target, InstallFailure.Save(null))
             ConnectorSave.Gone -> InstallState.Failed(target, InstallFailure.Save(null))
             is ConnectorSave.Failed -> InstallState.Failed(target, InstallFailure.Save(saved.message))
         }
-    }
 
     private fun fail(from: InstallState.For, failure: InstallFailure) {
         _state.compareAndSet(from, InstallState.Failed(from.target, failure))

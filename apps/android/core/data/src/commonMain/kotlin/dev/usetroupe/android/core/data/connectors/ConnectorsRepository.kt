@@ -19,7 +19,9 @@ import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsErrorCode
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -68,12 +70,16 @@ sealed interface ConnectorRemoval {
  *
  * A change shows at once and is written over a fresh read with its revision. The whole list is one
  * field to the host: when another device wrote in between, the host keeps that list and still
- * answers ok (`src-tauri/src/store/lww.rs`). So every reply is read back, and a change that is not
- * in it is applied again over what the host kept.
+ * answers ok (`src-tauri/src/web/store/lww.rs`). So every reply is read back, and a change that is
+ * not in it is applied again over what the host kept. A change runs in the host's scope, so leaving
+ * the screen does not lose it.
+ *
+ * The watch does not tell everything: a connector the host saves itself, for an agent that asked to
+ * install it, comes without a frame. So [refresh] reads the list again.
  */
 class ConnectorsRepository(
     private val link: HostLink,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     private val idFactory: () -> String = ::randomUuid,
 ) {
     private val _state = MutableStateFlow<ConnectorsState>(ConnectorsState.Loading)
@@ -82,6 +88,12 @@ class ConnectorsRepository(
     /** The list as the host last sent it, and the change on its way there. */
     private var host: StoredConnectors? = null
     private var pending: ConnectorChange? = null
+
+    /**
+     * What the last add was about and the id it got, until the list has it for sure. When the answer
+     * got lost the entry may be there, so the same add made again goes by the same id.
+     */
+    private var unanswered: Pair<Any, String>? = null
 
     val state: StateFlow<ConnectorsState> = _state.asStateFlow()
 
@@ -98,9 +110,12 @@ class ConnectorsRepository(
     /** Turns [id] on or off for every chat that starts from now on. */
     suspend fun setEnabled(id: String, on: Boolean): ConnectorSave = save(id, ConnectorChanges.edit(id) { it.withEnabled(on) })
 
-    /** Adds a connector that is on. [name] is checked by the screen ([nameTaken]); a blank one is refused. */
+    /**
+     * Adds a connector that is on. [name] is checked by the screen ([nameTaken]); a blank one is
+     * refused. After a [ConnectorSave.Failed] the same add can be made again: it stays one entry.
+     */
     suspend fun add(name: String, launch: ConnectorLaunch): ConnectorSave {
-        val connector = Connector.create(idFactory(), name.trim(), launch) ?: return INVALID
+        val connector = Connector.create(idFor(name.trim() to launch), name.trim(), launch) ?: return INVALID
         return save(connector.id, ConnectorChanges.put(connector))
     }
 
@@ -132,23 +147,35 @@ class ConnectorsRepository(
     fun nameTaken(name: String, except: String? = null): Boolean =
         (state.value as? ConnectorsState.Ready)?.connectors.orEmpty().any { it.id != except && it.name == name.trim() }
 
-    internal suspend fun add(connector: (taken: Set<String>) -> Connector?): ConnectorSave {
-        val current = readStored() ?: return ConnectorSave.Failed(null, UNREADABLE)
-        val entry = connector(current.connectors.mapTo(HashSet()) { it.name }) ?: return INVALID
-        return save(entry.id, ConnectorChanges.put(entry))
+    /** Adds what an approved install of [target] gave. Made again after a lost answer it takes the place of the first. */
+    internal suspend fun install(target: InstallTarget, entry: (id: String, taken: Set<String>) -> Connector?): ConnectorSave {
+        val id = idFor(target)
+        return save(id, ConnectorChanges.set(id) { taken -> entry(id, taken) })
+    }
+
+    private fun idFor(added: Any): String =
+        unanswered?.takeIf { it.first == added }?.second ?: idFactory().also { unanswered = added to it }
+
+    /** Reads the list again, after a change that is on its way. Without an answer the list stays as the watch told it. */
+    suspend fun refresh() {
+        writes.withLock { read().okOrNull()?.let { show(StoredConnectors.parse(it.value)) } }
     }
 
     /**
-     * What a chat on an agent with [capabilities] starts with now. It never fails: when the list
-     * cannot be read the chat starts without connectors, and [LaunchConnectors.listUnread] says so.
+     * What a chat on an agent with [capabilities] starts with now, from a fresh read. It never
+     * fails: without an answer it is the list the watch told, and when there is none either the chat
+     * starts without connectors and [LaunchConnectors.listUnread] says so.
      */
     suspend fun forLaunch(capabilities: AgentCapabilities?): LaunchConnectors {
-        val list = (host ?: readStored())?.let { stored -> pending?.invoke(stored.data)?.let(stored::with) ?: stored }
-        return if (list == null) LaunchConnectors.Unread else selectConnectors(list.connectors, capabilities)
+        refresh()
+        return host?.let { selectConnectors(it.connectors, capabilities) } ?: LaunchConnectors.Unread
     }
 
     private suspend fun save(id: String, change: ConnectorChange): ConnectorSave = when (val written = write(change)) {
-        is Write.Landed -> ConnectorSave.Saved(written.list.connectors.firstOrNull { it.id == id })
+        is Write.Landed -> {
+            if (unanswered?.second == id) unanswered = null
+            ConnectorSave.Saved(written.list.connectors.firstOrNull { it.id == id })
+        }
         Write.Gone -> ConnectorSave.Gone
         is Write.Failed -> ConnectorSave.Failed(written.code, written.message)
     }
@@ -161,24 +188,22 @@ class ConnectorsRepository(
         data class Failed(val code: String?, val message: String?) : Write
     }
 
-    private suspend fun write(change: ConnectorChange): Write = writes.withLock {
-        pending = change
-        publish()
-        try {
-            writeOver(change).also { if (it is Write.Landed) host = it.list }
-        } finally {
-            pending = null
+    private suspend fun write(change: ConnectorChange): Write = scope.async {
+        writes.withLock {
+            pending = change
             publish()
+            try {
+                writeOver(change).also { if (it is Write.Landed) host = it.list }
+            } finally {
+                pending = null
+                publish()
+            }
         }
-    }
+    }.await()
 
     private suspend fun writeOver(change: ConnectorChange): Write {
-        val read = link.request(WsMethods.StoreRead, StoreReadPayload(CONNECTORS_STORE_KEY))
-        val stored = read.okOrNull() ?: ABSENT.takeIf { read.errOrNull()?.code == WsErrorCode.NotFound }
-        if (stored == null) {
-            DataLog.warn("store_read $CONNECTORS_STORE_KEY failed: ${read.failureLabel()}")
-            return Write.Failed(read.errOrNull()?.code?.value, read.failureText())
-        }
+        val read = read()
+        val stored = read.okOrNull() ?: return Write.Failed(read.errOrNull()?.code?.value, read.failureText())
         var list = StoredConnectors.parse(stored.value) ?: return Write.Failed(null, UNREADABLE)
         var revision = stored.revision
         repeat(ATTEMPTS) {
@@ -201,12 +226,11 @@ class ConnectorsRepository(
         return Write.Failed(null, "Another device is changing the connectors. Try again.")
     }
 
-    private suspend fun readStored(): StoredConnectors? {
+    private suspend fun read(): WsResult<StoreReadReply> {
         val read = link.request(WsMethods.StoreRead, StoreReadPayload(CONNECTORS_STORE_KEY))
-        if (read.errOrNull()?.code == WsErrorCode.NotFound) return StoredConnectors.Empty
-        val stored = read.okOrNull()
-        if (stored == null) DataLog.warn("store_read $CONNECTORS_STORE_KEY failed: ${read.failureLabel()}")
-        return stored?.let { StoredConnectors.parse(it.value) }
+        if (read.errOrNull()?.code == WsErrorCode.NotFound) return WsResult.Ok(ABSENT)
+        if (read.okOrNull() == null) DataLog.warn("store_read $CONNECTORS_STORE_KEY failed: ${read.failureLabel()}")
+        return read
     }
 
     private fun show(list: StoredConnectors?) {

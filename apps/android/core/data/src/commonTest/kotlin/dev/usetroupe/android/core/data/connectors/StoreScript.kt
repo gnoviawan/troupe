@@ -16,7 +16,7 @@ import dev.usetroupe.android.core.net.ws.WsResult
 import kotlinx.serialization.json.JsonElement
 
 /**
- * The host's shared store for the connector list, as `src-tauri/src/store/lww.rs` keeps it: the whole
+ * The host's shared store for the connector list, as `src-tauri/src/web/store/lww.rs` keeps it: the whole
  * list is one field, so a write over an old revision changes nothing and still answers ok, with the
  * value it kept. [others] are lists other devices write right before the next writes of this phone,
  * and the answers to the next [lostAnswers] writes never arrive.

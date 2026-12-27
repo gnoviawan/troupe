@@ -139,10 +139,15 @@ sealed interface WatchUpdate {
     data object Resync : WatchUpdate
 
     /** A watch this model does not cover, kept verbatim. */
-    data class Unknown(val watch: WsWatchName, val body: JsonElement) : WatchUpdate
+    data class Unknown(val watch: WsWatchName, val body: JsonElement) : WatchUpdate {
+        override fun toString(): String = "Unknown($watch)"
+    }
 
     /** A covered watch whose body does not decode. */
-    data class Malformed(val watch: WsWatchName, val body: JsonElement, val reason: String) : WatchUpdate
+    data class Malformed(val watch: WsWatchName, val body: JsonElement, val reason: String) : WatchUpdate {
+        // [reason] quotes the body.
+        override fun toString(): String = "Malformed($watch)"
+    }
 }
 
 /** One terminal of the `terminals` watch (`watch.rs` `WsTerminalSetEntry`). It never carries a claim. */

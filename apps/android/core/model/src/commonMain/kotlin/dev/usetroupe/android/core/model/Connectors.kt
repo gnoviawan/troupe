@@ -84,9 +84,15 @@ class Connector private constructor(
 
     fun withEnabled(on: Boolean): Connector = checkNotNull(parse(JsonObject(raw + ("enabled" to JsonPrimitive(on)))))
 
-    /** This entry with another [name] and [launch]. Fields of the other transport go; unknown fields stay. */
-    fun edited(name: String, launch: ConnectorLaunch): Connector =
-        checkNotNull(parse(JsonObject((raw - LAUNCH_FIELDS) + ("name" to JsonPrimitive(name)) + launch.fields())))
+    /**
+     * This entry with another [name] and [launch]. Fields of the other transport go; unknown fields
+     * stay. The catalog mark says that somebody reviewed what it starts, so it goes with any change
+     * of that; another name or another key keeps it (`McpServerDialog.tsx` `commitEdit`).
+     */
+    fun edited(name: String, launch: ConnectorLaunch): Connector {
+        val dropped = if (launch.startsLike(this.launch)) LAUNCH_FIELDS else LAUNCH_FIELDS + "catalog"
+        return checkNotNull(parse(JsonObject((raw - dropped) + ("name" to JsonPrimitive(name)) + launch.fields())))
+    }
 
     /**
      * The server as `create_session`, `load_session` and `resume_session` carry it
@@ -147,6 +153,17 @@ class Connector private constructor(
                 catalog?.let { put("catalog", it) }
             },
         )
+    }
+}
+
+/** Whether both start the same server, whatever the values of variables and headers (`acp-mcp-persistence.ts` `sameLaunch`). */
+private fun ConnectorLaunch.startsLike(other: ConnectorLaunch): Boolean = withoutValues() == other.withoutValues()
+
+private fun ConnectorLaunch.withoutValues(): ConnectorLaunch {
+    fun List<ConnectorValue>.names() = map { it.copy(value = "") }
+    return when (this) {
+        is ConnectorLaunch.Command -> copy(env = env.names())
+        is ConnectorLaunch.Remote -> copy(headers = headers.names())
     }
 }
 

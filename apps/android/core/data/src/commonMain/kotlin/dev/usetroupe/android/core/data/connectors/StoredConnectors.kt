@@ -55,6 +55,13 @@ internal object ConnectorChanges {
         if (list.any { idOf(it) == connector.id }) list else list.toMutableList().apply { add(index.coerceIn(0, size), connector.stored()) }
     }
 
+    /** The one entry with [id], made by [entry] from the names the others have: added, or in the place of the one that is there. */
+    fun set(id: String, entry: (taken: Set<String>) -> Connector?): ConnectorChange = { list ->
+        val at = list.indexOfFirst { idOf(it) == id }
+        val taken = list.filterIndexed { index, _ -> index != at }.mapNotNull(Connector::parse).mapTo(HashSet()) { it.name }
+        entry(taken)?.stored()?.let { made -> if (at < 0) list + made else list.toMutableList().apply { this[at] = made } }
+    }
+
     fun remove(id: String): ConnectorChange = { list -> list.filterNot { idOf(it) == id } }
 
     fun edit(id: String, change: (Connector) -> Connector): ConnectorChange = { list ->
