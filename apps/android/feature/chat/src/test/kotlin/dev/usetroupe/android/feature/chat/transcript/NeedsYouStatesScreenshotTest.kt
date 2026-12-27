@@ -1,5 +1,6 @@
 package dev.usetroupe.android.feature.chat.transcript
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -118,6 +119,7 @@ class NeedsYouStatesScreenshotTest {
         screen(true, ComposerFakes.elicitationForm)
         composeRule.onNodeWithTag("elicitation-card").assertIsDisplayed()
         composeRule.onNodeWithText("Personal access token").assertIsDisplayed()
+        SystemClock.sleep(500)
         composeRule.onNodeWithText("Save").performClick()
         composeRule.onNodeWithText("Skip").performClick()
         assertEquals(
@@ -219,7 +221,8 @@ class NeedsYouStatesScreenshotTest {
         composeRule.onNodeWithText("1 of 2").assertIsDisplayed()
         composeRule.onNodeWithText("Recommended").assertIsDisplayed()
         composeRule.onNodeWithText("Answer in my own words").assertIsDisplayed()
-        composeRule.onNodeWithText("Or type your own answer", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithText("Or write your own answer", useUnmergedTree = true).assertExists()
+        SystemClock.sleep(500)
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Skip").performClick()
         assertTrue(ComposerEvent.Question(QuestionEvent.Next) in events)

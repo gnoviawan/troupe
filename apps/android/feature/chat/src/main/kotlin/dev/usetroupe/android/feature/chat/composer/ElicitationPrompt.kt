@@ -2,7 +2,7 @@ package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,29 +10,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.ButtonRow
+import dev.usetroupe.android.core.design.ScrollBox
+import dev.usetroupe.android.core.design.SwitchTrack
 import dev.usetroupe.android.core.design.TroupeTheme
 
 /** What a form field takes (`acp/events.rs` `ElicitationField.kind`). */
@@ -117,62 +116,44 @@ fun ElicitationForm.reduce(event: ElicitationEvent): ElicitationForm = when (eve
     ElicitationEvent.Save, ElicitationEvent.Skip, is ElicitationEvent.OpenUrl -> this
 }
 
-private val FieldShape = RoundedCornerShape(12.dp)
-private val PickShape = RoundedCornerShape(12.dp)
+private val FieldShape = RoundedCornerShape(13.dp)
 
 /**
- * The form card (v2 `D3`): the agent's message as the question, then each field with its label
- * above a 48dp, radius-12 input at 16sp on `background` with a hairline edge. Choices are pick
- * rows that fill `foreground` 10%; a yes/no field is a switch row. Save is the one primary, Skip
- * the secondary (it declines, as `ElicitationPrompt.tsx` does). A URL request shows the page
- * with Open and Done instead.
+ * The form an MCP server asks for: its message as the title, the fields, Save and Skip, which declines. A page
+ * to finish in the browser has Open and Done instead. [typing] leaves the blue to Send.
  */
 @Composable
-internal fun ElicitationPrompt(form: ElicitationForm, onEvent: (ElicitationEvent) -> Unit) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
+internal fun ElicitationPrompt(form: ElicitationForm, onEvent: (ElicitationEvent) -> Unit, typing: Boolean = false) {
     val url = form.url
+    val gate = rememberAnswerGate(form.requestId)
+    fun answer(event: ElicitationEvent) = gate.answer { onEvent(event) }
     DecisionCard(
         tag = "elicitation-card",
         buttons = {
-            DecisionButtons {
+            ButtonRow {
                 if (url != null) {
-                    DecisionButton("Open", ComposerButtonStyle.Secondary) { onEvent(ElicitationEvent.OpenUrl(url)) }
-                    DecisionButton("Done", ComposerButtonStyle.Primary, enabled = !form.submitting) { onEvent(ElicitationEvent.Save) }
+                    DecisionButton("Open") { gate.open { onEvent(ElicitationEvent.OpenUrl(url)) } }
+                    DecisionButton("Done", primary = !typing, enabled = !form.submitting) { answer(ElicitationEvent.Save) }
                 } else {
-                    DecisionButton("Save", ComposerButtonStyle.Primary, enabled = form.canSave) { onEvent(ElicitationEvent.Save) }
-                    DecisionButton("Skip", ComposerButtonStyle.Secondary, enabled = !form.submitting) { onEvent(ElicitationEvent.Skip) }
+                    DecisionButton("Save", primary = !typing, enabled = form.canSave) { answer(ElicitationEvent.Save) }
+                    DecisionButton("Skip", enabled = !form.submitting) { answer(ElicitationEvent.Skip) }
                 }
             }
         },
     ) {
-        Column(Modifier.fillMaxWidth().cardScroll()) {
-            Text(
-                form.message,
-                style = type.row.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                fontWeight = FontWeight.Medium,
-                color = colors.foreground,
-                modifier = Modifier.semantics { heading() },
-            )
-            if (url != null) {
-                Text(
-                    url,
-                    style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                    color = colors.secondaryForeground,
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth()
-                        .background(colors.muted, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            } else {
+        ScrollBox(maxHeight = Dp.Unspecified) {
+            Column(Modifier.fillMaxWidth().padding(DecisionSides)) {
+                DecisionTitle(form.message)
+                if (url != null) {
+                    Text(url, style = TroupeTheme.typography.command, color = TroupeTheme.colors.foreground, modifier = Modifier.padding(top = 9.dp))
+                }
                 form.fields.forEach { field -> FieldBlock(form, field, onEvent) }
             }
         }
     }
 }
 
-/** v2 `.flab` over the input: 14sp muted, 10dp above and 6dp below. */
+/** A label over its field; a yes or no is one row that is a switch. */
 @Composable
 private fun FieldBlock(form: ElicitationForm, field: FormFieldUi, onEvent: (ElicitationEvent) -> Unit) {
     val colors = TroupeTheme.colors
@@ -180,102 +161,92 @@ private fun FieldBlock(form: ElicitationForm, field: FormFieldUi, onEvent: (Elic
     val value = form.values[field.name]
     if (field.kind == FieldKind.Bool) {
         val on = (value as? FieldValue.Flag)?.on ?: false
+        val press = remember { MutableInteractionSource() }
         Row(
             Modifier
                 .fillMaxWidth()
-                .padding(top = 10.dp)
+                .padding(top = 6.dp)
                 .heightIn(min = 48.dp)
-                .clickable(interactionSource = null, indication = null, role = Role.Switch) { onEvent(ElicitationEvent.SetFlag(field.name, !on)) },
+                .toggleable(value = on, interactionSource = press, indication = null, role = Role.Switch) { onEvent(ElicitationEvent.SetFlag(field.name, it)) },
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(field.label, style = type.row.copy(fontSize = 15.sp), color = colors.foreground)
-                field.description?.let { Text(it, style = type.caption.copy(fontSize = 13.sp), color = colors.mutedForeground) }
+                Text(field.label, style = type.sheetRowTitle, color = colors.foreground)
+                field.description?.let { Text(it, style = type.listSecond, color = colors.mutedForeground) }
             }
-            Switch(checked = on, onCheckedChange = null)
+            SwitchTrack(on, enabled = true, press)
         }
         return
     }
     Text(
         if (field.required) field.label else "${field.label} (optional)",
-        style = type.row.copy(fontSize = 14.sp),
-        color = colors.mutedForeground,
-        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+        style = type.listSecond,
+        color = colors.secondaryForeground,
+        modifier = Modifier.padding(top = 10.dp, bottom = 5.dp),
     )
     field.description?.let {
-        Text(it, style = type.caption.copy(fontSize = 13.sp), color = colors.mutedForeground, modifier = Modifier.padding(bottom = 6.dp))
+        Text(it, style = type.listSecond, color = colors.mutedForeground, modifier = Modifier.padding(bottom = 5.dp))
     }
     when (field.kind) {
         FieldKind.Choice, FieldKind.MultiChoice -> {
             val picks = (value as? FieldValue.Picks)?.values.orEmpty()
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                field.options.forEach { option ->
-                    PickRow(option, picked = option.value in picks, multi = field.kind == FieldKind.MultiChoice) {
-                        onEvent(ElicitationEvent.Pick(field.name, option.value))
-                    }
-                }
+            val multi = field.kind == FieldKind.MultiChoice
+            field.options.forEach { option ->
+                OptionRow(option, selected = option.value in picks, multi = multi) { onEvent(ElicitationEvent.Pick(field.name, option.value)) }
             }
         }
-        else -> TextFieldBox(field, (value as? FieldValue.Typed)?.text.orEmpty(), form.fieldError(field).takeIf { value != null }) {
-            onEvent(ElicitationEvent.SetText(field.name, it))
-        }
+        else -> DecisionField(
+            text = (value as? FieldValue.Typed)?.text.orEmpty(),
+            description = fieldDescription(field),
+            error = form.fieldError(field).takeIf { value != null },
+            keyboard = when (field.kind) {
+                FieldKind.Number -> KeyboardType.Decimal
+                FieldKind.Integer -> KeyboardType.Number
+                else -> KeyboardType.Text
+            },
+        ) { onEvent(ElicitationEvent.SetText(field.name, it)) }
     }
 }
 
+/**
+ * One line to type in, on `muted`. [description] is its name for a screen reader, apart from the label over it.
+ * A [secret] shows dots, and the keyboard learns nothing from it.
+ */
 @Composable
-private fun TextFieldBox(field: FormFieldUi, text: String, error: String?, onText: (String) -> Unit) {
+internal fun DecisionField(
+    text: String,
+    description: String,
+    error: String? = null,
+    keyboard: KeyboardType = KeyboardType.Text,
+    secret: Boolean = false,
+    hint: String? = null,
+    onText: (String) -> Unit,
+) {
     val colors = TroupeTheme.colors
-    val style = TroupeTheme.typography.field.copy(fontSize = 16.sp, color = colors.foreground)
     Box(
         Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .background(colors.background, FieldShape)
-            .border(0.5.dp, if (error != null) colors.destructive else colors.input, FieldShape)
+            .heightIn(min = 46.dp)
+            .background(colors.muted, FieldShape)
+            .then(if (error == null) Modifier else Modifier.border(1.dp, colors.destructive, FieldShape))
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        if (text.isEmpty() && hint != null) Text(hint, style = TroupeTheme.typography.field, color = colors.mutedForeground, maxLines = 1)
         BasicTextField(
             value = text,
             onValueChange = onText,
             singleLine = true,
-            textStyle = style,
+            textStyle = TroupeTheme.typography.field.copy(color = colors.foreground),
             cursorBrush = SolidColor(colors.foreground),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = when (field.kind) {
-                    FieldKind.Number -> KeyboardType.Decimal
-                    FieldKind.Integer -> KeyboardType.Number
-                    else -> KeyboardType.Text
-                },
-            ),
-            // Distinct from the label text above so a screen reader and a test both find the input.
-            modifier = Modifier.fillMaxWidth().semantics { contentDescription = fieldDescription(field) },
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = if (secret) KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password) else KeyboardOptions(keyboardType = keyboard),
+            modifier = Modifier.fillMaxWidth().semantics { contentDescription = description },
         )
     }
-    error?.let { Text(it, style = TroupeTheme.typography.caption, color = colors.destructive, modifier = Modifier.padding(top = 4.dp)) }
+    error?.let { Text(it, style = TroupeTheme.typography.listSecond, color = colors.destructive, modifier = Modifier.padding(top = 4.dp)) }
 }
 
 /** The input's accessibility name: "<label> field". */
 internal fun fieldDescription(field: FormFieldUi): String = "${field.label} field"
-
-@Composable
-private fun PickRow(option: QuestionOption, picked: Boolean, multi: Boolean, onClick: () -> Unit) {
-    val colors = TroupeTheme.colors
-    val type = TroupeTheme.typography
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .background(if (picked) colors.foreground.copy(alpha = 0.10f) else Color.Transparent, PickShape)
-            .clickable(interactionSource = null, indication = null, role = if (multi) Role.Checkbox else Role.RadioButton, onClick = onClick)
-            .semantics { selected = picked }
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(option.label, style = type.row.copy(fontSize = 15.sp, lineHeight = 21.sp), color = colors.foreground)
-            option.description?.let { Text(it, style = type.caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = colors.mutedForeground) }
-        }
-        if (multi && picked) Icon(TroupeIcons.Check, contentDescription = null, tint = colors.foreground, modifier = Modifier.size(16.dp))
-    }
-}

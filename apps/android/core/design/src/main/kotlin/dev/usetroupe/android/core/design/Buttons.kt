@@ -32,11 +32,13 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -255,8 +257,15 @@ fun Modifier.keycap(shape: Shape = TroupeRadii.MdShape, raised: Boolean = false)
  */
 internal val LocalButtonOutset = compositionLocalOf { 0.dp }
 
+/** A button of a [ButtonRow] that is no wider than its words; the others share the room. */
+fun Modifier.ownWidth(): Modifier = this then OwnWidth
+
+private object OwnWidth : ParentDataModifier {
+    override fun Density.modifyParentData(parentData: Any?): Any = OwnWidth
+}
+
 /**
- * The buttons of a card, 8dp apart. They share the width. One that does not fit beside the others goes
+ * The buttons of a card, 8dp apart. They share the width, but for one with [ownWidth]. One that does not fit beside the others goes
  * to the next line, and a label longer than a whole line wraps in its button, so no option loses its
  * words. Use [TroupeButtonSize.Phone] in it. In a [RaisedCard] it starts at the right place by itself.
  */
@@ -280,8 +289,9 @@ fun ButtonRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             }
         }
         val placed = lines.map { line ->
-            val spare = (width - gap * (line.size - 1) - line.sumOf { it.second }) / line.size
-            line.map { (button, natural) -> button.measure(Constraints.fixedWidth(natural + spare)) }
+            val growing = line.filter { it.first.parentData !== OwnWidth }.ifEmpty { line }
+            val spare = (width - gap * (line.size - 1) - line.sumOf { it.second }) / growing.size
+            line.map { it.first.measure(Constraints.fixedWidth(it.second + if (it in growing) spare else 0)) }
         }
         val heights = placed.map { line -> line.maxOf { it.height } }
         layout(constraints.maxWidth, heights.sum() + gap * (heights.size - 1).coerceAtLeast(0)) {

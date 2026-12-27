@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import dev.usetroupe.android.core.data.connectors.InstallAnswer
+import dev.usetroupe.android.core.data.domain.InstallCardReview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -14,7 +16,7 @@ class DecisionsComposerTest {
     private val other = PermissionChoice("x", "Explain", PermissionKind.Other)
 
     @Test
-    fun allowOnceIsPrimaryAlwaysIsSecondaryAndRejectIsTheGhost() {
+    fun allowOnceIsPrimaryAndAlwaysAndRejectStandBesideIt() {
         val layout = decisionLayout(listOf(reject, always, once, other))
         assertEquals(once, layout.primary)
         assertEquals(always, layout.always)
@@ -34,7 +36,7 @@ class DecisionsComposerTest {
     @Test
     fun noRejectOptionMeansRejectCancelsTheRequest() {
         val layout = decisionLayout(listOf(once))
-        assertEquals(RejectAction(null, "Deny"), layout.reject)
+        assertEquals(RejectAction(null, "Reject"), layout.reject)
         assertTrue(layout.quiet.isEmpty())
         val none = decisionLayout(emptyList())
         assertNull(none.primary)
@@ -52,9 +54,62 @@ class DecisionsComposerTest {
     }
 
     @Test
-    fun onlyASubagentRequestSaysWhoAsks() {
-        assertNull(askingLine(ComposerFakes.approval.permission!!))
-        assertEquals("Codex sub-agent asks", askingLine(ComposerFakes.composerPermissionSubagent.permission!!))
+    fun theLineUnderTheQuestionSaysWhereAndWhoWhenItIsASubagent() {
+        assertEquals("in troupe-web", askingLine(ComposerFakes.approval.permission!!, "troupe-web"))
+        assertNull(askingLine(ComposerFakes.approval.permission!!, project = null))
+        val subagent = ComposerFakes.composerPermissionSubagent.permission!!
+        assertEquals("Codex sub-agent asks, in troupe-web", askingLine(subagent, "troupe-web"))
+        assertEquals("Codex sub-agent asks", askingLine(subagent, project = null))
+    }
+
+    @Test
+    fun wordsUnderARequestAreSentAndNotQueuedAndAnEmptyFieldStillStops() {
+        val typed = ComposerDraft("Only check the pages I changed")
+        listOf(ComposerFakes.approval, ComposerFakes.question, ComposerFakes.elicitationForm, ComposerFakes.install).forEach {
+            assertEquals(SendMode.Stop, it.sendMode)
+            assertEquals(SendMode.Send, it.copy(draft = typed).sendMode)
+            assertEquals(SendMode.Sending, it.copy(draft = typed, sending = true).sendMode)
+        }
+        assertEquals("Or tell it what to do instead", ComposerFakes.install.placeholder)
+    }
+
+    private fun InstallAsk.type(field: String, value: String) = reduce(InstallEvent.Type(field, value))
+
+    @Test
+    fun anInstallIsReviewedWithItsFieldsBeforeItCanBeApproved() {
+        val ask = ComposerFakes.installFields.install!!
+        assertEquals("the password is asked for later", setOf("url"), ask.reduce(InstallEvent.Review).missing)
+        assertNull(ask.reduce(InstallEvent.Review).step)
+        val sent = ask.type("url", "postgres://db").reduce(InstallEvent.Review)
+        assertEquals(InstallAnswer.Review(sent.values), sent.answer)
+        assertEquals("one answer at a time", InstallStep.Reviewing, sent.reduce(InstallEvent.Decline).step)
+        val reviewed = sent.of(ask.card.copy(review = InstallCardReview(ComposerFakes.installProgram.install!!.card.review!!.view, "plan", "digest")))
+        assertNull("the review ends the wait", reviewed.step)
+        assertEquals("docker", reviewed.review?.command)
+        assertEquals(setOf("password"), reviewed.reduce(InstallEvent.Install).missing)
+        val filled = reviewed.type("password", "hunter2")
+        assertEquals("a secret changes nothing in the review", "docker", filled.review?.command)
+        assertEquals(InstallAnswer.Approve(filled.values), filled.reduce(InstallEvent.Install).answer)
+        val changed = filled.type("url", "postgres://other")
+        assertNull("another address needs another review", changed.review)
+        assertNull(changed.reduce(InstallEvent.Install).step)
+        assertFalse(InstallEvent.Type("password", "hunter2").toString().contains("hunter2"))
+        assertFalse(filled.toString().contains("hunter2"))
+    }
+
+    @Test
+    fun theComputersSentenceOnTheCardShowsUntilTheNextAnswer() {
+        val ask = ComposerFakes.installProgram.install!!
+        assertEquals("The review expired. Read it again, then choose Install.", ask.problem)
+        assertEquals("docker", ask.review?.command)
+        assertEquals("That was too soon.", ask.copy(failure = "That was too soon.").problem)
+    }
+
+    @Test
+    fun theOutcomeOfAnInstallIsPutAwayByItsOwnButtonOnly() {
+        assertNull(ComposerFakes.installDone.reduce(ComposerEvent.CloseOutcome("install-linear")).installOutcome)
+        assertEquals("Linear is added", ComposerFakes.installDone.reduce(ComposerEvent.CloseOutcome("another")).installOutcome?.title)
+        assertFalse("it is over, so the chat does not need you", ComposerFakes.installDone.asks)
     }
 
     @Test
@@ -143,7 +198,7 @@ class DecisionsComposerTest {
 
     @Test
     fun thePlaceholderFollowsWhatWaits() {
-        assertEquals("Or type your own answer", ComposerFakes.question.placeholder)
+        assertEquals("Or write your own answer", ComposerFakes.question.placeholder)
         assertEquals("Messages send when back online", ComposerFakes.reconnecting.placeholder)
     }
 

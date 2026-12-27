@@ -61,13 +61,17 @@ class DecisionRoomTest {
     /** [height] is what a person sees: the window is taller by the keyboard when that is open. */
     private data class Room(val width: Int, val height: Int, val text: Float, val keyboard: Boolean)
 
-    /** [buttons] must be whole in every room, outside whatever scrolls, by the words a screen reader says. */
+    /**
+     * [buttons] must be whole in every room, outside whatever scrolls, by the words a screen reader says, and
+     * as tall as a thumb. The tray must also show what it asks about: a line of one of the tags in [shows].
+     */
     private data class Ask(
         val name: String,
         val composer: ComposerUiState,
         val buttons: List<String>,
         val work: ChatWorkUiState = WorkFakes.liveTurn.state,
         val listening: VoicePhase.Listening? = null,
+        val shows: List<String> = emptyList(),
     )
 
     private val rooms = listOf(300, 420, 640, 915).flatMap { height ->
@@ -143,7 +147,7 @@ class DecisionRoomTest {
             val button = pinned.firstOrNull { it.words().startsWith(words) }
             when {
                 button == null -> "no \"$words\""
-                button.size.height < 32 || !button.whole() -> "\"$words\" is cut: ${button.place()}"
+                button.size.height < (if (words in ask.buttons) 44 else 32) || !button.whole() -> "\"$words\" is cut: ${button.place()}"
                 else -> null
             }
         }
@@ -154,7 +158,9 @@ class DecisionRoomTest {
         val covered = pinned.filter { button -> ask.buttons.any { button.words().startsWith(it) } }.flatMap { button ->
             pinned.filter { it.id != button.id && it.place().deflate(1f).overlaps(button.place()) }.map { "\"${button.words()}\" shares its place with \"${it.words()}\"" }
         }
-        return (wanted + field + others + covered).distinct()
+        val seen = nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) in ask.shows }
+        val blind = if (ask.shows.isEmpty() || seen.any { it.boundsInRoot.height >= 18 }) emptyList() else listOf("nothing of ${ask.shows} is seen: ${seen.map { it.boundsInRoot }}")
+        return (wanted + field + others + covered + blind).distinct()
     }
 
     private fun SemanticsNode.words(): String =
@@ -178,11 +184,28 @@ class DecisionRoomTest {
     private fun lines(count: Int) = List(count) { "echo \"line ${it + 1} of a script\" >> build/report.txt" }.joinToString("\n")
 
     private val answers = listOf("Allow once", "Always", "Reject")
+    private val oneLine = listOf("decision-command", "decision-brief")
+    private val typed = ComposerDraft("Only check the pages I changed")
 
     @Test
     fun aCommandOfAnyLength() = check(
-        *listOf(1, 6, 37, 400).map { Ask("$it lines", command("c$it", lines(it)), answers) }.toTypedArray(),
-        Ask("5000 characters", command("wide", "x".repeat(5_000)), answers),
+        *listOf(1, 6, 37, 400).map { Ask("$it lines", command("c$it", lines(it)), answers, shows = oneLine) }.toTypedArray(),
+        Ask("5000 characters", command("wide", "x".repeat(5_000)), answers, shows = oneLine),
+        Ask("words under a command", command("typed", lines(37)).copy(draft = typed), answers + "Show all 37 lines", shows = oneLine),
+    )
+
+    @Test
+    fun aBrowser() = check(
+        Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now")),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now")),
+    )
+
+    @Test
+    fun anInstall() = check(
+        Ask("an address", ComposerFakes.install, listOf("Review", "Decline")),
+        Ask("a program and a problem", ComposerFakes.installProgram, listOf("Review", "Decline")),
+        Ask("words under an install", ComposerFakes.installFields.copy(draft = typed), listOf("Review", "Decline")),
+        Ask("an install that ended", ComposerFakes.installDone.copy(busy = true), listOf("Done")),
     )
 
     private fun question(options: Int) = ComposerFakes.working.copy(
@@ -200,7 +223,10 @@ class DecisionRoomTest {
     )
 
     @Test
-    fun aQuestion() = check(*listOf(2, 12).map { Ask("$it options", question(it), listOf("Answer", "Skip")) }.toTypedArray())
+    fun aQuestion() = check(
+        *listOf(2, 12).map { Ask("$it options", question(it), listOf("Answer", "Skip")) }.toTypedArray(),
+        Ask("words under a question", question(12).copy(draft = typed), listOf("Answer", "Skip")),
+    )
 
     private fun form(fields: Int) = ComposerFakes.working.copy(
         elicitation = ElicitationForm(
@@ -211,7 +237,10 @@ class DecisionRoomTest {
     )
 
     @Test
-    fun aForm() = check(*listOf(1, 9).map { Ask("$it fields", form(it), listOf("Save", "Skip")) }.toTypedArray())
+    fun aForm() = check(
+        *listOf(1, 9).map { Ask("$it fields", form(it), listOf("Save", "Skip")) }.toTypedArray(),
+        Ask("words under a form", form(9).copy(draft = typed), listOf("Save", "Skip")),
+    )
 
     private fun plan(steps: Int) = WorkFakes.chatWorking.state.copy(
         plan = List(steps) { PlanItem("Step ${it + 1} of the plan, with a few words", if (it == 1) PlanStatus.InProgress else PlanStatus.Pending) },
@@ -227,7 +256,7 @@ class DecisionRoomTest {
         val queue = List(3) { QueuedPrompt("q$it", "Then do part ${it + 1}") }
         val long = command("both", lines(37))
         check(
-            Ask("a command over a queue and a plan", long.copy(queue = queue), answers, plan(30)),
+            Ask("a command over a queue and a plan", long.copy(queue = queue), answers, plan(30), shows = oneLine),
             Ask("a command and a question", long.copy(question = question(12).question), answers),
             Ask("a command, a long failure and a lost connection", long.copy(notice = failure, reconnecting = true), answers),
             Ask("a question over a queue", question(12).copy(queue = queue, reconnecting = true), listOf("Answer", "Skip"), plan(4)),
@@ -253,9 +282,9 @@ class DecisionRoomTest {
     }
 
     @Test
-    fun aShortRoomStillOpensTheWholeCommand() {
+    fun aShortRoomShowsTheFirstLineAndOpensTheRest() {
         room = Room(360, 300, 1f, keyboard = false)
-        ask = Ask("37 lines", command("short", lines(37)), answers + "Show all 37 lines")
+        ask = Ask("37 lines", command("short", lines(37)), answers + "Show all 37 lines: echo \"line 1 of a script\"", shows = listOf("decision-brief"))
         chat()
         assertEquals(emptyList<String>(), problems())
     }

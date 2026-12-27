@@ -80,9 +80,9 @@ fun TroupeSwitch(
     }
 }
 
-/** The drawing of a switch. The thumb gets wider under the finger. */
+/** The drawing of a switch, for a row that is the switch itself. The thumb gets wider under the finger. */
 @Composable
-internal fun SwitchTrack(checked: Boolean, enabled: Boolean, interaction: InteractionSource) {
+fun SwitchTrack(checked: Boolean, enabled: Boolean, interaction: InteractionSource) {
     val colors = TroupeTheme.colors
     val pressed by interaction.collectIsPressedAsState()
     val spec: AnimationSpec<Dp> = if (TroupeTheme.reducedMotion) snap() else tween(TroupeDurations.SWITCH, easing = TroupeEasing.Out)

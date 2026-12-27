@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.composer
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.connectors.InstallOutcome
 import dev.usetroupe.android.core.design.AgentLogoSpec
 
 /** One agent row of the sheet (B1). */
@@ -268,6 +269,10 @@ sealed interface ComposerSheet {
     /** "Always allow" asks first: it names the scope the agent will stop asking about. */
     @Immutable
     data class ConfirmAlways(val requestId: String, val optionId: String, val label: String, val scope: String) : ComposerSheet
+
+    /** All of the install request [requestId], while it waits. */
+    @Immutable
+    data class Install(val requestId: String) : ComposerSheet
 }
 
 /**
@@ -315,6 +320,10 @@ data class ComposerUiState(
     val question: AgentQuestion? = null,
     /** An MCP form the agent waits on (v2 `D3`). */
     val elicitation: ElicitationForm? = null,
+    /** A connector an agent asks to install. */
+    val install: InstallAsk? = null,
+    /** How the last install request ended, until it is put away. */
+    val installOutcome: InstallOutcome? = null,
     val sheet: ComposerSheet? = null,
     /** The chat's agent, named by the Always allow confirm. */
     val agentName: String = "Agent",
@@ -326,16 +335,26 @@ data class ComposerUiState(
     val reconnecting: Boolean = false,
     /** A sent message is back in the draft for Edit and resend (v2 G2): the card says so. */
     val editing: Boolean = false,
+    /** The folder the agent works in, for the whole command. */
+    val folder: String? = null,
+    /** The project on the decision card; null in a quick chat. */
+    val project: String? = null,
 ) {
+    /** The agent waits for an answer, and Send gives one. */
+    val asks: Boolean get() = permission != null || question != null || elicitation != null || install != null
     val placeholder: String get() = when {
         !enabled -> disabledPlaceholder
         reconnecting -> RECONNECTING_PLACEHOLDER
-        permission != null || elicitation != null -> DECIDING_PLACEHOLDER
+        permission != null || elicitation != null || install != null -> DECIDING_PLACEHOLDER
         question?.steps?.getOrNull(question.index)?.allowFreeText == true -> OWN_ANSWER_PLACEHOLDER
         busy -> QUEUE_PLACEHOLDER
         else -> PLACEHOLDER
     }
-    val sendMode: SendMode get() = sendMode(busy = busy, hasDraft = !draft.isBlank, enabled = enabled, sending = sending)
+    val sendMode: SendMode get() {
+        val typed = !draft.isBlank
+        // Words under a request go out now, as the answer to it. An empty field still offers Stop.
+        return sendMode(busy = busy && !(asks && typed), hasDraft = typed, enabled = enabled, sending = sending)
+    }
 
     /** The `@` or `/` menu open above the composer, if any. */
     val menu: InlineMenu? get() = if (enabled) assist.inlineMenu(draft, picker) else null
@@ -344,7 +363,7 @@ data class ComposerUiState(
         const val PLACEHOLDER = "Ask anything…"
         const val QUEUE_PLACEHOLDER = "Steer or queue a message"
         const val DECIDING_PLACEHOLDER = "Or tell it what to do instead"
-        const val OWN_ANSWER_PLACEHOLDER = "Or type your own answer"
+        const val OWN_ANSWER_PLACEHOLDER = "Or write your own answer"
         const val RECONNECTING_PLACEHOLDER = "Messages send when back online"
     }
 }

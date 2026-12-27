@@ -72,6 +72,13 @@ sealed interface ComposerEvent {
     /** "Show all": the whole command of this request in a sheet. */
     data class ShowCommand(val requestId: String) : ComposerEvent
 
+    /** "Review" on an install request: all of it in a sheet. */
+    data class ShowInstall(val requestId: String) : ComposerEvent
+    data class Install(val event: InstallEvent) : ComposerEvent
+
+    /** Put away how the install [requestId] ended. */
+    data class CloseOutcome(val requestId: String) : ComposerEvent
+
     /** View-only: ask the computer's owner to let this phone make changes (`devices.request_changes`). */
     data object AskToMakeChanges : ComposerEvent
 
@@ -100,6 +107,9 @@ fun ComposerUiState.reduce(event: ComposerEvent): ComposerUiState = when (event)
     }
     is ComposerEvent.AskAlways -> copy(sheet = ComposerSheet.ConfirmAlways(event.requestId, event.optionId, event.label, event.scope))
     is ComposerEvent.ShowCommand -> copy(sheet = ComposerSheet.Command(event.requestId))
+    is ComposerEvent.ShowInstall -> copy(sheet = ComposerSheet.Install(event.requestId))
+    is ComposerEvent.Install -> copy(install = install?.reduce(event.event))
+    is ComposerEvent.CloseOutcome -> if (installOutcome?.requestId == event.requestId) copy(installOutcome = null) else this
     is ComposerEvent.RespondPermission -> if (sheet is ComposerSheet.ConfirmAlways || sheet is ComposerSheet.Command) copy(sheet = null) else this
     ComposerEvent.ToggleErrorDetails -> when (val n = notice) {
         is ComposerNotice.TurnError -> copy(notice = n.copy(detailsOpen = !n.detailsOpen))

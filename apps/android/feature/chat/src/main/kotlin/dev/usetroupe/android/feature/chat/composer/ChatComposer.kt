@@ -15,7 +15,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
-import dev.usetroupe.android.core.design.TroupePhoneModal
 
 /**
  * A chat screen with the composer docked at the bottom: [transcript] fills the space above, the
@@ -43,7 +42,7 @@ fun ComposerScreen(
 
 /**
  * The phone composer dock: 12dp gutter, 16dp above the keyboard or navigation bar. Top to bottom:
- * the decision cards (approval, question), the labelled queue, then the shared [Composer]
+ * notices, the labelled queue, what the agent waits on, then the shared [Composer]
  * (mockups `approval`, `c-question`, `c-queue`). The composer stays usable under every card: on a
  * short screen the queue leaves before the decision does, and a decision keeps its buttons. On a
  * view-only link one card replaces all of it (`c-view-only`).
@@ -71,20 +70,11 @@ fun ChatComposer(
             voice = voice,
             focusRequester = inputFocus,
             above = {
-                // What one request leaves behind (how far it was scrolled) never shows in the next one.
-                state.permission?.let { key(it.requestId) { PermissionPrompt(it, onEvent) } }
-                state.question?.let { question ->
-                    key(question.requestId) {
-                        QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = { inputFocus.requestFocus() })
-                    }
-                }
-                state.elicitation?.let { form ->
-                    key(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }) }
-                }
                 state.notice?.let { NoticeCard(it, state.agentName, onEvent) }
                 if (state.reconnecting) ReconnectingBanner()
                 if (state.queue.isNotEmpty()) PromptQueuePanel(state.queue, onEvent)
             },
+            tray = waiting(state, onEvent, onOwnWords = { inputFocus.requestFocus() }),
             dock = dock,
             band = {
                 state.notice?.let { NoticeDock(it, onEvent) }
@@ -93,6 +83,31 @@ fun ChatComposer(
         )
     }
 }
+
+/**
+ * What the agent waits on, one at a time: the next one shows once this one is answered. Each is keyed by its
+ * request, so nothing of it (how far it was scrolled, when it came) goes over to the next.
+ */
+private fun waiting(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit, onOwnWords: () -> Unit): (@Composable () -> Unit)? {
+    val typing = !state.draft.isBlank
+    val permission = state.permission
+    val question = state.question
+    val form = state.elicitation
+    val install = state.install
+    val outcome = state.installOutcome
+    return when {
+        permission != null -> tray { key(permission.requestId) { PermissionPrompt(permission, onEvent, state.project, typing) } }
+        question != null -> tray {
+            key(question.requestId) { QuestionPanel(question, onEvent = { onEvent(ComposerEvent.Question(it)) }, onOwnWords = onOwnWords, typing = typing) }
+        }
+        form != null -> tray { key(form.requestId) { ElicitationPrompt(form, onEvent = { onEvent(ComposerEvent.Elicitation(it)) }, typing = typing) } }
+        install != null -> tray { key(install.requestId) { InstallPrompt(install, onEvent, typing) } }
+        outcome != null -> tray { key(outcome.requestId) { InstallOutcomeCard(outcome) { onEvent(ComposerEvent.CloseOutcome(outcome.requestId)) } } }
+        else -> null
+    }
+}
+
+private fun tray(content: @Composable () -> Unit) = content
 
 private fun ComposerUiState.card() = ComposerCardState(
     draft = draft,
@@ -127,19 +142,8 @@ fun ComposerOverlays(state: ComposerUiState, onEvent: (ComposerEvent) -> Unit) {
         onAssist = { onEvent(ComposerEvent.Assist(it)) },
         onPicker = { onEvent(ComposerEvent.Picker(it)) },
     )
-    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { key(it.requestId) { CommandSheet(it, onEvent) } }
-    SheetHost(state.sheet as? ComposerSheet.ConfirmAlways) { confirm ->
-        TroupePhoneModal(
-            visible = true,
-            onDismissRequest = { onEvent(ComposerEvent.CloseSheet) },
-            title = confirm.label,
-            message = alwaysAllowMessage(state.agentName, confirm.scope),
-            confirmLabel = confirm.label,
-            onConfirm = { onEvent(ComposerEvent.RespondPermission(confirm.requestId, confirm.optionId)) },
-        )
-    }
+    // A sheet about a request leaves with it, also when another device answered.
+    SheetHost(state.permission?.takeIf { state.sheet == ComposerSheet.Command(it.requestId) }) { key(it.requestId) { CommandSheet(it, onEvent, state.folder) } }
+    SheetHost((state.sheet as? ComposerSheet.ConfirmAlways)?.takeIf { it.requestId == state.permission?.requestId }) { AlwaysAllowSheet(it, state.agentName, onEvent) }
+    SheetHost(state.install?.takeIf { state.sheet == ComposerSheet.Install(it.requestId) }) { key(it.requestId) { InstallSheet(it, onEvent) } }
 }
-
-/** The confirm's sentence: what the agent stops asking about. */
-fun alwaysAllowMessage(agentName: String, scope: String): String =
-    "$agentName will remember this and stop asking before it does this again: $scope"

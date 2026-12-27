@@ -5,10 +5,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -22,11 +25,14 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
@@ -52,6 +58,7 @@ class LongDecisionTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private var fontScale = 1f
     private var composer by mutableStateOf(ComposerFakes.approval)
     private val events = mutableListOf<ComposerEvent>()
 
@@ -62,18 +69,118 @@ class LongDecisionTest {
             composer = composer.reduce(it)
         }
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
-                Box(Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg)) {
-                    Column(Modifier.fillMaxSize()) {
-                        StandInChatHeader("Check every link on the landing page", TranscriptFakes.LoginTestReply.agent, "Needs you", warning = true)
-                        ChatWorkScreen(work, onEvent = {}, modifier = Modifier.weight(1f)) { strip ->
-                            ChatTranscriptScreen(TranscriptFakes.LoginTestReply, onEvent = {}, composer = { ChatComposer(composer, onEvent, dock = strip) })
-                        }
-                    }
-                    ComposerOverlays(composer, onEvent)
-                }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                TroupeTheme(dark = dark, reducedMotion = true) { Screen(onEvent, work) }
             }
         }
+    }
+
+    @Composable
+    private fun Screen(onEvent: (ComposerEvent) -> Unit, work: ChatWorkUiState) {
+        Box(Modifier.fillMaxSize().background(TroupeTheme.colors.terminalBg)) {
+            Column(Modifier.fillMaxSize()) {
+                StandInChatHeader("Check every link on the landing page", TranscriptFakes.LoginTestReply.agent, "Needs you", warning = true)
+                ChatWorkScreen(work, onEvent = {}, modifier = Modifier.weight(1f)) { strip ->
+                    ChatTranscriptScreen(TranscriptFakes.LoginTestReply, onEvent = {}, composer = { ChatComposer(composer, onEvent, dock = strip) })
+                }
+            }
+            ComposerOverlays(composer, onEvent)
+        }
+    }
+
+    @Test
+    fun anAnswerAfterTheGuardIsTakenAndADoubleTapIsNot() {
+        fun form(id: String) = ComposerFakes.elicitationForm.copy(elicitation = ComposerFakes.elicitationForm.elicitation!!.copy(requestId = id))
+        show(ComposerFakes.approval)
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Reject").performClick()
+        composer = composer.copy(permission = null, question = ComposerFakes.question.question)
+        composeRule.onNodeWithText("Skip").performClick()
+        composer = composer.copy(question = null, elicitation = form("next").elicitation)
+        composeRule.onNodeWithText("Skip").performClick()
+        composer = composer.copy(elicitation = null, install = ComposerFakes.install.install)
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Decline").performClick()
+        assertEquals("only the first tap was meant", listOf<ComposerEvent>(ComposerEvent.RespondPermission("perm-approval", "reject-once")), events)
+        SystemClock.sleep(300)
+        composeRule.onNodeWithText("Decline").performClick()
+        assertEquals(ComposerEvent.Install(InstallEvent.Decline), events.last())
+    }
+
+    @Test
+    fun oneThingIsAskedAtATimeAndTheNextOneWaitsForItsTurn() {
+        show(ComposerFakes.approval.copy(question = ComposerFakes.question.question, install = ComposerFakes.install.install))
+        composeRule.onNodeWithTag("decision-card").assertIsDisplayed()
+        composeRule.onNodeWithTag("question-card").assertDoesNotExist()
+        composer = composer.copy(permission = null)
+        composeRule.onNodeWithTag("question-card").assertIsDisplayed()
+        composeRule.onNodeWithTag("install-card").assertDoesNotExist()
+        composer = composer.copy(question = null)
+        composeRule.onNodeWithText("Add the Linear connector?").assertIsDisplayed()
+    }
+
+    @Test
+    fun wordsUnderACommandFoldItAndTheFoldedRowStillOpensIt() {
+        show(command(LONG))
+        composeRule.onNodeWithTag("decision-command").assertIsDisplayed()
+        composer = composer.copy(draft = ComposerDraft("Only check the pages I changed"))
+        composeRule.onNodeWithTag("decision-command").assertIsNotDisplayed()
+        composeRule.onNodeWithTag("composer-send").assertIsDisplayed()
+        composeRule.onNodeWithText("Allow once").assertIsDisplayed()
+        composeRule.onNodeWithText("37 lines", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("decision-brief").performClick()
+        composeRule.onNodeWithTag("command-lines").assertIsDisplayed()
+    }
+
+    @Test
+    fun alwaysAllowLeavesWhenItsRequestIsAnsweredElsewhere() {
+        show(command(LONG))
+        SystemClock.sleep(500)
+        composeRule.onNodeWithText("Always").performClick()
+        composeRule.onNodeWithText("Always allow this?").assertIsDisplayed()
+        composer = composer.copy(permission = ComposerFakes.approval.permission!!.copy(requestId = "next", toolTitle = "ls"))
+        composeRule.onNodeWithText("Always allow this?").assertDoesNotExist()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.AskAlways("perm-approval", "allow-always", "Always allow", LONG)), events)
+    }
+
+    @Test
+    fun anInstallIsReadBeforeItIsInstalled() {
+        show(ComposerFakes.install)
+        SystemClock.sleep(800)
+        composeRule.onNodeWithText("Install").assertDoesNotExist()
+        composeRule.onNodeWithText("Review").performClick()
+        composeRule.onNodeWithText("https://mcp.linear.app/mcp").assertIsDisplayed()
+        composeRule.onNodeWithText("Every agent on Studio, from the next chat on").assertIsDisplayed()
+        composeRule.onNodeWithText("This sends data from your chats to another server.").assertIsDisplayed()
+        composeRule.onNodeWithText("Install").performClick()
+        assertEquals("a tap right after the sheet opens is no answer", listOf<ComposerEvent>(ComposerEvent.ShowInstall("install-linear")), events)
+        SystemClock.sleep(800)
+        composeRule.onNodeWithText("Install").performClick()
+        assertEquals(ComposerEvent.Install(InstallEvent.Install), events.last())
+        composeRule.onNodeWithText("Installing…").assertIsDisplayed()
+        composer = composer.copy(install = null)
+        composeRule.onNodeWithText("Installing…").assertDoesNotExist()
+    }
+
+    @Test
+    fun aSecretIsNeverOnTheScreen() {
+        show(ComposerFakes.installFields.copy(sheet = ComposerSheet.Install("install-postgres")))
+        composeRule.onNodeWithContentDescription("Password field").performTextInput("hunter2")
+        assertEquals("hunter2", composer.install!!.values["password"])
+        composeRule.onNodeWithText("hunter2").assertDoesNotExist()
+        composeRule.onNodeWithText("Saved on Studio. It does not go into the chat.").assertIsDisplayed()
+    }
+
+    @Test
+    fun theBrowserQuestionOpensAtItsFirstLineAndWaitsLonger() {
+        show(ComposerFakes.browserConsent)
+        composeRule.onNodeWithText("The agent can see and click in this browser while the chat runs. You can close it any time.").assertIsDisplayed()
+        SystemClock.sleep(600)
+        composeRule.onNodeWithText("Allow").performClick()
+        assertTrue("600 ms is too soon for the computer", events.isEmpty())
+        SystemClock.sleep(200)
+        composeRule.onNodeWithText("Allow").performClick()
+        assertEquals(listOf<ComposerEvent>(ComposerEvent.RespondPermission("host:browser-1", "allow_session")), events)
     }
 
     private fun capture(name: String, dark: Boolean) =
@@ -105,6 +212,68 @@ class LongDecisionTest {
     fun shortDark() {
         show(command("rm -rf dist .turbo"))
         capture("d-short", dark = true)
+    }
+
+    private fun typed(dark: Boolean) {
+        show(command(LONG).copy(draft = ComposerDraft("Only check the pages I changed")), dark)
+        capture("d-type", dark)
+    }
+
+    @Test fun typedDark() = typed(dark = true)
+
+    @Test fun typedLight() = typed(dark = false)
+
+    @Test fun longLargeText() = large("d-long-200", command(LONG))
+
+    @Test fun questionLargeText() = large("d-question-200", ComposerFakes.question)
+
+    @Test fun installLargeText() = large("p-agent-200", ComposerFakes.install)
+
+    private fun large(name: String, state: ComposerUiState) {
+        fontScale = 2f
+        show(state)
+        capture(name, dark = true)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h800dp-xxhdpi")
+    fun longOnANarrowPhone() {
+        show(command(LONG))
+        capture("d-long-360", dark = true)
+    }
+
+    private fun install(dark: Boolean) {
+        show(ComposerFakes.install, dark)
+        capture("p-agent", dark)
+        SystemClock.sleep(800)
+        composeRule.onNodeWithText("Review").performClick()
+        composeRule.waitForIdle()
+        capture("p-agent-review", dark)
+    }
+
+    @Test fun installDark() = install(dark = true)
+
+    @Test fun installLight() = install(dark = false)
+
+    private fun installSheet(name: String, state: ComposerUiState) {
+        show(state.copy(sheet = ComposerSheet.Install(state.install!!.requestId)))
+        capture(name, dark = true)
+    }
+
+    @Test fun installFieldsDark() = installSheet("p-agent-fields", ComposerFakes.installFields.reduce(ComposerEvent.Install(InstallEvent.Review)))
+
+    @Test fun installProgramDark() = installSheet("p-agent-program", ComposerFakes.installProgram)
+
+    @Test
+    fun installDoneDark() {
+        show(ComposerFakes.installDone)
+        capture("p-agent-done", dark = true)
+    }
+
+    @Test
+    fun browserDark() {
+        show(ComposerFakes.browserConsent)
+        capture("d-browser", dark = true)
     }
 
     @Test
