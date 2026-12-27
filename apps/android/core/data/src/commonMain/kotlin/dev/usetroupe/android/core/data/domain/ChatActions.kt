@@ -181,7 +181,7 @@ class ChatActions(
     private val link: HostLink,
     private val agents: AgentsRepository,
     private val picker: PickerRepository,
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     clock: () -> Long = ::epochMillis,
     private val idFactory: () -> String = ::randomUuid,
     turnEnds: Flow<TurnEnded>? = null,
@@ -431,6 +431,7 @@ class ChatActions(
         val created = createReply.valueOrNull()
             ?: return NewChatResult.Failed(createReply.failureCode(), createReply.failureMessage())
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
+        ownerChanged()
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
         val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
@@ -471,7 +472,16 @@ class ChatActions(
         val outcome = reply.valueOrNull()
             ?: return ReopenResult.Failed(reply.failureCode(), reply.failureMessage())
         picker.seed(payload.sessionId, agentId, outcome.models, outcome.modes, outcome.configOptions)
+        ownerChanged()
         return ReopenResult.Reopened(agentId, method)
+    }
+
+    /**
+     * The host tells of a new agent before it owns its chat and says nothing when it does. Without the
+     * chat's owner, a message typed during the turn would start a second agent for it.
+     */
+    private fun ownerChanged() {
+        scope.launch { agents.refresh() }
     }
 
     private suspend fun applyPicks(

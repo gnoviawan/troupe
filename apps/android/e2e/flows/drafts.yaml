@@ -3,6 +3,8 @@
 # Pass screenshots: drafts-typed, drafts-back, drafts-sent, drafts-home, drafts-home-back.
 appId: ${APP_ID}
 ---
+- addMedia:
+    - "../media/c1-photo.jpg"
 - runFlow: common/workspace.yaml
 - runFlow: common/open-seeded-chat.yaml
 - runFlow: common/attach-recent-photo.yaml
@@ -32,7 +34,7 @@ appId: ${APP_ID}
 - assertVisible:
     text: "Send message"
     enabled: false
-- assertNotVisible: "Remove Photo .*"
+- assertNotVisible: "Remove c1-photo.jpg"
 - takeScreenshot: drafts-sent
 
 - runFlow: common/home.yaml
