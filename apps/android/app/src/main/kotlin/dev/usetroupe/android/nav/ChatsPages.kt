@@ -3,20 +3,17 @@ package dev.usetroupe.android.nav
 import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
-import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
 import dev.usetroupe.android.feature.projects.shell.HomeScreen
 import dev.usetroupe.android.feature.projects.shell.SearchScreen
@@ -233,7 +230,6 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,
-            banner = { LinkStrip(app) },
             composerMenuOpen = menuOpen,
         )
         HomeSheets(app.vms.launcher, onLauncher)
@@ -256,11 +252,4 @@ private fun LauncherPane(launcher: LauncherViewModel, projectId: String?) {
     LaunchedEffect(projectId) { launcher.open(projectId) }
     val state by launcher.state.collectAsStateWithLifecycle()
     NewChatLauncherScreen(state, launcher::onEvent)
-}
-
-/** The 10 to 30 s reconnect strip (`ReconnectEscalation`): under Home's chip and a chat's top bar. */
-@Composable
-internal fun LinkStrip(app: NavScope) {
-    val strip by app.vms.hosts.strip.collectAsStateWithLifecycle()
-    ReconnectStrip(strip, app.vms.hosts::onStrip, Modifier.padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp))
 }

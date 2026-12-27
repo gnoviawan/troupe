@@ -83,6 +83,22 @@ object TroupeDurations {
     const val PAGE_IN = 250
     const val PAGE_OUT = 200
 
+    /** A card that gets taller, or shorter. */
+    const val CARD_OPEN = 250
+    const val CARD_CLOSE = 200
+
+    /** A part that comes in where it stands, and one that leaves. */
+    const val PART_IN = 150
+    const val PART_OUT = 90
+
+    /** A switch's thumb, and the keycap of a segment. */
+    const val SWITCH = 200
+    const val SEGMENT = 250
+
+    /** A row waits this long before it fills, so a scroll does not light it up. */
+    const val ROW_FILL_AFTER = 50
+    const val ROW_FILL_IN = 60
+
     const val DIALOG_IN = 200
     const val DIALOG_OUT = 140
     const val PRESS = 150

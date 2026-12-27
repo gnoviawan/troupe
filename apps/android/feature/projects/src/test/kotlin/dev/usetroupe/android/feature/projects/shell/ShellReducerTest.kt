@@ -21,23 +21,23 @@ class ShellReducerTest {
 
     @Test
     fun aChipSetsTheFilterAndClosesTheProjectsSheet() {
-        val next = state().reduce(ShellEvent.OpenProjects).reduce(ShellEvent.SetFilter(ChatFilter.Project("p1")))
+        val next = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.SetFilter(ChatFilter.Project("p1")))
         assertEquals(ChatFilter.Project("p1"), next.filter)
         assertNull(next.sheet)
     }
 
     @Test
     fun theProjectsSheetOpensItsActionsAndNoteAndBackLeavesThem() {
-        val actions = state().reduce(ShellEvent.OpenProjects).reduce(ShellEvent.OpenProjectActions("p1"))
+        val actions = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.OpenProjectActions("p1"))
         assertEquals(ShellSheet.Projects(actionsFor = "p1"), actions.sheet)
         assertEquals(ShellSheet.Projects(), actions.reduce(ShellEvent.ProjectsBack).sheet)
-        val note = state().reduce(ShellEvent.OpenProjects).reduce(ShellEvent.OpenAddProjectNote)
+        val note = state().reduce(ShellEvent.OpenScope()).reduce(ShellEvent.OpenAddProjectNote)
         assertEquals(ShellSheet.Projects(addNote = true), note.sheet)
         assertEquals("back does nothing outside the projects sheet", null, state().reduce(ShellEvent.ProjectsBack).sheet)
     }
 
     @Test
-    fun theComputerChipOpensTheSwitchSheetAndManageReplacesIt() {
+    fun theComputerRowOpensTheSwitchSheetAndManageReplacesIt() {
         val sheet = state().reduce(ShellEvent.OpenComputers)
         assertEquals(ShellSheet.Computers, sheet.sheet)
         assertNull(sheet.reduce(ShellEvent.OpenManageComputers).sheet)

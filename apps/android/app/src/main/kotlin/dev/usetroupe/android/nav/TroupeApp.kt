@@ -128,7 +128,7 @@ private fun TabPage(app: NavScope, tab: Tab) {
     val tabBar = @Composable { TroupeTabBar(current = tab, attentionCount = shell.attentionCount, onSelect = app.nav::selectTab) }
     when (tab) {
         Tab.Chats -> HomeTab(app, shell, tabBar)
-        Tab.Terminal -> TerminalTab(app, tabBar)
+        Tab.Terminal -> TerminalTab(app, shell, tabBar)
         Tab.Files -> FilesTab(app, shell, tabBar)
         Tab.GitHub -> GithubTab(app.vms.github, shell, tabBar)
     }
