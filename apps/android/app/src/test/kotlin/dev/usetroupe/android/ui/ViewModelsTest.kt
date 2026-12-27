@@ -440,7 +440,7 @@ class ViewModelsTest {
     fun renamingAProjectAsksTheComputerAndSaysWhenItDidNot() = runTest(main.dispatcher) {
         val ws = FakeWorkspace()
         val vm = shell(ws)
-        fun rename(to: String) {
+        suspend fun rename(to: String) {
             send(vm, ShellEvent.OpenScope())
             send(vm, ShellEvent.OpenProjectActions("p-web"))
             send(vm, ShellEvent.StartRenameProject)
