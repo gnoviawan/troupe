@@ -53,6 +53,11 @@ appId: ${APP_ID}
     timeout: 10000
 - assertVisible: "Photo .*"
 - takeScreenshot: start-attached
+# What stays here waits in alpha-app's composer as its draft.
+- tapOn: "Remove Photo .*"
+- tapOn: "Agent prompt"
+- eraseText: 30
+- hideKeyboard
 - back
 - runFlow: common/open-seeded-chat.yaml
 # The fake agent lists review, compact and init with one available_commands_update.

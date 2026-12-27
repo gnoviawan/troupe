@@ -25,6 +25,8 @@
  * - START_PLAN_FILE (Android send-feedback suite): a JSON file read at each
  *   `initialize`, `{"delayMs": 5000, "fail": false}`. The answer waits that
  *   long, then is an error when `fail` is set. No file: answer at once.
+ *   `"steer": true` makes the agent say it takes messages into a running turn
+ *   (`_session/steering`); a steered message is answered with `[STEERED] <text>`.
  *
  * Prompt markers (crash-recovery suite): `[DURATION:n]` overrides the turn
  * length for that prompt, and `[CRASH]`/`[CRASH:<seconds>]` makes the agent
@@ -203,12 +205,16 @@ const wireLog = (line: string): void => {
 }
 
 const START_PLAN_FILE = process.env.START_PLAN_FILE ?? ''
-function startPlan(): { delayMs: number; fail: boolean } {
+function startPlan(): { delayMs: number; fail: boolean; steer: boolean } {
   try {
     const plan = JSON.parse(readFileSync(START_PLAN_FILE, 'utf8'))
-    return { delayMs: Number(plan.delayMs) || 0, fail: plan.fail === true }
+    return {
+      delayMs: Number(plan.delayMs) || 0,
+      fail: plan.fail === true,
+      steer: plan.steer === true
+    }
   } catch {
-    return { delayMs: 0, fail: false }
+    return { delayMs: 0, fail: false, steer: false }
   }
 }
 
@@ -1571,7 +1577,8 @@ function handle(msg: JsonRpcMessage): void {
           // deserializes as false and the host reports loadSession=false,
           // which downgrades every reopen to read-only 'local'.
           agentCapabilities: { loadSession: true, promptCapabilities: {} },
-          authMethods: []
+          authMethods: [],
+          ...(plan.steer ? { _meta: { steering: { supported: true } } } : {})
         })
       }, plan.delayMs)
       break
@@ -1747,6 +1754,22 @@ function handle(msg: JsonRpcMessage): void {
           }, askDelaySec * 1000)
         }
       }
+      break
+    }
+    case '_session/steering': {
+      const sessionId = String(p.sessionId ?? 'unknown')
+      if (!inFlightBySession.has(sessionId)) {
+        respond(id, { outcome: 'promptRequired', reason: 'noRunningTurn' })
+        break
+      }
+      respond(id, { outcome: 'injected' })
+      notify('session/update', {
+        sessionId,
+        update: {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: `[STEERED] ${promptText(p.prompt)}` }
+        }
+      })
       break
     }
     case 'cancel':

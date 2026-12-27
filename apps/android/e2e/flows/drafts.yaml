@@ -1,0 +1,59 @@
+# V08: what is typed outlives the app. A chat's words and photo, and a project's words on Home, are
+# still there after the app was killed; a sent message leaves nothing behind.
+# Pass screenshots: drafts-typed, drafts-back, drafts-sent, drafts-home, drafts-home-back.
+appId: ${APP_ID}
+---
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- runFlow: common/attach-recent-photo.yaml
+- tapOn: "Message"
+- inputText: "[REPLY:40] V08 half written"
+# A draft is written half a second after the last letter; stopApp gives the app no time of its own.
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=2000
+- takeScreenshot: drafts-typed
+- stopApp
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- extendedWaitUntil:
+    visible: "\\[REPLY:40\\] V08 half written"
+    timeout: 10000
+- assertVisible: "Photo .*"
+- takeScreenshot: drafts-back
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*V08 half written.*"
+    timeout: 30000
+- stopApp
+- runFlow: common/workspace.yaml
+- runFlow: common/open-seeded-chat.yaml
+- assertVisible:
+    text: "Send message"
+    enabled: false
+- assertNotVisible: "Remove Photo .*"
+- takeScreenshot: drafts-sent
+
+- runFlow: common/home.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- tapOn: "Start a task"
+- inputText: "V08 later in alpha"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=2000
+- takeScreenshot: drafts-home
+- stopApp
+- runFlow: common/workspace.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "V08 later in alpha"
+    timeout: 15000
+- takeScreenshot: drafts-home-back
+- tapOn: "Start a task"
+- eraseText: 30
+- tapOn: "All"
