@@ -155,9 +155,10 @@ class ChatLimits(
 
     /**
      * The account the chat's agent runs on, when this phone knows it from a move that stopped half way.
-     * The host does not say, only which one the chat would start on now. That is another one when the choice changed after the agent started, or while another phone moves
-     * the chat. The usage gives that away: an account with room did not run out, and one whose full
-     * window was already open when the message was sent did.
+     * The host does not say, only which one the chat would start on now. That is another one when the
+     * choice changed after the agent started, or while another phone moves the chat. The usage gives
+     * that away: an account with room did not run out, and one whose full window was already open when
+     * the message was sent did.
      */
     private fun whoRanOut(stop: Stop, choices: ProviderAccounts, usage: ProviderAccounts?): AccountId? {
         agents.agentFor(stop.at.chat)?.let { agents.accountOf(it.id) }?.let { return it }
