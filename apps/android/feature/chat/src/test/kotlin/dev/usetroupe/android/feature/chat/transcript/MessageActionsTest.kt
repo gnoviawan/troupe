@@ -43,7 +43,7 @@ class MessageActionsTest {
     fun aPhotoWithNoWordsOffersOnlyWhatWorksWithoutThem() {
         val photo = prompt.copy(text = "", attachments = listOf(SentAttachment.Image("Image", SentMedia.bytes("image/png", "AAAA"))))
         assertEquals(listOf(SheetAction.Edit), sheetActions(photo, notesEnabled = true, editEnabled = true))
-        assertEquals(listOf(SheetAction.Retry, SheetAction.Edit), sheetActions(photo.copy(retryOffered = true), notesEnabled = true, editEnabled = true))
+        assertEquals(listOf(SheetAction.Edit, SheetAction.Retry), sheetActions(photo.copy(retryOffered = true), notesEnabled = true, editEnabled = true))
     }
 
     @Test
