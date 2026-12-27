@@ -393,6 +393,26 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun retryOnARefusedMessageThatWasClearedNeverSendsAnOlderOne() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { live("c2") })
+        phone.open("c2")
+        phone.send("Not this")
+        prompt(phone.ws, "c2").update { it.copy(running = false, turnId = null, lastError = PromptError(null, "Refused.")) }
+        advanceTimeBy(ChatViewModel.ECHO_GRACE_MS + 1)
+        runCurrent()
+        phone.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft()))
+        runCurrent()
+
+        phone.chat.onComposer(ComposerEvent.RetryTurn)
+        runCurrent()
+        assertNull("nothing is left to try again", phone.notice)
+        phone.open("c1")
+        phone.open("c2")
+        assertNull(phone.notice)
+        assertEquals(1, phone.ws.submitted.size)
+    }
+
+    @Test
     fun aTurnThatFailsAfterTheEchoKeepsItsMessageInTheChat() = runTest(main.dispatcher) {
         val phone = Phone(this, FakeWorkspace().apply { live("c2") })
         phone.open("c2")
@@ -526,6 +546,16 @@ class SendFeedbackTest {
         assertEquals("and tag it", phone.composer.draft.text)
         assertEquals("Write the release notes", phone.shell.state.value.title)
         assertEquals(1, ws.newChats.size)
+    }
+
+    @Test
+    fun aNewChatsPageDoesNotWaitForAnythingButItsMessage() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { agentStart = CompletableDeferred<Unit>()::await })
+        val start = phone.startChat("Something new")
+        val tapped = testScheduler.currentTime
+        phone.chat.showStart(start.id)
+        assertEquals(tapped, testScheduler.currentTime)
+        assertEquals(1, phone.bubbles("Something new").size)
     }
 
     @Test

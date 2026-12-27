@@ -290,6 +290,9 @@ class ChatViewModel(
     /** What came back for a chat that was not on screen, shown when it opens. */
     private val returned = HashMap<String, Returned>()
 
+    /** Why the host refused each chat's last message, which came back here: Retry on that error must not find an older one. */
+    private val refused = HashMap<String, String>()
+
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
 
@@ -559,6 +562,7 @@ class ChatViewModel(
                 }
                 pendings.update { if (it[end.chatId] == end.send) it - end.chatId else it }
                 val error = (end.how as? Settled.How.Ended)?.error ?: return@collectLatest
+                refused[end.chatId] = error
                 giveBack(end.chatId, Returned(SEND_FAILED, error, end.send.restore))
             }
         }
@@ -633,7 +637,7 @@ class ChatViewModel(
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
         val back = id?.let { returned.remove(it) }
-        val kept = if (continuing) local.value else ComposerLocal()
+        val kept = if (continuing) local.value else ComposerLocal(dismissedError = id?.let(refused::get))
         local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
@@ -1043,6 +1047,7 @@ class ChatViewModel(
         val switch = ws.switchState(id).value
         val busy = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
         if (switch is SwitchState.Running || (pendings.value[id.value] != null && (!busy || switch != SwitchState.Idle))) return
+        refused.remove(id.value)
         val turnId = PendingSend.newTurn()
         fun pending(stage: PendingSend.Stage) = pendings.update { it + (id.value to prompt.pending(turnId, restore, stage)) }
         local.update {
@@ -1110,7 +1115,7 @@ class ChatViewModel(
 
     /** Brings the chat's agent back with nothing to send. */
     private fun resume(ws: HostWorkspace, id: SessionId) {
-        local.update { it.copy(localError = null) }
+        local.update { it.copy(localError = null, dismissedError = refused[id.value]) }
         viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
     }
 
