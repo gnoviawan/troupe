@@ -117,9 +117,9 @@ class TranscriptStatesScreenshotTest {
         capture("send_${name}_${theme(dark)}")
     }
 
-    @Test fun sendPendingDark() = send("pending", TranscriptFakes.SendingTurn, dark = true)
+    @Test fun sendPendingDark() = send("pending", TranscriptFakes.SendingTurn, dark = true, ComposerFakes.composerBusy)
 
-    @Test fun sendPendingLight() = send("pending", TranscriptFakes.SendingTurn, dark = false)
+    @Test fun sendPendingLight() = send("pending", TranscriptFakes.SendingTurn, dark = false, ComposerFakes.composerBusy)
 
     @Test fun sendStartingAgentDark() = send("starting_agent", TranscriptFakes.StartingAgentTurn, dark = true)
 

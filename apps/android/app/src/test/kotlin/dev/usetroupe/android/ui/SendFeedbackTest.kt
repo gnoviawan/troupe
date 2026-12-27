@@ -453,5 +453,9 @@ class SendFeedbackTest {
         assertEquals("Write the release notes\nsomething else", launcher.draft.text)
         assertEquals("npx not found", launcher.banner?.body)
         assertTrue(launcher.canLaunch)
+
+        phone.launcher.onEvent(LauncherEvent.BannerActionTapped("Retry"))
+        runCurrent()
+        assertEquals("Retry sends what came back", 2, ws.newChats.size)
     }
 }

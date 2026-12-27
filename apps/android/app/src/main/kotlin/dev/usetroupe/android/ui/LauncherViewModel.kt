@@ -266,7 +266,12 @@ class LauncherViewModel(
                     is ComposeResult.Ready -> launch(composed.prompt, current.picker, restore = current.draft)
                 }
             }
-            is LauncherEvent.BannerActionTapped -> if (event.label == "Retry") viewModelScope.launch { sessions.workspace.value?.refresh() }
+            // A chat that did not start left its message in the field, so that is what Retry sends.
+            is LauncherEvent.BannerActionTapped -> when {
+                event.label != "Retry" -> Unit
+                local.value.error != null && current.canLaunch -> onEvent(LauncherEvent.Launch)
+                else -> viewModelScope.launch { sessions.workspace.value?.refresh() }
+            }
             is LauncherEvent.OpenRecent -> _nav.tryEmit(LauncherNav.OpenChat(event.chatId))
             else -> Unit
         }
