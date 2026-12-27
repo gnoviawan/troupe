@@ -41,7 +41,7 @@ class NavTransitionTest {
     val composeRule = createComposeRule()
 
     private val home = Route.TabRoot(Tab.Chats)
-    private val chat = Route.Chat("c1")
+    private val chat = ChatsRoute.Chat("c1")
     private val stack = mutableStateOf<List<Route>>(listOf(home))
     private val taps = mutableListOf<Route>()
     private val swipe = DirectNavigationEventInput()
@@ -218,7 +218,7 @@ class NavTransitionTest {
     @Test
     fun newChatRisesOverHomeAndTurnsIntoItsChatWithoutMoving() {
         show()
-        val launcher = Route.Launcher("p1")
+        val launcher = ChatsRoute.Launcher("p1")
         go(home, launcher)
         play(60)
         assertTrue("from the bottom, was ${y(launcher)}", y(launcher) > 100f)
@@ -234,8 +234,8 @@ class NavTransitionTest {
     @Test
     fun aStartingChatBecomesItsChatInTheSamePage() {
         show()
-        val starting = Route.Starting("new:t1", from = null)
-        val started = Route.Chat("c1", screen = "new:t1")
+        val starting = ChatsRoute.Starting("new:t1", from = null)
+        val started = ChatsRoute.Chat("c1", screen = "new:t1")
         go(home, starting)
         play(60)
         val x = x(starting)
@@ -245,7 +245,7 @@ class NavTransitionTest {
         settle()
         assertEquals(Offset.Zero, position(started))
         composeRule.onAllNodesWithTag(tag(starting)).assertCountEquals(0)
-        val switched = Route.Chat("c2", screen = "new:t1")
+        val switched = ChatsRoute.Chat("c2", screen = "new:t1")
         go(home, switched)
         assertEquals("a page at rest stays at rest", Offset.Zero, position(switched))
         assertEquals("one page all the way", listOf(home, starting), opened)
