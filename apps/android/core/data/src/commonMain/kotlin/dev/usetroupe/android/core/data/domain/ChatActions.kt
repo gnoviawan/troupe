@@ -288,8 +288,9 @@ class ChatActions(
      * Sends [text], or [blocks] when the prompt carries more than text, or queues it when the chat
      * is busy. A prompt with neither is rejected before any frame goes out. The send itself runs in
      * [scope]: `send_prompt` answers only when the turn ends, so blocking the caller until then
-     * would freeze the composer. A caller-minted [turnId] (an agent switch's handoff) is sent as is,
-     * so a resend of the same handoff reuses it; a queued prompt gets a fresh one when it goes out.
+     * would freeze the composer. A caller-minted [turnId] is sent as is: the host's echo then carries
+     * it, so a screen that already shows the message knows it again. A queued prompt gets a fresh one
+     * when it goes out.
      */
     fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null, turnId: TurnId? = null): SubmitResult {
         val body = text.trim()
@@ -499,6 +500,7 @@ class ChatActions(
      * A project chat needs the project's [Project.path] as `cwd`; a quick chat ([project] null)
      * omits it and lets the host pick a folder. A pre-picked [modelId], [modeId] or
      * [configOption] is applied after `create_session`, because all three are per session.
+     * [turnId] is the caller's id for the first prompt, as in [submit].
      */
     suspend fun newChat(
         project: Project?,
@@ -508,6 +510,7 @@ class ChatActions(
         blocks: PromptBlocks? = null,
         modeId: String? = null,
         configOption: Pair<String, JsonPrimitive>? = null,
+        turnId: TurnId? = null,
     ): NewChatResult {
         val config = entry.config
             ?: return NewChatResult.Failed("agent_not_ready", "${entry.name} is not ready to start a chat.")
@@ -544,7 +547,7 @@ class ChatActions(
         picker.seed(created.sessionId, agentId, created.models, created.modes, created.configOptions)
         applyPicks(created.sessionId, agentId, modelId, modeId, configOption)
         val hasPrompt = !draft.isNullOrBlank() || blocks?.wire?.isNotEmpty() == true
-        val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks) else null
+        val prompt = if (hasPrompt) submit(created.sessionId, agentId, draft.orEmpty(), blocks, turnId) else null
         return NewChatResult.Started(created.sessionId, agentId, created.cwd, prompt)
     }
 

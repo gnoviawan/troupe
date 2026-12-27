@@ -303,7 +303,7 @@ data class ComposerUiState(
     val disabledPlaceholder: String = "Composer unavailable",
     /** A turn is running: Stop shows, and a draft goes to the queue. */
     val busy: Boolean = false,
-    /** A send is in flight: the editor dims and send is disabled. */
+    /** A message is on its way and no turn runs yet: Send spins, and the field stays open for the next one. */
     val sending: Boolean = false,
     val queue: List<QueuedPrompt> = emptyList(),
     val permission: PermissionRequest? = null,
@@ -352,16 +352,18 @@ data class ComposerUiState(
 enum class SendMode(val label: String, val enabled: Boolean) {
     SendDisabled("Send message", false),
     Send("Send message", true),
+    Sending("Sending message", false),
     Queue("Queue message", true),
     Stop("Cancel turn", true),
 }
 
-/** `busy && !canSend` is Stop, `busy` with a draft is Queue (with Stop beside it), otherwise Send. */
+/** `busy && !canSend` is Stop, `busy` with a draft is Queue (with Stop beside it), otherwise Send, or its spinner. */
 fun sendMode(busy: Boolean, hasDraft: Boolean, enabled: Boolean, sending: Boolean): SendMode {
-    val canSend = hasDraft && enabled && !sending
+    val canSend = hasDraft && enabled
     return when {
         busy && !canSend -> SendMode.Stop
         busy -> SendMode.Queue
+        sending -> SendMode.Sending
         canSend -> SendMode.Send
         else -> SendMode.SendDisabled
     }

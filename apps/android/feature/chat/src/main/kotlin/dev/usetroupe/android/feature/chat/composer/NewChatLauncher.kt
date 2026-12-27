@@ -145,7 +145,6 @@ private fun LauncherUiState.card(inputLabel: String, placeholder: String = this.
     sendMode = if (canLaunch) SendMode.Send else SendMode.SendDisabled,
     sendLabel = "Start chat",
     enabled = enabled,
-    sending = launching,
 )
 
 /** Null for Stop: no turn runs before the chat starts. */

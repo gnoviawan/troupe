@@ -1196,7 +1196,9 @@ class ViewModelsTest {
         runCurrent()
         assertEquals("p-web", ws.newChats.single().first?.id?.value)
         assertEquals("Write the release notes", ws.newChats.single().second)
-        assertEquals(listOf(LauncherNav.Started("c-new")), navs)
+        val start = vm.starts.value.values.single()
+        assertEquals("the screen changes at the tap", listOf<LauncherNav>(LauncherNav.Starting(start.id)), navs)
+        assertEquals("c-new", start.startedAs?.value)
     }
 
     @Test
@@ -1217,9 +1219,7 @@ class ViewModelsTest {
     fun homesComposerKeepsItsDraftAcrossTargetsAndSaysWhyAStartFailed() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { newChatResult = NewChatResult.Failed("spawn_failed", "npx not found") }
         val vm = LauncherViewModel(FakeSessions(ws))
-        val navs = mutableListOf<LauncherNav>()
         backgroundScope.launch { vm.state.collect {} }
-        backgroundScope.launch { vm.nav.collect { navs += it } }
         vm.open("p-web")
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Fix the login test")))
         vm.open("p-api")
@@ -1237,6 +1237,6 @@ class ViewModelsTest {
         runCurrent()
         assertEquals("npx not found", vm.state.value.banner?.body)
         assertEquals("the draft survives a failed start", "Explain how billing-api is laid out", vm.state.value.draft.text)
-        assertTrue("Home stays where it is", navs.isEmpty())
+        assertTrue("no chat is left behind", vm.starts.value.isEmpty())
     }
 }

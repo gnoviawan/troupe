@@ -43,7 +43,7 @@ import dev.usetroupe.android.core.design.blockTouches
 internal enum class NavMove {
     /**
      * A tab, search, boot and sign-in, and a screen that swaps in place: Previous and Next on a
-     * diff, New chat turning into its chat.
+     * diff, New chat turning into its chat, and back when that does not start.
      */
     Instant,
 
@@ -67,6 +67,7 @@ internal fun navMove(from: List<Route>, to: List<Route>): NavMove {
             Route.Search, Route.FileSearch -> NavMove.Instant
             else -> NavMove.Pop
         }
+        arriving is Route.Launcher && leaving is Route.Starting && !to.startsWith(from) -> NavMove.Instant
         arriving is Route.Launcher && leaving !is Route.Launcher -> NavMove.TaskUp
         to.startsWith(from) -> if (arriving == Route.Search || arriving == Route.FileSearch) NavMove.Instant else NavMove.Push
         from.first() != to.first() || leaving is Route.Launcher || leaving::class == arriving::class -> NavMove.Instant
@@ -180,7 +181,7 @@ private const val ROUTE = "route"
 
 /** NavEntry hides its key, so each entry carries its route for [navMove]. */
 internal fun routeEntry(route: Route, content: @Composable (Route) -> Unit): NavEntry<Route> =
-    NavEntry(route, metadata = mapOf(ROUTE to route), content = content)
+    NavEntry(route, contentKey = route.screenKey, metadata = mapOf(ROUTE to route), content = content)
 
 private fun Scene<Route>.stack(): List<Route> = (previousEntries + entries).mapNotNull { it.metadata[ROUTE] as? Route }
 

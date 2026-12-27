@@ -55,6 +55,7 @@ import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.Thinking
+import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
@@ -85,7 +86,10 @@ object ChatMapping {
      * The transcript screen's state. [agent] names the thinking row and marks a reply's quote;
      * [canWrite] (`ShellMapping.canWrite`) is false on a view-only link, which hides Retry and Edit
      * as a running turn does; [chatTitle] seeds the error screen's new-chat draft; [agentNames]
-     * names the agents of a switch divider by stored config id.
+     * names the agents of a switch divider by stored config id. [pending] is the message the host
+     * has not echoed yet: the last row until its echo has the same key, with what it waits for under
+     * it ([linked] is false while that is the connection). [startKey] is the key of the prompt that
+     * started this chat, so nothing is older than it.
      */
     fun transcript(
         model: TranscriptModel?,
@@ -98,6 +102,9 @@ object ChatMapping {
         canWrite: Boolean = false,
         chatTitle: String? = null,
         agentNames: Map<String, String> = emptyMap(),
+        pending: PendingSend? = null,
+        linked: Boolean = true,
+        startKey: String? = null,
     ): ChatTranscriptUiState {
         val hero = EmptyHero(projectName = projectName, quick = quick)
         val phase = when {
@@ -109,15 +116,16 @@ object ChatMapping {
         val lastPrompt = model?.items?.lastOrNull { it is TranscriptItem.UserMessage && !it.spliced } as? TranscriptItem.UserMessage
         val draft = newChatDraft(chatTitle ?: model?.title, lastPrompt?.text)
         if (model == null) return ChatTranscriptUiState(phase = phase, hero = hero, agent = agent, newChatDraft = draft)
-        val thinking = thinking(model)
-        val writable = canWrite && !model.busy
+        val unsent = pending?.takeIf { send -> model.items.none { it.key == send.key } }
+        val thinking = unsent?.let { thinking(it, linked) } ?: thinking(model)
+        val writable = canWrite && !model.busy && pending == null
         val retryable = writable && lastPrompt?.text?.isNotBlank() == true
         val all = WorkMapping.rows(model, projection ?: WorkMapping.project(model), agentNames::get)
         val lastPromptRow = all.indexOfLast { it is TranscriptRow.User }
         // A summary-only handoff turn has no prompt row: it starts at the switch divider.
         val turnStart = all.indexOfLast { it is TranscriptRow.User || it is TranscriptRow.AgentSwitch }
         // Before the first output the turn's rows are an empty work header and caret: the thinking row stands in.
-        val shown = if (thinking != null && turnStart >= 0) all.take(turnStart + 1) else all
+        val shown = if (thinking != null && unsent == null && turnStart >= 0) all.take(turnStart + 1) else all
         // Retry sends the last prompt again, so only a reply to that prompt offers it.
         val rows = shown.mapIndexed { index, row ->
             when {
@@ -126,12 +134,12 @@ object ChatMapping {
                 row is TranscriptRow.User && index == lastPromptRow -> row.copy(retryOffered = retryable)
                 else -> row
             }
-        }
+        } + listOfNotNull(unsent?.let { TranscriptRow.User(it.key, it.turnId.value, it.text, pending = true) })
         return ChatTranscriptUiState(
             phase = phase,
             rows = rows,
             runningIndicator = model.busy,
-            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder),
+            olderHistory = OlderHistory(phase = olderPhase, atHead = !model.canLoadOlder || (startKey != null && rows.firstOrNull()?.key == startKey)),
             hero = hero,
             notesEnabled = false,
             // Paths in replies open the file viewer (`Route.FileView`), resolved against the chat's folder.
@@ -141,6 +149,12 @@ object ChatMapping {
             thinking = thinking,
             newChatDraft = draft,
         )
+    }
+
+    /** What a message the host has not echoed waits for. */
+    private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
+        is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
+        is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
     }
 
     /**

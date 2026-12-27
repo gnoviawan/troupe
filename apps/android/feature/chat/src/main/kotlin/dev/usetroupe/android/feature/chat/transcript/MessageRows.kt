@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,10 +20,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -31,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Size
@@ -47,7 +52,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.LocalScreenSliding
 import dev.usetroupe.android.core.design.StreamingCaret
+import dev.usetroupe.android.core.design.TroupeDurations
+import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.troupeShadow
@@ -107,7 +115,7 @@ internal fun UserMessage(
             if (canEdit) add("Edit" to { callbacks.onEvent(TranscriptEvent.Edit(row.messageId, row.editText)) })
         },
     ) { revealed ->
-        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
+        Column(Modifier.fillMaxWidth().sendEntrance(row.pending).padding(vertical = 8.dp), horizontalAlignment = Alignment.End) {
             Column(Modifier.fillMaxWidth(0.84f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.from?.let { author ->
                     Text("From $author", style = TroupeTheme.typography.row, color = colors.mutedForeground, maxLines = 1)
@@ -132,6 +140,27 @@ internal fun UserMessage(
             }
             if (selecting) SelectHint(notesEnabled, onSave = { callbacks.onEvent(TranscriptEvent.SaveToNotes(row.messageId, row.copyText)); callbacks.exitSelect() }, onDone = callbacks.exitSelect)
         }
+    }
+}
+
+private val EntranceRise = 8.dp
+
+/**
+ * A message just sent comes up into its place: [TroupeDurations.QUICK], once. Its echo is the same
+ * row, so it goes on or stays put. Still under reduced motion, and on a page that is itself sliding in.
+ */
+@Composable
+private fun Modifier.sendEntrance(pending: Boolean): Modifier {
+    var entered by rememberSaveable { mutableStateOf(!pending) }
+    val still = TroupeTheme.reducedMotion || LocalScreenSliding.current.value
+    val progress = remember { Animatable(if (entered || still) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        entered = true
+        progress.animateTo(1f, tween(TroupeDurations.QUICK, easing = TroupeEasing.Out))
+    }
+    return graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * EntranceRise.toPx()
     }
 }
 

@@ -4,6 +4,8 @@ import dev.usetroupe.android.connect.SignInPort
 import dev.usetroupe.android.connect.SignInState
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
 import dev.usetroupe.android.core.data.domain.AgentStatus
+import dev.usetroupe.android.core.data.domain.QueuedPrompt
+import dev.usetroupe.android.core.data.domain.RunState
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -77,6 +79,7 @@ import dev.usetroupe.android.session.SubagentStopResult
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -528,7 +531,7 @@ class FakeWorkspace(
 
     override suspend fun loadOlder(chatId: SessionId): OlderResult = OlderResult.NoMore
 
-    override fun prompt(chatId: SessionId): StateFlow<PromptState> = prompts.getOrPut(chatId.value) { MutableStateFlow(PromptState()) }
+    override fun prompt(chatId: SessionId): StateFlow<PromptState> = promptFlow(chatId.value)
 
     /** Live controls of the chats this phone opened, by chat id. */
     val liveControls = mutableMapOf<String, MutableStateFlow<SessionControls>>()
@@ -556,10 +559,42 @@ class FakeWorkspace(
     /** The blocks of each submit that carried any, in [submitted]'s order (null for plain text). */
     val submittedBlocks = mutableListOf<PromptBlocks?>()
 
-    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult {
+    /** Set: what every [submit] comes to. Null sends it, or queues it while the chat's turn runs. */
+    var submitResult: SubmitResult? = null
+
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult {
         submitted += Triple(chatId.value, agentId, text)
         submittedBlocks += blocks
-        return SubmitResult.Sent(TurnId("t-${submitted.size}"))
+        submitResult?.let { return it }
+        val flow = promptFlow(chatId.value)
+        if (flow.value.running) {
+            val queued = QueuedPrompt("q-${submitted.size}", text, Fixtures.NOW, blocks)
+            flow.update { it.copy(queued = it.queued + queued) }
+            return SubmitResult.Queued(queued.id, flow.value.queued.size)
+        }
+        run(chatId.value, agentId, turnId)
+        return SubmitResult.Sent(turnId)
+    }
+
+    /** [chatId]'s turn [turnId] is open, as the domain leaves it after a send. */
+    private fun run(chatId: String, agentId: AgentId, turnId: TurnId) {
+        agents[chatId] = agentId
+        promptFlow(chatId).update { it.copy(running = true, turnId = turnId, agentId = agentId, lastError = null) }
+    }
+
+    fun promptFlow(chatId: String): MutableStateFlow<PromptState> = prompts.getOrPut(chatId) { MutableStateFlow(PromptState()) }
+
+    /** The host records [turnId] ([chatId]'s open turn) as saying [text] and streams it to every client. */
+    fun echo(chatId: String, text: String, turnId: TurnId = checkNotNull(promptFlow(chatId).value.turnId)) = transcriptOf(chatId).update {
+        val message = TranscriptItem.UserMessage(
+            key = "turn:${turnId.value}",
+            seq = it.items.size + 1L,
+            turnId = turnId,
+            blocks = listOf(ContentBlock.Text(text)),
+            text = text,
+            atMs = Fixtures.NOW,
+        )
+        it.copy(items = it.items + message, openTurn = turnId, runState = RunState.Running)
     }
 
     private val switchFlows = mutableMapOf<String, MutableStateFlow<SwitchState>>()
@@ -588,7 +623,7 @@ class FakeWorkspace(
         switchOutcomes.tryEmit(SwitchOutcome.Cancelled(chatId))
     }
 
-    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs) {
+    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs, turnId: TurnId) {
         val flow = switchFlow(chatId.value)
         val target = flow.value.armedTarget ?: return
         switchSends += chatId.value to draft
@@ -599,7 +634,9 @@ class FakeWorkspace(
             return
         }
         flow.value = SwitchState.Idle
-        switchOutcomes.tryEmit(switchResult(chatId))
+        val outcome = switchResult(chatId)
+        if (outcome is SwitchOutcome.Switched && outcome.handoffError == null) run(outcome.to.value, AgentId("agent-switched"), turnId)
+        switchOutcomes.tryEmit(outcome)
     }
 
     private fun gateOf(chatId: SessionId, target: SwitchTarget, gate: SwitchGateInputs): SwitchBlock? = switchGate(
@@ -656,14 +693,24 @@ class FakeWorkspace(
         modelId: String?,
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
+        turnId: TurnId,
     ): NewChatResult {
         newChats += project to draft
         newChatBlocks += blocks
         newChatPicks += modelId to effort
-        return newChatResult
+        agentStart()
+        return newChatResult.also { if (it is NewChatResult.Started) run(it.chatId.value, it.agentId, turnId) }
     }
 
+    /** Holds an agent's start: a [newChat] or a [reopen] waits for it. */
+    var agentStart: suspend () -> Unit = {}
+
+    /** Set: why a [reopen] does not bring the agent back. */
+    var reopenFailure: ReopenResult? = null
+
     override suspend fun reopen(chat: ChatSummary): ReopenResult {
+        agentStart()
+        reopenFailure?.let { return it }
         val agent = AgentId("agent-reopened")
         agents[chat.id.value] = agent
         return ReopenResult.AlreadyLive(agent)

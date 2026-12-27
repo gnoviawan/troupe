@@ -124,7 +124,6 @@ data class LauncherUiState(
     val enabled: Boolean = true,
     /** The picked agent is installed and ready to start. */
     val agentReady: Boolean = true,
-    val launching: Boolean = false,
     val banner: LauncherBanner? = null,
     /** Null hides the strip (quick chat, or not a git repository). */
     val workspace: LauncherWorkspace? = null,
@@ -163,10 +162,10 @@ data class LauncherUiState(
 
 /**
  * `canLaunch` (`AgentLauncher.tsx:1714-1723`): a ready agent, some text, a base branch for a new
- * worktree, a picked worktree for an existing one, and no launch in flight.
+ * worktree, and a picked worktree for an existing one.
  */
 fun canLaunch(state: LauncherUiState): Boolean {
-    if (!state.enabled || !state.agentReady || state.launching || state.draft.isBlank) return false
+    if (!state.enabled || !state.agentReady || state.draft.isBlank) return false
     val ws = state.workspace ?: return true
     return when (ws.mode) {
         WorkspaceMode.Current -> true

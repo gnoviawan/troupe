@@ -48,7 +48,12 @@ class NavMotionTest {
 
     @Test
     fun aSentNewChatBecomesItsChatInPlace() {
-        assertMove(NavMove.Instant, listOf(home, launcher), BackStack.openChat(listOf(home, launcher), "c9"))
+        val starting = BackStack.openStart(listOf(home, launcher), "new:t1")
+        assertMove(NavMove.Instant, listOf(home, launcher), starting)
+        assertMove(NavMove.Instant, starting, BackStack.settleStarts(starting, mapOf("new:t1" to "c9")))
+        assertMove(NavMove.Instant, starting, BackStack.settleStarts(starting, emptyMap()))
+        assertMove(NavMove.TaskUp, starting, starting + launcher)
+        assertMove(NavMove.Push, listOf(home), BackStack.openStart(listOf(home), "new:t1"))
         assertMove(NavMove.Instant, listOf(home, chat, launcher), BackStack.openChat(listOf(home, chat, launcher), "c9"))
     }
 

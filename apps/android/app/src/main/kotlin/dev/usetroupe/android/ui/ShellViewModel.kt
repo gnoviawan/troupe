@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -92,6 +93,8 @@ class ShellViewModel(
     private val hosts: HostsPort,
     private val lastPlace: LastPlaceStore,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The new chats on their way ([LauncherViewModel.starts]): the chat's header until the host lists it. */
+    starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
 ) : ViewModel() {
     private val presentation = MutableStateFlow(ShellUiState())
     private val onScreen = MutableStateFlow<String?>(null)
@@ -118,12 +121,16 @@ class ShellViewModel(
         saved.orEmpty().filter { !it.archived }.map { ShellMapping.hostRow(it, links[it.hostId], fleet, active, clock()) }
     }
 
+    /** The chat on screen, with what the launcher knew of it while it is new. */
+    private val shown = combine(onScreen, starts) { id, all -> id to id?.let { all.startOf(it) }?.chat }.distinctUntilChanged()
+
     private val base: Flow<ShellUiState> =
-        combine(data, hostRows, presentation, onScreen, link) { data, rows, ui, chatId, link ->
+        combine(data, hostRows, presentation, shown, link) { data, rows, ui, (chatId, starting), link ->
             val projects = data?.projects ?: ProjectsState()
             val chats = data?.chats.orEmpty()
             val entries = data?.entries.orEmpty()
-            val current = chats.firstOrNull { it.id.value == chatId } ?: chats.firstOrNull { row -> row.chainIds.any { it.value == chatId } }
+            val listed = chats.firstOrNull { it.id.value == chatId } ?: chats.firstOrNull { row -> row.chainIds.any { it.value == chatId } }
+            val current = listed?.takeIf { starting == null || it.title.isNotBlank() } ?: starting
             val agent = ShellMapping.agent(current, entries)
             val hostEntries = rows.map(ShellMapping::hostEntry)
             val projectEntries = ShellMapping.projects(projects, chats)

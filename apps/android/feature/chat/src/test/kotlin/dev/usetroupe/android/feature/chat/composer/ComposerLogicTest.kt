@@ -11,7 +11,10 @@ class ComposerLogicTest {
     fun sendModeFollowsTheButtonRules() {
         assertEquals(SendMode.SendDisabled, sendMode(busy = false, hasDraft = false, enabled = true, sending = false))
         assertEquals(SendMode.Send, sendMode(busy = false, hasDraft = true, enabled = true, sending = false))
-        assertEquals(SendMode.SendDisabled, sendMode(busy = false, hasDraft = true, enabled = true, sending = true))
+        assertEquals("nothing to stop yet", SendMode.Sending, sendMode(busy = false, hasDraft = false, enabled = true, sending = true))
+        assertEquals("the next message waits for this one", SendMode.Sending, sendMode(busy = false, hasDraft = true, enabled = true, sending = true))
+        assertEquals("a turn to stop", SendMode.Stop, sendMode(busy = true, hasDraft = false, enabled = true, sending = true))
+        assertEquals(SendMode.Queue, sendMode(busy = true, hasDraft = true, enabled = true, sending = true))
         assertEquals(SendMode.SendDisabled, sendMode(busy = false, hasDraft = true, enabled = false, sending = false))
         assertEquals(SendMode.Stop, sendMode(busy = true, hasDraft = false, enabled = true, sending = false))
         assertEquals(SendMode.Queue, sendMode(busy = true, hasDraft = true, enabled = true, sending = false))
@@ -157,7 +160,6 @@ class ComposerLogicTest {
         assertTrue(base.canLaunch)
         assertFalse(ComposerFakes.launcher.canLaunch)
         assertFalse(base.copy(agentReady = false).canLaunch)
-        assertFalse(base.copy(launching = true).canLaunch)
         val ws = base.workspace!!
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing)).canLaunch)
         assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = "feat-x")).canLaunch)

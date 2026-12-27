@@ -186,6 +186,14 @@ fun TroupeApp(
         tabs = tabs.openChat(chatId)
     }
 
+    /** A new chat that got its id goes on as that chat; one that did not start gives way to its composer. */
+    fun settleStarts() {
+        val starts = vms.launcher.starts.value.mapValues { it.value.startedAs?.value }
+        val top = tabs.stacks.getValue(Tab.Chats).lastOrNull()
+        if (top is Route.Starting && top.startId !in starts) vms.launcher.keep(vms.chat.takeDraft())
+        tabs = tabs.edit(Tab.Chats) { BackStack.settleStarts(it, starts) }
+    }
+
     LaunchedEffect(gate) {
         val firstComputer = BackStack.firstComputer(outer, gate)
         BackStack.replace(outer, BackStack.forGate(outer, gate))
@@ -268,7 +276,7 @@ fun TroupeApp(
                     }
                     ChatNav.OpenGit -> tabs = tabs.copy(current = Tab.Files)
                     // The switched chat's new session replaces it on screen, so Back skips the old one.
-                    is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.openChat(it, nav.chatId) }
+                    is ChatNav.Continue -> tabs = tabs.edit(Tab.Chats) { BackStack.continueChat(it, nav.chatId) }
                 }
             }
         }
@@ -348,11 +356,18 @@ fun TroupeApp(
             vms.launcher.nav.collect { nav ->
                 when (nav) {
                     LauncherNav.Close -> if (tabs.visible.lastOrNull() is Route.Launcher) edit(BackStack::pop) else onExit()
-                    is LauncherNav.Started -> openChat(nav.chatId)
+                    is LauncherNav.Starting -> {
+                        // The chat's state is ready before its page is, so the page's first frame has the message.
+                        vms.shell.setChatOnScreen(nav.startId)
+                        vms.chat.showStart(nav.startId)
+                        tabs = tabs.edit(Tab.Chats) { BackStack.openStart(it, nav.startId) }
+                        settleStarts()
+                    }
                     is LauncherNav.OpenChat -> openChat(nav.chatId)
                 }
             }
         }
+        launch { vms.launcher.starts.collect { settleStarts() } }
     }
 
     // Until the gate's effect has filled the stack, the first frame is blank, as it always was:
@@ -418,7 +433,7 @@ fun TroupeApp(
                             NoComputersScreen(state, vms.hosts::onNoComputers)
                         }
                         is Route.TabRoot -> TabRootPane(vms, route.tab, onShell, selectTab)
-                        is Route.Chat -> ChatRoute(vms, onShell, onBack = pop)
+                        is Route.Chat, is Route.Starting -> ChatRoute(vms, onShell, onBack = pop)
                         is Route.Launcher -> LauncherPane(vms.launcher, route.projectId)
                         Route.Search -> {
                             val shell by vms.shell.state.collectAsStateWithLifecycle()
@@ -497,7 +512,7 @@ fun TroupeApp(
         )
         if (gate == Gate.Shell) {
             // An open chat shows its own offline state (v2 `I6`) under its header, so the cover skips it.
-            ShellCover(vms, covering = top?.inWorkspace == true, chatOnTop = top is Route.Chat)
+            ShellCover(vms, covering = top?.inWorkspace == true, chatOnTop = top is Route.Chat || top is Route.Starting)
             val shell by vms.shell.state.collectAsStateWithLifecycle()
             ShellOverlays(state = shell, onEvent = onShell)
         }

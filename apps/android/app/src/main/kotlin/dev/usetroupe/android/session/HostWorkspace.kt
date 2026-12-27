@@ -42,6 +42,7 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceApi
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
@@ -97,9 +98,10 @@ interface HostWorkspace {
 
     /**
      * [blocks] carry the composer's attachments, mentions and skills when the prompt has any. A chat
-     * that still owes the handoff of an agent switch sends it in front of the draft.
+     * that still owes the handoff of an agent switch sends it in front of the draft. The host echoes
+     * the prompt under [turnId], unless the chat was busy and it had to queue.
      */
-    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks? = null): SubmitResult
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult
 
     /** [chatId]'s agent switch (`AgentSwitches`); the flow is stable per chat. */
     fun switchState(chatId: SessionId): StateFlow<SwitchState>
@@ -112,8 +114,8 @@ interface HostWorkspace {
 
     fun cancelSwitch(chatId: SessionId)
 
-    /** Runs [chatId]'s armed switch with [draft] as the new agent's first message. */
-    fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs)
+    /** Runs [chatId]'s armed switch with [draft] as the new agent's first message, echoed under [turnId]. */
+    fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs, turnId: TurnId)
 
     fun cancelQueued(chatId: SessionId, queuedId: String)
 
@@ -136,14 +138,15 @@ interface HostWorkspace {
      */
     suspend fun respondElicitation(requestId: String, agentId: AgentId, reply: ElicitationReply): ElicitationResult
 
-    /** [effort] is the agent's thought-level option id and the picked value. */
+    /** [effort] is the agent's thought-level option id and the picked value. The host echoes the first prompt under [turnId]. */
     suspend fun newChat(
         project: Project?,
         entry: ComposerAgentEntry,
         draft: String,
         modelId: String?,
-        blocks: PromptBlocks? = null,
-        effort: Pair<String, JsonPrimitive>? = null,
+        blocks: PromptBlocks?,
+        effort: Pair<String, JsonPrimitive>?,
+        turnId: TurnId,
     ): NewChatResult
 
     /**
@@ -233,8 +236,8 @@ class DomainWorkspace(
 
     override fun backgroundCommands(chatId: SessionId): HeldBackgroundCommands? = domain.agents.agentFor(chatId)?.backgroundIn(chatId)
 
-    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult =
-        domain.switches.submit(chatId, agentId, text, blocks)
+    override fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId): SubmitResult =
+        domain.switches.submit(chatId, agentId, text, blocks, turnId)
 
     override fun switchState(chatId: SessionId): StateFlow<SwitchState> = domain.switches.state(chatId)
 
@@ -245,7 +248,8 @@ class DomainWorkspace(
 
     override fun cancelSwitch(chatId: SessionId) = domain.switches.cancel(chatId)
 
-    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs) = domain.switches.send(chatId, draft, gate)
+    override fun runSwitch(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs, turnId: TurnId) =
+        domain.switches.send(chatId, draft, gate, turnId)
 
     override fun cancelQueued(chatId: SessionId, queuedId: String) = domain.actions.cancelQueued(chatId, queuedId)
 
@@ -269,7 +273,9 @@ class DomainWorkspace(
         modelId: String?,
         blocks: PromptBlocks?,
         effort: Pair<String, JsonPrimitive>?,
-    ): NewChatResult = domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks, configOption = effort)
+        turnId: TurnId,
+    ): NewChatResult =
+        domain.actions.newChat(project, entry, draft = draft, modelId = modelId, blocks = blocks, configOption = effort, turnId = turnId)
 
     // Not seeded into the picker: held controls win over a page, so a stale one would stick.
     override suspend fun storedControls(chatId: SessionId): SessionControls? =
