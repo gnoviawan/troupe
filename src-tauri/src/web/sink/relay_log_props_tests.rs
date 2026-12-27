@@ -1,0 +1,368 @@
+//! The log of one chat through everything that happens to it (#3012, from #836 and #1244): a late
+//! registration, an agent that is killed, a chat opened again, host restarts, and clients that
+//! read slowly, come back with a cursor or take a snapshot. Whatever the order, each client ends
+//! up with the same log as everyone else.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use proptest::prelude::*;
+use proptest::test_runner::TestCaseError;
+use serde_json::json;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+use crate::acp::session_persistence::{PersistedSessionStatus, SessionPersistence, SessionRegistration};
+use crate::web::ws::tier_of;
+
+const SID: &str = "sess-log";
+const CLIENTS: usize = 2;
+
+#[derive(Clone, Debug)]
+enum Step {
+    /// An event of the agent: text, a tool, or one that is never written to the log.
+    Emit(&'static str),
+    /// The host's own record.
+    HostRecord,
+    Register,
+    /// The agent is killed or the chat closed: its writer stops.
+    Kill,
+    /// The chat is opened again.
+    Reopen,
+    /// The host stops as it should and starts again.
+    Restart,
+    /// A client takes what waits for it.
+    Read(usize),
+    /// A client loses its connection and comes back with its cursor.
+    Reconnect(usize),
+}
+
+fn a_step() -> impl Strategy<Value = Step> {
+    prop_oneof![
+        8 => Just(Step::Emit("message_chunk")),
+        4 => Just(Step::Emit("tool_call")),
+        2 => Just(Step::Emit("agent_working")),
+        1 => Just(Step::HostRecord),
+        3 => Just(Step::Register),
+        2 => Just(Step::Kill),
+        2 => Just(Step::Reopen),
+        2 => Just(Step::Restart),
+        4 => (0..CLIENTS).prop_map(Step::Read),
+        3 => (0..CLIENTS).prop_map(Step::Reconnect),
+    ]
+}
+
+/// What a client knows, as `apps/rune/crates/client/src/cursor.rs` keeps it.
+#[derive(Default)]
+struct Client {
+    live: Option<(ClientId, EventStream, CancellationToken)>,
+    epoch: Option<String>,
+    last: u64,
+    head: u64,
+    known: BTreeMap<u64, String>,
+}
+
+struct World {
+    root: PathBuf,
+    ring: usize,
+    queue: usize,
+    persistence: Arc<SessionPersistence>,
+    relay: Arc<WsRelaySink>,
+    clients: Vec<Client>,
+    count: usize,
+    registered: bool,
+    /// What each seq of the log is, and whether it has to be written to it.
+    truth: BTreeMap<u64, (String, bool)>,
+}
+
+fn text_of(type_: &str, payload: &serde_json::Value) -> String {
+    let text = ["/text", "/title", "/toolCall/title"].iter().find_map(|at| payload.pointer(at)?.as_str());
+    text.map_or_else(|| format!("({type_})"), str::to_owned)
+}
+
+async fn start(root: &std::path::Path, ring: usize, queue: usize) -> (Arc<SessionPersistence>, Arc<WsRelaySink>) {
+    let persistence = SessionPersistence::open(root.join("sessions")).await.unwrap();
+    let mut relay = WsRelaySink::with_persistence(ring, persistence.clone());
+    relay.client_queue_capacity = queue;
+    (persistence, Arc::new(relay))
+}
+
+impl World {
+    async fn new(ring: usize, queue: usize) -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!("troupe-relay-log-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        let root = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(root.join("cwd")).unwrap();
+        let (persistence, relay) = start(&root, ring, queue).await;
+        let clients = (0..CLIENTS).map(|_| Client::default()).collect();
+        World { root, ring, queue, persistence, relay, clients, count: 0, registered: false, truth: BTreeMap::new() }
+    }
+
+    fn numbered(&mut self, seq: u64, text: String, durable: bool) -> Result<(), TestCaseError> {
+        let head = self.truth.last_key_value().map_or(0, |(seq, _)| *seq);
+        prop_assert!(seq > head, "{} got number {}, but {} is taken: {:?}", text, seq, head, self.truth);
+        self.truth.insert(seq, (text, durable));
+        Ok(())
+    }
+
+    /// The log as it is on disk.
+    async fn on_disk(&self) -> BTreeMap<u64, String> {
+        if !self.registered {
+            return BTreeMap::new();
+        }
+        self.persistence.flush_session(SID).await.unwrap();
+        let records = self.persistence.replay_after(SID, 0).unwrap();
+        let count = records.len();
+        let log: BTreeMap<_, _> = records.into_iter().map(|r| (r.seq, text_of(&r.type_, &r.payload))).collect();
+        assert_eq!(log.len(), count, "a number is in the log twice");
+        log
+    }
+
+    async fn step(&mut self, step: &Step) -> Result<(), TestCaseError> {
+        match step {
+            Step::Emit(type_) => {
+                self.count += 1;
+                let text = format!("{type_} {}", self.count);
+                let payload = json!({ "sessionId": SID, "text": text, "toolCall": { "toolCallId": text, "title": text } });
+                let event = self.relay.publish(SID, type_, payload, tier_of(type_));
+                self.numbered(event.seq, text, *type_ != "agent_working")?;
+            }
+            Step::HostRecord => {
+                self.count += 1;
+                let text = format!("title {}", self.count);
+                let payload = json!({ "sessionId": SID, "title": text });
+                if let Ok(event) = self.relay.record_host_event(SID, "local_title_generated", payload) {
+                    self.numbered(event.seq, text, true)?;
+                }
+            }
+            Step::Register if !self.registered => {
+                let registration = SessionRegistration { session_id: SID.into(), cwd: self.root.join("cwd"), ..Default::default() };
+                self.persistence.register_session(registration).await.unwrap();
+                self.relay.note_session_registered_inherent(SID);
+                self.registered = true;
+            }
+            Step::Kill if self.registered => {
+                // Fails when it has no writer, as after a restart.
+                let _ = self.persistence.finalize_session(SID, PersistedSessionStatus::Closed).await;
+            }
+            Step::Reopen if self.registered => {
+                self.persistence.reopen_writer(SID).await.unwrap();
+            }
+            Step::Restart if self.registered => self.restart().await?,
+            Step::Read(client) => self.read(*client).await?,
+            Step::Reconnect(client) => {
+                if let Some((id, ..)) = self.clients[*client].live.take() {
+                    self.relay.unregister_client(id);
+                }
+                self.connect(*client).await?;
+            }
+            Step::Register | Step::Kill | Step::Reopen | Step::Restart => {}
+        }
+        Ok(())
+    }
+
+    async fn restart(&mut self) -> Result<(), TestCaseError> {
+        let epoch = self.persistence.log_epoch(SID);
+        self.persistence.begin_process_shutdown();
+        self.persistence.shutdown().await.unwrap();
+        for client in &mut self.clients {
+            client.live = None;
+        }
+        (self.persistence, self.relay) = start(&self.root, self.ring, self.queue).await;
+        let disk = self.on_disk().await;
+        // Another epoch is another log: its numbers may mean something else.
+        if self.persistence.log_epoch(SID) != epoch {
+            self.truth.clear();
+        }
+        for (seq, text) in &disk {
+            let was = self.truth.get(seq).map(|(text, _)| text);
+            prop_assert!(was.is_none_or(|was| was == text), "{} is {} on disk and was {:?}", seq, text, was);
+        }
+        for (seq, text) in disk {
+            self.truth.insert(seq, (text, true));
+        }
+        Ok(())
+    }
+
+    async fn connect(&mut self, at: usize) -> Result<(), TestCaseError> {
+        if !self.registered {
+            return Ok(());
+        }
+        if let Some(epoch) = self.clients[at].epoch.clone() {
+            let closing = CancellationToken::new();
+            let (id, stream, result, head) =
+                self.relay.subscribe(SID, Some(self.clients[at].last), Some(&epoch), &closing).await;
+            match (result, head) {
+                (ReplayResult::Ok(_), Some(head)) => {
+                    let client = &mut self.clients[at];
+                    prop_assert_eq!(&head.log_epoch, &epoch);
+                    client.head = head.head_seq;
+                    client.live = Some((id, stream, closing));
+                    return Ok(());
+                }
+                (result, _) => prop_assert_eq!(result, ReplayResult::Stale),
+            }
+        }
+        self.snapshot(at).await
+    }
+
+    async fn snapshot(&mut self, at: usize) -> Result<(), TestCaseError> {
+        if let Some((id, ..)) = self.clients[at].live.take() {
+            self.relay.unregister_client(id);
+        }
+        let closing = CancellationToken::new();
+        let (id, stream, events, head) = self.relay.subscribe_snapshot(SID, &closing).await.unwrap();
+        self.clients[at] = Client {
+            live: Some((id, stream, closing)),
+            epoch: Some(head.log_epoch),
+            last: head.head_seq,
+            head: head.head_seq,
+            known: events.into_iter().map(|e| (e.seq, text_of(&e.type_, &e.payload))).collect(),
+        };
+        Ok(())
+    }
+
+    async fn read(&mut self, at: usize) -> Result<(), TestCaseError> {
+        loop {
+            let client = &mut self.clients[at];
+            let Some((_, stream, _)) = &mut client.live else { return self.connect(at).await };
+            match stream.try_recv() {
+                Ok(StreamItem::Event(event)) => {
+                    prop_assert!(event.seq > client.last, "{} came again, after {}", event.seq, client.last);
+                    if event.seq > client.head.max(client.last + 1) {
+                        // A hole in what came live: the log is read again.
+                        self.snapshot(at).await?;
+                        continue;
+                    }
+                    client.last = event.seq;
+                    client.known.insert(event.seq, text_of(&event.type_, &event.payload));
+                }
+                Ok(StreamItem::Gap(_)) => self.snapshot(at).await?,
+                Err(tokio::sync::mpsc::error::TryRecvError::Empty) => return Ok(()),
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => client.live = None,
+            }
+        }
+    }
+
+    /// Everyone read what waits: they all know the log.
+    async fn check(&mut self) -> Result<(), TestCaseError> {
+        if !self.registered {
+            return Ok(());
+        }
+        for at in 0..CLIENTS {
+            for _ in 0..3 {
+                self.read(at).await?;
+            }
+            for (seq, text) in &self.clients[at].known {
+                prop_assert_eq!(self.truth.get(seq).map(|(text, _)| text), Some(text), "client {} at {}", at, seq);
+            }
+            for (seq, (text, durable)) in &self.truth {
+                prop_assert!(!durable || self.clients[at].known.contains_key(seq), "client {} never got {} {}", at, seq, text);
+            }
+        }
+        Ok(())
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
+
+    #[test]
+    fn every_client_ends_up_with_the_same_log(
+        ring in 1..6usize,
+        queue in 1..5usize,
+        steps in prop::collection::vec(a_step(), 1..40),
+    ) {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async {
+            let mut world = World::new(ring, queue).await;
+            for step in &steps {
+                world.step(step).await?;
+            }
+            world.check().await?;
+            // Opened again, everything that has to be in the log is, with the next event.
+            world.step(&Step::Reopen).await?;
+            world.step(&Step::Emit("message_chunk")).await?;
+            for (seq, text) in world.on_disk().await {
+                prop_assert_eq!(world.truth.get(&seq).map(|(text, _)| text), Some(&text));
+            }
+            let disk = world.on_disk().await;
+            for (seq, (text, durable)) in &world.truth {
+                prop_assert!(!world.registered || !durable || disk.contains_key(seq), "{} {} is not in the log", seq, text);
+            }
+            let _ = std::fs::remove_dir_all(&world.root);
+            Ok(())
+        })?;
+    }
+}
+
+/// A chat with events, whose agent is killed, and one more event after that.
+async fn killed_chat_with_a_late_event() -> World {
+    let mut world = World::new(1, 4).await;
+    let late = [Step::Register, Step::Emit("message_chunk"), Step::Kill, Step::Emit("message_chunk"), Step::Emit("agent_working")];
+    for step in &late {
+        world.step(step).await.unwrap();
+    }
+    world
+}
+
+#[tokio::test]
+async fn a_client_that_opens_a_killed_chat_gets_its_late_event() {
+    let mut world = killed_chat_with_a_late_event().await;
+    world.snapshot(0).await.unwrap();
+    assert_eq!(world.clients[0].known.get(&2).map(String::as_str), Some("message_chunk 2"));
+
+    let epoch = world.persistence.log_epoch(SID).unwrap();
+    let (_, mut stream, result, _) = world.relay.subscribe(SID, Some(1), Some(&epoch), &CancellationToken::new()).await;
+    assert!(matches!(result, ReplayResult::Ok(_)));
+    let Ok(StreamItem::Event(event)) = stream.try_recv() else { panic!("nothing is replayed") };
+    assert_eq!((event.seq, text_of(&event.type_, &event.payload).as_str()), (2, "message_chunk 2"));
+    let _ = std::fs::remove_dir_all(&world.root);
+}
+
+#[tokio::test]
+async fn a_late_event_the_restart_loses_does_not_leave_its_number_to_another() {
+    let mut world = World::new(4, 4).await;
+    for step in [Step::Register, Step::Emit("message_chunk"), Step::Kill, Step::Reconnect(0), Step::Emit("message_chunk"), Step::Read(0)] {
+        world.step(&step).await.unwrap();
+    }
+    assert_eq!(world.clients[0].last, 2, "the client has the late event");
+    // The new host writes another event, which gets the lost one's number.
+    for step in [Step::Restart, Step::Reopen, Step::Emit("message_chunk"), Step::Read(0)] {
+        world.step(&step).await.unwrap();
+    }
+    assert_eq!(world.truth.get(&2).map(|(text, _)| text.as_str()), Some("message_chunk 3"));
+    assert_eq!(world.clients[0].known.get(&2).map(String::as_str), Some("message_chunk 3"), "the client has it too");
+    let _ = std::fs::remove_dir_all(&world.root);
+}
+
+/// The late events go to the writer while another client opens the chat: it finds each of them,
+/// still waiting or on disk.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_opens_the_chat_while_late_events_are_written_misses_none() {
+    // Large enough that writing them takes a moment.
+    let text = "x".repeat(20_000);
+    for _ in 0..15 {
+        let mut world = World::new(1, 4).await;
+        world.step(&Step::Register).await.unwrap();
+        world.step(&Step::Kill).await.unwrap();
+        for _ in 0..200 {
+            world.relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": text }), tier_of("message_chunk"));
+        }
+        world.step(&Step::Reopen).await.unwrap();
+        let relay = Arc::clone(&world.relay);
+        let next = std::thread::spawn(move || {
+            relay.publish(SID, "message_chunk", json!({ "sessionId": SID, "text": "next" }), tier_of("message_chunk"));
+        });
+        while !next.is_finished() {
+            let (id, _, events, head) = world.relay.subscribe_snapshot(SID, &CancellationToken::new()).await.unwrap();
+            world.relay.unregister_client(id);
+            let seqs: Vec<_> = events.iter().map(|event| event.seq).collect();
+            assert_eq!(seqs, (1..=head.head_seq).collect::<Vec<_>>());
+        }
+        next.join().unwrap();
+        let _ = std::fs::remove_dir_all(&world.root);
+    }
+}

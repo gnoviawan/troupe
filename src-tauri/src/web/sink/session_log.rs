@@ -209,6 +209,10 @@ pub(super) fn missing_seq_ranges(
 }
 
 
+fn sequenced(record: PersistedEventRecord) -> SequencedEvent {
+    SequencedEvent::new(Some(record.session_id), record.seq, record.type_, record.payload)
+}
+
 impl WsRelaySink {
     /// Durable (written) frontier of `sid`, `0` when unknown or unreadable.
     fn durable_last_seq(&self, sid: &str) -> u64 {
@@ -456,6 +460,10 @@ impl WsRelaySink {
                 // reaches the disk unless the buffer is full) or a deleted
                 // session; any other error drops the record.
                 let mut dropped = !matches!(error, SessionPersistenceError::SessionNotFound);
+                // A session the catalog knows has lost its writer. If the host
+                // stops before the chat opens again, the record is gone, and
+                // its seq must not name another event under the same epoch.
+                dropped |= persistence.log_epoch(sid).is_some();
                 if !dropped {
                     // The bounded pre-registration buffer evicts its oldest
                     // record when full: that record never reaches the disk.
@@ -497,7 +505,7 @@ impl WsRelaySink {
     /// drains the buffer ahead of it, so the JSONL keeps a contiguous seq
     /// run. A session the catalog still knows had its writer finalized (agent
     /// killed or closed): its buffer lands once the chat reopens and records
-    /// again. A session the catalog does not know is either not registered
+    /// again, and a replay or snapshot reads it from here until then. A session the catalog does not know is either not registered
     /// yet (issue #836) or deleted; a deleted session's buffer is never
     /// flushed. Writer-stopped and I/O failures warn and drop the record. A
     /// full queue does not reject: `enqueue_event` diverts to the writer's
@@ -673,6 +681,7 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             if let Some(persistence) = &self.persistence {
+                self.add_waiting_events(sid, cursor, &mut by_seq);
                 // Writer barrier: the flush completes only after everything
                 // enqueued before it is on disk. The JSONL scan itself runs
                 // on spawn_blocking.
@@ -700,17 +709,7 @@ impl WsRelaySink {
                     self.turn_watermark
                         .restore_completed(sid, restored_turn_ids);
                 }
-                for record in durable {
-                    by_seq.insert(
-                        record.seq,
-                        SequencedEvent::new(
-                            Some(record.session_id),
-                            record.seq,
-                            record.type_,
-                            record.payload,
-                        ),
-                    );
-                }
+                by_seq.extend(durable.into_iter().map(|record| (record.seq, sequenced(record))));
             }
 
             let mut sessions = self.sessions.lock();
@@ -856,6 +855,8 @@ impl WsRelaySink {
         let mut passes: u32 = 0;
         loop {
             let barrier = self.session_watermark(sid);
+            let mut by_seq = BTreeMap::new();
+            self.add_waiting_events(sid, 0, &mut by_seq);
             let _ = persistence.flush_session(sid).await;
             persistence
                 .last_seq(sid)
@@ -882,20 +883,7 @@ impl WsRelaySink {
                 }
                 continue;
             }
-            let mut by_seq: BTreeMap<u64, SequencedEvent> = records
-                .into_iter()
-                .map(|record| {
-                    (
-                        record.seq,
-                        SequencedEvent::new(
-                            Some(record.session_id),
-                            record.seq,
-                            record.type_,
-                            record.payload,
-                        ),
-                    )
-                })
-                .collect();
+            by_seq.extend(records.into_iter().map(|record| (record.seq, sequenced(record))));
             if let Some(state) = sessions.get(sid) {
                 for event in state
                     .events
@@ -914,6 +902,16 @@ impl WsRelaySink {
                 head,
             ));
         }
+    }
+
+    /// Add `sid`'s records after `cursor` that still wait for a writer: they are
+    /// part of the log, though not on disk. Read them BEFORE the writer barrier.
+    /// They move to the writer under the send lock, which the barrier takes too,
+    /// so a record is found here or on disk.
+    fn add_waiting_events(&self, sid: &str, cursor: u64, by_seq: &mut BTreeMap<u64, SequencedEvent>) {
+        let pending = self.pre_registration_events.lock();
+        let waiting = pending.get(sid).into_iter().flatten().filter(|record| record.seq > cursor);
+        by_seq.extend(waiting.map(|record| (record.seq, sequenced(record.clone()))));
     }
 
     /// The per-session gate serializing replay/snapshot/register handoffs.
