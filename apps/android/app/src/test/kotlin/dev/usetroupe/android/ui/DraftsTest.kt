@@ -77,7 +77,7 @@ class DraftsTest {
             test.runCurrent()
         }
 
-        fun wait(ms: Long = 1_000) {
+        fun passes(ms: Long = 1_000) {
             test.advanceTimeBy(ms)
             test.runCurrent()
         }
@@ -90,10 +90,10 @@ class DraftsTest {
         val before = App(this)
         before.open("c1")
         before.type(ComposerDraft("half a thought", attachments = listOf(picture)))
-        before.wait()
+        before.passes()
         before.open("c2")
         before.type("for the other chat")
-        before.wait()
+        before.passes()
         before.kill()
 
         val after = App(this)
@@ -124,7 +124,7 @@ class DraftsTest {
         val before = App(this)
         before.open("c1")
         before.type("send me")
-        before.wait()
+        before.passes()
         before.on(ComposerEvent.Send)
         assertEquals(listOf("send me"), before.ws.submitted.map { it.third })
         before.kill()
@@ -141,7 +141,7 @@ class DraftsTest {
         before.open("c1")
         before.type("send me")
         before.on(ComposerEvent.Send)
-        before.wait()
+        before.passes()
         before.kill()
 
         val after = App(this)
@@ -154,9 +154,9 @@ class DraftsTest {
         val app = App(this)
         app.open("c1")
         app.type("half a thought")
-        app.wait()
+        app.passes()
         app.then { app.chat.onTranscript(TranscriptEvent.Edit("turn-x", "the sent one")) }
-        app.wait()
+        app.passes()
         assertEquals("the sent one", app.field.text)
         app.on(ComposerEvent.CancelEdit)
         assertEquals("half a thought", app.field.text)
@@ -167,11 +167,11 @@ class DraftsTest {
         val app = App(this)
         app.open("c1")
         app.type("for a chat that goes")
-        app.wait(2_000)
+        app.passes(2_000)
         app.ws.chats.value = app.ws.chats.value.filterNot { it.id.value == "c1" }
-        app.wait(2_000)
+        app.passes(2_000)
         app.type("still typing in it")
-        app.wait(2_000)
+        app.passes(2_000)
         assertEquals(null, app.keeper.load(DraftKey.Chat(Fixtures.HOST_A, "c1")))
         app.kill()
 
@@ -179,10 +179,10 @@ class DraftsTest {
         val other = App(this)
         other.open("c2")
         other.type("goes too")
-        other.wait(2_000)
+        other.passes(2_000)
         other.kill()
         val after = App(this, FakeWorkspace(chats = Fixtures.chats.filterNot { it.id.value == "c2" }))
-        after.wait(2_000)
+        after.passes(2_000)
         assertEquals(null, after.keeper.load(DraftKey.Chat(Fixtures.HOST_A, "c2")))
     }
 
@@ -191,7 +191,7 @@ class DraftsTest {
         val before = App(this)
         before.home("p-web")
         before.typeHome("for the web app")
-        before.wait()
+        before.passes()
         before.kill()
 
         val after = App(this)
@@ -201,7 +201,7 @@ class DraftsTest {
         after.home("p-api")
         assertEquals("a draft that came back stays with its project", "", after.homeField)
         after.typeHome("for the server")
-        after.wait()
+        after.passes()
         after.home("p-web")
         assertEquals("for the web app", after.homeField)
         after.home("p-api")
@@ -212,12 +212,12 @@ class DraftsTest {
     fun wordsTypedBeforeTheProjectIsPickedGoAlong() = runTest(main.dispatcher) {
         val app = App(this)
         app.typeHome("fix the build")
-        app.wait()
+        app.passes()
         app.home("p-web")
         assertEquals("fix the build", app.homeField)
         app.home("p-api")
         assertEquals("fix the build", app.homeField)
-        app.wait()
+        app.passes()
         app.kill()
 
         val after = App(this)
@@ -233,7 +233,7 @@ class DraftsTest {
         val before = App(this)
         before.home("p-web")
         before.typeHome("look at")
-        before.wait()
+        before.passes()
         before.kill()
 
         val after = App(this)
@@ -248,13 +248,13 @@ class DraftsTest {
         val before = App(this)
         before.home("p-web")
         before.typeHome("start me")
-        before.wait()
+        before.passes()
         before.then { before.launcher.onEvent(LauncherEvent.Launch) }
         assertEquals("", before.homeField)
         before.ws.newChatResult = NewChatResult.Failed("agent_crashed", "The agent did not start.")
         before.typeHome("start me too")
         before.then { before.launcher.onEvent(LauncherEvent.Launch) }
-        before.wait()
+        before.passes()
         before.kill()
 
         val after = App(this)
