@@ -330,8 +330,8 @@ class ChatViewModel(
     /** The transcript's link cards ask the shown host (`POST /link/preview`). */
     val linkPreviews = HostLinkPreviews { sessions.workspace.value?.linkPreviews }
 
-    /** Reply images, posters and durations, cached across chats; built on first draw. */
-    val mediaLoader: ReplyMediaLoader by lazy { ReplyMediaLoader() }
+    /** Images, posters and durations of replies and attachments, cached across chats and composers. */
+    val mediaLoader = ReplyMediaLoader()
 
     private val editing = local.map { it.editing }.distinctUntilChanged()
 
@@ -716,7 +716,11 @@ class ChatViewModel(
     fun onTranscript(event: TranscriptEvent) {
         when (event) {
             is TranscriptEvent.Copy -> _nav.tryEmit(ChatNav.Copy(event.text))
-            is TranscriptEvent.Edit -> local.update { it.copy(draft = ComposerDraft.fromDisplay(event.text), editing = true) }
+            is TranscriptEvent.Edit -> {
+                val prompt = prompts().lastOrNull { (it.turnId?.value ?: it.key) == event.messageId }
+                val draft = ComposerDraft.fromDisplay(event.text)
+                local.update { it.copy(draft = if (prompt == null) draft else draft.with(prompt), editing = true) }
+            }
             is TranscriptEvent.Retry -> retryLastTurn()
             TranscriptEvent.LoadOlder -> loadOlder()
             is TranscriptEvent.OpenExternalLink -> _nav.tryEmit(ChatNav.OpenUrl(event.url))
@@ -876,7 +880,7 @@ class ChatViewModel(
                     viewModelScope.launch { ws.stop(id) }
                 } else if (!current.sending) {
                     ws.cancelQueued(id, queued.id)
-                    send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = ComposerDraft.fromDisplay(queued.displayText))
+                    send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = queued.draft())
                 }
             }
             is ComposerEvent.MoveQueued -> ws.prompt(id).value.queued.getOrNull(event.from)?.let { ws.moveQueued(id, it.id, event.to) }
@@ -1145,10 +1149,12 @@ class ChatViewModel(
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
         val id = chatId.value?.let(::SessionId) ?: return
-        val prompt = transcriptModel()?.items?.filterIsInstance<TranscriptItem.UserMessage>()?.lastOrNull { !it.spliced } ?: return
-        val skills = assistSource.skills.value.skills.associate { it.name to it.path }
-        sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text))
+        val prompt = prompts().lastOrNull { !it.spliced } ?: return
+        val skills = assistSource.skills.value.skills.associate { it.name to it.path } + prompt.skillPaths
+        sendComposed(ws, id, resendPrompt(prompt.blocks, skills), restore = ComposerDraft.fromDisplay(prompt.text).with(prompt))
     }
+
+    private fun prompts(): List<TranscriptItem.UserMessage> = transcriptModel()?.items.orEmpty().filterIsInstance<TranscriptItem.UserMessage>()
 
     private fun loadOlder() {
         val ws = sessions.workspace.value ?: return

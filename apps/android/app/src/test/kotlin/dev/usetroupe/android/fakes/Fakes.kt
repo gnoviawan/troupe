@@ -585,12 +585,17 @@ class FakeWorkspace(
     fun promptFlow(chatId: String): MutableStateFlow<PromptState> = prompts.getOrPut(chatId) { MutableStateFlow(PromptState()) }
 
     /** The host records [turnId] ([chatId]'s open turn) as saying [text] and streams it to every client. */
-    fun echo(chatId: String, text: String, turnId: TurnId = checkNotNull(promptFlow(chatId).value.turnId)) = transcriptOf(chatId).update {
+    fun echo(
+        chatId: String,
+        text: String,
+        turnId: TurnId = checkNotNull(promptFlow(chatId).value.turnId),
+        blocks: List<ContentBlock> = listOf(ContentBlock.Text(text)),
+    ) = transcriptOf(chatId).update {
         val message = TranscriptItem.UserMessage(
             key = "turn:${turnId.value}",
             seq = it.items.size + 1L,
             turnId = turnId,
-            blocks = listOf(ContentBlock.Text(text)),
+            blocks = blocks,
             text = text,
             atMs = Fixtures.NOW,
         )

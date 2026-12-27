@@ -50,6 +50,8 @@ data class AssistLocal(
     val dismissedAt: Int? = null,
     /** Why the last pick was not attached, shown over the editor until the next edit. */
     val notice: String? = null,
+    /** The id of the attachment open in its preview. */
+    val openAttachment: String? = null,
 )
 
 /**
@@ -214,6 +216,10 @@ sealed interface AssistEvent {
     data class Attach(val attachment: PendingAttachment) : AssistEvent
     data class Refused(val message: String) : AssistEvent
     data class RemoveAttachment(val id: String) : AssistEvent
+
+    /** A tap on an attachment: it opens as it will in the sent message. */
+    data class OpenAttachment(val id: String) : AssistEvent
+    data object CloseAttachment : AssistEvent
     data class PickFile(val mention: FileMention) : AssistEvent
     /** A skill or command; [trigger] is the `/` word a menu pick replaces, null from the sheet. */
     data class PickSlash(val item: SlashItem, val trigger: SlashTrigger?) : AssistEvent
@@ -247,6 +253,8 @@ fun ComposerAssist.reduce(draft: ComposerDraft, event: AssistEvent): AssistResul
     is AssistEvent.Refused -> AssistResult(draft, local.copy(notice = event.message))
     is AssistEvent.RemoveAttachment ->
         AssistResult(draft.copy(attachments = draft.attachments.filterNot { it.id == event.id }), local.copy(notice = null))
+    is AssistEvent.OpenAttachment -> AssistResult(draft, local.copy(openAttachment = event.id))
+    AssistEvent.CloseAttachment -> AssistResult(draft, local.copy(openAttachment = null))
     is AssistEvent.PickFile -> {
         val trigger = draft.caret?.let { findMentionTrigger(draft.triggerText, it) }
         val edited = if (trigger != null) {

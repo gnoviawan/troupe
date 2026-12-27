@@ -91,10 +91,12 @@ internal val SheetAction.belowDivider: Boolean
  * Save to Notes. The mapping turns Edit and Retry off on a view-only link and while a turn runs.
  */
 internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled: Boolean = true): List<SheetAction> = buildList {
-    add(SheetAction.Copy)
+    // A message of attachments alone has no words to copy, select or share.
+    val wordless = row is TranscriptRow.User && row.text.isBlank()
+    if (!wordless) add(SheetAction.Copy)
     when (row) {
         is TranscriptRow.User -> {
-            if (editEnabled && row.text.isNotBlank()) add(SheetAction.Edit)
+            if (editEnabled && (!wordless || row.attachments.isNotEmpty())) add(SheetAction.Edit)
             if (row.retryOffered) add(SheetAction.Retry)
         }
         is TranscriptRow.Assistant -> {
@@ -103,6 +105,7 @@ internal fun sheetActions(row: TranscriptRow, notesEnabled: Boolean, editEnabled
         }
         else -> Unit
     }
+    if (wordless) return@buildList
     add(SheetAction.SelectText)
     add(SheetAction.Share)
     val text = when (row) {

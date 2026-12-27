@@ -1,5 +1,8 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.composer.PromptToken
+import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.SentMedia
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
@@ -445,6 +448,31 @@ class TranscriptFoldTest : PlatformTest() {
 
         assertEquals(listOf(1_000L, 30_000L, 66_000L), model.items.map { it.stamp() })
         assertNull(model.items.filterIsInstance<TranscriptItem.ToolCall>().single().endedAtMs)
+    }
+
+    @Test
+    fun `a prompt stored as the agent got it reads the same live and restored`() {
+        val path = "/home/u/.agents/skills/bmad-build/SKILL.md"
+        val content = listOf(
+            ContentBlock.Text("# Agent Skills\n\nbmad-build: $path\n\n---\n\n(bmad-build) for (login.ts)"),
+            ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg"),
+            ContentBlock.ResourceLink(uri = "file:///w/login.ts", name = "login.ts"),
+        )
+        val shown = "\uE000bmad-build\uE001 for ${PromptToken.File("login.ts", "/w/login.ts").raw}"
+
+        val live = TranscriptFold.apply(empty(), 1, SessionEvent.UserPrompt(AgentId(Fixtures.AGENT), chat, TurnId("t1"), content))
+        val page = MaterializedSessionPayload(
+            metadata = SessionPayloadMetadata(id = chat, messageCount = 1, lastSeq = 1),
+            messages = listOf(MaterializedChatMessage("turn:t1", ChunkRole.User, content, false, timestamp = 1_000, seq = 1)),
+        )
+        val restored = TranscriptFold.fromHistory(chat, page)
+
+        listOf(live, restored).forEach { model ->
+            val message = model.items.filterIsInstance<TranscriptItem.UserMessage>().single()
+            assertEquals(shown, message.text)
+            assertEquals(mapOf("bmad-build" to path), message.skillPaths)
+            assertEquals(listOf<SentAttachment>(SentAttachment.Image("Image", SentMedia.bytes("image/jpeg", "aGk="))), message.attachments)
+        }
     }
 
     @Test

@@ -1,5 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
+import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.SentMedia
 import dev.usetroupe.android.feature.chat.transcript.markdown.markdownPlainText
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +37,13 @@ class MessageActionsTest {
             sheetActions(prompt, notesEnabled = false, editEnabled = true),
         )
         assertEquals("Edit and resend", SheetAction.Edit.label)
+    }
+
+    @Test
+    fun aPhotoWithNoWordsOffersOnlyWhatWorksWithoutThem() {
+        val photo = prompt.copy(text = "", attachments = listOf(SentAttachment.Image("Image", SentMedia.bytes("image/png", "AAAA"))))
+        assertEquals(listOf(SheetAction.Edit), sheetActions(photo, notesEnabled = true, editEnabled = true))
+        assertEquals(listOf(SheetAction.Edit, SheetAction.Retry), sheetActions(photo.copy(retryOffered = true), notesEnabled = true, editEnabled = true))
     }
 
     @Test

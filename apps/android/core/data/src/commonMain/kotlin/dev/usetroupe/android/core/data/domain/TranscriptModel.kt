@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.data.domain
 
+import dev.usetroupe.android.core.data.composer.SentAttachment
+import dev.usetroupe.android.core.data.composer.sentAttachments
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.AvailableCommand
 import dev.usetroupe.android.core.model.BackgroundCommand
@@ -172,7 +174,10 @@ sealed interface TranscriptItem {
     val key: String
     val seq: Long
 
-    /** The host echo of an accepted prompt (`user_prompt`); [key] is `turn:<turnId>`. */
+    /**
+     * The host echo of an accepted prompt (`user_prompt`); [key] is `turn:<turnId>`. [blocks] are what
+     * the bubble shows, not what the agent got (`wireBlocksToDisplay`), and [text] is theirs.
+     */
     data class UserMessage(
         override val key: String,
         override val seq: Long,
@@ -186,7 +191,12 @@ sealed interface TranscriptItem {
          * (`session_payload.rs` `MaterializedChatMessage.handoff_boundary`).
          */
         val handoffBoundary: Boolean = false,
-    ) : TranscriptItem
+        /** The skills a wire prompt framed, by name (`DisplayPrompt.skillPaths`). */
+        val skillPaths: Map<String, String> = emptyMap(),
+    ) : TranscriptItem {
+        /** Kept, so the same bytes stay one object however often the rows are made again. */
+        val attachments: List<SentAttachment> by lazy { sentAttachments(blocks) }
+    }
 
     /** Streamed visible reply text (`message_chunk` role `agent`); chunks with one [messageId] are one bubble. */
     data class AssistantText(

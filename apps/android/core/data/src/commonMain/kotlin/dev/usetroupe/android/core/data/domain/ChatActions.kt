@@ -2,7 +2,10 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.ConcurrentMap
 import dev.usetroupe.android.core.data.DataLog
+import dev.usetroupe.android.core.data.composer.attachmentSummary
 import dev.usetroupe.android.core.data.composer.promptPreviewText
+import dev.usetroupe.android.core.data.composer.promptText
+import dev.usetroupe.android.core.data.composer.sentAttachments
 import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.randomUuid
 import dev.usetroupe.android.core.model.AgentId
@@ -52,21 +55,21 @@ data class PromptBlocks(val wire: List<ContentBlock>, val display: List<ContentB
  */
 data class QueuedPrompt(val id: String, val text: String, val createdAt: Long, val blocks: PromptBlocks? = null) {
     /** The queue's Edit puts the text back into the draft, so it is offered only when no attachment would be lost. */
-    val textOnly: Boolean get() = blocks == null || shown(blocks).let { it.isNotEmpty() && it.all { block -> block is ContentBlock.Text } }
+    val textOnly: Boolean get() = shown.let { it.isNotEmpty() && it.all { block -> block is ContentBlock.Text } }
 
     /** The whole prompt as its bubble will show it, pill tokens included (`PromptQueuePanel.tsx:74`). */
-    val displayText: String
-        get() = if (blocks == null) text else shown(blocks).filterIsInstance<ContentBlock.Text>().joinToString("") { it.text }
+    val displayText: String get() = shown.promptText()
 
-    /** The bubble the timeline shows above the composer: one readable line, at most [PREVIEW_CHARS]. */
+    /** The bubble the timeline shows above the composer: one readable line, at most [PREVIEW_CHARS], or what it carries. */
     val preview: String
         get() {
-            val readable = promptPreviewText(displayText)
+            val readable = promptPreviewText(displayText).ifEmpty { attachmentSummary(sentAttachments(shown)) }
             val line = readable.lineSequence().first().take(PREVIEW_CHARS)
             return if (readable.length > PREVIEW_CHARS) "$line…" else line
         }
 
-    private fun shown(blocks: PromptBlocks): List<ContentBlock> = blocks.display ?: blocks.wire
+    /** The blocks its bubble will show. */
+    val shown: List<ContentBlock> get() = blocks?.let { it.display ?: it.wire } ?: listOf(ContentBlock.Text(text))
 
     companion object {
         const val PREVIEW_CHARS: Int = 80

@@ -85,10 +85,10 @@ class SwitchChainTest : PlatformTest() {
         val withDraft = TranscriptFold.apply(
             TranscriptModel(target),
             1,
-            SessionEvent.UserPrompt(agent, target, TurnId("t2"), listOf(text("$summary\n\n---\n\nafter switch"), ContentBlock.Text("attached"))),
+            SessionEvent.UserPrompt(agent, target, TurnId("t2"), listOf(text("$summary\n\n---\n\nafter switch"), ContentBlock.Text(", attached"))),
         )
         val bubble = withDraft.items.single() as TranscriptItem.UserMessage
-        assertEquals("after switch\nattached", bubble.text)
+        assertEquals("after switch, attached", bubble.text)
         assertFalse(bubble.handoffBoundary)
 
         val summaryOnly = TranscriptFold.apply(TranscriptModel(target), 1, SessionEvent.UserPrompt(agent, target, TurnId("t3"), listOf(text(summary))))

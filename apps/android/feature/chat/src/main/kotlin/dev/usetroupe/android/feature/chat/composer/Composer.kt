@@ -31,11 +31,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.data.composer.sent
 import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
+import dev.usetroupe.android.feature.chat.transcript.media.previewOf
 
 /** What [Composer] draws. Chat, New chat and Home each map their own state onto it. */
 @Immutable
@@ -134,7 +137,7 @@ internal fun Composer(
     }
 }
 
-/** The sheets every [Composer] opens: "Add to chat" and the agent sheet. Place over the whole screen. */
+/** The sheets every [Composer] opens: "Add to chat", the agent sheet and an attachment's preview. Place over the whole screen. */
 @Composable
 internal fun ComposerSheets(
     addOpen: Boolean,
@@ -160,6 +163,12 @@ internal fun ComposerSheets(
         onAssist = onAssist,
     )
     ModelSheet(picker, onEvent = onPicker)
+    val open = assist.local.openAttachment
+    val preview = remember(draft.attachments, open) {
+        val index = draft.attachments.indexOfFirst { it.id == open }
+        if (index < 0) null else previewOf(draft.attachments.map { it.sent() }, index)
+    }
+    AttachmentPreviewHost(preview, onDismiss = { onAssist(AssistEvent.CloseAttachment) })
 }
 
 /** The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. */
