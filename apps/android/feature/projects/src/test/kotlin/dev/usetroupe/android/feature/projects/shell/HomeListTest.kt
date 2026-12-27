@@ -18,8 +18,11 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.model.ChatDetail
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -138,6 +141,49 @@ class HomeListTest {
         show(fontScale = 2f)
         composeRule.onNodeWithText("Allow once").assertIsDisplayed()
         composeRule.onNodeWithText("Reject").assertIsDisplayed()
+    }
+
+    @Test
+    fun aProjectOpensItsOtherChatsAndTakesANewTask() {
+        home = HomeSamples.home(HomeSamples.byProject)
+        show()
+        composeRule.onNodeWithText("+214 \u221238").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Search is slow on big folders").assertCountEquals(0)
+        composeRule.onNodeWithText("1 more").performClick()
+        composeRule.onNodeWithText("Search is slow on big folders").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("New task in api-server").performClick()
+        composeRule.onNodeWithText("api-server").performClick()
+        composeRule.onNodeWithText("Fix the flaky login test").performClick()
+        assertEquals(
+            listOf(ShellEvent.NewTask("api-server"), ShellEvent.SetFilter(ChatFilter.Project("api-server")), ShellEvent.SelectChat("flaky")),
+            events,
+        )
+    }
+
+    @Test
+    fun eachFocusCardAnswersItsOwnChat() {
+        val second = HomeSamples.chat("second", "Update the lock file", "docs-site", RowStatus.NeedsYou, 60_000L)
+        val input = HomeSamples.input(HomeSamples.chats + second, HomeSamples.details + ("second" to ChatDetail(ask = HomeSamples.command("second", "bun install"))))
+        home = HomeSamples.home(input.copy(view = HomeView.Focus))
+        show()
+        composeRule.onNodeWithText("rm -rf dist .turbo && bun run build").assertIsDisplayed().performTouchInput { swipeLeft(startX = right, endX = left) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("bun install").assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(500)
+        composeRule.onNodeWithText("Reject").performClick()
+        assertEquals(listOf(Triple("second", "r-second", false)), answers)
+    }
+
+    @Test
+    fun theNextCardComesInWhenTheFirstOneIsAnswered() {
+        home = HomeSamples.home(HomeSamples.input().copy(view = HomeView.Focus))
+        show()
+        val ask = HomeSamples.details.getValue("cache").ask!!
+        home = HomeSamples.home(HomeSamples.input(answers = mapOf("cache" to HomeAnswer.Settled(ask))).copy(view = HomeView.Focus))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Which footer should I keep?").assertIsDisplayed()
+        composeRule.onAllNodesWithText("rm -rf dist .turbo && bun run build").assertCountEquals(0)
     }
 
     @Test

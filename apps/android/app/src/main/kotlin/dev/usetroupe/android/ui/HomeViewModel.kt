@@ -9,11 +9,14 @@ import dev.usetroupe.android.core.model.ChatDetail
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.PermissionOptionKind
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.feature.projects.shell.ChatFilter
+import dev.usetroupe.android.feature.projects.shell.DiffStat
 import dev.usetroupe.android.feature.projects.shell.HomeAnswer
 import dev.usetroupe.android.feature.projects.shell.HomeInput
 import dev.usetroupe.android.feature.projects.shell.HomeModel
 import dev.usetroupe.android.feature.projects.shell.HomeOrder
 import dev.usetroupe.android.feature.projects.shell.HomeUi
+import dev.usetroupe.android.feature.projects.shell.HomeView
 import dev.usetroupe.android.feature.projects.shell.Said
 import dev.usetroupe.android.feature.projects.shell.ScopeLink
 import dev.usetroupe.android.feature.projects.shell.ShellUiState
@@ -67,6 +70,7 @@ class KnownFailures {
 class HomeViewModel(
     private val sessions: SessionPort,
     shell: Flow<ShellUiState>,
+    projectChanges: Flow<Map<String, DiffStat>>,
     private val failures: KnownFailures,
     private val clock: () -> Long = System::currentTimeMillis,
     /** A list of 500 chats is laid out off the main thread. */
@@ -87,15 +91,22 @@ class HomeViewModel(
 
     private val canAnswer = combine(sessions.links, sessions.activeHostId) { links, id -> ShellMapping.canWrite(id?.let(links::get)) }
 
+    /** The computer reads them only while By project shows them. */
+    private val changes = shell.map { it.homeView == HomeView.ByProject && it.filter == ChatFilter.All }
+        .distinctUntilChanged()
+        .flatMapLatest { if (it) projectChanges else flowOf(emptyMap()) }
+
     val state: StateFlow<HomeUi> = flow {
         var order = HomeOrder()
         emitAll(
-            combine(shell, details, answers, canAnswer, now) { shell, details, answers, canAnswer, now ->
+            combine(shell, combine(details, changes, ::Pair), answers, canAnswer, now) { shell, (details, changes), answers, canAnswer, now ->
                 HomeInput(
                     chats = shell.chats,
                     projects = shell.projects,
                     nowMs = now,
                     filter = shell.filter,
+                    view = shell.homeView,
+                    changes = changes,
                     loaded = shell.loaded,
                     computer = shell.host?.name,
                     away = shell.link.state in AWAY,

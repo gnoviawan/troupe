@@ -106,6 +106,60 @@ class HomeModelTest {
     }
 
     @Test
+    fun byProjectPutsWhoWaitsFirstInEachProject() {
+        val gone = chat("gone", hour, project = "deleted")
+        val input = HomeSamples.byProject
+        val body = build(input.copy(chats = input.chats + gone)).body as HomeBody.Projects
+        assertEquals(
+            listOf(
+                "troupe-web" to listOf("cache", "links", "footer", "dark", "search"),
+                "api-server" to listOf("flaky", "rate", "deps", "types"),
+                "billing-api" to listOf("hooks"),
+                "docs-site" to listOf("notes", "faq"),
+                "Quick chats" to listOf("regex"),
+                "No project" to listOf("gone"),
+            ),
+            body.groups.map { group -> group.name to group.chats.map { it.id } },
+        )
+        assertEquals(listOf(DiffStat(214, 38), DiffStat(42, 7), null, DiffStat(12, 3), null, null), body.groups.map { it.changes })
+        assertEquals("nothing to pick for chats whose project is gone", listOf(ChatFilter.Quick, null), body.groups.takeLast(2).map { it.filter })
+    }
+
+    @Test
+    fun anUnreadChatStandsOverNewerReadOnesInItsProject() {
+        val body = build(HomeSamples.input(listOf(chat("read", minute), chat("unread", hour, unread = true))).copy(view = HomeView.ByProject)).body
+        assertEquals(listOf("unread", "read"), (body as HomeBody.Projects).groups.single().chats.map { it.id })
+    }
+
+    @Test
+    fun oneProjectIsAPlainListAlsoInTheViewByProject() {
+        val home = build(HomeSamples.byProject.copy(filter = ChatFilter.Project("billing-api")))
+        assertEquals(mapOf(HomeGroupKind.NeedsYou to listOf("hooks")), home.ids())
+    }
+
+    @Test
+    fun focusHasACardForEveryChatThatWaitsOrWorks() {
+        val body = build(HomeSamples.input().copy(view = HomeView.Focus)).body as HomeBody.Focus
+        assertEquals(
+            listOf(
+                "cache" to CardButton.Allow("Allow once"),
+                "footer" to CardButton.Open("Answer"),
+                "hooks" to null,
+                "flaky" to null,
+                "rate" to null,
+            ),
+            body.cards.map { it.row.id to it.card?.button },
+        )
+        assertEquals(listOf("dark regex notes", "deps search", "types faq"), body.groups.map { group -> group.chats.joinToString(" ") { it.row.id } })
+    }
+
+    @Test
+    fun focusOffersNothingForAComputerThatIsAway() {
+        val body = build(HomeSamples.input().copy(view = HomeView.Focus, away = true)).body as HomeBody.Focus
+        assertEquals(listOf("cache" to null, "footer" to null, "hooks" to null), body.cards.map { it.row.id to it.card })
+    }
+
+    @Test
     fun anEmptyPageSaysWhy() {
         val none = HomeSamples.input(emptyList())
         assertEquals(HomeBody.FirstDay("Studio", hasProject = true), build(none).body)

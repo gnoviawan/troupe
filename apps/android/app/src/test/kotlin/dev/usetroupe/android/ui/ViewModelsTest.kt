@@ -313,6 +313,7 @@ class ViewModelsTest {
         send(vm, ShellEvent.OpenSearch)
         send(vm, ShellEvent.SetFilter(ChatFilter.Quick))
         send(vm, ShellEvent.StartFromStarter(""))
+        send(vm, ShellEvent.NewTask("p-api"))
         runCurrent()
         assertEquals(
             listOf(
@@ -320,6 +321,7 @@ class ViewModelsTest {
                 ShellNav.NewChat("p-web", "Find a failing test and fix it"),
                 ShellNav.OpenSearch,
                 ShellNav.NewChat(null, ""),
+                ShellNav.NewChat("p-api"),
             ),
             navs,
         )

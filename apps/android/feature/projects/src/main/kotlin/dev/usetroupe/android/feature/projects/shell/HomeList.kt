@@ -67,7 +67,13 @@ internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswe
             val enter = if (motion.reduced) EnterTransition.None else fadeIn(tween(TroupeDurations.PART_IN, VIEW_IN_AFTER_MS, TroupeEasing.Out))
             enter togetherWith motion.partOut
         },
-        contentKey = { if (it is HomeBody.Inbox) it.filter else it::class },
+        contentKey = {
+            when (it) {
+                is HomeBody.Inbox -> it.filter
+                is HomeBody.Focus -> HomeView.Focus to it.filter
+                else -> it::class
+            }
+        },
         label = "home",
     ) { shown ->
         when (shown) {
@@ -84,6 +90,8 @@ internal fun HomeBodyPane(body: HomeBody, onEvent: (ShellEvent) -> Unit, onAnswe
             is HomeBody.FirstDay -> FirstDay(shown, onEvent)
             is HomeBody.Empty -> HomeNote(shown.title, "Write below to start one.")
             is HomeBody.Inbox -> Inbox(shown, onEvent, onAnswer)
+            is HomeBody.Projects -> ByProject(shown, onEvent)
+            is HomeBody.Focus -> Focus(shown, onEvent, onAnswer)
         }
     }
 }
@@ -121,7 +129,7 @@ private fun Inbox(inbox: HomeBody.Inbox, onEvent: (ShellEvent) -> Unit, onAnswer
 private const val WAITING_SHOWN = 5
 
 @Composable
-private fun MoreRow(count: Int, onClick: () -> Unit, modifier: Modifier) {
+internal fun MoreRow(count: Int, onClick: () -> Unit, modifier: Modifier) {
     Box(
         modifier
             .fillMaxWidth()

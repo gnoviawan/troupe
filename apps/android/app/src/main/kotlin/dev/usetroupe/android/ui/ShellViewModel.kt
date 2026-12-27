@@ -186,6 +186,7 @@ class ShellViewModel(
                 agentLogo = agent?.let(ChatMapping::logo),
                 attentionCount = ShellMapping.attention(homeChats),
                 canNewChat = data != null,
+                homeViews = HomeView.entries,
                 chatOnScreen = chatId,
                 project = projectEntries.firstOrNull { it.isCurrent },
                 branch = branch,
@@ -285,6 +286,7 @@ class ShellViewModel(
             is ShellEvent.SetHomeView -> viewModelScope.launch { lastPlace.saveHomeView(event.view.name) }
             ShellEvent.CommitRenameProject -> (before.sheet as? ShellSheet.Scope)?.let { renameProject(it, before) }
             is ShellEvent.StartFromStarter -> _nav.tryEmit(ShellNav.NewChat(before.composerTarget.projectId, event.text))
+            is ShellEvent.NewTask -> _nav.tryEmit(ShellNav.NewChat(event.projectId))
             ShellEvent.CopyChatReference -> {
                 val chatId = actions?.chatId ?: onScreen.value
                 if (chatId != null) _nav.tryEmit(ShellNav.Copy(chatId))
