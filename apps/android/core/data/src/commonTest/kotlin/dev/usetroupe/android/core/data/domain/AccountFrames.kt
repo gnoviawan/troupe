@@ -13,6 +13,7 @@ import dev.usetroupe.android.core.model.TroupeJson
 import dev.usetroupe.android.core.model.WsMethod
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -96,7 +97,12 @@ class AccountHost(
     fun frames(types: Set<String>): List<String> = link.calls.map { it.type }.filter { it in types }
 }
 
-fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, configure: FakeHostLink.() -> Unit = {}): AccountHost {
+/** [scope] is the one of the computer; a test that cancels it drops the computer. */
+fun TestScope.accountHost(
+    provider: AccountProvider = AccountProvider.Claude,
+    scope: CoroutineScope = backgroundScope,
+    configure: FakeHostLink.() -> Unit = {},
+): AccountHost {
     val link = FakeHostLink()
     link.respond(WsRequestType.ListAgents, Fixtures.agents(agentRow(Fixtures.AGENT, Fixtures.CHAT, provider)))
     link.respond(WsRequestType.ListPersistedSessions, Fixtures.sessions(Fixtures.LIST_SESSIONS.replace("config:fake-longrun", "config:${provider.configId}")))
@@ -131,7 +137,6 @@ fun TestScope.accountHost(provider: AccountProvider = AccountProvider.Claude, co
     var ids = 0
     val idFactory = { "id-${ids++}" }
     val clock = { AccountFrames.NOW }
-    val scope = backgroundScope
     val agents = AgentsRepository(link, scope)
     val picker = PickerRepository(link, scope)
     val chats = ChatsRepository(link, scope)
