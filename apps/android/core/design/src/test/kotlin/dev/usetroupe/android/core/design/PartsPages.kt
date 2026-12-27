@@ -93,7 +93,7 @@ private fun SettingsPage() = Page {
         subtitle = "Signed in with GitHub",
         leading = {
             Box(Modifier.size(40.dp).background(colors.muted, TroupeRadii.Full), contentAlignment = Alignment.Center) {
-                Text("OC", style = TroupeTheme.typography.listTitle, color = colors.foreground)
+                Text("OC", style = TroupeTheme.typography.listTitle, color = colors.foreground, softWrap = false)
             }
         },
         chevron = true,
