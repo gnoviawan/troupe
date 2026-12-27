@@ -164,7 +164,7 @@ private fun ComputerChip(host: HostEntry, link: ScopeLink, onClick: () -> Unit) 
             color = if (host.isActive) colors.foreground else colors.mutedForeground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 200.dp),
+            modifier = Modifier.widthIn(max = 160.dp),
         )
         link.word?.let { Text(it, style = style.copy(fontWeight = FontWeight.Normal), color = colors.mutedForeground, maxLines = 1) }
     }
