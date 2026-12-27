@@ -229,7 +229,7 @@ class DecisionRoomTest {
         check(
             Ask("a command over a queue and a plan", long.copy(queue = queue), answers, plan(30)),
             Ask("a command and a question", long.copy(question = question(12).question), answers),
-            Ask("a command, and a long failure", long.copy(notice = failure), answers),
+            Ask("a command and a long failure", long.copy(notice = failure), answers),
             Ask("a question over a queue", question(12).copy(queue = queue), listOf("Answer", "Skip"), plan(4)),
             Ask("a form and a long failure", form(9).copy(notice = failure), listOf("Save", "Skip")),
             Ask("a long failure over a queue", ComposerFakes.working.copy(notice = failure, queue = queue), listOf("Retry", "Details", "Dismiss error"), plan(30)),
