@@ -25,7 +25,7 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Project alpha-app, New worktree, change"
     timeout: 10000
-- assertVisible: "Branch from main"
+- assertVisible: "Branch New worktree"
 - takeScreenshot: launch-new-worktree
 - tapOn: "Agent prompt"
 - inputText: "[REPLY:40] V07 worktree"
