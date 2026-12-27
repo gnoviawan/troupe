@@ -100,7 +100,7 @@ The `shell` flow runs right after `pair`. It covers the U02 shell: the tab bar, 
 from the avatar, a chat that needs you, the header's picks, the one-line composer and back.
 Its screenshots are `shell-home`, `composer-agent`, `tab-terminal`, `tab-files`,
 `tab-github`, `tab-chats`, `settings-avatar`, `needs-you`, `needs-you-open`,
-`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `composer-typed`,
+`needs-you-answered`, `show-beta`, `show-alpha`, `show-all`, `view-focus`, `view-projects`, `composer-typed`,
 `composer-reply`, `back-chat`, `back-tab`, `back-exit` and `back-relaunch`. Its review video
 is `shell/U02-review.mp4` in the logs artifact.
 
