@@ -198,8 +198,8 @@ internal fun showAllLabel(command: String): String {
 }
 
 /**
- * The primary, Always and Reject, then any other option on a line of its own. More options than the screen has
- * room for scroll. With [typing] none of them is blue: Send is.
+ * The primary, Always and Reject, then any other option on a line of its own. The others scroll when the
+ * screen has no room for all of them. With [typing] none of them is blue: Send is.
  */
 @Composable
 internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEvent) -> Unit, typing: Boolean = false) {
@@ -213,17 +213,21 @@ internal fun PermissionButtons(request: PermissionRequest, onEvent: (ComposerEve
     }
     // Consent to a browser is Allow or Not now; the standing grant is the quieter line.
     val quiet = if (browser) listOfNotNull(layout.always) + layout.quiet else layout.quiet
-    Column(
-        if (quiet.isEmpty()) Modifier else Modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ButtonRow(Modifier.semantics { contentDescription = "Permission options" }) {
             layout.primary?.let { DecisionButton(if (browser) BROWSER_ALLOW else it.name, primary = !typing) { pick(it) } }
             layout.always?.takeIf { !browser }?.let { DecisionButton(ALWAYS_LABEL) { pick(it) } }
             DecisionButton(if (browser) BROWSER_DENY else layout.reject.label) { answer(layout.reject.optionId) }
         }
-        quiet.forEach { option ->
-            TroupeButton(option.name, { pick(option) }, Modifier.fillMaxWidth(), TroupeButtonVariant.Ghost, TroupeButtonSize.Phone)
+        if (quiet.isNotEmpty()) {
+            Column(
+                Modifier.weight(1f, fill = false).leastHeight(TroupeButtonSize.Phone.height).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                quiet.forEach { option ->
+                    TroupeButton(option.name, { pick(option) }, Modifier.fillMaxWidth(), TroupeButtonVariant.Ghost, TroupeButtonSize.Phone)
+                }
+            }
         }
     }
 }

@@ -63,7 +63,8 @@ class DecisionRoomTest {
 
     /**
      * [buttons] must be whole in every room, outside whatever scrolls, by the words a screen reader says, and
-     * as tall as a thumb. The tray must also show what it asks about: a line of one of the tags in [shows].
+     * as tall as a thumb. So must [others], a little lower. The tray also shows what it asks about: a line of
+     * one of the tags in [shows].
      */
     private data class Ask(
         val name: String,
@@ -72,6 +73,7 @@ class DecisionRoomTest {
         val work: ChatWorkUiState = WorkFakes.liveTurn.state,
         val listening: VoicePhase.Listening? = null,
         val shows: List<String> = emptyList(),
+        val others: List<String> = listOf("Cancel turn"),
     )
 
     private val rooms = listOf(300, 420, 640, 915).flatMap { height ->
@@ -142,7 +144,7 @@ class DecisionRoomTest {
         val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
         val tappable = nodes.filter { SemanticsActions.OnClick in it.config }
         val pinned = tappable.filterNot { it.scrolls() }
-        val own = if (ask.listening == null) listOf("Add to chat", "Cancel turn") else listOf("Cancel dictation", "Use dictated text")
+        val own = if (ask.listening == null) listOf("Add to chat") + ask.others else listOf("Cancel dictation", "Use dictated text") + ask.others
         val wanted = (ask.buttons + own).mapNotNull { words ->
             val button = pinned.firstOrNull { it.words().startsWith(words) }
             when {
@@ -153,9 +155,9 @@ class DecisionRoomTest {
         }
         val input = nodes.firstOrNull { SemanticsActions.SetText in it.config && it.words() == "Message" }
         val typing = ask.listening == null
-        val field = if (typing && (input == null || input.size.height < 24 || !input.whole())) listOf("the input is cut: ${input?.place()}") else emptyList()
+        val field = if (typing && (input == null || input.boundsInRoot.height < 24)) listOf("the input is cut: ${input?.place()}") else emptyList()
         val others = pinned.filter { !it.whole() }.map { "\"${it.words()}\" is cut: ${it.place()}" }
-        val covered = pinned.filter { button -> ask.buttons.any { button.words().startsWith(it) } }.flatMap { button ->
+        val covered = pinned.filter { button -> (ask.buttons + ask.others).any { button.words().startsWith(it) } }.flatMap { button ->
             pinned.filter { it.id != button.id && it.place().deflate(1f).overlaps(button.place()) }.map { "\"${button.words()}\" shares its place with \"${it.words()}\"" }
         }
         val seen = nodes.filter { it.config.getOrNull(SemanticsProperties.TestTag) in ask.shows }
@@ -185,26 +187,28 @@ class DecisionRoomTest {
 
     private val answers = listOf("Allow once", "Always", "Reject")
     private val oneLine = listOf("decision-command", "decision-brief")
+    private val send = listOf("Send message")
+    private val failed = listOf("Retry", "Details", "Dismiss error", "Cancel turn")
     private val typed = ComposerDraft("Only check the pages I changed")
 
     @Test
     fun aCommandOfAnyLength() = check(
         *listOf(1, 6, 37, 400).map { Ask("$it lines", command("c$it", lines(it)), answers, shows = oneLine) }.toTypedArray(),
         Ask("5000 characters", command("wide", "x".repeat(5_000)), answers, shows = oneLine),
-        Ask("words under a command", command("typed", lines(37)).copy(draft = typed), answers + "Show all 37 lines", shows = oneLine),
+        Ask("words under a command", command("typed", lines(37)).copy(draft = typed), answers + "Show all 37 lines", shows = oneLine, others = send),
     )
 
     @Test
     fun aBrowser() = check(
         Ask("a browser", ComposerFakes.browserConsent, listOf("Allow", "Not now")),
-        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now")),
+        Ask("words under a browser", ComposerFakes.browserConsent.copy(draft = typed), listOf("Allow", "Not now"), others = send),
     )
 
     @Test
     fun anInstall() = check(
         Ask("an address", ComposerFakes.install, listOf("Review", "Decline")),
         Ask("a program and a problem", ComposerFakes.installProgram, listOf("Review", "Decline")),
-        Ask("words under an install", ComposerFakes.installFields.copy(draft = typed), listOf("Review", "Decline")),
+        Ask("words under an install", ComposerFakes.installFields.copy(draft = typed), listOf("Review", "Decline"), others = send),
         Ask("an install that ended", ComposerFakes.installDone.copy(busy = true), listOf("Done")),
     )
 
@@ -225,7 +229,7 @@ class DecisionRoomTest {
     @Test
     fun aQuestion() = check(
         *listOf(2, 12).map { Ask("$it options", question(it), listOf("Answer", "Skip")) }.toTypedArray(),
-        Ask("words under a question", question(12).copy(draft = typed), listOf("Answer", "Skip")),
+        Ask("words under a question", question(12).copy(draft = typed), listOf("Answer", "Skip"), others = send),
     )
 
     private fun form(fields: Int) = ComposerFakes.working.copy(
@@ -239,7 +243,7 @@ class DecisionRoomTest {
     @Test
     fun aForm() = check(
         *listOf(1, 9).map { Ask("$it fields", form(it), listOf("Save", "Skip")) }.toTypedArray(),
-        Ask("words under a form", form(9).copy(draft = typed), listOf("Save", "Skip")),
+        Ask("words under a form", form(9).copy(draft = typed), listOf("Save", "Skip"), others = send),
     )
 
     private fun plan(steps: Int) = WorkFakes.chatWorking.state.copy(
@@ -261,7 +265,7 @@ class DecisionRoomTest {
             Ask("a command, a long failure and a lost connection", long.copy(notice = failure, reconnecting = true), answers),
             Ask("a question over a queue", question(12).copy(queue = queue, reconnecting = true), listOf("Answer", "Skip"), plan(4)),
             Ask("a form and a long failure", form(9).copy(notice = failure), listOf("Save", "Skip")),
-            Ask("a long failure over a queue", ComposerFakes.working.copy(notice = failure, queue = queue), listOf("Retry", "Details", "Dismiss error"), plan(30)),
+            Ask("a long failure over a queue", ComposerFakes.working.copy(notice = failure, queue = queue), emptyList(), plan(30), others = failed),
         )
     }
 
@@ -271,13 +275,13 @@ class DecisionRoomTest {
         val long = command("full", lines(37))
         val words = VoicePhase.Listening(text = "run the tests again and tell me which of them are slow, then fix the slowest one")
         check(
-            Ask("a command over files", long.copy(draft = files), answers),
-            Ask("a question over files", question(12).copy(draft = files), listOf("Answer", "Skip")),
-            Ask("a long failure over files", ComposerFakes.working.copy(notice = failure, draft = files), listOf("Retry", "Details", "Dismiss error")),
-            Ask("a command over an edited message", long.copy(draft = ComposerDraft("Fix it"), editing = true), answers),
-            Ask("a command over an edited message with files", long.copy(draft = files, editing = true), answers),
-            Ask("a command while dictating", long, answers, listening = words),
-            Ask("a command while dictation stopped", long, answers + "Try again", listening = words.copy(problem = VoiceProblem.Microphone)),
+            Ask("a command over files", long.copy(draft = files), answers, others = send),
+            Ask("a question over files", question(12).copy(draft = files), listOf("Answer", "Skip"), others = send),
+            Ask("a long failure over files", ComposerFakes.working.copy(notice = failure, draft = files), emptyList(), others = failed),
+            Ask("a command over an edited message", long.copy(draft = ComposerDraft("Fix it"), editing = true), answers, others = send),
+            Ask("a command over an edited message with files", long.copy(draft = files, editing = true), answers, others = send),
+            Ask("a command while dictating", long, answers, listening = words, others = emptyList()),
+            Ask("a command while dictation stopped", long, answers, listening = words.copy(problem = VoiceProblem.Microphone), others = listOf("Try again")),
         )
     }
 

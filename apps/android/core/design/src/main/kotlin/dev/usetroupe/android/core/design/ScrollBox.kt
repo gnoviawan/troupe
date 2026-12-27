@@ -81,11 +81,11 @@ private val SoftEdge = 34.dp
 
 /** Fades the last 34dp, less and less as the end comes near, so the edge follows the finger. */
 private fun Modifier.softEnd(state: ScrollState): Modifier =
-    graphicsLayer { compositingStrategy = if (state.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
+    graphicsLayer { compositingStrategy = if (state.value < state.maxValue) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
         .drawWithContent {
             drawContent()
             val left = (state.maxValue - state.value).toFloat()
-            if (!state.canScrollForward || left <= 0f) return@drawWithContent
+            if (left <= 0f) return@drawWithContent
             val edge = SoftEdge.toPx().coerceAtMost(size.height / 2f)
             val top = size.height - edge
             drawRect(

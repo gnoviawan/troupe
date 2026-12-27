@@ -9,7 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -233,7 +235,7 @@ class NeedsYouStatesScreenshotTest {
     fun thePermissionCardShowsTheCommandAndThreeChoices() {
         screen(true, ComposerFakes.approval)
         composeRule.onNodeWithText("Run this command?").assertIsDisplayed()
-        composeRule.onNodeWithText("rm -rf dist .turbo").assertIsDisplayed()
+        composeRule.onNodeWithTag("decision-command").onChild().assertTextEquals("rm -rf dist .turbo").assertIsDisplayed()
         composeRule.onNodeWithText("Allow once").assertIsDisplayed()
         composeRule.onNodeWithText("Always").assertIsDisplayed()
         composeRule.onNodeWithText("Reject").assertIsDisplayed()

@@ -126,12 +126,13 @@ private class DecisionCardPolicy(private val bodyMax: Dp, private val fold: () -
         val (titles, notes, bodies, mores, briefs) = measurables
         fun Measurable.inText() = measure(Constraints(maxWidth = (wide - start - end).coerceAtLeast(0), maxHeight = MAX_ROOM))
         val room = constraints.maxHeight.coerceAtMost(MAX_ROOM)
-        val answers = measurables.last().single().measure(
-            Constraints(maxWidth = (wide - 2 * end).coerceAtLeast(0), maxHeight = (room - bottom).coerceAtLeast(0)),
-        )
-        val free = room - bottom - answers.height
         val brief = briefs.firstOrNull()?.inText()
         val least = if (brief == null) titleGap + leastBody + buttonGap else briefTop + brief.height + rowGap
+        val under = (wide - 2 * end).coerceAtLeast(0)
+        val answers = measurables.last().single().let {
+            it.measure(Constraints(maxWidth = under, maxHeight = maxOf(room - bottom - least, it.minIntrinsicHeight(under))))
+        }
+        val free = room - bottom - answers.height
         val title = titles.firstOrNull()?.inText()?.takeIf { top + it.height + least <= free }
         val head = if (title == null) 0 else top + title.height
 

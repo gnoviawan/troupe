@@ -14,7 +14,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -99,6 +102,7 @@ class LongDecisionTest {
         composer = composer.copy(question = null, elicitation = form("next").elicitation)
         composeRule.onNodeWithText("Skip").performClick()
         composer = composer.copy(elicitation = null, install = ComposerFakes.install.install)
+        composeRule.waitForIdle()
         SystemClock.sleep(500)
         composeRule.onNodeWithText("Decline").performClick()
         assertEquals("only the first tap was meant", listOf<ComposerEvent>(ComposerEvent.RespondPermission("perm-approval", "reject-once")), events)
@@ -167,7 +171,7 @@ class LongDecisionTest {
         show(ComposerFakes.installFields.copy(sheet = ComposerSheet.Install("install-postgres")))
         composeRule.onNodeWithContentDescription("Password field").performTextInput("hunter2")
         assertEquals("hunter2", composer.install!!.values["password"])
-        composeRule.onNodeWithText("hunter2").assertDoesNotExist()
+        composeRule.onNodeWithContentDescription("Password field").assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("•••••••")))
         composeRule.onNodeWithText("Saved on Studio. It does not go into the chat.").assertIsDisplayed()
     }
 
@@ -373,6 +377,7 @@ class LongDecisionTest {
     fun theNextQuestionOpensAtItsHeading() {
         show(ComposerFakes.working.copy(question = AgentQuestion("q1", listOf(step("Which footer?"), step("Which header?")))))
         scrollIn("question-card").toTheEnd()
+        SystemClock.sleep(500)
         composeRule.onNodeWithText("Next").performClick()
         composeRule.onNodeWithText("Which header?").assertIsDisplayed()
         scrollIn("question-card").toTheEnd()
