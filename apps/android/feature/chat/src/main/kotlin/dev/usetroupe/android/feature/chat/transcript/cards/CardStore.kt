@@ -46,6 +46,14 @@ class CardStore(
         return card
     }
 
+    /** Opens the page of a card that has none yet. */
+    internal suspend fun openAhead(program: String, key: String) {
+        val card = card(key)
+        if (card.drawn != null) return
+        val page = open(program, key, card.view, whole = true)
+        if (card.drawn == null) card.show(page, settled = true)
+    }
+
     /** Opens [program] as [view] left it, off the main thread. */
     internal suspend fun open(program: String, key: String, view: CardView, whole: Boolean): DrawnCard =
         withContext(compute) { DrawnCard.of(CardPage.open(program, key, view, whole, world)) }

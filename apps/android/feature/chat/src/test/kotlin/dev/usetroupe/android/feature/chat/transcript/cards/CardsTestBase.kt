@@ -31,6 +31,11 @@ abstract class CardsTestBase {
     internal var reply by mutableStateOf("")
     internal var streaming by mutableStateOf(false)
 
+    /** The replies before it. */
+    internal var older by mutableStateOf(emptyList<String>())
+
+    internal val store = CardStore(compute = Dispatchers.Unconfined, clock = { rule.mainClock.currentTime / 1000.0 })
+
     /** The setting. */
     internal var on by mutableStateOf(true)
 
@@ -47,7 +52,6 @@ abstract class CardsTestBase {
 
     internal fun show(markdown: String, dark: Boolean = true) {
         reply = markdown
-        val store = CardStore(compute = Dispatchers.Unconfined, clock = { rule.mainClock.currentTime / 1000.0 })
         var calls: CardToolCalls? = null
         val hooks = CardHooks(
             store,
@@ -66,7 +70,7 @@ abstract class CardsTestBase {
                         if (inChat) {
                             ChatTranscriptScreen(
                                 state = ChatTranscriptUiState(
-                                    rows = listOf(
+                                    rows = older.mapIndexed { n, text -> TranscriptRow.Assistant(key = "o$n", messageId = "o$n", markdown = text) } + listOf(
                                         TranscriptRow.User(key = "u1", messageId = "u1", text = "Show me."),
                                         TranscriptRow.Assistant(key = "a1", messageId = "a1", markdown = reply, streaming = streaming, lastReply = true),
                                     ),

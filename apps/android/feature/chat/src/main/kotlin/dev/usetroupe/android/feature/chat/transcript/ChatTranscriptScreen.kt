@@ -38,6 +38,7 @@ import dev.usetroupe.android.core.design.rememberMenuMotion
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheetLayer
 import dev.usetroupe.android.feature.chat.transcript.cards.CardSheets
+import dev.usetroupe.android.feature.chat.transcript.cards.CardsAhead
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardSheets
 import dev.usetroupe.android.feature.chat.transcript.markdown.LocalMarkdownActions
 import dev.usetroupe.android.feature.chat.transcript.markdown.MarkdownActions
@@ -115,6 +116,7 @@ fun ChatTranscriptScreen(
                         if (state.rows.isEmpty() && !state.runningIndicator && state.thinking == null) {
                             ChatEmptyState(state.hero)
                         } else {
+                            CardsAhead(state.rows, filePathLinks)
                             TranscriptList(
                                 state = state,
                                 onEvent = onEvent,
