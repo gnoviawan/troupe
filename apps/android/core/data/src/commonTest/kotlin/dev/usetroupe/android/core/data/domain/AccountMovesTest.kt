@@ -10,6 +10,7 @@ import dev.usetroupe.android.core.model.ChatActivityDelta
 import dev.usetroupe.android.core.model.Empty
 import dev.usetroupe.android.core.model.KillAgentPayload
 import dev.usetroupe.android.core.model.ProjectId
+import dev.usetroupe.android.core.model.ScheduleResumePayload
 import dev.usetroupe.android.core.model.SendPromptPayload
 import dev.usetroupe.android.core.model.SendPromptReply
 import dev.usetroupe.android.core.model.SessionId
@@ -54,16 +55,25 @@ class AccountMovesTest : PlatformTest() {
         var own: String? = null
         var owner: String? = Fixtures.AGENT
         var listsAgents = true
+        var default = "default"
+
+        /** An agent that was started and has no chat. */
+        var idle: String? = null
 
         init {
             val m = AccountProvider.Claude.methods
             link.on(m.listAccounts.type) {
-                WsResult.Ok(AccountFrames.decode(m.listAccounts, AccountFrames.accounts(chats = own?.let { """"${Fixtures.CHAT}":"$it"""" }.orEmpty())))
+                WsResult.Ok(AccountFrames.decode(m.listAccounts, AccountFrames.accounts(default, chats = own?.let { """"${Fixtures.CHAT}":"$it"""" }.orEmpty())))
             }
             link.on(m.setChatAccount.type) { WsResult.Ok(setChat(it as ChatAccountPayload)) }
             link.on(WsRequestType.ListAgents) { if (listsAgents) WsResult.Ok(agents()) else WsResult.Failed(RequestFailure.Timeout) }
             link.on(WsRequestType.CloseSession) { owner = null; WsResult.Ok(Empty) }
-            link.on(WsRequestType.KillAgent) { if ((it as KillAgentPayload).agentId.value == owner) owner = null; WsResult.Ok(Empty) }
+            link.on(WsRequestType.KillAgent) {
+                val killed = (it as KillAgentPayload).agentId.value
+                if (killed == owner) owner = null
+                if (killed == idle) idle = null
+                WsResult.Ok(Empty)
+            }
             link.on(WsRequestType.LoadSession) { owner = NEW_AGENT; WsResult.Ok(SessionReopenOutcome()) }
             link.respond(WsRequestType.CancelPrompt, Empty)
         }
@@ -72,10 +82,11 @@ class AccountMovesTest : PlatformTest() {
             val old = listOfNotNull(Fixtures.CHAT.takeIf { owner == Fixtures.AGENT }, others.ifEmpty { null }).joinToString(",")
             if (old.isNotEmpty()) addAll(Fixtures.agents(agentRow(Fixtures.AGENT, old, AccountProvider.Claude)))
             if (owner == NEW_AGENT) addAll(Fixtures.agents(agentRow(NEW_AGENT, Fixtures.CHAT, AccountProvider.Claude)))
+            idle?.let { addAll(Fixtures.agents(agentRow(it, "", AccountProvider.Claude))) }
         }
 
         fun setChat(asked: ChatAccountPayload): AccountChoiceReply {
-            val applied = asked.expectedAccountId?.value == (own ?: "default")
+            val applied = asked.expectedAccountId?.value == (own ?: default)
             if (applied) own = asked.accountId?.value
             return AccountChoiceReply(applied)
         }
@@ -129,7 +140,7 @@ class AccountMovesTest : PlatformTest() {
     private suspend fun TestScope.stopped(others: String = "", configure: FakeHostLink.(HostState) -> Unit = {}): Stopped =
         open(others, configure).apply {
             userPrompt(Fixtures.TURN)
-            event("prompt_complete", """"stopReason":"error","turnId":"${Fixtures.TURN}","error":{"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"}""")
+            event("prompt_complete", LIMIT_ERROR)
         }
 
     /** The limit holds the turn this phone started open. */
@@ -275,6 +286,61 @@ class AccountMovesTest : PlatformTest() {
     }
 
     @Test
+    fun `an agent that did not get the chat back is ended`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.on(WsRequestType.LoadSession) {
+            s.state.idle = NEW_AGENT
+            WsResult.Err(WsError(WsErrorCode("acp_error"), "no such session"))
+        }
+
+        assertEquals(MoveResult.Failed("no such session"), s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+
+        assertEquals(listOf<Any?>(KillAgentPayload(oldAgent), KillAgentPayload(newAgent)), s.h.link.callsOf(WsRequestType.KillAgent).map { it.payload })
+    }
+
+    @Test
+    fun `a chat still on the old default goes on with the new one`() = runTest(UnconfinedTestDispatcher()) {
+        val s = open()
+        s.state.default = AccountFrames.WORK.value
+        s.userPrompt(Fixtures.TURN)
+        s.event("prompt_complete", LIMIT_ERROR)
+        assertEquals("Personal", s.limit.account?.name)
+
+        assertEquals("Work", assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account.name)
+
+        assertEquals(
+            ChatAccountPayload(ProjectId("fixture-proj-a"), chat, AccountFrames.WORK, expectedAccountId = AccountFrames.WORK),
+            s.h.link.callsOf(setChat).single().payload,
+        )
+        assertEquals("You moved this chat from Claude account Personal to Work", s.h.link.sentPrompts.single().text?.substringBefore(" because"))
+    }
+
+    @Test
+    fun `a promised continue is cancelled only after the account took the chat`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped { answer(claude.methods.setResume, "{}") }
+        s.event("claude_limit_action", """"projectId":"fixture-proj-a","action":"resume_scheduled","at":1798396800000""")
+        s.h.link.refuse(setChat, "claude_account_signed_out", "Work is not signed in.")
+        assertIs<MoveResult.SignedOut>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
+
+        s.h.link.on(setChat) { WsResult.Ok(s.state.setChat(it as ChatAccountPayload)) }
+        assertIs<MoveResult.Moved>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        assertEquals(listOf("set_chat_claude_account", "set_claude_resume"), s.moveFrames.drop(1).take(2))
+        assertEquals(ScheduleResumePayload(chat), s.h.link.callsOf(claude.methods.setResume.type).single().payload)
+    }
+
+    @Test
+    fun `a request that never went out does not claim another device's move`() = runTest(UnconfinedTestDispatcher()) {
+        val s = stopped()
+        s.h.link.failWith(setChat, RequestFailure.NotConnected)
+        assertIs<MoveResult.Failed>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK))
+        s.state.own = AccountFrames.WORK.value
+
+        assertEquals("Work", assertIs<MoveResult.MovedElsewhere>(s.h.moves.goOn(chat, s.limit, AccountFrames.WORK)).account?.name)
+        assertEquals(listOf("set_chat_claude_account"), s.moveFrames)
+    }
+
+    @Test
     fun `a chat another phone is moving is not moved a second time`() = runTest(UnconfinedTestDispatcher()) {
         val s = stopped()
         s.state.own = AccountFrames.WORK.value
@@ -394,6 +460,8 @@ class AccountMovesTest : PlatformTest() {
     }
 
     private companion object {
+        val LIMIT_ERROR = """"stopReason":"error","turnId":"${Fixtures.TURN}","error":{"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"}"""
+
         val MOVE_FRAMES = setOf(
             "set_chat_claude_account", "set_claude_resume", "cancel_prompt", "close_session", "kill_agent",
             "spawn_agent", "load_session", "resume_session", "send_prompt",

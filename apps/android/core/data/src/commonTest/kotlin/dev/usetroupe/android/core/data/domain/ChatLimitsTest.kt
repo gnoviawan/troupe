@@ -2,7 +2,14 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.AccountProvider
+import dev.usetroupe.android.core.model.LastTurnError
+import dev.usetroupe.android.core.model.MaterializedSessionPayload
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.SessionPayloadMetadata
+import dev.usetroupe.android.core.model.StopReason
+import dev.usetroupe.android.core.model.WsRequestType
+import dev.usetroupe.android.core.net.ws.SessionUpdate
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -125,13 +132,59 @@ class ChatLimitsTest : PlatformTest() {
     }
 
     @Test
-    fun `a chat another phone put on an account with room offers no second move`() = runTest(UnconfinedTestDispatcher()) {
+    fun `a chat opened while another phone moves it offers no second move`() = runTest(UnconfinedTestDispatcher()) {
         val m = AccountProvider.Claude.methods
-        val w = watch { answer(m.listAccounts, AccountFrames.accounts(chats = """"${Fixtures.CHAT}":"${AccountFrames.WORK}"""")) }
+        val stopped = LastTurnError(StopReason("error"), "Claude 5-hour limit reached", -32603, "provider_quota_exceeded")
+        val w = watch {
+            answer(m.listAccounts, AccountFrames.accounts(chats = """"${Fixtures.CHAT}":"${AccountFrames.WORK}""""))
+            on(WsRequestType.GetSessionPayloadTail) {
+                WsResult.Ok(MaterializedSessionPayload(SessionPayloadMetadata(chat, messageCount = 0, lastSeq = 1, lastTurnError = stopped), messages = emptyList()))
+            }
+        }
+
+        assertEquals("5-hour", w.limit?.window)
+        assertNull(w.limit?.account, "Work has used 71%, so it is not the one that ran out")
+        assertEquals(emptyList(), w.limit?.alternatives?.map { it.name })
+        assertTrue(w.limit?.over(AccountFrames.NOW) == true)
+    }
+
+    @Test
+    fun `an agent that started before the default changed ran out of the old one`() = runTest(UnconfinedTestDispatcher()) {
+        val m = AccountProvider.Claude.methods
+        val w = watch { answer(m.listAccounts, AccountFrames.accounts(default = AccountFrames.WORK.value)) }
         w.event("agent_error", """"message":"Claude 5-hour limit reached","code":-32603,"providerCode":"provider_quota_exceeded"""")
 
-        assertEquals(emptyList(), w.limit?.alternatives?.map { it.name })
-        assertTrue(w.limit?.over(AccountFrames.NOW) == true, "Work has used 71%")
+        assertEquals("Personal", w.limit?.account?.name)
+        assertEquals(AccountFrames.RESET, w.limit?.resetsAt)
+        assertEquals(listOf("Work", "Spare"), w.limit?.alternatives?.map { it.name })
+    }
+
+    @Test
+    fun `a limit is over when every window started again`() = runTest(UnconfinedTestDispatcher()) {
+        val codex = AccountProvider.Codex
+        val w = watch(codex) {
+            answer(codex.methods.listAccounts, AccountFrames.CODEX_ACCOUNTS)
+            answer(codex.methods.listUsage, AccountFrames.CODEX_USAGE.replace("2026-12-27T18:40", "2026-12-26T18:40").replace("2026-12-31", "2026-12-24"))
+        }
+        w.event("agent_error", """"message":"Codex reached its usage limit","code":-32603,"providerCode":"provider_quota_exceeded"""")
+
+        assertEquals("Default", w.limit?.account?.name)
+        assertNull(w.limit?.resetsAt)
+        assertTrue(w.limit?.over(AccountFrames.NOW) == true)
+    }
+
+    @Test
+    fun `a snapshot with a later turn ends a limit that was only heard`() = runTest(UnconfinedTestDispatcher()) {
+        val w = watch()
+        w.event("user_prompt", """"turnId":"t1","content":[{"type":"text","text":"go"}]""")
+        w.event("usage_update", """"used":20000,"size":200000,"limitReached":{"status":"rejected","resetsAt":1798396800,"kind":"five_hour","percent":100.0,"overageInUse":false}""")
+        assertEquals("Personal", w.limit?.account?.name)
+
+        val snapshot = Fixtures.snapshot(Fixtures.SNAPSHOT)
+        w.host.link.stream(Fixtures.CHAT).push(SessionUpdate.Reset(snapshot, snapshot.events.map { it.decode() }))
+        runCurrent()
+
+        assertNull(w.limit)
     }
 
     @Test

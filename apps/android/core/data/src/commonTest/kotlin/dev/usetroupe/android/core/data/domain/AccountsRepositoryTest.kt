@@ -9,6 +9,8 @@ import dev.usetroupe.android.core.model.ListUsagePayload
 import dev.usetroupe.android.core.model.ProjectAccountPayload
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.WatchUpdate
+import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,6 +20,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 /** What a screen reads about accounts and usage, from literal host replies, and what each change answers. */
@@ -174,6 +177,34 @@ class AccountsRepositoryTest : PlatformTest() {
         assertEquals("Work", h.loaded().default?.name)
         assertNull(h.agents.agentForConfig(claude.configId), "that agent still runs on Personal")
         assertEquals(Fixtures.AGENT, h.agents.agentFor(SessionId(Fixtures.CHAT))?.id?.value, "its own chat keeps it")
+    }
+
+    @Test
+    fun `new chats leave the old agent also when the list after a change does not arrive`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost { answer(claude.methods.setDefault, "{}") }
+        h.accounts.load(claude)
+        h.link.failWith(claude.methods.listAccounts.type, RequestFailure.Timeout)
+
+        assertEquals(AccountResult.Done(Unit), h.accounts.setDefault(claude, AccountFrames.WORK))
+        assertNull(h.agents.agentForConfig(claude.configId), "that agent still runs on Personal")
+
+        h.link.answer(claude.methods.listAccounts, AccountFrames.accounts(default = AccountFrames.WORK.value))
+        h.accounts.load(claude)
+        assertEquals("Work", h.loaded().default?.name)
+    }
+
+    @Test
+    fun `an agent that starts later is not shared while a project has its own account`() = runTest(UnconfinedTestDispatcher()) {
+        val h = accountHost {
+            answer(claude.methods.listAccounts, AccountFrames.accounts(projects = """"fixture-proj-a":"${AccountFrames.WORK}""""))
+        }
+        h.accounts.load(claude)
+
+        h.link.watchFlow(WsWatchName.Agents).emit(WatchUpdate.AgentsState(Fixtures.agents(agentRow("agent-of-project-a", "sess-new", claude))))
+        runCurrent()
+
+        assertEquals("agent-of-project-a", h.agents.agentFor(SessionId("sess-new"))?.id?.value)
+        assertNull(h.agents.agentForConfig(claude.configId))
     }
 
     @Test
