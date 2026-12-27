@@ -332,7 +332,7 @@ private class AudioPlayback(private val context: Context, private val url: Strin
  * is the row's 52dp, not the 36dp disc.
  */
 @Composable
-private fun AudioRow(item: ReplyMediaItem) {
+internal fun AudioRow(item: ReplyMediaItem) {
     val colors = TroupeTheme.colors
     val context = LocalContext.current
     val scope = rememberCoroutineScope()

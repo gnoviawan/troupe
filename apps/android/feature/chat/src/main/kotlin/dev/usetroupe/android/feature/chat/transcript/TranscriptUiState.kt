@@ -1,6 +1,7 @@
 package dev.usetroupe.android.feature.chat.transcript
 
 import androidx.compose.runtime.Immutable
+import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.promptCopyText
 import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
@@ -14,6 +15,8 @@ import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
  */
 @Immutable
 data class ChatTranscriptUiState(
+    /** The chat these rows are of; null on a screen that shows only one. */
+    val chatId: String? = null,
     val phase: ChatPhase = ChatPhase.Ready,
     /** Rows oldest first. Keys must be stable across updates. */
     val rows: List<TranscriptRow> = emptyList(),
@@ -114,7 +117,7 @@ sealed interface TranscriptRow {
     /**
      * A user message. [text] is the prompt in display form: its pills are sentinel tokens, which the
      * bubble draws and [editText] carries back into the composer. [copyText] is the readable text
-     * Copy, Share and a quote take (`ChatMessage.tsx:458-464`).
+     * Copy, Share and a quote take (`ChatMessage.tsx:458-464`). A message may be [attachments] alone.
      */
     @Immutable
     data class User(
@@ -129,6 +132,8 @@ sealed interface TranscriptRow {
         val retryOffered: Boolean = false,
         /** Sent from this phone and not echoed by the host yet; the echo has the same [key]. */
         val pending: Boolean = false,
+        /** Drawn above the bubble, in the order they were sent. */
+        val attachments: List<SentAttachment> = emptyList(),
     ) : TranscriptRow
 
     /**
@@ -185,7 +190,7 @@ sealed interface TranscriptEvent {
     /** Copy [text] to the clipboard. The screen shows its own "Copied" tick. */
     data class Copy(val text: String) : TranscriptEvent
 
-    /** Seed the composer with [text] (user message Edit). */
+    /** Put message [messageId] back in the composer: its [text], and the attachments it was sent with. */
     data class Edit(val messageId: String, val text: String) : TranscriptEvent
 
     /** Re-run the latest user turn. */

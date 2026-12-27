@@ -21,6 +21,8 @@
  *   POST /server/stop      kill the server (SIGTERM, then SIGKILL)
  *   POST /server/start     start it again on the same port and state
  *   POST /server/restart?downMs=10000   stop now, start after downMs, answer at once
+ *   POST /server/freeze    the server stops answering but its sockets stay open (SIGSTOP)
+ *   POST /server/thaw      it goes on where it stopped (SIGCONT)
  *   POST /mark?flow=&name= record a timestamp in marks.jsonl (the suite's timers)
  *   GET  /state            {serverUp, port, hostId, hostName, projects, seededChat}
  *   POST /wait?ms=5000     answer after ms (at most 8000): the flows' clock for long waits
@@ -482,6 +484,12 @@ class Fixture {
     note(`server up (pid ${child.pid}, host ${this.hostId})`)
   }
 
+  freeze(on: boolean): void {
+    if (!this.up) throw new Error('the server is not running')
+    this.child?.kill(on ? 'SIGSTOP' : 'SIGCONT')
+    note(on ? 'server frozen' : 'server thawed')
+  }
+
   async stop(): Promise<void> {
     const child = this.child
     if (!child || !this.up) return
@@ -941,6 +949,10 @@ async function main(): Promise<void> {
             return json({ serverUp: fixture.up })
           case 'POST /server/start':
             await fixture.start()
+            return json({ serverUp: fixture.up })
+          case 'POST /server/freeze':
+          case 'POST /server/thaw':
+            fixture.freeze(url.pathname === '/server/freeze')
             return json({ serverUp: fixture.up })
           case 'POST /server/restart': {
             const downMs = Number(url.searchParams.get('downMs') ?? 10_000)

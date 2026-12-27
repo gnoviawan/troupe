@@ -2,6 +2,8 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.cache.CachedEvent
 import dev.usetroupe.android.core.data.testing.PlatformTest
+import dev.usetroupe.android.core.model.SessionCursorReply
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsCodec
 import dev.usetroupe.android.core.model.WsRequestType
@@ -15,6 +17,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
@@ -27,7 +30,7 @@ import kotlinx.coroutines.test.runTest
  * `Gone` closes, older pages prepend, and the cursor is persisted when a turn ends.
  */
 class TranscriptRepositoryTest : PlatformTest() {
-    private val chat = dev.usetroupe.android.core.model.SessionId(Fixtures.CHAT)
+    private val chat = SessionId(Fixtures.CHAT)
 
     @Test
     fun `open shows the cached render and resumes from the cached cursor when the host is silent`() =
@@ -221,7 +224,7 @@ class TranscriptRepositoryTest : PlatformTest() {
 
         assertSame(first, second)
         assertEquals(1, link.subscribeCount)
-        assertNull(repo.observe(dev.usetroupe.android.core.model.SessionId("other")))
+        assertNull(repo.observe(SessionId("other")))
     }
 
     @Test
@@ -237,6 +240,123 @@ class TranscriptRepositoryTest : PlatformTest() {
 
         assertTrue(link.stream(chat.value).closed)
         assertNull(repo.observe(chat))
+    }
+
+    private val epoch = "e07754a6-7529-42cf-9d37-1f82a4298cc2"
+
+    /** The host's log of the chat ends at [seq]. */
+    private fun FakeHostLink.logEndsAt(seq: Long, epoch: String = this@TranscriptRepositoryTest.epoch) =
+        respond(WsRequestType.GetSessionCursor, SessionCursorReply(chat, watermark = seq, logEpoch = epoch))
+
+    private fun FakeHostLink.tails() = callsOf(WsRequestType.GetSessionPayloadTail).size
+
+    @Test
+    fun `a chat closed lately opens again before the host answers and resumes where it stopped`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.logEndsAt(64)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        link.stream(chat.value).event(chunkAt(63, "after the tail"))
+        val left = repo.observe(chat)!!.value
+        repo.close(chat)
+        val answer = link.hold(WsRequestType.GetSessionCursor)
+
+        val reopened = async(start = CoroutineStart.UNDISPATCHED) { repo.open(chat) }
+
+        assertTrue(reopened.isCompleted)
+        assertEquals(left.copy(catchingUp = true), reopened.await().value)
+        assertEquals(1, link.subscribeCount)
+
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(1, link.tails())
+        assertEquals(2, link.subscribeCount)
+        assertEquals(SessionCursor(epoch, 63, 0), link.subscribeCursor)
+        assertTrue(reopened.await().value.catchingUp, "the host has not answered yet")
+        link.stream(chat.value).event(chunkAt(64, " and what it missed"))
+        assertEquals("after the tail and what it missed", (reopened.await().value.items.last() as TranscriptItem.AssistantText).text)
+        link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
+        assertFalse(reopened.await().value.catchingUp)
+    }
+
+    @Test
+    fun `a permission that ended while its chat was closed is not asked again`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.logEndsAt(70)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        link.stream(chat.value).event(Fixtures.at(Fixtures.PERMISSION_REQUEST.replace(""""seq":9""", """"seq":70""")))
+        assertEquals("perm-fixture", repo.observe(chat)!!.value.pendingPermissions.single().requestId)
+        repo.close(chat)
+
+        val model = repo.open(chat)
+        runCurrent()
+        assertEquals("perm-fixture", model.value.pendingPermissions.single().requestId, "it may still wait: the host has not said")
+
+        link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
+        assertTrue(model.value.pendingPermissions.isEmpty())
+    }
+
+    @Test
+    fun `a chat that missed too much or got a new log loads a page behind what it shows`() = runTest(UnconfinedTestDispatcher()) {
+        for ((seq, log) in listOf(62 + TranscriptRepository.RESUME_LIMIT + 1 to epoch, 62L to "another-log")) {
+            val link = FakeHostLink()
+            link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+            link.logEndsAt(seq, log)
+            val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+            repo.open(chat)
+            repo.close(chat)
+            val page = link.hold(WsRequestType.GetSessionPayloadTail)
+
+            val model = repo.open(chat)
+
+            assertEquals(4, model.value.items.size)
+            assertEquals(2, link.tails())
+            assertEquals(1, link.subscribeCount)
+            page.complete(Unit)
+            runCurrent()
+            assertEquals(2, link.subscribeCount)
+            assertTrue(model.value.catchingUp, "the page may be older than the newest message")
+            link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
+            assertFalse(model.value.catchingUp)
+        }
+    }
+
+    @Test
+    fun `a reload and a chat that never loaded open from the host`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.failWith(WsRequestType.GetSessionPayloadTail, RequestFailure.NotConnected)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        repo.open(chat)
+        repo.close(chat)
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+
+        assertEquals(4, repo.open(chat).value.items.size)
+        repo.close(chat, keep = false)
+        repo.open(chat)
+
+        assertEquals(3, link.tails())
+    }
+
+    @Test
+    fun `only the chats closed last keep their messages`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        link.logEndsAt(62)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, compute = UnconfinedTestDispatcher(testScheduler))
+        val chats = (0..TranscriptRepository.RECENT_CHATS).map { SessionId("chat-$it") }
+        for (id in chats) {
+            repo.open(id)
+            repo.close(id)
+        }
+        val before = link.tails()
+
+        repo.open(chats.last())
+        assertEquals(before, link.tails())
+        repo.open(chats.first())
+        assertEquals(before + 1, link.tails())
     }
 
     private fun chunkAt(seq: Long, text: String) = Fixtures.at(

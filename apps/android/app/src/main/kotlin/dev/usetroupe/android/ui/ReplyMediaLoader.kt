@@ -49,7 +49,7 @@ internal val replyMediaHttp: OkHttpClient by lazy {
  * and durations (audio durations too) through [MediaMetadataRetriever]. Decodes are kept in a
  * memory LRU keyed by url and size; failures are not cached, so a later attempt retries.
  */
-class ReplyMediaLoader(private val http: OkHttpClient = replyMediaHttp) : MediaLoader {
+class ReplyMediaLoader : MediaLoader {
     private data class Key(val url: String, val maxPx: Int)
 
     private val images = object : LruCache<Key, ImageBitmap>(IMAGE_CACHE_BYTES) {
@@ -69,7 +69,7 @@ class ReplyMediaLoader(private val http: OkHttpClient = replyMediaHttp) : MediaL
         return bitmap
     }
 
-    private fun fetchImage(url: String, maxPx: Int): ImageBitmap? = openMediaSource(http, url)?.use { source ->
+    private fun fetchImage(url: String, maxPx: Int): ImageBitmap? = openMediaSource(replyMediaHttp, url)?.use { source ->
         if (source.length > IMAGE_MAX_BYTES) return null
         readCapped(source.stream, IMAGE_MAX_BYTES)?.let { decodeSampledImage(it, maxPx) }
     }

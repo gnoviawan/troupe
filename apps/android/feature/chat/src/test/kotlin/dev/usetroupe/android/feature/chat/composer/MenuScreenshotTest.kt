@@ -4,11 +4,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.feature.chat.transcript.media.InstantMediaLoader
+import dev.usetroupe.android.feature.chat.transcript.media.LocalMediaLoader
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,7 +30,9 @@ class MenuScreenshotTest {
     private fun capture(name: String, dark: Boolean, content: @Composable () -> Unit) {
         composeRule.setContent {
             TroupeTheme(dark = dark, reducedMotion = true) {
-                Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
+                CompositionLocalProvider(LocalMediaLoader provides InstantMediaLoader) {
+                    Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) { content() }
+                }
             }
         }
         composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/menus/$name.png")

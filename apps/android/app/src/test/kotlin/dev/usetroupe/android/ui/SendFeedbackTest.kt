@@ -9,6 +9,7 @@ import dev.usetroupe.android.core.data.domain.SwitchOutcome
 import dev.usetroupe.android.core.data.domain.SwitchStep
 import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.data.domain.TranscriptModel
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.fakes.FakeHostsPort
@@ -129,6 +130,26 @@ class SendFeedbackTest {
         assertEquals("the same row, no longer on its way", sent.copy(pending = false), echoed)
         assertEquals(1, phone.bubbles("Now the signup test").size)
         assertEquals(ThinkingStep.Replying, phone.step)
+    }
+
+    @Test
+    fun aPhotoShowsFromTheTapOnAndTheEchoIsTheSameRow() = runTest(main.dispatcher) {
+        val photo = PendingAttachment.Image("a1", "beach.jpg", "image/jpeg", "aGk=")
+        val picture = ContentBlock.Image(data = "aGk=", mimeType = "image/jpeg")
+        for (words in listOf("What is this", "")) {
+            val phone = Phone(this, FakeWorkspace().apply { live("c2") })
+            phone.open("c2")
+            phone.send(ComposerDraft(words, attachments = listOf(photo)))
+
+            val sent = phone.transcript.rows.last() as TranscriptRow.User
+            assertEquals(words, sent.text)
+            assertEquals(listOf("Image"), sent.attachments.map { it.name })
+            assertTrue(sent.pending)
+
+            phone.ws.echo("c2", words, blocks = listOfNotNull(ContentBlock.Text(words).takeIf { words.isNotEmpty() }, picture))
+            runCurrent()
+            assertEquals(sent.copy(pending = false), phone.transcript.rows.last())
+        }
     }
 
     @Test
@@ -410,6 +431,25 @@ class SendFeedbackTest {
         phone.open("c2")
         assertNull(phone.notice)
         assertEquals(1, phone.ws.submitted.size)
+    }
+
+    @Test
+    fun aMessageWhoseTurnEndedWhileItsChatWasClosedStaysUntilTheLogIsRead() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { live("c2") })
+        phone.open("c2")
+        phone.send("Read the log first")
+        val turn = checkNotNull(prompt(phone.ws, "c2").value.turnId)
+        phone.ws.transcriptOf("c2").update { it.copy(catchingUp = true) }
+        prompt(phone.ws, "c2").update { it.copy(running = false, turnId = null) }
+        runCurrent()
+        advanceTimeBy(ChatViewModel.ECHO_GRACE_MS * 10)
+        runCurrent()
+        assertEquals(1, phone.bubbles("Read the log first").size)
+
+        phone.ws.echo("c2", "Read the log first", turn)
+        phone.ws.transcriptOf("c2").update { it.copy(catchingUp = false) }
+        runCurrent()
+        assertEquals(1, phone.bubbles("Read the log first").size)
     }
 
     @Test

@@ -83,10 +83,12 @@ sealed interface OlderResult {
 }
 
 /**
- * One chat's transcript: cached render first, then the host tail, then the live stream.
+ * One chat's transcript: the host tail, then the live stream.
  *
- * - **Instant open.** The cached render is emitted before any host call, so a chat draws on the
- *   first frame after a tap (`fromCache = true` until the tail lands).
+ * - **Instant reopen.** The last [RECENT_CHATS] closed chats keep their model. Opening one again
+ *   returns it before any host call; then the host sends only what the chat missed, or a new tail
+ *   page when that is more than [RESUME_LIMIT] events.
+ * - **Cached render.** Without a tail (offline) a chat shows its cached events (`fromCache = true`).
  * - **Tail then subscribe.** `get_session_payload_tail` gives the last page and `(lastSeq,
  *   logEpoch)`, which is the resume cursor; `subscribe` replays whatever the tail does not cover
  *   (protocol.md §3.6, §4.2). The socket itself owns retry, gaps and snapshot recovery.
@@ -131,9 +133,15 @@ class TranscriptRepository(
 
         /** The one job writing [unsaved]. */
         var flushing: Job? = null
+
+        /** [state] came from the host, not only from the cache: worth keeping once the chat closes. */
+        var loaded = false
     }
 
     private val opened = LinkedHashMap<String, OpenChat>()
+
+    /** The models of the chats closed last, oldest first. */
+    private val recent = LinkedHashMap<String, TranscriptModel>()
 
     /** The chats the host's activity watch shows busy; null until it answers. */
     private var busyChats: Set<String>? = null
@@ -161,10 +169,12 @@ class TranscriptRepository(
 
     /**
      * Opens [chatId]: cache, tail, then the live stream. Reopening an open chat returns its
-     * existing model without a second subscribe (the socket allows one per session).
+     * existing model without a second subscribe (the socket allows one per session), and one of the
+     * [recent] chats returns without suspending.
      */
     suspend fun open(chatId: SessionId, agentId: AgentId? = null): StateFlow<TranscriptModel> {
         opened[chatId.value]?.let { return it.view }
+        recent.remove(chatId.value)?.let { return reopen(chatId, it, agentId) }
 
         val cached = cache?.recentEvents(chatId.value, CACHE_WINDOW).orEmpty()
         val cachedChat = cache?.findChat(chatId.value)
@@ -190,6 +200,25 @@ class TranscriptRepository(
         return entry.view
     }
 
+    /** Shows [model] as the chat was left and catches up with the host behind it. */
+    private fun reopen(chatId: SessionId, model: TranscriptModel, agentId: AgentId?): StateFlow<TranscriptModel> {
+        val entry = OpenChat(MutableStateFlow(model.copy(agentId = agentId ?: model.agentId, catchingUp = true).withHostActivity()))
+        entry.loaded = true
+        entry.lastCachedSeq = model.lastSeq
+        opened[chatId.value] = entry
+        entry.job = scope.launch {
+            if (missed(chatId, model) > RESUME_LIMIT) refresh(chatId, agentId)
+            subscribe(chatId, entry)
+        }
+        return entry.view
+    }
+
+    /** How many events the host logged since [model]; a new log counts as all of them, no answer as none. */
+    private suspend fun missed(chatId: SessionId, model: TranscriptModel): Long {
+        val host = link.sessionCursor(chatId) ?: return 0
+        return if (host.logEpoch != model.logEpoch) Long.MAX_VALUE else maxOf(host.lastSeq, host.headSeq) - model.lastSeq
+    }
+
     /**
      * Refetches the tail page. A model already ahead of the page (live events arrived first, or a
      * refresh during a turn) keeps its items and only takes the metadata it lacks. A chat that
@@ -213,7 +242,8 @@ class TranscriptRepository(
         val history = if (fetched.continuedFrom != null && page.messages.size < pageSize) fetched.copy(hasOlder = false) else fetched
         // Read after the round trip: live events that landed meanwhile are part of the model.
         val current = entry.state.value
-        val merged = if (current.lastSeq > history.lastSeq) {
+        val sameLog = current.logEpoch == null || history.logEpoch == null || current.logEpoch == history.logEpoch
+        val merged = if (sameLog && current.lastSeq > history.lastSeq) {
             current.copy(
                 title = history.title ?: current.title,
                 agentId = current.agentId ?: history.agentId,
@@ -226,10 +256,17 @@ class TranscriptRepository(
         } else {
             SwitchChain.keepEarlier(
                 current,
-                history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands),
+                history.copy(
+                    agentId = agentId ?: history.agentId,
+                    fromCache = false,
+                    // Only the stream that follows ends this: the page may be older than the newest message.
+                    catchingUp = current.catchingUp,
+                    commands = history.commands ?: current.commands,
+                ),
             )
         }
         entry.state.value = merged.withHostActivity()
+        entry.loaded = true
         rememberChat(chatId, page.metadata, merged)
         if (!merged.hasOlder && merged.earlier == null && merged.continuedFrom != null) earlierPage(chatId, entry, pageSize)
         return entry.state.value
@@ -331,11 +368,19 @@ class TranscriptRepository(
         }
     }
 
-    /** Closes the stream of [chatId] and persists its cursor; the model stays readable. */
-    fun close(chatId: SessionId) {
+    /**
+     * Closes the stream of [chatId] and persists its cursor. With [keep] its model stays among the
+     * [recent] ones for the next [open]; without, that open loads the chat from the host again.
+     */
+    fun close(chatId: SessionId, keep: Boolean = true) {
+        recent.remove(chatId.value)
         val entry = opened.remove(chatId.value) ?: return
         entry.job?.cancel()
         entry.stream?.close()
+        if (keep && entry.loaded && !entry.state.value.gone) {
+            recent[chatId.value] = entry.state.value
+            if (recent.size > RECENT_CHATS) recent.remove(recent.keys.first())
+        }
         scope.launch { persistRow(chatId, entry.state.value) }
     }
 
@@ -389,7 +434,8 @@ class TranscriptRepository(
                     ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
                     ?: withQuestions
                 // A reset replaces the log, and the snapshot carries the pending list of the same moment.
-                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty())
+                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
+                entry.loaded = true
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
             }
@@ -397,8 +443,12 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreQuestions(entry.state.value, update.questions, update.headSeq)
             is SessionUpdate.PendingElicitations ->
                 entry.state.value = TranscriptFold.restoreElicitations(entry.state.value, update.elicitations, update.headSeq)
+            is SessionUpdate.CaughtUp -> {
+                val current = entry.state.value.copy(catchingUp = false)
+                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+            }
             SessionUpdate.Gone -> {
-                entry.state.value = entry.state.value.copy(gone = true, runState = RunState.Idle, openTurn = null)
+                entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)
                 entry.stream?.close()
                 entry.job = null
             }
@@ -504,6 +554,12 @@ class TranscriptRepository(
     companion object {
         /** How many rendered events a chat keeps for instant open (`ChatCache.TRANSCRIPT_WINDOW`). */
         const val CACHE_WINDOW: Int = 200
+
+        /** How many closed chats keep their model: the ones a reader goes back and forth between. */
+        const val RECENT_CHATS: Int = 8
+
+        /** Up to this many missed events are replayed one by one; past it, one tail page is cheaper. */
+        const val RESUME_LIMIT: Long = 500
 
         /** One tail page; the host clamps `limit` to 1..500. */
         const val DEFAULT_PAGE_SIZE: Int = 50
