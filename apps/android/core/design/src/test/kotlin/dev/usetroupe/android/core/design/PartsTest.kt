@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
@@ -240,16 +241,17 @@ class PartsTest {
                         RaisedCard(animateHeight = moves) { Box(Modifier.height(if (tall) 160.dp else 60.dp)) }
                     }
                 }
-                Box(Modifier.testTag("outside").background(TroupeTheme.colors.background).padding(vertical = 30.dp)) {
-                    RaisedCard(Modifier.cardHeight()) { Box(Modifier.height(60.dp)) }
-                }
             }
         }
-        assertEquals(edgeColours("still"), edgeColours("moving"))
-        assertNotEquals("control", edgeColours("still"), edgeColours("outside"))
+        val still = edgeColours("still")
+        assertNotEquals("a shadow right under the card", still.first(), still[92])
+        assertEquals(still, edgeColours("moving"))
 
         composeRule.mainClock.autoAdvance = false
-        tall = true
+        composeRule.runOnUiThread {
+            tall = true
+            Snapshot.sendApplyNotifications()
+        }
         composeRule.mainClock.advanceTimeBy(80)
         val height = composeRule.onNodeWithTag("moving").getUnclippedBoundsInRoot().height
         assertTrue("$height", height > 121.dp && height < 219.dp)
@@ -260,7 +262,14 @@ class PartsTest {
     @Test
     fun aFileNameStaysWholeAtALargeTextSize() {
         show(fontScale = 2f) {
-            ListRow("settings.tsx", {}, meta = "+86 −12", quiet = "src/pages", leading = { TickBox(true, {}, "settings.tsx in the commit") })
+            ListRow(
+                "settings.tsx",
+                {},
+                meta = "+86 −12",
+                quiet = "src/pages",
+                leading = { TickBox(true, {}, "settings.tsx in the commit") },
+                trailing = { Box(Modifier.width(18.dp)) },
+            )
         }
         assertEquals(1, textOf("settings.tsx").lineCount)
         assertFalse(textOf("+86 −12").hasVisualOverflow)
