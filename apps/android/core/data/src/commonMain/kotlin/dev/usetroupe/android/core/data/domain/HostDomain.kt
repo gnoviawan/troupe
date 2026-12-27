@@ -76,6 +76,10 @@ class HostDomain(
         idFactory = idFactory,
         turnEnds = transcript.turnEnds,
         hostBusy = { chatId -> chats.chats.value.any { it.id == chatId && it.busy } },
+        steerLanded = { chatId, steerId ->
+            val key = TranscriptFold.steerKey(steerId)
+            transcript.shows(chatId, key) || link.pageTail(chatId)?.messages.orEmpty().any { it.id == key }
+        },
         chats = chats,
         onQuestionSettled = transcript::settleQuestion,
         onElicitationSettled = transcript::settleElicitation,

@@ -182,6 +182,18 @@ class TurnGroupingTest {
     }
 
     @Test
+    fun aSteeredMessageSplitsTheTurnButDoesNotEndIt() {
+        val items = listOf(msg(user("u1")), call(tool("c1")), msg(user("s1").copy(steered = true)), call(tool("c2")))
+        val running = groupTurnActivity(items, activeTurn = true)
+        assertEquals(ParentTurn.Active, activityParentTurn(running, running[1] as TurnActivityItem))
+
+        val ended = groupTurnActivity(items, activeTurn = false)
+        assertEquals(ParentTurn.Ended, activityParentTurn(ended, ended[1] as TurnActivityItem))
+        val next = groupTurnActivity(items + msg(user("u2")) + call(tool("c3")), activeTurn = true)
+        assertEquals(ParentTurn.Superseded, activityParentTurn(next, next[1] as TurnActivityItem))
+    }
+
+    @Test
     fun planFencesNeverCountAsText() {
         val fenced = "Plan below\n```termul-plan\n- [ ] one\n```\nDone"
         assertEquals("Plan below\nDone", stripTermulPlanFences(fenced))

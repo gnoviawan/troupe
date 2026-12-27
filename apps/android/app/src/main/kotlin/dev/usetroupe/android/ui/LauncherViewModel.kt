@@ -20,6 +20,8 @@ import dev.usetroupe.android.core.data.workspace.WorkspaceCodes
 import dev.usetroupe.android.core.data.workspace.WorkspaceResult
 import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.drafts.DraftKeeper
+import dev.usetroupe.android.drafts.TargetDrafts
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
@@ -106,6 +108,8 @@ private data class LauncherLocal(
 ) {
     /** The picks made on [agentId]. A computer without that agent shows another one, which takes none of them. */
     fun picksOn(agentId: String): LaunchPicks = picks?.takeIf { it.agentId == agentId } ?: LaunchPicks(agentId)
+
+    val field: TargetDrafts.Field get() = TargetDrafts.Field(projectId, draft)
 }
 
 private data class LauncherData(
@@ -152,8 +156,15 @@ class LauncherViewModel(
     /** The shown computer's name, for the hero line and the strip. */
     computerName: Flow<String?> = flowOf(null),
     private val lastPicks: LaunchPicksStore = InMemoryLaunchPicksStore(),
+    /** Keeps the unsent message of each project, and of none, while the app is closed. */
+    drafts: DraftKeeper? = null,
 ) : ViewModel() {
     private val local = MutableStateFlow(LauncherLocal())
+    private val targets = drafts?.let { TargetDrafts(it, { local.value.field }) { draft -> local.update { l -> l.copy(draft = draft) } } }
+
+    init {
+        if (targets != null) viewModelScope.launch { targets.keep(local.map { it.field }.distinctUntilChanged()) }
+    }
 
     private val _nav = MutableSharedFlow<LauncherNav>(extraBufferCapacity = 4, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<LauncherNav> = _nav.asSharedFlow()
@@ -255,6 +266,7 @@ class LauncherViewModel(
      */
     fun open(projectId: String?, draft: String? = null) {
         if (opened && local.value.projectId == projectId && draft == null) return
+        if (draft != null) targets?.replaced(projectId)
         target(projectId) { kept -> draft?.let(::ComposerDraft) ?: kept }
     }
 
@@ -262,7 +274,10 @@ class LauncherViewModel(
      * Opens the launcher on [projectId] with [file] picked after what is already typed. Pills of
      * another project stay: they carry absolute paths, so they still name the same files.
      */
-    fun mention(projectId: String, file: FileMention) = target(projectId) { it.pickAtEnd(file.token) }
+    fun mention(projectId: String, file: FileMention) {
+        targets?.joined(projectId)
+        target(projectId) { it.pickAtEnd(file.token) }
+    }
 
     private fun target(projectId: String?, draft: (ComposerDraft) -> ComposerDraft) {
         opened = true

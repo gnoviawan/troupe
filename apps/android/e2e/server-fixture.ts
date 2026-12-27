@@ -40,6 +40,7 @@
  *                          closer together than a flow can send them
  *   POST /agent/start?delayMs=5000&fail=1   how the fake agents answer their next `initialize`:
  *                          after delayMs, and with an error when fail=1. No parameters: at once.
+ *                          steer=1: they take a message into a running turn.
  *                          A running agent is not touched, so restart the server first.
  *   POST /touch?x=91&y=58.2   a finger on that percent of the screen for 60 ms, through the emulator's
  *                          touch screen, so `/device?touches=1` draws it in a recording
@@ -1076,7 +1077,8 @@ async function main(): Promise<void> {
           case 'POST /agent/start': {
             const plan = {
               delayMs: Math.min(Number(url.searchParams.get('delayMs') ?? 0) || 0, 30_000),
-              fail: url.searchParams.get('fail') === '1'
+              fail: url.searchParams.get('fail') === '1',
+              steer: url.searchParams.get('steer') === '1'
             }
             await writeFile(START_PLAN, JSON.stringify(plan))
             note(`agent start ${JSON.stringify(plan)}`)

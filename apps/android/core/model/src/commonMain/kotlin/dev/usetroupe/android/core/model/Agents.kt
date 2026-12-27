@@ -4,9 +4,11 @@ package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 // Live agents, agent configs, the catalog and the composer's session controls
 // (`crates/troupe-protocol/src/ws/agents.rs`; `src-tauri/src/acp/`; `src-tauri/src/web/ws/`).
@@ -37,7 +39,15 @@ data class AgentCapabilities(
     val auth: AuthCapabilities? = null,
     val mcpCapabilities: McpCapabilities? = null,
     val promptCapabilities: PromptCapabilities? = null,
+    @SerialName("_meta") val meta: JsonObject? = null,
 ) {
+    /**
+     * The agent takes a message into its running turn (`steer_prompt`): `_meta.steering.supported`
+     * is `true`, which the host copies from the agent's `initialize` (`src-tauri/src/acp/manager/steer.rs`).
+     */
+    val canSteer: Boolean
+        get() = ((meta?.get("steering") as? JsonObject)?.get("supported") as? JsonPrimitive)?.let { !it.isString && it.content == "true" } == true
+
     /** The reopen path for a chat without a live agent (`src/renderer/lib/acp-resume-policy.ts`). */
     val reopenMethod: WsRequestType?
         get() = when {
