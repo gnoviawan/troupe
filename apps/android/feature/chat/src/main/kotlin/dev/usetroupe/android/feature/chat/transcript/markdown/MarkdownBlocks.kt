@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.feature.chat.ContentMemo
 import dev.usetroupe.android.feature.chat.transcript.cards.LocalCardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.ReplyCard
+import dev.usetroupe.android.feature.chat.transcript.cards.cardKey
 import dev.usetroupe.android.feature.chat.transcript.cards.isCard
 import dev.usetroupe.android.feature.chat.transcript.media.FileChip
 import dev.usetroupe.android.feature.chat.transcript.media.HtmlPreviewCard
@@ -145,7 +146,7 @@ internal fun MarkdownBlocks(
             if (index > 0) Spacer(Modifier.height(gap(blocks[index - 1], block)))
             key(index) {
                 if (cardId != null && cards != null && block is MdCodeBlock && isCard(block)) {
-                    ReplyCard(block, key = "${cards.chat}/$cardId/$index", hooks = cards) { CodeBlockView(block) }
+                    ReplyCard(block, key = cardKey(cards, cardId, index), hooks = cards) { CodeBlockView(block) }
                 } else {
                     MarkdownBlock(
                         block = block,

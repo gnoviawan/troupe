@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -113,6 +114,14 @@ class ReplyCardTest : CardsTestBase() {
         doesNotSee("For 7 people")
         inChat = true
         sees("For 7 people")
+    }
+
+    @Test
+    fun `a card above the screen is ready before the reader scrolls to it`() {
+        older = listOf(fence(people)) + List(40) { "Reply $it" }
+        show("The last one.")
+        doesNotSee("Plan it")
+        assertNotNull(store.card("host/chat/o0/1").drawn?.root)
     }
 
     @Test
