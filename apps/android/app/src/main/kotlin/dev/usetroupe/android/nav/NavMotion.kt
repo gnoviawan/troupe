@@ -63,14 +63,14 @@ internal fun navMove(from: List<Route>, to: List<Route>): NavMove {
     return when {
         leaving == null || arriving == null || from == to -> NavMove.Instant
         from.startsWith(to) -> when (leaving) {
-            is Route.Launcher -> NavMove.TaskDown
-            Route.Search, Route.FileSearch -> NavMove.Instant
+            is ChatsRoute.Launcher -> NavMove.TaskDown
+            ChatsRoute.Search, FilesRoute.FileSearch -> NavMove.Instant
             else -> NavMove.Pop
         }
-        arriving is Route.Launcher && leaving is Route.Starting && !to.startsWith(from) -> NavMove.Instant
-        arriving is Route.Launcher && leaving !is Route.Launcher -> NavMove.TaskUp
-        to.startsWith(from) -> if (arriving == Route.Search || arriving == Route.FileSearch) NavMove.Instant else NavMove.Push
-        from.first() != to.first() || leaving is Route.Launcher || leaving::class == arriving::class ||
+        arriving is ChatsRoute.Launcher && leaving is ChatsRoute.Starting && !to.startsWith(from) -> NavMove.Instant
+        arriving is ChatsRoute.Launcher && leaving !is ChatsRoute.Launcher -> NavMove.TaskUp
+        to.startsWith(from) -> if (arriving == ChatsRoute.Search || arriving == FilesRoute.FileSearch) NavMove.Instant else NavMove.Push
+        from.first() != to.first() || leaving is ChatsRoute.Launcher || leaving::class == arriving::class ||
             leaving.screenKey == arriving.screenKey -> NavMove.Instant
         else -> NavMove.Push
     }

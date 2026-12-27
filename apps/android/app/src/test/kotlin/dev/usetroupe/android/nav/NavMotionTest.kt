@@ -8,9 +8,9 @@ import org.junit.Test
 
 class NavMotionTest {
     private val home = Route.TabRoot(Tab.Chats)
-    private val chat = Route.Chat("c1")
-    private val launcher = Route.Launcher("p1")
-    private val diff = Route.Diff("c1", "a.ts")
+    private val chat = ChatsRoute.Chat("c1")
+    private val launcher = ChatsRoute.Launcher("p1")
+    private val diff = ChatsRoute.Diff("c1", "a.ts")
 
     private fun assertMove(expected: NavMove, from: List<Route>, to: List<Route>) =
         assertEquals("$from -> $to", expected, navMove(from, to))
@@ -18,9 +18,9 @@ class NavMotionTest {
     @Test
     fun aDetailPushesAndBackReversesIt() {
         val details = listOf(
-            chat, Route.Subagent("c1", "t"), diff, Route.FileView("a.md"), Route.TerminalSession("t1"), Route.TerminalSnapshots,
-            Route.Settings, Route.Computers, Route.GithubItem("pr", 1), Route.GithubChecks(1), Route.GitHistory, Route.Commit("c0ffee"),
-            Route.CommitDiff("c0ffee", "a.ts"), Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
+            chat, ChatsRoute.Subagent("c1", "t"), diff, FilesRoute.FileView("a.md"), TerminalRoute.TerminalSession("t1"), TerminalRoute.TerminalSnapshots,
+            SettingsRoute.Settings, HostsRoute.Computers, GithubRoute.GithubItem("pr", 1), GithubRoute.GithubChecks(1), FilesRoute.GitHistory, FilesRoute.Commit("c0ffee"),
+            FilesRoute.CommitDiff("c0ffee", "a.ts"), HostsRoute.AddHost, HostsRoute.ScanQr, HostsRoute.PairingCode, HostsRoute.Paired,
         )
         details.forEach {
             assertMove(NavMove.Push, listOf(home), listOf(home, it))
@@ -31,7 +31,7 @@ class NavMotionTest {
 
     @Test
     fun tabsSwitchAtOnceWhateverIsOpenOnThem() {
-        val files = listOf(Route.TabRoot(Tab.Files), Route.FileView("a.md"))
+        val files = listOf(Route.TabRoot(Tab.Files), FilesRoute.FileView("a.md"))
         assertMove(NavMove.Instant, listOf(home, chat), files)
         assertMove(NavMove.Instant, files, listOf(home))
     }
@@ -42,8 +42,8 @@ class NavMotionTest {
         assertMove(NavMove.TaskUp, listOf(home, chat), listOf(home, chat, launcher))
         assertMove(NavMove.TaskDown, listOf(home, chat, launcher), listOf(home, chat))
         // Handing a pull request to an agent opens New chat on the Chats tab.
-        assertMove(NavMove.TaskUp, listOf(Route.TabRoot(Tab.GitHub), Route.GithubItem("pr", 1)), listOf(home, launcher))
-        assertMove(NavMove.Pop, listOf(home, launcher, Route.Settings), listOf(home, launcher))
+        assertMove(NavMove.TaskUp, listOf(Route.TabRoot(Tab.GitHub), GithubRoute.GithubItem("pr", 1)), listOf(home, launcher))
+        assertMove(NavMove.Pop, listOf(home, launcher, SettingsRoute.Settings), listOf(home, launcher))
     }
 
     @Test
@@ -60,25 +60,25 @@ class NavMotionTest {
     @Test
     fun aScreenThatSwapsItsSubjectDoesNotMove() {
         assertMove(NavMove.Instant, listOf(home, chat, diff), listOf(home, chat, diff.copy(path = "b.ts")))
-        assertMove(NavMove.Instant, listOf(home, chat), listOf(home, Route.Chat("c2")))
+        assertMove(NavMove.Instant, listOf(home, chat), listOf(home, ChatsRoute.Chat("c2")))
         assertMove(NavMove.Instant, listOf(home, chat), listOf(home, chat))
     }
 
     @Test
     fun searchBootAndTheGateSwitchAtOnce() {
-        assertMove(NavMove.Instant, listOf(home), listOf(home, Route.Search))
-        assertMove(NavMove.Instant, listOf(home, Route.Search), listOf(home))
-        assertMove(NavMove.Instant, listOf(Route.TabRoot(Tab.Files)), listOf(Route.TabRoot(Tab.Files), Route.FileSearch))
-        assertMove(NavMove.Push, listOf(home, Route.Search), listOf(home, Route.Search, chat))
-        assertMove(NavMove.Instant, listOf(Route.Loading), listOf(home))
-        assertMove(NavMove.Instant, listOf(Route.SignIn), listOf(home, Route.Paired))
-        assertMove(NavMove.Instant, listOf(home, Route.Settings), listOf(Route.SignIn))
+        assertMove(NavMove.Instant, listOf(home), listOf(home, ChatsRoute.Search))
+        assertMove(NavMove.Instant, listOf(home, ChatsRoute.Search), listOf(home))
+        assertMove(NavMove.Instant, listOf(Route.TabRoot(Tab.Files)), listOf(Route.TabRoot(Tab.Files), FilesRoute.FileSearch))
+        assertMove(NavMove.Push, listOf(home, ChatsRoute.Search), listOf(home, ChatsRoute.Search, chat))
+        assertMove(NavMove.Instant, listOf(HostsRoute.Loading), listOf(home))
+        assertMove(NavMove.Instant, listOf(HostsRoute.SignIn), listOf(home, HostsRoute.Paired))
+        assertMove(NavMove.Instant, listOf(home, SettingsRoute.Settings), listOf(HostsRoute.SignIn))
     }
 
     @Test
     fun aFlowThatMovesOnReplacesWithAPush() {
-        assertMove(NavMove.Push, listOf(home, Route.AddHost, Route.ScanQr), listOf(home, Route.Paired))
-        assertMove(NavMove.Push, listOf(home, Route.Paired), listOf(home, Route.AddHost))
+        assertMove(NavMove.Push, listOf(home, HostsRoute.AddHost, HostsRoute.ScanQr), listOf(home, HostsRoute.Paired))
+        assertMove(NavMove.Push, listOf(home, HostsRoute.Paired), listOf(home, HostsRoute.AddHost))
     }
 
     @Test
