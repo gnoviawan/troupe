@@ -60,7 +60,7 @@ async fn left_behind(root: &Path, chats: &[Chat]) -> Vec<(PathBuf, String)> {
                 seq,
                 type_: "message_chunk".into(),
                 recorded_at: 1,
-                payload: json!({ "sessionId": id(at), "text": format!("{at}.{seq}") }),
+                payload: json!({ "sessionId": id(at), "role": "agent", "content": { "type": "text", "text": format!("event-{at}-{seq}.") } }),
             };
             host.enqueue_event(record).unwrap();
         }
@@ -100,10 +100,17 @@ async fn start(store: &Path, chats: &[Chat], left: &[(PathBuf, String)], locked:
         prop_assert!(metadata.project_id.is_some(), "chat {} has no project", at);
         let epoch = metadata.log_epoch.unwrap();
         prop_assert_eq!(&epoch != old, chat.crashed, "the epoch of chat {}", at);
-        match host.replay_after(&id(at), 0) {
-            Ok(log) => prop_assert_eq!(log.iter().map(|record| record.seq).collect::<Vec<_>>(), (1..=chat.events).collect::<Vec<_>>()),
-            // A log that is gone and can't be made anew is not an empty one.
-            Err(error) => prop_assert!(locked && chat.locked && chat.no_log, "chat {}: {}", at, error),
+        // As the clients open it, the whole chat and its end, and as they go on in it.
+        let shown = |chat: crate::acp::session_payload::MaterializedSessionPayload| serde_json::to_string(&chat.messages).unwrap();
+        let whole = host.session_payload_async(&id(at)).await.map(shown);
+        let end = host.session_payload_tail_async(&id(at), 50).await.map(shown);
+        let log = host.replay_after(&id(at), 0).map(|log| serde_json::to_string(&log).unwrap());
+        for read in [whole, end, log] {
+            match read {
+                Ok(read) => prop_assert!((1..=chat.events).all(|seq| read.contains(&format!("event-{at}-{seq}."))), "chat {}: {}", at, read),
+                // A log that is gone and can't be made anew is not an empty one.
+                Err(error) => prop_assert!(locked && chat.locked && chat.no_log, "chat {}: {}", at, error),
+            }
         }
         epochs.push(epoch);
     }

@@ -1110,8 +1110,13 @@ impl SessionPersistence {
                 if self.inner.catalog.lock().contains_key(session_id) =>
             {
                 // Finalization already synced and removed the writer. A replay
-                // barrier for a finalized session is therefore already met.
-                return self.persist_index().await;
+                // barrier for a finalized session is therefore already met. The
+                // index is a cache: a chat stays readable when it can't be
+                // saved.
+                if let Err(error) = self.persist_index().await {
+                    log::warn!("[acp-history] could not save the index error={error}");
+                }
+                return Ok(());
             }
             Err(error) => return Err(error),
         };
