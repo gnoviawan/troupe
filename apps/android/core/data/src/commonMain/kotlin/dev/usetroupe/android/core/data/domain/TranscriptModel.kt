@@ -52,6 +52,11 @@ data class TranscriptModel(
     val openTurn: TurnId? = null,
     /** `agent_working.working`: busy outside a prompt turn. */
     val agentWorking: Boolean = false,
+    /**
+     * The host's `chat_activity` says nothing works on this chat. `agent_working` is live only, so
+     * its end can be missed, and text written after a turn has no other end: both are over then.
+     */
+    val hostIdle: Boolean = false,
     /** The last turn ended because the user stopped it (`prompt_complete` `stopReason` `cancelled`); a new prompt clears it. */
     val stopped: Boolean = false,
     /** The newest `background_commands` list heard live. */
@@ -101,7 +106,7 @@ data class TranscriptModel(
     /** True while the agent is writing, thinking or running a tool. */
     val busy: Boolean
         get() = runState == RunState.Running ||
-            items.any { (it is TranscriptItem.AssistantText && it.streaming) || (it is TranscriptItem.Thought && it.streaming) }
+            !hostIdle && items.any { (it is TranscriptItem.AssistantText && it.streaming) || (it is TranscriptItem.Thought && it.streaming) }
 
     /** The line above the composer while a turn runs, e.g. "Compacting context". */
     val statusLine: String?
