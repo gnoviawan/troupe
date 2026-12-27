@@ -318,6 +318,9 @@ class TranscriptRepositoryTest : PlatformTest() {
             page.complete(Unit)
             runCurrent()
             assertEquals(2, link.subscribeCount)
+            assertTrue(model.value.catchingUp, "the page may be older than the newest message")
+            link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
+            assertFalse(model.value.catchingUp)
         }
     }
 
