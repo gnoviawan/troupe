@@ -212,7 +212,7 @@ object ConnectCopy {
     /** Why a computer may still be reachable: [kinds] are the route kinds skipped ("Tailnet", "LAN"). */
     fun plainRoutesOff(kinds: List<String>): String =
         "It also has plain http addresses (${kinds.joinToString()}) this phone skips. " +
-            "Turn on Allow plain LAN connections in Settings to try them."
+            "Turn on Allow plain LAN connections in Settings, under Computers, to try them."
 
     fun needsPairing(host: String): String = "$host needs pairing again"
 

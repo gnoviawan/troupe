@@ -158,6 +158,7 @@ fun ComputersScreen(
                     Section(ComputersCopy.ARCHIVED)
                     state.archived.forEach { ComputerCard(it, state, onEvent) }
                 }
+                thisPhone()
                 Section(ComputersCopy.ADVANCED)
                 Card {
                     Row(

@@ -29,8 +29,10 @@ class AppSettingsRepositoryTest {
         val watch = link.watchFlow(WsWatchName.Store, APP_SETTINGS_STORE_KEY)
         runCurrent()
 
+        assertFalse(settings.loaded.value, "off is only the default until the computer answers")
         watch.emit(WatchUpdate.Store(StoreWatchState(exists = false)))
         assertFalse(settings.cards.value)
+        assertTrue(settings.loaded.value)
         watch.emit(WatchUpdate.Store(StoreWatchState(exists = true, value = on)))
         assertTrue(settings.cards.value)
         watch.emit(WatchUpdate.Store(StoreWatchState(exists = true, value = stored)))
