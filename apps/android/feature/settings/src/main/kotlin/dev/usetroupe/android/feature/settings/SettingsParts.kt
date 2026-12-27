@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,11 +48,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,7 +187,7 @@ fun WatchOnlyCard(watch: WatchOnly?, onAsk: () -> Unit) {
             }
             if (!large) ask()
         }
-        if (large) ask()
+        if (large) Box(Modifier.padding(top = 8.dp)) { ask() }
     }
 }
 
@@ -200,13 +203,16 @@ internal fun PersonMark(initials: String) {
         Modifier.size(40.dp).troupeShadow(TroupeTheme.shadows.control, TroupeRadii.Full, fill = TroupeTheme.colors.muted),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            initials,
-            style = TroupeTheme.typography.listTitle.copy(fontWeight = FontWeight.SemiBold),
-            color = TroupeTheme.colors.foreground,
-            maxLines = 1,
-            softWrap = false,
-        )
+        MarkText(initials, TroupeTheme.typography.listTitle, TroupeTheme.colors.foreground)
+    }
+}
+
+/** Letters that stand for a name beside them: they grow with the text only as far as their mark holds them. */
+@Composable
+internal fun MarkText(letters: String, style: TextStyle, color: Color) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.2f))) {
+        Text(letters, style = style.copy(fontWeight = FontWeight.SemiBold), color = color, maxLines = 1, softWrap = false)
     }
 }
 

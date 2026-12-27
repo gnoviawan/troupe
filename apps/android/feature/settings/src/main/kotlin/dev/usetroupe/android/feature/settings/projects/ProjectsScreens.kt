@@ -8,7 +8,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import dev.usetroupe.android.core.design.RowNote
 import dev.usetroupe.android.core.design.RowTile
 import dev.usetroupe.android.core.design.TroupeButton
@@ -19,6 +18,7 @@ import dev.usetroupe.android.core.design.sheet.SheetRow
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
 import dev.usetroupe.android.feature.settings.ComputerLead
 import dev.usetroupe.android.feature.settings.FormSheetPadding
+import dev.usetroupe.android.feature.settings.MarkText
 import dev.usetroupe.android.feature.settings.SettingsComputer
 import dev.usetroupe.android.feature.settings.SettingsCopy
 import dev.usetroupe.android.feature.settings.SettingsField
@@ -99,12 +99,10 @@ fun ProjectsScreen(state: ProjectsUiState, onBack: () -> Unit, onOpen: (projectI
 
 @Composable
 private fun ProjectTile(name: String) = RowTile {
-    Text(
+    MarkText(
         name.firstOrNull { it.isLetterOrDigit() }?.uppercase() ?: "?",
-        style = TroupeTheme.typography.control.copy(fontWeight = FontWeight.SemiBold),
-        color = TroupeTheme.colors.secondaryForeground,
-        maxLines = 1,
-        softWrap = false,
+        TroupeTheme.typography.control,
+        TroupeTheme.colors.secondaryForeground,
     )
 }
 

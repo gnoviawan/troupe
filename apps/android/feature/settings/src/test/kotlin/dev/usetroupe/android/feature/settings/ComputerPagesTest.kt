@@ -108,6 +108,12 @@ class ComputerPagesTest {
     }
 
     @Test
+    fun projectsAtTwiceTheTextSize() {
+        draw(textScale = 2f) { ProjectsScreen(ProjectsUiState(studio, projects), onBack = {}, onOpen = {}, onAskForAccess = {}) }
+        shot("s-projects_200_dark")
+    }
+
+    @Test
     fun noProjectsSaysWhereToOpenOneAndAnUnknownListSaysNothing() {
         var state by mutableStateOf(ProjectsUiState(studio, projects = null))
         draw { ProjectsScreen(state, onBack = {}, onOpen = {}, onAskForAccess = {}) }
