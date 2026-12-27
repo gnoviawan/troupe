@@ -1756,7 +1756,9 @@ impl SessionPersistence {
     /// oldest bubble shown is a whole one ([`shows_a_cut_bubble`]) or the file
     /// head is reached. Records the fold passes over (plan/usage/mode/
     /// session-info updates, `tool_call_update`, empty text, an `interrupted`
-    /// marker) never satisfy the check on their own.
+    /// marker) never satisfy the check on their own. It also grows until it
+    /// holds the start of the newest turn ([`tells_the_turn`]), or the payload
+    /// would call a running chat idle.
     /// A single run spanning more than `TAIL_DEEPEN_MAX_LINES` records is
     /// pathological; beyond the cap we fall back to a full replay.
     ///
@@ -1806,8 +1808,10 @@ impl SessionPersistence {
             let mut window = tail.records;
             window.sort_by_key(|record| record.seq);
             let tool_call_seqs = tool_calls.iter().filter(|record| record.type_ == "tool_call");
-            let crosses_edge = !tail.reached_head
-                && shows_a_cut_bubble(&window, tool_call_seqs.map(|record| record.seq), limit, metadata.message_count);
+            let tool_call_seqs = tool_call_seqs.map(|record| record.seq);
+            let must_grow = !tail.reached_head
+                && (!tells_the_turn(&metadata.status, &window)
+                    || shows_a_cut_bubble(&window, tool_call_seqs, limit, metadata.message_count));
             let mut records = window;
             records.extend(tool_calls.iter().cloned());
             validate_and_sort(&mut records)?;
@@ -1826,7 +1830,7 @@ impl SessionPersistence {
             // tolerates them.
             records
                 .retain(|r| !is_tool_log_record(&r.type_, &r.payload) || r.seq >= oldest_tail_seq);
-            if !crosses_edge {
+            if !must_grow {
                 log::info!(
                     "[acp-history] replay_tail session_id={} limit={} tail_records={} oldest_seq={}",
                     crate::logging::redact_session_id(session_id),
@@ -1861,7 +1865,7 @@ impl SessionPersistence {
             max_lines = (max_lines.saturating_mul(2)).min(TAIL_DEEPEN_MAX_LINES);
             log::debug!(
                 "[acp-history] replay_tail session_id={} limit={} deepened max_lines={} \
-                 (window edge continues an earlier run)",
+                 (its oldest message or newest turn starts further back)",
                 crate::logging::redact_session_id(session_id),
                 limit,
                 max_lines

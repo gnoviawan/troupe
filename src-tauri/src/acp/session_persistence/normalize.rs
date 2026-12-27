@@ -115,6 +115,21 @@ pub(super) fn shows_a_cut_bubble(
     cut && (bubbles == limit || bubbles as u64 >= on_disk)
 }
 
+/// Whether `records` (the end of a log) say if a turn runs and if the last one
+/// failed, as the whole log would. The open turn is known from the newest
+/// `user_prompt` or `agent_switch` on; a session that isn't active has none.
+/// The failure is in the newest turn boundary of any kind.
+pub(super) fn tells_the_turn(
+    status: &PersistedSessionStatus,
+    records: &[PersistedEventRecord],
+) -> bool {
+    records.iter().any(|record| match record.type_.as_str() {
+        "user_prompt" | "agent_switch" => true,
+        "prompt_complete" => *status != PersistedSessionStatus::Active,
+        _ => false,
+    })
+}
+
 /// Issue #844c: the message-fold state tracked incrementally by
 /// `append_record` (and reconstructed by the lazy heal), mirroring
 /// `session_payload::fold_session_records` so `metadata.message_count` ==
@@ -161,16 +176,7 @@ pub(crate) fn fold_step(state: FoldState, type_: &str, payload: &Value) -> (Fold
                 // Same run still open: coalesce (no new bubble).
                 return (state, false);
             }
-            let opens_text = content
-                .get("type")
-                .and_then(Value::as_str)
-                .is_none_or(|t| t == "text");
-            let empty_text = opens_text
-                && content
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .is_none_or(str::is_empty);
-            if empty_text {
+            if crate::acp::session_payload::is_empty_text_block(content) {
                 // An empty text chunk may never open a bubble.
                 return (state, false);
             }

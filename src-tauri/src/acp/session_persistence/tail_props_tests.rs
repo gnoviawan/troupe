@@ -9,7 +9,7 @@ use proptest::test_runner::TestCaseError;
 use serde_json::{json, Value};
 
 use super::*;
-use crate::acp::session_payload::MaterializedChatMessage;
+use crate::acp::session_payload::{MaterializedChatMessage, MaterializedSessionPayload};
 
 const SESSION: &str = "tail-props";
 
@@ -19,7 +19,8 @@ enum Part {
     Prompt,
     /// A message sent into the running turn.
     Steer,
-    /// Chunks of one role: `None` is an empty text, which opens no bubble.
+    /// Chunks of one role: `None` is an empty text, which opens no bubble, and 0 is content without
+    /// a type.
     Chunks {
         thought: bool,
         texts: Vec<Option<u8>>,
@@ -29,8 +30,10 @@ enum Part {
     },
     /// A subagent's text, which isn't part of the main reply.
     Subagent(usize),
+    /// The end of a turn: of the newest one, or of another.
     Complete {
-        interrupted: bool,
+        reason: &'static str,
+        newest: bool,
     },
     Switch,
     /// Records that say nothing about messages.
@@ -40,20 +43,21 @@ enum Part {
 fn part() -> impl Strategy<Value = Part> {
     let texts = prop::collection::vec(prop::option::weighted(0.9, 0..9u8), 1..14);
     prop_oneof![
-        3 => Just(Part::Prompt),
-        1 => Just(Part::Steer),
-        6 => (prop::bool::weighted(0.3), texts)
-            .prop_map(|(thought, texts)| Part::Chunks { thought, texts }),
-        2 => (0..4usize).prop_map(|updates| Part::Tool { updates }),
-        1 => (1..6usize).prop_map(Part::Subagent),
-        2 => any::<bool>().prop_map(|interrupted| Part::Complete { interrupted }),
-        1 => Just(Part::Switch),
-        1 => (1..8usize).prop_map(Part::Meta),
-    ]
+            3 => Just(Part::Prompt),
+            1 => Just(Part::Steer),
+            6 => (prop::bool::weighted(0.3), texts)
+                .prop_map(|(thought, texts)| Part::Chunks { thought, texts }),
+            2 => (0..4usize).prop_map(|updates| Part::Tool { updates }),
+            1 => (1..6usize).prop_map(Part::Subagent),
+    2 => (prop::sample::select(vec!["end_turn", "interrupted", "error"]), prop::bool::weighted(0.8))
+                .prop_map(|(reason, newest)| Part::Complete { reason, newest }),
+            1 => Just(Part::Switch),
+            1 => (1..8usize).prop_map(Part::Meta),
+        ]
 }
 
-/// The part's records, by type and payload.
-fn records(part: &Part, at: usize) -> Vec<(&'static str, Value)> {
+/// The part's records, by type and payload. `prompt` is the newest prompt so far.
+fn records(part: &Part, at: usize, prompt: Option<usize>) -> Vec<(&'static str, Value)> {
     let text = |text: String| json!([{ "type": "text", "text": text }]);
     match part {
         Part::Prompt => {
@@ -73,8 +77,11 @@ fn records(part: &Part, at: usize) -> Vec<(&'static str, Value)> {
         Part::Chunks { thought, texts } => {
             let role = if *thought { "thought" } else { "agent" };
             let chunk = |text: &Option<u8>| {
-                let text = text.map_or(String::new(), |text| format!("{text} "));
-                let content = json!({ "type": "text", "text": text });
+                let content = match text {
+                    None => json!({ "type": "text", "text": "" }),
+                    Some(0) => json!({}),
+                    Some(text) => json!({ "type": "text", "text": format!("{text} ") }),
+                };
                 ("message_chunk", json!({ "role": role, "content": content }))
             };
             texts.iter().map(chunk).collect()
@@ -93,16 +100,16 @@ fn records(part: &Part, at: usize) -> Vec<(&'static str, Value)> {
             let chunk = json!({ "role": "agent", "parentToolCallId": "tool", "content": content });
             vec![("message_chunk", chunk); *chunks]
         }
-        Part::Complete { interrupted } => {
-            let reason = if *interrupted {
-                "interrupted"
+        Part::Complete { reason, newest } => {
+            let turn = if *newest {
+                prompt.map(|at| format!("t{at}"))
             } else {
-                "end_turn"
+                None
             };
-            vec![(
-                "prompt_complete",
-                json!({ "turnId": "t", "stopReason": reason }),
-            )]
+            let turn = turn.unwrap_or_else(|| "another".to_owned());
+            let error = json!({ "message": "boom" });
+            let end = json!({ "turnId": turn, "stopReason": reason, "error": error });
+            vec![("prompt_complete", end)]
         }
         Part::Switch => {
             let to = format!("next-{at}");
@@ -146,9 +153,15 @@ async fn check(
     limit: usize,
     page: usize,
 ) -> std::result::Result<(), TestCaseError> {
-    let parts = parts.iter().enumerate();
-    let records = parts.flat_map(|(at, part)| records(part, at));
-    for (seq, (type_, mut payload)) in (1..).zip(records) {
+    let mut prompt = None;
+    let mut log = Vec::new();
+    for (at, part) in parts.iter().enumerate() {
+        if matches!(part, Part::Prompt) {
+            prompt = Some(at);
+        }
+        log.extend(records(part, at, prompt));
+    }
+    for (seq, (type_, mut payload)) in (1..).zip(log) {
         payload["sessionId"] = json!(SESSION);
         let record = PersistedEventRecord {
             schema_version: SESSION_SCHEMA_VERSION,
@@ -164,6 +177,15 @@ async fn check(
         .session_payload_async(SESSION)
         .await
         .expect("the chat");
+    let turn = |payload: &MaterializedSessionPayload| {
+        let metadata = &payload.metadata;
+        let failed = metadata
+            .last_turn_error
+            .as_ref()
+            .map(|error| error.stop_reason.clone());
+        (metadata.turn_active, failed)
+    };
+    let full_turn = turn(&full);
     let full: Vec<_> = full.messages.iter().map(shown).collect();
 
     let from = full.len().saturating_sub(limit);
@@ -171,12 +193,19 @@ async fn check(
         .session_payload_tail_async(SESSION, limit)
         .await
         .expect("its end");
+    prop_assert_eq!(
+        turn(&tail),
+        full_turn.clone(),
+        "the turn, for {} messages",
+        limit
+    );
     let tail: Vec<_> = tail.messages.iter().map(shown).collect();
     prop_assert_eq!(&tail, &full[from..], "the last {} messages", limit);
     let old = store
         .session_payload_tail_legacy_async(SESSION, limit)
         .await
         .expect("its end");
+    prop_assert_eq!(turn(&old), full_turn, "the turn, by the old read");
     let old: Vec<_> = old.messages.iter().map(shown).collect();
     prop_assert_eq!(
         &old,
@@ -262,14 +291,35 @@ fn a_long_reply_after_a_tool_call_is_whole() {
     check_chat(&[Part::Prompt, Part::Tool { updates: 0 }, reply(9)], 1, 1).expect("the same chat");
 }
 
-/// The four lines start at the marker a server left when it stopped during the reply (#3647).
+/// Two messages are asked for, so the last seven lines are read. They start at the marker a server
+/// left when it stopped during the reply (#3647).
 #[test]
 fn a_reply_that_goes_on_after_a_restart_is_whole() {
+    let interrupted = Part::Complete {
+        reason: "interrupted",
+        newest: true,
+    };
+    let parts = [Part::Prompt, reply(3), interrupted, reply(5), Part::Prompt];
+    check_chat(&parts, 2, 1).expect("the same chat");
+}
+
+/// The end of another turn doesn't end the one that runs. The last four lines hold more messages
+/// than asked for, so only the turn is a reason to read further.
+#[test]
+fn a_turn_that_runs_is_not_called_ended() {
+    let tool = || Part::Tool { updates: 0 };
+    let other = Part::Complete {
+        reason: "end_turn",
+        newest: false,
+    };
     let parts = [
         Part::Prompt,
         reply(3),
-        Part::Complete { interrupted: true },
-        reply(3),
+        tool(),
+        reply(1),
+        tool(),
+        reply(1),
+        other,
     ];
     check_chat(&parts, 1, 1).expect("the same chat");
 }

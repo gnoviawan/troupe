@@ -698,7 +698,7 @@ impl SessionPersistence {
     /// - the window's fold (tool records enter it as seq stubs: only a
     ///   `tool_call`'s type matters to the message fold);
     /// - its fallbacks to the full payload (the window folds fewer than
-    ///   `limit` messages, or a chunk run outgrows the deepen ceiling) are
+    ///   `limit` messages, or a run or a turn outgrows the deepen ceiling) are
     ///   answered by [`Self::full_tail`], which folds from a fold reset
     ///   just far enough back instead of the whole transcript.
     pub(super) fn bounded_tail(&self, session_id: &str, limit: usize) -> Result<BoundedTail> {
@@ -732,9 +732,11 @@ impl SessionPersistence {
                 !is_tool_log(record) || record.seq >= oldest_tail_seq
             };
             let tool_calls = tools.entries.iter().filter(|entry| entry.tool_call);
-            let crosses_edge = !tail.reached_head
-                && shows_a_cut_bubble(&window, tool_calls.map(|entry| entry.seq), limit, metadata.message_count);
-            if !crosses_edge {
+            let tool_calls = tool_calls.map(|entry| entry.seq);
+            let must_grow = !tail.reached_head
+                && (!tells_the_turn(&metadata.status, &window)
+                    || shows_a_cut_bubble(&window, tool_calls, limit, metadata.message_count));
+            if !must_grow {
                 let mut records: Vec<_> = window.into_iter().filter(|record| kept(record)).collect();
                 records.extend(tool_stubs(&tools, oldest_tail_seq));
                 records.sort_by_key(|record| record.seq);
