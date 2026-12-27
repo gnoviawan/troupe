@@ -219,7 +219,7 @@ interface HostWorkspace {
      * [effort] is the agent's thought-level option id and the picked value. The host echoes the first
      * prompt under [turnId]. [cwd] is the worktree the chat runs in, null for the project's folder.
      * An agent that refuses [modeId] gets no prompt and no chat stays; [modePicked] is false for the
-     * default the launcher shows, which an agent without modes may ignore.
+     * default the launcher shows, which only holds back an agent that starts in a looser mode.
      */
     suspend fun newChat(
         project: Project?,

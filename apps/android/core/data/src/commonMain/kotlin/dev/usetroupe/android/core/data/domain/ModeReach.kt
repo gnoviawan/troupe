@@ -7,7 +7,7 @@ import dev.usetroupe.android.core.data.domain.ModeReach.SelfReview
 import dev.usetroupe.android.core.data.domain.ModeReach.Unknown
 import dev.usetroupe.android.core.model.SessionMode
 
-/** How far a session mode lets an agent act without asking the user. */
+/** How far a session mode lets an agent act without asking the user, the strictest first. */
 enum class ModeReach {
     Asks,
 
@@ -16,10 +16,10 @@ enum class ModeReach {
 
     /** The agent judges its own requests and asks about some of them. */
     SelfReview,
-    NeverAsks,
 
     /** Neither the agent's list nor the name says. */
     Unknown,
+    NeverAsks,
 }
 
 /**
@@ -77,6 +77,17 @@ fun askingMode(agent: String?, offered: List<SessionMode>): SessionMode? =
     offered.filter { modeReach(agent, it.id) == Asks && normalized(it.id) !in CHANGES_NOTHING }.let { asking ->
         asking.firstOrNull { it.id == "default" } ?: asking.firstOrNull()
     }
+
+/**
+ * Whether a chat of [agent] that runs in [real] could do more than [shown] tells the user, so that
+ * it has to be put on [shown] first. No chat is put on a mode that goes further than its own.
+ */
+fun goesPast(agent: String?, real: String, shown: String): Boolean {
+    if (real == shown) return false
+    val order = compareBy<String>({ modeReach(agent, it) }, { normalized(it) !in CHANGES_NOTHING }).compare(real, shown)
+    // Two modes with one reach can still differ, so the chat gets the one the user saw.
+    return if (order == 0) modeReach(agent, shown) != NeverAsks else order > 0
+}
 
 /** The registry id in a config id; `opencode-v2` is an older name (`src/shared/acp-agent-aliases.json`). */
 private fun registryId(agent: String?): String? = agent?.removePrefix("acp-registry:")?.let { if (it == "opencode-v2") OPENCODE else it }

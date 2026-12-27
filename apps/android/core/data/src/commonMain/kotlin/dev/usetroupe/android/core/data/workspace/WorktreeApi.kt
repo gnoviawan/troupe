@@ -50,12 +50,12 @@ class WorktreeApi(private val http: WorkspaceHttp, private val idFactory: () -> 
      * Makes a worktree on the new branch [branch] from [base]. A name that is taken gets one more
      * try with a suffix. The files `.worktree-include` names are copied after it, and a copy that
      * fails still leaves a worktree to work in. Asked again with the same [commandId] after no
-     * answer, the computer answers with the worktree it made.
+     * answer, the computer answers with the worktree it made, under either name.
      */
     suspend fun create(projectPath: String, branch: String, base: String, commandId: String = idFactory()): WorkspaceResult<Worktree> {
         val first = add(projectPath, branch, base, commandId)
         val made = if (first is WorkspaceResult.Failed && first.code in TAKEN) {
-            add(projectPath, "$branch-${if (PROPOSED.matches(branch)) "2" else idFactory().take(4)}", base, idFactory())
+            add(projectPath, "$branch-${if (PROPOSED.matches(branch)) "2" else commandId.take(4)}", base, "$commandId-2")
         } else {
             first
         }
