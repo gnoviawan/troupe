@@ -63,7 +63,7 @@ abstract class CardsTestBase {
         rule.setContent {
             // Outside the chat, as the app keeps it.
             val scope = rememberCoroutineScope()
-            remember { tools?.let { calls = CardToolCalls(store, it, scope) } }
+            calls = remember { tools?.let { CardToolCalls(store, it, scope) } }
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }) {
                     TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
