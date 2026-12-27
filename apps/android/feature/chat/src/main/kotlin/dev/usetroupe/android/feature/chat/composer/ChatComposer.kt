@@ -96,7 +96,6 @@ private fun ComposerUiState.card() = ComposerCardState(
     inputLabel = "Message",
     sendMode = sendMode,
     enabled = enabled,
-    sending = sending,
 )
 
 private fun ComposerCardEvent.toChat(): ComposerEvent = when (this) {

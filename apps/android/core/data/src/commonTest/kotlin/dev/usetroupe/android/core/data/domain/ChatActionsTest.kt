@@ -17,6 +17,7 @@ import dev.usetroupe.android.core.model.SetDefaultProjectPayload
 import dev.usetroupe.android.core.model.UpdateProjectPayload
 import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.TitleSource
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
@@ -97,6 +98,17 @@ class ChatActionsTest : PlatformTest() {
         assertNotNull(sent.turnId)
         // The default reply ends the turn, so the composer is idle again.
         assertFalse(actions.prompt(chat).value.running)
+    }
+
+    @Test
+    fun `a prompt goes out under the turn id its bubble already has`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val actions = actions(link)
+        runCurrent()
+
+        assertEquals(SubmitResult.Sent(TurnId("tap-1")), actions.submit(chat, agent, "hello", turnId = TurnId("tap-1")))
+        runCurrent()
+        assertEquals(TurnId("tap-1"), link.sentPrompts.single().turnId)
     }
 
     @Test
@@ -348,7 +360,7 @@ class ChatActionsTest : PlatformTest() {
         val actions = actions(link)
         runCurrent()
 
-        val result = actions.newChat(project, entry, draft = "write it", modelId = "opus-5-5")
+        val result = actions.newChat(project, entry, draft = "write it", modelId = "opus-5-5", turnId = TurnId("tap-1"))
         runCurrent()
 
         assertTrue(result is NewChatResult.Started)
@@ -371,7 +383,9 @@ class ChatActionsTest : PlatformTest() {
 
         val model = link.callsOf(WsRequestType.SetModel).single().payload as dev.usetroupe.android.core.model.SetModelPayload
         assertEquals("opus-5-5", model.modelId)
-        assertEquals("write it", link.sentPrompts.single().text)
+        val sent = link.sentPrompts.single()
+        assertEquals("write it", sent.text)
+        assertEquals(TurnId("tap-1"), sent.turnId)
     }
 
     @Test

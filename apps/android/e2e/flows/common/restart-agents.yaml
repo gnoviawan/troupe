@@ -1,0 +1,17 @@
+# Kills every running agent (a server restart) and sets how the next ones start, then opens the app
+# on Home. START is the fixture's /agent/start query: "delayMs=5000", "delayMs=2000&fail=1" or "".
+appId: ${APP_ID}
+---
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/stop
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /agent/start?${START}
+- runScript:
+    file: ../scripts/control.js
+    env:
+      PATH_AND_QUERY: /server/start
+- runFlow: workspace.yaml

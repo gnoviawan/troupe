@@ -20,6 +20,7 @@ import dev.usetroupe.android.core.model.SpawnAgentPayload
 import dev.usetroupe.android.core.model.StopReason
 import dev.usetroupe.android.core.model.StoreReadReply
 import dev.usetroupe.android.core.model.TroupeJson
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.core.model.WsAgentSummary
 import dev.usetroupe.android.core.model.WsError
 import dev.usetroupe.android.core.model.WsErrorCode
@@ -131,7 +132,7 @@ class AgentSwitchesTest : PlatformTest() {
         assertEquals(SwitchState.Armed(second), h.switches.state(chat).value)
         assertTrue(h.frames().isEmpty(), "arming sends nothing")
 
-        h.switches.send(chat, OutgoingPrompt("go on"), idle)
+        h.switches.send(chat, OutgoingPrompt("go on"), idle, turnId = TurnId("tap-1"))
         runCurrent()
 
         assertEquals(listOf("spawn_agent", "create_session", "record_agent_switch", "send_prompt"), h.frames())
@@ -162,6 +163,7 @@ class AgentSwitchesTest : PlatformTest() {
         val handoff = h.link.sentPrompts.single()
         assertEquals(next, handoff.sessionId)
         assertEquals(spawned, handoff.agentId)
+        assertEquals(TurnId("tap-1"), handoff.turnId)
         assertEquals(listOf<ContentBlock>(ContentBlock.Text("$summary\n\n---\n\ngo on")), handoff.content)
         assertEquals(listOf<ContentBlock>(ContentBlock.Text("go on")), handoff.displayContent)
 
@@ -264,9 +266,10 @@ class AgentSwitchesTest : PlatformTest() {
         assertEquals(listOf("spawn_agent"), h.frames())
         assertTrue(h.outcomes.single() is SwitchOutcome.Interrupted)
 
-        h.switches.send(chat, OutgoingPrompt("second try"), idle)
+        h.switches.send(chat, OutgoingPrompt("second try"), idle, turnId = TurnId("tap-2"))
         runCurrent()
 
+        assertEquals(TurnId("tap-2"), h.link.sentPrompts.single().turnId)
         assertEquals(listOf("spawn_agent", "spawn_agent", "create_session", "record_agent_switch", "send_prompt"), h.frames())
         assertEquals(1, h.commandIds(WsRequestType.SpawnAgent).toSet().size, "the resend replays the first spawn")
         assertEquals(SwitchOutcome.Switched(chat, next, markerSaved = true, handoffError = null), h.outcomes.last())

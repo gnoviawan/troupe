@@ -46,7 +46,10 @@ data class ChatTranscriptUiState(
      * what sending it does.
      */
     val editing: Boolean = false,
-)
+) {
+    /** The key of the message the host has not echoed yet: always the last row. */
+    val pendingKey: String? get() = (rows.lastOrNull() as? TranscriptRow.User)?.takeIf { it.pending }?.key
+}
 
 /** The agent a chat runs (`ChatSummary.agentConfigId` resolved against the agent list). */
 @Immutable
@@ -55,10 +58,23 @@ data class TranscriptAgent(val name: String, val logo: AgentLogoSpec)
 /**
  * The thinking row under the user's message. [startedAtMs] is the prompt's arrival in epoch ms
  * (the `user_prompt` event, `crates/troupe-protocol/src/ws/payloads.rs`, folded into
- * `TranscriptItem.UserMessage.atMs`); null when unknown, and the row shows no time.
+ * `TranscriptItem.UserMessage.atMs`); null when unknown, and the row shows no time. [step] is what
+ * the message waits for.
  */
 @Immutable
-data class Thinking(val startedAtMs: Long?)
+data class Thinking(val startedAtMs: Long?, val step: ThinkingStep = ThinkingStep.Replying)
+
+/** What a message without an answer waits for, in the order it can happen. */
+@Immutable
+sealed interface ThinkingStep {
+    /** The phone is not connected to the computer: the message goes out when it is. */
+    data object Connecting : ThinkingStep
+
+    /** No agent has the message yet: [agent], null when unknown, is starting for it. */
+    data class StartingAgent(val agent: TranscriptAgent?) : ThinkingStep
+
+    data object Replying : ThinkingStep
+}
 
 /** The full-screen states before a transcript exists (`AgentChatPanel.tsx:100-125,814-856`). */
 @Immutable
@@ -111,6 +127,8 @@ sealed interface TranscriptRow {
         val from: String? = null,
         /** The chat's last prompt on a writable, idle chat: its menu offers "Retry from here". */
         val retryOffered: Boolean = false,
+        /** Sent from this phone and not echoed by the host yet; the echo has the same [key]. */
+        val pending: Boolean = false,
     ) : TranscriptRow
 
     /**

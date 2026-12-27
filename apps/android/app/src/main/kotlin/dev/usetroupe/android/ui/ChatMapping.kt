@@ -55,6 +55,7 @@ import dev.usetroupe.android.feature.chat.transcript.EmptyHero
 import dev.usetroupe.android.feature.chat.transcript.OlderHistory
 import dev.usetroupe.android.feature.chat.transcript.OlderHistoryPhase
 import dev.usetroupe.android.feature.chat.transcript.Thinking
+import dev.usetroupe.android.feature.chat.transcript.ThinkingStep
 import dev.usetroupe.android.feature.chat.transcript.TranscriptAgent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import kotlinx.serialization.json.JsonArray
@@ -141,6 +142,41 @@ object ChatMapping {
             thinking = thinking,
             newChatDraft = draft,
         )
+    }
+
+    /**
+     * [state] with [pending], the message the host has not echoed yet: the last row until its echo
+     * has the same key, with what it waits for under it ([linked] is false while that is the
+     * connection). [startKey] is the key of the prompt that started this chat: nothing is older.
+     */
+    fun sending(state: ChatTranscriptUiState, pending: PendingSend?, linked: Boolean, startKey: String?): ChatTranscriptUiState {
+        if (state.phase != ChatPhase.Ready) return state
+        val shown = if (pending == null) state else state.withPending(pending, linked)
+        val started = startKey != null && shown.rows.firstOrNull()?.key == startKey
+        return if (started && !shown.olderHistory.atHead) shown.copy(olderHistory = shown.olderHistory.copy(atHead = true)) else shown
+    }
+
+    private fun ChatTranscriptUiState.withPending(pending: PendingSend, linked: Boolean): ChatTranscriptUiState {
+        val unsent = rows.none { it.key == pending.key }
+        // The message is about to be the last one, so nothing before it can be edited or tried again.
+        val still = rows.map { row ->
+            when {
+                row is TranscriptRow.Assistant && row.retryOffered -> row.copy(retryOffered = false)
+                row is TranscriptRow.User && row.retryOffered -> row.copy(retryOffered = false)
+                else -> row
+            }
+        }
+        return copy(
+            rows = if (unsent) still + TranscriptRow.User(pending.key, pending.turnId.value, pending.text, pending = true) else still,
+            thinking = if (unsent) thinking(pending, linked) else thinking,
+            editEnabled = false,
+        )
+    }
+
+    /** What a message the host has not echoed waits for. */
+    private fun thinking(send: PendingSend, linked: Boolean): Thinking = when (val stage = send.stage) {
+        is PendingSend.Stage.Starting -> Thinking(null, if (linked) ThinkingStep.StartingAgent(stage.agent) else ThinkingStep.Connecting)
+        is PendingSend.Stage.Sent -> if (linked) Thinking(stage.atMs) else Thinking(null, ThinkingStep.Connecting)
     }
 
     /**

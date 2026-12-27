@@ -33,6 +33,7 @@ import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.BackgroundCommandState
 import dev.usetroupe.android.core.model.SessionId
+import dev.usetroupe.android.core.model.TurnId
 import dev.usetroupe.android.feature.chat.composer.AgentGroup
 import dev.usetroupe.android.feature.chat.composer.AgentQuestion
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
@@ -86,6 +87,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -102,6 +104,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -168,7 +171,6 @@ private data class ComposerLocal(
     val pickerOpen: Boolean = false,
     val pickerPath: List<ModelSheetRoute> = emptyList(),
     val pickerQuery: String = "",
-    val sending: Boolean = false,
     val dismissedError: String? = null,
     val errorDetailsOpen: Boolean = false,
     val localError: String? = null,
@@ -180,7 +182,11 @@ private data class ComposerLocal(
     val assist: AssistLocal = AssistLocal(),
     /** A sent message is back in the draft for Edit and resend (v2 G2). */
     val editing: Boolean = false,
-)
+) {
+    /** A message that did not go out is back, ahead of what was typed since. */
+    fun with(back: Returned): ComposerLocal =
+        copy(draft = back.draft?.backBefore(draft) ?: draft, localError = back.message, localErrorTitle = back.title)
+}
 
 /** The work surface state this device owns: which diffs the user opened, stops in flight. */
 private data class WorkLocal(
@@ -194,6 +200,7 @@ private data class WorkLocal(
 
 /** Everything one chat's screen is built from, per update. */
 private data class ChatInputs(
+    val id: String?,
     val workspace: HostWorkspace?,
     val chat: ChatSummary?,
     val projects: ProjectsState,
@@ -202,7 +209,27 @@ private data class ChatInputs(
     val controls: SessionControls,
     val entries: List<ComposerAgentEntry>,
     val switch: SwitchState = SwitchState.Idle,
+    /** The chat's message that the host has not echoed yet. */
+    val pending: PendingSend? = null,
+    /** Set while the chat is a new one from this phone: until the host lists it, this is all there is of it. */
+    val start: ChatStart? = null,
 )
+
+/** The new chat [id] while the host does not list it, or not yet by name: the launcher knew the rest. */
+private fun ChatInputs.startedFrom(start: ChatStart, id: SessionId): ChatInputs {
+    val listed = chat?.let { if (it.title.isBlank()) it.copy(title = start.chat.title) else it }
+    return copy(
+        chat = listed ?: start.chat.copy(id = id),
+        controls = if (controls == SessionControls()) start.controls else controls,
+        start = start,
+    )
+}
+
+/** What [chatId] shows that the host does not have: the message on its way, and the key of the prompt that started it. */
+private data class Outgoing(val chatId: String?, val pending: PendingSend?, val startKey: String?)
+
+/** What comes back into a chat's composer when a message does not go out. */
+private data class Returned(val title: String, val message: String, val draft: ComposerDraft? = null)
 
 /** One update's inputs with the work projection of its model, computed once for the transcript and the work chrome. */
 private class Projected(val inputs: ChatInputs, val projection: WorkProjection?)
@@ -240,6 +267,8 @@ class ChatViewModel(
     private val reconnectGraceMs: Long = RECONNECT_GRACE_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
+    /** The new chats on their way ([LauncherViewModel.starts]); each shows here under its own id. */
+    private val starts: StateFlow<Map<String, ChatStart>> = MutableStateFlow(emptyMap()),
     project: (TranscriptModel) -> WorkProjection = WorkMapping::project,
 ) : ViewModel() {
     private val projections = ProjectionMemo(project)
@@ -252,11 +281,17 @@ class ChatViewModel(
     private var openJob: Job? = null
     private val followed = HashSet<String>()
 
-    /** The composer draft of each switch send in flight, by chat: a refusal puts it back. */
-    private val switchDrafts = HashMap<String, ComposerDraft>()
+    /** The message on its way in each chat, at most one: it outlives a visit to another chat. */
+    private val pendings = MutableStateFlow<Map<String, PendingSend>>(emptyMap())
 
-    /** A notice for a chat a switch moves to (title, message), shown when that chat opens. */
-    private val carried = HashMap<String, Pair<String, String>>()
+    /** The [starts] whose message already moved to the host's chat. */
+    private val takenOver = HashSet<String>()
+
+    /** What came back for a chat that was not on screen, shown when it opens. */
+    private val returned = HashMap<String, Returned>()
+
+    /** Why the host refused each chat's last message, which came back here: Retry on that error must not find an older one. */
+    private val refused = HashMap<String, String>()
 
     private val _nav = MutableSharedFlow<ChatNav>(extraBufferCapacity = 8, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     val nav: SharedFlow<ChatNav> = _nav.asSharedFlow()
@@ -265,15 +300,17 @@ class ChatViewModel(
     private val inputs: Flow<ChatInputs> = combine(sessions.workspace, chatId) { ws, id -> ws to id }
         .flatMapLatest { (ws, id) ->
             if (ws == null || id == null) {
-                flowOf(ChatInputs(ws, null, ProjectsState(), null, PromptState(), SessionControls(), emptyList()))
+                flowOf(ChatInputs(id, ws, null, ProjectsState(), null, PromptState(), SessionControls(), emptyList()))
             } else {
                 val sid = SessionId(id)
                 val model = modelSource.flatMapLatest { it ?: flowOf(null) }
                 val chat = ws.chats.map { list -> list.firstOrNull { it.id.value == id } }.distinctUntilChanged()
                 combine(chat, ws.projects, model, ws.prompt(sid), ws.controls(sid)) { c, p, m, pr, ctl ->
-                    ChatInputs(ws, c, p, m, pr, ctl, emptyList())
+                    ChatInputs(id, ws, c, p, m, pr, ctl, emptyList())
                 }.combine(ws.agentEntries) { i, entries -> i.copy(entries = entries) }
                     .combine(ws.switchState(sid)) { i, switch -> i.copy(switch = switch) }
+                    .combine(starts.map { it.startOf(id) }.distinctUntilChanged()) { i, start -> if (start == null) i else i.startedFrom(start, sid) }
+                    .combine(pendings.map { it[id] }.distinctUntilChanged()) { i, pending -> i.copy(pending = pending ?: i.start?.send?.takeIf { i.start.id == id }) }
             }
         }
         .shareIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), replay = 1)
@@ -298,22 +335,36 @@ class ChatViewModel(
 
     private val editing = local.map { it.editing }.distinctUntilChanged()
 
-    val transcript: StateFlow<ChatTranscriptUiState> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
+    /** The transcript as the host has it, by chat id. */
+    private val hosted: Flow<Pair<String?, ChatTranscriptUiState>> = combine(projected, opening, older, link, editing) { p, open, olderPhase, linkState, isEditing ->
         val i = p.inputs
         val projectName = i.chat?.projectId?.let { pid -> i.projects.projects.firstOrNull { it.id == pid }?.name }
-        ChatMapping.transcript(
+        i.id to ChatMapping.transcript(
             i.model,
             open,
             olderPhase,
             projectName,
             quick = i.chat?.quick == true,
             projection = p.projection,
-            agent = agentEntry(i)?.let { TranscriptAgent(it.name, ChatMapping.logo(it)) },
+            agent = agentEntry(i)?.let(::transcriptAgent),
             canWrite = ShellMapping.canWrite(linkState),
             chatTitle = i.chat?.displayTitle,
             agentNames = agentNames(i.entries),
         ).copy(editing = isEditing)
-    }.flowOn(compute).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
+    }.flowOn(compute)
+
+    /**
+     * [hosted] with the message on its way. That one skips [compute], so its row, the composer's
+     * emptied field and the spinner in Send are all in the frame after the tap.
+     */
+    val transcript: StateFlow<ChatTranscriptUiState> = combine(
+        hosted,
+        inputs.map { Outgoing(it.id, it.pending, it.start?.send?.key) }.distinctUntilChanged(),
+        link.map { it is LinkState.Connected }.distinctUntilChanged(),
+    ) { (id, state), out, linked ->
+        // Between two chats, or two sessions of one, the last frame stays until both are of the new one.
+        if (id == out.chatId) ChatMapping.sending(state, out.pending, linked, out.startKey) else null
+    }.filterNotNull().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatTranscriptUiState(phase = ChatPhase.Restoring))
 
     private val assistSource = ComposerAssistSource(viewModelScope, inputs.map(::assistTarget), local.map { it.draft })
 
@@ -343,7 +394,7 @@ class ChatViewModel(
 
     /** The clock the work rows read: ticks every second while the turn or a subagent runs. */
     private val ticks: Flow<Long> = inputs
-        .map { it.model?.let(WorkMapping::needsClock) == true }
+        .map { it.pending != null || it.model?.let(WorkMapping::needsClock) == true }
         .flowOn(compute)
         .distinctUntilChanged()
         .transformLatest { live ->
@@ -494,6 +545,62 @@ class ChatViewModel(
         viewModelScope.launch {
             sessions.workspace.flatMapLatest { it?.switchOutcomes ?: emptyFlow() }.collect(::onSwitchOutcome)
         }
+        viewModelScope.launch {
+            starts.collect { all -> all.values.forEach { start -> start.startedAs?.let { takeOver(start, it) } } }
+        }
+        // The host's echo takes the message's place, so that has to be on screen first. A turn that
+        // ends without one never had it, but its end can overtake the echo: it waits a moment.
+        viewModelScope.launch {
+            inputs.map(::settled).distinctUntilChanged().collectLatest { end ->
+                if (end == null) return@collectLatest
+                when (end.how) {
+                    Settled.How.Echoed -> withTimeoutOrNull(ECHO_DRAWN_MS) {
+                        transcript.first { shown -> shown.rows.any { it is TranscriptRow.User && it.key == end.send.key && !it.pending } }
+                    }
+                    Settled.How.Queued -> Unit
+                    is Settled.How.Ended -> delay(ECHO_GRACE_MS)
+                }
+                pendings.update { if (it[end.chatId] == end.send) it - end.chatId else it }
+                val error = (end.how as? Settled.How.Ended)?.error ?: return@collectLatest
+                refused[end.chatId] = error
+                giveBack(end.chatId, Returned(SEND_FAILED, error, end.send.restore))
+            }
+        }
+    }
+
+    /** [how] the message on its way in the chat on screen ended. */
+    private data class Settled(val chatId: String, val send: PendingSend, val how: How) {
+        sealed interface How {
+            data object Echoed : How
+
+            /** A busy host turned it down and it waits in the queue, which shows it. */
+            data object Queued : How
+
+            data class Ended(val error: String?) : How
+        }
+    }
+
+    /** Null while the message is still on its way, or its chat has not loaded far enough to tell. */
+    private fun settled(i: ChatInputs): Settled? {
+        val send = i.pending?.takeIf { it.stage is PendingSend.Stage.Sent } ?: return null
+        val id = i.id ?: return null
+        val model = i.model?.takeIf { it.chatId.value == id && !it.fromCache } ?: return null
+        // [ChatInputs.prompt] can be from before the send that [ChatInputs.pending] is of, so read the state itself.
+        // Only a message put back in the queue leaves no turn open: one that ends opens the next queued one's.
+        val prompt = i.workspace?.prompt(SessionId(id))?.value ?: return null
+        val how = when {
+            model.items.any { it.key == send.key } -> Settled.How.Echoed
+            prompt.turnId == send.turnId -> return null
+            prompt.turnId == null && prompt.lastError == null && prompt.queued.isNotEmpty() -> Settled.How.Queued
+            else -> Settled.How.Ended(prompt.lastError?.message)
+        }
+        return Settled(id, send, how)
+    }
+
+    /** The chat behind [start] exists now: its message moves there, and so does the screen that shows it. */
+    private fun takeOver(start: ChatStart, chatId: SessionId) {
+        if (takenOver.add(start.id)) pendings.update { it + (chatId.value to start.send.sentAt(clock())) }
+        if (this.chatId.value == start.id) follow(chatId)
     }
 
     /**
@@ -502,6 +609,9 @@ class ChatViewModel(
      * drawn above it.
      */
     fun show(requested: String?) {
+        val start = chatId.value?.let { starts.value[it] }
+        val created = start?.startedAs
+        if (created != null && created.value == requested) return takeOver(start, created)
         val id = requested?.let(::newestOf)
         if (chatId.value == id && opening.value !is ChatMapping.Opening.Failed) return
         followed.clear()
@@ -509,17 +619,38 @@ class ChatViewModel(
         open(id)
     }
 
-    private fun open(id: String?) {
+    /** Shows the new chat [startId] and returns once its message is in the state the screen draws. */
+    suspend fun showStart(startId: String) {
+        show(startId)
+        val key = starts.value[startId]?.send?.key ?: return
+        withTimeoutOrNull(START_READY_MS) {
+            combine(transcript, composer, status) { t, c, s -> t.pendingKey == key && c.sending && s != null }.first { it }
+        }
+    }
+
+    /**
+     * [continuing]: [id] is the chat on screen under another session id, so what is on screen (its
+     * transcript, the draft being typed) stays until the new session's transcript has loaded.
+     */
+    private fun open(id: String?, continuing: Boolean = false) {
         val previous = chatId.value
         if (previous != null && previous != id) sessions.workspace.value?.closeTranscript(SessionId(previous))
         chatId.value = id
-        local.value = id?.let { carried.remove(it) }?.let { (title, message) -> ComposerLocal(localError = message, localErrorTitle = title) } ?: ComposerLocal()
+        val back = id?.let { returned.remove(it) }
+        val kept = if (continuing) local.value else ComposerLocal(dismissedError = id?.let(refused::get))
+        local.value = if (back == null) kept else kept.with(back)
         workLocal.update { it.copy(stopping = emptySet()) }
         older.value = OlderHistoryPhase.Idle
-        modelSource.value = null
         openJob?.cancel()
+        if (!continuing) modelSource.value = null
         if (id == null) return
-        opening.value = ChatMapping.Opening.Loading
+        if (ChatStart.isStart(id)) {
+            // The host has no such chat yet: nothing to load, remember or resubscribe.
+            modelSource.value = MutableStateFlow(TranscriptModel(SessionId(id), hasOlder = false))
+            opening.value = ChatMapping.Opening.Open
+            return
+        }
+        if (!continuing || modelSource.value == null) opening.value = ChatMapping.Opening.Loading
         openJob = viewModelScope.launch {
             val place = lastPlace.load()
             val ws = sessions.workspace.filterNotNull().first()
@@ -538,14 +669,19 @@ class ChatViewModel(
     }
 
     /**
-     * Moves to [forward], the session this chat continues in, keeping the draft. Skips a session
-     * already followed (a cycle) and stops after [SwitchChain.MAX_HOPS].
+     * Moves to [forward], the session this chat continues in. Skips a session already followed (a
+     * cycle) and stops after [SwitchChain.MAX_HOPS].
      */
     private fun follow(forward: SessionId) {
         if (followed.size > SwitchChain.MAX_HOPS || !followed.add(forward.value)) return
+        open(forward.value, continuing = true)
+    }
+
+    /** The composer's draft of the chat on screen, taken: a new chat that did not start leaves the screen with it. */
+    fun takeDraft(): ComposerDraft {
         val draft = local.value.draft
-        open(forward.value)
-        local.update { it.copy(draft = draft) }
+        local.update { it.copy(draft = ComposerDraft()) }
+        return draft
     }
 
     /** Reload: close and reopen the transcript (cache, tail, live stream). */
@@ -669,6 +805,8 @@ class ChatViewModel(
     }
 
     fun onComposer(event: ComposerEvent) {
+        // The first tap took the draft; the state behind a second one can still show it.
+        if (event == ComposerEvent.Send && local.value.draft.isBlank) return
         if (event is ComposerEvent.Assist) assistSource.onEvent(event.event)
         val current = composer.value
         val next = current.reduce(event)
@@ -715,7 +853,7 @@ class ChatViewModel(
                 if (current.busy) {
                     ws.moveQueued(id, queued.id, 0)
                     viewModelScope.launch { ws.stop(id) }
-                } else {
+                } else if (!current.sending) {
                     ws.cancelQueued(id, queued.id)
                     send(ws, id, OutgoingPrompt(queued.text, queued.blocks), restore = ComposerDraft.fromDisplay(queued.displayText))
                 }
@@ -731,8 +869,13 @@ class ChatViewModel(
             is ComposerEvent.Question -> onQuestion(ws, id, next.question ?: return, event.event)
             is ComposerEvent.Elicitation -> onElicitation(ws, id, next.elicitation ?: return, event.event)
             ComposerEvent.AskToMakeChanges -> sessions.activeHostId.value?.let(sessions::askToMakeChanges)
-            ComposerEvent.RetryTurn -> retryLastTurn()
-            ComposerEvent.ResumeChat -> viewModelScope.launch { ensureAgent(ws, id) }
+            ComposerEvent.RetryTurn -> when {
+                local.value.localError == null -> retryLastTurn()
+                // The message that did not go out is back in the draft, so that is what Retry sends.
+                !current.draft.isBlank -> onComposer(ComposerEvent.Send)
+                else -> resume(ws, id)
+            }
+            ComposerEvent.ResumeChat -> resume(ws, id)
             ComposerEvent.NewChat -> _nav.tryEmit(ChatNav.NewChat())
             is ComposerEvent.Picker -> onPicker(ws, id, event.event)
             else -> Unit
@@ -848,24 +991,37 @@ class ChatViewModel(
         )
     }
 
-    /** A switch send or cancel came back. Only the chat on screen shows it, except a notice for the chat it moved to. */
+    /** A switch send or cancel came back. Its message moves to the session the chat continues in, or comes back. */
     private fun onSwitchOutcome(outcome: SwitchOutcome) {
-        val restore = switchDrafts.remove(outcome.chatId.value)
-        val onScreen = outcome.chatId.value == chatId.value
+        val id = outcome.chatId.value
+        val send = pendings.value[id]
+        // Cancelled sent nothing to the other agent, so a message on its way here is the chat's own.
+        if (outcome !is SwitchOutcome.Cancelled) pendings.update { it - id }
         val refusal = when (outcome) {
             is SwitchOutcome.Switched -> {
-                if (outcome.handoffError != null) carried[outcome.to.value] = SEND_FAILED to "$HANDOFF_FAILED ${outcome.handoffError}"
-                if (!outcome.markerSaved) carried[outcome.to.value] = SWITCH_SAVED_TITLE to MARKER_NOT_SAVED
-                if (onScreen) _nav.tryEmit(ChatNav.Continue(outcome.to.value))
-                null
+                val next = outcome.to.value
+                when {
+                    outcome.handoffError != null -> giveBack(next, Returned(SEND_FAILED, "$HANDOFF_FAILED ${outcome.handoffError}", send?.restore))
+                    send != null -> pendings.update { it + (next to send.sentAt(clock())) }
+                }
+                if (!outcome.markerSaved && outcome.handoffError == null) giveBack(next, Returned(SWITCH_SAVED_TITLE, MARKER_NOT_SAVED))
+                if (id == chatId.value) {
+                    follow(outcome.to)
+                    _nav.tryEmit(ChatNav.Continue(next))
+                }
+                return
             }
             is SwitchOutcome.Refused -> switchRefusal(outcome.block)
             is SwitchOutcome.RolledBack -> "$SWITCH_PREFIX ${outcome.message}"
             is SwitchOutcome.Interrupted -> "$SWITCH_PREFIX ${outcome.message}"
-            is SwitchOutcome.Cancelled -> null
+            is SwitchOutcome.Cancelled -> return
         }
-        if (refusal == null || !onScreen) return
-        local.update { it.copy(draft = restore ?: it.draft, localError = refusal, localErrorTitle = SEND_FAILED) }
+        giveBack(id, Returned(SEND_FAILED, refusal, send?.restore))
+    }
+
+    /** [back] for the composer of [id]: now when that chat is on screen, else when it opens. */
+    private fun giveBack(id: String, back: Returned) {
+        if (id == chatId.value) local.update { it.with(back) } else returned[id] = back
     }
 
     /** Sends plain [text] (a retry or "ask to fix"), which comes back into the composer if it does not go out. */
@@ -883,63 +1039,87 @@ class ChatViewModel(
     }
 
     /**
-     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. An armed
-     * switch takes the send instead, and a running one ignores it.
+     * Sends [prompt]; when it does not go out, [restore] comes back into the composer. Its bubble
+     * shows from here on ([PendingSend]), except in a busy chat, where it joins the queue instead.
+     * An armed switch takes the send, and a running one or a message still on its way ignores it.
      */
     private fun send(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
-        when (ws.switchState(id).value) {
-            SwitchState.Idle -> Unit
-            is SwitchState.Running -> return
-            is SwitchState.Armed, is SwitchState.Failed -> return switchAndSend(ws, id, prompt, restore)
+        val switch = ws.switchState(id).value
+        val busy = ws.prompt(id).value.running || chatOf(ws, id)?.busy == true
+        if (switch is SwitchState.Running || (pendings.value[id.value] != null && (!busy || switch != SwitchState.Idle))) return
+        refused.remove(id.value)
+        val turnId = PendingSend.newTurn()
+        fun pending(stage: PendingSend.Stage) = pendings.update { it + (id.value to prompt.pending(turnId, restore, stage)) }
+        local.update {
+            it.copy(
+                // A resend leaves the draft being typed alone.
+                draft = if (it.draft == restore) ComposerDraft() else it.draft,
+                editing = false,
+                localError = null,
+                dismissedError = null,
+                localErrorTitle = SEND_FAILED,
+            )
         }
-        local.update { it.copy(draft = ComposerDraft(), editing = false, sending = true, localError = null, dismissedError = null, localErrorTitle = SEND_FAILED) }
+        val target = switch.armedTarget
+        if (target != null) {
+            // The new agent starts, not the chat's own: reopening that one would be for nothing
+            // (`slices/prompt.ts` `sendPrompt` intercepting a send while `switching`).
+            pending(PendingSend.Stage.Starting(transcriptAgent(ws, target.configId)))
+            ws.runSwitch(id, prompt, gateInputs(ws, id), turnId)
+            return
+        }
+        val live = ws.agentFor(id)
+        if (live != null) return submit(ws, id, live, prompt, restore, turnId)
+        if (!busy) pending(PendingSend.Stage.Starting(transcriptAgent(ws, chatOf(ws, id)?.agentConfigId)))
         viewModelScope.launch {
-            val agent = ensureAgent(ws, id)
-            if (agent == null) {
-                local.update { it.copy(draft = restore, sending = false) }
-                return@launch
-            }
-            when (val result = ws.submit(id, agent, prompt.text, prompt.blocks)) {
-                is SubmitResult.Rejected -> local.update {
-                    it.copy(draft = restore, sending = false, localError = result.message ?: "The message was not sent.", localErrorTitle = SEND_FAILED)
-                }
-                else -> local.update { it.copy(sending = false) }
-            }
+            val agent = ensureAgent(ws, id, turnId, restore) ?: return@launch
+            submit(ws, id, agent, prompt, restore, turnId)
         }
+    }
+
+    private fun submit(ws: HostWorkspace, id: SessionId, agent: AgentId, prompt: OutgoingPrompt, restore: ComposerDraft, turnId: TurnId) {
+        when (val result = ws.submit(id, agent, prompt.text, prompt.blocks, turnId)) {
+            is SubmitResult.Sent -> pendings.update { it + (id.value to prompt.pending(turnId, restore, PendingSend.Stage.Sent(clock()))) }
+            is SubmitResult.Queued -> dropPending(id, turnId)
+            is SubmitResult.Rejected -> notSent(id, turnId, result.message ?: "The message was not sent.", restore)
+        }
+    }
+
+    /** The bubble of [turnId] goes; an earlier message's, still waiting for its echo, stays. */
+    private fun dropPending(id: SessionId, turnId: TurnId?) =
+        pendings.update { if (it[id.value]?.turnId == turnId) it - id.value else it }
+
+    /** The message [turnId] did not go out: its bubble goes and [restore] comes back. */
+    private fun notSent(id: SessionId, turnId: TurnId?, message: String, restore: ComposerDraft?) {
+        dropPending(id, turnId)
+        giveBack(id.value, Returned(SEND_FAILED, message, restore))
     }
 
     /**
-     * Runs the armed switch with [prompt] as the new agent's first message (`slices/prompt.ts`
-     * `sendPrompt` intercepting a send while `switching`). [ensureAgent] is skipped: it would reopen
-     * the old agent for nothing.
+     * The chat's live agent, reopening the chat first when no agent owns it (W2 `openChat`). Null
+     * when it cannot be had: the composer then says why, with [restore], the message [turnId], back in it.
      */
-    private fun switchAndSend(ws: HostWorkspace, id: SessionId, prompt: OutgoingPrompt, restore: ComposerDraft) {
-        switchDrafts[id.value] = restore
-        local.update { it.copy(draft = ComposerDraft(), editing = false, localError = null, dismissedError = null) }
-        ws.runSwitch(id, prompt, gateInputs(ws, id))
+    private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId, turnId: TurnId?, restore: ComposerDraft?): AgentId? {
+        ws.agentFor(id)?.let { return it }
+        val chat = chatOf(ws, id)
+        val failure = when (val result = chat?.let { ws.reopen(it) }) {
+            null -> "This chat is not on the host any more."
+            is ReopenResult.AlreadyLive -> return result.agentId
+            is ReopenResult.Reopened -> return result.agentId
+            is ReopenResult.ReadOnly -> READ_ONLY
+            is ReopenResult.Failed -> result.message ?: "This chat could not be resumed."
+        }
+        notSent(id, turnId, failure, restore)
+        return null
     }
 
-    /** The chat's live agent, reopening the chat first when no agent owns it (W2 `openChat`). */
-    private suspend fun ensureAgent(ws: HostWorkspace, id: SessionId): AgentId? {
-        ws.agentFor(id)?.let { return it }
-        val chat = ws.chats.value.firstOrNull { it.id == id }
-        if (chat == null) {
-            local.update { it.copy(localError = "This chat is not on the host any more.", localErrorTitle = SEND_FAILED) }
-            return null
-        }
-        return when (val result = ws.reopen(chat)) {
-            is ReopenResult.AlreadyLive -> result.agentId
-            is ReopenResult.Reopened -> result.agentId
-            is ReopenResult.ReadOnly -> {
-                local.update { it.copy(localError = READ_ONLY, localErrorTitle = SEND_FAILED) }
-                null
-            }
-            is ReopenResult.Failed -> {
-                local.update { it.copy(localError = result.message ?: "This chat could not be resumed.", localErrorTitle = SEND_FAILED) }
-                null
-            }
-        }
+    /** Brings the chat's agent back with nothing to send. */
+    private fun resume(ws: HostWorkspace, id: SessionId) {
+        local.update { it.copy(localError = null, dismissedError = refused[id.value]) }
+        viewModelScope.launch { ensureAgent(ws, id, turnId = null, restore = null) }
     }
+
+    private fun chatOf(ws: HostWorkspace, id: SessionId): ChatSummary? = ws.chats.value.firstOrNull { it.id == id }
 
     private fun retryLastTurn() {
         val ws = sessions.workspace.value ?: return
@@ -984,6 +1164,11 @@ class ChatViewModel(
     private fun agentEntry(i: ChatInputs): ComposerAgentEntry? =
         i.chat?.agentConfigId?.let { key -> i.entries.firstOrNull { it.configId == key || it.id == key } }
 
+    private fun transcriptAgent(entry: ComposerAgentEntry) = TranscriptAgent(entry.name, ChatMapping.logo(entry))
+
+    private fun transcriptAgent(ws: HostWorkspace, configId: String?): TranscriptAgent? =
+        configId?.let { key -> ws.agentEntries.value.firstOrNull { it.configId == key || it.id == key } }?.let(::transcriptAgent)
+
     /** The chat's folder for `@` and its project for skills (`ChatInputBar.tsx` `rootPath: session.cwd`). */
     private fun assistTarget(i: ChatInputs): AssistTarget {
         val projectPath = projectOf(i)?.path
@@ -1004,11 +1189,13 @@ class ChatViewModel(
         val busy = !viewOnly && (i.prompt.running || i.model?.busy == true || chat?.busy == true)
         val notice = (
             l.localError?.let { ComposerNotice.TurnError(message = it, title = l.localErrorTitle) }
-                ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
+                ?: ChatMapping.notice(i.model, i.prompt)?.takeIf { i.pending == null && (it as? ComposerNotice.TurnError)?.message != l.dismissedError }
             ).let { if (it is ComposerNotice.TurnError) it.copy(detailsOpen = l.errorDetailsOpen) else it }
-        val emptyChat = i.model?.items?.none { it is TranscriptItem.UserMessage } ?: true
+        val emptyChat = i.pending == null && i.model?.items?.none { it is TranscriptItem.UserMessage } != false
         val armed = i.switch.armedTarget
-        val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly, emptyChat = emptyChat)
+        // Until the host has the new chat there is no session to change.
+        val starting = i.start?.id == i.id && i.id != null
+        val picker = ChatMapping.picker(agentKey, agentName, i.controls, i.entries, enabled = !viewOnly && !starting, emptyChat = emptyChat)
             .copy(sheetOpen = l.pickerOpen, path = l.pickerPath, query = l.pickerQuery)
             .let { p ->
                 if (armed == null) {
@@ -1024,7 +1211,7 @@ class ChatViewModel(
             enabled = !viewOnly,
             disabledPlaceholder = if (viewOnly) VIEW_ONLY else "Composer unavailable",
             busy = busy,
-            sending = l.sending || i.switch is SwitchState.Running,
+            sending = i.pending != null || i.switch is SwitchState.Running,
             queue = ChatMapping.queue(i.prompt),
             permission = i.model?.pendingPermissions?.firstOrNull()?.let { ChatMapping.permission(it, agentName) },
             question = i.model?.pendingQuestions?.firstOrNull()?.let { card ->
@@ -1069,7 +1256,7 @@ class ChatViewModel(
             reconnecting -> ChatHeaderStatus.Reconnecting
             phase is ChatPhase.RestoreFailed || phase == ChatPhase.SessionGone -> ChatHeaderStatus.Failed
             composer.viewOnly == null && (composer.permission != null || composer.question != null || composer.elicitation != null) -> ChatHeaderStatus.NeedsYou
-            composer.busy -> ChatHeaderStatus.Working
+            composer.busy || composer.sending -> ChatHeaderStatus.Working
             composer.notice is ComposerNotice.TurnError -> ChatHeaderStatus.Failed
             composer.notice is ComposerNotice.Stopped -> ChatHeaderStatus.Stopped
             else -> null
@@ -1116,6 +1303,9 @@ class ChatViewModel(
 
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
+        const val ECHO_GRACE_MS = 300L
+        const val ECHO_DRAWN_MS = 2_000L
+        const val START_READY_MS = 500L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 
         fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")

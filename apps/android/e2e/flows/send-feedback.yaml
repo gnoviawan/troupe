@@ -1,0 +1,164 @@
+# R1: a sent message shows at once with "Starting <agent>…" under it while the agent takes 5 s to
+# start, in a chat and from Home; the reply then follows one bubble, and an agent that does not
+# start gives the message back.
+# Videos R1-reopened.mp4 (a chat whose agent is not running) and R1-new-chat.mp4 (Home's composer).
+# The taps go through the emulator's touch screen with the finger drawn, so the videos hold the
+# moment of the tap; perf.jsonl holds the frames of the 1.5 s after it.
+appId: ${APP_ID}
+# The next flow gets agents that start at once and the emulator as it was.
+onFlowComplete:
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /agent/start
+  - runScript:
+      file: scripts/control.js
+      env:
+        PATH_AND_QUERY: /device?animations=0&touches=0
+---
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /device?animations=1&touches=1
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "delayMs=5000"
+- runFlow: common/open-seeded-chat.yaml
+- tapOn: "Message"
+- inputText: "[REPLY:40] R1 reopened"
+- takeScreenshot: feedback-reopened-typed
+- startRecording: R1-reopened
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=reset
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=1500
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=dump&flow=send-feedback&name=reopened
+- assertVisible: "Starting Fake Longrun…"
+- takeScreenshot: feedback-reopened-starting
+- assertVisible: "\\[REPLY:40\\] R1 reopened"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] R1 reopened"
+    index: 1
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R1 reopened.*"
+    timeout: 60000
+- stopRecording
+- takeScreenshot: feedback-reopened-answered
+- assertVisible: "\\[REPLY:40\\] R1 reopened"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] R1 reopened"
+    index: 1
+
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "delayMs=5000"
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+# Longer than a chat title, so the top bar never reads like the bubble.
+- inputText: "[REPLY:40] R1 new chat with more words than fit in the name of a chat"
+- takeScreenshot: feedback-new-typed
+- startRecording: R1-new-chat
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=reset
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /wait?ms=1500
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /gfx?action=dump&flow=send-feedback&name=new-chat
+- assertVisible: "Starting Fake Longrun…"
+- takeScreenshot: feedback-new-starting
+- assertVisible: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
+    index: 1
+- extendedWaitUntil:
+    visible: "(?s).*Replied to:.*R1 new chat.*"
+    timeout: 60000
+- stopRecording
+- takeScreenshot: feedback-new-answered
+- assertVisible: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
+- assertNotVisible:
+    text: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
+    index: 1
+
+# An agent that does not start gives the message back, in a chat and on Home. These taps are the
+# fixture's too: Maestro's own waits for the screen to stop moving, and the status line does not.
+- runFlow:
+    file: common/restart-agents.yaml
+    env:
+      START: "delayMs=8000&fail=1"
+- runFlow: common/open-seeded-chat.yaml
+- tapOn: "Message"
+- inputText: "R1 not sent"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- assertVisible: "Starting Fake Longrun…"
+- extendedWaitUntil:
+    visible: "The message was not sent."
+    timeout: 30000
+- takeScreenshot: feedback-reopened-failed
+- assertVisible: "R1 not sent"
+- assertNotVisible:
+    text: "R1 not sent"
+    index: 1
+- assertNotVisible: "Starting Fake Longrun…"
+- tapOn: "Message"
+- eraseText: 30
+# Closes the keyboard, whose own key is called Back too.
+- hideKeyboard
+- runFlow: common/home.yaml
+- tapOn: "alpha-app, \\d+ chats?"
+- extendedWaitUntil:
+    visible: "Start a task in alpha-app.*"
+    timeout: 15000
+- runFlow: common/home-agent.yaml
+- tapOn: "Start a task"
+- inputText: "R1 not started"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
+- assertVisible: "Starting Fake Longrun…"
+- extendedWaitUntil:
+    visible: "Fake Longrun: Could not start"
+    timeout: 30000
+- takeScreenshot: feedback-new-failed
+- assertVisible: "R1 not started"
+- assertNotVisible:
+    text: "R1 not started"
+    index: 1
+- tapOn: "Start a task"
+- eraseText: 30
+- tapOn: "All"
+- runFlow:
+    file: common/delete-chat.yaml
+    env:
+      MATCH: R1 new chat.*

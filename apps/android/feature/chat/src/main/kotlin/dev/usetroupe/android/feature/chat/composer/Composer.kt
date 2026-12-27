@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -31,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
@@ -49,7 +51,6 @@ internal data class ComposerCardState(
     /** Send's spoken name; a screen with no chat yet says "Start chat". */
     val sendLabel: String = sendMode.label,
     val enabled: Boolean = true,
-    val sending: Boolean = false,
 )
 
 /** What a tap or a keystroke on [Composer] asks for; each screen maps it onto its own event. */
@@ -110,7 +111,6 @@ internal fun Composer(
                     draft = state.draft,
                     placeholder = state.placeholder,
                     enabled = state.enabled,
-                    sending = state.sending,
                     contentDescription = state.inputLabel,
                     editor = editor,
                     onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
@@ -125,7 +125,7 @@ internal fun Composer(
                             QueueButton(onClick = { onEvent(ComposerCardEvent.Submit) })
                         }
                         SendMode.Stop -> StopButton(prominent = true, onClick = { onEvent(ComposerCardEvent.Stop) })
-                        SendMode.Send, SendMode.SendDisabled ->
+                        SendMode.Send, SendMode.SendDisabled, SendMode.Sending ->
                             SendButton(state.sendMode, onClick = { onEvent(ComposerCardEvent.Submit) }, label = state.sendLabel)
                     }
                 }
@@ -183,7 +183,6 @@ private fun ComposerInput(
     draft: ComposerDraft,
     placeholder: String,
     enabled: Boolean,
-    sending: Boolean,
     contentDescription: String,
     editor: ComposerEditor,
     onDraftChange: (ComposerDraft) -> Unit,
@@ -203,7 +202,6 @@ private fun ComposerInput(
                 onDraftChange = onDraftChange,
                 placeholder = placeholder,
                 enabled = enabled,
-                dimmed = sending,
                 focusRequester = focusRequester,
                 contentDescription = contentDescription,
                 onSubmitShortcut = onSubmitShortcut,
@@ -246,7 +244,8 @@ private fun ComposerToolbar(
 
 /**
  * Send (mockup `.sendb`): a 36dp circle, blue with the emboss once there is something to send,
- * muted until then. The glyph fades in with a 0.96 scale.
+ * muted until then. The tap keeps it blue and turns the arrow into a spinner until there is a turn
+ * to stop.
  */
 @Composable
 private fun SendButton(mode: SendMode, onClick: () -> Unit, label: String) {
@@ -257,10 +256,15 @@ private fun SendButton(mode: SendMode, onClick: () -> Unit, label: String) {
         horizontalPadding = 0.dp,
         shape = CircleShape,
         enabled = mode.enabled,
+        working = mode == SendMode.Sending,
         contentDescription = label,
         modifier = Modifier.size(36.dp).testTag("composer-send"),
     ) {
-        Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+        if (mode == SendMode.Sending) {
+            TroupeSpinner(size = 18.dp, tint = LocalContentColor.current)
+        } else {
+            Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+        }
     }
 }
 

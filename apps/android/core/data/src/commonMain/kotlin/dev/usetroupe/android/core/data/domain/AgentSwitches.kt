@@ -303,9 +303,10 @@ class AgentSwitches(
 
     /**
      * Runs the armed (or failed) switch with [draft] as the new agent's first message. Does nothing
-     * when nothing is armed or a switch already runs. Every result arrives on [outcomes].
+     * when nothing is armed or a switch already runs. Every result arrives on [outcomes]. [turnId] is
+     * the handoff's turn; a retry takes the new one, since a failed attempt never got to its handoff.
      */
-    fun send(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs) {
+    fun send(chatId: SessionId, draft: OutgoingPrompt, gate: SwitchGateInputs, turnId: TurnId = TurnId(idFactory())) {
         val flow = flow(chatId)
         val current = flow.value
         val target = current.armedTarget ?: return
@@ -320,7 +321,7 @@ class AgentSwitches(
             return
         }
         val chat = chatOf(chatId) ?: return
-        val attempt = (current as? SwitchState.Failed)?.attempt ?: newAttempt()
+        val attempt = (current as? SwitchState.Failed)?.attempt?.copy(handoffTurn = turnId) ?: newAttempt(turnId)
         val running = SwitchState.Running(target, attempt, SwitchStep.Spawning)
         if (!flow.compareAndSet(current, running)) return
         scope.launch { execute(chat, target, attempt, draft, flow) }
@@ -332,15 +333,15 @@ class AgentSwitches(
      * and no handoff from this process is in flight or landed. The summary is the one this process
      * built, else the old chat's marker. Converges: once it goes out, the next send is plain.
      */
-    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?): SubmitResult {
-        val summary = owedSummary(chatId) ?: return actions.submit(chatId, agentId, text, blocks)
+    fun submit(chatId: SessionId, agentId: AgentId, text: String, blocks: PromptBlocks?, turnId: TurnId? = null): SubmitResult {
+        val summary = owedSummary(chatId) ?: return actions.submit(chatId, agentId, text, blocks, turnId)
         val prompt = if (summary.isEmpty()) {
             DataLog.warn("owed handoff for ${chatId.value} has no summary; sending the draft alone")
             null
         } else {
             handoff.prefix(summary, OutgoingPrompt(text, blocks))
         }
-        val result = actions.submit(chatId, agentId, text, prompt?.let { PromptBlocks(it.wire, it.display.ifEmpty { null }) } ?: blocks)
+        val result = actions.submit(chatId, agentId, text, prompt?.let { PromptBlocks(it.wire, it.display.ifEmpty { null }) } ?: blocks, turnId)
         markDispatched(chatId, result)
         return result
     }
@@ -484,12 +485,12 @@ class AgentSwitches(
 
     private fun chatOf(chatId: SessionId): ChatSummary? = chats.chats.value.firstOrNull { it.id == chatId }
 
-    private fun newAttempt() = SwitchAttempt(
+    private fun newAttempt(handoffTurn: TurnId) = SwitchAttempt(
         spawnCommand = CommandId(idFactory()),
         createCommand = CommandId(idFactory()),
         recordCommand = CommandId(idFactory()),
         killCommand = CommandId(idFactory()),
-        handoffTurn = TurnId(idFactory()),
+        handoffTurn = handoffTurn,
     )
 
     private fun flow(chatId: SessionId): MutableStateFlow<SwitchState> =

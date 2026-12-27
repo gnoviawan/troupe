@@ -15,6 +15,7 @@ private val Home = Route.TabRoot(Tab.Chats)
 class RoutesTest {
     private val all = listOf(
         Route.Loading, Route.SignIn, Route.NoHosts, Home, Route.TabRoot(Tab.GitHub), Route.Search, Route.Chat("c1"), Route.Launcher("p1"), Route.Launcher(null),
+        Route.Chat("c1", screen = "new:t|1"), Route.Starting("new:t1", from = null), Route.Starting("new:t1", Route.Launcher("p|1")), Route.Starting("new:t1", Route.Launcher(null)),
         Route.AddHost, Route.ScanQr, Route.PairingCode, Route.Paired,
         Route.Subagent("c1", "termul-subagent:a|b"), Route.Diff("c1", "/src/a b|c.ts"), Route.Diff("c1", "/src/x.ts", "toolu_1"),
         Route.FileView("/w/a|b c.md"), Route.FileView("/w/x.kt", 12), Route.FileSearch, Route.GitDiff("src/a b.ts", staged = true),
@@ -68,6 +69,35 @@ class RoutesTest {
             BackStack.openChat(listOf(Home, Route.Chat("c1"), Route.Launcher("p1")), "c-new"),
         )
         assertEquals(listOf(Home, Route.Chat("c1")), BackStack.openChat(listOf(Home), "c1"))
+    }
+
+    @Test
+    fun aSentNewChatTakesTheLaunchersPlaceAndBecomesItsChatOnTheSameScreen() {
+        val launcher = Route.Launcher("p1")
+        val starting = BackStack.openStart(listOf(Home, launcher), "new:t1")
+        assertEquals("Back goes Home, not to an empty composer", listOf(Home, Route.Starting("new:t1", launcher)), starting)
+        assertEquals("nothing to settle yet", starting, BackStack.settleStarts(starting, mapOf("new:t1" to null)))
+
+        val started = BackStack.settleStarts(starting, mapOf("new:t1" to "c-new"))
+        assertEquals("c-new", started.last().chatOnScreen)
+        assertEquals("the same screen", starting.last().screenKey, started.last().screenKey)
+    }
+
+    @Test
+    fun aNewChatThatDidNotStartGivesWayToTheComposerItCameFrom() {
+        val launcher = Route.Launcher("p1")
+        assertEquals(listOf(Home, launcher), BackStack.settleStarts(BackStack.openStart(listOf(Home, launcher), "new:t1"), emptyMap()))
+        assertEquals(listOf(Home), BackStack.settleStarts(BackStack.openStart(listOf(Home), "new:t1"), emptyMap()))
+        val covered = BackStack.openStart(listOf(Home, launcher), "new:t1") + Route.Launcher("p2")
+        assertEquals("what is open over it stays", listOf(Home, Route.Launcher("p2")), BackStack.settleStarts(covered, emptyMap()))
+    }
+
+    @Test
+    fun aChatThatSwitchedAgentsStaysOnItsScreen() {
+        val chat = Route.Chat("c1")
+        val switched = BackStack.continueChat(listOf(Home, chat, Route.Diff("c1", "/a.ts")), "c2")
+        assertEquals("c2", switched.last().chatOnScreen)
+        assertEquals(listOf(Home.screenKey, chat.screenKey), switched.map { it.screenKey })
     }
 
     /** A rotation: the gate effect runs again over the restored stack and must keep it. */

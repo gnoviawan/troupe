@@ -117,6 +117,8 @@ internal fun ComposerButton(
     horizontalPadding: Dp = 12.dp,
     shape: Shape = TroupeRadii.LgShape,
     enabled: Boolean = true,
+    /** The tap is being carried out: not [enabled], but Primary keeps its fill. */
+    working: Boolean = false,
     fill: Color? = null,
     contentColor: Color? = null,
     contentDescription: String? = null,
@@ -133,12 +135,12 @@ internal fun ComposerButton(
     when (style) {
         ComposerButtonStyle.Primary -> {
             target = when {
-                !enabled -> colors.muted
+                !enabled && !working -> colors.muted
                 pressed -> colors.primaryFillActive
                 else -> colors.primaryFill
             }
-            ink = if (enabled) colors.primaryForeground else colors.disabledForeground
-            if (enabled) shadow = shadows.emboss
+            ink = if (enabled || working) colors.primaryForeground else colors.disabledForeground
+            if (enabled || working) shadow = shadows.emboss
         }
         ComposerButtonStyle.Secondary -> {
             target = fill ?: colors.controlFill

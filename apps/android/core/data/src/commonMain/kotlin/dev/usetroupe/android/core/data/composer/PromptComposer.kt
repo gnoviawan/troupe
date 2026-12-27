@@ -1,6 +1,7 @@
 package dev.usetroupe.android.core.data.composer
 
 import dev.usetroupe.android.core.data.domain.PromptBlocks
+import dev.usetroupe.android.core.data.domain.TranscriptFold
 import dev.usetroupe.android.core.model.ContentBlock
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -51,7 +52,11 @@ data class SkillRef(val name: String, val path: String)
  * What one send carries. [text] is the user's own words in display form (pill tokens included), and
  * when the prompt is more than plain text, [blocks] is what goes out.
  */
-data class OutgoingPrompt(val text: String, val blocks: PromptBlocks? = null)
+data class OutgoingPrompt(val text: String, val blocks: PromptBlocks? = null) {
+    /** What the bubble says once the host has recorded the prompt, so a screen can show it before that. */
+    val bubbleText: String
+        get() = with(TranscriptFold) { blocks?.let { it.display ?: it.wire }?.blockText() } ?: text
+}
 
 /** What [composePrompt] and [resendPrompt] made of a draft. */
 sealed interface ComposeResult {

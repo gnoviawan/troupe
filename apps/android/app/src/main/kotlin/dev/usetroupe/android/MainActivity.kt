@@ -62,17 +62,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(dark) { followTheme(dark) }
             TroupeTheme(dark = dark) {
                 val hostsVm = viewModel { HostsViewModel(c.hosts, c.sessions, c.signIn, c.appState, offlineChats = c.offlineChats, deviceName = c.deviceName) }
-                val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState) }
+                val launcherVm = viewModel {
+                    LauncherViewModel(
+                        c.sessions,
+                        computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
+                    )
+                }
+                val shellVm = viewModel { ShellViewModel(c.sessions, c.hosts, c.appState, starts = launcherVm.starts) }
                 val vms = AppViewModels(
                     hosts = hostsVm,
                     shell = shellVm,
-                    chat = viewModel { ChatViewModel(c.sessions, c.appState) },
-                    launcher = viewModel {
-                        LauncherViewModel(
-                            c.sessions,
-                            computerName = combine(c.hosts.hosts, c.sessions.activeHostId) { hosts, id -> hosts?.firstOrNull { it.hostId == id }?.name },
-                        )
-                    },
+                    chat = viewModel { ChatViewModel(c.sessions, c.appState, starts = launcherVm.starts) },
+                    launcher = launcherVm,
                     settings = viewModel {
                         SettingsViewModel(
                             settings = c.settings,

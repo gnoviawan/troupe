@@ -22,7 +22,17 @@ sealed interface Route {
     /** A tab's first screen: Home for Chats, the project-scoped screen for the others. */
     data class TabRoot(val tab: Tab) : Route
 
-    data class Chat(val chatId: String) : Route
+    /**
+     * One chat. [screen] is the [screenKey] of the screen this chat took over (a new chat that got
+     * its id, a chat that switched agents): it stays the same screen, so nothing on it starts again.
+     */
+    data class Chat(val chatId: String, val screen: String? = null) : Route
+
+    /**
+     * A new chat from Send until the host has created it, under its `ChatStart` id. [from] is the New
+     * chat it was sent from, back on screen if it does not start; null is Home.
+     */
+    data class Starting(val startId: String, val from: Launcher?) : Route
 
     /** New chat on [projectId]; null is a quick chat. */
     data class Launcher(val projectId: String?) : Route
@@ -78,7 +88,7 @@ sealed interface Route {
 
     /** A screen of the shell: the chat on screen follows it ([chatOnScreen], null for none). */
     val inWorkspace: Boolean
-        get() = this is TabRoot || this is Chat || this is Launcher || this == Search || this is FileView ||
+        get() = this is TabRoot || this is Chat || this is Starting || this is Launcher || this == Search || this is FileView ||
             this == FileSearch || this is GitDiff || this == GitHistory || this is Commit || this is CommitDiff ||
             this is GithubItem || this is GithubChecks
 
@@ -86,9 +96,18 @@ sealed interface Route {
     val chatOnScreen: String?
         get() = when (this) {
             is Chat -> chatId
+            is Starting -> startId
             is Subagent -> chatId
             is Diff -> chatId
             else -> null
+        }
+
+    /** What makes this the same screen across a change of route, for NavDisplay and its saved state. */
+    val screenKey: String
+        get() = when (this) {
+            is Chat -> screen ?: toString()
+            is Starting -> startId
+            else -> toString()
         }
 
     companion object {
@@ -105,7 +124,8 @@ sealed interface Route {
             NoHosts -> "no-hosts"
             is TabRoot -> "tab:${route.tab.name}"
             Search -> "search"
-            is Chat -> "chat:${route.chatId}"
+            is Chat -> if (route.screen == null) "chat:${route.chatId}" else "chat-on:${parts(route.chatId, route.screen)}"
+            is Starting -> "starting:${parts(route.startId, route.from?.let(::encode).orEmpty())}"
             is Launcher -> "launcher:${route.projectId.orEmpty()}"
             AddHost -> "add-host"
             ScanQr -> "scan-qr"
@@ -133,7 +153,9 @@ sealed interface Route {
             value == "no-hosts" -> NoHosts
             value.startsWith("tab:") -> Tab.entries.firstOrNull { it.name == value.removePrefix("tab:") }?.let(::TabRoot)
             value == "search" -> Search
-            value.startsWith("chat:") -> value.removePrefix("chat:").takeIf { it.isNotEmpty() }?.let(::Chat)
+            value.startsWith("chat:") -> value.removePrefix("chat:").takeIf { it.isNotEmpty() }?.let { Chat(it) }
+            value.startsWith("chat-on:") -> split(value.removePrefix("chat-on:"), 2)?.let { (chat, screen) -> Chat(chat, screen) }
+            value.startsWith("starting:") -> split(value.removePrefix("starting:"), 2)?.let { (start, from) -> Starting(start, decode(from) as? Launcher) }
             value.startsWith("launcher:") -> Launcher(value.removePrefix("launcher:").ifEmpty { null })
             value == "add-host" -> AddHost
             value == "scan-qr" -> ScanQr
@@ -194,9 +216,28 @@ object BackStack {
     fun push(stack: List<Route>, route: Route): List<Route> = if (stack.lastOrNull() == route) stack else stack + route
 
     /** Shows [chatId]: replaces a chat, its subagents and diffs, or a launcher on top, else pushes it above the root. */
-    fun openChat(stack: List<Route>, chatId: String): List<Route> {
-        val base = stack.dropLastWhile { it is Route.Launcher || it.chatOnScreen != null }
-        return base + Route.Chat(chatId)
+    fun openChat(stack: List<Route>, chatId: String): List<Route> = belowChat(stack) + Route.Chat(chatId)
+
+    /** The chat on [stack] goes on as [chatId], on the same screen. */
+    fun continueChat(stack: List<Route>, chatId: String): List<Route> =
+        belowChat(stack) + Route.Chat(chatId, stack.lastOrNull { it is Route.Chat || it is Route.Starting }?.screenKey)
+
+    private fun belowChat(stack: List<Route>): List<Route> = stack.dropLastWhile { it is Route.Launcher || it.chatOnScreen != null }
+
+    /** Shows the new chat [startId] in place of the launcher it was sent from, or over Home. */
+    fun openStart(stack: List<Route>, startId: String): List<Route> =
+        belowChat(stack) + Route.Starting(startId, from = stack.lastOrNull() as? Route.Launcher)
+
+    /**
+     * Each [Route.Starting] whose chat exists by now ([starts], by start id) becomes that chat; one
+     * that is not in [starts] did not start, and gives way to the composer it was sent from.
+     */
+    fun settleStarts(stack: List<Route>, starts: Map<String, String?>): List<Route> = stack.flatMapIndexed { index, route ->
+        when {
+            route !is Route.Starting -> listOf(route)
+            route.startId !in starts -> listOfNotNull(route.from.takeIf { index == stack.lastIndex })
+            else -> listOf(starts[route.startId]?.let { Route.Chat(it, route.screenKey) } ?: route)
+        }
     }
 
     /** A diff replaces the diff on top (Previous and Next), so back returns to where it opened. */

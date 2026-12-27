@@ -52,6 +52,8 @@ appId: ${APP_ID}
       enabled: true
     timeout: 30000
 - tapOn: "Send message"
+# The chat goes on in the same page, so the keyboard is still up over the reply.
+- hideKeyboard
 - extendedWaitUntil:
     visible: "Replied to: # Conversation handoff"
     timeout: 60000

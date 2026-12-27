@@ -112,6 +112,25 @@ class TranscriptStatesScreenshotTest {
         capture("c-message-actions_prompt_dark")
     }
 
+    private fun send(name: String, state: ChatTranscriptUiState, dark: Boolean, composer: ComposerUiState = ComposerFakes.composerSending) {
+        screen(state, dark, title = "Fix the flaky login test", composer = composer)
+        capture("send_${name}_${theme(dark)}")
+    }
+
+    @Test fun sendPendingDark() = send("pending", TranscriptFakes.SendingTurn, dark = true, ComposerFakes.composerBusy)
+
+    @Test fun sendPendingLight() = send("pending", TranscriptFakes.SendingTurn, dark = false, ComposerFakes.composerBusy)
+
+    @Test fun sendStartingAgentDark() = send("starting_agent", TranscriptFakes.StartingAgentTurn, dark = true)
+
+    @Test fun sendStartingAgentLight() = send("starting_agent", TranscriptFakes.StartingAgentTurn, dark = false)
+
+    @Test fun sendWaitingForConnectionDark() = send("waiting_connection", TranscriptFakes.WaitingForConnectionTurn, dark = true)
+
+    @Test fun sendFailedDark() = send("failed", TranscriptFakes.LoginTestReply, dark = true, ComposerFakes.composerSendFailed)
+
+    @Test fun sendFailedLight() = send("failed", TranscriptFakes.LoginTestReply, dark = false, ComposerFakes.composerSendFailed)
+
     private fun failed(dark: Boolean) {
         screen(TranscriptFakes.RestoreFailed, dark, "Fix the flaky login test", status = "Couldn't open")
         capture("c-chat-error_failed_${theme(dark)}")

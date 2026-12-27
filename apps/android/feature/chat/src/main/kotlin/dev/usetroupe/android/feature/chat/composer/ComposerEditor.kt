@@ -16,7 +16,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
@@ -49,8 +48,6 @@ class ComposerEditorParams(
     val onDraftChange: (ComposerDraft) -> Unit,
     val placeholder: String,
     val enabled: Boolean,
-    /** A send is in flight: the field dims to 60% and takes no input. */
-    val dimmed: Boolean,
     val focusRequester: FocusRequester,
     val contentDescription: String,
     /** Ctrl/Cmd+Enter from a hardware keyboard. Plain Enter inserts a newline on a phone. */
@@ -99,7 +96,7 @@ object PlainTextComposerEditor : ComposerEditor {
             BasicTextField(
                 value = editing.value,
                 onValueChange = { value -> editing.edit(value)?.let { params.onDraftChange(it.over(params.draft)) } },
-                enabled = params.enabled && !params.dimmed,
+                enabled = params.enabled,
                 textStyle = style,
                 cursorBrush = SolidColor(colors.foreground),
                 keyboardOptions = KeyboardOptions(
@@ -111,7 +108,6 @@ object PlainTextComposerEditor : ComposerEditor {
                 onTextLayout = { layout = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .alpha(if (params.dimmed) 0.6f else 1f)
                     .tokenGlyphs(styled) { layout }
                     .focusRequester(params.focusRequester)
                     .onPreviewKeyEvent { event ->

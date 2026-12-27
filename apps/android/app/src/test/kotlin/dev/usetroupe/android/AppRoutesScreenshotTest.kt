@@ -20,10 +20,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Dp
 import com.github.takahirom.roborazzi.captureRoboImage
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.domain.TranscriptModel
 import dev.usetroupe.android.core.data.session.InMemoryAppearanceSettings
 import dev.usetroupe.android.core.data.session.InMemoryConnectionSettings
 import dev.usetroupe.android.core.data.workspace.AgentSkill
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.fakes.FakeHostsPort
 import dev.usetroupe.android.fakes.FakeSessions
 import dev.usetroupe.android.fakes.FakeSignIn
@@ -53,10 +56,12 @@ import dev.usetroupe.android.ui.SettingsViewModel
 import dev.usetroupe.android.ui.ShellMapping
 import dev.usetroupe.android.ui.ShellViewModel
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import dev.usetroupe.android.terminal.InMemoryTerminalNotes
 import dev.usetroupe.android.terminal.TerminalPort
 import dev.usetroupe.android.ui.TerminalViewModel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import dev.usetroupe.android.feature.chat.work.WorkEvent
@@ -88,12 +93,13 @@ class AppRoutesScreenshotTest {
     ) {
         val places = InMemoryLastPlaceStore(place)
         private val hostsVm = HostsViewModel(hosts, sessions, FakeSignIn(), places, clock = { Fixtures.NOW })
-        private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW })
+        private val launcher = LauncherViewModel(sessions, clock = { Fixtures.NOW })
+        private val shell = ShellViewModel(sessions, hosts, places, clock = { Fixtures.NOW }, starts = launcher.starts)
         val vms = AppViewModels(
             hosts = hostsVm,
             shell = shell,
-            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate),
-            launcher = LauncherViewModel(sessions),
+            chat = ChatViewModel(sessions, places, clock = { Fixtures.NOW }, compute = Dispatchers.Main.immediate, starts = launcher.starts),
+            launcher = launcher,
             settings = SettingsViewModel(
                 InMemoryConnectionSettings(),
                 hosts,
@@ -393,6 +399,74 @@ class AppRoutesScreenshotTest {
             addIntentFilterForService(recognizer, IntentFilter(RecognitionService.SERVICE_INTERFACE))
         }
     }
+
+    /** A new chat's first screen while its agent starts: the message, "Starting …", and Send turned spinner. */
+    private fun newChatStarting(theme: String) {
+        val (hosts, sessions) = connected()
+        (sessions.workspace.value as FakeWorkspace).agentStart = { awaitCancellation() }
+        val app = App(hosts, sessions)
+        show(app, "21_new_chat_starting_$theme", dark = theme == "dark") {
+            app.vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Write the release notes for 0.8")))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Start chat").performClick()
+        }
+        composeRule.onNodeWithText("Starting Claude Code…").assertIsDisplayed()
+    }
+
+    @Test
+    fun newChatStartingDark() = newChatStarting("dark")
+
+    @Test
+    fun newChatStartingLight() = newChatStarting("light")
+
+    /** The new chat's page is the same page once the host has the chat, whatever is typed on it. */
+    @Test
+    fun aStartedChatKeepsItsPage() {
+        val (hosts, sessions) = connected()
+        val ws = sessions.workspace.value as FakeWorkspace
+        val up = CompletableDeferred<Unit>()
+        ws.agentStart = up::await
+        ws.transcript("c-new", TranscriptModel(SessionId("c-new")))
+        val app = App(hosts, sessions)
+        show(app, "22_new_chat_started_dark") {
+            app.vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Write the release notes for 0.8")))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Start chat").performClick()
+            composeRule.waitForIdle()
+            app.vms.chat.onComposer(ComposerEvent.DraftChanged(ComposerDraft("And tag it")))
+            up.complete(Unit)
+            composeRule.waitForIdle()
+            ws.echo("c-new", "Write the release notes for 0.8")
+        }
+        composeRule.onNodeWithText("Claude Code is thinking").assertIsDisplayed()
+        composeRule.onNodeWithText("And tag it").assertIsDisplayed()
+        composeRule.onNodeWithText("Load more", substring = true).assertDoesNotExist()
+    }
+
+    /** An agent that does not start: back on the composer with the message and the reason. */
+    private fun newChatFailed(theme: String) {
+        val (hosts, sessions) = connected()
+        val ws = sessions.workspace.value as FakeWorkspace
+        val up = CompletableDeferred<Unit>()
+        ws.agentStart = up::await
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val app = App(hosts, sessions)
+        show(app, "23_new_chat_failed_$theme", dark = theme == "dark") {
+            app.vms.launcher.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Write the release notes for 0.8")))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithContentDescription("Start chat").performClick()
+            composeRule.waitForIdle()
+            up.complete(Unit)
+        }
+        composeRule.onNodeWithText("npx not found").assertIsDisplayed()
+        composeRule.onNodeWithText("Write the release notes for 0.8").assertIsDisplayed()
+    }
+
+    @Test
+    fun newChatFailedDark() = newChatFailed("dark")
+
+    @Test
+    fun newChatFailedLight() = newChatFailed("light")
 
     @Test
     fun pendingApproval() {

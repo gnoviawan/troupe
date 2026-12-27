@@ -113,9 +113,11 @@ internal class FollowState(rowCount: Int) {
  */
 @Composable
 internal fun rememberTranscriptListState(state: ChatTranscriptUiState): LazyListState {
-    val extras = listOf(state.thinking != null, state.editing).count { it }
-    return rememberLazyListState(initialFirstVisibleItemIndex = FIRST_ROW + state.rows.size + extras - 1)
+    return rememberLazyListState(initialFirstVisibleItemIndex = state.lastIndex)
 }
+
+private val ChatTranscriptUiState.lastIndex: Int
+    get() = FIRST_ROW + rows.size + listOf(thinking != null, editing).count { it } - 1
 
 /**
  * The transcript scroller (`ChatMessageList` + `MessageScroller`): a LazyColumn with stable keys
@@ -175,6 +177,14 @@ internal fun TranscriptList(
     // `anchorAfterRekey`): otherwise the list stays at index 0, jumps to the top of the new page
     // and asks for the next page at once. The request applies before the next measure.
     val shown = remember { ShownRows() }
+    // Sending brings the reader to the end, in the frame that shows the message.
+    if (shown.pendingKey != state.pendingKey) {
+        shown.pendingKey = state.pendingKey
+        if (state.pendingKey != null) {
+            follow.pinned = true
+            Snapshot.withoutReadObservation { listState.requestScrollToItem(state.lastIndex) }
+        }
+    }
     if (shown.rows !== rows) {
         val old = shown.rows.orEmpty().map { it.key }
         if (old.isNotEmpty() && !follow.pinned) {
@@ -286,9 +296,10 @@ internal fun TranscriptList(
     }
 }
 
-/** The rows the list last composed; not state, only compared on the next composition. */
+/** What the list last composed; not state, only compared on the next composition. */
 private class ShownRows {
     var rows: List<TranscriptRow>? = null
+    var pendingKey: String? = null
 }
 
 /** `h-6` gradient from `terminal-bg` to transparent (`ChatMessageList.tsx:557-558`). */
