@@ -1,21 +1,73 @@
-# Lane 2: open Settings from the avatar on Home. Pass: every group of b-settings is on the page
-# (settings.png, settings-bottom.png).
+# Lane 2: Settings from the avatar on Home, and each of its own pages. Pass: the computer with its
+# rows, this phone and help are on one page (settings.png, settings-bottom.png), and a row opens
+# its page (settings-account, settings-projects, settings-project, settings-skills, settings-about)
+# or its sheet (settings-dictation, settings-appearance).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
+- runScript:
+    file: scripts/state.js
 - runFlow: common/open-settings.yaml
-- assertVisible: "Account"
-- assertVisible: "Sign out"
-- assertVisible: "Computers"
-- assertVisible: "Appearance"
-- assertVisible: "System"
-- assertVisible: "Dark"
-- assertVisible: "Light"
+- assertVisible: "(?s).*${output.state.hostName}.*"
+- assertVisible: "Skills.*"
 - takeScreenshot: settings
+
+# The value of a row is what its page lists: the fixture has more than one project.
+- tapOn: "Projects.*"
+- extendedWaitUntil:
+    visible: "alpha-app.*"
+    timeout: 10000
+- assertVisible: "beta-service.*"
+- takeScreenshot: settings-projects
+- tapOn: "alpha-app.*"
+- extendedWaitUntil:
+    visible: "Folder.*"
+    timeout: 10000
+- takeScreenshot: settings-project
+- tapOn: "Back"
+- waitForAnimationToEnd
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
+- tapOn: "Skills.*"
+- extendedWaitUntil:
+    visible: "(?s)(No skills yet.*|Search skills)"
+    timeout: 15000
+- takeScreenshot: settings-skills
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
+- tapOn: "(?s).*(Signed in with GitHub|This phone reaches your computers by pairing).*"
+- extendedWaitUntil:
+    visible: "Sign out"
+    timeout: 10000
+- takeScreenshot: settings-account
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "This phone"
+    timeout: 10000
+
 - scrollUntilVisible:
-    element: "Dictation"
+    element: "Appearance.*"
     direction: DOWN
-- tapOn: "(?s)Language.*"
+- tapOn: "Appearance.*"
+- extendedWaitUntil:
+    visible: "(?s).*Same as the phone.*"
+    timeout: 10000
+- waitForAnimationToEnd
+- takeScreenshot: settings-appearance
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "(?s).*Same as the phone.*"
+    timeout: 5000
+- scrollUntilVisible:
+    element: "Dictation.*"
+    direction: DOWN
+- tapOn: "Dictation.*"
 - extendedWaitUntil:
     visible: "Dictation language"
     timeout: 10000
@@ -25,20 +77,15 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     notVisible: "Dictation language"
     timeout: 5000
+
 - scrollUntilVisible:
-    element: "A chat needs you"
+    element: "About.*"
     direction: DOWN
-- assertVisible: "Notifications"
-- scrollUntilVisible:
-    element: "Allow plain LAN connections"
-    direction: DOWN
-- scrollUntilVisible:
-    element: "(?s)Version .*"
-    direction: DOWN
-- scrollUntilVisible:
-    element: "Report a bug"
-    direction: DOWN
-- scrollUntilVisible:
-    element: "Copy connection log"
-    direction: DOWN
+- assertVisible: "Report a bug"
 - takeScreenshot: settings-bottom
+- tapOn: "About.*"
+- extendedWaitUntil:
+    visible: "Copy connection log.*"
+    timeout: 10000
+- assertVisible: "Version.*"
+- takeScreenshot: settings-about

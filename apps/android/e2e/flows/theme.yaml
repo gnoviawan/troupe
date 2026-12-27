@@ -1,11 +1,13 @@
-# Lane 3: switch the theme to Light on the three-way segment. Pass: the app redraws in light
+# Lane 3: switch the theme to Light in the Appearance sheet. Pass: the app redraws in light
 # (theme.png, theme-shell.png). Ends back on Dark, so later lanes keep their look.
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
 - runFlow: common/open-settings.yaml
-- tapOn: "Light"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Light"
 - takeScreenshot: theme
 - back
 - waitForAnimationToEnd
@@ -14,6 +16,8 @@ appId: ${APP_ID}
     timeout: 10000
 - takeScreenshot: theme-shell
 - runFlow: common/open-settings.yaml
-- tapOn: "Dark"
-- waitForAnimationToEnd
+- runFlow:
+    file: common/pick-theme.yaml
+    env:
+      THEME: "Dark"
 - back
