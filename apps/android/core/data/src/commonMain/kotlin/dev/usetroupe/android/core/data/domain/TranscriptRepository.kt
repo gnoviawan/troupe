@@ -209,9 +209,6 @@ class TranscriptRepository(
         entry.job = scope.launch {
             if (missed(chatId, model) > RESUME_LIMIT) refresh(chatId, agentId)
             subscribe(chatId, entry)
-            val listed = entry.stream?.pendingPermissions?.value
-            val current = entry.state.value.copy(catchingUp = false)
-            entry.state.value = if (listed == null) current else TranscriptFold.dropSettledPermissions(current, listed)
         }
         return entry.view
     }
@@ -431,7 +428,7 @@ class TranscriptRepository(
                     ?.let { TranscriptFold.restoreElicitations(withQuestions, it, snapshot.headSeq) }
                     ?: withQuestions
                 // A reset replaces the log, and the snapshot carries the pending list of the same moment.
-                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty())
+                entry.state.value = TranscriptFold.restorePermissions(withElicitations, snapshot.pendingPermissions.orEmpty()).copy(catchingUp = false)
                 entry.loaded = true
                 cache(chatId, update.snapshot.events)
                 persistRow(chatId, entry.state.value)
@@ -440,8 +437,12 @@ class TranscriptRepository(
                 entry.state.value = TranscriptFold.restoreQuestions(entry.state.value, update.questions, update.headSeq)
             is SessionUpdate.PendingElicitations ->
                 entry.state.value = TranscriptFold.restoreElicitations(entry.state.value, update.elicitations, update.headSeq)
+            is SessionUpdate.CaughtUp -> {
+                val current = entry.state.value.copy(catchingUp = false)
+                entry.state.value = update.permissions?.let { TranscriptFold.dropSettledPermissions(current, it) } ?: current
+            }
             SessionUpdate.Gone -> {
-                entry.state.value = entry.state.value.copy(gone = true, runState = RunState.Idle, openTurn = null)
+                entry.state.value = entry.state.value.copy(gone = true, catchingUp = false, runState = RunState.Idle, openTurn = null)
                 entry.stream?.close()
                 entry.job = null
             }

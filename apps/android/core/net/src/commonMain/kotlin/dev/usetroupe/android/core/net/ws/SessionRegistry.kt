@@ -50,6 +50,13 @@ sealed interface SessionUpdate {
      */
     data class PendingElicitations(val elicitations: List<SessionEvent.ElicitationRequested>, val headSeq: Long) : SessionUpdate
 
+    /**
+     * The host answered a subscribe and everything it replayed was sent before this. [permissions]
+     * are the cards still waiting then, or null when the host sent no list: a card that is not on it
+     * ended, which the log does not say.
+     */
+    data class CaughtUp(val permissions: List<SessionEvent.PermissionRequested>?) : SessionUpdate
+
     /** `not_found`: the host no longer has the session; the subscription ended. */
     data object Gone : SessionUpdate
 
@@ -339,6 +346,8 @@ internal class SessionRegistry(private val host: LinkHost) {
         val outcome = goLive(link, entry, syncing)
         body.pendingQuestions?.let { entry.out.trySend(SessionUpdate.PendingQuestions(it, body.headSeq)) }
         body.pendingElicitations?.let { entry.out.trySend(SessionUpdate.PendingElicitations(it, body.headSeq)) }
+        // A held gap started a recovery instead: its Reset is what catches up.
+        if (entry.sync is Sync.Live) entry.out.trySend(SessionUpdate.CaughtUp(body.pendingPermissions?.let { entry.pending.value }))
         return outcome
     }
 

@@ -273,9 +273,11 @@ class TranscriptRepositoryTest : PlatformTest() {
         assertEquals(1, link.tails())
         assertEquals(2, link.subscribeCount)
         assertEquals(SessionCursor(epoch, 63, 0), link.subscribeCursor)
-        assertFalse(reopened.await().value.catchingUp)
+        assertTrue(reopened.await().value.catchingUp, "the host has not answered yet")
         link.stream(chat.value).event(chunkAt(64, " and what it missed"))
         assertEquals("after the tail and what it missed", (reopened.await().value.items.last() as TranscriptItem.AssistantText).text)
+        link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
+        assertFalse(reopened.await().value.catchingUp)
     }
 
     @Test
@@ -291,7 +293,9 @@ class TranscriptRepositoryTest : PlatformTest() {
 
         val model = repo.open(chat)
         runCurrent()
+        assertEquals("perm-fixture", model.value.pendingPermissions.single().requestId, "it may still wait: the host has not said")
 
+        link.stream(chat.value).push(SessionUpdate.CaughtUp(emptyList()))
         assertTrue(model.value.pendingPermissions.isEmpty())
     }
 
