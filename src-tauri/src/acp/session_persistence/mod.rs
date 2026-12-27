@@ -2824,6 +2824,11 @@ impl SessionPersistence {
                 .insert(command_id, session_id.clone());
         }
         let mut catalog = self.inner.catalog.lock();
+        // A reopen works on a copy: a mark set on the entry since goes along.
+        if let Some(replaced) = catalog.get(&session_id) {
+            let marked = replaced.lock().head_ahead_of_durable;
+            metadata.lock().head_ahead_of_durable |= marked;
+        }
         self.register_log_derived(&session_id, &metadata);
         catalog.insert(session_id, metadata);
     }
