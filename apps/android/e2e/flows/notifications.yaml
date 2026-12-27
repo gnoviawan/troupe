@@ -60,7 +60,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /chats/create?prompt=Clean%20up%20the%20build%20cache%20%5BASK%3Apermission%5D%5BDURATION%3A20%5D
+      PATH_AND_QUERY: /chats/create?prompt=Clean%20up%20the%20build%20cache%20%5BASK%3Apermission%5D%5BDURATION%3A300%5D
 - runScript:
     file: scripts/wait.js
     env:
@@ -110,6 +110,10 @@ onFlowComplete:
 - extendedWaitUntil:
     visible: "(?s).*ANSWERED permission allow-once.*"
     timeout: 30000
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
 
 - runFlow: common/open-settings.yaml
 - scrollUntilVisible:
@@ -137,7 +141,7 @@ onFlowComplete:
 - runScript:
     file: scripts/control.js
     env:
-      PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%5D%5BDURATION%3A60%5D
+      PATH_AND_QUERY: /chats/create?prompt=Run%20the%20login%20tests%20%5BASK%3Apermission%5D%5BDURATION%3A300%5D
 - runScript:
     file: scripts/wait.js
     env:
@@ -168,6 +172,10 @@ onFlowComplete:
     visible: "(?s).*ANSWERED permission allow-once.*"
     timeout: 30000
 - takeScreenshot: answered
+- tapOn: "Cancel turn"
+- extendedWaitUntil:
+    notVisible: "Cancel turn"
+    timeout: 30000
 
 # Later flows on this emulator want no banner over their buttons.
 - runFlow: common/open-settings.yaml

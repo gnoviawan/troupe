@@ -832,10 +832,11 @@ async function setDevice(
   await run('adb', ['shell', commands.join('; ')], { timeout: 30_000 })
 }
 
+/** The emulator boots without a lock screen; `lock` turns it on and `unlock` off again. */
 const PHONE: Record<string, string> = {
-  lock: 'input keyevent SLEEP',
+  lock: 'locksettings set-disabled false; input keyevent SLEEP',
   wake: 'input keyevent WAKEUP',
-  unlock: 'input keyevent WAKEUP; wm dismiss-keyguard',
+  unlock: 'input keyevent WAKEUP; wm dismiss-keyguard; locksettings set-disabled true',
   shade: 'cmd statusbar expand-notifications',
   'shade-close': 'cmd statusbar collapse'
 }
