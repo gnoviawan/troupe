@@ -328,10 +328,10 @@ private fun FilesCount(files: List<PendingAttachment>) {
     Text(
         words,
         style = TroupeTheme.typography.control,
-        color = TroupeTheme.colors.secondaryForeground,
+        color = TroupeTheme.colors.mutedForeground,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(end = 6.dp).testTag("composer-files-count").semantics { contentDescription = "$words attached" },
+        modifier = Modifier.padding(end = 8.dp).testTag("composer-files-count").semantics { contentDescription = "$words attached" },
     )
 }
 
