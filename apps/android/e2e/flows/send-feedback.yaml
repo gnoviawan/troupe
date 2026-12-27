@@ -97,16 +97,19 @@ appId: ${APP_ID}
     text: "\\[REPLY:40\\] R1 new chat with more words than fit in the name of a chat"
     index: 1
 
-# An agent that does not start gives the message back, in a chat and on Home. It takes longer to
-# fail here: a tap waits some seconds for the screen to stop moving, and the status line does not.
+# An agent that does not start gives the message back, in a chat and on Home. These taps are the
+# fixture's too: Maestro's own waits for the screen to stop moving, and the status line does not.
 - runFlow:
     file: common/restart-agents.yaml
     env:
-      START: "delayMs=12000&fail=1"
+      START: "delayMs=8000&fail=1"
 - runFlow: common/open-seeded-chat.yaml
 - tapOn: "Message"
 - inputText: "R1 not sent"
-- tapOn: "Send message"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
 - assertVisible: "Starting Fake Longrun…"
 - extendedWaitUntil:
     visible: "The message was not sent."
@@ -127,7 +130,10 @@ appId: ${APP_ID}
 - runFlow: common/home-agent.yaml
 - tapOn: "Start a task"
 - inputText: "R1 not started"
-- tapOn: "Start chat"
+- runScript:
+    file: scripts/control.js
+    env:
+      PATH_AND_QUERY: /touch?x=91&y=58.2
 - assertVisible: "Starting Fake Longrun…"
 - extendedWaitUntil:
     visible: "Fake Longrun: Could not start"

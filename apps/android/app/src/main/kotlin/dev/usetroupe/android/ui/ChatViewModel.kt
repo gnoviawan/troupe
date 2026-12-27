@@ -617,8 +617,7 @@ class ChatViewModel(
         show(startId)
         val key = starts.value[startId]?.send?.key ?: return
         withTimeoutOrNull(START_READY_MS) {
-            transcript.first { it.pendingKey == key }
-            composer.first { it.sending }
+            combine(transcript, composer, status) { t, c, s -> t.pendingKey == key && c.sending && s != null }.first { it }
         }
     }
 
@@ -1282,7 +1281,7 @@ class ChatViewModel(
         fun switchRefusal(block: SwitchBlock): String = "$SWITCH_PREFIX ${block.reason}"
         const val TICK_MS = 1_000L
         const val ECHO_GRACE_MS = 300L
-        const val START_READY_MS = 100L
+        const val START_READY_MS = 500L
         const val STOP_CONFIRM_TIMEOUT_MS = 15_000L
 
         fun emptyPicker() = ModelPickerState(agentId = "", agentName = "Agent", label = "Agent")
