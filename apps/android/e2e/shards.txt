@@ -88,3 +88,6 @@ sent-attachments 9 80
 
 # shard 6 (R10)
 cards-charts 6 150
+
+# shard 9 (R11)
+card-tools 9 120

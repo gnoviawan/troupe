@@ -21,7 +21,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.usetroupe.android.core.cards.CardAsk
+import dev.usetroupe.android.core.cards.CardEdit
 import dev.usetroupe.android.core.cards.CardElement
+import dev.usetroupe.android.core.cards.CardHeld
 import dev.usetroupe.android.core.cards.CardPage
 import dev.usetroupe.android.core.design.ShimmerText
 import dev.usetroupe.android.core.design.TroupeTheme
@@ -65,7 +67,8 @@ internal fun ReplyCard(block: MdCodeBlock, key: String, hooks: CardHooks, code: 
             if (shown == null || shown.program != wanted.program || shown.whole != wanted.whole || shown.view != view) {
                 card.show(hooks.store.open(wanted.program, key, view, wanted.whole), wanted.settled)
             }
-            card.drawn?.page?.needed?.takeIf { it.isNotEmpty() }?.let { currentHooks.onReads(key, it) }
+            // A page that opened while an answer came still needs what was answered. The next one follows.
+            card.drawn?.page?.takeIf { it.view == card.view && it.needed.isNotEmpty() }?.let { currentHooks.onReads(key, it.needed) }
         }
     }
     CardClock(card, hooks.store)
@@ -100,11 +103,13 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
     val currentActions by rememberUpdatedState(actions)
     val currentHooks by rememberUpdatedState(hooks)
     val reading = LocalCardReading.current
-    val face = remember(card, drawn, streaming, reading) {
+    // The question under the card has the one filled button while it waits.
+    val asks = card.view.held.any { it is CardHeld.Asks }
+    val face = remember(card, drawn, streaming, reading, asks) {
         CardFace(
             page = drawn.page,
             streaming = streaming,
-            fills = drawn.fills,
+            fills = drawn.fills && !asks,
             now = card::view,
             edit = {
                 reading.touched()
@@ -125,8 +130,16 @@ private fun CardBody(card: CardState, drawn: DrawnCard, root: CardElement, strea
         ) {
             key(drawn.page.list) { CardScope(face, ROOT).Element(root) }
             if (settled && (drawn.page.broken || drawn.cut)) Note("Part of this card could not be drawn.")
-            if (drawn.page.needed.isNotEmpty() || card.view.running > 0) {
-                if (hooks.tools) ShimmerText("Loading") else Note("Live data in cards is not available on the phone yet.")
+            if (!streaming) {
+                CardToolRows(
+                    held = card.view.held,
+                    needed = drawn.page.needed,
+                    running = card.view.running,
+                    onAgain = { card.edit(CardEdit.Retry(it.statement)) },
+                    onDecide = { call, allow ->
+                        card.decide(call, allow).forEach { answer(it, currentHooks, currentActions) }
+                    },
+                )
             }
         }
         Confetti(card, celebrating, Modifier.matchParentSize())
@@ -139,9 +152,9 @@ private fun Note(words: String) = CardWords(words, TroupeTheme.typography.captio
 /** The place of a card's outermost component. */
 private const val ROOT = "0"
 
-private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions) = when (ask) {
+private fun answer(ask: CardAsk, hooks: CardHooks, actions: MarkdownActions): Unit = when (ask) {
     is CardAsk.Send -> hooks.onSend(ask.text)
     is CardAsk.OpenUrl -> actions.onExternalLink(ask.url)
     is CardAsk.Copy -> actions.onCopy(ask.text)
-    is CardAsk.Call -> hooks.onCall(ask)
+    is CardAsk.Call -> hooks.onCall(ask) { answer(it, hooks, actions) }
 }

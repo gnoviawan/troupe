@@ -79,6 +79,10 @@ data class MdStrike(val children: List<MdInline>) : MdInline
 @Immutable
 data class MdCode(val code: String) : MdInline
 
+/** A formula in TeX, in the line or, with [display], at the size it has on a line of its own. */
+@Immutable
+data class MdMath(val tex: String, val display: Boolean) : MdInline
+
 /**
  * `[label](href)`. [incomplete] marks a link whose `(...)` has not finished streaming
  * (Streamdown's `streamdown:incomplete-link`); it renders as a link but does nothing on tap.

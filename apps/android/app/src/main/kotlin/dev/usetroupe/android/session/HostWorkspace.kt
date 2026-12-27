@@ -36,6 +36,7 @@ import dev.usetroupe.android.core.data.domain.pageTail
 import dev.usetroupe.android.core.data.workspace.BugReportApi
 import dev.usetroupe.android.core.data.github.GithubApi
 import dev.usetroupe.android.core.data.github.HttpGithubApi
+import dev.usetroupe.android.core.data.workspace.CardToolsApi
 import dev.usetroupe.android.core.data.workspace.HttpWorkspaceApi
 import dev.usetroupe.android.core.data.workspace.LinkPreviewApi
 import dev.usetroupe.android.core.data.workspace.WorkspaceApi
@@ -74,6 +75,9 @@ interface HostWorkspace {
 
     /** Chat link titles and favicons (`POST /link/preview`); null where no host answers them. */
     val linkPreviews: LinkPreviewApi? get() = null
+
+    /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
+    val cardTools: CardToolsApi? get() = null
 
     /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
     val cards: StateFlow<Boolean>
@@ -219,6 +223,7 @@ class DomainWorkspace(
     override val bugReports: BugReportApi = BugReportApi(http)
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
+    override val cardTools: CardToolsApi = CardToolsApi(http)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
 

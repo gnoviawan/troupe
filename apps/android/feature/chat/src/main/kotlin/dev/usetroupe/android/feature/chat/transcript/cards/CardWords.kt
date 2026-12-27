@@ -87,10 +87,10 @@ internal fun CardWords(
     )
 }
 
-/** Words that may hold inline Markdown: bold, code and links draw as they do in the reply around the card. */
+/** Words that may hold inline Markdown: bold, code and links draw as they do in the reply around the card, and formulas do too. */
 @Composable
 internal fun CardProse(text: String, style: TextStyle, color: Color, modifier: Modifier = Modifier) {
-    if (text.none { it == '*' || it == '`' || it == '[' }) {
+    if (text.none { it in "*`[$\\" }) {
         CardWords(text, style, color, modifier)
         return
     }
@@ -122,8 +122,8 @@ internal fun CardMarkdown(text: String, modifier: Modifier = Modifier) {
 private fun rememberMarkdown(text: String): List<MdBlock> {
     val streaming = LocalProseStreaming.current
     return remember(text, streaming) {
-        val parse = { parseMarkdown(text, streaming, MarkdownOptions(filePathLinks = false)) }
-        if (streaming) parse() else settledMarkdown(text, filePathLinks = false, parse)
+        val parse = { parseMarkdown(text, streaming, MarkdownOptions(filePathLinks = false, math = true)) }
+        if (streaming) parse() else settledMarkdown(text, filePathLinks = false, math = true, parse)
     }
 }
 

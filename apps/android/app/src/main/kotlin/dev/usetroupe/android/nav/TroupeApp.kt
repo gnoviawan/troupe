@@ -755,10 +755,17 @@ private fun SubagentPane(chat: ChatViewModel, route: Route.Subagent, onBack: () 
     // Only the parent agent writes to a subagent, so a card's message goes to the parent chat, and the reader follows it.
     val subagentCards = remember(cards, route.toolCallId) {
         cards?.let { parent ->
-            CardHooks(parent.store, chat = "${parent.chat}/${route.toolCallId}", onSend = {
-                parent.onSend(it)
-                back()
-            })
+            CardHooks(
+                parent.store,
+                chat = "${parent.chat}/${route.toolCallId}",
+                onSend = {
+                    parent.onSend(it)
+                    back()
+                },
+                // The parent chat has the tools too.
+                onReads = parent.onReads,
+                onCall = parent.onCall,
+            )
         }
     }
     var confirmStop by rememberSaveable { mutableStateOf(false) }

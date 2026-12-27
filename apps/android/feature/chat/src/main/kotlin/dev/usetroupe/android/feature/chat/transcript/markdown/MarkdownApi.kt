@@ -3,9 +3,11 @@ package dev.usetroupe.android.feature.chat.transcript.markdown
 /**
  * Options for a parse. [filePathLinks] turns bare local paths and links to local paths into
  * [MdFilePath] (the PWA does this only when the chat has a working directory,
- * `chat-agent-prose.tsx:361-371`).
+ * `chat-agent-prose.tsx:361-371`). [math] reads formulas ([mathAt]), as the text of a card does and
+ * a reply does not. A formula can take in blocks that came before it closed, so only for
+ * [parseMarkdown], not for a [MarkdownStreamParser] that keeps its settled blocks.
  */
-data class MarkdownOptions(val filePathLinks: Boolean = true)
+data class MarkdownOptions(val filePathLinks: Boolean = true, val math: Boolean = false)
 
 /**
  * Parses a whole document. With [streaming] true, the tail block is completed the way Streamdown's
@@ -72,7 +74,7 @@ class MarkdownStreamParser(private val options: MarkdownOptions = MarkdownOption
 
     private fun parseRaw(source: String, from: Int, streaming: Boolean): List<Raw> {
         val (lines, starts) = splitLines(source.substring(from))
-        val located = BlockParser(lines).parseAll()
+        val located = BlockParser(lines, options.math).parseAll()
         return located.mapIndexed { index, loc ->
             Raw(converter.block(loc.block, streaming && index == located.size - 1), from + starts[loc.startLine])
         }
@@ -121,6 +123,7 @@ private fun appendPlain(nodes: List<MdInline>, sb: StringBuilder) {
             is MdEmphasis -> appendPlain(n.children, sb)
             is MdStrike -> appendPlain(n.children, sb)
             is MdCode -> sb.append(n.code)
+            is MdMath -> sb.append(n.tex)
             is MdLink -> appendPlain(n.children, sb)
             is MdUrlChip -> sb.append(n.url)
             is MdFilePath -> sb.append(n.label)

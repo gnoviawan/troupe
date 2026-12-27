@@ -161,26 +161,9 @@ class ReplyCardTest : CardsTestBase() {
     }
 
     @Test
-    fun `a component this app does not know says so and the rest draws`() {
-        show(fence("""root = Card([HtmlView("<p>Hi</p>"), Text("Still here")])"""))
-        sees("cannot be drawn")
-        sees("Still here")
-    }
-
-    @Test
     fun `a drawing with a group in it is drawn whole`() {
         show(fence("""root = Card([Svg([Circle(5, 5, 4), G([Line(0, 0, 9, 9)])], "0 0 10 10"), Text("Still here")])"""))
         rule.onAllNodesWithText("cannot be drawn", substring = true).assertCountEquals(0)
         sees("Still here")
-    }
-
-    @Test
-    fun `a card that needs a tool says that the phone cannot have its data yet`() {
-        show(fence("""
-            open = Query("list_issues", {state: "open"}, {rows: []})
-            root = Card([Title("Issues"), Table(["Title"], open.rows)])
-        """.trimIndent()))
-        sees("Issues")
-        sees("Live data in cards is not available on the phone yet.")
     }
 }

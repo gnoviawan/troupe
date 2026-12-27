@@ -9,9 +9,6 @@ import org.junit.Test
 
 /** The lists agents are taught (`:core:cards`' `lists`) against what this app draws. */
 class CardRegistryTest {
-    /** Formulas and the pages an agent writes, which come with R11. */
-    private val toCome = setOf("Math", "HtmlView")
-
     /** Parts of the standard list that only the component beside them draws. */
     private val parts = mapOf(
         "Col" to "Table",
@@ -36,11 +33,10 @@ class CardRegistryTest {
         Json.parseToJsonElement(File("../../core/cards/lists/$list.json").readText()).jsonObject.getValue("components").jsonObject.keys
 
     @Test
-    fun `every component of the tool list is drawn or on the list of what is still to come`() {
+    fun `every component of the tool list is drawn`() {
         val drawn = cardDrawings(CardList.Tool).keys
-        assertEquals("not drawn", emptySet<String>(), taught("tool") - drawn - toCome)
+        assertEquals("not drawn", emptySet<String>(), taught("tool") - drawn)
         assertEquals("not taught", emptySet<String>(), drawn - taught("tool"))
-        assertEquals("drawn by now, so no longer to come", emptySet<String>(), drawn intersect toCome)
     }
 
     @Test

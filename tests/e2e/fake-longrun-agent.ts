@@ -64,6 +64,10 @@
  * tilted label, and one of the standard list whose follow-up sends a `[REPLY:40]`
  * message, then ends the turn at once.
  *
+ * `[CARD:TOOLS]` (Android card-tools suite): one reply whose card reads a tool
+ * of the project, shows two formulas and holds an `HtmlView` page that says
+ * what it could not reach, then ends the turn at once.
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -444,6 +448,47 @@ function replyReportTurn(id: number | string | undefined, sessionId: string): vo
     '```',
     '',
     'That is all of it.'
+  ].join('\n')
+  notify('session/update', {
+    sessionId,
+    update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: md } }
+  })
+  respond(id, { stopReason: 'end_turn' })
+}
+
+/** What the page of the `[CARD:TOOLS]` turn runs: each line it writes is one thing it was refused, or got. */
+const PROBING_PAGE = `<p id=o style="margin:8px"></p><p id=n style="margin:8px"></p><button id=b style="margin:8px;height:44px">Leave this page</button>
+<script>
+const out = []
+const say = (what, got) => { out.push(what + (got ? ' reached' : ' blocked')); o.textContent = out.sort().join(', ') }
+const reach = (what, f) => { try { say(what, f() !== null) } catch { say(what, false) } }
+reach('storage', () => localStorage.length)
+reach('cookies', () => document.cookie)
+reach('app', () => parent.document.body)
+reach('popup', () => window.open('https://example.com'))
+fetch('https://example.com', { mode: 'no-cors' }).then(() => say('network', true), () => say('network', false))
+fetch('file:///etc/hosts').then(() => say('files', true), () => say('files', false))
+addEventListener('message', (e) => { n.textContent = 'The card says ' + e.data.people })
+b.onclick = () => { location = 'https://example.com' }
+</script>`
+
+/** The `[CARD:TOOLS]` turn: a card with a tool, formulas and a page of its own, then `end_turn`. */
+function replyCardToolsTurn(id: number | string | undefined, sessionId: string): void {
+  const md = [
+    'Your issues, and what a loan costs:',
+    '',
+    '```openui',
+    '$people = 2',
+    'issues = Query("mcp__tracker__list_issues", {state: "open"}, {rows: []})',
+    'root = Card([Title("Open issues"), Text(@Count(issues.rows) + " issues"), more, sum, loan, line, page], null, 4)',
+    'more = Button("One more person", @Set($people, $people + 1))',
+    'sum = Text("For " + $people + " people")',
+    'loan = Math("M = P \\\\frac{r(1+r)^n}{(1+r)^n - 1}")',
+    'line = Text("where $r$ is the monthly rate and $\\\\frac{r}{12}$ a part of it")',
+    `page = HtmlView(${JSON.stringify(PROBING_PAGE)}, null, "A page of its own", {people: $people})`,
+    '```',
+    '',
+    'That is all.'
   ].join('\n')
   notify('session/update', {
     sessionId,
@@ -1611,6 +1656,10 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (promptText(p.prompt).includes('[READ]')) {
         replyReadingTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD:TOOLS]')) {
+        replyCardToolsTurn(id, sessionId)
         return
       }
       if (promptText(p.prompt).includes('[CARD]')) {

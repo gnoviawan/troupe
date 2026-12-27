@@ -271,7 +271,7 @@ internal fun interruptsParagraph(line: String): Boolean {
 private fun paragraphOpen(prev: String): Boolean =
     !prev.isBlank() && atxHeading(prev) == null && !isThematicBreak(prev) && fenceOpen(prev) == null
 
-internal class BlockParser(private val lines: List<String>) {
+internal class BlockParser(private val lines: List<String>, private val math: Boolean = false) {
     private var i = 0
 
     fun parseAll(): List<Located> {
@@ -291,6 +291,10 @@ internal class BlockParser(private val lines: List<String>) {
         val line = lines[i]
         val fence = fenceOpen(line)
         if (fence != null) return parseFence(fence)
+        mathAhead()?.let { count ->
+            i += count
+            return PPara(lines.subList(i - count, i).toList())
+        }
         val heading = atxHeading(line)
         if (heading != null) {
             i++
@@ -307,6 +311,8 @@ internal class BlockParser(private val lines: List<String>) {
         if (aligns != null) return parseTable(aligns)
         return parseParagraph()
     }
+
+    private fun mathAhead(): Int? = if (math) mathLines(lines, i) else null
 
     private fun parseFence(fence: Fence): PCode {
         i++
@@ -354,7 +360,7 @@ internal class BlockParser(private val lines: List<String>) {
             }
             break
         }
-        return PQuote(BlockParser(inner).parseAll().map { it.block })
+        return PQuote(BlockParser(inner, math).parseAll().map { it.block })
     }
 
     private fun trackFence(open: Fence?, line: String): Fence? {
@@ -409,7 +415,7 @@ internal class BlockParser(private val lines: List<String>) {
                     content[0] = if (head.length > 3) head.substring(4) else ""
                 }
             }
-            items.add(PItem(task, BlockParser(content).parseAll().map { it.block }))
+            items.add(PItem(task, BlockParser(content, math).parseAll().map { it.block }))
 
             marker = null
             var j = i
@@ -448,7 +454,7 @@ internal class BlockParser(private val lines: List<String>) {
         i++
         while (i < lines.size) {
             val l = lines[i]
-            if (l.isBlank() || interruptsParagraph(l) || tableStart(lines, i) != null) break
+            if (l.isBlank() || interruptsParagraph(l) || tableStart(lines, i) != null || mathAhead() != null) break
             para.add(l)
             i++
         }

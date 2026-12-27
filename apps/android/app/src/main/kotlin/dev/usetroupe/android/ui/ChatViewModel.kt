@@ -61,6 +61,7 @@ import dev.usetroupe.android.feature.chat.transcript.TranscriptEvent
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
 import dev.usetroupe.android.feature.chat.transcript.cards.CardHooks
 import dev.usetroupe.android.feature.chat.transcript.cards.CardStore
+import dev.usetroupe.android.feature.chat.transcript.cards.CardToolCalls
 import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
 import dev.usetroupe.android.feature.chat.work.ChatWorkUiState
 import dev.usetroupe.android.feature.chat.work.FileDiffUiState
@@ -336,11 +337,36 @@ class ChatViewModel(
     /** Images, posters and durations of replies and attachments, cached across chats and composers. */
     val mediaLoader = ReplyMediaLoader()
 
+    /** The tool calls of [cardStore]'s cards, which end with it. A card's chat is found again for each call. */
+    private val cardCalls = CardToolCalls(
+        cardStore,
+        HostCardTools(
+            chat = { key ->
+                val ws = sessions.workspace.value
+                val chat = ws?.chats?.value?.firstOrNull { cardChat(ws, it.id.value) == key }
+                val api = ws?.cardTools
+                if (chat == null || api == null) null else HostCardTools.Target(api, chat.id.value, chat.projectId?.value)
+            },
+            connected = { sessions.activeHostId.value?.let { sessions.links.value[it] } is LinkState.Connected },
+        ),
+        viewModelScope,
+    )
+
+    private fun cardChat(ws: HostWorkspace, id: String) = "${ws.hostId}/$id"
+
     /** What the shown chat's cards read and ask; null while "Cards in replies" is off. */
     val cards: StateFlow<CardHooks?> = combine(sessions.workspace, chatId) { ws, id -> ws to id }
         .flatMapLatest { (ws, id) ->
             if (ws == null || id == null) return@flatMapLatest flowOf(null)
-            ws.cards.map { on -> if (on) CardHooks(cardStore, chat = "${ws.hostId}/$id", onSend = { sendText(ws, SessionId(id), it) }) else null }
+            val chat = cardChat(ws, id)
+            val hooks = CardHooks(
+                cardStore,
+                chat,
+                onSend = { sendText(ws, SessionId(id), it) },
+                onReads = { _, reads -> cardCalls.read(chat, reads) },
+                onCall = { ask, then -> cardCalls.call(chat, ask, then) },
+            )
+            ws.cards.map { on -> hooks.takeIf { on } }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 

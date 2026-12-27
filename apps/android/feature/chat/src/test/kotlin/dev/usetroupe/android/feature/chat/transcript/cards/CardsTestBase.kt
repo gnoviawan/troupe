@@ -1,9 +1,12 @@
 package dev.usetroupe.android.feature.chat.transcript.cards
 
 import androidx.compose.foundation.background
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -40,15 +43,31 @@ abstract class CardsTestBase {
     /** Whether the chat is on screen, or the reader is somewhere else in the app. */
     internal var inChat by mutableStateOf(true)
 
+    /** What is under the chat. */
+    internal var composer by mutableStateOf<@Composable () -> Unit>({})
+
     @Before
     fun fixedLocale() = Locale.setDefault(Locale.US)
+
+    /** The project's tools, once a test has some. */
+    internal var tools: CardTools? = null
 
     internal fun sample(name: String): String = checkNotNull(javaClass.getResource("/cards/$name.md")) { name }.readText()
 
     internal fun show(markdown: String, dark: Boolean = true) {
         reply = markdown
-        val hooks = CardHooks(store, chat = "host/chat", onSend = { sent += it })
+        var calls: CardToolCalls? = null
+        val hooks = CardHooks(
+            store,
+            chat = "host/chat",
+            onSend = { sent += it },
+            onReads = { _, reads -> calls?.read("host/chat", reads) },
+            onCall = { ask, then -> calls?.call("host/chat", ask, then) },
+        )
         rule.setContent {
+            // Outside the chat, as the app keeps it.
+            val scope = rememberCoroutineScope()
+            calls = remember { tools?.let { CardToolCalls(store, it, scope) } }
             TroupeTheme(dark = dark, reducedMotion = true) {
                 CompositionLocalProvider(LocalCardHooks provides hooks.takeIf { on }) {
                     TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
@@ -62,7 +81,7 @@ abstract class CardsTestBase {
                                 ),
                                 onEvent = { events += it },
                                 agentWork = {},
-                                composer = {},
+                                composer = { composer() },
                             )
                         }
                     }

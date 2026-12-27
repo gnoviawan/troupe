@@ -32,12 +32,10 @@ class CardHooks(
     val chat: String,
     /** Sends a message as the reader. */
     val onSend: (String) -> Unit = {},
-    /** Whether [onReads] and [onCall] are answered. Until then a card that needs a tool says that it cannot have it. */
-    val tools: Boolean = false,
     /** The reads a whole card needs, each time its page opens. The answer goes to the card's view. */
     val onReads: (card: String, reads: List<CardCall>) -> Unit = { _, _ -> },
-    /** A tool a press calls. */
-    val onCall: (CardAsk.Call) -> Unit = {},
+    /** A tool a press calls. The function gets what the steps after its answer ask of the app. */
+    val onCall: (CardAsk.Call, then: (CardAsk) -> Unit) -> Unit = { _, _ -> },
 )
 
 /** The cards of the replies drawn here. Null while the setting is off, and outside a chat: an `openui` fence is code. */
