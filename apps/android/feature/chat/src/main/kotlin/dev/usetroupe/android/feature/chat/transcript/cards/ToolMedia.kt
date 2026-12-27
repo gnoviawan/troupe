@@ -63,7 +63,7 @@ private const val WIDE_PICTURE = 16.0 / 9.0
 /**
  * The picture at [src] once it has loaded, cropped to its frame or [whole]; a tap opens it. Until
  * then, and for one that cannot load, its frame and what it is of. Without a [ratio] it keeps its
- * own shape. [onOpen] replaces what a tap does.
+ * own shape. [onOpen] replaces what a tap does; its caller says what the picture is of.
  */
 @Composable
 internal fun Picture(src: String, alt: String, ratio: Double?, radius: Dp, whole: Boolean, onOpen: (() -> Unit)? = null) {
@@ -92,7 +92,7 @@ internal fun Picture(src: String, alt: String, ratio: Double?, radius: Dp, whole
     ) {
         if (image != null) {
             Image(image, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = if (whole) ContentScale.Fit else ContentScale.Crop)
-        } else {
+        } else if (onOpen == null) {
             Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(TroupeIcons.ImageIcon, contentDescription = null, tint = colors.mutedForeground, modifier = Modifier.size(20.dp))
                 CardWords(name, TroupeTheme.typography.caption.copy(textAlign = TextAlign.Center), colors.mutedForeground, maxLines = 2)

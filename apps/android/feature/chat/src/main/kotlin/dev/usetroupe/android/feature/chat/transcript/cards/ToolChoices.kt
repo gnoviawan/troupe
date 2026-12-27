@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -166,7 +167,7 @@ private fun MarkedRow(press: Modifier, label: String, description: String, struc
         press.heightIn(min = 48.dp).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.padding(top = 3.dp)) { mark() }
+        Box(Modifier.height(lineHeight()), contentAlignment = Alignment.Center) { mark() }
         Column(Modifier.weight(1f)) {
             CardWords(label, if (struck) body.copy(textDecoration = TextDecoration.LineThrough) else body, if (struck) ink.quiet else ink.fore)
             if (description.isNotEmpty()) CardWords(description, TroupeTheme.typography.caption, ink.quiet)
