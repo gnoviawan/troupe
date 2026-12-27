@@ -65,4 +65,13 @@ class ReportPartsTest {
         val told = mapOf("itemIndex" to CardValue.Num(0.0), "itemId" to words("x"), "itemTitle" to words("Sunny"), "itemValue" to words("31"))
         assertEquals(told, aboutTile(item, 0))
     }
+
+    @Test
+    fun `the main button of a dialog leaves the page its own`() {
+        fun card(vararg children: CardElement) = CardElement("Card", mapOf("children" to CardValue.Items(children.toList())))
+        val main = CardElement("Button", mapOf("variant" to words("primary")))
+        fun filled(card: CardElement) = CardLimits(emptySet()).also { it.keep(card, depth = 1) }.filled
+        assertEquals(2, filled(card(main, main)))
+        assertEquals(1, filled(card(main, CardElement("Modal", mapOf("children" to CardValue.Items(listOf(main)))))))
+    }
 }

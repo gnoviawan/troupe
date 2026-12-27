@@ -408,9 +408,16 @@ private fun CardScope.Slides(element: CardElement) {
 private fun CardScope.Dialog(element: CardElement) {
     val slot = (element["open"] as? CardValue.Bind)?.let { CardSlot.State(it.name) } ?: return
     val closing = face.now().entered(slot) == CardValue.Bool(false)
+    val fills = remember(element) {
+        CardLimits(emptySet()).run {
+            element.children.forEach { if (it is CardElement) keep(it, depth = 1) }
+            filled < 2
+        }
+    }
+    val own = CardScope(CardFace(page, streaming, fills, face.now, face.edit, face.press), place, form)
     CardSheet(
         open = page.flag(element, "open") && !closing,
         title = element.text("title"),
         onClose = { edit(CardEdit.Write(slot, CardValue.Bool(false))) },
-    ) { Parts(element.children, modifier = Modifier.padding(horizontal = 16.dp)) }
+    ) { own.Parts(element.children, modifier = Modifier.padding(horizontal = 16.dp)) }
 }
