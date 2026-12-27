@@ -3,6 +3,8 @@ package dev.usetroupe.android.ui
 import dev.usetroupe.android.core.data.domain.AskResult
 import dev.usetroupe.android.core.data.domain.NewChatResult
 import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.workspace.ProjectWorktrees
+import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.data.workspace.WorktreeApi
 import dev.usetroupe.android.core.model.HttpInvokeReply
 import dev.usetroupe.android.core.model.HttpInvokeRequest
@@ -104,6 +106,15 @@ class LauncherChoicesTest {
             ),
             workspace.worktrees,
         )
+    }
+
+    @Test
+    fun aWorktreeNamesTheChatThatTheHostKnowsOnlyByItsFolder() {
+        val path = "/src/troupe-web/.termul/worktrees/1a2b3c4d"
+        val found = ProjectWorktrees("dev", "main", listOf("dev", "main"), listOf(Worktree("1a2b3c4d", "chat/1a2b3c4d", path)))
+        val chats = listOf(Fixtures.chat("c1", "In the project"), Fixtures.chat("c2", "Fix the login").copy(cwd = "$path/"))
+        assertEquals("Fix the login", workspaceOf(found, PlacePick(), chats, canChange = true).worktrees.single().usedBy)
+        assertEquals(null, workspaceOf(found, PlacePick(), chats.take(1), canChange = true).worktrees.single().usedBy)
     }
 
     @Test

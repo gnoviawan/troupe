@@ -62,9 +62,14 @@ private fun Worktree.shown(chats: List<ChatSummary>) = LauncherWorktree(
     path = path,
     name = name,
     branch = branch,
-    usedBy = chats.filter { it.worktreePath == path }.maxByOrNull { it.updatedAt }?.displayTitle,
+    usedBy = chats.filter { it.runsIn(path) }.maxByOrNull { it.updatedAt }?.displayTitle,
     disabledReason = LauncherWorkspace.OUTSIDE.takeIf { outside },
 )
+
+/** A chat started over the socket has only its folder on record: the host keeps `worktreePath` for desktop chats alone. */
+private fun ChatSummary.runsIn(path: String) = folderKey(worktreePath ?: cwd) == folderKey(path)
+
+private fun folderKey(path: String) = path.replace('\\', '/').trimEnd('/')
 
 /** Why the worktree was not made, as the desktop says it. */
 internal fun WorkspaceResult.Failed.worktreeError(): String = "Worktree creation failed: $message"
