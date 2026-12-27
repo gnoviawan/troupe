@@ -1,6 +1,9 @@
 package dev.usetroupe.android.session
 
 import dev.usetroupe.android.core.data.composer.OutgoingPrompt
+import dev.usetroupe.android.core.data.domain.AccountMoves
+import dev.usetroupe.android.core.data.domain.AccountsRepository
+import dev.usetroupe.android.core.data.domain.ChatLimit
 import dev.usetroupe.android.core.data.domain.SwitchBlock
 import dev.usetroupe.android.core.data.domain.SwitchGateInputs
 import dev.usetroupe.android.core.data.domain.SwitchOutcome
@@ -48,8 +51,10 @@ import dev.usetroupe.android.core.model.StopSubagentPayload
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonPrimitive
 
 /**
@@ -196,6 +201,15 @@ interface HostWorkspace {
 
     /** The computer's bug report routes, over the same `http.invoke` as [files]. */
     val bugReports: BugReportApi
+
+    /** The logins of Claude, Codex and Antigravity and how much of each is left; null in a fake that has none. */
+    val accounts: AccountsRepository? get() = null
+
+    /** The usage limit [chatId] stopped at, null while there is none. The chat has to be open. */
+    fun limit(chatId: SessionId): Flow<ChatLimit?> = flowOf(null)
+
+    /** Goes on with another account after a limit. */
+    val accountMoves: AccountMoves? get() = null
 }
 
 /** What `stop_subagent` answered. */
@@ -224,6 +238,10 @@ class DomainWorkspace(
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
+    override val accounts: AccountsRepository get() = domain.accounts
+    override val accountMoves: AccountMoves get() = domain.moves
+
+    override fun limit(chatId: SessionId): Flow<ChatLimit?> = domain.limits.of(chatId)
 
     override val cards: StateFlow<Boolean> get() = domain.settings.cards
 

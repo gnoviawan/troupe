@@ -19,6 +19,8 @@ import kotlinx.coroutines.launch
  *   and a chat's rename, delete and close, which show in [chats] at once.
  * - [settings] is what the app settings of every device say on this host.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
+ * - [accounts] has the logins of each provider and how much of them is left, [limits] says when a
+ *   chat ran out, and [moves] goes on with another account.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
  * events and history pages (they are not in `SessionControls`' own stream), the prompt queue is
@@ -74,6 +76,12 @@ class HostDomain(
         handoff = handoff,
         idFactory = idFactory,
     )
+
+    val accounts: AccountsRepository = AccountsRepository(link, agents, picker, clock, idFactory)
+
+    val limits: ChatLimits = ChatLimits(transcript, chats, accounts, scope, clock)
+
+    val moves: AccountMoves = AccountMoves(link, accounts, agents, chats, transcript, actions, limits, scope, idFactory)
 
     init {
         scope.launch {

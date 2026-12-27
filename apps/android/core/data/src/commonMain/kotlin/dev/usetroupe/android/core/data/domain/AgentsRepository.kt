@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** One live agent process (`list_agents` / the `agents` watch: `WsAgentSummary`). */
@@ -63,6 +64,9 @@ class AgentsRepository(
     private val _agents = MutableStateFlow<List<LiveAgent>>(emptyList())
     val agents: StateFlow<List<LiveAgent>> = _agents.asStateFlow()
 
+    /** Agents that started on an account the choices have since moved away from ([retire]). */
+    private val retired = MutableStateFlow<Set<AgentId>>(emptySet())
+
     init {
         scope.launch {
             link.watch(WsWatchName.Agents)
@@ -93,8 +97,15 @@ class AgentsRepository(
     fun agentFor(chat: SessionId): LiveAgent? = _agents.value.firstOrNull { it.owns(chat) }
 
     /** The live agent started from a stored config, if any: reuse it instead of spawning. */
-    fun agentForConfig(configId: String): LiveAgent? =
-        _agents.value.firstOrNull { it.configId == configId || it.namespace == CONFIG_NAMESPACE_PREFIX + configId }
+    fun agentForConfig(configId: String): LiveAgent? = _agents.value.firstOrNull { it.runs(configId) && it.id !in retired.value }
+
+    /** Keeps [configId]'s live agents that match [which] for the chats they have: no new chat joins them. */
+    fun retire(configId: String, which: (LiveAgent) -> Boolean) {
+        val ids = _agents.value.filter { it.runs(configId) && which(it) }.map { it.id }
+        if (ids.isNotEmpty()) retired.update { it + ids }
+    }
+
+    private fun LiveAgent.runs(config: String): Boolean = configId == config || namespace == CONFIG_NAMESPACE_PREFIX + config
 
     /** The request that reopens [chat] with [agentId], or null when the agent cannot replay history. */
     fun reopenRequest(agent: LiveAgent): WsRequestType? = when (reopenMethod(agent.capabilities)) {
