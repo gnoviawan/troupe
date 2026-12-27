@@ -18,6 +18,13 @@ sealed interface CardSlot {
     data class Own(val place: String) : CardSlot
 }
 
+/** The `$name`, or the place. */
+internal val CardSlot.name: String
+    get() = when (this) {
+        is CardSlot.State -> name
+        is CardSlot.Own -> place
+    }
+
 /** How a text field's words stand for its value. */
 enum class CardTyped {
     Text,

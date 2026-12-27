@@ -1,5 +1,7 @@
 package dev.usetroupe.android.core.cards
 
+import dev.usetroupe.android.core.cards.lang.decimalOf
+import dev.usetroupe.android.core.cards.lang.of
 import kotlinx.serialization.Serializable
 import kotlin.math.floor
 
@@ -204,17 +206,98 @@ data class CardView internal constructor(
      * Runs a button's steps up to the first tool it calls. `$state` changes in the view; the rest
      * is for the app. A message of a [form] with a wrong field is not sent: its fields then say why.
      */
-    fun press(run: CardRun, form: CardForm? = null, world: CardWorld = CardWorld.Device): CardOutcome = TODO()
+    fun press(run: CardRun, form: CardForm? = null, world: CardWorld = CardWorld.Device): CardOutcome {
+        if (form == null || !run.plan.sends()) return pressed(run, world)
+        if (form.wrong && run.checks) return CardOutcome(copy(tried = tried + form.name, touched = true))
+        return pressed(run.copy(entries = form.entries), world)
+    }
+
+    private fun pressed(run: CardRun, world: CardWorld): CardOutcome {
+        val steps = run.plan?.steps ?: listOf(CardStep.ToAssistant(run.label))
+        val opened = OpenCard.open(run.program, run.card, this, whole = true, world = world)
+        val ran = opened.runtime.run(steps)
+        val asks = ran.asks.mapNotNull { it.ask(run.entries) }
+        var calls = calls.copy(held = calls.held - ran.again, stale = calls.stale + ran.again)
+        val call = ran.call?.let { CardCall(run.card, run.program, it.statement, it.tool, it.args, mutation = true) }
+        if (call != null) {
+            calls = calls.copy(
+                writes = calls.writes + (call.statement to CardWrite.Runs),
+                held = calls.held - call.statement,
+                rest = calls.rest + (call.statement to run.copy(plan = CardPlan(ran.rest))),
+            )
+        }
+        val showing = opened.showing()
+        val next = copy(
+            state = opened.runtime.changed(),
+            dialog = run.program.takeIf { showing.dialog },
+            notices = showing.notices.associateWith { notices[it] },
+            calls = calls,
+            touched = true,
+        )
+        return CardOutcome(next, asks + listOfNotNull(call?.let { CardAsk.Call(it, allowed = false) }))
+    }
 
     /** Takes the answer to [call]. The outcome has what the steps that waited for it ask of the app. */
-    fun answer(call: CardCall, reply: CardReply, world: CardWorld = CardWorld.Device): CardOutcome = TODO()
+    fun answer(call: CardCall, reply: CardReply, world: CardWorld = CardWorld.Device): CardOutcome {
+        val name = call.statement
+        val settled = calls.copy(stale = calls.stale - name, held = calls.held - name)
+        if (call.mutation) return wrote(call, reply, settled, world)
+        // The arguments of a read can change while it is out. Its answer is then to an old question.
+        if (OpenCard.open(call.program, call.card, this, whole = true, world = world).needed.none { it.same(call) }) return CardOutcome(this)
+        val read = settled.copy(repeats = settled.repeats - name)
+        return CardOutcome(
+            when (reply) {
+                is CardReply.Done -> copy(
+                    calls = read.copy(reads = read.reads + (name to CardRead(call, CardValue.of(reply.value)))),
+                    touched = true,
+                ).repeating(call, world)
+                CardReply.Asks -> copy(
+                    calls = read.copy(guarded = read.guarded + name, held = read.held + (name to CardHeld.Asks(call))),
+                    touched = true,
+                )
+                is CardReply.Failed -> copy(calls = read.copy(held = read.held + (name to CardHeld.Failed(call, reply.why))), touched = true)
+            },
+        )
+    }
+
+    /** With the read of [call] due again, when the program wants that and nobody has to allow it. */
+    private fun repeating(call: CardCall, world: CardWorld): CardView {
+        val name = call.statement
+        if (name in calls.guarded) return this
+        val every = OpenCard.open(call.program, call.card, this, whole = true, world = world).runtime.refresh(name) ?: return this
+        return copy(calls = calls.copy(repeats = calls.repeats + (name to Repeat(null, every.coerceIn(MIN_REFRESH, MAX_REFRESH)))))
+    }
+
+    /** Takes the answer to a mutation. [settled] are the calls without it. */
+    private fun wrote(call: CardCall, reply: CardReply, settled: CardCalls, world: CardWorld): CardOutcome {
+        val name = call.statement
+        return when (reply) {
+            is CardReply.Done -> {
+                val done = CardWrite.Done(CardValue.of(reply.value))
+                val next = copy(calls = settled.copy(writes = settled.writes + (name to done), rest = settled.rest - name), touched = true)
+                val rest = settled.rest[name]?.takeUnless { it.plan?.steps.isNullOrEmpty() }
+                if (rest == null) CardOutcome(next) else next.pressed(rest, world)
+            }
+            CardReply.Asks -> CardOutcome(copy(calls = settled.copy(held = settled.held + (name to CardHeld.Asks(call))), touched = true))
+            is CardReply.Failed -> CardOutcome(copy(calls = settled.stopped(CardHeld.Failed(call, reply.why), reply.why), touched = true))
+        }
+    }
 
     /**
      * The reader's word on [shown], the call they read. When they allow it the outcome asks for it.
      * Nothing changes when another call has taken its place since.
      */
-    fun decide(shown: CardCall, allow: Boolean, world: CardWorld = CardWorld.Device): CardOutcome = TODO()
+    fun decide(shown: CardCall, allow: Boolean): CardOutcome {
+        if (calls.held[shown.statement] != CardHeld.Asks(shown)) return CardOutcome(this)
+        if (!allow) return CardOutcome(copy(calls = calls.stopped(CardHeld.Declined(shown), "You did not allow it."), touched = true))
+        val next = copy(calls = calls.copy(held = calls.held - shown.statement), touched = true)
+        return CardOutcome(next, listOf(CardAsk.Call(shown, allowed = true)))
+    }
 }
+
+/** How often a read may repeat, in seconds: no sooner than the first, and the second is as good as never. */
+private const val MIN_REFRESH = 10.0
+private const val MAX_REFRESH = 1e9
 
 /** How long a notice stays. */
 private const val NOTICE_SECONDS = 3.0
@@ -226,4 +309,7 @@ internal data class Typing(val words: String, val stands: CardValue)
 @Serializable
 internal data class Countdown(val due: Double?, val left: Double)
 
-internal fun CardTyped.value(words: String): CardValue = TODO()
+internal fun CardTyped.value(words: String): CardValue = when (this) {
+    CardTyped.Text -> CardValue.Text(words)
+    CardTyped.Number -> decimalOf(words)?.let { CardValue.Num(it) } ?: CardValue.Null
+}
