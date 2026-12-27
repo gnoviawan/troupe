@@ -75,6 +75,29 @@ class PlotMathTest {
     }
 
     @Test
+    fun `no name is broken inside a word that has room somewhere`() {
+        // A phone's plot, from three places to a month of days, from a small word to one of the largest text.
+        for (count in listOf(3, 6, 14, 31)) for (word in listOf(40f, 78f, 112f)) for (widest in listOf(word, word * 2.5f)) {
+            val steps = nameSteps(count, band = 240f / count, widest, word, gap = 8f)
+            assertTrue("$count places, $word in $widest: $steps", steps.every * 240f / count - 8f >= word)
+            assertTrue("one line holds the whole name", steps.wraps || steps.every * 240f / count - 8f >= widest)
+        }
+    }
+
+    @Test
+    fun `the places that keep a name leave it room at both ends`() {
+        assertEquals(listOf(0, 3), namedPlaces(6, band = 40f, wide = 112f, every = 3, from = -40f, to = 240f))
+        assertEquals("the first name may stand under the numbers", listOf(0, 2, 4), namedPlaces(6, band = 57f, wide = 56f, every = 2, from = -30f, to = 342f))
+        assertEquals("one that fits nowhere still shows", listOf(1), namedPlaces(3, band = 20f, wide = 200f, every = 3, from = 0f, to = 60f))
+    }
+
+    @Test
+    fun `a radar is as large as the names beside it let it be`() {
+        val names = listOf(300f, 100f, 300f, 60f)
+        assertEquals("over and under it a name has the whole width", 300f / 2 - 100f - 14f, spokeReach(300f, names, gap = 14f), 0.01f)
+    }
+
+    @Test
     fun `numbers under an axis that would touch are left out from zero on`() {
         val wide = List(6) { it * 40f - 25f..it * 40f + 25f }
         assertEquals(2, tickStep(wide, anchor = 0, gap = 8f))

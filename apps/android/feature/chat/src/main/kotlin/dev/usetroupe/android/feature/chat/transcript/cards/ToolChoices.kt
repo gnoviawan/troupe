@@ -166,7 +166,7 @@ internal fun MarkedRow(press: Modifier, label: String, description: String, stru
         press.heightIn(min = 48.dp).padding(vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.padding(top = 3.dp)) { mark() }
+        OnFirstLine(mark)
         Column(Modifier.weight(1f)) {
             CardWords(label, if (struck) body.copy(textDecoration = TextDecoration.LineThrough) else body, if (struck) ink.quiet else ink.fore)
             if (description.isNotEmpty()) CardWords(description, TroupeTheme.typography.caption, ink.quiet)

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -335,10 +336,20 @@ private fun CardScope.FoldList(items: List<CardElement>, isOpen: (Int) -> Boolea
     }
 }
 
+/** The height of one line of body text at the reader's text size. */
+@Composable
+private fun bodyLine(): Dp = with(LocalDensity.current) { TroupeTheme.typography.body.lineHeight.toDp() }
+
+/** A [mark] in the middle of the first line of the words beside it, whatever their size and its own. */
+@Composable
+internal fun OnFirstLine(mark: @Composable () -> Unit) {
+    Box(Modifier.height(bodyLine()).wrapContentHeight(unbounded = true)) { mark() }
+}
+
 /** A number in a disc, as tall as the first line of the words beside it. */
 @Composable
 internal fun NumberDisc(number: Int) {
-    val line = with(LocalDensity.current) { TroupeTheme.typography.body.lineHeight.toDp() }
+    val line = bodyLine()
     Box(
         Modifier.widthIn(min = line).height(line).background(TroupeTheme.colors.muted, TroupeRadii.Full).padding(horizontal = 4.dp),
         contentAlignment = Alignment.Center,

@@ -32,7 +32,9 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.TroupeTheme
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -89,6 +91,7 @@ internal fun RadarPlot(chart: Chart.Radar) {
                 space.names.forEachIndexed { n, name ->
                     drawText(space.words[n], if (n == at) ink.fore else ink.quiet, name.topLeft + space.centre)
                 }
+                space.key?.let { drawText(it, ink.quiet, Offset(0f, size.height - it.size.height)) }
             },
     ) { measurables, constraints ->
         val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 280.dp.roundToPx()
@@ -108,8 +111,18 @@ private fun closed(points: List<Offset>): Path = Path().apply {
     close()
 }
 
-/** A radar of one width: its centre, how far its spokes reach, and the names around the centre. */
-private class RadarSpace(val centre: Offset, val reach: Float, val words: List<TextLayoutResult>, val names: List<Rect>, val height: Int)
+/**
+ * A radar of one width: its centre, how far its spokes reach, and the names around the centre. When
+ * they leave the web no room, the spokes have numbers and [key] under them says whose they are.
+ */
+private class RadarSpace(
+    val centre: Offset,
+    val reach: Float,
+    val words: List<TextLayoutResult>,
+    val names: List<Rect>,
+    val key: TextLayoutResult?,
+    val height: Int,
+)
 
 /** Fits a radar and its names in a width. It holds the last one. */
 private class RadarRoom(private val measurer: TextMeasurer, private val style: TextStyle, private val screen: Density, private val places: List<String>) {
@@ -120,22 +133,40 @@ private class RadarRoom(private val measurer: TextMeasurer, private val style: T
 
     private fun Density.space(width: Int): RadarSpace {
         val gap = 14.dp.toPx()
-        // The names get what the web can spare, and the web what they leave.
-        val widest = min(width * 0.3f, 120.dp.toPx() * fontScale)
-        val words = places.map {
-            measurer.measure(
-                it,
-                style.copy(textAlign = TextAlign.Center),
-                overflow = TextOverflow.Ellipsis,
-                maxLines = 2,
-                constraints = Constraints(maxWidth = widest.toInt().coerceAtLeast(1)),
-                density = screen,
-            )
+        val side = floor((width - gap) / 2f).coerceAtLeast(1f)
+        // Two lines rather than a small web, but no line shorter than a word.
+        val soft = min(width * 0.3f, 120.dp.toPx() * fontScale)
+        val whole = places.mapIndexed { n, name ->
+            val word = name.split(' ').maxOf { line(it).size.width }.toFloat()
+            line(name, maxWidth = if (abs(onSpoke(n, places.size, 1f).x) < 0.01f) width.toFloat() else max(word, soft).coerceAtMost(side))
         }
-        val reach = min(width / 2f - gap - words.maxOf { it.size.width }, 88.dp.toPx()).coerceAtLeast(16.dp.toPx())
+        fun reach(words: List<TextLayoutResult>) = min(spokeReach(width.toFloat(), words.map { it.size.width.toFloat() }, gap), 88.dp.toPx())
+        val fits = reach(whole) >= LEAST_REACH.toPx() && whole.none { it.hasVisualOverflow }
+        val words = if (fits) whole else places.indices.map { line("${it + 1}") }
+        val reach = reach(words).coerceAtLeast(16.dp.toPx())
         val names = spokeNames(words.map { Size(it.size.width.toFloat(), it.size.height.toFloat()) }, reach + gap, 4.dp.toPx())
         val top = min(names.minOf { it.top }, -reach - gap)
         val bottom = max(names.maxOf { it.bottom }, reach + gap)
-        return RadarSpace(Offset(width / 2f, -top), reach, words, names, (bottom - top).roundToInt())
+        val key = if (fits) null else measurer.measure(
+            // The number stays on the line of its name.
+            places.withIndex().joinToString("   ") { (n, name) -> "${n + 1}\u00A0${name.replace(' ', '\u00A0')}" },
+            style,
+            constraints = Constraints(maxWidth = width),
+            density = screen,
+        )
+        return RadarSpace(Offset(width / 2f, -top), reach, words, names, key, (bottom - top + (key?.let { it.size.height + 8.dp.toPx() } ?: 0f)).roundToInt())
+    }
+
+    private fun line(words: String, maxWidth: Float = Float.POSITIVE_INFINITY): TextLayoutResult = measurer.measure(
+        words,
+        style.copy(textAlign = TextAlign.Center),
+        overflow = TextOverflow.Ellipsis,
+        maxLines = 2,
+        constraints = if (maxWidth.isFinite()) Constraints(maxWidth = maxWidth.toInt()) else Constraints(),
+        density = screen,
+    )
+
+    private companion object {
+        val LEAST_REACH = 48.dp
     }
 }

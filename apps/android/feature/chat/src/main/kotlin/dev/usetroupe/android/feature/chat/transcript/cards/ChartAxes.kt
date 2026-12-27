@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
+import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** What stands under a plot. */
@@ -149,23 +151,22 @@ private class AxisWords(
         val band = plot.width / names.size
         val gap = 8.dp.toPx()
         // The widest is among the longest, and a long axis is not worth measuring whole.
-        val longest = names.sortedByDescending(String::length).take(4).map { line(it).multiParagraph }
-        val steps = nameSteps(names.size, band, longest.maxOf { it.maxIntrinsicWidth }, longest.maxOf { it.minIntrinsicWidth }, gap)
-        val room = max(band * steps.every - gap, 1f)
-        val middles = (steps.every / 2 until names.size step steps.every).filter { names[it].isNotEmpty() }
-        return middles.mapNotNull { n ->
+        fun widest(all: List<String>) = all.sortedByDescending(String::length).take(4).maxOf { line(it).size.width }.toFloat()
+        val longest = widest(names)
+        val steps = nameSteps(names.size, band, longest, widest(names.flatMap { it.split(' ') }), gap)
+        val room = floor(band * steps.every - gap).coerceAtLeast(1f)
+        return namedPlaces(names.size, band, min(longest, room), steps.every, from = -plot.left, to = plot.width).filter { names[it].isNotEmpty() }.map { n ->
             val words = measurer.measure(
                 names[n],
                 style.copy(textAlign = TextAlign.Center),
                 overflow = TextOverflow.Ellipsis,
                 softWrap = steps.wraps,
                 maxLines = if (steps.wraps) 2 else 1,
-                constraints = Constraints(maxWidth = room.toInt().coerceAtLeast(1)),
+                constraints = Constraints(maxWidth = room.toInt()),
                 density = screen,
             )
             val left = plot.left + (n + 0.5f) * band - words.size.width / 2f
-            // The last of a thinned axis can stand for places that are not there.
-            if (steps.every > 1 && left + words.size.width > plot.right) null else AxisWord(words, Offset(left, top))
+            AxisWord(words, Offset(left.coerceIn(0f, max(plot.right - words.size.width, 0f)), top))
         }
     }
 

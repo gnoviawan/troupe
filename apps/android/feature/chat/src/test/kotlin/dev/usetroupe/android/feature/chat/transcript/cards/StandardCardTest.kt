@@ -8,6 +8,7 @@ import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
@@ -107,6 +108,8 @@ class StandardCardTest : CardsTestBase() {
     fun `a tab and a fold show what they hold`() {
         shows(sample("standard"))
         assertTrue(says("Land at noon") && !says("Later") && !says("A coat"))
+        // The strip of tabs scrolls on its own, so the transcript has to come to it first.
+        rule.onNodeWithText("Trip plan").performScrollTo()
         press("Costs")
         assertTrue(says("Later") && !says("Land at noon"))
         press("What to pack")

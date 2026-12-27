@@ -138,18 +138,30 @@ internal data class NameSteps(val every: Int, val wraps: Boolean)
 
 /**
  * How the names of [count] equal places, [band] wide each, fit side by side. [widest] is the width
- * of the longest name on one line and [word] that of the longest word in one. Names are left out
- * before they would touch; the few of a short axis are cut short instead, since each one matters.
+ * of the longest name on one line and [word] that of the longest word. Names are left out before
+ * they would touch. When that leaves less than three, they are cut short instead, but never inside a
+ * word that has room.
  */
 internal fun nameSteps(count: Int, band: Float, widest: Float, word: Float, gap: Float): NameSteps {
+    fun firstWith(wide: Float) = (1..count).firstOrNull { it * band - gap >= wide }
     val room = band - gap
     if (widest <= room) return NameSteps(1, wraps = false)
     // Words rarely fill a line, so two lines hold less than twice the room.
     if (word <= room && widest <= room * 1.7f) return NameSteps(1, wraps = true)
-    // An odd number of places has a middle one to stand under.
-    var every = 3
-    while (every * band - gap < widest && every < count) every += 2
-    return if (count / every >= 3) NameSteps(every, wraps = false) else NameSteps(1, wraps = true)
+    firstWith(widest)?.takeIf { it * 2 < count }?.let { return NameSteps(it, wraps = false) }
+    return firstWith(word)?.let { NameSteps(it, wraps = true) } ?: NameSteps(count, wraps = false)
+}
+
+/**
+ * The places that keep their name when one in [every] does: from the first one on that leaves the
+ * most names, [wide] at the most, between [from] and [to]. Where none fits it is the middle place.
+ */
+internal fun namedPlaces(count: Int, band: Float, wide: Float, every: Int, from: Float, to: Float): List<Int> {
+    if (every == 1) return (0 until count).toList()
+    val most = (0 until every).map { first ->
+        (first until count step every).filter { n -> (n + 0.5f) * band - wide / 2f >= from && (n + 0.5f) * band + wide / 2f <= to }
+    }
+    return most.maxBy { it.size }.ifEmpty { listOf(count / 2) }
 }
 
 /** The least step from [anchor] at which none of [spans], in order, comes nearer than [gap] to the next. */
@@ -163,6 +175,13 @@ internal fun onSpoke(n: Int, count: Int, reach: Float): Offset {
     val angle = 2.0 * PI * n / count
     return Offset((reach * sin(angle)).toFloat(), (-reach * cos(angle)).toFloat())
 }
+
+/** How far a spoke of a radar reaches in [width] with the names, [wide] each, [gap] past its end. */
+internal fun spokeReach(width: Float, wide: List<Float>, gap: Float): Float =
+    wide.indices.minOf { n ->
+        val aside = abs(onSpoke(n, wide.size, 1f).x)
+        if (aside <= CENTRED) Float.MAX_VALUE else (width - wide[n] * (1f + aside)) / 2f / aside - gap
+    }
 
 /**
  * Where the names of a radar's spokes stand around its centre. One beside the web starts or ends at

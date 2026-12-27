@@ -111,7 +111,7 @@ private fun CardScope.FollowUp(said: String) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         CardWords(said, modifier = Modifier.weight(1f))
-        Icon(TroupeIcons.ArrowRight, contentDescription = null, tint = cardInk().quiet, modifier = Modifier.padding(top = 4.dp).size(16.dp))
+        OnFirstLine { Icon(TroupeIcons.ArrowRight, contentDescription = null, tint = cardInk().quiet, modifier = Modifier.size(16.dp)) }
     }
 }
 

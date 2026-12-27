@@ -122,7 +122,7 @@ private fun Notice(element: CardElement) {
             .semantics { if (element["visible"] != null) liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(sign, contentDescription = null, tint = ink, modifier = Modifier.padding(top = 4.dp).size(16.dp))
+        OnFirstLine { Icon(sign, contentDescription = null, tint = ink, modifier = Modifier.size(16.dp)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (element.text("title").isNotEmpty()) CardWords(element.text("title"), titleStyle("sm"))
             if (element.text("description").isNotEmpty()) Rich(element.text("description"))
