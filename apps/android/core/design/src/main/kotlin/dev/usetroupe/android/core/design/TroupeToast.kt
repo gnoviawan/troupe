@@ -85,8 +85,9 @@ private val ToastShape = RoundedCornerShape(16.dp)
 /**
  * The notice over a page: ink on ground turned over, 8dp from the sides, with at most one action. Place
  * it 8dp over the composer or the tab bar, or 44dp from the bottom. It calls [onGone] when its time is
- * over and after the action; set [toast] to null then. It leaves on its own time also when [toast] is
- * dropped at once.
+ * over or its action is tapped; set [toast] to null then. It leaves on its own time also when [toast] is
+ * dropped at once. [onAction] comes after [onGone], so it can show the next notice ("Restored"): what it
+ * takes back must not be read from [toast].
  */
 @Composable
 fun TroupeToast(toast: ToastMessage?, onGone: () -> Unit, modifier: Modifier = Modifier, onAction: () -> Unit = {}) {
@@ -123,8 +124,8 @@ fun TroupeToast(toast: ToastMessage?, onGone: () -> Unit, modifier: Modifier = M
         modifier = modifier,
     ) {
         ToastCard(shown, closing = toast == null) {
-            onAction()
             onGone()
+            onAction()
         }
     }
 }

@@ -79,8 +79,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import dev.usetroupe.android.core.design.HeaderAction
+import dev.usetroupe.android.core.design.LocalButtonOutset
+import dev.usetroupe.android.core.design.LocalRowEnd
 import dev.usetroupe.android.core.design.LocalTextEdge
 import dev.usetroupe.android.core.design.NameLine
+import dev.usetroupe.android.core.design.TouchWatch
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeHairline
 import dev.usetroupe.android.core.design.TroupeIcons
@@ -92,6 +95,7 @@ import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.softEnd
 import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.core.design.watchTouch
 
 /** Default body padding of a sheet view: `px-3 pt-1` (`ui/mobile-sheet.tsx:132`). */
 val SheetBodyPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp)
@@ -114,7 +118,8 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  *   Back in front of it on a pushed view. An empty [title] leaves the header out.
  * - It follows the finger 1:1 when pulled by the handle, the header or a body that is at its top, and
  *   resists upward. Let go past 64dp, 15% of its height or with a flick and it goes on at the finger's
- *   speed ([SheetDrag]); else it comes back. An owner that keeps [visible] true gets it back too.
+ *   speed ([SheetDrag]); else it comes back. It can be caught until it is out, and only then calls
+ *   [onDismissRequest]. An owner that keeps [visible] true gets it back too.
  * - [path] is the stack of pushed views above the root. A push brings the new view in from the right
  *   while the old one goes 30% left under a 35% dim (300ms), and the height of the sheet moves along; a
  *   pop is the reverse in 200ms. System back pops one level, then closes.
@@ -184,8 +189,7 @@ fun TroupeMobileSheet(
         } else {
             wasOpen = false
             if (typing) focus.clearFocus()
-            if (drag.leaving) drag.awaitOut() else openness.animateTo(0f, motion.sheet(opening = false))
-            openness.snapTo(0f)
+            if (drag.out) openness.snapTo(0f) else openness.animateTo(0f, motion.sheet(opening = false))
             rendered = false
             drag.take()
         }
@@ -249,6 +253,7 @@ fun TroupeMobileSheet(
                     bodySpacing = bodySpacing,
                     tall = tall,
                     footer = footer,
+                    touch = drag.touch,
                     content = content,
                     modifier = Modifier.weight(1f, fill = tall).nestedScroll(drag),
                 )
@@ -328,6 +333,17 @@ private fun SheetHeader(title: String, showBack: Boolean, onBack: () -> Unit, ac
     }
 }
 
+/** What is in a sheet starts and ends at the edges of the sheet, also when a card opened it. */
+@Composable
+private fun SheetSurface(content: @Composable () -> Unit) = OverlayContent {
+    CompositionLocalProvider(
+        LocalTextEdge provides TroupeLayout.SheetInset,
+        LocalRowEnd provides TroupeLayout.RowEnd,
+        LocalButtonOutset provides 0.dp,
+        content = content,
+    )
+}
+
 @Composable
 private fun SheetViews(
     path: List<String>,
@@ -335,6 +351,7 @@ private fun SheetViews(
     bodySpacing: Dp,
     tall: Boolean,
     footer: (@Composable (route: String?) -> Unit)?,
+    touch: TouchWatch,
     content: @Composable ColumnScope.(route: String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -392,17 +409,16 @@ private fun SheetViews(
                     .fillMaxWidth()
                     .then(if (footer == null) Modifier else Modifier.softEnd(scroll))
                     .verticalScroll(scroll)
+                    .watchTouch(touch)
                     .padding(bodyPadding)
                     .padding(bottom = if (footer == null) bottomPadding else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(bodySpacing),
             ) {
-                OverlayContent {
-                    CompositionLocalProvider(LocalTextEdge provides TroupeLayout.SheetInset) { content(route) }
-                }
+                SheetSurface { content(route) }
             }
             if (footer != null) {
-                Box(Modifier.fillMaxWidth().hairlineTop(colors.border).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
-                    OverlayContent { footer(route) }
+                Box(Modifier.fillMaxWidth().watchTouch(touch).hairlineTop(colors.border).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
+                    SheetSurface { footer(route) }
                 }
             }
         }

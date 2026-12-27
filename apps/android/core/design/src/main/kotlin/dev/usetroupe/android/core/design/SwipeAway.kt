@@ -78,6 +78,7 @@ private const val STILL_THERE_MS = 600L
  * reader gets [label] as an action of the row, so put this on the row itself: `ListRow(modifier = ...)`.
  *
  * Remove the item in [onGone] and offer Undo in a [TroupeToast]. When the item stays, the row returns.
+ * A lazy list needs a stable `key` for each item, or the next row takes over the place of the one that left.
  */
 fun Modifier.swipeAway(label: String, icon: ImageVector, onGone: () -> Unit, enabled: Boolean = true): Modifier = composed {
     if (!enabled) return@composed Modifier
@@ -95,6 +96,8 @@ fun Modifier.swipeAway(label: String, icon: ImageVector, onGone: () -> Unit, ena
     var width by remember { mutableFloatStateOf(0f) }
     var armed by remember { mutableStateOf(false) }
     var move by remember { mutableStateOf<Job?>(null) }
+    var told by remember { mutableStateOf(false) }
+    val touch = remember { TouchWatch() }
     val lit = animateFloatAsState(if (armed) 1f else 0f, motion.part(appearing = true), label = "swipe-lit")
 
     val word = rememberTextMeasurer().measure(label, TroupeTheme.typography.control)
@@ -119,18 +122,21 @@ fun Modifier.swipeAway(label: String, icon: ImageVector, onGone: () -> Unit, ena
             },
             onDragStopped = { velocity ->
                 val speed = velocity * out
-                val leaves = SwipeRules.leaves(x / density, speed / density)
+                val leaves = !touch.taken && !told && SwipeRules.leaves(x / density, speed / density)
                 move = scope.launch {
                     if (leaves) {
                         letGo(x, -width, speed, motion, past = SwipeRules.past(width / density) * density) { x = it }
+                        told = true
                         gone()
                         delay(STILL_THERE_MS)
                     }
                     armed = false
                     letGo(x, 0f, if (leaves) 0f else speed, motion) { x = it }
+                    told = false
                 }
             },
         )
+        .watchTouch(touch)
         .drawWithContent {
             if (x == 0f) {
                 drawContent()

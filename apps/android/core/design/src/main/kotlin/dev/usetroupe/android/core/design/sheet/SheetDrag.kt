@@ -17,6 +17,9 @@ object SheetDrag {
     /** A release faster than this, downward, dismisses on its own. */
     const val FLICK_DP_PER_S = 500f
 
+    /** A flick on the body counts from here: a quick scroll back to the top ends with a small pull. */
+    const val BODY_FLICK_FROM_DP = 24f
+
     /** Past the distance, but on the way back up this fast: it stays. */
     const val TURN_BACK_DP_PER_S = 150f
 
@@ -43,15 +46,17 @@ object SheetDrag {
      * @param sheetHeightDp the sheet's height when the drag started
      * @param velocityDpPerS the finger's speed at release (positive is down); 0 after a hold
      * @param cancelled the gesture was cancelled by the system, never a dismiss
+     * @param flickFromDp the pull from which a flick counts
      */
     fun shouldDismiss(
         offsetDp: Float,
         sheetHeightDp: Float,
         velocityDpPerS: Float,
         cancelled: Boolean = false,
+        flickFromDp: Float = 0f,
     ): Boolean {
         if (cancelled || offsetDp <= 0f) return false
-        return velocityDpPerS > FLICK_DP_PER_S ||
+        return (velocityDpPerS > FLICK_DP_PER_S && offsetDp > flickFromDp) ||
             (offsetDp > dismissDistance(sheetHeightDp) && velocityDpPerS > -TURN_BACK_DP_PER_S)
     }
 
