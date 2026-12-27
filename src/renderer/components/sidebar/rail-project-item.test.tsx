@@ -1,5 +1,5 @@
 import type { SidebarOp } from '@shared/types/sidebar-layout.types'
-import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { applySidebarOp, emptySidebarLayout } from '@/lib/sidebar-layout'
@@ -13,6 +13,7 @@ import { useWorkspaceStore } from '@/stores/workspace-store'
 import type { Project } from '@/types/project'
 import type { RailChatListRow } from '../shell/rail/rail-chat-arrange'
 import { RailFilterHitsProvider } from '../shell/rail/rail-filter'
+import { useRailOrderHold } from '../shell/rail/rail-view'
 import type { ProjectItemProps } from './project-item'
 import { attentionOutsideRows, RailProjectItem } from './rail-project-item'
 
@@ -356,5 +357,23 @@ describe('RailProjectItem counts from the rows the Rail draws', () => {
     withLayout(open, { op: 'setView', chatSort: 'name' })
     renderRow()
     expect(needsYouLabel()).toBe('1 needs you')
+  })
+  it('keeps to the order on screen while the pointer is on the Rail', () => {
+    seed('c5')
+    withLayout(open)
+    renderRow()
+    expect(needsYouLabel()).toBe('1 needs you')
+    act(() => useRailOrderHold.setState({ pointerIn: true }))
+    // The sixth chat becomes the newest, but the list doesn't move under the pointer.
+    act(() =>
+      useAcpStore.setState((state) => ({
+        sessionIndex: state.sessionIndex.map((entry) =>
+          entry.id === 'c5' ? { ...entry, lastActivityAt: 500 } : entry
+        )
+      }))
+    )
+    expect(needsYouLabel()).toBe('1 needs you')
+    act(() => useRailOrderHold.setState({ pointerIn: false, pressed: false, lingering: false }))
+    expect(needsYouLabel()).toBeNull()
   })
 })

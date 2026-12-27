@@ -16,6 +16,7 @@ import {
   useArchivedShelfOpen,
   useProjectChatsExpanded
 } from '../shell/rail/rail-folds'
+import { useHeldRows } from '../shell/rail/rail-held-rows'
 import { useRailView } from '../shell/rail/rail-view'
 import {
   RailWorktreeBranch,
@@ -156,7 +157,7 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
   const { chatSort } = useRailView()
   // The rows `RailProjectChats` draws: the filter keeps only its matches, and
   // lists them all, with no Archived shelf.
-  const rows = useMemo(
+  const sortedRows = useMemo(
     () =>
       forcedOpen
         ? railChatListRows(
@@ -171,6 +172,7 @@ function ChatsToggleRailProjectItem(props: ProjectItemProps): React.JSX.Element 
         : railChatListRows(cards, layout, project.id, false, null, null, chatSort),
     [cards, layout, project.id, forcedOpen, filterHit, chatSort]
   )
+  const rows = useHeldRows(sortedRows, [layout, chatSort])
   const showMoreOpen = useRailChatListExpanded(project.id)
   const [shelfOpen] = useArchivedShelfOpen(project.id)
   const shelfChatIds = shelfOpen && !forcedOpen ? archived.map((card) => card.entry.id) : []
