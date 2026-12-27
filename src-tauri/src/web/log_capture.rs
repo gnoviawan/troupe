@@ -5,6 +5,7 @@ use std::io;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::EnvFilter;
 
 #[derive(Clone, Default)]
 struct Sink(Arc<Mutex<Vec<u8>>>);
@@ -24,6 +25,11 @@ impl io::Write for Sink {
 /// this thread, one per line. Use on a current-thread runtime (the default
 /// `#[tokio::test]`), where the whole future runs on the capturing thread.
 pub(crate) async fn capture_tracing<F: Future>(work: F) -> (F::Output, String) {
+    capture_filtered(EnvFilter::new("trace"), work).await
+}
+
+/// [`capture_tracing`] for the events `filter` lets through.
+pub(crate) async fn capture_filtered<F: Future>(filter: EnvFilter, work: F) -> (F::Output, String) {
     // tracing-core 0.1.36's single-dispatcher fast path registers callsites
     // against the registering thread's default, which may have no subscriber.
     // Keep an inert dispatcher alive so every capture uses the registry of live
@@ -41,7 +47,7 @@ pub(crate) async fn capture_tracing<F: Future>(work: F) -> (F::Output, String) {
     let subscriber = tracing_subscriber::fmt()
         .with_writer(move || writer.clone())
         .with_ansi(false)
-        .with_max_level(tracing::Level::TRACE)
+        .with_env_filter(filter)
         .finish();
     let guard = tracing::subscriber::set_default(subscriber);
     let output = work.await;

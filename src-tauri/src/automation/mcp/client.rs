@@ -89,13 +89,13 @@ async fn open(server: &McpServerConfig, cwd: Option<&Path>) -> Result<McpConnect
 const MIN_REDACTED_LEN: usize = 8;
 const REDACTED: &str = "[redacted]";
 
-pub(super) struct Redactor {
+pub(crate) struct Redactor {
     secrets: Vec<String>,
-    url: Option<String>,
+    urls: Vec<String>,
 }
 
 impl Redactor {
-    pub(super) fn new(server: &McpServerConfig, bearer: Option<&str>) -> Self {
+    pub(crate) fn new(server: &McpServerConfig, bearer: Option<&str>) -> Self {
         let mut secrets: Vec<String> = server
             .env
             .iter()
@@ -116,18 +116,26 @@ impl Redactor {
             .collect();
         secrets.sort_by_key(|value| std::cmp::Reverse(value.len()));
         secrets.dedup();
-        Self {
-            secrets,
-            url: server.url.clone().filter(|url| !url.is_empty()),
-        }
+        // Error texts print the parsed url, which can differ from the stored
+        // one (`https://host?key=1` becomes `https://host/?key=1`).
+        let mut urls: Vec<String> = server
+            .url
+            .iter()
+            .flat_map(|url| [Some(url.clone()), url::Url::parse(url).ok().map(String::from)])
+            .flatten()
+            .filter(|url| !url.is_empty())
+            .collect();
+        urls.sort_by_key(|url| std::cmp::Reverse(url.len()));
+        urls.dedup();
+        Self { secrets, urls }
     }
 
     /// The server url goes too: it can carry a key in its query.
-    fn text(&self, text: &str) -> String {
-        let text = match &self.url {
-            Some(url) => text.replace(url, "[server url]"),
-            None => text.to_string(),
-        };
+    pub(crate) fn text(&self, text: &str) -> String {
+        let text = self
+            .urls
+            .iter()
+            .fold(text.to_string(), |acc, url| acc.replace(url, "[server url]"));
         self.secrets
             .iter()
             .fold(text, |acc, secret| acc.replace(secret, REDACTED))
