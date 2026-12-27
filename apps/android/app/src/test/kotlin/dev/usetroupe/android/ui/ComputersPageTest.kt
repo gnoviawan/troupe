@@ -22,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Settings › Computers (mockup `b-computers`) over the hosts model's picker state and events. */
+/** Settings › Computers (mockup `s-pcs`) over the hosts model's picker state and events. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ComputersPageTest {
     @get:Rule
@@ -35,7 +35,7 @@ class ComputersPageTest {
         HostsViewModel(hosts, FakeSessions(FakeWorkspace(), LinkState.Connected(write = true)), FakeSignIn(), InMemoryLastPlaceStore(), clock = { Fixtures.NOW })
 
     @Test
-    fun eachCardCarriesItsRouteLastSeenAndPairedDate() = runTest(main.dispatcher) {
+    fun eachComputerHasItsRouteLastSeenAndPairedDate() = runTest(main.dispatcher) {
         val vm = hostsVm(FakeHostsPort(saved = listOf(studio, laptop), signedIn = true))
         backgroundScope.launch { vm.picker.collect {} }
         runCurrent()
@@ -45,7 +45,6 @@ class ComputersPageTest {
         assertEquals(HostStatusWord.Online, inUse.status)
         assertTrue(inUse.isActive)
         assertEquals("Relay", inUse.routeDetail)
-        assertEquals("Now", inUse.lastSeenDetail)
         val other = rows.getValue("Laptop")
         assertTrue(other.routeDetail!!.startsWith("${Fixtures.HOST_B}.example.com"))
         assertTrue(other.pairedLabel!!.isNotEmpty())
@@ -55,14 +54,18 @@ class ComputersPageTest {
     @Test
     fun theLongFormsReadAsTheMockupDoes() {
         val now = Fixtures.NOW
-        assertEquals("Now", ShellMapping.lastSeenLong(now - 20_000, now))
-        assertEquals("2 minutes ago", ShellMapping.lastSeenLong(now - 120_000, now))
-        assertEquals("3 hours ago", ShellMapping.lastSeenLong(now - 3 * 3_600_000, now))
         assertNull(ShellMapping.lastSeenLong(0, now))
         val dec2 = java.time.LocalDate.of(2026, 12, 2).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val dec21 = java.time.LocalDate.of(2026, 12, 21).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-        assertEquals("Dec 2", ShellMapping.shortDate(dec2, dec21, ZoneOffset.UTC))
-        assertEquals("Dec 2, 2026", ShellMapping.shortDate(dec2, dec21 + 365L * 86_400_000, ZoneOffset.UTC))
+        assertEquals("2 Dec", ShellMapping.shortDate(dec2, dec21, ZoneOffset.UTC))
+        assertEquals("2 Dec 2026", ShellMapping.shortDate(dec2, dec21 + 365L * 86_400_000, ZoneOffset.UTC))
+        val hour = 3_600_000L
+        val evening = dec21 + 20 * hour
+        assertEquals("today, 09:12", ShellMapping.lastSeenLong(dec21 + 9 * hour + 12 * 60_000, evening, ZoneOffset.UTC))
+        assertEquals("yesterday, 18:40", ShellMapping.lastSeenLong(dec21 - 6 * hour + 40 * 60_000, evening, ZoneOffset.UTC))
+        assertEquals("2 Dec", ShellMapping.lastSeenLong(dec2, evening, ZoneOffset.UTC))
+        assertEquals("2h", ShellMapping.lastSeenShort(evening - 2 * hour, evening, ZoneOffset.UTC))
+        assertEquals("2 Dec", ShellMapping.lastSeenShort(dec2, evening, ZoneOffset.UTC))
     }
 
     @Test

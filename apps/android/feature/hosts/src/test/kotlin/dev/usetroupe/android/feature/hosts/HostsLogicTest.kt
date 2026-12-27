@@ -89,6 +89,17 @@ class HostsLogicTest {
     }
 
     @Test
+    fun aComputersLineSaysWhichOneIsInUseAndWhy() {
+        fun line(status: HostStatusWord, active: Boolean = false, seen: String? = null, detail: String? = null) =
+            HostsLogic.computerLine(HostRowUi("id", "Studio", status, isActive = active, lastSeenDetail = seen, statusDetail = detail))
+        assertEquals("In use, connected", line(HostStatusWord.Online, active = true))
+        assertEquals("Online", line(HostStatusWord.Online))
+        assertEquals("Last seen today, 09:12", line(HostStatusWord.Offline, seen = "today, 09:12"))
+        assertEquals("Offline", line(HostStatusWord.Offline))
+        assertEquals("In use, connecting, Relay refused (503)", line(HostStatusWord.Connecting, active = true, detail = "Relay refused (503)"))
+    }
+
+    @Test
     fun relativeAgeMatchesThePwaBuckets() {
         val now = 1_000_000_000_000L
         assertEquals("now", HostsLogic.relativeAge(now - 30_000, now))

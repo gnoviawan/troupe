@@ -56,7 +56,7 @@ sealed interface LinkState {
                 detail = status.reason?.let { ConnectionText.reason(it, via = state.route?.let(::routeName)) },
                 plainRoutesOff = state.plainRoutesOff.map(::routeName).distinct(),
             )
-            is HostStatus.Connected -> Connected(state.write, state.session.device.id.value)
+            is HostStatus.Connected -> Connected(state.write, status.session.device.id.value)
             is HostStatus.PendingApproval -> Pending(status.approvalCode ?: state.approvalCode)
             is HostStatus.NeedsPairing -> NeedsPairing(rejected = status.reason is RefusalReason.Rejected)
             is HostStatus.Refused -> refused(status.reason)

@@ -11,7 +11,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.usetroupe.android.feature.hosts.AddHostScreen
 import dev.usetroupe.android.feature.hosts.BootLoadingScreen
-import dev.usetroupe.android.feature.hosts.ComputersScreen
 import dev.usetroupe.android.feature.hosts.NoComputersScreen
 import dev.usetroupe.android.feature.hosts.PairedScreen
 import dev.usetroupe.android.feature.hosts.PairingCodeScreen
@@ -46,8 +45,15 @@ sealed interface HostsRoute : Route {
     /** The connected screen for the shown host, where every way to connect ends. */
     data object Paired : HostsRoute
 
-    /** Settings › Computers (mockup `b-computers`). */
+    /** Settings › Computers (mockup `s-pcs`). */
     data object Computers : HostsRoute
+
+    data class Computer(val hostId: String) : HostsRoute
+
+    /** Who may open the shown computer (mockup `s-devices`). */
+    data object Devices : HostsRoute
+
+    data object AddDevice : HostsRoute
 }
 
 internal val hostsScreens = listOf(
@@ -59,6 +65,9 @@ internal val hostsScreens = listOf(
     screen("pairing-code", HostsRoute.PairingCode),
     screen("paired", HostsRoute.Paired),
     screen("computers", HostsRoute.Computers),
+    screen("computer", { it.hostId }, HostsRoute::Computer),
+    screen("devices", HostsRoute.Devices),
+    screen("add-device", HostsRoute.AddDevice),
 )
 
 @Composable
@@ -92,10 +101,10 @@ internal fun HostsPage(app: NavScope, route: HostsRoute) {
             PairingCodeScreen(state, hosts::onPairingCode)
         }
         HostsRoute.ScanQr -> ScanPane(hosts, app.scanPreview)
-        HostsRoute.Computers -> {
-            val state by hosts.picker.collectAsStateWithLifecycle()
-            ComputersScreen(state, onBack = app.nav::pop) { hosts.onPicker(it) }
-        }
+        HostsRoute.Computers -> ComputersPage(app)
+        is HostsRoute.Computer -> ComputerPage(app, route.hostId)
+        HostsRoute.Devices -> DevicesPage(app)
+        HostsRoute.AddDevice -> AddDevicePage(app)
     }
 }
 

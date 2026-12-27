@@ -96,6 +96,7 @@ class DevicesRepositoryTest : PlatformTest() {
         paired(waiting, "482913")
         runCurrent()
         assertEquals(DeviceResult.WrongCode, repo.approve(DeviceId("new"), "482913", DeviceAccess.ViewOnly))
+        runCurrent()
         assertNull(repo.ready().single().code)
     }
 
@@ -109,6 +110,23 @@ class DevicesRepositoryTest : PlatformTest() {
         assertEquals(DeviceResult.Gone, repo.remove(DeviceId("old")))
         assertEquals(DeviceIdPayload(DeviceId("new")), link.callsOf(DeviceMethods.Reject.type).single().payload)
         assertEquals(DeviceIdPayload(DeviceId("old")), link.callsOf(DeviceMethods.Revoke.type).single().payload)
+    }
+
+    @Test
+    fun `an accepted change shows though the list cannot be read again`() = runTest(UnconfinedTestDispatcher()) {
+        link.respond(DeviceMethods.List.type, listOf(waiting, device("a")))
+        link.respond(DeviceMethods.SetAccess.type, device("a", access = DeviceAccess.FullControl))
+        link.respond(DeviceMethods.Reject.type, DeviceIdPayload(DeviceId("new")))
+        link.respond(DeviceMethods.Revoke.type, DeviceIdPayload(DeviceId("a")))
+        val repo = repository()
+        repo.refresh()
+        link.failWith(DeviceMethods.List.type, RequestFailure.Closed)
+        repo.setAccess(DeviceId("a"), DeviceAccess.FullControl)
+        assertEquals(DeviceAccess.FullControl, repo.ready().last().access)
+        repo.reject(DeviceId("new"))
+        assertEquals(listOf("a"), repo.ready().map { it.id.value })
+        repo.remove(DeviceId("a"))
+        assertEquals(emptyList(), repo.ready())
     }
 
     @Test
@@ -138,7 +156,7 @@ class DevicesRepositoryTest : PlatformTest() {
         link.respond(DeviceMethods.CreatePairing.type, PairingCreateReply("https://studio.example/#pair=secret", 30_000))
         val repo = repository()
         val made = repo.createPairing()
-        assertEquals(PairingResult.Ready("https://studio.example/#pair=secret", 30_000), made)
+        assertEquals(PairingResult.Ready("https://studio.example/#pair=secret"), made)
         assertFalse("secret" in made.toString())
         assertEquals(PairingCreatePayload(DeviceAccess.ViewOnly), link.callsOf(DeviceMethods.CreatePairing.type).single().payload)
     }

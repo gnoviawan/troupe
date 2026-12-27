@@ -1,11 +1,15 @@
 package dev.usetroupe.android.feature.hosts
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
@@ -16,7 +20,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** Settings › Computers against mockup `b-computers`. */
+/** Settings › Computers and one computer's page against mockups `s-pcs` and `s-pc`. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(qualifiers = "w412dp-h915dp-xxhdpi")
@@ -24,96 +28,125 @@ class ComputersScreenTest {
     @get:Rule
     val composeRule = createComposeRule()
 
-    private val events = mutableListOf<HostPickerEvent>()
-    private var backs = 0
+    private val events = mutableListOf<Any>()
 
     private val studio = HostRowUi(
         id = "studio",
         name = "Studio",
         status = HostStatusWord.Online,
-        routeLabel = "relay",
         isActive = true,
         routeDetail = "Relay",
-        lastSeenDetail = "Now",
-        pairedLabel = "Dec 2",
+        lastSeenDetail = "today, 20:14",
+        pairedLabel = "3 Nov",
     )
     private val laptop = HostRowUi(
         id = "laptop",
         name = "Laptop",
         status = HostStatusWord.Offline,
-        lastSeenLabel = "2m",
         routeDetail = "Same Wi-Fi (last time)",
-        lastSeenDetail = "2 minutes ago",
-        pairedLabel = "Dec 12",
+        lastSeenDetail = "today, 09:12",
+        pairedLabel = "12 Dec",
     )
     private val state = HostPickerUiState(hosts = listOf(studio, laptop))
 
-    private fun show(s: HostPickerUiState = state, dark: Boolean = true) {
+    private fun draw(dark: Boolean, fontScale: Float, content: @Composable () -> Unit) {
         composeRule.setContent {
-            TroupeTheme(dark = dark, reducedMotion = true) {
-                ComputersScreen(s, onBack = { backs++ }) { events += it }
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                TroupeTheme(dark = dark, reducedMotion = true, content = content)
             }
         }
         composeRule.waitForIdle()
     }
 
+    private fun list(s: HostPickerUiState = state, dark: Boolean = true, fontScale: Float = 1f) = draw(dark, fontScale) {
+        ComputersScreen(s, plainLan = false, onPlainLan = { events += "lan $it" }, onBack = { events += "back" }, onAdd = { events += "add" }, onOpen = { events += "open $it" })
+    }
+
+    private fun page(id: String, s: HostPickerUiState = state, dark: Boolean = true, fontScale: Float = 1f) = draw(dark, fontScale) {
+        ComputerScreen(id, s, onBack = { events += "back" }, onCopyLog = { events += "log" }) { events += it }
+    }
+
     private fun shot(name: String) = composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/$name.png")
 
+    private fun tap(vararg texts: String) = texts.forEach { composeRule.onNodeWithText(it).performClick() }
+
     @Test
-    fun everyComputerIsACardWithItsDetails() {
-        show()
-        listOf("Studio", "via relay", "In use", "Relay", "Now", "Dec 2", "Laptop", "last seen 2m", "Same Wi-Fi (last time)", "2 minutes ago", "Dec 12")
-            .forEach { composeRule.onNodeWithText(it).assertExists() }
-        shot("b-computers_dark")
-        composeRule.onNodeWithText(ComputersCopy.COPY_LOG).performScrollTo()
+    fun everyComputerIsARowThatOpensItsOwnPage() {
+        list()
+        composeRule.onNodeWithText("In use, connected").assertIsDisplayed()
+        composeRule.onNodeWithText("Last seen today, 09:12").assertIsDisplayed()
+        shot("s-pcs_dark")
+        tap("Laptop", "Allow plain LAN connections")
+        composeRule.onNodeWithContentDescription("Add a computer").performClick()
+        composeRule.onNodeWithContentDescription("Back").performClick()
+        assertEquals(listOf<Any>("open laptop", "lan true", "add", "back"), events)
     }
 
     @Test
-    fun theLightThemeDrawsTheSameCards() {
-        show(dark = false)
-        shot("b-computers_light")
+    fun light() {
+        list(dark = false)
+        shot("s-pcs_light")
     }
 
     @Test
-    fun cardButtonsAndRowsAreEvents() {
-        show()
-        composeRule.onNodeWithContentDescription("Rename Laptop").performClick()
-        composeRule.onNodeWithContentDescription("Remove Laptop").performClick()
-        composeRule.onNodeWithText(ComputersCopy.ADD).performClick()
-        composeRule.onNodeWithText(ComputersCopy.COPY_LOG).performScrollTo().performClick()
-        composeRule.onNodeWithContentDescription(ComputersCopy.BACK).performClick()
-
-        assertEquals(
-            listOf(
-                HostPickerEvent.StartRename("laptop"),
-                HostPickerEvent.RequestRemove("laptop"),
-                HostPickerEvent.AddHost,
-                HostPickerEvent.CopyConnectionLog,
-            ),
-            events,
-        )
-        assertEquals(1, backs)
+    fun aLongNameAndLargeText() {
+        val long = studio.copy(name = "Workstation in the studio upstairs", status = HostStatusWord.NeedsYou, needsPairing = true)
+        list(HostPickerUiState(hosts = listOf(long, laptop), archived = listOf(laptop.copy(id = "old", name = "Old laptop"))), fontScale = 2f)
+        composeRule.onNodeWithText("In use, needs pairing again").assertIsDisplayed()
+        shot("s-pcs_text200_dark")
     }
 
     @Test
-    fun renameIsAFieldInsideTheCard() {
-        show(state.copy(renamingId = "laptop", renameValue = "Work laptop"))
-        shot("b-computers_rename_dark")
-        composeRule.onNodeWithText(ComputersCopy.SAVE).performClick()
-        assertEquals(listOf<HostPickerEvent>(HostPickerEvent.SaveRename), events)
+    fun theShownComputersPage() {
+        page("studio")
+        listOf("Relay", "3 Nov", "This phone forgets it. Your chats stay on Studio.").forEach { composeRule.onNodeWithText(it).assertIsDisplayed() }
+        composeRule.onNodeWithText("Use this computer").assertDoesNotExist()
+        shot("s-pc_dark")
+        tap("Name", "Copy connection log", "Remove this computer")
+        assertEquals(listOf(HostPickerEvent.StartRename("studio"), "log", HostPickerEvent.RequestRemove("studio")), events)
+    }
+
+    @Test
+    fun theShownComputersPageLight() {
+        page("studio", dark = false)
+        shot("s-pc_light")
+    }
+
+    @Test
+    fun anotherComputerCanBeUsedFromItsPage() {
+        page("laptop")
+        tap("Use this computer")
+        assertEquals(listOf<Any>(HostPickerEvent.SelectHost("laptop")), events)
+        shot("s-pc_other_dark")
+    }
+
+    @Test
+    fun anArchivedComputerComesBackFromItsPage() {
+        page("laptop", HostPickerUiState(archived = listOf(laptop)))
+        tap("Move back to your computers")
+        assertEquals(listOf<Any>(HostPickerEvent.ToggleArchive("laptop")), events)
+    }
+
+    @Test
+    fun renameIsASheet() {
+        page("laptop", state.copy(renamingId = "laptop", renameValue = "Work laptop"))
+        shot("s-pc_rename_dark")
+        tap("Save")
+        assertEquals(listOf<Any>(HostPickerEvent.SaveRename), events)
     }
 
     @Test
     fun removeAsksFirst() {
-        show(state.copy(removeTarget = laptop))
-        composeRule.onNodeWithText("Remove Laptop?").assertExists()
-        shot("b-computers_remove_dark")
+        page("laptop", state.copy(removeTarget = laptop))
+        composeRule.onNodeWithText("Remove Laptop?").assertIsDisplayed()
+        shot("s-pc_remove_dark")
+        tap("Remove")
+        assertEquals(listOf<Any>(HostPickerEvent.ConfirmRemove), events)
     }
 
     @Test
     fun aCopiedLogSaysSo() {
-        show(state.copy(logCopied = true))
-        composeRule.onNodeWithText(ComputersCopy.COPIED).performScrollTo()
-        shot("b-computers_copied_dark")
+        page("studio", state.copy(logCopied = true))
+        composeRule.onNodeWithText("Copied").assertIsDisplayed()
     }
 }

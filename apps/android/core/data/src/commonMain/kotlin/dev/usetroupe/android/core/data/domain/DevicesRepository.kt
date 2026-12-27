@@ -80,9 +80,9 @@ sealed interface DeviceResult {
 }
 
 sealed interface PairingResult {
-    /** [url] lets one device ask to connect until [expiresAt] (epoch ms). */
-    data class Ready(val url: String, val expiresAt: Long) : PairingResult {
-        override fun toString(): String = "Ready(url=<redacted>, expiresAt=$expiresAt)"
+    /** [url] lets one device ask to connect, for [LIVES_MS]. */
+    data class Ready(val url: String) : PairingResult {
+        override fun toString(): String = "Ready(url=<redacted>)"
     }
 
     data object NotAllowed : PairingResult
@@ -93,6 +93,11 @@ sealed interface PairingResult {
     data object TooManyWaiting : PairingResult
 
     data class Failed(val message: String?) : PairingResult
+
+    companion object {
+        /** `PAIRING_TTL_MS` (`auth/pairing.rs`). Counted here, as the phone's clock can differ from the computer's. */
+        const val LIVES_MS = 120_000L
+    }
 }
 
 /** Who may open this computer, and the changes to it. */
@@ -119,7 +124,7 @@ interface DevicesApi {
  * [DevicesApi] over the host (`src-tauri/src/web/ws/devices.rs`). It sends a device's code once, in
  * `device.paired`, so this collects from the start of the connection and not when the page opens.
  */
-class DevicesRepository(private val link: HostLink, scope: CoroutineScope) : DevicesApi {
+class DevicesRepository(private val link: HostLink, private val scope: CoroutineScope) : DevicesApi {
     private val _state = MutableStateFlow<DevicesState>(DevicesState.Unknown)
     override val state: StateFlow<DevicesState> = _state.asStateFlow()
 
@@ -153,23 +158,31 @@ class DevicesRepository(private val link: HostLink, scope: CoroutineScope) : Dev
     }
 
     override suspend fun approve(id: DeviceId, code: String, access: DeviceAccess): DeviceResult {
-        val result = link.request(DeviceMethods.Approve, DevicesApprovePayload(id, code, access)).toDeviceResult()
+        val reply = link.request(DeviceMethods.Approve, DevicesApprovePayload(id, code, access))
         // The device asked again and shows a new code: the old one must not be offered for comparing.
-        if (result == DeviceResult.WrongCode) codes.update { it - id }
-        refresh()
-        return result
+        if (reply.toDeviceResult() == DeviceResult.WrongCode) codes.update { it - id }
+        return settle(reply) { device, changed -> if (device.id == changed.id) changed.toDevice(null) else device }
     }
 
-    override suspend fun reject(id: DeviceId): DeviceResult = change { link.request(DeviceMethods.Reject, DeviceIdPayload(id)) }
+    override suspend fun reject(id: DeviceId): DeviceResult = settle(link.request(DeviceMethods.Reject, DeviceIdPayload(id))) { device, _ ->
+        when {
+            device.id != id -> device
+            device.ask == DeviceAsk.MakeChanges -> device.copy(ask = null, code = null)
+            else -> null
+        }
+    }
 
     override suspend fun setAccess(id: DeviceId, access: DeviceAccess): DeviceResult =
-        change { link.request(DeviceMethods.SetAccess, DevicesSetAccessPayload(id, access)) }
+        settle(link.request(DeviceMethods.SetAccess, DevicesSetAccessPayload(id, access))) { device, changed ->
+            if (device.id == changed.id) changed.toDevice(null) else device
+        }
 
-    override suspend fun remove(id: DeviceId): DeviceResult = change { link.request(DeviceMethods.Revoke, DeviceIdPayload(id)) }
+    override suspend fun remove(id: DeviceId): DeviceResult =
+        settle(link.request(DeviceMethods.Revoke, DeviceIdPayload(id))) { device, _ -> device.takeIf { it.id != id } }
 
     override suspend fun createPairing(): PairingResult {
         val reply = link.request(DeviceMethods.CreatePairing, PairingCreatePayload(DeviceAccess.ViewOnly))
-        reply.okOrNull()?.let { return PairingResult.Ready(it.url, it.expiresAt) }
+        reply.okOrNull()?.let { return PairingResult.Ready(it.url) }
         return when (reply.errOrNull()?.code?.value) {
             "PAIRING_NOT_AUTHORIZED", "AUTH_NOT_APPROVED", "AUTH_REVOKED" -> PairingResult.NotAllowed
             "PAIRING_UNAVAILABLE", "AUTH_UNAVAILABLE", "REMOTE_POLICY_OFF" -> PairingResult.NoRoute
@@ -178,7 +191,16 @@ class DevicesRepository(private val link: HostLink, scope: CoroutineScope) : Dev
         }
     }
 
-    private suspend fun change(call: suspend () -> WsResult<*>): DeviceResult = call().toDeviceResult().also { refresh() }
+    /**
+     * Shows an accepted change at once and reads the list again behind it: after a change to this very
+     * phone the connection closes, so waiting for that read would keep the answer back.
+     */
+    private fun <R> settle(reply: WsResult<R>, change: (ComputerDevice, R) -> ComputerDevice?): DeviceResult {
+        val ok = reply.okOrNull()
+        if (ok != null) _state.update { if (it is DevicesState.Ready) DevicesState.Ready(it.devices.mapNotNull { device -> change(device, ok) }) else it }
+        scope.launch { refresh() }
+        return reply.toDeviceResult()
+    }
 
     private fun WsResult<*>.toDeviceResult(): DeviceResult {
         if (this is WsResult.Ok) return DeviceResult.Done
