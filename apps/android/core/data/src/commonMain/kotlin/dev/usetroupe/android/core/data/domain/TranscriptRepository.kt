@@ -170,9 +170,10 @@ class TranscriptRepository(
     /**
      * Opens [chatId]: cache, tail, then the live stream. Reopening an open chat returns its
      * existing model without a second subscribe (the socket allows one per session), and one of the
-     * [recent] chats returns without suspending.
+     * [recent] chats returns without suspending. With [hostAway] a chat this phone cached does not wait
+     * for the host either: it shows, and catches up when the host is back.
      */
-    suspend fun open(chatId: SessionId, agentId: AgentId? = null): StateFlow<TranscriptModel> {
+    suspend fun open(chatId: SessionId, agentId: AgentId? = null, hostAway: Boolean = false): StateFlow<TranscriptModel> {
         opened[chatId.value]?.let { return it.view }
         recent.remove(chatId.value)?.let { return reopen(chatId, it, agentId) }
 
@@ -195,6 +196,13 @@ class TranscriptRepository(
         entry.cachedCount = cached.size
         opened[chatId.value] = entry
 
+        if (hostAway && cached.isNotEmpty()) {
+            entry.job = scope.launch {
+                refresh(chatId, agentId)
+                subscribe(chatId, entry)
+            }
+            return entry.view
+        }
         refresh(chatId, agentId)
         subscribe(chatId, entry)
         return entry.view

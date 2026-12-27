@@ -58,6 +58,32 @@ class TranscriptRepositoryTest : PlatformTest() {
         }
 
     @Test
+    fun `a cached chat of a computer that is away shows without waiting for it`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val cache = FakeTranscriptCache()
+        cache.chats[chat.value] = cache.cachedChat(chat.value, lastSeq = 10, epoch = "e1")
+        cache.events[chat.value] = mutableListOf(
+            CachedEvent(10, WsCodec.encodeServerFrame(Fixtures.wire(Fixtures.MESSAGE_CHUNK)).toString()),
+        )
+        link.respond(WsRequestType.GetSessionPayloadTail, Fixtures.history(Fixtures.HISTORY_TAIL))
+        val back = link.hold(WsRequestType.GetSessionPayloadTail)
+        val repo = TranscriptRepository(link, "host-fixture", backgroundScope, cache, compute = UnconfinedTestDispatcher(testScheduler))
+
+        val opening = async { repo.open(chat, hostAway = true) }
+        runCurrent()
+
+        assertTrue(opening.isCompleted)
+        val view = opening.await()
+        assertEquals("chunk-1 t=0s", (view.value.items.single() as TranscriptItem.AssistantText).text)
+        assertEquals(0, link.subscribeCount)
+
+        back.complete(Unit)
+        runCurrent()
+        assertEquals(62L, view.value.lastSeq)
+        assertEquals(1, link.subscribeCount)
+    }
+
+    @Test
     fun `open fetches the tail then subscribes from its cursor and applies live events`() =
         runTest(UnconfinedTestDispatcher()) {
             val link = FakeHostLink()

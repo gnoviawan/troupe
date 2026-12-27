@@ -7,6 +7,11 @@ import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.net.ws.WorkspaceHttp
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
@@ -23,6 +28,7 @@ import kotlinx.coroutines.launch
  * - [chatDetails], [changes] and [answers] are for a chat list: what each chat asks and does, a
  *   project's uncommitted changes, and answering without opening the chat. Pins and the archive are in [chats].
  * - [settings] is what the app settings of every device say on this host.
+ * - `snapshots` keeps the chat list on this phone ([HostSnapshot]), so it is there before the host answers.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
@@ -40,6 +46,7 @@ class HostDomain(
     clock: () -> Long = ::epochMillis,
     idFactory: () -> String = ::randomUuid,
     handoff: HandoffBuilder = HandoffBuilder.DraftOnly,
+    snapshots: HostSnapshots? = null,
 ) {
     val projects: ProjectsRepository = ProjectsRepository(link, scope)
 
@@ -95,6 +102,25 @@ class HostDomain(
             transcript.liveEvents.collect { event -> picker.apply(event.event) }
         }
         scope.launch { chats.busyChats.collect(transcript::onHostActivity) }
+        if (snapshots != null) scope.launch { keepList(hostId, snapshots) }
+    }
+
+    private suspend fun keepList(hostId: String, snapshots: HostSnapshots) {
+        snapshots.load(hostId)?.let { kept ->
+            places.seed(kept.layout)
+            projects.seed(kept.projects)
+            chats.seed(kept.sessions)
+        }
+        combine(chats.index, projects.list, places.layout) { sessions, list, layout ->
+            if (sessions == null || list == null) null else HostSnapshot(sessions, list, layout)
+        }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .conflate()
+            .collect {
+                snapshots.save(hostId, it)
+                delay(HostSnapshots.SAVE_EVERY_MS)
+            }
     }
 
     /** Releases every open chat stream; the caller closes the connection itself. */

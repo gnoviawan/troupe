@@ -51,7 +51,7 @@ data class ProjectsState(
      * live PTY/session stay exactly as they are.
      */
     val activeProjectId: ProjectId? = null,
-    /** The `projects` watch has delivered its first full state. */
+    /** The projects are known, from the host or from what this phone kept. */
     val loaded: Boolean = false,
 ) {
     val activeProject: Project? get() = projects.firstOrNull { it.id == activeProjectId }
@@ -78,6 +78,16 @@ class ProjectsRepository(
     private val _state = MutableStateFlow(ProjectsState())
     val state: StateFlow<ProjectsState> = _state.asStateFlow()
 
+    private val _list = MutableStateFlow<ProjectList?>(null)
+
+    /** The list as the host gave it; null before it did. */
+    internal val list: StateFlow<ProjectList?> = _list.asStateFlow()
+
+    /** Shows what this phone kept of the list, unless the host was faster. */
+    internal fun seed(kept: ProjectList) {
+        if (!_state.value.loaded) onList(kept)
+    }
+
     init {
         scope.launch {
             link.watch(WsWatchName.Projects)
@@ -86,7 +96,10 @@ class ProjectsRepository(
                 }
                 .collect { update ->
                     when (update) {
-                        is WatchUpdate.Projects -> onList(update.list)
+                        is WatchUpdate.Projects -> {
+                            _list.value = update.list
+                            onList(update.list)
+                        }
                         is WatchUpdate.Malformed -> DataLog.warn("projects watch frame did not decode: ${update.reason}")
                         else -> Unit
                     }
