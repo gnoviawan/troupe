@@ -61,7 +61,7 @@ class DecisionRoomTest {
     /** [height] is what a person sees: the window is taller by the keyboard when that is open. */
     private data class Room(val width: Int, val height: Int, val text: Float, val keyboard: Boolean)
 
-    /** [buttons] must be whole in every room, by the words a screen reader says. */
+    /** [buttons] must be whole in every room, outside whatever scrolls, by the words a screen reader says. */
     private data class Ask(
         val name: String,
         val composer: ComposerUiState,
@@ -129,8 +129,9 @@ class DecisionRoomTest {
     private fun problems(): List<String> {
         val nodes = composeRule.onAllNodes(SemanticsMatcher("any") { true }).fetchSemanticsNodes().filter { it.layoutInfo.isPlaced }
         val tappable = nodes.filter { SemanticsActions.OnClick in it.config }
+        val pinned = tappable.filterNot { it.scrolls() }
         val wanted = (ask.buttons + "Add to chat" + "Cancel turn").mapNotNull { words ->
-            val button = tappable.firstOrNull { it.words().startsWith(words) }
+            val button = pinned.firstOrNull { it.words().startsWith(words) }
             when {
                 button == null -> "no \"$words\""
                 button.size.height < 36 || !button.whole() -> "\"$words\" is cut: ${button.place()}"
@@ -139,7 +140,7 @@ class DecisionRoomTest {
         }
         val input = nodes.firstOrNull { SemanticsActions.SetText in it.config && it.words() == "Message" }
         val field = if (input == null || input.size.height < 24 || !input.whole()) listOf("the input is cut: ${input?.place()}") else emptyList()
-        val others = tappable.filter { !it.scrolls() && !it.whole() }.map { "\"${it.words()}\" is cut: ${it.place()}" }
+        val others = pinned.filter { !it.whole() }.map { "\"${it.words()}\" is cut: ${it.place()}" }
         return (wanted + field + others).distinct()
     }
 

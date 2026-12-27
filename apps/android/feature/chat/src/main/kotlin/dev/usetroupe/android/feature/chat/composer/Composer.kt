@@ -294,7 +294,7 @@ private fun ComposerToolbar(
     trailing: @Composable () -> Unit,
 ) {
     Row(
-        Modifier.leastHeight(48.dp).fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
+        Modifier.leastHeight(60.dp).fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
