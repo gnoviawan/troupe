@@ -122,8 +122,11 @@ impl Chat {
     async fn send(&mut self, type_: &str, turn: Value, mut payload: Value) {
         self.seq += 1;
         payload["sessionId"] = json!(CHAT);
-        if !turn.is_null() {
-            payload["turnId"] = turn.clone();
+        // Without a name the key is absent, null or empty.
+        match (turn.is_null(), self.seq % 3) {
+            (true, 0) => {}
+            (true, 1) => payload["turnId"] = json!(""),
+            _ => payload["turnId"] = turn.clone(),
         }
         self.log.push((
             self.seq,
@@ -165,7 +168,10 @@ impl Chat {
                 (
                     record.seq,
                     record.type_,
-                    record.payload["turnId"].clone(),
+                    match &record.payload["turnId"] {
+                        Value::String(turn) if turn.is_empty() => Value::Null,
+                        turn => turn.clone(),
+                    },
                     record.payload["stopReason"].clone(),
                 )
             })
@@ -227,7 +233,7 @@ impl Chat {
                 self.send(
                     "tool_call",
                     Value::Null,
-                    json!({ "toolCallId": id, "title": "ls" }),
+                    json!({ "toolCall": { "toolCallId": id, "kind": "execute", "status": "completed" } }),
                 )
                 .await;
             }
@@ -264,6 +270,12 @@ impl Chat {
                     .flush_session(CHAT)
                     .await
                     .expect("its log is written");
+                // Ends the writer, which else goes on for as long as the tests run. What it saves
+                // of the chat is put back below.
+                self.host
+                    .finalize_session(CHAT, PersistedSessionStatus::Closed)
+                    .await
+                    .expect("its writer ends");
                 let (log, metadata) = (self.file(MESSAGES_FILE), self.file(METADATA_FILE));
                 fs::write(metadata, &self.saved[saved.index(self.saved.len())])
                     .expect("old metadata");
@@ -296,12 +308,16 @@ proptest! {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
         runtime.block_on(async {
             let mut chat = Chat::new().await;
-            for step in &steps {
-                chat.step(step).await?;
+            let mut result = Checked::Ok(());
+            for step in steps.iter().chain([&Step::Shutdown(1)]) {
+                result = chat.step(step).await;
+                if result.is_err() {
+                    break;
+                }
             }
-            chat.step(&Step::Shutdown(1)).await?;
-            chat.host.shutdown().await.expect("it ends");
-            Checked::Ok(())
+            // Also after a failure, for its writer.
+            let _ = chat.host.shutdown().await;
+            result
         })?;
     }
 }
