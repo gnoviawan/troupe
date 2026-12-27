@@ -30,6 +30,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonElement
 
 /** An install from the catalog, with the frames of `src/renderer/hooks/use-mcp-catalog-install.test.ts`. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -184,7 +185,7 @@ class ConnectorInstallTest : PlatformTest() {
                 """{"id":"id-1","type":"stdio","name":"files","command":"npx","args":["-y","@example/files@2.0.1"],"env":[{"name":"FILES_ROOT","value":"/srv/data"}],"enabled":true,
                     "catalog":{"source":"mcp-registry","name":"io.github.example/files","version":"2.0.1","kind":"package","index":0,"repositoryId":null,"launchDigest":"abc123"}}""",
             ),
-            approved.connector("id-1", emptySet())?.stored(),
+            approved.connector("id-1", emptySet())?.stored() as JsonElement?,
         )
         assertEquals("files-3", approved.connector("id-1", setOf("files", "files-2"))?.name)
         assertNull(approved.copy(secrets = emptyList()).connector("id-1", emptySet()), "a value the computer did not send is no entry")

@@ -1,6 +1,10 @@
+@file:OptIn(ExperimentalSerializationApi::class)
+
 package dev.usetroupe.android.core.model
 
 import kotlinx.serialization.DeserializationStrategy
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -354,9 +358,9 @@ sealed interface SessionEvent {
         val outcome: String,
         val name: String? = null,
         val serverId: String? = null,
-        val nextSteps: List<InstallNextStep> = emptyList(),
+        @EncodeDefault val nextSteps: List<InstallNextStep> = emptyList(),
         /** The new connector needs a sign-in before it works. */
-        val oauth: Boolean = false,
+        @EncodeDefault val oauth: Boolean = false,
     ) : SessionEvent {
         override val type: WsEventType get() = WsEventType.McpInstallResolved
     }
