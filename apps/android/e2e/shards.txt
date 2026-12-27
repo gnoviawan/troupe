@@ -81,4 +81,4 @@ one-composer 8 120
 send-feedback 8 420
 
 # shard 9 (R7)
-sent-attachments 9 150
+sent-attachments 9 80

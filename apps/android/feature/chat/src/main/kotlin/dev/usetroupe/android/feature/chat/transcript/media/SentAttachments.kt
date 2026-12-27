@@ -92,9 +92,11 @@ internal fun AttachmentPreviewHost(
         AboveHeader { MediaLightbox(media.items, media.index, onDismiss, onSave, onShare, motion) }
     }
     SheetHost(preview as? AttachmentPreview.Text) { shown ->
-        TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = shown.file.name) {
-            SelectionContainer(Modifier.padding(horizontal = 4.dp)) {
-                Text(shown.file.text, style = TroupeTheme.typography.code, color = TroupeTheme.colors.foreground)
+        AboveHeader {
+            TroupeMobileSheet(visible = true, onDismissRequest = onDismiss, title = shown.file.name) {
+                SelectionContainer(Modifier.padding(horizontal = 4.dp)) {
+                    Text(shown.file.text, style = TroupeTheme.typography.code, color = TroupeTheme.colors.foreground)
+                }
             }
         }
     }
@@ -153,13 +155,12 @@ private fun VisualTile(attachment: SentAttachment, lone: Boolean, place: String?
     val video = item.kind == ReplyMediaKind.Video
     val image = if (video) null else rememberMediaImage(item.url, if (lone) TILE_IMAGE_PX else SMALL_TILE_PX)
     val bitmap = if (video) rememberVideoInfo(item.url)?.poster else (image as? MediaImageState.Ready)?.bitmap
-    val broken = image == MediaImageState.Failed
-    if (broken && lone) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
+    if (image == MediaImageState.Failed) return FileCard(attachment.name, "image/*", onClick = null, onLongPress = null)
     Box(
         (if (lone) Modifier.widthIn(max = LoneWidth).fillMaxWidth().aspectRatio(rememberAspect(bitmap)) else Modifier.size(TileSize))
             .clip(TileShape)
             .background(TroupeTheme.colors.muted)
-            .then(if (broken) Modifier else Modifier.opens(if (video) "Open video" else "Open image", Role.Image, onClick, onLongPress))
+            .opens(if (video) "Open video" else "Open image", Role.Image, onClick, onLongPress)
             .semantics { contentDescription = listOfNotNull(if (video) "Video: ${attachment.name}" else attachment.name, place).joinToString(", ") },
         contentAlignment = Alignment.Center,
     ) {

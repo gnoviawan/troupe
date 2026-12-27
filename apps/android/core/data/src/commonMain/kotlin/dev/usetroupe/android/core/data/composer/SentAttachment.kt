@@ -78,22 +78,26 @@ fun editableAttachments(messageId: String, blocks: List<ContentBlock>): List<Pen
     attachmentBlocks(blocks).mapIndexed { index, block -> editable("sent:$messageId:$index", block) }
 
 private fun editable(id: String, block: ContentBlock): PendingAttachment {
-    val shown = attachmentOf(block)
-    if (block is ContentBlock.Image && shown is SentAttachment.Image && block.data.isNotEmpty()) {
-        return PendingAttachment.Image(id, shown.name, block.mimeType, block.data)
+    val name = attachmentOf(block).name
+    val mimeType = when (block) {
+        is ContentBlock.Image -> block.mimeType
+        is ContentBlock.Audio -> block.mimeType
+        is ContentBlock.ResourceLink -> block.mimeType
+        is ContentBlock.Resource -> block.resource.string("mimeType")
+        is ContentBlock.Text, is ContentBlock.Unknown -> null
+    } ?: guessMimeType(name)
+    val picked = when (block) {
+        is ContentBlock.Image -> PendingAttachment.Image(id, name, mimeType, block.data)
+        is ContentBlock.Resource -> block.resource.string("text")?.let { PendingAttachment.TextFile(id, name, mimeType, it) }
+        else -> null
     }
-    if (block is ContentBlock.Resource) {
-        // The whole text, not the part a message shows.
-        block.resource.string("text")?.let { text ->
-            return PendingAttachment.TextFile(id, shown.name, block.resource.string("mimeType") ?: guessMimeType(shown.name), text)
-        }
-    }
-    return PendingAttachment.Kept(id, shown.name, (shown as? SentAttachment.File)?.mimeType ?: "application/octet-stream", block)
+    // A block another app wrote can hold more than a pick does, such as the file's own address.
+    return picked?.takeIf { attachmentBlock(it) == block } ?: PendingAttachment.Kept(id, name, mimeType, block)
 }
 
 /** A draft's attachment as its message will show it, under the name only this phone knows. */
 fun PendingAttachment.sent(): SentAttachment = when (this) {
-    is PendingAttachment.Image -> SentAttachment.Image(name, SentMedia.bytes(mimeType, data))
+    is PendingAttachment.Image -> show(BlockSource("image", name, mimeType, base64 = data), Kind.Image)
     is PendingAttachment.TextFile -> SentAttachment.TextFile(name, shownText(text))
     is PendingAttachment.Kept -> attachmentOf(block)
 }

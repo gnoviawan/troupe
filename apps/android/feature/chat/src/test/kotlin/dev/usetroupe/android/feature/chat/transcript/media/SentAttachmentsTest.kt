@@ -6,8 +6,13 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
@@ -15,6 +20,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
@@ -24,11 +30,14 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.data.composer.PromptToken
 import dev.usetroupe.android.core.data.composer.SentAttachment
 import dev.usetroupe.android.core.data.composer.SentMedia
+import dev.usetroupe.android.core.data.composer.editableAttachments
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.model.ContentBlock
 import dev.usetroupe.android.feature.chat.composer.ComposerScreen
 import dev.usetroupe.android.feature.chat.composer.MenuFakes
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
@@ -36,7 +45,9 @@ import dev.usetroupe.android.feature.chat.composer.reduce
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.TranscriptFakes
+import dev.usetroupe.android.feature.chat.transcript.TranscriptOverlayBox
 import dev.usetroupe.android.feature.chat.transcript.TranscriptRow
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -125,6 +136,48 @@ class SentAttachmentsTest {
     }
 
     @Test
+    fun aBrokenPhotoAmongOthersIsItsFileCard() {
+        chat(sent("Compare these", wide, broken, sky), reply)
+        composeRule.onNodeWithContentDescription("File beach.heic, HEIC").assertExists()
+        composeRule.onNodeWithContentDescription("Image, 3 of 3").assertExists()
+        capture("one-broken-dark")
+    }
+
+    @Test
+    fun aTextFileCoversTheChatsHeader() {
+        var left = false
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                TranscriptOverlayBox(Modifier.background(TroupeTheme.colors.terminalBg)) {
+                    Column(Modifier.fillMaxSize()) {
+                        Text(
+                            "Back to chats",
+                            style = TroupeTheme.typography.row,
+                            color = TroupeTheme.colors.foreground,
+                            modifier = Modifier.fillMaxWidth().clickable { left = true }.padding(20.dp),
+                        )
+                        Box(Modifier.weight(1f)) {
+                            ChatTranscriptScreen(
+                                state = ChatTranscriptUiState(rows = listOf(sent("Why this error", log), reply), hero = TranscriptFakes.MarkdownCode.hero),
+                                onEvent = {},
+                                composer = {},
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("File console-log.txt, TXT").performClick()
+        composeRule.onNodeWithText("TypeError: token is undefined", substring = true).assertExists()
+        capture("open-text-over-header-dark")
+
+        composeRule.onNodeWithText("Back to chats").performTouchInput { click() }
+        composeRule.waitForIdle()
+        assertFalse("the header is out of reach", left)
+        composeRule.onNodeWithText("TypeError: token is undefined", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun chipsStandInTheWords() {
         val words = "Use ${PromptToken.Skill("bmad-build").raw} then ${PromptToken.Command("review").raw} on ${PromptToken.File("login.ts", "/w/login.ts").raw} with " +
             "${PromptToken.Tool("browser").raw}, see ${PromptToken.Conversation("Fix the login test", "s1").raw} and ${PromptToken.Context("waitForSession()", "ts").raw}"
@@ -191,6 +244,22 @@ class SentAttachmentsTest {
         composeRule.onNodeWithContentDescription("File console-log.txt").performClick()
         composeRule.onNodeWithText("TypeError: token is undefined").assertExists()
         capture("composer-text-dark")
+    }
+
+    @Test
+    fun aVideoBackForAnEditOpens() {
+        val clip = ContentBlock.ResourceLink(uri = "https://example.test/clip.mp4", name = "clip.mp4", mimeType = "video/mp4")
+        val draft = MenuFakes.attachments.draft.copy(attachments = editableAttachments("t1", listOf(clip)))
+        val state = mutableStateOf(MenuFakes.attachments.copy(draft = draft))
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                CompositionLocalProvider(LocalMediaLoader provides loader) {
+                    ComposerScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) })
+                }
+            }
+        }
+        composeRule.onNodeWithContentDescription("File clip.mp4").performClick()
+        composeRule.onNodeWithContentDescription("Close").assertExists()
     }
 
     @Test

@@ -370,8 +370,8 @@ private fun AttachmentChip(attachment: PendingAttachment, enabled: Boolean, onOp
         Box(Modifier.padding(top = 20.dp, end = 28.dp)) {
             when (val sent = remember(attachment) { attachment.sent() }) {
                 is SentAttachment.Image -> PhotoChip(attachment.name, sent.media.url, onOpen)
-                is SentAttachment.TextFile -> FileChip(attachment.name, sizeLabel((attachment as? PendingAttachment.TextFile)?.text ?: sent.text), onOpen)
-                else -> FileChip(attachment.name, fileKind(attachment.name, attachment.mimeType), onOpen = null)
+                is SentAttachment.TextFile, is SentAttachment.Video -> FileChip(attachment.name, detailOf(attachment), onOpen)
+                is SentAttachment.Audio, is SentAttachment.File -> FileChip(attachment.name, detailOf(attachment), onOpen = null)
             }
         }
         Box(
@@ -424,7 +424,8 @@ private fun FileChip(name: String, detail: String, onOpen: (() -> Unit)?) = Atta
         .then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = "Open file", onClick = onOpen)),
 )
 
-private fun sizeLabel(text: String): String = sizeLabel(text.encodeToByteArray().size)
+private fun detailOf(attachment: PendingAttachment): String =
+    if (attachment is PendingAttachment.TextFile) sizeLabel(attachment.text.encodeToByteArray().size) else fileKind(attachment.name, attachment.mimeType)
 
 /** A chip's size line (chat v2 A5 "212 KB"): bytes under 1 KB, else whole KB. */
 internal fun sizeLabel(bytes: Int): String = if (bytes < 1024) "$bytes B" else "${(bytes + 512) / 1024} KB"

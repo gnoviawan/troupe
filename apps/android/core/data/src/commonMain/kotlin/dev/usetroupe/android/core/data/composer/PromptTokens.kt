@@ -270,9 +270,10 @@ internal fun decodeNote(inner: String): PromptToken.Note? {
 
 internal const val CONTEXT_LABEL_SUFFIX = " (selected from the conversation):"
 
+/** No pill holds another's opening, so a run of openings that never close is read once. */
 internal val ANY_TOKEN = Regex(
     "[\uE000\uE002\uE004\uE006\uE008\uE00A\uE00C\uE00E\uE010]" +
-        "[^\uE001\uE003\uE005\uE007\uE009\uE00B\uE00D\uE00F\uE011]*" +
+        "[^\uE000-\uE011]*" +
         "[\uE001\uE003\uE005\uE007\uE009\uE00B\uE00D\uE00F\uE011]",
 )
 private val TYPED_MARKER = Regex("""(\\*)\[Context (\d+)\]""")

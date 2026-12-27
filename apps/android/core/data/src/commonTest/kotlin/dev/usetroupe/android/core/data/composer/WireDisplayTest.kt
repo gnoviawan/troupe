@@ -104,6 +104,8 @@ class WireDisplayTest {
             "run ${skill("Café-review")}",
             display("# Agent Skills\n\nCafé-review: /skills/cafe/SKILL.md\n\n---\n\nrun (Café-review)"),
         )
+        val deseret = "\uD801\uDC00-review"
+        assertEquals("run ${skill(deseret)}", display("# Agent Skills\n\n$deseret: /skills/x/SKILL.md\n\n---\n\nrun ($deseret)"))
     }
 
     @Test
@@ -180,6 +182,13 @@ class WireDisplayTest {
     @Test
     fun `a long run of backslashes is read once`() {
         val wire = "\\".repeat(60_000) + " then (selected from the conversation):"
+        val took = measureTime { assertEquals(wire, display(wire)) }
+        assertTrue(took < 5.seconds, "took $took")
+    }
+
+    @Test
+    fun `a long run of openings that never close is read once`() {
+        val wire = "\uE000".repeat(60_000)
         val took = measureTime { assertEquals(wire, display(wire)) }
         assertTrue(took < 5.seconds, "took $took")
     }

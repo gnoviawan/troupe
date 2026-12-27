@@ -119,6 +119,33 @@ class SentAttachmentTest {
     }
 
     @Test
+    fun `an edit keeps the address and the notes another app gave a file`() {
+        val meta = buildJsonObject { put("origin", "desktop") }
+        val log = ContentBlock.Resource(
+            buildJsonObject {
+                put("uri", "file:///w/a.log")
+                put("mimeType", "text/plain")
+                put("text", "boom")
+            },
+            meta = meta,
+        )
+        val shot = ContentBlock.Image(data = "aGk=", mimeType = "image/png", uri = "file:///w/shot.png", annotations = meta)
+        val blocks = listOf(ContentBlock.Text("look"), log, shot)
+        val again = editableAttachments("turn:t1", blocks)
+        assertEquals(blocks, ready(composePrompt("look", again)).blocks!!.wire)
+        assertEquals(sentAttachments(blocks), again.map { it.sent() })
+    }
+
+    @Test
+    fun `a photo stored as a data address shows in the composer as it does in the message`() {
+        val blocks = listOf(ContentBlock.Image(data = "data:image/png;base64,aGk=", mimeType = "image/png"))
+        val again = editableAttachments("turn:t1", blocks)
+        assertEquals("data:image/png;base64,aGk=", (again.single().sent() as SentAttachment.Image).media.url)
+        assertEquals(sentAttachments(blocks), again.map { it.sent() })
+        assertEquals(blocks, ready(composePrompt("", again)).blocks!!.wire)
+    }
+
+    @Test
     fun `a message without words is named after what it carries`() {
         val image = SentAttachment.Image("Image", SentMedia.bytes("image/png", "AA"))
         val file = SentAttachment.File("a.pdf", null)

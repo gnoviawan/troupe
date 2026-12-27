@@ -72,12 +72,13 @@ private const val SKILLS_SEPARATOR = "\n\n---\n\n"
 
 private class SkillFraming(val display: String, val paths: Map<String, String>)
 
-/** `[\p{L}\p{N}\p{M}_.-]`: a skill name's characters. */
+/** `[\p{L}\p{N}\p{M}_.-]`: a skill name's characters. A letter past the BMP is a surrogate pair, and any pair passes. */
 private fun Char.isSkillNameChar(): Boolean = when (category) {
     CharCategory.UPPERCASE_LETTER, CharCategory.LOWERCASE_LETTER, CharCategory.TITLECASE_LETTER,
     CharCategory.MODIFIER_LETTER, CharCategory.OTHER_LETTER,
     CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK,
     CharCategory.DECIMAL_DIGIT_NUMBER, CharCategory.LETTER_NUMBER, CharCategory.OTHER_NUMBER,
+    CharCategory.SURROGATE,
     -> true
     else -> this == '_' || this == '.' || this == '-'
 }
