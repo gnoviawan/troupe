@@ -197,7 +197,7 @@ export const sessionScenarios: Scenario[] = [
     steps: [watermark(4), closed()]
   },
   {
-    name: 'session_closed_in_error_drops_the_transcript_an_open_tab_shows',
+    name: 'session_closed_in_error_keeps_the_transcript_an_open_tab_shows',
     context: { openChatTabs: [S] },
     initial: twoSessions({ status: 'error', lastError: 'crashed' }),
     steps: [closed()]

@@ -361,6 +361,7 @@ export function AgentChatPanel({
     session,
     hasHistoryEntry,
     hasDiscoveredReopenContext: discoveredReopenContext != null,
+    isAgentGone: agentRetired,
     isOpeningHistory,
     isRestoringChat,
     isLaunchingSession,
@@ -463,7 +464,7 @@ export function AgentChatPanel({
     [sendQueuedPromptNow, sessionId]
   )
 
-  // A send into a cleanly stopped chat starts the resume FIRST: the open marks
+  // A send into a cleanly stopped or crashed chat starts the resume FIRST: the open marks
   // `openingHistoryIds` synchronously, so `runPromptTurn` queues the prompt
   // and the open dispatches it once the agent is back.
   // An empty chat's first send applies its context-row pick (another folder

@@ -312,6 +312,54 @@ fn a_send_into_a_stopped_chat_resumes_it_and_queues_the_prompt() {
     assert!(rt.state.draft(&host).is_none_or(|d| d.edit.text.is_empty()), "the draft went");
 }
 
+/// #3570: the prompt used to go to the dead agent, which refused it as unknown.
+/// A chat whose agent crashed, with its tab open.
+fn crashed_chat() -> Runtime<State> {
+    let mut rt = stopped_chat();
+    set(&mut rt, |s| {
+        let acp = &mut s.session.chat.acp;
+        acp.agent_status.insert("agent-1".into(), json!("error"));
+        acp.sessions.get_mut("chat-1").expect("the chat").status = SessionStatus::Error;
+        // The restore a crash itself starts is over; only the send counts.
+        s.session.chat.requested.insert("chat-1".into());
+    });
+    rt
+}
+
+#[test]
+fn a_failed_reopen_of_a_crashed_chat_keeps_the_prompt_queued_for_the_next_send() {
+    let mut rt = crashed_chat();
+    let host = Host::Chat("chat-1".into());
+    let send = |rt: &mut Runtime<State>, text: &str| {
+        set(rt, |s| {
+            s.draft_mut(&host).edit = rune::TextEdit::new(text).rich();
+            s.composer_send(&host);
+        })
+    };
+    send(&mut rt, "hello");
+    let call = read_of(&rt.state, "chat-1").expect("the send reads the history");
+    reply(&mut rt, call, Err(WsError { code: "internal".into(), message: "store down".into(), details: None }));
+    let queued = |rt: &Runtime<State>| rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len);
+    assert!(!rt.state.session.chat.acp.history_opening("chat-1"), "the open is over");
+    assert_eq!(queued(&rt), Some(1), "the prompt does not go to the dead agent");
+    let toasts: Vec<String> = rt.state.toasts.visible().iter().map(|t| t.title.clone()).collect();
+    assert!(toasts.iter().any(|m| m == crate::chat_restore::CRASH_RESUME_FAILED_QUEUED), "{toasts:?}");
+    send(&mut rt, "again");
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "the next send tries again");
+    assert_eq!(queued(&rt), Some(2));
+}
+
+#[test]
+fn a_send_into_a_crashed_chat_resumes_it_and_queues_the_prompt() {
+    let mut rt = crashed_chat();
+    let host = Host::Chat("chat-1".into());
+    type_into(&mut rt, "hello");
+    assert!(!rt.state.session.chat.acp.history_opening("chat-1"), "typing alone starts nothing");
+    set(&mut rt, |s| s.composer_send(&host));
+    assert!(rt.state.session.chat.acp.history_opening("chat-1"), "the send reopens the chat");
+    assert_eq!(rt.state.session.chat.acp.prompt_queues.get("chat-1").map(Vec::len), Some(1), "the prompt waits for the agent");
+}
+
 #[test]
 fn a_failed_automatic_resume_brings_back_resume_chat_and_says_the_message_is_queued() {
     let mut rt = stopped_chat();
