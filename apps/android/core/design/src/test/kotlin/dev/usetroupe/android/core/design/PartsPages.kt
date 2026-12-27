@@ -302,6 +302,7 @@ private fun ScopePage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colo
                 name,
                 subtitle = state,
                 leading = { RowTile { Text(name.take(1).uppercase(), style = TroupeTheme.typography.control, color = colors.secondaryForeground) } },
+                selected = false,
                 onClick = {},
             )
         }
@@ -311,7 +312,7 @@ private fun ScopePage() = Box(Modifier.fillMaxSize().background(TroupeTheme.colo
             "Inbox",
             {},
             "View",
-            Modifier.padding(start = 20.dp, top = 4.dp, end = 20.dp),
+            Modifier.padding(start = TroupeLayout.SheetInset, top = 4.dp, end = TroupeLayout.SheetInset),
         )
     }
 }

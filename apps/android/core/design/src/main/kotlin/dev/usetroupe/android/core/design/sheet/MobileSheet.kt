@@ -87,6 +87,7 @@ import dev.usetroupe.android.core.design.TroupeIcons
 import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.hairlineTop
 import dev.usetroupe.android.core.design.inertWhile
 import dev.usetroupe.android.core.design.mirrorInRtl
 import dev.usetroupe.android.core.design.softEnd
@@ -126,7 +127,8 @@ private const val SUBVIEW_BENEATH_SHIFT = 0.3f
  *
  * @param title the title of the view on top; it cross-fades when it changes
  * @param bodyPadding zero for rows that fill edge to edge: they bring their own 24dp ([LocalTextEdge])
- * @param footer stays under the part that scrolls, for the button of the view; use a `ButtonRow`
+ * @param footer stays on the screen under the part that scrolls, below a divider: the buttons that decide
+ *   something. Use a `ButtonRow`. It keeps clear of the navigation bar
  * @param content the body of the view [route] (`null` is the root); it scrolls
  */
 @Composable
@@ -399,7 +401,7 @@ private fun SheetViews(
                 }
             }
             if (footer != null) {
-                Box(Modifier.fillMaxWidth().padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
+                Box(Modifier.fillMaxWidth().hairlineTop(colors.border).padding(start = 20.dp, top = 10.dp, end = 20.dp, bottom = bottomPadding)) {
                     OverlayContent { footer(route) }
                 }
             }

@@ -24,12 +24,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.dp
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.core.design.sheet.TroupeMobileSheet
@@ -281,6 +283,27 @@ class SheetMotionTest {
         composeRule.waitForIdle()
         assertFalse(open.value)
         assertEquals(null, place(null))
+    }
+
+    @Test
+    fun theButtonsOfASheetStayOnTheScreenUnderALongBody() {
+        composeRule.setContent {
+            TroupeTheme(dark = true, reducedMotion = true) {
+                Box(Modifier.fillMaxSize().testTag("screen")) {
+                    TroupeMobileSheet(
+                        visible = true,
+                        onDismissRequest = {},
+                        title = "Run this command?",
+                        footer = { Box(Modifier.fillMaxWidth().height(100.dp).testTag("buttons")) },
+                    ) { Box(Modifier.fillMaxWidth().height(3000.dp).testTag("body")) }
+                }
+            }
+        }
+        val buttons = composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot()
+        assertTrue(buttons.bottom <= composeRule.onNodeWithTag("screen").getUnclippedBoundsInRoot().bottom)
+        composeRule.onNodeWithTag("body").performTouchInput { swipeUp() }
+        composeRule.waitForIdle()
+        assertEquals(buttons, composeRule.onNodeWithTag("buttons").getUnclippedBoundsInRoot())
     }
 
     @Test
