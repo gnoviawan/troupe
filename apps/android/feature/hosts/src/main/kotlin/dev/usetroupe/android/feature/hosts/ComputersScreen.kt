@@ -85,7 +85,13 @@ private val CardShape = RoundedCornerShape(16.dp)
  * remove and the log share one reducer.
  */
 @Composable
-fun ComputersScreen(state: HostPickerUiState, onBack: () -> Unit, onEvent: (HostPickerEvent) -> Unit) {
+fun ComputersScreen(
+    state: HostPickerUiState,
+    onBack: () -> Unit,
+    /** Choices of this phone for every computer, under the list. */
+    thisPhone: @Composable () -> Unit = {},
+    onEvent: (HostPickerEvent) -> Unit,
+) {
     val colors = TroupeTheme.colors
     val insets = WindowInsets.safeDrawing.asPaddingValues()
     Box(Modifier.fillMaxSize().background(colors.background)) {
