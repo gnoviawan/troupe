@@ -133,7 +133,7 @@ onFlowComplete:
 - tapOn: "Message"
 - eraseText: 30
 # Closes the keyboard, whose own key is called Back too.
-- pressKey: back
+- hideKeyboard
 - runFlow: common/home.yaml
 - tapOn: "alpha-app, \\d+ chats?"
 - extendedWaitUntil:

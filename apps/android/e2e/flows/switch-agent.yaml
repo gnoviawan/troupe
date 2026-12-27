@@ -24,6 +24,8 @@ appId: ${APP_ID}
     file: common/send.yaml
     env:
       PROMPT: "[REPLY:40] S2 after switch"
+# The chat goes on in the same page, so the keyboard is still up over the reply.
+- hideKeyboard
 # The second agent answers the handoff. Its reply quotes the prompt it got, which the transcript
 # draws as markdown paragraphs: the handoff header, the preamble naming the first agent, the
 # summary, a rule, then the draft. So the header and the preamble each get their own node.
