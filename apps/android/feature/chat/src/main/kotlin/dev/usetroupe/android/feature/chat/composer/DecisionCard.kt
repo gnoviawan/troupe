@@ -26,12 +26,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.ceil
 
 /** The most a card over the input shows of the part that scrolls. */
 internal val CardBodyMax = 264.dp
@@ -71,7 +72,7 @@ private class DecisionCardPolicy(private val bodyMax: Dp) : MultiContentMeasureP
     private val Density.buttonGap get() = 12.dp.roundToPx()
 
     /** A line of text in its well. */
-    private val Density.leastBody get() = 20.sp.roundToPx() + 20.dp.roundToPx()
+    private val Density.leastBody get() = lineOf(TextStyle(fontSize = 14.sp, lineHeight = 20.sp)) + 20.dp.roundToPx()
 
     override fun MeasureScope.measure(measurables: List<List<Measurable>>, constraints: Constraints): MeasureResult {
         val width = constraints.maxWidth
@@ -168,15 +169,22 @@ internal fun Modifier.cardScroll(state: ScrollState = rememberScrollState()): Mo
 
 /**
  * How low this part can go when a column asks its children for their least height ([dp] plus one
- * [line] of text): it scrolls, or its height is known. Without this a scrolling part asks for all of it.
+ * line of [text]): it scrolls, or its height is known. Without this a scrolling part asks for all of it.
  */
-internal fun Modifier.leastHeight(dp: Dp = 0.dp, line: TextUnit = 0.sp): Modifier = this then LeastHeight(dp, line)
+internal fun Modifier.leastHeight(dp: Dp = 0.dp, text: TextStyle? = null): Modifier = this then LeastHeight(dp, text)
 
-private data class LeastHeight(val dp: Dp, val line: TextUnit) : LayoutModifier {
+private data class LeastHeight(val dp: Dp, val text: TextStyle?) : LayoutModifier {
     override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
         val placeable = measurable.measure(constraints)
         return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
 
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int = dp.roundToPx() + line.roundToPx()
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int =
+        dp.roundToPx() + (text?.let { lineOf(it) } ?: 0)
 }
+
+/**
+ * The height of one line of [style]. Large text grows small letters more than big ones, and a line grows
+ * with its letters, so its `sp` on its own comes out too low.
+ */
+internal fun Density.lineOf(style: TextStyle): Int = ceil(style.fontSize.toPx() * (style.lineHeight.value / style.fontSize.value)).toInt()

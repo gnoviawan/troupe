@@ -264,16 +264,17 @@ private fun ColumnScope.DictatedWords(listening: VoicePhase.Listening) {
     val colors = TroupeTheme.colors
     val scroll = rememberScrollState()
     LaunchedEffect(scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    val style = TroupeTheme.typography.field.copy(lineHeight = 26.sp)
     Text(
         buildAnnotatedString {
             append(listening.words)
             addStyle(SpanStyle(color = colors.mutedForeground), listening.text.length.coerceAtMost(length), length)
         },
-        style = TroupeTheme.typography.field.copy(lineHeight = 26.sp),
+        style = style,
         color = colors.foreground,
         modifier = Modifier
             .weight(1f, fill = false)
-            .leastHeight(13.dp, 26.sp)
+            .leastHeight(13.dp, style)
             .fillMaxWidth()
             .padding(start = 16.dp, end = 14.dp, top = 13.dp)
             .heightIn(max = 120.dp)

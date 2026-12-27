@@ -145,14 +145,15 @@ private fun TurnErrorCard(notice: ComposerNotice.TurnError, agentName: String, o
                 iconSize = 14.dp,
             )
         }
+        val reason = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
         Text(
             notice.message,
-            style = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp),
+            style = reason,
             color = colors.secondaryForeground,
             modifier = Modifier
                 .padding(end = 8.dp, bottom = 10.dp)
                 .weight(1f, fill = false)
-                .leastHeight(line = 20.sp)
+                .leastHeight(text = reason)
                 .heightIn(max = CardBodyMax)
                 .cardScroll(),
         )

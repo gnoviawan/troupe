@@ -115,7 +115,8 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
     val type = TroupeTheme.typography
     val quiet = type.row.copy(fontSize = 14.sp, lineHeight = 20.sp)
     val browser = request.tool == DecisionTool.Browser
-    val commandMax = with(LocalDensity.current) { (19.sp * COMMAND_LINES).toDp() } + 20.dp
+    val code = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp)
+    val commandMax = with(LocalDensity.current) { (lineOf(code) * COMMAND_LINES).toDp() } + 20.dp
     DecisionCard(
         tag = "decision-card",
         bodyMax = if (browser) CardBodyMax else commandMax,
@@ -162,7 +163,7 @@ internal fun PermissionPrompt(request: PermissionRequest, onEvent: (ComposerEven
         } else {
             Text(
                 request.toolTitle,
-                style = type.code.copy(fontSize = 13.sp, lineHeight = 19.sp),
+                style = code,
                 color = colors.secondaryForeground,
                 modifier = Modifier
                     .fillMaxWidth()

@@ -121,7 +121,7 @@ internal fun Composer(
                 onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
                 focusRequester = focusRequester,
                 // The toolbar is placed first; a long draft scrolls in what is left, down to one line.
-                modifier = Modifier.weight(1f, fill = false).leastHeight(15.dp, 26.sp),
+                modifier = Modifier.weight(1f, fill = false).leastHeight(15.dp, TroupeTheme.typography.field.copy(lineHeight = 26.sp)),
             )
             ComposerToolbar(onAdd = { onEvent(ComposerCardEvent.OpenAdd) }, picker = state.picker, onPicker = onPicker) {
                 if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
