@@ -28,6 +28,8 @@ data class Notice(
     /** The waiting request [buttons] answer. */
     val requestId: String? = null,
     val buttons: List<NoticeButton> = emptyList(),
+    /** Its text still changes. No button then: one that moves in under a thumb answers the wrong thing. */
+    val unsettled: Boolean = false,
 )
 
 /** What this phone knows about the computer a message came from. */
@@ -56,10 +58,15 @@ object NoticeText {
 
 /** Turns a push message into the notification to show, or null when the person did not ask for it. */
 object NoticeMapper {
-    fun map(message: PushPayload, context: NoticeContext, end: TurnEnd? = null): Notice? {
+    /** The person wants to read the command, and the message has none: an older Troupe leaves it out. */
+    fun lacksCommand(message: PushPayload, choices: NotificationChoices): Boolean =
+        message.kind == PushKind.PermissionNeeded && choices.needsYou && choices.showCommand && commandIn(message) == null
+
+    /** [request] is the waiting request's own title, for a message that [lacksCommand]. */
+    fun map(message: PushPayload, context: NoticeContext, end: TurnEnd? = null, request: String? = null): Notice? {
         val choices = context.choices
         return when (message.kind) {
-            PushKind.PermissionNeeded -> if (choices.needsYou) approval(message, context) else null
+            PushKind.PermissionNeeded -> if (choices.needsYou) approval(message, context, request) else null
             PushKind.QuestionWaiting -> if (choices.needsYou) notice(message, context, NoticeChannel.NeedsYou, NoticeText.NEEDS_ANSWER) else null
             PushKind.TurnFinished -> ended(message, context, end)
             PushKind.DevicePaired -> if (choices.needsYou) device(message, context, NoticeText.DEVICE_PAIRED) else null
@@ -69,8 +76,17 @@ object NoticeMapper {
         }
     }
 
-    private fun approval(message: PushPayload, context: NoticeContext): Notice {
-        val command = message.body.substringAfter(APPROVAL_PREFIX, "").ifBlank { null }
+    private fun commandIn(message: PushPayload): String? = message.body.substringAfter(APPROVAL_PREFIX, "").ifBlank { null }
+
+    /** One line of at most [COMMAND_MAX] characters, as the host cuts it (`push/payload.rs`, `sanitize_title`). */
+    private fun oneLine(title: String): String? {
+        val line = title.map { if (it.isISOControl()) ' ' else it }.joinToString("").trim().replace(SPACES, " ").ifEmpty { return null }
+        if (line.codePointCount(0, line.length) <= COMMAND_MAX) return line
+        return line.substring(0, line.offsetByCodePoints(0, COMMAND_MAX - 1)) + CUT
+    }
+
+    private fun approval(message: PushPayload, context: NoticeContext, request: String?): Notice {
+        val command = commandIn(message) ?: request?.let(::oneLine)
         val shown = command?.takeIf { context.choices.showCommand }
         val base = notice(message, context, NoticeChannel.NeedsYou, shown?.let(NoticeText::wantsTo) ?: NoticeText.NEEDS_APPROVAL)
         val answerable = context.choices.answerButtons && context.canAskToUnlock &&
@@ -118,4 +134,6 @@ object NoticeMapper {
     /** A browser permission of the computer itself, not an agent's request. */
     private const val HOST_TICKET = "host:"
     private const val CUT = "…"
+    private const val COMMAND_MAX = 120
+    private val SPACES = Regex("[\\s\\p{Z}]+")
 }

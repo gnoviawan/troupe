@@ -45,6 +45,21 @@ class NoticeMapperTest {
     }
 
     @Test
+    fun aCommandReadFromTheChatIsOneLineAndNeverHalfAllowed() {
+        val all = everything.copy(answerButtons = true, showCommand = true)
+        fun read(title: String) = NoticeMapper.map(approval("Approval needed"), NoticeContext(all, "Studio"), request = title)
+        assertEquals("Needs you to allow: cd app && npm test", read("cd app &&\n\t npm  test\n")?.text)
+        assertEquals("Needs you. Wants your approval.", read(" \n ")?.text)
+
+        val whole = read("x".repeat(120))
+        assertEquals("Needs you to allow: " + "x".repeat(120), whole?.text)
+        assertEquals(listOf(NoticeButton.AllowOnce, NoticeButton.Reject), whole?.buttons)
+        val cut = read("x".repeat(121))
+        assertEquals("Needs you to allow: " + "x".repeat(119) + "…", cut?.text)
+        assertEquals(listOf(NoticeButton.Reject), cut?.buttons)
+    }
+
+    @Test
     fun noButtonsWhenAndroidCannotAskForTheUnlockOrTheComputerItselfAsks() {
         val all = everything.copy(answerButtons = true, showCommand = true)
         assertEquals(emptyList<NoticeButton>(), map(approval(), all, unlock = false)?.buttons)

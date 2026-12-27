@@ -372,6 +372,41 @@ class PushNotificationsTest {
         assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
     }
 
+    private fun slowComputer(scope: TestScope, readMs: Long = 3_000) = World(scope, needsYou.copy(showCommand = true, answerButtons = true)).apply {
+        studio.waiting = listOf(waitingRequest("npm test -- auth"))
+        studio.readMs = readMs
+        receive("permission-needed", body = "Approval needed")
+    }
+
+    @Test
+    fun aSlowComputerDoesNotHoldTheSoundBack() = runTest(main.dispatcher) {
+        val w = slowComputer(this)
+        advanceTimeBy(1_000)
+        val first = w.board.standing.values.single()
+        assertEquals("Needs you. Wants your approval." to emptyList<NoticeButton>(), first.text to first.buttons)
+        assertTrue("no button may change under a thumb", first.unsettled)
+
+        advanceTimeBy(3_000)
+        assertEquals("Needs you to allow: npm test -- auth" to listOf(NoticeButton.AllowOnce, NoticeButton.Reject), shown(w))
+        assertEquals("one sound", 1, w.board.loud)
+    }
+
+    @Test
+    fun aNotificationSwipedAwayMeanwhileStaysAway() = runTest(main.dispatcher) {
+        val w = slowComputer(this)
+        advanceTimeBy(1_000)
+        w.board.clear(ChatPlace(HOST_A, "c2"))
+        advanceTimeBy(3_000)
+        assertEquals(0, w.board.standing.size)
+    }
+
+    @Test
+    fun withoutAnAnswerFromTheComputerRejectIsStillThere() = runTest(main.dispatcher) {
+        val w = slowComputer(this, readMs = 60_000)
+        advanceTimeBy(9_000)
+        assertEquals("Needs you. Wants your approval." to listOf(NoticeButton.Reject), shown(w))
+    }
+
     @Test
     fun aButtonAnswersTheRequestAndTakesTheNotificationAway() = runTest(main.dispatcher) {
         val w = World(this, needsYou.copy(showCommand = true, answerButtons = true))

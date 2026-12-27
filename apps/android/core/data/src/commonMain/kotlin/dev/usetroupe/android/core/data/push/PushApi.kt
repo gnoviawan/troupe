@@ -81,6 +81,10 @@ suspend fun HostLink.turnEnd(chatId: SessionId): TurnEnd? {
 
 private val LIMIT_CODES = setOf("provider_quota_exceeded", "provider_session_limit")
 
+/** The words of a waiting request, as its card shows them; null when it does not wait or the computer did not say. */
+suspend fun HostLink.requestTitle(chatId: SessionId, requestId: String, waitMs: Long = 5_000): String? =
+    (waitingPermissions(chatId) ?: readWaiting(chatId, waitMs))?.firstOrNull { it.requestId == requestId }?.toolCall?.title
+
 enum class RequestAnswer { AllowOnce, Reject }
 
 enum class AnswerOutcome {

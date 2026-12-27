@@ -93,7 +93,7 @@ class AndroidNoticeBoard(private val context: Context) : NoticeBoard {
                 )
             }
         }
-        if (notice.channel == NoticeChannel.NeedsYou && notice.buttons.isEmpty()) builder.addAction(0, REVIEW, open)
+        if (notice.channel == NoticeChannel.NeedsYou && notice.buttons.isEmpty() && !notice.unsettled) builder.addAction(0, REVIEW, open)
         return builder.build()
     }
 

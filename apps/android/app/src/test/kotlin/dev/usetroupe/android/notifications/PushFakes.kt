@@ -15,6 +15,7 @@ import dev.usetroupe.android.core.model.WsWatchName
 import dev.usetroupe.android.core.net.ws.RequestFailure
 import dev.usetroupe.android.core.net.ws.SessionCursor
 import dev.usetroupe.android.core.net.ws.WsResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -24,8 +25,12 @@ class FakeBoard(override var allowed: Boolean = true) : NoticeBoard {
     val standing = linkedMapOf<ChatPlace, Notice>()
     var shown = 0
 
+    /** Notifications that made a sound. */
+    var loud = 0
+
     override fun show(notice: Notice, quiet: Boolean) {
         shown++
+        if (!quiet) loud++
         standing[notice.place] = notice
     }
 
@@ -67,6 +72,9 @@ class FakeComputer : HostLink {
     val replies = mutableMapOf<String, Any>()
     var waiting: List<SessionEvent.PermissionRequested> = emptyList()
 
+    /** How long it takes to say what waits. */
+    var readMs = 0L
+
     fun refuse(type: String, code: String) {
         replies[type] = WsResult.Err(WsError(WsErrorCode(code), "refused"))
     }
@@ -96,7 +104,10 @@ class FakeComputer : HostLink {
 
     override suspend fun subscribe(sessionId: SessionId, cursor: SessionCursor?): SessionStream = error("not used")
 
-    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested> = waiting
+    override suspend fun waitingPermissions(sessionId: SessionId): List<SessionEvent.PermissionRequested> {
+        delay(readMs)
+        return waiting
+    }
 }
 
 class FakeReach(val computers: Map<String, FakeComputer>) : HostReach {

@@ -6,6 +6,7 @@ import dev.usetroupe.android.core.data.push.PushSettings
 import dev.usetroupe.android.core.data.push.RequestAnswer
 import dev.usetroupe.android.core.data.push.TurnEnd
 import dev.usetroupe.android.core.data.push.answerRequest
+import dev.usetroupe.android.core.data.push.requestTitle
 import dev.usetroupe.android.core.data.push.turnEnd
 import dev.usetroupe.android.core.model.CommandId
 import dev.usetroupe.android.core.model.PushKind
@@ -18,6 +19,7 @@ import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -247,14 +249,32 @@ class PushNotifications(
             // Nothing waits in a chat whose turn is over.
             if (place in board.needsYou()) board.clear(place)
             if (!choices.finished && !choices.problems) return
-            end = message.chatId?.let { chat -> withTimeoutOrNull(TURN_END_MS) { reach.with(message.hostId) { it.turnEnd(SessionId(chat)) } } }
+            end = message.chatId?.let { chat -> withTimeoutOrNull(READ_MS) { reach.with(message.hostId) { it.turnEnd(SessionId(chat)) } } }
             // "Finished" is for someone who is away; the app itself shows it to someone who is here.
             if (foreground.value && (end == TurnEnd.Finished || end == null)) return
         }
         val context = NoticeContext(choices, computer.name, manyComputers = saved.size > 1, canAskToUnlock = canAskToUnlock)
-        val notice = NoticeMapper.map(message, context, end) ?: return
+        if (place.chatId != null && NoticeMapper.lacksCommand(message, choices)) return showWithCommand(message, place.chatId, context)
+        showIfWanted(message, NoticeMapper.map(message, context, end))
+    }
+
+    /** Asks the chat for the command. The sound does not wait for a slow computer; the text follows. */
+    private suspend fun showWithCommand(message: PushPayload, chatId: String, context: NoticeContext) = coroutineScope {
+        val place = ChatPlace(message.hostId, chatId)
+        val reading = async {
+            withTimeoutOrNull(READ_MS) { reach.with(message.hostId) { it.requestTitle(SessionId(chatId), message.eventId) } }
+        }
+        val soon = withTimeoutOrNull(SOON_MS) { reading.join() } != null
+        if (!soon) showIfWanted(message, NoticeMapper.map(message, context)?.copy(requestId = null, buttons = emptyList(), unsettled = true))
+        val notice = NoticeMapper.map(message, context, request = reading.await())
+        // One that was opened, answered or swiped away in the meantime stays away.
+        if (soon || place in board.needsYou()) showIfWanted(message, notice, quiet = !soon)
+    }
+
+    private fun showIfWanted(message: PushPayload, notice: Notice?, quiet: Boolean = false) {
+        val place = ChatPlace(message.hostId, message.chatId)
         val visible = foreground.value && place.chatId != null && place == onScreen.value
-        if (!visible && newest[place] == message.eventId) board.show(notice)
+        if (notice != null && !visible && newest[place] == message.eventId) board.show(notice, quiet)
     }
 
     private fun follow(on: Boolean) {
@@ -310,7 +330,10 @@ class PushNotifications(
 
     private companion object {
         /** A push message keeps the phone awake for about ten seconds. */
-        const val TURN_END_MS = 8_000L
+        const val READ_MS = 8_000L
+
+        /** A computer that answers within this makes one notification, not one that changes. */
+        const val SOON_MS = 700L
 
         /** Android stops a broadcast that runs longer than this allows for. */
         const val ANSWER_MS = 25_000L

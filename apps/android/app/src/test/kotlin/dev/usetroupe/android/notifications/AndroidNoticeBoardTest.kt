@@ -53,6 +53,12 @@ class AndroidNoticeBoardTest {
     }
 
     @Test
+    fun aNotificationThatStillChangesHasNoButton() {
+        board.show(waiting.copy(unsettled = true))
+        assertNull(system.activeNotifications.single().notification.actions)
+    }
+
+    @Test
     fun aChatHasOneNotificationAndEachChatItsOwn() {
         board.show(waiting)
         board.show(waiting.copy(text = "Needs you. Asks a question."))

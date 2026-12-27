@@ -91,6 +91,15 @@ class PushApiTest {
     }
 
     @Test
+    fun theWordsOfARequestComeFromTheChat() = runTest(UnconfinedTestDispatcher()) {
+        val named = request.copy(toolCall = ToolCallUpdate("tool-1", title = "npm test -- auth"))
+        val title = async { link.requestTitle(chat, "req-1") }
+        link.stream("chat-1").push(SessionUpdate.CaughtUp(listOf(request.copy(requestId = "req-0"), named)))
+        assertEquals("npm test -- auth", title.await())
+        assertTrue(link.stream("chat-1").closed)
+    }
+
+    @Test
     fun anAnswerPicksTheOneTimeOptionOfTheWaitingRequest() = runTest(UnconfinedTestDispatcher()) {
         link.respond(WsMethods.RespondPermission.type, Empty)
         val answer = async { link.answerRequest(chat, "req-1", RequestAnswer.AllowOnce, CommandId("cmd-1")) }
