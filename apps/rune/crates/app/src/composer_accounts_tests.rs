@@ -81,6 +81,7 @@ pub(crate) fn claude_chat() -> Runtime<State> {
             config_id: CLAUDE.into(),
             cwd: "/work".into(),
             send: ui::composer::Send::Text { text: String::new() },
+            saved: None,
         };
         s.install_launched_chat(CHAT, "agent-1", &launch);
         // As `launch_created` records a launched chat.

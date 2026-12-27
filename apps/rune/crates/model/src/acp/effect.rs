@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use serde_json::Value;
 
+use super::picks_on_the_way::PickSeq;
 use super::answer::Answer;
 use super::auth_retry::{AuthRetryId, OnDemand};
 use super::create::CreateId;
@@ -95,6 +96,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         mode_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
+        #[serde(skip_serializing)]
+        pick: Option<PickSeq>,
         /// The run that sent it, which its outcome moves on.
         #[serde(skip_serializing)]
         run: Option<RunId>,
@@ -107,8 +111,9 @@ pub enum Effect {
         agent_id: String,
         session_id: String,
         model_id: String,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
+        pick: Option<PickSeq>,
         /// The id of the session's model-category option when it was sent.
         #[serde(skip_serializing)]
         model_option: Option<Value>,
@@ -126,8 +131,9 @@ pub enum Effect {
         session_id: String,
         config_id: String,
         value: Value,
+        /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
-        persist: bool,
+        pick: Option<PickSeq>,
         /// The model the session ran when the value was sent.
         #[serde(skip_serializing)]
         model_at_request: Option<String>,
