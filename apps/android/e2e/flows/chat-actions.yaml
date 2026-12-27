@@ -5,7 +5,7 @@
 # sheet: a long press on a project chip, then on the project's row.
 # Pass screenshots: rename (lane 1), delete and delete-open (lanes 2 and 7), close (lane 3),
 # default (lane 4), rename-empty (lane 5), rename-offline (lane 6), viewonly (lane 8),
-# remote-rename (lane 9), undo (lane 10: the PWA offers no undo; its confirm says so).
+# remote-rename (lane 9), remote-archive (lane 11), undo (lane 10: the PWA offers no undo; its confirm says so).
 # Each host-side check reads the fixture's chat list (scripts/chats.js).
 appId: ${APP_ID}
 ---
@@ -99,6 +99,24 @@ appId: ${APP_ID}
     visible: "M4 renamed on the host, .*"
     timeout: 10000
 - takeScreenshot: remote-rename
+
+# Lane 11: archived on the host, the chat leaves Home; brought back, its row returns.
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: archive
+- extendedWaitUntil:
+    notVisible: "M4 renamed on the host, .*"
+    timeout: 10000
+- assertVisible: "(?s).*Seeded chat from the fixture, .*"
+- takeScreenshot: remote-archive
+- runScript:
+    file: scripts/chats.js
+    env:
+      ACTION: unarchive
+- extendedWaitUntil:
+    visible: "M4 renamed on the host, .*"
+    timeout: 10000
 
 # Lane 3: close the open chat from its More options. The app leaves it for Home, and a tap
 # on its row opens it again.

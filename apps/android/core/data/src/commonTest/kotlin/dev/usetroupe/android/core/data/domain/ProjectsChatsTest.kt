@@ -3,12 +3,15 @@ package dev.usetroupe.android.core.data.domain
 import dev.usetroupe.android.core.data.testing.PlatformTest
 import dev.usetroupe.android.core.model.ChatActivityDelta
 import dev.usetroupe.android.core.model.ChatHistoryDelta
+import dev.usetroupe.android.core.model.ChatReadMark
 import dev.usetroupe.android.core.model.ChatTurnEnd
 import dev.usetroupe.android.core.model.ProjectId
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsRequestType
 import dev.usetroupe.android.core.model.WsWatchName
+import dev.usetroupe.android.core.net.ws.RequestFailure
+import dev.usetroupe.android.core.net.ws.WsResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -230,5 +233,77 @@ class ProjectsChatsTest : PlatformTest() {
         val result = repo.markRead(SessionId("sess-b9ac9edb"))
         assertNotNull(result as? MarkReadResult.Failed)
         assertEquals("unauthorized", (result as MarkReadResult.Failed).code)
+    }
+
+    @Test
+    fun `a crew chat opens like a quick one and a started chat names who started it`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val rows = """[{"storageKey":"crew-1","sessionId":"crew-1","kind":"crew","cwd":"/crew","title":"Dewi","createdAt":1,""" +
+            """"lastActivityAt":3,"status":"active","messageCount":1,"toolCount":0,"lastSeq":1,"resumeEligible":true},""" +
+            """{"storageKey":"kid","sessionId":"kid","projectId":"fixture-proj-a","startedBy":"crew-1","cwd":"/a","title":"Kid","createdAt":1,""" +
+            """"lastActivityAt":2,"status":"active","messageCount":1,"toolCount":0,"lastSeq":1,"resumeEligible":true}]"""
+        link.watchFlow(WsWatchName.ChatHistory).emit(WatchUpdate.ChatHistoryState(Fixtures.sessions(rows)))
+        runCurrent()
+
+        assertEquals(listOf("crew-1"), repo.quickChats.first().map { it.id.value })
+        assertTrue(repo.unfiledChats.first().isEmpty())
+        assertNull(repo.quickChats.first().single().startedBy)
+        assertEquals(SessionId("crew-1"), repo.chatsOf(projA).first().single().startedBy)
+    }
+
+    @Test
+    fun `mark all read sends one mark for each unread chat and names the ones that failed`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val records = """{"sessions":{"a":{"busy":false,"needsYou":false,"unread":true,"turnEnd":{"seq":4,"logEpoch":"e"}},""" +
+            """"b":{"busy":false,"needsYou":false,"unread":true,"turnEnd":{"seq":5,"logEpoch":"e"}},""" +
+            """"c":{"busy":false,"needsYou":false,"unread":false,"turnEnd":{"seq":6,"logEpoch":"e"}}}}"""
+        link.watchFlow(WsWatchName.ChatActivity).emit(WatchUpdate.ChatActivity(Fixtures.activity(records)))
+        runCurrent()
+        link.on(WsRequestType.MarkChatRead) { mark ->
+            if ((mark as ChatReadMark).sessionId.value == "b") WsResult.Failed(RequestFailure.Closed) else WsResult.Ok(mark)
+        }
+
+        val result = repo.markAllRead(listOf("a", "b", "c", "a").map(::SessionId))
+
+        assertEquals(MarkAllReadResult(marked = 1, failed = listOf(SessionId("b"))), result)
+        assertEquals(
+            listOf(ChatReadMark(SessionId("a"), 4, "e"), ChatReadMark(SessionId("b"), 5, "e")),
+            link.callsOf(WsRequestType.MarkChatRead).map { it.payload },
+        )
+        assertEquals(false, repo.activityOf(SessionId("a"))?.unread)
+        assertEquals(true, repo.activityOf(SessionId("b"))?.unread)
+    }
+
+    @Test
+    fun `a turn that ends while its chat is marked read stays unread`() = runTest(UnconfinedTestDispatcher()) {
+        val link = FakeHostLink()
+        val repo = ChatsRepository(link, backgroundScope)
+        runCurrent()
+        val watch = link.watchFlow(WsWatchName.ChatActivity)
+        watch.emit(
+            WatchUpdate.ChatActivity(
+                Fixtures.activity("""{"sessions":{"a":{"busy":false,"needsYou":false,"unread":true,"turnEnd":{"seq":4,"logEpoch":"e"}}}}"""),
+            ),
+        )
+        runCurrent()
+        link.respond(WsRequestType.MarkChatRead, ChatReadMark(SessionId("a"), 4, "e"))
+        val gate = link.hold(WsRequestType.MarkChatRead)
+
+        val marking = backgroundScope.launch { repo.markRead(SessionId("a")) }
+        runCurrent()
+        watch.emit(
+            WatchUpdate.ChatActivityChanged(
+                ChatActivityDelta(SessionId("a"), busy = false, needsYou = false, unread = true, turnEnd = ChatTurnEnd(9, "e")),
+            ),
+        )
+        runCurrent()
+        gate.complete(Unit)
+        marking.join()
+
+        assertEquals(true, repo.activityOf(SessionId("a"))?.unread)
     }
 }

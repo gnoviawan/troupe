@@ -2,6 +2,7 @@ package dev.usetroupe.android.core.data.domain
 
 import dev.usetroupe.android.core.data.DataLog
 import dev.usetroupe.android.core.data.composer.promptTitleText
+import dev.usetroupe.android.core.data.epochMillis
 import dev.usetroupe.android.core.data.simpleNameOf
 import dev.usetroupe.android.core.model.AgentId
 import dev.usetroupe.android.core.model.ChatActivityRecord
@@ -17,12 +18,17 @@ import dev.usetroupe.android.core.model.WatchUpdate
 import dev.usetroupe.android.core.model.WsMethods
 import dev.usetroupe.android.core.model.WsWatchName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -49,7 +55,7 @@ data class ChatSummary(
     val unread: Boolean = false,
     /** Pass to [ChatsRepository.markRead] when the newest turn end is on screen. */
     val turnEnd: ChatTurnEnd? = null,
-    /** `"quick"`: started without a project. */
+    /** Lives in no project: a quick chat, or a crew member's home chat, which opens the same way (`no-project-chat.ts`). */
     val quick: Boolean = false,
     /** No project and not quick: the drawer's "Older chats" group. */
     val legacy: Boolean = false,
@@ -73,7 +79,18 @@ data class ChatSummary(
      * ([SwitchChain.foldChains]); empty for a chat that never switched agents.
      */
     val chainIds: List<SessionId> = emptyList(),
+    /** The chat whose agent started this one (`start_chat`). */
+    val startedBy: SessionId? = null,
+    /** Set on a pinned chat; pinned chats list by this key, then by id ([ChatPlace.pinKey]). */
+    val pinKey: String? = null,
+    /** When the chat was archived, epoch millis. */
+    val archivedAt: Long? = null,
 ) {
+    val pinned: Boolean get() = pinKey != null
+
+    /** Out of every list and count, like on the desktop; search finds it. */
+    val archived: Boolean get() = archivedAt != null
+
     /** What the UI shows when the agent never named the chat. */
     val displayTitle: String get() = promptTitleText(title).ifBlank { DEFAULT_TITLE }
 
@@ -117,18 +134,25 @@ sealed interface MarkReadResult {
     data class Failed(val code: String?, val message: String?) : MarkReadResult
 }
 
+/** What [ChatsRepository.markAllRead] left: the chats the computer did not mark. */
+data class MarkAllReadResult(val marked: Int, val failed: List<SessionId>)
+
 /**
  * The chat index: `chat_history` (ids only in a delta, so a delta refetches the list) joined with
  * `chat_activity` (busy / needs-you / unread per chat). One repository serves every project;
- * [chatsOf] only filters, so switching project never re-subscribes the connection.
+ * [chatsOf] only filters, so switching project never re-subscribes the connection. [places] adds
+ * each chat's pin and archive mark, which every device of the computer shares.
  */
 class ChatsRepository(
     private val link: HostLink,
     scope: CoroutineScope,
+    private val places: SidebarLayoutRepository? = null,
+    private val clock: () -> Long = ::epochMillis,
 ) {
     private val sessions = MutableStateFlow<Map<String, PersistedSessionSummary>>(emptyMap())
     private val activity = MutableStateFlow<Map<String, ChatActivityRecord>>(emptyMap())
     private val historyLoaded = MutableStateFlow(false)
+    private val activityStates = MutableStateFlow(0)
     private val _busyChats = MutableStateFlow<Set<String>?>(null)
 
     /** The chats something works on, by the `chat_activity` watch; null until its first state, or on a host without it. */
@@ -137,9 +161,12 @@ class ChatsRepository(
     /** The first `chat_history` state arrived: an empty [chats] now means no chats, not "not yet". */
     val loaded: StateFlow<Boolean> = historyLoaded
 
-    /** Every chat, newest activity first, one row per switch chain ([SwitchChain.foldChains]). */
+    /**
+     * Every chat, newest activity first, one row per switch chain ([SwitchChain.foldChains]).
+     * Archived ones too, since an open chat finds its row here: a list leaves [ChatSummary.archived] out.
+     */
     val chats: StateFlow<List<ChatSummary>> =
-        combine(sessions, activity) { index, records -> build(index, records) }
+        combine(sessions, activity, places?.layout ?: flowOf(SidebarLayout())) { index, records, layout -> build(index, records, layout) }
             .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     init {
@@ -166,11 +193,12 @@ class ChatsRepository(
                     when (update) {
                         is WatchUpdate.ChatActivity -> {
                             activity.value = update.state.sessions
+                            activityStates.update { it + 1 }
                             _busyChats.value = update.state.sessions.filterValues { it.busy }.keys
                         }
                         is WatchUpdate.ChatActivityChanged -> {
                             val delta = update.delta
-                            activity.value = activity.value + (delta.sessionId.value to delta.record)
+                            activity.update { it + (delta.sessionId.value to delta.record) }
                             _busyChats.update { busy -> if (delta.busy) busy?.plus(delta.sessionId.value) else busy?.minus(delta.sessionId.value) }
                         }
                         is WatchUpdate.Malformed -> DataLog.warn("chat_activity frame did not decode: ${update.reason}")
@@ -214,15 +242,18 @@ class ChatsRepository(
 
     /** The chats of one project, newest first; quick and unfiled chats are [quickChats] and [unfiledChats]. */
     fun chatsOf(projectId: ProjectId): Flow<List<ChatSummary>> =
-        chats.map { list -> list.filter { it.projectId == projectId && !it.quick } }
+        listed { it.projectId == projectId && !it.quick }
 
-    /** Chats started without a project (`kind: "quick"`), newest first. */
+    /** Chats that live in no project ([ChatSummary.quick]), newest first. */
     val quickChats: Flow<List<ChatSummary>>
-        get() = chats.map { list -> list.filter { it.quick } }
+        get() = listed { it.quick }
 
     /** Chats with no project that are not quick: the drawer's "Older chats". */
     val unfiledChats: Flow<List<ChatSummary>>
-        get() = chats.map { list -> list.filter { it.legacy } }
+        get() = listed { it.legacy }
+
+    private fun listed(keep: (ChatSummary) -> Boolean): Flow<List<ChatSummary>> =
+        chats.map { list -> list.filter { !it.archived && keep(it) } }
 
     /** One chat's row, or null when the index does not list it. */
     fun chat(sessionId: SessionId): Flow<ChatSummary?> =
@@ -235,16 +266,54 @@ class ChatsRepository(
      * bold when the activity watch is unavailable.
      */
     suspend fun markRead(sessionId: SessionId): MarkReadResult {
-        val record = activity.value[sessionId.value] ?: return MarkReadResult.NoMarker
-        val end = record.turnEnd ?: return MarkReadResult.NoMarker
+        val end = activity.value[sessionId.value]?.turnEnd ?: return MarkReadResult.NoMarker
         val reply = link.request(WsMethods.MarkChatRead, ChatReadMark(sessionId, end.seq, end.logEpoch))
         if (reply.okOrNull() != null) {
-            activity.value = activity.value + (sessionId.value to record.copy(unread = false))
+            activity.update { records ->
+                // A turn that ended while the answer was out is unread again.
+                val record = records[sessionId.value]?.takeIf { it.turnEnd == end } ?: return@update records
+                records + (sessionId.value to record.copy(unread = false))
+            }
             return MarkReadResult.Marked
         }
         val error = reply.errOrNull()
         return MarkReadResult.Failed(error?.code?.value, error?.message ?: reply.failureText())
     }
+
+    /** [markRead] for the unread ones of [sessionIds]: the host takes one chat at a time. */
+    suspend fun markAllRead(sessionIds: Collection<SessionId>): MarkAllReadResult = coroutineScope {
+        val unread = sessionIds.distinct().filter { activity.value[it.value]?.unread == true }
+        val results = unread.map { id -> async { id to markRead(id) } }.awaitAll()
+        MarkAllReadResult(
+            marked = results.count { it.second == MarkReadResult.Marked },
+            failed = results.filter { it.second is MarkReadResult.Failed }.map { it.first },
+        )
+    }
+
+    /** Pins the chat at the end of its project's pinned chats, or takes the pin away, for every device. */
+    suspend fun setPinned(sessionId: SessionId, pinned: Boolean): PlaceResult = place(sessionId) { row, id ->
+        if (!pinned) return@place SidebarOp.Unpin(id)
+        val block = chats.value.filter { !it.archived && it.projectId == row?.projectId && it.quick == row?.quick }
+        SidebarOp.Pin(id, after = block.mapNotNull { it.pinKey }.maxOrNull())
+    }
+
+    /** Takes the chat out of the lists of every device, or brings it back to its place. */
+    suspend fun setArchived(sessionId: SessionId, archived: Boolean): PlaceResult = place(sessionId) { _, id ->
+        if (archived) SidebarOp.Archive(id, clock()) else SidebarOp.Restore(id)
+    }
+
+    private suspend fun place(sessionId: SessionId, op: (row: ChatSummary?, entryId: String) -> SidebarOp): PlaceResult {
+        val places = places ?: return PlaceResult.Failed(null, null)
+        val row = chats.value.firstOrNull { it.id == sessionId || sessionId in it.chainIds }
+        return places.apply(op(row, row?.let(places.layout.value::entryId) ?: sessionId.value))
+    }
+
+    /** Emits now, and again each time a turn ends in [folder] or the host sends its whole activity again. */
+    internal fun turnEndsIn(folder: String): Flow<Any> = combine(chats, activityStates) { list, states ->
+        states to list.filter { (it.worktreePath ?: it.cwd).isIn(folder) }.mapNotNull { it.turnEnd }.toSet()
+    }.distinctUntilChanged()
+
+    private fun String.isIn(folder: String): Boolean = this == folder || startsWith("${folder.trimEnd('/')}/")
 
     /** The chat's activity record as the watch has it, for a caller that needs `turnEnd` alone. */
     fun activityOf(sessionId: SessionId): ChatActivityRecord? = activity.value[sessionId.value]
@@ -252,7 +321,9 @@ class ChatsRepository(
     private fun build(
         index: Map<String, PersistedSessionSummary>,
         activity: Map<String, ChatActivityRecord>,
+        layout: SidebarLayout,
     ): List<ChatSummary> = SwitchChain.foldChains(rows(index, activity))
+        .map { row -> layout.chats[layout.entryId(row)]?.let { row.copy(pinKey = it.pinKey, archivedAt = it.archivedAt) } ?: row }
         .sortedWith(compareByDescending<ChatSummary> { it.updatedAt }.thenBy { it.id.value })
 
     private fun rows(
@@ -260,7 +331,7 @@ class ChatsRepository(
         activity: Map<String, ChatActivityRecord>,
     ): List<ChatSummary> = index.values.map { entry ->
         val record = activity[entry.sessionId.value]
-        val quick = entry.kind == KIND_QUICK
+        val quick = entry.kind != null
         ChatSummary(
             id = entry.sessionId,
             projectId = entry.projectId,
@@ -287,11 +358,7 @@ class ChatsRepository(
             continuedFrom = entry.continuedFrom,
             worktreePath = entry.worktreePath,
             worktreeBranch = entry.worktreeBranch,
+            startedBy = entry.startedBy?.let(::SessionId),
         )
-    }
-
-    private companion object {
-        /** `PersistedSessionSummary.kind` for a chat started without a project. */
-        const val KIND_QUICK: String = "quick"
     }
 }

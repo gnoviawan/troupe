@@ -31,6 +31,9 @@ class WatchGoldenTest {
             TroupeJson.encodeToJsonElement(ListSerializer(WsAgentSummary.serializer()), update.agents)
         is WatchUpdate.AgentsChanged -> TroupeJson.encodeToJsonElement(AgentsDelta.serializer(), update.delta)
         is WatchUpdate.Store -> TroupeJson.encodeToJsonElement(StoreWatchState.serializer(), update.state)
+        is WatchUpdate.ChatDetails -> TroupeJson.encodeToJsonElement(ChatDetailsState.serializer(), update.state)
+        is WatchUpdate.ChatDetailsChanged ->
+            TroupeJson.encodeToJsonElement(ChatDetailsDelta.serializer(), update.delta)
         is WatchUpdate.Terminals -> TroupeJson.encodeToJsonElement(TerminalsWatchState.serializer(), update.state)
         else -> error("not a typed watch body: $update")
     }

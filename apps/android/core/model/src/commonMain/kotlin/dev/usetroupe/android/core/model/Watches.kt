@@ -123,6 +123,10 @@ sealed interface WatchUpdate {
 
     data class ChatActivityChanged(val delta: ChatActivityDelta) : WatchUpdate
 
+    data class ChatDetails(val state: ChatDetailsState) : WatchUpdate
+
+    data class ChatDetailsChanged(val delta: ChatDetailsDelta) : WatchUpdate
+
     data class AgentsState(val agents: List<WsAgentSummary>) : WatchUpdate
 
     data class AgentsChanged(val delta: AgentsDelta) : WatchUpdate
@@ -178,6 +182,11 @@ object WatchUpdates {
                     WatchUpdate.ChatActivity(parse(ChatActivityState.serializer(), body))
                 } else {
                     WatchUpdate.ChatActivityChanged(parse(ChatActivityDelta.serializer(), body))
+                }
+                WsWatchName.ChatDetails -> if (isState) {
+                    WatchUpdate.ChatDetails(parse(ChatDetailsState.serializer(), body))
+                } else {
+                    WatchUpdate.ChatDetailsChanged(parse(ChatDetailsDelta.serializer(), body))
                 }
                 WsWatchName.Agents -> if (isState) {
                     WatchUpdate.AgentsState(parse(ListSerializer(WsAgentSummary.serializer()), body))
