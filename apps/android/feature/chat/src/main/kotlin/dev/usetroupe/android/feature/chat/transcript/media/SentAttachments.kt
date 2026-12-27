@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.data.composer.SentAttachment
@@ -205,11 +206,18 @@ private fun FileCard(name: String, mimeType: String?, onClick: (() -> Unit)?, on
 
 /** A file in the composer's strip and in a sent message: its glyph, name and one line about it. */
 @Composable
-internal fun AttachmentCard(icon: ImageVector, name: String, detail: String, description: String, modifier: Modifier = Modifier) {
+internal fun AttachmentCard(
+    icon: ImageVector,
+    name: String,
+    detail: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    least: Dp = 56.dp,
+) {
     val colors = TroupeTheme.colors
     Row(
         Modifier
-            .heightIn(min = 56.dp)
+            .heightIn(min = least)
             .clip(CardShape)
             .background(colors.muted)
             .border(TroupeHairline.Thin, colors.border, CardShape)

@@ -12,9 +12,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
+import dev.usetroupe.android.core.design.TroupePhoneModal
 import dev.usetroupe.android.core.design.sheet.SheetHost
 import dev.usetroupe.android.feature.chat.transcript.EditMessageLabel
-import dev.usetroupe.android.core.design.TroupePhoneModal
 
 /**
  * A chat screen with the composer docked at the bottom: [transcript] fills the space above, the
@@ -28,20 +28,21 @@ fun ComposerScreen(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
+    opening: ComposerOpening = rememberComposerOpening(),
     transcript: @Composable ColumnScope.() -> Unit = { Spacer(Modifier.weight(1f)) },
     dock: @Composable () -> Unit = {},
 ) {
     Box(modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             transcript()
-            ChatComposer(state, onEvent, editor = editor, voice = voice, dock = dock)
+            ChatComposer(state, onEvent, editor = editor, voice = voice, opening = opening, dock = dock)
         }
         ComposerOverlays(state, onEvent)
     }
 }
 
 /**
- * The phone composer dock: 12dp gutter, 16dp above the keyboard or navigation bar. Top to bottom:
+ * The composer of a chat, 8dp from the sides and from the keyboard or navigation bar. Top to bottom:
  * the decision cards (approval, question), the labelled queue, then the shared [Composer]
  * (mockups `approval`, `c-question`, `c-queue`). The composer stays usable under every card: on a
  * short screen the queue leaves before the decision does, and a decision keeps its buttons. On a
@@ -54,9 +55,10 @@ fun ChatComposer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     voice: VoiceInput = rememberVoiceInput(state::dictationVocabulary),
+    opening: ComposerOpening = rememberComposerOpening(),
     dock: @Composable () -> Unit = {},
 ) {
-    Box(modifier.fillMaxWidth().padding(composerRootPadding(ChatGutter, top = 6.dp))) {
+    Box(modifier.fillMaxWidth().composerRoot(top = 6.dp)) {
         val viewOnly = state.viewOnly
         if (viewOnly != null) {
             ViewOnlyComposer(viewOnly, onEvent)
@@ -69,6 +71,7 @@ fun ChatComposer(
             editor = editor,
             voice = voice,
             focusRequester = inputFocus,
+            opening = opening,
             above = {
                 state.permission?.let { PermissionPrompt(it, onEvent) }
                 state.question?.let { question ->
@@ -82,7 +85,7 @@ fun ChatComposer(
             dock = dock,
             band = {
                 state.notice?.let { NoticeDock(it, onEvent) }
-                if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp))
+                if (state.editing) EditMessageLabel(onCancel = { onEvent(ComposerEvent.CancelEdit) }, modifier = Modifier.padding(start = 20.dp, end = 8.dp, top = 8.dp))
             },
         )
     }
@@ -97,11 +100,14 @@ private fun ComposerUiState.card() = ComposerCardState(
     inputLabel = "Message",
     sendMode = sendMode,
     enabled = enabled,
+    canSteer = canSteer,
+    context = context,
 )
 
 private fun ComposerCardEvent.toChat(): ComposerEvent = when (this) {
     is ComposerCardEvent.DraftChanged -> ComposerEvent.DraftChanged(draft)
     ComposerCardEvent.Submit -> ComposerEvent.Send
+    ComposerCardEvent.Steer -> ComposerEvent.Steer
     ComposerCardEvent.Stop -> ComposerEvent.Stop
     ComposerCardEvent.OpenAdd -> ComposerEvent.OpenAddSheet
     is ComposerCardEvent.Assist -> ComposerEvent.Assist(event)

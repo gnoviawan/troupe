@@ -1,8 +1,12 @@
 package dev.usetroupe.android.feature.chat.composer
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,32 +22,43 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.MultiContentMeasurePolicy
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.data.composer.PendingAttachment
 import dev.usetroupe.android.core.data.composer.sent
+import dev.usetroupe.android.core.design.TroupeDurations
+import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
-import dev.usetroupe.android.core.design.pressScale
-import dev.usetroupe.android.core.design.troupeShadow
+import dev.usetroupe.android.core.design.raised
 import dev.usetroupe.android.feature.chat.transcript.media.AttachmentPreviewHost
 import dev.usetroupe.android.feature.chat.transcript.media.previewOf
 
@@ -55,12 +70,16 @@ internal data class ComposerCardState(
     val assist: ComposerAssist,
     val menu: InlineMenu?,
     val placeholder: String,
-    /** The input's spoken name: "Message", "Agent prompt" or "Start a task". */
+    /** The input's spoken name: "Message" or "Start a task". */
     val inputLabel: String,
     val sendMode: SendMode,
     /** Send's spoken name; a screen with no chat yet says "Start chat". */
     val sendLabel: String = sendMode.label,
     val enabled: Boolean = true,
+    /** The draft can go into the running turn, so Steer stands beside Send. */
+    val canSteer: Boolean = false,
+    /** A chat's context window, drawn round the agent's logo. */
+    val context: ContextMeter? = null,
 )
 
 /** What a tap or a keystroke on [Composer] asks for; each screen maps it onto its own event. */
@@ -69,6 +88,7 @@ internal sealed interface ComposerCardEvent {
 
     /** Send, or Queue while a turn runs. */
     data object Submit : ComposerCardEvent
+    data object Steer : ComposerCardEvent
     data object Stop : ComposerCardEvent
     data object OpenAdd : ComposerCardEvent
     data class Assist(val event: AssistEvent) : ComposerCardEvent
@@ -76,17 +96,20 @@ internal sealed interface ComposerCardEvent {
 }
 
 /**
- * The one composer: the `@` or `/` menu, then the card with its attachments, input and toolbar
- * (`+`, the agent pill, mic, Send). Chat, New chat and Home all render this, so they cannot drift;
- * what differs comes in through [state] and three slots.
+ * The one composer. At rest it is a line: `+`, the placeholder or the first words of the draft, the
+ * microphone. A tap opens it with the keyboard ([ComposerOpening]): where the chat goes, the picked
+ * files, the draft, and the model, mode and Send around it. Back, a tap on the page and the keyboard
+ * leaving close it, and the draft stays. Chat and Home both render this, so they cannot drift; what
+ * differs comes in through [state] and the slots.
  *
  * On a short screen the card keeps its place and the rest gives way ([ComposerStack]). While
- * dictating, the card is the [DictationPanel] (chat spec v2 H1); a refused microphone puts a
- * banner above it (H3).
+ * dictating it shows the words as they come and the waveform; a refused microphone puts a banner
+ * above it.
  *
  * @param above over the menu: a chat's decision cards and queue, the most important first
- * @param dock attached to the card's top edge: a chat's work strip, New chat's context strip
- * @param band the card's first rows: a notice, the edit label, a launch banner
+ * @param dock attached to the card's top edge: a chat's work strip
+ * @param band the card's first rows, in the line too: a notice, the edit label, a launch banner
+ * @param context over the draft of the open card: where a new chat goes
  */
 @Composable
 internal fun Composer(
@@ -96,59 +119,210 @@ internal fun Composer(
     modifier: Modifier = Modifier,
     editor: ComposerEditor = PlainTextComposerEditor,
     focusRequester: FocusRequester = remember { FocusRequester() },
+    opening: ComposerOpening = rememberComposerOpening(),
     above: @Composable () -> Unit = {},
     dock: @Composable () -> Unit = {},
-    band: @Composable ColumnScope.() -> Unit = {},
+    band: (@Composable ColumnScope.() -> Unit)? = null,
+    context: (@Composable () -> Unit)? = null,
 ) {
     val onAssist: (AssistEvent) -> Unit = { onEvent(ComposerCardEvent.Assist(it)) }
     val onPicker: (ModelPickerEvent) -> Unit = { onEvent(ComposerCardEvent.Picker(it)) }
-    val card: @Composable () -> Unit = {
-        ComposerCard {
-            val listening = voice.phase as? VoicePhase.Listening
-            if (listening != null) {
-                DictationPanel(voice, listening) { words -> onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(words))) }
-                return@ComposerCard
-            }
-            band()
-            AttachmentStrip(state.draft.attachments, state.assist.local.notice, enabled = state.enabled, onAssist = onAssist)
-            ComposerInput(
-                draft = state.draft,
-                placeholder = state.placeholder,
-                enabled = state.enabled,
-                contentDescription = state.inputLabel,
-                editor = editor,
-                onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
-                onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
-                focusRequester = focusRequester,
-                // The toolbar is placed first; a long draft scrolls in what is left, down to one line.
-                modifier = Modifier.weight(1f, fill = false).leastHeight(15.dp, TroupeTheme.typography.field.copy(lineHeight = 26.sp)),
-            )
-            ComposerToolbar(onAdd = { onEvent(ComposerCardEvent.OpenAdd) }, picker = state.picker, onPicker = onPicker) {
-                if (voice.phase != VoicePhase.Unavailable) MicButton(enabled = state.enabled, onClick = voice::start)
-                when (state.sendMode) {
-                    SendMode.Queue -> {
-                        StopButton(prominent = false, onClick = { onEvent(ComposerCardEvent.Stop) })
-                        QueueButton(onClick = { onEvent(ComposerCardEvent.Submit) })
-                    }
-                    SendMode.Stop -> StopButton(prominent = true, onClick = { onEvent(ComposerCardEvent.Stop) })
-                    SendMode.Send, SendMode.SendDisabled, SendMode.Sending ->
-                        SendButton(state.sendMode, onClick = { onEvent(ComposerCardEvent.Submit) }, label = state.sendLabel)
-                }
-            }
-        }
-    }
-    val menu = state.menu
+    val listening = voice.phase as? VoicePhase.Listening
+    BackHandler(enabled = opening.isOpen) { opening.close() }
+    OpensByItself(opening, state, listening != null)
+    val menu = state.menu.takeIf { opening.isOpen }
     Layout(
         contents = listOf(
             above,
-            { if (menu != null) InlineMenuPanel(menu, state.assist, onAssist, onPicker) },
-            { if (voice.phase == VoicePhase.Blocked) MicBlockedBanner(onAllow = voice::allow) },
+            { if (menu != null) Box(with(opening) { Modifier.composerPart("menu") }) { InlineMenuPanel(menu, state.assist, onAssist, onPicker) } },
+            { if (voice.phase == VoicePhase.Blocked) Box(with(opening) { Modifier.composerPart("banner") }) { MicBlockedBanner(onAllow = voice::allow) } },
             dock,
-            card,
+            { ComposerCard(state, onEvent, voice, listening, editor, focusRequester, opening, band, context) },
         ),
         modifier = modifier.fillMaxWidth(),
         measurePolicy = ComposerStack,
     )
+}
+
+/** Dictation, a picked file and a refused one are in the open card only, so they open it. */
+@Composable
+private fun OpensByItself(opening: ComposerOpening, state: ComposerCardState, listening: Boolean) {
+    LaunchedEffect(listening) { if (listening) opening.open() }
+    val files = state.draft.attachments.size
+    val seen = remember { mutableIntStateOf(files) }
+    LaunchedEffect(files) {
+        if (files > seen.intValue) opening.open()
+        seen.intValue = files
+    }
+    val refused = state.assist.local.notice
+    LaunchedEffect(refused) { if (refused != null) opening.open() }
+}
+
+@Composable
+private fun ComposerCard(
+    state: ComposerCardState,
+    onEvent: (ComposerCardEvent) -> Unit,
+    voice: VoiceInput,
+    listening: VoicePhase.Listening?,
+    editor: ComposerEditor,
+    focusRequester: FocusRequester,
+    opening: ComposerOpening,
+    band: (@Composable ColumnScope.() -> Unit)?,
+    context: (@Composable () -> Unit)?,
+) {
+    val shown = rememberOpenParts(opening)
+    val style = TroupeTheme.typography.field
+    val submit = { onEvent(ComposerCardEvent.Submit) }
+    val use = { voice.use().takeIf { it.isNotBlank() }?.let { onEvent(ComposerCardEvent.DraftChanged(state.draft.insertDictation(it))) } }
+    var refocus by remember { mutableStateOf(false) }
+    LaunchedEffect(listening == null, refocus) {
+        // The field is back once dictation has ended, with the words in it.
+        if (listening == null && refocus) {
+            refocus = false
+            runCatching { focusRequester.requestFocus() }
+        }
+    }
+    var choosingLanguage by rememberSaveable { mutableStateOf(false) }
+    val sendInLine = listening != null || state.sendMode != SendMode.SendDisabled
+    val parts = ComposerCardParts(
+        band = { if (band != null) Column(content = band) },
+        context = { if (context != null) shown.Part { context() } },
+        files = {
+            if (state.draft.attachments.isNotEmpty() || state.assist.local.notice != null) {
+                shown.Part { AttachmentStrip(state.draft.attachments, state.assist.local.notice, state.enabled) { onEvent(ComposerCardEvent.Assist(it)) } }
+            }
+        },
+        text = {
+            if (listening != null) DictatedWords(listening) else ComposerField(state, onEvent, editor, focusRequester, opening)
+        },
+        note = { listening?.problem?.let { VoiceProblemRow(it, voice, onLanguage = { choosingLanguage = true }) } },
+        add = {
+            if (listening != null) {
+                ToolButton(TroupeIcons.X, "Cancel dictation", "voice-cancel", iconSize = 21.dp) {
+                    voice.cancel()
+                    opening.close()
+                }
+            } else {
+                ToolButton(TroupeIcons.Plus, "Add to chat", "composer-add") { onEvent(ComposerCardEvent.OpenAdd) }
+            }
+        },
+        chips = {
+            when {
+                listening != null -> shown.Part { VoiceTools(listening, voice.languages, onLanguage = { choosingLanguage = true }) }
+                // Steer needs the room, and the words are for the turn that runs on this model already.
+                !(state.canSteer && state.sendMode == SendMode.Queue) ->
+                    shown.Part { ModelAndMode(state.picker, state.context) { onEvent(ComposerCardEvent.Picker(it)) } }
+            }
+        },
+        more = {
+            if (listening == null && state.sendMode == SendMode.Queue) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.canSteer && shown.visible) shown.Part { SteerButton { onEvent(ComposerCardEvent.Steer) } }
+                    StopButton { onEvent(ComposerCardEvent.Stop) }
+                }
+            }
+        },
+        microphone = { if (listening == null && voice.phase != VoicePhase.Unavailable) MicButton(state.enabled, voice::start) },
+        send = {
+            when {
+                listening != null -> UseWordsButton(enabled = listening.problem == null || listening.words.isNotEmpty()) {
+                    refocus = true
+                    use()
+                }
+                state.sendMode == SendMode.Stop -> StopButton { onEvent(ComposerCardEvent.Stop) }
+                state.sendMode == SendMode.SendDisabled -> shown.Part { SendButton(state.sendMode, submit, state.sendLabel) }
+                else -> SendButton(state.sendMode, submit, state.sendLabel)
+            }
+        },
+    )
+    val typing = state.enabled && listening == null
+    Box(Modifier.fillMaxWidth()) {
+        ComposerCardLayout(
+            parts = parts,
+            style = style,
+            progress = { opening.progress },
+            sendInLine = sendInLine,
+            modifier = with(opening) { Modifier.composerPart("card") }
+                .fillMaxWidth()
+                .raised(TroupeRadii.DockShape)
+                // Anywhere on the card is the field. Not a button for a screen reader, which has the field itself.
+                .pointerInput(typing, focusRequester) { if (typing) detectTapGestures { focusRequester.requestFocus() } },
+        )
+        DictationLanguageSheet(voice, visible = choosingLanguage, onDismiss = { choosingLanguage = false })
+    }
+}
+
+/** What only the open card has. It comes in where it stands once the card has started to grow, and is gone before the card is small again. */
+@Stable
+private class OpenParts(private val alpha: State<Float>, visible: State<Boolean>) {
+    val visible by visible
+
+    @Composable
+    fun Part(content: @Composable () -> Unit) {
+        if (visible) Box(Modifier.graphicsLayer { this.alpha = this@OpenParts.alpha.value }, propagateMinConstraints = true) { content() }
+    }
+}
+
+@Composable
+private fun rememberOpenParts(opening: ComposerOpening): OpenParts {
+    val open = opening.isOpen
+    val spec: AnimationSpec<Float> = when {
+        TroupeTheme.reducedMotion -> snap()
+        open -> tween(TroupeDurations.PART_IN, delayMillis = PARTS_WAIT, easing = TroupeEasing.Out)
+        else -> tween(PARTS_LEAVE, easing = TroupeEasing.Out)
+    }
+    val alpha = animateFloatAsState(if (open) 1f else 0f, spec, label = "open-parts")
+    val visible = remember(opening, alpha) { derivedStateOf { opening.isOpen || alpha.value > 0f || opening.progress > 0f } }
+    return remember(alpha, visible) { OpenParts(alpha, visible) }
+}
+
+private const val PARTS_WAIT = 60
+private const val PARTS_LEAVE = 80
+
+/** The draft. It opens the card when it gets the focus, and the card closes when its keyboard leaves. */
+@Composable
+private fun ComposerField(
+    state: ComposerCardState,
+    onEvent: (ComposerCardEvent) -> Unit,
+    editor: ComposerEditor,
+    focusRequester: FocusRequester,
+    opening: ComposerOpening,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val window = LocalWindowInfo.current
+    LaunchedEffect(opening, focused, window.isWindowFocused) {
+        if (!focused || !window.isWindowFocused) return@LaunchedEffect
+        opening.keyboardLeaves()
+        // A sheet and the microphone take the focus first: they leave the card open.
+        if (focused) opening.close()
+    }
+    val resting by remember(opening) { derivedStateOf { opening.progress == 0f } }
+    val files = state.draft.attachments
+    editor.Content(
+        ComposerEditorParams(
+            draft = state.draft,
+            onDraftChange = { onEvent(ComposerCardEvent.DraftChanged(it)) },
+            placeholder = if (resting && files.isNotEmpty()) filesInWords(files) else state.placeholder,
+            enabled = state.enabled,
+            focusRequester = focusRequester,
+            contentDescription = state.inputLabel,
+            onSubmitShortcut = { if (state.sendMode == SendMode.Send || state.sendMode == SendMode.Queue) onEvent(ComposerCardEvent.Submit) },
+            resting = resting,
+        ),
+        Modifier
+            .testTag("composer-input")
+            .onFocusChanged {
+                focused = it.hasFocus
+                if (it.hasFocus) opening.open()
+            },
+    )
+}
+
+/** A draft of files and no words, in the line: "1 photo", "2 photos, 1 file". */
+internal fun filesInWords(files: List<PendingAttachment>): String {
+    val photos = files.count { it.mimeType.startsWith("image/") }
+    fun words(count: Int, one: String) = if (count == 0) null else "$count $one${if (count == 1) "" else "s"}"
+    return listOfNotNull(words(photos, "photo"), words(files.size - photos, "file")).joinToString(", ")
 }
 
 /**
@@ -229,92 +403,13 @@ internal fun ComposerSheets(
     AttachmentPreviewHost(preview, onDismiss = { onAssist(AssistEvent.CloseAttachment) })
 }
 
-/** The composer card (mockup `.cmp`): `card`, radius 22, the large shadow. */
+/** A tool of the card: a glyph in a 40dp square, with the fill of a press. */
 @Composable
-private fun ComposerCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .troupeShadow(TroupeTheme.shadows.lg, ComposerCardShape, fill = TroupeTheme.colors.card)
-            .clip(ComposerCardShape),
-        content = content,
-    )
+internal fun ToolButton(icon: ImageVector, label: String, tag: String, enabled: Boolean = true, iconSize: Dp = 22.dp, onClick: () -> Unit) {
+    ToolbarIconButton(icon, label, onClick, Modifier.testTag(tag), iconSize, enabled)
 }
 
-/**
- * The input row: padding 11 / 14 / 2 / 16, gap 4 (`chat-layout.ts:178`). A tap anywhere in the
- * row's padding focuses the field (`ChatInputBar.tsx:806`).
- */
-@Composable
-private fun ComposerInput(
-    draft: ComposerDraft,
-    placeholder: String,
-    enabled: Boolean,
-    contentDescription: String,
-    editor: ComposerEditor,
-    onDraftChange: (ComposerDraft) -> Unit,
-    onSubmitShortcut: () -> Unit,
-    modifier: Modifier = Modifier,
-    focusRequester: FocusRequester = remember { FocusRequester() },
-) {
-    Row(
-        modifier
-            .fillMaxWidth()
-            .clickable(interactionSource = null, indication = null, enabled = enabled) { focusRequester.requestFocus() }
-            .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        editor.Content(
-            ComposerEditorParams(
-                draft = draft,
-                onDraftChange = onDraftChange,
-                placeholder = placeholder,
-                enabled = enabled,
-                focusRequester = focusRequester,
-                contentDescription = contentDescription,
-                onSubmitShortcut = onSubmitShortcut,
-            ),
-            Modifier.weight(1f).testTag("composer-input"),
-        )
-    }
-}
-
-/**
- * The phone toolbar: `+` (36), the model pill (shrinks and truncates), a spacer, then [trailing]
- * (`ChatInputBar.tsx:872-905`): padding bottom 6, start 4, end 6, gap 4.
- */
-@Composable
-private fun ComposerToolbar(
-    onAdd: () -> Unit,
-    picker: ModelPickerState,
-    onPicker: (ModelPickerEvent) -> Unit,
-    trailing: @Composable () -> Unit,
-) {
-    Row(
-        Modifier.leastHeight(60.dp).fillMaxWidth().padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ToolbarIconButton(
-            icon = TroupeIcons.Plus,
-            contentDescription = "Add to chat",
-            modifier = Modifier.testTag("composer-add"),
-            onClick = onAdd,
-        )
-        // The pill takes what it needs and truncates only when the row runs out; the space after
-        // it is the toolbar's spacer, so the trailing button stays pinned to the end.
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            ModelPill(picker, onClick = { onPicker(ModelPickerEvent.Open) }, modifier = Modifier.testTag("agent-picker"))
-        }
-        trailing()
-    }
-}
-
-/**
- * Send (mockup `.sendb`): a 36dp circle, blue with the emboss once there is something to send,
- * muted until then. The tap keeps it blue and turns the arrow into a spinner until there is a turn
- * to stop.
- */
+/** Send: a blue circle once there is something to send, muted until then. The tap turns the arrow into a spinner until there is a turn to stop. */
 @Composable
 private fun SendButton(mode: SendMode, onClick: () -> Unit, label: String) {
     ComposerButton(
@@ -326,83 +421,66 @@ private fun SendButton(mode: SendMode, onClick: () -> Unit, label: String) {
         enabled = mode.enabled,
         working = mode == SendMode.Sending,
         contentDescription = label,
-        modifier = Modifier.size(36.dp).testTag("composer-send"),
+        modifier = Modifier.padding(2.dp).size(36.dp).testTag("composer-send"),
     ) {
         if (mode == SendMode.Sending) {
             TroupeSpinner(size = 18.dp, tint = LocalContentColor.current)
         } else {
-            Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(TroupeIcons.ArrowUp, contentDescription = null, modifier = Modifier.size(20.dp))
         }
     }
 }
 
-/**
- * Stop, always reachable while a turn runs. [prominent] (no draft, chat spec v2 `.sendb.stop`) is
- * Send's blue circle with the emboss and a white 12dp square; beside Queue (`.c-stopn`) it is the
- * raised neutral control.
- */
+/** Stop, always reachable while a turn runs: grey with a square, so nobody takes it for Send. */
 @Composable
-private fun StopButton(prominent: Boolean, onClick: () -> Unit) {
-    if (prominent) {
-        ComposerButton(
-            onClick = onClick,
-            style = ComposerButtonStyle.Primary,
-            height = 36.dp,
-            horizontalPadding = 0.dp,
-            shape = CircleShape,
-            contentDescription = SendMode.Stop.label,
-            modifier = Modifier.size(36.dp).testTag("composer-stop"),
-        ) {
-            Box(Modifier.size(12.dp).background(Color.White, RoundedCornerShape(3.dp)))
-        }
-        return
-    }
-    val colors = TroupeTheme.colors
-    val interaction = remember { MutableInteractionSource() }
-    Box(
-        Modifier
-            .size(36.dp)
-            .pressScale(interaction, true)
-            .troupeShadow(TroupeTheme.shadows.control, CircleShape, fill = colors.controlFill)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = SendMode.Stop.label }
-            .testTag("composer-stop"),
-        contentAlignment = Alignment.Center,
+private fun StopButton(onClick: () -> Unit) {
+    ComposerButton(
+        onClick = onClick,
+        style = ComposerButtonStyle.Secondary,
+        height = 36.dp,
+        horizontalPadding = 0.dp,
+        shape = CircleShape,
+        contentDescription = SendMode.Stop.label,
+        modifier = Modifier.padding(2.dp).size(36.dp).testTag("composer-stop"),
     ) {
-        Box(Modifier.size(12.dp).background(colors.foreground, RoundedCornerShape(2.dp)))
+        Box(Modifier.size(11.dp).background(LocalContentColor.current, RoundedCornerShape(3.dp)))
     }
 }
 
-/** The toolbar's mic (chat spec v2 `.tl` mic): starts dictation, asking for the microphone first. */
+/** Puts the draft into the running turn. Send beside it waits for the next one. */
+@Composable
+private fun SteerButton(onClick: () -> Unit) {
+    ComposerButton(
+        onClick = onClick,
+        style = ComposerButtonStyle.Secondary,
+        height = 36.dp,
+        horizontalPadding = 12.dp,
+        shape = TroupeRadii.ButtonSmallShape,
+        modifier = Modifier.testTag("composer-steer"),
+    ) { Text("Steer", style = TroupeTheme.typography.control, maxLines = 1) }
+}
+
 @Composable
 private fun MicButton(enabled: Boolean, onClick: () -> Unit) {
     val focus = LocalFocusManager.current
-    ToolbarIconButton(
-        icon = ComposerGlyphs.Mic,
-        contentDescription = "Dictate",
-        // The waveform replaces the field, so the keyboard has nothing left to type into.
-        onClick = {
-            focus.clearFocus()
-            onClick()
-        },
-        enabled = enabled,
-        modifier = Modifier.testTag("composer-mic"),
-    )
+    ToolButton(ComposerGlyphs.Mic, "Dictate", "composer-mic", enabled, iconSize = 21.dp) {
+        // The words replace the field, so the keyboard has nothing left to type into.
+        focus.clearFocus()
+        onClick()
+    }
 }
 
-/** Queue (`.c-qbtn`): the one blue action while a turn runs, labelled, with the list-plus glyph. */
+/** Puts the dictated words into the draft. Neutral: nothing is sent yet. */
 @Composable
-private fun QueueButton(onClick: () -> Unit) {
+private fun UseWordsButton(enabled: Boolean, onClick: () -> Unit) {
     ComposerButton(
         onClick = onClick,
-        style = ComposerButtonStyle.Primary,
+        style = ComposerButtonStyle.Secondary,
         height = 36.dp,
-        horizontalPadding = 13.dp,
+        horizontalPadding = 0.dp,
         shape = CircleShape,
-        contentDescription = SendMode.Queue.label,
-        modifier = Modifier.testTag("composer-queue"),
-    ) {
-        Icon(TroupeIcons.ListPlus, contentDescription = null, modifier = Modifier.size(17.dp))
-        Text("Queue", style = TroupeTheme.typography.row, fontWeight = FontWeight.Medium, maxLines = 1)
-    }
+        enabled = enabled,
+        contentDescription = "Use dictated text",
+        modifier = Modifier.padding(2.dp).size(36.dp).testTag("voice-use"),
+    ) { Icon(TroupeIcons.Check, contentDescription = null, modifier = Modifier.size(20.dp)) }
 }

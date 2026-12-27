@@ -22,10 +22,10 @@ import dev.usetroupe.android.core.data.workspace.Worktree
 import dev.usetroupe.android.core.model.SessionId
 import dev.usetroupe.android.drafts.DraftKeeper
 import dev.usetroupe.android.drafts.TargetDrafts
+import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.AssistLocal
 import dev.usetroupe.android.feature.chat.composer.ComposerAssist
 import dev.usetroupe.android.feature.chat.composer.ComposerDraft
-import dev.usetroupe.android.feature.chat.composer.AgentOption
 import dev.usetroupe.android.feature.chat.composer.FileSearch
 import dev.usetroupe.android.feature.chat.composer.LauncherBanner
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
@@ -58,10 +58,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -339,7 +339,7 @@ class LauncherViewModel(
                 is ModelPickerEvent.SetOption -> pick(current) {
                     if (e.optionId == ChatMapping.MODE_OPTION_ID) it.copy(modeId = e.value) else it.copy(effort = e.value)
                 }
-                ModelPickerEvent.OpenModels, is ModelPickerEvent.ListAction -> askIfUnknown()
+                ModelPickerEvent.OpenModels, ModelPickerEvent.OpenMode, is ModelPickerEvent.ListAction -> askIfUnknown()
                 else -> Unit
             }
             LauncherEvent.Launch -> if (current.canLaunch) {

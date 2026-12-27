@@ -10,13 +10,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -46,7 +42,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -56,47 +52,46 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.offset
 import androidx.compose.ui.unit.sp
+import dev.usetroupe.android.core.design.AgentLogo
+import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeDurations
 import dev.usetroupe.android.core.design.TroupeEasing
 import dev.usetroupe.android.core.design.TroupeIcons
+import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeRadii
 import dev.usetroupe.android.core.design.TroupeShadow
-import dev.usetroupe.android.core.design.AgentLogo
-import dev.usetroupe.android.core.design.AgentLogoSpec
 import dev.usetroupe.android.core.design.TroupeTheme
 import dev.usetroupe.android.core.design.pressScale
 import dev.usetroupe.android.core.design.troupeShadow
 
-/** The phone composer card, radius 20 (`chat-layout.ts:167-168`). */
-internal val ComposerCardShape = RoundedCornerShape(22.dp)
-
-/** Toolbar controls: 36dp, radius 10 (`ComposerAddSheet.tsx:165`, `ComposerSendButton.tsx:43-47`). */
+/** The corners of the small buttons in the composer's banners. */
 internal val ControlShape = RoundedCornerShape(10.dp)
 
 /**
- * The chat composer's side gutter: 12dp, or the side safe area when it is wider. `ChatInputBar`
- * puts `pl-[max(0.75rem,…)]` after `COMPOSER_PHONE_GUTTER_X`, so the 12dp wins on the phone.
- */
-internal val ChatGutter = 12.dp
-
-/**
- * The composer root's padding: [top], max([gutter], side insets), and 16dp above whichever of the
- * keyboard and the navigation bar is taller (their union, never the sum).
+ * Where the composer stands on a chat page: 8dp from the sides, or the side safe area when that is
+ * wider, and 8dp over whichever of the keyboard and the navigation bar is taller. The insets are read
+ * while measuring, so the frames of a keyboard compose nothing.
  */
 @Composable
-internal fun composerRootPadding(gutter: Dp, top: Dp = 12.dp): PaddingValues {
-    val dir = LocalLayoutDirection.current
-    val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
-    val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).asPaddingValues().calculateBottomPadding()
-    return PaddingValues(
-        start = max(gutter, sides.calculateStartPadding(dir)),
-        end = max(gutter, sides.calculateEndPadding(dir)),
-        top = top,
-        bottom = 16.dp + bottom,
-    )
+internal fun Modifier.composerRoot(top: Dp = 0.dp): Modifier {
+    val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars)
+    val under = WindowInsets.ime.union(WindowInsets.navigationBars)
+    return layout { measurable, constraints ->
+        val margin = TroupeLayout.RaisedMargin.roundToPx()
+        val left = maxOf(margin, sides.getLeft(this, layoutDirection))
+        val right = maxOf(margin, sides.getRight(this, layoutDirection))
+        val over = top.roundToPx()
+        val below = margin + under.getBottom(this)
+        val placeable = measurable.measure(constraints.offset(-left - right, -over - below))
+        layout(constraints.constrainWidth(placeable.width + left + right), constraints.constrainHeight(placeable.height + over + below)) {
+            placeable.place(left, over)
+        }
+    }
 }
 
 /** Button chrome used inside the composer, sized per call site. */
@@ -192,17 +187,14 @@ internal fun ButtonLabel(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * A 36dp radius-10 ghost control (the toolbar's `+`): muted glyph, pressed fill `foreground` at
- * 6%. Compose widens the hit area to 48dp without growing the layout.
- */
+/** A 40dp ghost control of the composer: the glyph, and `foreground` at 6% under it while pressed. Compose widens the hit area to 48dp. */
 @Composable
 internal fun ToolbarIconButton(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 20.dp,
+    iconSize: Dp = 22.dp,
     enabled: Boolean = true,
 ) {
     val colors = TroupeTheme.colors
@@ -215,13 +207,13 @@ internal fun ToolbarIconButton(
     )
     Box(
         modifier
-            .size(36.dp)
-            .background(bg, ControlShape)
+            .size(40.dp)
+            .background(bg, TroupeRadii.ButtonShape)
             .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null, tint = if (enabled) colors.mutedForeground else colors.disabledForeground, modifier = Modifier.size(iconSize))
+        Icon(icon, contentDescription = null, tint = if (enabled) colors.foreground else colors.disabledForeground, modifier = Modifier.size(iconSize))
     }
 }
 

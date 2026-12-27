@@ -59,8 +59,8 @@ class DecisionsComposerTest {
 
     @Test
     fun placeholderSaysWhatASendWillDo() {
-        assertEquals("Ask anything…", ComposerFakes.working.copy(busy = false).placeholder)
-        assertEquals("Steer or queue a message", ComposerFakes.working.placeholder)
+        assertEquals("Message Claude Code", ComposerFakes.working.copy(busy = false).placeholder)
+        assertEquals("Queue a message", ComposerFakes.working.placeholder)
         assertEquals("Or tell it what to do instead", ComposerFakes.approval.placeholder)
     }
 

@@ -42,6 +42,7 @@ import dev.usetroupe.android.feature.chat.composer.ComposerScreen
 import dev.usetroupe.android.feature.chat.composer.MenuFakes
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
 import dev.usetroupe.android.feature.chat.composer.reduce
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptScreen
 import dev.usetroupe.android.feature.chat.transcript.ChatTranscriptUiState
 import dev.usetroupe.android.feature.chat.transcript.TranscriptFakes
@@ -231,7 +232,7 @@ class SentAttachmentsTest {
             TroupeTheme(dark = true, reducedMotion = true) {
                 CompositionLocalProvider(LocalMediaLoader provides loader) {
                     Box(Modifier.fillMaxSize().background(TroupeTheme.colors.background)) {
-                        ComposerScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) })
+                        ComposerScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) }, opening = rememberComposerOpening(open = true))
                     }
                 }
             }
@@ -254,7 +255,7 @@ class SentAttachmentsTest {
         composeRule.setContent {
             TroupeTheme(dark = true, reducedMotion = true) {
                 CompositionLocalProvider(LocalMediaLoader provides loader) {
-                    ComposerScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) })
+                    ComposerScreen(state.value, onEvent = { event -> state.value = state.value.reduce(event) }, opening = rememberComposerOpening(open = true))
                 }
             }
         }

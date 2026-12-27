@@ -124,7 +124,7 @@ class DecisionsComposerViewModelTest {
         vm.onComposer(ComposerEvent.DraftChanged(ComposerDraft("Also run the linter")))
         runCurrent()
         assertEquals(SendMode.Queue, vm.composer.value.sendMode)
-        assertEquals("Steer or queue a message", vm.composer.value.placeholder)
+        assertEquals("Queue a message", vm.composer.value.placeholder)
 
         // Stop while typing: the turn stops and the draft survives.
         vm.onComposer(ComposerEvent.Stop)

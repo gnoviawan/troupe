@@ -15,6 +15,8 @@ import dev.usetroupe.android.feature.chat.composer.HomeComposer
 import dev.usetroupe.android.feature.chat.composer.LauncherEvent
 import dev.usetroupe.android.feature.chat.composer.LauncherOverlays
 import dev.usetroupe.android.feature.chat.composer.NewChatLauncherScreen
+import dev.usetroupe.android.feature.chat.composer.closesComposer
+import dev.usetroupe.android.feature.chat.composer.rememberComposerOpening
 import dev.usetroupe.android.feature.chat.work.FileDiffEvent
 import dev.usetroupe.android.feature.hosts.ReconnectStrip
 import dev.usetroupe.android.feature.projects.shell.ChatFilter
@@ -223,13 +225,15 @@ internal fun HomeTab(app: NavScope, shell: ShellUiState, tabBar: @Composable () 
             app.onShell(ShellEvent.SetFilter(event.projectId?.let(ChatFilter::Project) ?: ChatFilter.Quick))
         }
     }
+    val opening = rememberComposerOpening()
     Box(Modifier.fillMaxSize()) {
         HomeScreen(
+            modifier = Modifier.closesComposer(opening, take = true),
             state = shell,
             onEvent = app.onShell,
             composer = { modifier ->
                 val launcher by app.vms.launcher.state.collectAsStateWithLifecycle()
-                HomeComposer(launcher, onLauncher, placeholder = target.placeholder, modifier = modifier)
+                HomeComposer(launcher, onLauncher, modifier, opening = opening)
             },
             accountInitials = initials(settings.connectLogin),
             tabBar = tabBar,

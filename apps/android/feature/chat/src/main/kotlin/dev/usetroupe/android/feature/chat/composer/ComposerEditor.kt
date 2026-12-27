@@ -26,6 +26,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -37,9 +38,8 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.usetroupe.android.core.design.TroupeTheme
+import dev.usetroupe.android.core.design.fadeEnd
 
 /** What a composer editor is handed. */
 @Stable
@@ -52,6 +52,8 @@ class ComposerEditorParams(
     val contentDescription: String,
     /** Ctrl/Cmd+Enter from a hardware keyboard. Plain Enter inserts a newline on a phone. */
     val onSubmitShortcut: () -> Unit,
+    /** The composer is its one line: the field shows how the draft starts. */
+    val resting: Boolean = false,
 )
 
 /** The text field inside the composer and the launcher. */
@@ -62,9 +64,8 @@ interface ComposerEditor {
 }
 
 /**
- * The draft field: 16/26 `foreground`, 24dp min and 120dp max height then it scrolls
- * (`ChatComposerEditor.tsx:344`, `chat-layout.ts:179-180`), a one-line muted placeholder, the
- * Enter key inserts a newline (`enterkeyhint=enter`).
+ * The draft field: it grows to six lines and then scrolls, a one-line muted placeholder, the Enter
+ * key inserts a newline.
  *
  * The value stays plain text and a visual transform draws the picked commands, skills and files
  * ([tokenText]). The keyboard, the clipboard and TalkBack then work on readable text, and
@@ -75,7 +76,6 @@ object PlainTextComposerEditor : ComposerEditor {
     override fun Content(params: ComposerEditorParams, modifier: Modifier) {
         val colors = TroupeTheme.colors
         val style = TroupeTheme.typography.field.copy(
-            lineHeight = 26.sp,
             color = if (params.enabled) colors.foreground else colors.mutedForeground,
         )
         val editing = remember { DraftEditing(params.draft) }
@@ -91,8 +91,12 @@ object PlainTextComposerEditor : ComposerEditor {
             }
         }
         var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+        val scroll = rememberScrollState()
+        LaunchedEffect(params.resting) { if (params.resting) scroll.scrollTo(0) }
+        val more = params.resting && (layout?.lineCount ?: 0) > 1
+        val line = with(LocalDensity.current) { lineOf(style).toDp() }
         // The field scrolls from outside, so the glyphs drawn behind it move with the text.
-        Box(modifier.fillMaxWidth().heightIn(min = 24.dp, max = 120.dp).verticalScroll(rememberScrollState())) {
+        Box(modifier.fillMaxWidth().then(if (more) Modifier.fadeEnd() else Modifier).heightIn(min = line, max = line * DRAFT_LINES).verticalScroll(scroll)) {
             BasicTextField(
                 value = editing.value,
                 onValueChange = { value -> editing.edit(value)?.let { params.onDraftChange(it.over(params.draft)) } },
@@ -134,6 +138,9 @@ object PlainTextComposerEditor : ComposerEditor {
         }
     }
 }
+
+/** The draft grows to this many lines, then it scrolls. */
+internal const val DRAFT_LINES = 6
 
 /** The text, selection and pills of this draft over [current], whose attachments may be newer. */
 private fun ComposerDraft.over(current: ComposerDraft): ComposerDraft =
