@@ -27,10 +27,11 @@ files-git 2 100
 decisions-composer 2 224
 terminal 2 83
 
-# shard 3: 945 s
+# shard 3: 1035 s
 connect 3 176
 review 3 144
 resume 3 126
+reopen 3 90
 offline 3 92
 copylog 3 87
 reconnect 3 87

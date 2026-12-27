@@ -15,6 +15,8 @@ import dev.usetroupe.android.feature.chat.transcript.media.ReplyMediaItem
  */
 @Immutable
 data class ChatTranscriptUiState(
+    /** The chat these rows are of; null on a screen that shows only one. */
+    val chatId: String? = null,
     val phase: ChatPhase = ChatPhase.Ready,
     /** Rows oldest first. Keys must be stable across updates. */
     val rows: List<TranscriptRow> = emptyList(),

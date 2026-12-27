@@ -310,6 +310,13 @@ object TranscriptFold {
         return model.copy(restoredPermissions = cards).recompute()
     }
 
+    /** Drops the waiting cards that are not [listed]: they ended unseen, and the log does not carry that. */
+    fun dropSettledPermissions(model: TranscriptModel, listed: List<SessionEvent.PermissionRequested>): TranscriptModel {
+        val waiting = listed.mapTo(HashSet()) { it.requestId }
+        val kept = model.items.filterNot { it is TranscriptItem.Permission && it.answeredBy == null && it.card.requestId !in waiting }
+        return if (kept.size == model.items.size) model else model.copy(items = kept).recompute()
+    }
+
     private fun permissionCard(event: SessionEvent.PermissionRequested, seq: Long) = PermissionCard(
         requestId = event.requestId,
         sessionId = event.sessionId,

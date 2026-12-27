@@ -53,6 +53,7 @@ class SessionsTest {
         assertEquals(2L, request.lastSeq())
         assertEquals(host.logEpoch, request.payload.jsonObject["logEpoch"]!!.jsonPrimitive.content)
         assertEquals("replay arrives before the reply and is applied after it", listOf(3L, 4L), c.seqs)
+        assertTrue("caught up comes after the replay, got ${c.updates}", c.updates.last() is SessionUpdate.CaughtUp)
         assertEquals(SessionCursor(host.logEpoch, lastSeq = 4, headSeq = 4), c.subscription.cursor.value)
 
         h.conn().push(FakeHost.chunk(s1, 4))

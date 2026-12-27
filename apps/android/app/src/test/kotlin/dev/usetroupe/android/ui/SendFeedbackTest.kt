@@ -434,6 +434,25 @@ class SendFeedbackTest {
     }
 
     @Test
+    fun aMessageWhoseTurnEndedWhileItsChatWasClosedStaysUntilTheLogIsRead() = runTest(main.dispatcher) {
+        val phone = Phone(this, FakeWorkspace().apply { live("c2") })
+        phone.open("c2")
+        phone.send("Read the log first")
+        val turn = checkNotNull(prompt(phone.ws, "c2").value.turnId)
+        phone.ws.transcriptOf("c2").update { it.copy(catchingUp = true) }
+        prompt(phone.ws, "c2").update { it.copy(running = false, turnId = null) }
+        runCurrent()
+        advanceTimeBy(ChatViewModel.ECHO_GRACE_MS * 10)
+        runCurrent()
+        assertEquals(1, phone.bubbles("Read the log first").size)
+
+        phone.ws.echo("c2", "Read the log first", turn)
+        phone.ws.transcriptOf("c2").update { it.copy(catchingUp = false) }
+        runCurrent()
+        assertEquals(1, phone.bubbles("Read the log first").size)
+    }
+
+    @Test
     fun aTurnThatFailsAfterTheEchoKeepsItsMessageInTheChat() = runTest(main.dispatcher) {
         val phone = Phone(this, FakeWorkspace().apply { live("c2") })
         phone.open("c2")
