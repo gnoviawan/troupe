@@ -673,14 +673,13 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
   })
 
   /**
-   * Open `id` while another agent has it. The host's log then ends on `tail`,
-   * and reads `whole` when the client asks for all of it.
+   * Open `id` while another agent has it. The host's log then ends on `tail`;
+   * `null` when it cannot be read.
    */
   async function openOwnedByOther(
     id: string,
-    tail: Record<string, unknown>,
+    tail: Record<string, unknown> | null,
     options: {
-      whole?: Record<string, unknown> | null
       onRead?: () => void
       onSubscribe?: () => void
     } = {}
@@ -697,16 +696,12 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
         `ACP_SESSION_OWNED_BY_OTHER: session ${id} is owned by live agent agent-owner with a turn in flight`
       )
     )
-    transport.getSessionPayload = vi
-      .fn()
-      .mockResolvedValueOnce(idle)
-      .mockResolvedValue(options.whole ?? null)
     transport.subscribeSession.mockImplementation(async () => options.onSubscribe?.())
     vi.mocked(loadSessionPayloadTail)
       .mockResolvedValueOnce(null)
       .mockImplementationOnce(async () => {
         options.onRead?.()
-        return { ...idle, ...tail } as unknown as SessionPayload
+        return tail && ({ ...idle, ...tail } as unknown as SessionPayload)
       })
     _setAcpTransportForTests(transport)
     await useAcpStore.getState().openHistorySession(id)
@@ -788,7 +783,7 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
     expect(session?.openTurnId).toBe('turn:long')
   })
 
-  it('a running turn whose prompt is before the tail shows as running', async () => {
+  it('a turn whose prompt is not among the messages read is named by the host alone', async () => {
     const agentOnly = [row(80, 'agent'), row(81, 'agent')]
     await openOwnedByOther('s-long', turnLog('s-long', true, ...agentOnly))
     expect(useAcpStore.getState().sessions['s-long']).toMatchObject({
@@ -796,44 +791,46 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
       openTurnId: 'turn:live'
     })
 
-    // The host looks for the prompt in the tail only, so it can say false.
-    const prompt = row(11, 'user', { id: 'turn:longer' })
-    const steered = [row(80, 'agent'), row(81, 'user', { steered: true })]
-    await openOwnedByOther('s-longer', turnLog('s-longer', false, ...steered), {
-      whole: turnLog('s-longer', true, prompt, ...steered)
+    await openOwnedByOther('s-done', turnLog('s-done', false, ...agentOnly))
+    expect(useAcpStore.getState().sessions['s-done']).toMatchObject({
+      status: 'active',
+      activeTurn: false,
+      openTurnId: null
     })
-    expect(useAcpStore.getState().sessions['s-longer']).toMatchObject({
-      activeTurn: true,
-      openTurnId: 'turn:longer'
-    })
-
-    // The whole log cannot be read: the refusal named a turn.
-    await openOwnedByOther('s-unread', turnLog('s-unread', false, ...agentOnly))
-    expect(useAcpStore.getState().sessions['s-unread']?.activeTurn).toBe(true)
-
-    // What came is older than the tail, so it is an offline copy.
-    const old = trailingUserPayload('s-offline', { turnActive: false, lastSeq: 9 })
-    await openOwnedByOther('s-offline', turnLog('s-offline', false, ...agentOnly), { whole: old })
-    expect(useAcpStore.getState().sessions['s-offline']?.activeTurn).toBe(true)
   })
 
-  it('a whole log that does not come counts as not read', async () => {
-    const id = 's-slow'
-    vi.useFakeTimers()
-    try {
-      let opened = false
-      const never = new Promise(() => {}) as unknown as Record<string, unknown>
-      void openOwnedByOther(id, turnLog(id, false, row(80, 'agent')), { whole: never }).then(() => {
-        opened = true
-      })
-      await vi.advanceTimersByTimeAsync(5_000)
-      expect(opened).toBe(false)
-      for (let i = 0; i < 40 && !opened; i++) await vi.advanceTimersByTimeAsync(1_000)
-      expect(opened).toBe(true)
-      expect(useAcpStore.getState().sessions[id]?.activeTurn).toBe(true)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('a log that cannot be read again leaves what the chat opened with', async () => {
+    // It opened without a turn: one that nothing would end must not show.
+    await openOwnedByOther('s-unread', null)
+    expect(useAcpStore.getState().sessions['s-unread']).toMatchObject({
+      agentId: 'agent-owner',
+      status: 'active',
+      activeTurn: false
+    })
+  })
+
+  it('a turn noted by a failed attach does not come back after a later turn', async () => {
+    const id = 's-retried'
+    const attach = openOwnedByOther(id, turnLog(id, true, row(11, 'user', { id: 'turn:gone' })), {
+      onSubscribe: () => {
+        throw new Error('ws down')
+      }
+    })
+    await expect(attach).rejects.toThrow('ws down')
+
+    // That turn ended before the Retry, and this device sends the next prompt.
+    const ended = trailingUserPayload(id, { turnActive: false, lastSeq: 12 })
+    const transport = fakeWebTransport([], { [id]: ended })
+    _setAcpTransportForTests(transport)
+    await useAcpStore.getState().retryCrashedSession(id, { resend: false })
+    await useAcpStore.getState().sendPrompt(id, 'next')
+    expect(useAcpStore.getState().sessions[id]?.activeTurn).toBe(true)
+    endTurn(id, transport.sendPrompt.mock.calls[0][3], 14)
+    await flushTurnEnd()
+    expect(useAcpStore.getState().sessions[id]).toMatchObject({
+      activeTurn: false,
+      openTurnId: null
+    })
   })
 
   it('the replayed end of an earlier turn leaves the running one open', async () => {
@@ -850,18 +847,6 @@ describe('acp-store: dead-turn reopen detach (reopen-liveness)', () => {
     endTurn('s-next', 'next', 15)
     await flushTurnEnd()
     expect(useAcpStore.getState().sessions['s-next']?.activeTurn).toBe(false)
-  })
-
-  it('a long turn that ended does not show as running', async () => {
-    const agentOnly = [row(80, 'agent'), row(81, 'agent')]
-    await openOwnedByOther('s-done', turnLog('s-done', false, ...agentOnly), {
-      whole: turnLog('s-done', false, row(11, 'user', { id: 'turn:done' }), ...agentOnly)
-    })
-    expect(useAcpStore.getState().sessions['s-done']).toMatchObject({
-      status: 'active',
-      activeTurn: false,
-      openTurnId: null
-    })
   })
 
   it('a turn whose end overtakes the read of the log does not show as running', async () => {

@@ -137,6 +137,7 @@ import {
   noteHistoryWatermark,
   noteLiveTurnReplayFloor,
   noteOtherPromptTurn,
+  otherPromptTurns,
   persistSession,
   rebaseSeqCounter,
   rebaseUntitledCounter,
@@ -376,40 +377,16 @@ async function attachLiveTurn(
   }
 }
 
-/** How long an open waits for a chat's whole log. */
-const WHOLE_LOG_TIMEOUT_MS = 10_000
-
-/** The host's whole log of a chat whose `tail` was just read, or `null`. */
-async function readWholeLog(id: SessionId, tail: SessionPayload): Promise<SessionPayload | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const timeout = new Promise<null>((resolve) => {
-    timer = setTimeout(() => resolve(null), WHOLE_LOG_TIMEOUT_MS)
-  })
-  const log = await Promise.race([loadSessionPayload(id).catch(() => null), timeout])
-  clearTimeout(timer)
-  // A failed read answers with the offline copy, which can be older.
-  if (!log || (log.metadata.lastSeq ?? 0) < (tail.metadata.lastSeq ?? 0)) return null
-  return log
-}
-
 /**
  * The turn that is open in the host's log of the chat now, or `null`. When the
- * log cannot be read there is one: the caller was refused because of a turn.
+ * log cannot be read, `opened` tells: what this open read, and the replay brings
+ * what came after it.
  */
-async function openTurnInHostLog(id: SessionId): Promise<LiveTurn | null> {
-  const isSteer = (message: ChatMessage): boolean => message.steered === true
-  let log = await loadSessionPayloadTail(id).catch(() => null)
-  // The tail also says "no turn" when a long turn began before it. Only the
-  // whole log then tells that from a turn that ended.
-  if (
-    log?.metadata.turnActive === false &&
-    !log.messages.some((message) => message.role === 'user' && !isSteer(message))
-  ) {
-    log = await readWholeLog(id, log)
-  }
-  if (!log) return UNNAMED_LIVE_TURN
+async function openTurnInHostLog(id: SessionId, opened: SessionPayload): Promise<LiveTurn | null> {
+  const log = (await loadSessionPayloadTail(id).catch(() => null)) ?? opened
+  // The host reads back to the newest prompt for this, however long its turn.
   if (log.metadata.turnActive === false) return null
-  const prompts = log.messages.filter((message) => !isSteer(message))
+  const prompts = log.messages.filter((message) => !message.steered)
   const openTurnId = deriveOpenTurn(prompts, true)
   if (openTurnId === null) return UNNAMED_LIVE_TURN
   // An older record has no turn id, and gets one made from its position.
@@ -942,7 +919,7 @@ async function openHistorySessionInner(
       const live = { ...session, agentId: adopted, status: 'active' as const, replaying: null }
       return { sessions: { ...s.sessions, [id]: live } }
     })
-    const openTurn = await openTurnInHostLog(id)
+    const openTurn = await openTurnInHostLog(id, payload)
     if (deletedMidOpen() || !isCurrentSessionReopen(id, reopenGeneration)) return true
     void logFrontendError({
       level: 'info',
@@ -1055,6 +1032,8 @@ async function openHistorySessionInner(
         )
       : {})
   }))
+  // What an earlier attach noted is not known to run any more.
+  otherPromptTurns.delete(id)
   onTranscriptInstalled()
 
   // Rehydrate the sticky plan from the latest assistant message's
