@@ -1,0 +1,57 @@
+package dev.usetroupe.android.core.design
+
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Every part of a phone page, in both themes, at text size 100% and 200%, and right to left. */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w412dp-h915dp-xhdpi")
+class PartsScreenshotTest(private val page: PartsPage) {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private fun capture(name: String, dark: Boolean = true, fontScale: Float = 1f, direction: LayoutDirection = LayoutDirection.Ltr) {
+        composeRule.setContent {
+            TroupeTheme(dark = dark, reducedMotion = true) {
+                CompositionLocalProvider(
+                    LocalDensity provides Density(LocalDensity.current.density, fontScale),
+                    LocalLayoutDirection provides direction,
+                ) { page.content() }
+            }
+        }
+        composeRule.onRoot().captureRoboImage("build/outputs/roborazzi/parts_${page.name.lowercase()}_$name.png")
+    }
+
+    @Test fun dark() = capture("dark")
+
+    @Test fun light() = capture("light", dark = false)
+
+    @Test fun rightToLeft() = capture("rtl", direction = LayoutDirection.Rtl)
+
+    @Test
+    @Config(qualifiers = "w360dp-h1700dp-xhdpi")
+    fun largeText() = capture("dark-font2", fontScale = 2f)
+
+    @Test
+    @Config(qualifiers = "w360dp-h1700dp-xhdpi")
+    fun largeTextLight() = capture("light-font2", dark = false, fontScale = 2f)
+
+    companion object {
+        @JvmStatic
+        @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+        fun pages(): List<Array<Any>> = PartsPage.entries.map { arrayOf(it) }
+    }
+}

@@ -164,6 +164,8 @@ data class TroupeShadows(
     val panel: TroupeShadow,
     val menu: TroupeShadow,
     val composer: TroupeShadow,
+    /** The one raised thing of a phone page: the composer dock or a card. */
+    val dock: TroupeShadow,
     val promptPanel: TroupeShadow,
     /** Secondary buttons, grouped sheet cards, the grab handle. */
     val control: TroupeShadow,
@@ -191,6 +193,7 @@ data class TroupeShadows(
                 panel = panel,
                 menu = TroupeShadow.parse("0 12px 32px oklch(0 0 0 / 0.6)"),
                 composer = TroupeShadow.None,
+                dock = TroupeShadow.parse("0 0 0 0.5px ${colors.popoverEdge.cssHex()}, 0 8px 24px -6px #000000b3"),
                 promptPanel = panel,
                 control = TroupeShadow.parse(
                     "0 0 0 0.5px ${colors.popoverEdge.cssHex()}, 0 1px 2px rgb(0 0 0 / 0.5)",
@@ -228,6 +231,7 @@ data class TroupeShadows(
                 panel = TroupeShadow.parse(extraLarge),
                 menu = TroupeShadow.parse(extraLarge),
                 composer = TroupeShadow.parse(card),
+                dock = TroupeShadow.parse("0 0 0 0.5px ${ink}24, 0 2px 6px -2px ${ink}14, 0 8px 24px -8px ${ink}1f"),
                 promptPanel = TroupeShadow.parse(card),
                 control = TroupeShadow.parse(control),
                 emboss = TroupeShadow.parse(

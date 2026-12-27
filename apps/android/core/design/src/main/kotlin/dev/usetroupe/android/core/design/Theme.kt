@@ -69,6 +69,11 @@ object TroupeTheme {
         @Composable @ReadOnlyComposable
         get() = LocalReducedMotion.current
 
+    /** The moves of a phone page: instant when the system removes animations. */
+    val motion: TroupeMotion
+        @Composable @ReadOnlyComposable
+        get() = TroupeMotion.of(LocalReducedMotion.current)
+
     val spacing: TroupeSpacing get() = TroupeSpacing
     val radii: TroupeRadii get() = TroupeRadii
 }
