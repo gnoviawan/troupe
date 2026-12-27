@@ -18,7 +18,8 @@ internal class CardDrawings {
     fun draw(vararg names: String, drawing: CardDrawing) = names.forEach { entries[it] = drawing }
 }
 
-private val ToolDrawings: Map<String, CardDrawing> = ToolLayout + ToolText + ToolFigures
+private val ToolDrawings: Map<String, CardDrawing> = 
+    ToolLayout + ToolText + ToolLists + ToolMedia + ToolButtons + ToolFields + ToolChoices + ToolFigures
 
 private val ReportDrawings: Map<String, CardDrawing> = ReportParts
 

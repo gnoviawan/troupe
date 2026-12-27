@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -15,6 +16,7 @@ import dev.usetroupe.android.core.cards.CardCall
 import dev.usetroupe.android.core.cards.CardEdit
 import dev.usetroupe.android.core.cards.CardElement
 import dev.usetroupe.android.core.cards.CardField
+import dev.usetroupe.android.core.cards.CardFloat
 import dev.usetroupe.android.core.cards.CardForm
 import dev.usetroupe.android.core.cards.CardPage
 import dev.usetroupe.android.core.cards.CardRun
@@ -30,6 +32,8 @@ class CardHooks(
     val chat: String,
     /** Sends a message as the reader. */
     val onSend: (String) -> Unit = {},
+    /** Whether [onReads] and [onCall] are answered. Until then a card that needs a tool says that it cannot have it. */
+    val tools: Boolean = false,
     /** The reads a whole card needs, each time its page opens. The answer goes to the card's view. */
     val onReads: (card: String, reads: List<CardCall>) -> Unit = { _, _ -> },
     /** A tool a press calls. */
@@ -41,6 +45,19 @@ val LocalCardHooks = staticCompositionLocalOf<CardHooks?> { null }
 
 /** Draws one component in its [CardScope]. */
 internal typealias CardDrawing = @Composable CardScope.(element: CardElement) -> Unit
+
+/** What every component of one card shares. */
+@Immutable
+internal class CardFace(
+    val page: CardPage,
+    val streaming: Boolean,
+    /** Whether the card's one filled button may be filled. With several, none stands out. */
+    val fills: Boolean,
+    /** What the reader did as of now, a moment ahead of the page. */
+    val now: () -> CardView,
+    val edit: (CardEdit) -> Unit,
+    val press: (CardRun, CardForm?) -> Unit,
+)
 
 /**
  * What a component draws with. Each page makes new ones, so a drawing reads from it and keeps
@@ -57,21 +74,16 @@ internal typealias CardDrawing = @Composable CardScope.(element: CardElement) ->
  * a button's steps and passes on what they ask of the app.
  */
 @Immutable
-internal class CardScope(
-    val page: CardPage,
-    val place: String,
-    val streaming: Boolean,
-    val form: CardFormFields?,
-    val edit: (CardEdit) -> Unit,
-    private val onPress: (CardRun, CardForm?) -> Unit,
-) {
+internal class CardScope(val face: CardFace, val place: String, val form: CardFormFields? = null) {
+    val page: CardPage get() = face.page
     val view: CardView get() = page.view
+    val streaming: Boolean get() = face.streaming
 
     /** Draws [value], a child of this component: a component, or bare text. [step] is its place in this one. */
     @Composable
     fun Draw(value: CardValue?, step: Any, form: CardFormFields? = this.form) {
         if (value is CardElement) {
-            CardScope(page, "$place.$step", streaming, form, edit, onPress).Element(value)
+            CardScope(face, "$place.$step", form).Element(value)
         } else {
             val words = value?.words().orEmpty()
             if (words.isNotEmpty()) CardWords(words)
@@ -91,7 +103,7 @@ internal class CardScope(
         }
     }
 
-    /** The control [element] draws here, and its value to the [form] around it. */
+    /** The control [element] draws here, and its value to the [form] around it. [entered] has that value at once. */
     @Composable
     fun field(element: CardElement, prop: String = "value"): CardField {
         val field = page.field(element, prop, place, form?.name)
@@ -102,13 +114,28 @@ internal class CardScope(
         return field
     }
 
+    /** What [field] holds now. The page has it a moment later, and a control must not wait for that. */
+    fun entered(field: CardField): CardValue = face.now().entered(field.slot) ?: field.value
+
+    fun enter(field: CardField, value: CardValue) = edit(CardEdit.Write(field.slot, value))
+
+    fun edit(edit: CardEdit) = face.edit(edit)
+
+    /** Whether this component's own sheet is open: [float] opens and closes it. */
+    fun floats(): Boolean = face.now().float?.widget == place
+
+    fun float(open: Boolean) = edit(CardEdit.Float(if (open) CardFloat(place, page.program) else null))
+
     /** Runs a button's steps. The fields of the [form] around it go with a message it sends. */
-    fun press(run: CardRun) = onPress(run, form?.read())
+    fun press(run: CardRun) = face.press(run, form?.read())
 }
 
-/** The fields of one form that are on screen, for its buttons. Plain memory: only a press reads it. */
+/** The fields of one form that are on screen, for its buttons. The fields are plain memory: only a press reads them. */
 internal class CardFormFields(val name: String) {
     private val fields = HashMap<String, CardField>()
+
+    /** The buttons that would send it filled, by place. With exactly one, the keyboard's Send presses it. */
+    val sending = mutableStateMapOf<String, CardRun>()
 
     operator fun set(place: String, field: CardField?) {
         if (field == null) fields.remove(place) else fields[place] = field

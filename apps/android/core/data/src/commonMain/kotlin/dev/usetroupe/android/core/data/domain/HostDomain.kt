@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
  *   and [TranscriptRepository.turnEnds].
  * - [actions] mutates: new chat, send and queue, stop, permission and question answers, reopen,
  *   and a chat's rename, delete and close, which show in [chats] at once.
+ * - [settings] is what the app settings of every device say on this host.
  * - [switches] moves a running chat to another agent; [handoff] builds what the new agent reads.
  *
  * The wiring that is not obvious: the picker's per-chat controls are fed by the transcript's live
@@ -42,6 +43,8 @@ class HostDomain(
     val agents: AgentsRepository = AgentsRepository(link, scope)
 
     val picker: PickerRepository = PickerRepository(link, scope)
+
+    val settings: AppSettingsRepository = AppSettingsRepository(link, scope)
 
     val transcript: TranscriptRepository =
         TranscriptRepository(link, hostId, scope, cache, clock, pageSize, onHistoryPage = picker::seedFromHistory)

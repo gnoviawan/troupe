@@ -141,6 +141,8 @@ object WsMethods {
 
     val StoreRead = WsMethod(WsRequestType.StoreRead, StoreReadPayload.serializer(), StoreReadReply.serializer())
 
+    val StoreWrite = WsMethod(WsRequestType.StoreWrite, StoreWritePayload.serializer(), StoreWriteReply.serializer())
+
     val ListAcpCatalog = WsMethod(
         WsRequestType.ListAcpCatalog,
         ListAcpCatalogPayload.serializer(),

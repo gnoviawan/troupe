@@ -10,10 +10,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
@@ -123,8 +122,9 @@ fun TroupeButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .height(size.height)
-            .then(if (size == TroupeButtonSize.Icon) Modifier.width(size.height) else Modifier)
+            // A minimum, so a label at a large font size, or on two lines, is not cut.
+            .heightIn(min = size.height)
+            .then(if (size == TroupeButtonSize.Icon) Modifier.size(size.height) else Modifier)
             .padding(horizontal = size.horizontalPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,

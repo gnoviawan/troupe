@@ -77,6 +77,8 @@ class SettingsViewModel(
         ws?.projects?.map(::shownProject) ?: flowOf(null)
     }
 
+    private val cards: Flow<Boolean?> = workspace.flatMapLatest { ws -> ws?.cards ?: flowOf(null) }
+
     private val base = combine(settings.allowCleartextDirect, appearance.mode, hosts.account, computers, project) { cleartext, mode, account, list, shown ->
         SettingsUiState(
             signedIn = account.signedIn,
@@ -90,8 +92,10 @@ class SettingsViewModel(
         )
     }
 
-    val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage) { s, l, language ->
+    val state: StateFlow<SettingsUiState> = combine(base, local, dictationLanguage, cards) { s, l, language, cards ->
         s.copy(
+            cards = cards,
+            cardsNotSaved = l.cardsNotSaved,
             dictationLanguage = language,
             choosingDictationLanguage = l.choosingDictationLanguage,
             logCopied = l.logCopied,
@@ -121,11 +125,12 @@ class SettingsViewModel(
     fun onEvent(event: SettingsEvent) {
         when (event) {
             SettingsEvent.Back -> {
-                local.update { it.copy(logCopied = false, projectRename = null) }
+                local.update { it.copy(logCopied = false, projectRename = null, cardsNotSaved = false) }
                 _nav.tryEmit(SettingsNav.Back)
             }
             SettingsEvent.OpenComputers -> _nav.tryEmit(SettingsNav.Computers)
             is SettingsEvent.AllowCleartextDirect -> viewModelScope.launch { settings.setAllowCleartextDirect(event.allowed) }
+            is SettingsEvent.SetCards -> setCards(event.on)
             is SettingsEvent.SetTheme -> viewModelScope.launch { appearance.setMode(event.theme.mode) }
             SettingsEvent.OpenDictationLanguage -> local.update { it.copy(choosingDictationLanguage = true) }
             SettingsEvent.CloseDictationLanguage -> local.update { it.copy(choosingDictationLanguage = false) }
@@ -159,6 +164,15 @@ class SettingsViewModel(
                 local.update { it.copy(signingOut = false) }
             }
             _nav.emit(SettingsNav.SignedOut)
+        }
+    }
+
+    private fun setCards(on: Boolean) {
+        val ws = workspace.value ?: return
+        local.update { it.copy(cardsNotSaved = false) }
+        viewModelScope.launch {
+            val saved = ws.setCards(on)
+            local.update { it.copy(cardsNotSaved = !saved) }
         }
     }
 
@@ -221,6 +235,7 @@ class SettingsViewModel(
         val choosingDictationLanguage: Boolean = false,
         val logCopied: Boolean = false,
         val signingOut: Boolean = false,
+        val cardsNotSaved: Boolean = false,
         val projectRename: ProjectRename? = null,
         val bugReport: BugReportUi? = null,
     )
