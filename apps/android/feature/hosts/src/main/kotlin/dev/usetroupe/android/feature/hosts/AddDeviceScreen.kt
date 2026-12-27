@@ -23,7 +23,7 @@ import dev.usetroupe.android.core.design.TroupeLayout
 import dev.usetroupe.android.core.design.TroupeSpinner
 import dev.usetroupe.android.core.design.TroupeTheme
 
-/** Lets one new device ask to connect: a QR code and its link, for two minutes. */
+/** Lets one new device connect: a QR code and its link, for two minutes. */
 @Composable
 fun AddDeviceScreen(state: AddDeviceUiState, onEvent: (AddDeviceEvent) -> Unit) {
     HostsPage(title = DevicesCopy.ADD, onBack = { onEvent(AddDeviceEvent.Back) }) {

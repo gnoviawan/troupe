@@ -457,10 +457,6 @@ data class DeviceChangesBannerUi(
         "DeviceChangesBannerUi(status=$status, code=${code?.let { "<redacted>" }}, hostName=$hostName, refusal=$refusal)"
 }
 
-sealed interface DeviceChangesEvent {
-    data object Ask : DeviceChangesEvent
-}
-
 // ---------------------------------------------------------------------------------------------
 // First run (`components/onboarding/Onboarding.tsx`)
 // ---------------------------------------------------------------------------------------------

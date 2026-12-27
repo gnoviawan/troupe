@@ -107,7 +107,7 @@ sealed interface DevicesEvent {
     data object DismissConfirm : DevicesEvent
 }
 
-/** The link that lets one new device ask to connect. */
+/** The link that lets one new device connect. */
 sealed interface AddDeviceStage {
     data object Making : AddDeviceStage
 
@@ -187,13 +187,13 @@ object DevicesCopy {
     fun answerFor(name: String): String = "Code of $name"
 
     // Add a device
-    const val ADD_LEAD = "Lets one new device ask to connect."
+    const val ADD_LEAD = "Lets one new device connect."
     const val ADD_STEP_SCAN = "Scan this with the other phone, or open the link on the other device."
-    const val ADD_STEP_APPROVE = "It shows a code. It can do nothing until you compare the code and approve it."
+    const val ADD_STEP_APPROVE = "If it shows a code, compare and approve it here. If it shows none, it is already in, and can only look."
     const val QR_LABEL = "QR code for the other device"
     const val COPY_LINK = "Copy link"
     const val SHARE_LINK = "Share link"
-    const val LINK_SECRET = "Send the link only to yourself. Whoever opens it first can ask to connect."
+    const val LINK_SECRET = "Send the link only to yourself. Whoever opens it first may get in."
     const val NEW_CODE = "New code"
     const val EXPIRED = "This code has expired."
     const val TRY_AGAIN = "Try again"

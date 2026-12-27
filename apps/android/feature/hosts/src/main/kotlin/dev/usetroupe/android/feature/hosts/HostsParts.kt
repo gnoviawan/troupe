@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -172,10 +173,7 @@ fun FormError(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/**
- * `Input` on a coarse pointer (`components/ui/input.tsx:12`): 44dp tall, 8dp radius, 12dp side
- * padding, 1dp `field-border`, 16/24 text, muted placeholder.
- */
+/** The field of a phone page: 48dp tall on `muted`, 14dp corners, 16/24 text. */
 @Composable
 fun HostsTextField(
     value: String,
@@ -193,7 +191,7 @@ fun HostsTextField(
 ) {
     val colors = TroupeTheme.colors
     val type = TroupeTheme.typography
-    val shape = TroupeRadii.LgShape
+    val shape = RoundedCornerShape(14.dp)
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -213,11 +211,9 @@ fun HostsTextField(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = if (trailing != null) 48.dp else 44.dp)
-                    .clip(shape)
-                    .background(colors.background)
-                    .border(TroupeHairline.Regular, colors.fieldBorder, shape)
-                    .padding(start = 12.dp, end = if (trailing != null) 2.dp else 12.dp),
+                    .heightIn(min = 48.dp)
+                    .background(colors.muted, shape)
+                    .padding(start = 14.dp, end = if (trailing != null) 2.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
@@ -269,7 +265,7 @@ fun GateButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         variant = variant,
-        size = TroupeButtonSize.Touch,
+        size = TroupeButtonSize.Phone,
         enabled = enabled,
     ) {
         if (busy) {

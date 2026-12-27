@@ -2,6 +2,7 @@ package dev.usetroupe.android.ui
 
 import dev.usetroupe.android.core.data.domain.ComputerDevice
 import dev.usetroupe.android.core.data.domain.DeviceAsk
+import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.data.domain.PairingResult
 import dev.usetroupe.android.core.model.DeviceAccess
 import dev.usetroupe.android.core.model.DeviceId
@@ -65,6 +66,30 @@ class AddDeviceViewModelTest {
         runCurrent()
         assertEquals(1, arrivals)
         assertEquals("a used code is gone", AddDeviceStage.Expired, vm.state.value.stage)
+    }
+
+    @Test
+    fun aDeviceThatGetsInWithoutAskingEndsThePageToo() = runTest(main.dispatcher) {
+        val vm = model()
+        vm.open()
+        runCurrent()
+        devices.show(asking("old"), asking("new").copy(ask = null))
+        runCurrent()
+        assertEquals(1, arrivals)
+    }
+
+    @Test
+    fun theFirstListAfterTheCodeHoldsNoNewDevice() = runTest(main.dispatcher) {
+        devices.state.value = DevicesState.Unknown
+        val vm = model()
+        vm.open()
+        runCurrent()
+        devices.show(asking("old"))
+        runCurrent()
+        assertEquals(0, arrivals)
+        devices.show(asking("old"), asking("new"))
+        runCurrent()
+        assertEquals(1, arrivals)
     }
 
     @Test

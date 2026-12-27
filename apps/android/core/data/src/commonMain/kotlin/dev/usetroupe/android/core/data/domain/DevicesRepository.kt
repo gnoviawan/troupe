@@ -80,7 +80,7 @@ sealed interface DeviceResult {
 }
 
 sealed interface PairingResult {
-    /** [url] lets one device ask to connect, for [LIVES_MS]. */
+    /** [url] lets one device connect, for [LIVES_MS]. */
     data class Ready(val url: String) : PairingResult {
         override fun toString(): String = "Ready(url=<redacted>)"
     }
@@ -116,7 +116,7 @@ interface DevicesApi {
 
     suspend fun remove(id: DeviceId): DeviceResult
 
-    /** A link for one new device. It asks for View only; what the device may do is picked when it is approved. */
+    /** A link for one new device. It gives View only at most, where the computer does not ask first; else that is picked on approval. */
     suspend fun createPairing(): PairingResult
 }
 

@@ -2,7 +2,6 @@ package dev.usetroupe.android.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import dev.usetroupe.android.core.data.domain.DeviceAsk
 import dev.usetroupe.android.core.data.domain.DevicesApi
 import dev.usetroupe.android.core.data.domain.DevicesState
 import dev.usetroupe.android.core.data.domain.PairingResult
@@ -35,7 +34,7 @@ class AddDeviceViewModel(private val sessions: SessionPort, hosts: HostsPort) : 
 
     private val _arrived = MutableSharedFlow<Unit>()
 
-    /** A new device asked while the page was open: its card is on the Devices page. */
+    /** A new device asked, or got in where the computer does not ask first: the Devices page shows it. */
     val arrived: SharedFlow<Unit> = _arrived.asSharedFlow()
 
     val state: StateFlow<AddDeviceUiState> = combine(stage, sessions.links, sessions.activeHostId, hosts.hosts) { stage, links, id, saved ->
@@ -64,12 +63,16 @@ class AddDeviceViewModel(private val sessions: SessionPort, hosts: HostsPort) : 
     }
 
     private suspend fun offer(api: DevicesApi) {
-        val before = api.state.value.waiting()
+        var known = api.state.value.ids()
         when (val made = api.createPairing()) {
             is PairingResult.Ready -> {
                 val asked = withTimeoutOrNull(PairingResult.LIVES_MS) {
                     val clock = launch { countDown(made.url) }
-                    api.state.first { (it.waiting() - before).isNotEmpty() }
+                    api.state.first { state ->
+                        val ids = state.ids()
+                        val before = known ?: ids.also { known = it }
+                        ids != null && before != null && (ids - before).isNotEmpty()
+                    }
                     clock.cancel()
                 }
                 stage.value = AddDeviceStage.Expired
@@ -89,6 +92,6 @@ class AddDeviceViewModel(private val sessions: SessionPort, hosts: HostsPort) : 
         }
     }
 
-    private fun DevicesState.waiting(): Set<DeviceId> =
-        (this as? DevicesState.Ready)?.devices.orEmpty().filter { it.ask == DeviceAsk.Connect }.map { it.id }.toSet()
+    /** Null until the list is read, so its first answer is not taken for new devices. */
+    private fun DevicesState.ids(): Set<DeviceId>? = (this as? DevicesState.Ready)?.devices?.map { it.id }?.toSet()
 }

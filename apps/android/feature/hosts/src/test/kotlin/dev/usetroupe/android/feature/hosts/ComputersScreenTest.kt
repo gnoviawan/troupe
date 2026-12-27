@@ -13,7 +13,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.usetroupe.android.core.design.SectionLabel
-import dev.usetroupe.android.core.design.SheetSwitchRow
+import dev.usetroupe.android.core.design.sheet.SheetSwitchRow
 import dev.usetroupe.android.core.design.TroupeTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule

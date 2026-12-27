@@ -8,7 +8,6 @@ package dev.usetroupe.android.feature.hosts
  */
 object ConnectCopy {
     // --- Shared ---------------------------------------------------------------
-    const val BACK = "Back"
     const val CANCEL = "Cancel"
     const val CANCELLING = "Cancelling…"
     const val CLOSE = "Close"
@@ -48,7 +47,6 @@ object ConnectCopy {
 
     // --- Your computers, empty (a-no-computers) -------------------------------
     const val YOUR_COMPUTERS = "Your computers"
-    const val YOUR_COMPUTERS_BODY = "Every computer you sign in to Troupe on shows up here."
     const val NO_COMPUTERS_TITLE = "No computers yet"
     const val ACCOUNT_AND_SETTINGS = "Account and settings"
     const val ARCHIVED = "Archived"
@@ -77,8 +75,7 @@ object ConnectCopy {
     const val STEP_SERVER_APPROVE =
         "Approve it from Troupe on a computer you're signed in to: Remote access › Add a computer › It's a server."
     const val LINK_NOTE = "The computer's owner approves this phone before it can do anything."
-    const val SCAN_CARD_TITLE = "Troupe already open on it?"
-    const val SCAN_CARD_BODY = "Scan the code in Remote access › Connect a device."
+    const val SCAN_HINT_ADD = "**Troupe already open on it?** Scan the code in Remote access › Connect a device."
 
     fun stepSignIn(login: String?): String = "Sign in with GitHub as **${handle(login)}** when it asks."
 
@@ -150,6 +147,7 @@ object ConnectCopy {
         "Its administrator turned it off, so phones and browsers can't open it. Nothing is wrong with this phone."
     const val OWNER_CAN = "What the owner can do"
     const val CHECK_AGAIN = "Check again"
+    const val CHECKING = "Checking…"
 
     fun policyTitle(host: String): String = "Remote access is off on $host"
 
@@ -194,15 +192,15 @@ object ConnectCopy {
     // --- Computer offline (a-offline) -----------------------------------------
     const val RETRY = "Retry"
     const val PAIR_AGAIN = "Pair again"
-    const val DETAILS = "Details"
     const val SAVED_ON_PHONE = "Saved on this phone"
     const val READ_ONLY = "Read only"
+    const val NOT_CONNECTED = "Not connected"
     const val NOT_ANSWERING = "Troupe isn't answering."
     const val KEY_NOT_ACCEPTED = "This phone's key is no longer accepted."
 
     fun isOffline(host: String): String = "$host is offline"
 
-    fun seenAgo(label: String): String = "seen $label ago"
+    fun lastSeen(label: String): String = "Last seen $label ago"
 
     fun offlineBody(host: String): String =
         "Troupe isn't running on $host. Wake it or open Troupe there, and it reconnects by itself."

@@ -316,8 +316,8 @@ internal fun HostRenameForm(
         HostsTextField(
             value = renameValue,
             onValueChange = { onEvent(HostPickerEvent.RenameValueChange(it)) },
-            label = "Host name",
-            placeholder = "Host name",
+            label = "Computer name",
+            placeholder = "Computer name",
             onSubmit = { onEvent(HostPickerEvent.SaveRename) },
         )
         if (renameError != null) FormError(renameError)
