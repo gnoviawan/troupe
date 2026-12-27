@@ -81,3 +81,6 @@ send-feedback 8 420
 
 # shard 7 (R9)
 cards 7 150
+
+# shard 7 (R11)
+card-tools 7 120
