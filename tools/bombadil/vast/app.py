@@ -1,12 +1,12 @@
-"""Modal fan-out app for the Troupe Rune UI parity audit.
+"""Vast.ai fan-out app for the Troupe Rune UI parity audit.
 
-Fans Bombadil exploration cells out across Modal Functions (not Sandboxes)
-using two Volume v2 mounts:
+Fans Bombadil exploration cells out over containers on a machine rented at
+Vast.ai (see onvast.py), using two volumes:
   - `troupe-audit-inputs`: `<sha>/troupe-server` and `<sha>/troupe-web/`
   - `troupe-audit-runs`: `<run-id>/<cell-id>/{trace.bin,trace.jsonl,states.jsonl,server.log}`
 
-Each cell calls `tools/bombadil/run.ts` unchanged so local and Modal runs
-share one code path. The image holds no `gh`, no tokens, and no Modal secrets.
+Each cell calls `tools/bombadil/run.ts` unchanged so local and rented runs
+share one code path. The image holds no `gh`, no tokens and no secrets.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import modal
+import onvast
 
 APP_NAME = "troupe-ui-audit"
 INPUTS_VOLUME_NAME = "troupe-audit-inputs"
@@ -87,7 +87,7 @@ def _validate_segment(label: str, value: str) -> str:
     return value
 
 
-def _build_image(audit_sha: str, audit_repo: str) -> modal.Image:
+def _build_image(audit_sha: str, audit_repo: str) -> onvast.Image:
     sha = _validate_sha(audit_sha, allow_dev=True)
     if not REPO_PATTERN.fullmatch(audit_repo):
         raise ValueError(f"Invalid repository (expected owner/name): {audit_repo!r}")
@@ -102,7 +102,7 @@ def _build_image(audit_sha: str, audit_repo: str) -> modal.Image:
         f"cd {REPO_DIR} && HK=0 bun install --frozen-lockfile"
     )
     return (
-        modal.Image.debian_slim(python_version="3.12")
+        onvast.Image.debian_slim(python_version="3.12")
         .apt_install(
             "ca-certificates",
             "chromium",
@@ -237,18 +237,17 @@ AUDIT_SHA = _resolve_image_sha()
 AUDIT_REPO = _resolve_image_repo()
 image = _build_image(AUDIT_SHA, AUDIT_REPO)
 
-inputs_volume = modal.Volume.from_name(
+inputs_volume = onvast.Volume.from_name(
     INPUTS_VOLUME_NAME,
     create_if_missing=True,
-    version=2,
 )
-runs_volume = modal.Volume.from_name(
+runs_volume = onvast.Volume.from_name(
     RUNS_VOLUME_NAME,
     create_if_missing=True,
-    version=2,
+    back=("",),  # everything the cells write comes home when they are done
 )
 
-app = modal.App(APP_NAME)
+app = onvast.App(APP_NAME)
 
 
 @app.function(
@@ -339,7 +338,7 @@ def explore_cell(cell: dict[str, Any]) -> dict[str, Any]:
         ]
 
         print(
-            f"[modal] starting cell {cell_id}: client={client} "
+            f"[vast] starting cell {cell_id}: client={client} "
             f"viewport={width}x{height} zoom={zoom} minutes={minutes} port={port}",
             flush=True,
         )
@@ -366,7 +365,7 @@ def explore_cell(cell: dict[str, Any]) -> dict[str, Any]:
 
         elapsed = round(time.monotonic() - started, 2)
         print(
-            f"[modal] finished cell {cell_id}: exit={proc.returncode} "
+            f"[vast] finished cell {cell_id}: exit={proc.returncode} "
             f"duration={elapsed}s files={','.join(written)}",
             flush=True,
         )
@@ -394,7 +393,7 @@ def explore_cell(cell: dict[str, Any]) -> dict[str, Any]:
     timeout=300,
 )
 def smoke_check(seconds: int = 30) -> dict[str, Any]:
-    """Verify Chromium, Bombadil 0.8.0, and credential isolation inside the Modal image."""
+    """Verify Chromium, Bombadil 0.8.0, and credential isolation inside the image."""
     if seconds < 5 or seconds > 120:
         raise ValueError(f"seconds must be in [5, 120], got {seconds}")
 
@@ -426,7 +425,7 @@ def smoke_check(seconds: int = 30) -> dict[str, Any]:
         (site_dir / "index.html").write_text(
             """<!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Bombadil Modal Smoke</title></head>
+<head><meta charset="utf-8"><title>Bombadil Smoke</title></head>
 <body>
   <h1 id="heading">Bombadil Smoke</h1>
   <button id="inc" type="button">Increment</button>
@@ -530,7 +529,7 @@ def audit(
     profiles: str = "desktop,desktop-zoom,phone",
     cells_json: str = "",
 ) -> None:
-    """Fan the audit cell matrix out across Modal Functions."""
+    """Fan the audit cell matrix out over containers on the rented machine."""
     _validate_sha(sha)
     _validate_segment("run_id", run_id)
     if AUDIT_SHA.lower() != sha.lower():

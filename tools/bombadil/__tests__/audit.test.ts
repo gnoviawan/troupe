@@ -6,12 +6,12 @@ import {
   DEFAULT_BUDGET_USD,
   estimateCostUsd,
   parseAuditArgs,
-  requireModalEnv
-} from '../modal/audit'
+  requireVastKey
+} from '../vast/audit'
 
-const AUDIT_CLI = path.resolve(import.meta.dir, '../modal/audit.ts')
+const AUDIT_CLI = path.resolve(import.meta.dir, '../vast/audit.ts')
 
-describe('Modal audit matrix and budget guard', () => {
+describe('Vast.ai audit matrix and budget guard', () => {
   test('buildCellMatrix for --runs 2 produces the literal list of 12 cells', () => {
     const cells = buildCellMatrix({ runs: 2, minutes: 3 })
 
@@ -139,18 +139,18 @@ describe('Modal audit matrix and budget guard', () => {
     ])
   })
 
-  test('estimateCostUsd for 96 cells of 10 minutes is $8.47 within one cent', () => {
+  test('estimateCostUsd for 96 cells of 10 minutes is $7.57 within one cent', () => {
     const cells = buildCellMatrix({ runs: 16, minutes: 10 })
     expect(cells).toHaveLength(96)
 
     const estimate = estimateCostUsd(cells.length, 10)
-    expect(Math.abs(estimate - 8.47)).toBeLessThan(0.01)
-    expect(estimate.toFixed(2)).toBe('8.47')
+    expect(Math.abs(estimate - 7.57)).toBeLessThan(0.01)
+    expect(estimate.toFixed(2)).toBe('7.57')
 
     expect(checkBudget(estimate, 15)).toEqual({ ok: true })
     expect(checkBudget(estimate, 5)).toEqual({
       ok: false,
-      message: 'estimate $8.47 exceeds budget $5'
+      message: 'estimate $7.57 exceeds budget $5'
     })
   })
 
@@ -177,8 +177,8 @@ describe('Modal audit matrix and budget guard', () => {
     ])
 
     expect(exitCode).not.toBe(0)
-    expect(stdout.trim()).toBe('cells 96, estimate $8.47')
-    expect(stderr.trim()).toBe('estimate $8.47 exceeds budget $5')
+    expect(stdout.trim()).toBe('cells 96, estimate $7.57')
+    expect(stderr.trim()).toBe('estimate $7.57 exceeds budget $5')
   })
 
   test('audit.ts defaults --budget-usd to 15 and refuses runs exceeding $15', async () => {
@@ -187,7 +187,7 @@ describe('Modal audit matrix and budget guard', () => {
     expect(defaults.budgetUsd).toBe(15)
 
     const proc = Bun.spawn(
-      ['bun', AUDIT_CLI, '--sha', 'deadbeef', '--runs', '30', '--minutes', '10'],
+      ['bun', AUDIT_CLI, '--sha', 'deadbeef', '--runs', '34', '--minutes', '10'],
       { stdout: 'pipe', stderr: 'pipe' }
     )
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -197,8 +197,8 @@ describe('Modal audit matrix and budget guard', () => {
     ])
 
     expect(exitCode).not.toBe(0)
-    expect(stdout.trim()).toBe('cells 180, estimate $15.88')
-    expect(stderr.trim()).toBe('estimate $15.88 exceeds budget $15')
+    expect(stdout.trim()).toBe('cells 204, estimate $15.49')
+    expect(stderr.trim()).toBe('estimate $15.49 exceeds budget $15')
   })
 
   test('parseAuditArgs validates flags and filters clients and profiles', () => {
@@ -237,11 +237,12 @@ describe('Modal audit matrix and budget guard', () => {
     expect(() => buildCellMatrix({ runs: 1, minutes: 60 })).toThrow(/minutes/)
   })
 
-  test('requireModalEnv requires MODAL_TOKEN_ID and MODAL_TOKEN_SECRET from environment', () => {
-    expect(() => requireModalEnv({})).toThrow(/MODAL_TOKEN_ID/)
-    expect(() => requireModalEnv({ MODAL_TOKEN_ID: 'only-id' })).toThrow(/MODAL_TOKEN_SECRET/)
-    expect(() =>
-      requireModalEnv({ MODAL_TOKEN_ID: 'id-val', MODAL_TOKEN_SECRET: 'sec-val' })
-    ).not.toThrow()
+  test('requireVastKey takes the key from the environment or from the file of the vastai CLI', () => {
+    expect(() => requireVastKey({}, '/nowhere/vast_api_key')).toThrow(/VAST_API_KEY/)
+    expect(() => requireVastKey({ VAST_API_KEY: ' ' }, '/nowhere/vast_api_key')).toThrow(
+      /VAST_API_KEY/
+    )
+    expect(() => requireVastKey({ VAST_API_KEY: 'key' }, '/nowhere/vast_api_key')).not.toThrow()
+    expect(() => requireVastKey({}, AUDIT_CLI)).not.toThrow()
   })
 })

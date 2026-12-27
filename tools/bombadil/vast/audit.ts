@@ -1,13 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 
-export const MODAL_CPU_CORES = 8
-export const MODAL_MEMORY_GIB = 8
-export const MODAL_BOOT_MINUTES = 2
-export const MODAL_CORE_SECOND_USD = 0.0000131
-export const MODAL_GIB_SECOND_USD = 0.00000222
+/** The least that onvast.py rents: 32 cores, so 4 cells of 8 cores at once, for at most this price. */
+export const VAST_CELLS_AT_ONCE = 4
+export const VAST_MAX_USD_PER_HOUR = 1.6
+export const VAST_CELL_BOOT_MINUTES = 1
+/** Start of the machine, build of the image, and the idle time before it is given back. */
+export const VAST_OVERHEAD_MINUTES = 20
 export const MAX_CELL_MINUTES = 25
 
 export const DEFAULT_REPO = 'gnoviawan/troupe'
@@ -54,7 +55,6 @@ export interface AuditCliOptions {
   runId?: string
   outDir: string
   repo: string
-  modalBin: string
 }
 
 export const AUDIT_CLIENTS: readonly AuditClient[] = ['react', 'rune']
@@ -69,19 +69,18 @@ const SHA_PATTERN = /^[0-9a-fA-F]{7,40}$/
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const SAFE_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
 
-const USAGE = `Usage: bun tools/bombadil/modal/audit.ts --sha <sha> [options]
+const USAGE = `Usage: bun tools/bombadil/vast/audit.ts --sha <sha> [options]
 
 Options:
   --sha <sha>                 Commit SHA (7-40 hex chars, required)
   --runs <n>                  Runs per (client, profile) cell group (default: 16)
   --minutes <n>               Exploration minutes per cell (default: 10)
-  --budget-usd <usd>          Maximum estimated Modal spend in USD (default: 15)
+  --budget-usd <usd>          Maximum estimated Vast.ai spend in USD (default: 15)
   --client <react|rune>       Filter client (repeatable or comma-separated)
   --profile <name>            Filter profile: desktop, desktop-zoom, phone
   --run-id <id>               Explicit run directory name (default: timestamp-sha-rand)
   --out-dir <path>            Local pull root (default: /tmp/troupe-ui-audit)
   --repo <owner/name>         GitHub repository (default: gnoviawan/troupe)
-  --modal-bin <path>          Path to modal CLI (default: MODAL_BIN or modal)
   -h, --help                  Show this help`
 
 export function buildCellMatrix(options: BuildCellMatrixOptions): AuditCell[] {
@@ -125,10 +124,10 @@ export function estimateCostUsd(cellCount: number, minutes: number): number {
   if (!Number.isFinite(minutes) || minutes <= 0) {
     throw new Error(`minutes must be positive, got ${minutes}`)
   }
-  const secondsPerCell = (minutes + MODAL_BOOT_MINUTES) * 60
-  const usdPerSecond =
-    MODAL_CPU_CORES * MODAL_CORE_SECOND_USD + MODAL_MEMORY_GIB * MODAL_GIB_SECOND_USD
-  return cellCount * secondsPerCell * usdPerSecond
+  if (cellCount === 0) return 0
+  const rounds = Math.ceil(cellCount / VAST_CELLS_AT_ONCE)
+  const machineMinutes = rounds * (minutes + VAST_CELL_BOOT_MINUTES) + VAST_OVERHEAD_MINUTES
+  return (machineMinutes / 60) * VAST_MAX_USD_PER_HOUR
 }
 
 export function formatBudgetUsd(budgetUsd: number): string {
@@ -157,13 +156,8 @@ export function generateRunId(sha: string, now: Date = new Date()): string {
   return `${stamp}-${sha.slice(0, 8)}-${suffix}`
 }
 
-function defaultModalBin(): string {
-  const fromEnv = process.env.MODAL_BIN?.trim()
-  if (fromEnv) return fromEnv
-  const localBin = '/root/.local/bin/modal'
-  if (existsSync(localBin)) return localBin
-  return 'modal'
-}
+/** onvast.py rents the machine and keeps the volumes. It needs nothing but python3 and ssh. */
+const ONVAST = ['python3', path.join(import.meta.dir, 'onvast.py')]
 
 function parseClients(raw: string[]): AuditClient[] {
   if (raw.length === 0) return [...AUDIT_CLIENTS]
@@ -206,7 +200,6 @@ export function parseAuditArgs(argv: readonly string[]): AuditCliOptions {
   let runId: string | undefined
   let outDir = DEFAULT_OUT_DIR
   let repo = DEFAULT_REPO
-  let modalBin = defaultModalBin()
   const clientArgs: string[] = []
   const profileArgs: string[] = []
 
@@ -257,10 +250,6 @@ export function parseAuditArgs(argv: readonly string[]): AuditCliOptions {
         repo = nextValue(i, arg)
         i += 1
         break
-      case '--modal-bin':
-        modalBin = nextValue(i, arg)
-        i += 1
-        break
       default:
         throw new Error(`unknown argument: ${arg}`)
     }
@@ -299,8 +288,7 @@ export function parseAuditArgs(argv: readonly string[]): AuditCliOptions {
     profiles: parseProfiles(profileArgs),
     runId,
     outDir,
-    repo,
-    modalBin
+    repo
   }
 }
 
@@ -369,18 +357,18 @@ async function resolveFullSha(repo: string, sha: string): Promise<string> {
   return full
 }
 
-async function volumeHasInputs(modalBin: string, sha: string): Promise<boolean> {
-  const rootLs = await execCapture([modalBin, 'volume', 'ls', INPUTS_VOLUME_NAME, sha])
+async function volumeHasInputs(sha: string): Promise<boolean> {
+  const rootLs = await execCapture([...ONVAST, 'volume', 'ls', INPUTS_VOLUME_NAME, sha])
   if (rootLs.code !== 0) return false
   const rootEntries = rootLs.stdout
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((line) => line.trim().split('  ')[0])
     .filter(Boolean)
   const hasServer = rootEntries.some((entry) => entry === `${sha}/troupe-server`)
   if (!hasServer) return false
 
   const webLs = await execCapture([
-    modalBin,
+    ...ONVAST,
     'volume',
     'ls',
     INPUTS_VOLUME_NAME,
@@ -389,19 +377,9 @@ async function volumeHasInputs(modalBin: string, sha: string): Promise<boolean> 
   if (webLs.code !== 0) return false
   const webEntries = webLs.stdout
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((line) => line.trim().split('  ')[0])
     .filter(Boolean)
   return webEntries.some((entry) => entry === `${sha}/troupe-web/app_bg.wasm`)
-}
-
-async function ensureVolumeV2(modalBin: string, volumeName: string): Promise<void> {
-  const res = await execCapture([modalBin, 'volume', 'create', '--version', '2', volumeName])
-  if (res.code === 0) return
-  const combined = `${res.stdout}\n${res.stderr}`.toLowerCase()
-  if (combined.includes('already exists')) return
-  throw new Error(
-    `failed to ensure volume ${volumeName}: ${res.stderr.trim() || res.stdout.trim()}`
-  )
 }
 
 async function findInputsRunId(repo: string, sha: string): Promise<string> {
@@ -425,12 +403,8 @@ async function findInputsRunId(repo: string, sha: string): Promise<string> {
   return runId
 }
 
-async function ensureInputsInVolume(
-  modalBin: string,
-  repo: string,
-  sha: string
-): Promise<{ uploaded: boolean }> {
-  if (await volumeHasInputs(modalBin, sha)) {
+async function ensureInputsInVolume(repo: string, sha: string): Promise<{ uploaded: boolean }> {
+  if (await volumeHasInputs(sha)) {
     console.error(`[audit] reusing cached inputs in ${INPUTS_VOLUME_NAME}/${sha.slice(0, 12)}`)
     return { uploaded: false }
   }
@@ -467,20 +441,17 @@ async function ensureInputsInVolume(
     }
     chmodSync(serverBin, 0o755)
 
-    await ensureVolumeV2(modalBin, INPUTS_VOLUME_NAME)
-
-    console.error(`[audit] uploading inputs to ${INPUTS_VOLUME_NAME}/${sha.slice(0, 12)}`)
+    console.error(`[audit] storing inputs in ${INPUTS_VOLUME_NAME}/${sha.slice(0, 12)}`)
     const put = await execCapture([
-      modalBin,
+      ...ONVAST,
       'volume',
       'put',
-      '--force',
       INPUTS_VOLUME_NAME,
-      staging,
-      `/${sha}`
+      `/${sha}`,
+      staging
     ])
     if (put.code !== 0) {
-      throw new Error(`modal volume put failed: ${put.stderr.trim() || put.stdout.trim()}`)
+      throw new Error(`volume put failed: ${put.stderr.trim() || put.stdout.trim()}`)
     }
     return { uploaded: true }
   } finally {
@@ -488,14 +459,14 @@ async function ensureInputsInVolume(
   }
 }
 
-export function requireModalEnv(env: Record<string, string | undefined> = process.env): void {
-  const hasId = Boolean(env.MODAL_TOKEN_ID?.trim())
-  const hasSecret = Boolean(env.MODAL_TOKEN_SECRET?.trim())
-  if (!hasId || !hasSecret) {
-    throw new Error(
-      'MODAL_TOKEN_ID and MODAL_TOKEN_SECRET must be exported in the environment (never stored in ~/.modal.toml or the repo)'
-    )
-  }
+export function requireVastKey(
+  env: Record<string, string | undefined> = process.env,
+  keyFile = path.join(env.XDG_CONFIG_HOME ?? path.join(homedir(), '.config'), 'vastai/vast_api_key')
+): void {
+  if (env.VAST_API_KEY?.trim() || existsSync(keyFile)) return
+  throw new Error(
+    'no key for Vast.ai: export VAST_API_KEY or run `vastai set api-key` (never store it in the repo)'
+  )
 }
 
 export async function runAudit(opts: AuditCliOptions): Promise<number> {
@@ -514,18 +485,17 @@ export async function runAudit(opts: AuditCliOptions): Promise<number> {
     return 1
   }
 
-  requireModalEnv()
+  requireVastKey()
 
   const fullSha = await resolveFullSha(opts.repo, opts.sha)
   const runId = opts.runId ?? generateRunId(fullSha)
 
-  await ensureInputsInVolume(opts.modalBin, opts.repo, fullSha)
-  await ensureVolumeV2(opts.modalBin, RUNS_VOLUME_NAME)
+  await ensureInputsInVolume(opts.repo, fullSha)
 
   const appPath = path.join(import.meta.dir, 'app.py')
-  const modalExit = await execInherit(
+  const auditExit = await execInherit(
     [
-      opts.modalBin,
+      ...ONVAST,
       'run',
       `${appPath}::audit`,
       '--sha',
@@ -548,22 +518,14 @@ export async function runAudit(opts: AuditCliOptions): Promise<number> {
   mkdirSync(outRoot, { recursive: true })
   const pulledDir = path.join(outRoot, runId)
 
-  const getExit = await execCapture([
-    opts.modalBin,
-    'volume',
-    'get',
-    '--force',
-    RUNS_VOLUME_NAME,
-    runId,
-    outRoot
-  ])
+  const getExit = await execCapture([...ONVAST, 'volume', 'get', RUNS_VOLUME_NAME, runId, outRoot])
   if (getExit.code !== 0) {
-    console.error(`modal volume get failed: ${getExit.stderr.trim() || getExit.stdout.trim()}`)
-    return modalExit !== 0 ? modalExit : 1
+    console.error(`volume get failed: ${getExit.stderr.trim() || getExit.stdout.trim()}`)
+    return auditExit !== 0 ? auditExit : 1
   }
 
   console.log(`pulled ${pulledDir}`)
-  return modalExit
+  return auditExit
 }
 
 export async function main(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
