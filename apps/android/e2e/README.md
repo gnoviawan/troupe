@@ -28,6 +28,8 @@ uses the fake ACP agent and a seeded project. Each user journey is a Maestro flo
      | `GET /chats`, `POST /chats/rename`    | Lists the host's chats, or renames one as another device would    |
      | `POST /server/restart?downMs=N`       | Kills the server, waits N ms, then starts it on the same state    |
      | `POST /server/stop`, `/server/start`  | Stops or starts the server                                        |
+     | `POST /devices/ask?name=N`            | Another device pairs and waits: `{name, code}` with the digits it shows |
+     | `POST /devices/standing?name=N`       | That device connects again: `{approval, access, refused}`         |
      | `POST /wait?ms=N`                     | Sleeps (Maestro has no sleep command)                             |
      | `POST /mark?flow=F&name=N`            | Adds a timestamp to `marks.jsonl` for the suite timers            |
      | `POST /gfx?action=reset`              | Runs `adb shell dumpsys gfxinfo <APP_ID> reset` on the runner, so frame stats start now |
@@ -113,6 +115,7 @@ Flows after the lanes:
 | `chat-states`  | C1: a chat made on another device: its models in the chip and the Agent sheet, a markdown reply with a long URL, thinking, a failed turn, the idle strip, typing, and a JPEG attached from the photo picker | `states-markdown`, `states-markdown-2`, `states-agent-sheet`, `states-thinking`, `states-failed`, `states-strip-idle`, `states-composer-typing`, `states-attach`, `states-attach-sent`; video `C1-review.mp4` in the logs artifact |
 | `sent-attachments` | R7: a photo sent with a prompt shows as a tile, is still there after leaving and reopening the chat, opens full screen and closes; one picked in the composer opens before it is sent; one sent without words | `sent-photo`, `sent-photo-reopened`, `sent-photo-open`, `sent-preview`, `sent-photo-alone` |
 | `connect`      | U05: Welcome, pairing by link, the connected screen, a forced disconnect (strip after 10 s, recovered), 30 s out of reach (saved chats), back online | `connect-welcome`, `connect-pair-code`, `connect-paired`, `connect-reconnecting`, `connect-recovered`, `connect-offline`, `connect-back`; video `U05-review.mp4` in the logs artifact |
+| `devices`      | V33: a second device asks, the phone compares the code and approves it as View only, lets it make changes, removes it, rejects another, and makes a code for a new one | `devices-settings`, `devices-ask`, `devices-confirm`, `devices-in`, `devices-raise`, `devices-add` |
 
 ### Terminal flow
 

@@ -1,7 +1,7 @@
 # U06: Settings, Computers and the composer menus. Pass: the theme switches to Light and back
-# (menus-theme-light.png), the computer over its rows opens the Computers page (menus-computers.png), the
-# attach sheet opens over the chat (menus-attach.png), the `/` menu lists the agent's commands
-# (menus-slash.png), the `@` menu finds a project file (menus-mention.png), and the prompt goes
+# (menus-theme-light.png), the computer over its rows opens the Computers page (menus-computers.png)
+# and a tap on it opens its own page (menus-computer.png), the attach sheet opens over the chat
+# (menus-attach.png), the `/` menu lists the agent's commands (menus-slash.png), the `@` menu finds a project file (menus-mention.png), and the prompt goes
 # out with the command first and the file cited (menus-sent.png).
 appId: ${APP_ID}
 ---
@@ -23,11 +23,22 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "Add a computer"
     timeout: 10000
-- assertVisible: "In use"
+- assertVisible: "(?s).*In use, connected.*"
 - scrollUntilVisible:
     element: "Allow plain LAN connections"
     direction: DOWN
 - takeScreenshot: menus-computers
+- tapOn: "(?s).*In use, connected.*"
+- extendedWaitUntil:
+    visible: "(?s)Copy connection log.*"
+    timeout: 10000
+- assertVisible: "Remove this computer"
+- waitForAnimationToEnd
+- takeScreenshot: menus-computer
+- tapOn: "Back"
+- extendedWaitUntil:
+    visible: "Add a computer"
+    timeout: 10000
 - tapOn: "Back"
 - extendedWaitUntil:
     visible: "This phone"
