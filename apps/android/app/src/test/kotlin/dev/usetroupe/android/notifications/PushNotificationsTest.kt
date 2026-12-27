@@ -179,6 +179,22 @@ class PushNotificationsTest {
     }
 
     @Test
+    fun turningItOffWhileTheFirstRegistrationWaitsLeavesNothingBehind() = runTest(main.dispatcher) {
+        val w = off(this)
+        w.transport.onRegister = { w.push.onRegistrationFailed(it) }
+        w.push.setChoices(needsYou)
+        runCurrent()
+        w.push.setChoices(NotificationChoices())
+        runCurrent()
+        advanceTimeBy(60_000)
+
+        assertEquals(1, w.transport.registered.size)
+        assertEquals(listOf(HOST_A), w.transport.ended)
+        assertEquals(emptyList<Any?>(), w.studio.payloads("push.subscribe"))
+        assertEquals(emptyMap<String, Any>(), w.settings.registrations.value)
+    }
+
+    @Test
     fun anOlderComputerIsNamedAsTooOld() = runTest(main.dispatcher) {
         val w = off(this)
         w.studio.refuse("push.config", "unsupported")

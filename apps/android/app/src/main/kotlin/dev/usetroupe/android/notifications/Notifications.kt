@@ -131,6 +131,9 @@ class PushNotifications(
     private val newest = mutableMapOf<ChatPlace, String>()
     private val syncing = mutableSetOf<String>()
 
+    /** Someone asked for a computer that was being synced: look again once that is over. */
+    private var askedMeanwhile = false
+
     /** Computers that were called once without an open connection, so a closed laptop is not called again and again. */
     private val called = mutableSetOf<String>()
 
@@ -238,7 +241,8 @@ class PushNotifications(
         val registered = settings.registrations.value
         if (!on) {
             called.clear()
-            registered.keys.forEach { scope.launch { registry.drop(it) } }
+            // A computer that is only being asked now is not registered yet.
+            (registered.keys + syncing).forEach { scope.launch { registry.drop(it) } }
             return
         }
         for (host in hosts.hosts.value.orEmpty()) {
@@ -253,12 +257,19 @@ class PushNotifications(
     }
 
     private fun sync(hostId: String) {
-        if (!syncing.add(hostId)) return
+        if (!syncing.add(hostId)) {
+            askedMeanwhile = true
+            return
+        }
         scope.launch {
             try {
                 registry.sync(hostId)
             } finally {
                 syncing -= hostId
+            }
+            if (askedMeanwhile) {
+                askedMeanwhile = false
+                follow(on = settings.choices.value.any && phone.value.allowed)
             }
         }
     }

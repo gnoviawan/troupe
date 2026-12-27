@@ -5,8 +5,14 @@ import dev.usetroupe.android.core.data.push.PushApi
 import dev.usetroupe.android.core.data.push.PushReply
 import dev.usetroupe.android.core.data.push.PushSettings
 import dev.usetroupe.android.core.model.PushSubscription
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -46,21 +52,32 @@ class PushRegistry(
 
     /** A sync waiting for the push service, by computer. */
     private val waiting = mutableMapOf<String, CompletableDeferred<PushSubscription?>>()
+    private val running = mutableMapOf<String, Job>()
     private val locks = mutableMapOf<String, Mutex>()
 
-    /** Registers with the push service and tells [hostId] where to send. */
+    /** Registers with the push service and tells [hostId] where to send. A [drop] in the meantime stops it. */
     suspend fun sync(hostId: String): ComputerPush = lock(hostId).withLock {
-        val result = reach.with(hostId) { link ->
-            val api = PushApi(link)
-            when (val key = api.publicKey()) {
-                is PushReply.Ok -> register(hostId, key.value)?.let { subscribe(hostId, api, it) } ?: ComputerPush.Failed
-                PushReply.TooOld -> ComputerPush.TooOld
-                is PushReply.Refused -> ComputerPush.Failed
-                PushReply.NoAnswer -> ComputerPush.NotReached
+        val result = coroutineScope {
+            val work = async { reach.with(hostId) { subscribe(hostId, PushApi(it)) } }
+            running[hostId] = work
+            try {
+                work.await()
+            } catch (_: CancellationException) {
+                currentCoroutineContext().ensureActive()
+                null
+            } finally {
+                running.remove(hostId)
             }
         } ?: ComputerPush.NotReached
         _computers.update { it + (hostId to result) }
         result
+    }
+
+    private suspend fun subscribe(hostId: String, api: PushApi): ComputerPush = when (val key = api.publicKey()) {
+        is PushReply.Ok -> register(hostId, key.value)?.let { tell(hostId, api, it) } ?: ComputerPush.Failed
+        PushReply.TooOld -> ComputerPush.TooOld
+        is PushReply.Refused -> ComputerPush.Failed
+        PushReply.NoAnswer -> ComputerPush.NotReached
     }
 
     /** The push service gave [hostId] an endpoint. True when nothing is telling the computer yet: call [sync]. */
@@ -90,11 +107,13 @@ class PushRegistry(
      * finds its endpoint gone at the next message and drops it (`push/sender.rs`).
      */
     suspend fun drop(hostId: String, tellComputer: Boolean = true) {
+        running[hostId]?.cancel()
         val id = lock(hostId).withLock {
+            _computers.update { it - hostId }
             val known = settings.registrations.value[hostId] ?: return
+            waiting.remove(hostId)
             transport.unregister(hostId)
             settings.setRegistration(hostId, null)
-            _computers.update { it - hostId }
             known.id
         }
         if (id != null && tellComputer) reach.with(hostId, DROP_WAIT_MS) { PushApi(it).unsubscribe(id) }
@@ -115,10 +134,12 @@ class PushRegistry(
             }
             withTimeoutOrNull(endpointWaitMs) { answer.await() }?.let { return it }
         }
+        // An endpoint that comes later still counts: [onEndpoint] then asks for a sync.
+        waiting.remove(hostId)
         return null
     }
 
-    private suspend fun subscribe(hostId: String, api: PushApi, subscription: PushSubscription): ComputerPush {
+    private suspend fun tell(hostId: String, api: PushApi, subscription: PushSubscription): ComputerPush {
         val before = settings.registrations.value[hostId]?.id
         return when (val reply = api.subscribe(subscription)) {
             is PushReply.Ok -> {
