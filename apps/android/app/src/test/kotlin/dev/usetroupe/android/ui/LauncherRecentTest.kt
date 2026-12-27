@@ -105,14 +105,14 @@ class LauncherRecentTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
-        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
-        assertEquals("a new chat never inherits Bypass", null, vm.state.value.picker.modeId)
+        assertEquals("Sonnet 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("a new chat never inherits Bypass", "default", vm.state.value.picker.modeId)
 
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
         vm.open(null)
         runCurrent()
-        assertEquals("the picks follow a new target", "Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("the picks follow a new target", "Opus 5.5. Low. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         vm.onEvent(LauncherEvent.DraftChanged(ComposerDraft("Go")))
         runCurrent()
@@ -134,7 +134,7 @@ class LauncherRecentTest {
         assertEquals("Default model. Codex", pillDescription(vm.state.value.picker))
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.PickAgent(Fixtures.claude.configId)))
         runCurrent()
-        assertEquals("the old pick is gone", "Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("the old pick is gone", "Sonnet 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
     }
 
     /** The phone still holds a closed chat's controls; the computer may have changed them since. */
@@ -148,7 +148,7 @@ class LauncherRecentTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
-        assertEquals("Opus 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Opus 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
     }
 
     @Test
@@ -158,7 +158,7 @@ class LauncherRecentTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
-        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Sonnet 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         val answer = CompletableDeferred<Unit>()
         sessions.workspace.value = FakeWorkspace().apply { beforeStoredControls = { answer.await() } }
@@ -173,7 +173,7 @@ class LauncherRecentTest {
         backgroundScope.launch { vm.state.collect {} }
         vm.open("p-web")
         runCurrent()
-        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Sonnet 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         val answer = CompletableDeferred<Unit>()
         ws.beforeStoredControls = { answer.await() }
@@ -183,11 +183,11 @@ class LauncherRecentTest {
         assertEquals("while the host has not answered", "Default model. Claude Code", pillDescription(vm.state.value.picker))
         answer.complete(Unit)
         runCurrent()
-        assertEquals("Opus 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Opus 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
     }
 
     @Test
-    fun aStartUsesUpThePicksAndAFailedOneKeepsThem() = runTest(main.dispatcher) {
+    fun theNextChatIsOfferedThePicksOfTheLastOne() = runTest(main.dispatcher) {
         val ws = FakeWorkspace().apply { historyControls["c1"] = Fixtures.controls }
         val started = ws.newChatResult
         val vm = LauncherViewModel(FakeSessions(ws), clock = { Fixtures.NOW })
@@ -201,14 +201,14 @@ class LauncherRecentTest {
         ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
-        assertEquals("Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Opus 5.5. Low. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         ws.newChatResult = started
         vm.onEvent(LauncherEvent.Launch)
         runCurrent()
         val picks = "opus" to ("thought_level" to JsonPrimitive("low"))
         assertEquals(listOf(picks, picks), ws.newChatPicks)
-        assertEquals("the next chat follows the newest one", "Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("the next chat is offered them again", "Opus 5.5. Low. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
     }
 
     @Test
@@ -221,12 +221,12 @@ class LauncherRecentTest {
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SelectModel("opus")))
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
         runCurrent()
-        assertEquals("Opus 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Opus 5.5. Low. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         val chat = Fixtures.chat("g1", "Tidy the docs").copy(stableAgentNamespace = "config:${Fixtures.gemini.configId}")
         sessions.workspace.value = FakeWorkspace(chats = listOf(chat), entries = listOf(Fixtures.gemini)).apply { historyControls["g1"] = Fixtures.controls }
         runCurrent()
-        assertEquals("Sonnet 5.5. High. Gemini CLI", pillDescription(vm.state.value.picker))
+        assertEquals("Sonnet 5.5. High. Ask first mode. Gemini CLI", pillDescription(vm.state.value.picker))
     }
 
     @Test
@@ -242,11 +242,11 @@ class LauncherRecentTest {
         runCurrent()
         vm.onEvent(LauncherEvent.Picker(ModelPickerEvent.SetOption("thought_level", "low")))
         runCurrent()
-        assertEquals("Sonnet 5.5. Low. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Sonnet 5.5. Low. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
 
         val effort = Fixtures.controls.thoughtLevelOption!!
         live.value = Fixtures.controls.copy(configOptions = listOf(effort.copy(options = listOf(ConfigSelectEntry.Option("high", "High")))))
         runCurrent()
-        assertEquals("Sonnet 5.5. High. Claude Code", pillDescription(vm.state.value.picker))
+        assertEquals("Sonnet 5.5. High. Ask first mode. Claude Code", pillDescription(vm.state.value.picker))
     }
 }

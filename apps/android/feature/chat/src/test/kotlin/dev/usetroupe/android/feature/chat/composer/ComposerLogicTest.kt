@@ -162,7 +162,7 @@ class ComposerLogicTest {
         assertFalse(base.copy(agentReady = false).canLaunch)
         val ws = base.workspace!!
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing)).canLaunch)
-        assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = "feat-x")).canLaunch)
+        assertTrue(base.copy(workspace = ws.copy(mode = WorkspaceMode.Existing, worktree = LauncherWorktree("/w/feat-x", "feat-x", "feat-x"))).canLaunch)
         assertFalse(base.copy(workspace = ws.copy(mode = WorkspaceMode.New, baseBranch = null)).canLaunch)
         assertTrue(base.copy(workspace = null).canLaunch)
         assertEquals("What should we build?", base.heroText)
@@ -181,8 +181,8 @@ class ComposerLogicTest {
     @Test
     fun launcherReducerSkipsDisabledWorkspaceModes() {
         val s = ComposerFakes.launcherWorkspace
-        assertEquals(s, s.reduce(LauncherEvent.PickWorkspace(WorkspaceMode.Existing)))
-        val next = s.reduce(LauncherEvent.PickWorkspace(WorkspaceMode.New))
+        assertEquals("not in the list", s, s.reduce(LauncherEvent.UseWorktree("/w/feat-x")))
+        val next = s.reduce(LauncherEvent.UseNewWorktree)
         assertEquals(WorkspaceMode.New, next.workspace?.mode)
         assertNull(next.sheet)
     }

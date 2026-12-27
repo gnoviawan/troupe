@@ -381,7 +381,7 @@ fun contextBranch(workspace: LauncherWorkspace?): String? = when (workspace?.mod
     null -> null
     WorkspaceMode.Current -> workspace.branch
     WorkspaceMode.New -> workspace.baseBranch?.let { "from $it" }
-    WorkspaceMode.Existing -> workspace.worktree
+    WorkspaceMode.Existing -> workspace.worktree?.branch
 }
 
 /**
@@ -483,15 +483,9 @@ private fun ContextChip(project: String, detail: String?, enabled: Boolean, onCl
     }
 }
 
-private fun workspaceIcon(mode: WorkspaceMode): ImageVector = when (mode) {
-    WorkspaceMode.Current -> TroupeIcons.Folder
-    WorkspaceMode.Existing -> TroupeIcons.FolderGit2
-    WorkspaceMode.New -> TroupeIcons.FolderPlus
-}
-
 /**
  * The sheets: Add, the project and workspace sheet the context chip opens (projects, then the
- * workspace modes when the project is a repository), and the agent and model sheet.
+ * places the chat can run in when the project is a repository), and the agent and model sheet.
  */
 @Composable
 fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
@@ -540,19 +534,7 @@ fun LauncherOverlays(state: LauncherUiState, onEvent: (LauncherEvent) -> Unit) {
             }
         }
         if (ws != null) {
-            SheetGroup(label = "Workspace") {
-                WorkspaceMode.entries.forEach { mode ->
-                    val reason = ws.disabledReasons[mode]
-                    SheetRow(
-                        title = mode.label,
-                        subtitle = reason,
-                        icon = workspaceIcon(mode),
-                        selected = mode == ws.mode,
-                        enabled = reason == null,
-                        onClick = { onEvent(LauncherEvent.PickWorkspace(mode)) },
-                    )
-                }
-            }
+            WorkspaceRows(ws, state.computerName, onEvent)
         }
     }
 }

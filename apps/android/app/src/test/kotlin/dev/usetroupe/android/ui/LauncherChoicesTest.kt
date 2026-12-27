@@ -1,0 +1,253 @@
+package dev.usetroupe.android.ui
+
+import dev.usetroupe.android.core.data.domain.AskResult
+import dev.usetroupe.android.core.data.domain.NewChatResult
+import dev.usetroupe.android.core.data.session.InMemoryLaunchPicksStore
+import dev.usetroupe.android.core.data.workspace.WorktreeApi
+import dev.usetroupe.android.core.model.HttpInvokeReply
+import dev.usetroupe.android.core.model.HttpInvokeRequest
+import dev.usetroupe.android.core.net.ws.WorkspaceHttp
+import dev.usetroupe.android.core.net.ws.WsResult
+import dev.usetroupe.android.fakes.FakeSessions
+import dev.usetroupe.android.fakes.FakeWorkspace
+import dev.usetroupe.android.fakes.Fixtures
+import dev.usetroupe.android.feature.chat.composer.ComposerDraft
+import dev.usetroupe.android.feature.chat.composer.LauncherEvent
+import dev.usetroupe.android.feature.chat.composer.LauncherUiState
+import dev.usetroupe.android.feature.chat.composer.LauncherWorkspace
+import dev.usetroupe.android.feature.chat.composer.LauncherWorktree
+import dev.usetroupe.android.feature.chat.composer.ModelListState
+import dev.usetroupe.android.feature.chat.composer.ModelPickerEvent
+import dev.usetroupe.android.feature.chat.composer.ModelSheetRoute
+import dev.usetroupe.android.feature.chat.composer.WorkspaceMode
+import dev.usetroupe.android.session.LinkState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.util.Base64
+
+/** What the chips of a new chat say, and what each choice starts. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class LauncherChoicesTest {
+    @get:Rule
+    val main = MainDispatcherRule()
+
+    private val sent = mutableListOf<HttpInvokeRequest>()
+    private var createReply = """{"success":true,"data":{"name":"fix-login","branch":"fix-login","path":"/src/troupe-web/.termul/worktrees/fix-login","headCommit":"c"}}"""
+
+    /** troupe-web is on `dev`, with one worktree that a chat uses and one outside the project; billing-api is no repository. */
+    private val worktrees = WorktreeApi(
+        WorkspaceHttp {
+            sent += it
+            val web = "troupe-web" in it.path || it.bodyB64?.let { body -> "troupe-web" in String(Base64.getDecoder().decode(body)) } == true
+            val body = when {
+                !web -> """{"success":false,"error":"Not a git repository.","code":"NOT_A_GIT_REPO"}"""
+                it.path == "/worktree/resolve-base-branch" -> """{"success":true,"data":{"defaultBase":"main","currentBranch":"dev","isDetached":false}}"""
+                it.path.startsWith("/worktree/branches") -> """{"success":true,"data":[{"name":"dev"},{"name":"main"},{"name":"next"}]}"""
+                it.path == "/worktree/list" ->
+                    """{"success":true,"data":[{"name":"rate-limit","branch":"feat/rate-limit","path":"/src/troupe-web/.termul/worktrees/rate-limit"},{"name":"old","branch":"old","path":"/old","outsideProjectRoot":true}]}"""
+                it.path == "/worktree/create" -> createReply
+                else -> """{"success":true,"data":{"ran":0,"copied":0,"skipped":[]}}"""
+            }
+            WsResult.Ok(HttpInvokeReply(200, emptyMap(), Base64.getEncoder().encodeToString(body.toByteArray())))
+        },
+    )
+    private val ws = FakeWorkspace(
+        chats = listOf(Fixtures.chat("c1", "Add rate limiting").copy(worktreePath = "/src/troupe-web/.termul/worktrees/rate-limit")),
+    ).also { it.worktrees = worktrees }
+    private val picks = InMemoryLaunchPicksStore()
+
+    private fun TestScope.launcher(sessions: FakeSessions = FakeSessions(ws), projectId: String? = "p-web"): LauncherViewModel {
+        val vm = LauncherViewModel(sessions, clock = { Fixtures.NOW }, lastPicks = picks)
+        backgroundScope.launch { vm.state.collect {} }
+        vm.open(projectId)
+        runCurrent()
+        return vm
+    }
+
+    private fun TestScope.on(vm: LauncherViewModel, vararg events: LauncherEvent): LauncherUiState {
+        events.forEach {
+            vm.onEvent(it)
+            runCurrent()
+        }
+        return vm.state.value
+    }
+
+    private val type = LauncherEvent.DraftChanged(ComposerDraft("Fix the login"))
+
+    private fun pick(event: ModelPickerEvent) = LauncherEvent.Picker(event)
+
+    @Test
+    fun aRepositoryOffersItsFolderItsWorktreesAndANewOne() = runTest(main.dispatcher) {
+        val state = launcher().state.value
+        val workspace = state.workspace!!
+        assertTrue(state.isGitRepo)
+        assertEquals("dev", state.branchLabel)
+        assertEquals(WorkspaceMode.Current, workspace.mode)
+        assertEquals("main", workspace.baseBranch)
+        assertEquals(listOf("dev", "main", "next"), workspace.bases)
+        assertTrue(workspace.newBranch, Regex("chat/[0-9a-f]{8}").matches(workspace.newBranch))
+        assertEquals(
+            listOf(
+                LauncherWorktree("/src/troupe-web/.termul/worktrees/rate-limit", "rate-limit", "feat/rate-limit", usedBy = "Add rate limiting"),
+                LauncherWorktree("/old", "old", "old", disabledReason = LauncherWorkspace.OUTSIDE),
+            ),
+            workspace.worktrees,
+        )
+    }
+
+    @Test
+    fun aProjectThatIsNoRepositoryAndAQuickChatHaveNoBranch() = runTest(main.dispatcher) {
+        val vm = launcher(projectId = "p-api")
+        assertNull(vm.state.value.workspace)
+        assertNull(vm.state.value.branchLabel)
+        assertNull(on(vm, LauncherEvent.PickProject(null)).workspace)
+    }
+
+    @Test
+    fun aChatStartsInTheProjectsFolderUnlessAskedOtherwise() = runTest(main.dispatcher) {
+        on(launcher(), type, LauncherEvent.Launch)
+        assertEquals(listOf(null to null), ws.newChatPlaces)
+        assertTrue(sent.none { it.path == "/worktree/create" })
+    }
+
+    @Test
+    fun aChatStartsInAnExistingWorktree() = runTest(main.dispatcher) {
+        val vm = launcher()
+        assertEquals(WorkspaceMode.Current, on(vm, LauncherEvent.UseWorktree("/old")).workspace?.mode)
+        assertEquals("feat/rate-limit", on(vm, LauncherEvent.UseWorktree("/src/troupe-web/.termul/worktrees/rate-limit")).branchLabel)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals("/src/troupe-web/.termul/worktrees/rate-limit" to null, ws.newChatPlaces.single())
+        assertEquals("feat/rate-limit", vm.starts.value.values.single().chat.worktreeBranch)
+        assertTrue(sent.none { it.path == "/worktree/create" })
+        assertEquals("the next chat is back in the project's folder", "dev", vm.state.value.branchLabel)
+    }
+
+    @Test
+    fun aChatStartsInANewWorktreeUnderTheNameTheUserTyped() = runTest(main.dispatcher) {
+        val vm = launcher()
+        val state = on(vm, LauncherEvent.OpenWorkspace, LauncherEvent.PickBase("next"), LauncherEvent.NameNewWorktree("fix login"), LauncherEvent.UseNewWorktree)
+        assertEquals("New worktree", state.branchLabel)
+        assertEquals("fix-login", state.workspace?.newBranch)
+        on(vm, type, LauncherEvent.Launch)
+
+        val create = sent.single { it.path == "/worktree/create" }
+        assertEquals(
+            Json.parseToJsonElement("""{"projectPath":"/src/troupe-web","name":"fix-login","branch":"fix-login","isNewBranch":true,"startRef":"next"}"""),
+            Json.parseToJsonElement(String(Base64.getDecoder().decode(create.bodyB64))),
+        )
+        assertEquals("/src/troupe-web/.termul/worktrees/fix-login" to null, ws.newChatPlaces.single())
+    }
+
+    @Test
+    fun aWorktreeThatIsNotMadeStartsNoChatAndGivesTheMessageBack() = runTest(main.dispatcher) {
+        createReply = """{"success":false,"error":"Branch 'main' not found.","code":"BRANCH_NOT_FOUND"}"""
+        val vm = launcher()
+        val state = on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        assertTrue(ws.newChats.isEmpty())
+        assertTrue(vm.starts.value.isEmpty())
+        assertEquals("Fix the login", state.draft.text)
+        assertEquals("Worktree creation failed: Branch 'main' not found.", state.banner?.body)
+        assertEquals("the choice stays for Retry", WorkspaceMode.New, state.workspace?.mode)
+    }
+
+    @Test
+    fun retryAfterTheAgentFailedRunsInTheWorktreeThatWasMade() = runTest(main.dispatcher) {
+        ws.newChatResult = NewChatResult.Failed("spawn_failed", "npx not found")
+        val vm = launcher()
+        val state = on(vm, LauncherEvent.UseNewWorktree, type, LauncherEvent.Launch)
+        assertEquals("fix-login", state.branchLabel)
+        on(vm, LauncherEvent.BannerActionTapped("Retry"))
+        assertEquals(1, sent.count { it.path == "/worktree/create" })
+        assertEquals(List(2) { "/src/troupe-web/.termul/worktrees/fix-login" to null }, ws.newChatPlaces)
+    }
+
+    @Test
+    fun aPhoneThatMayOnlyLookMakesNoWorktree() = runTest(main.dispatcher) {
+        val vm = launcher(FakeSessions(ws, link = LinkState.Connected(write = false)))
+        assertEquals("Messages are off on this phone", vm.state.value.workspace?.disabledReasons?.get(WorkspaceMode.New))
+        assertEquals(WorkspaceMode.Current, on(vm, LauncherEvent.UseNewWorktree).workspace?.mode)
+    }
+
+    @Test
+    fun theModeShownIsTheModeTheFirstTurnRunsIn() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        val vm = launcher()
+        assertEquals("Ask", vm.state.value.mode?.chip)
+        val asking = on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.RequestBypass("mode", "bypassPermissions")))
+        assertEquals("Bypass waits for its yes", "Ask", asking.mode?.chip)
+        assertTrue(asking.picker.path.last() is ModelSheetRoute.ConfirmBypass)
+
+        assertEquals("Bypass", on(vm, pick(ModelPickerEvent.SetOption("mode", "bypassPermissions"))).mode?.chip)
+        on(vm, type, LauncherEvent.Launch)
+        assertEquals(null to "bypassPermissions", ws.newChatPlaces.single())
+        assertEquals("the next chat asks for that yes again", "Ask", vm.state.value.mode?.chip)
+    }
+
+    @Test
+    fun aProjectIsOfferedWhatWasPickedInItLast() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        on(
+            launcher(),
+            pick(ModelPickerEvent.SelectModel("opus")),
+            pick(ModelPickerEvent.SetOption("thought_level", "low")),
+            LauncherEvent.UseNewWorktree,
+            type,
+            LauncherEvent.Launch,
+        )
+
+        val later = launcher()
+        assertEquals("Opus 5.5", later.state.value.modelLabel)
+        assertEquals("Low", later.state.value.effortLabel)
+        assertEquals("never the worktree", "dev", later.state.value.branchLabel)
+        assertEquals("another project has none", "Sonnet 5.5", launcher(projectId = "p-api").state.value.modelLabel)
+    }
+
+    @Test
+    fun anAgentNobodyAskedYetSaysItsModelsOnceItsListIsOpen() = runTest(main.dispatcher) {
+        val answer = CompletableDeferred<Unit>()
+        ws.agentStart = { answer.await() }
+        ws.askResult = AskResult.Offered(Fixtures.controls)
+        val vm = launcher()
+        assertEquals("Default model", vm.state.value.modelLabel)
+        assertNull(vm.state.value.mode)
+        assertTrue("nothing starts before the list is open", ws.asked.isEmpty())
+
+        assertEquals(ModelListState.Loading(), on(vm, pick(ModelPickerEvent.Open), pick(ModelPickerEvent.OpenModels)).picker.models)
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals("Sonnet 5.5", vm.state.value.modelLabel)
+        assertEquals(1, ws.asked.size)
+        assertTrue("no chat was made", ws.newChats.isEmpty())
+    }
+
+    @Test
+    fun anAgentThatDoesNotAnswerSaysWhyAndCanBeAskedAgain() = runTest(main.dispatcher) {
+        ws.askResult = AskResult.Failed("spawn_failed", "npx not found")
+        val vm = launcher()
+        val state = on(vm, pick(ModelPickerEvent.Open))
+        assertEquals(ModelListState.Failed("Claude Code did not list its models", "npx not found"), state.picker.models)
+        assertEquals("Default model", state.modelLabel)
+        assertTrue("it can still start", on(vm, type).canLaunch)
+
+        ws.askResult = AskResult.Offered(Fixtures.controls)
+        assertEquals("Sonnet 5.5", on(vm, pick(ModelPickerEvent.ListAction("Try again"))).modelLabel)
+    }
+
+    @Test
+    fun anAgentWithAChatIsNotAsked() = runTest(main.dispatcher) {
+        ws.historyControls["c1"] = Fixtures.controls
+        on(launcher(), pick(ModelPickerEvent.Open))
+        assertFalse(Fixtures.claude.configId in ws.asked)
+    }
+}

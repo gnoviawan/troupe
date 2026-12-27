@@ -155,7 +155,7 @@ class PickerSectionsTest {
     @Test
     fun theContextRowNamesTheWorkspaceAndBranch() {
         val ws = LauncherWorkspace(branch = "main")
-        assertEquals("Current checkout", contextDetail(ws))
+        assertEquals("This folder", contextDetail(ws))
         assertEquals("main", contextBranch(ws))
         assertEquals("from dev", contextBranch(ws.copy(mode = WorkspaceMode.New, baseBranch = "dev")))
         assertNull(contextDetail(null))

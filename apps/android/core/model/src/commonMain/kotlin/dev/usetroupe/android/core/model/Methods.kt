@@ -215,6 +215,9 @@ object WsMethods {
     /** Ends a chat's session on its live agent (`lifecycle.rs` `handle_close_session`). Ledgered. */
     val CloseSession = WsMethod(WsRequestType.CloseSession, AgentSessionPayload.serializer(), Empty.serializer())
 
+    /** Drops a session made with `ephemeral`, which the host kept out of history (`lifecycle.rs`). Ledgered. */
+    val DisposeEphemeralSession = WsMethod(WsRequestType.DisposeEphemeralSession, AgentSessionPayload.serializer(), Empty.serializer())
+
     /** The project new devices start in (`projects.rs` `handle_set_default_project`). */
     val SetDefaultProject = WsMethod(
         WsRequestType.SetDefaultProject,
