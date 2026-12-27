@@ -1,5 +1,5 @@
 # S2: switch the seeded chat from Fake Longrun to Fake Second on the phone, the way the PWA does.
-# Tapping the second agent's tile arms the switch: the pill reads "→ Fake Second". The next
+# Tapping the second agent arms the switch: the pill reads "→ Fake Second". The next
 # message runs it (spawn, create, record_agent_switch, the handoff send), the new chat takes the
 # old one's place, and its first turn sits under the handoff divider. Home keeps one row for the
 # conversation. The seeded chat holds [REPLY:n] turns only: the summary quotes earlier prompts and
@@ -18,6 +18,14 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "→ Fake Second"
     timeout: 10000
+# The sheet stays and says what happens next.
+- assertVisible: "Fake Second takes over with your next message.*"
+- waitForAnimationToEnd
+- takeScreenshot: switch-agent-next
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second takes over with your next message.*"
+    timeout: 5000
 - waitForAnimationToEnd
 - takeScreenshot: switch-agent-armed
 - runFlow:

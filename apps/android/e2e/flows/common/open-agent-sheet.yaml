@@ -1,6 +1,6 @@
 # Opens the open chat's agent sheet from the open composer's model chip and waits for TILE in it. The chip
-# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent. When more agents are Ready
-# than the tiles hold, TILE is behind More.
+# reads "<model or agent>. ... . <chat's agent>"; AGENT is that agent. An agent that is not ready is
+# behind More agents.
 appId: ${APP_ID}
 ---
 - runFlow:

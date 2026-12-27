@@ -1,6 +1,6 @@
-# C2 (chat spec v2 flows B and H): the agent sheet from the model chip. The user's own agents
-# come first and every other agent on the host waits behind More agents; the current one opens its
-# models, Effort is a segment, Mode opens its own list.
+# V11: the model sheet from the model chip. The user's own agents are on top and every other agent on
+# the host waits behind More agents; the models, the effort and the context of the current one are on
+# the same page, and a model closes it. The mode chip opens the modes.
 # Then the mic, with the microphone revoked: refusing the system prompt shows the
 # warning banner with Allow. The chat runs in a `composer-row-e2e` folder, where the fake agent
 # offers two modes, a model and an effort option, and `[CONTROLS]` has the host hold the model and
@@ -33,6 +33,8 @@ appId: ${APP_ID}
     timeout: 10000
 - assertVisible: "Fake Longrun"
 - assertVisible: "More agents"
+- assertVisible: "Sonnet 5.5"
+- assertVisible: "High"
 - takeScreenshot: b1-agent-sheet
 # The host's registry agents nobody saved a config for wait behind More agents, grouped.
 - tapOn: "More agents"
@@ -47,31 +49,26 @@ appId: ${APP_ID}
 - tapOn: "High"
 - waitForAnimationToEnd
 - takeScreenshot: b1-effort-high
-# Mode: the row names the current mode and opens the list the host sent.
-- tapOn: "Ask first"
-- extendedWaitUntil:
-    visible: "Plan"
-    timeout: 10000
-- takeScreenshot: b3-mode-sheet
-- tapOn: "Plan"
-- waitForAnimationToEnd
-# Models: the current agent's row opens them, with search.
-- tapOn:
-    text: "Fake Longrun"
-    below: "Agent"
-- extendedWaitUntil:
-    visible: "Search models"
-    timeout: 10000
-- takeScreenshot: b2-model-sheet
-- pressKey: back
-- extendedWaitUntil:
-    visible: "Fake Second"
-    timeout: 5000
-- pressKey: back
+# A model is the second tap, and it closes the sheet.
+- tapOn: "Opus 5.5"
 - extendedWaitUntil:
     notVisible: "Fake Second"
     timeout: 5000
-- assertVisible: "(?s).*High\\. Fake Longrun"
+- extendedWaitUntil:
+    visible: "Opus 5\\.5\\. High\\. Fake Longrun"
+    timeout: 10000
+# The modes the host sent, in words. A pick closes the sheet.
+- tapOn: "Mode: Always ask"
+- extendedWaitUntil:
+    visible: "How much can it do alone\\?"
+    timeout: 10000
+- assertVisible: "Asks before edits and commands"
+- waitForAnimationToEnd
+- takeScreenshot: b3-mode-sheet
+- tapOn: "Plan mode"
+- extendedWaitUntil:
+    notVisible: "How much can it do alone\\?"
+    timeout: 5000
 - assertVisible: "Mode: Plan mode"
 - takeScreenshot: chips-plan-high
 # Dictation (Q3). The CI emulator has Google's recognizer and a silent microphone. The row shows

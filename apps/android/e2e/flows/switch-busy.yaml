@@ -35,6 +35,10 @@ appId: ${APP_ID}
 - extendedWaitUntil:
     visible: "→ Fake Second"
     timeout: 10000
+- pressKey: back
+- extendedWaitUntil:
+    notVisible: "Fake Second takes over with your next message.*"
+    timeout: 5000
 - takeScreenshot: switch-busy-armed
 - tapOn: "Message"
 - inputText: "[REPLY:40] S2 after busy"
