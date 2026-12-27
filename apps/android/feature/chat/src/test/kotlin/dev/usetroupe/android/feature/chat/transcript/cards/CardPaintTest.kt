@@ -17,7 +17,7 @@ class CardPaintTest {
         assertEquals(orange, cssColor("#FF6600"))
         assertEquals(orange, cssColor("rgb(255, 102, 0)"))
         assertEquals(orange.copy(alpha = 0.5f).alpha, cssColor("rgb(255 102 0 / 50%)")!!.alpha, 0.01f)
-        assertEquals(Color(0xff4682b4), cssColor("SteelBlue"))
+        assertEquals(Color(0xff663399), cssColor("RebeccaPurple"))
         assertEquals(Color.Red, cssColor("hsl(0, 100%, 50%)"))
         assertEquals(Color.Transparent, cssColor("transparent"))
     }
