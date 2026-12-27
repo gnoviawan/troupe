@@ -196,11 +196,14 @@ impl State {
                 self.on_reopen_failed(command, error, fx);
             }
             command => {
-                match command.run() {
-                    Some(run) => self.on_run_command(run, Some(error.message), fx),
-                    None => fx.push(Effect::rejected_by(&error)),
+                // A run's pick is answered before the run goes on, as when it succeeds.
+                if let Some(run) = command.run() {
+                    self.pick_answered(&command, fx);
+                    self.on_run_command(run, Some(error.message), fx);
+                } else {
+                    fx.push(Effect::rejected_by(&error));
+                    self.pick_answered(&command, fx);
                 }
-                self.pick_answered(&command, fx);
             }
         }
     }

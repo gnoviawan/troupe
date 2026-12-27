@@ -43,8 +43,9 @@ pub struct Run {
 enum Kind {
     /// The user picked `model_id`; `restore` is the favorite's snapshot or,
     /// once read, the values saved for that model, without those of `kept`: options
-    /// set by hand while they were read.
-    Pick { model_id: String, restore: Values, kept: BTreeSet<String> },
+    /// set by hand since. `early` ones were set on the model before it; they are kept
+    /// only if the chat is on `model_id` by itself when the model's turn comes.
+    Pick { model_id: String, restore: Values, kept: BTreeSet<String>, early: BTreeSet<String> },
     /// The heal from the saved record, started by an options event.
     Heal {
         config_id: String,
@@ -266,6 +267,7 @@ impl State {
                     model_id,
                     restore: values.unwrap_or_default(),
                     kept: BTreeSet::new(),
+                    early: BTreeSet::new(),
                 },
                 phase: Phase::Reading,
             },
@@ -277,8 +279,8 @@ impl State {
     }
 
     /// `reapplyPersistedComposerOptions`: heal a live chat from the saved
-    /// record. Skipped while a model pick runs on the chat; a trigger while
-    /// a heal runs asks for one more pass after it.
+    /// record. Skipped while a model pick runs on the chat, which ends with one;
+    /// a trigger while a heal runs asks for one more pass after it.
     pub(crate) fn heal_composer_options(
         &mut self,
         session_id: &str,
@@ -367,7 +369,7 @@ impl State {
             return;
         }
         match &mut entry.kind {
-            Kind::Pick { model_id, restore, kept } => {
+            Kind::Pick { model_id, restore, kept, .. } => {
                 let options = self
                     .sessions
                     .get(&entry.session_id)
@@ -411,15 +413,17 @@ impl State {
         match entry.phase.clone() {
             Phase::SettingModel { before } => {
                 if let Some(message) = failure {
-                    fx.push(if picking {
-                        Effect::rejected(message)
+                    if picking {
+                        self.finish_run(run, fx);
+                        fx.push(Effect::rejected(message));
                     } else {
-                        Effect::warn(
+                        fx.push(Effect::warn(
                             source,
                             "failed to re-apply persisted model (details withheld)".into(),
-                        )
-                    });
-                    return self.finish_run(run, fx);
+                        ));
+                        self.finish_run(run, fx);
+                    }
+                    return;
                 }
                 match before {
                     Some(before) if !self.readvertised(&session_id, &before) => {
@@ -514,6 +518,9 @@ impl State {
             return self.finish_run(run, fx);
         };
         if current_model(Some(live)).as_deref() == Some(model_id.as_str()) {
+            if let Some(Run { kind: Kind::Pick { restore, early, .. }, .. }) = self.book.runs.get_mut(&run) {
+                restore.retain(|id, _| !early.contains(id));
+            }
             return self.pick_apply(run, fx);
         }
         let model_option = config_options(live)
@@ -781,6 +788,9 @@ impl State {
             Kind::Pick { .. } => {
                 if self.is_latest_pick(&entry.session_id, run) {
                     self.book.latest_model_pick.remove(&entry.session_id);
+                    // The pick set its model's values, not the others: with the model the agent
+                    // may have gone back to its own mode, and said so in its answer only.
+                    self.book.heal_rerun.insert(entry.session_id.clone());
                     let agent = self.sessions.get(&entry.session_id).map(|session| session.agent_id.clone());
                     if let Some(config_id) = agent.and_then(|agent| self.config_id_for_agent(&agent)) {
                         self.run_held_heal(&entry.session_id, config_id, fx);
@@ -802,10 +812,16 @@ impl State {
         }
     }
 
-    /// The user set `option`: a model pick under way no longer brings its saved value back.
+    /// The user set `option`: a model pick under way no longer brings its saved value back. One
+    /// whose model isn't sent yet may, as the option goes to the model before it.
     pub(super) fn keep_from_model_pick(&mut self, session_id: &str, option: &str) {
+        let model = self.model_to_be(session_id);
         for run in self.book.runs.values_mut().filter(|run| run.session_id == session_id) {
-            let Kind::Pick { restore, kept, .. } = &mut run.kind else { continue };
+            let Kind::Pick { model_id, restore, kept, early } = &mut run.kind else { continue };
+            if run.phase == Phase::Reading && model.as_ref() != Some(model_id) {
+                early.insert(option.to_owned());
+                continue;
+            }
             restore.remove(option);
             kept.insert(option.to_owned());
             if let Phase::Applying { rest, .. } = &mut run.phase {

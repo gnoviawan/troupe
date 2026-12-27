@@ -41,6 +41,14 @@ impl State {
         on_the_way.or_else(|| self.current_model(session_id))
     }
 
+    /// The models the user's next pick may be set on: the last one picked, or one before it when
+    /// the agent refuses that.
+    pub(super) fn models_to_be(&self, session_id: &str) -> Vec<String> {
+        let picks = self.book.picks_on_the_way.chats.get(session_id);
+        let on_the_way = picks.into_iter().flat_map(BTreeMap::values).flatten().cloned();
+        self.current_model(session_id).into_iter().chain(on_the_way).collect()
+    }
+
     /// A set command got its final answer. After the chat's last pick, the heal it held up runs.
     pub(crate) fn pick_answered(&mut self, command: &Effect, fx: &mut Vec<Effect>) {
         let (Effect::SetMode { agent_id, session_id, pick: Some(seq), .. }

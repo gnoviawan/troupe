@@ -1614,6 +1614,52 @@ describe('per-model option values (spec-model-options-persist-with-model)', () =
     expect(wire).toEqual(['effort=medium'])
   })
 
+  it('an effort set before a picked model is sent is for the model before it (#3640)', async () => {
+    seedChat('s1', 'sonnet', 'medium')
+    // Opened again: only the pick itself brings the model's effort back.
+    reopenRestores.set('s1', 'restored')
+    stored[RECORD_KEY] = { modelId: 'sonnet', modelValues: { opus: { effort: 'high' } } }
+    const pick = useAcpStore.getState().pickModel('s1', 'opus')
+    await useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    await pick
+    await settleWrites()
+    expect(wire).toEqual(['effort=low', 'model=opus', 'effort=high'])
+    expect(stored[RECORD_KEY]).toMatchObject({
+      modelValues: { opus: { effort: 'high' }, sonnet: { effort: 'low' } }
+    })
+  })
+
+  it('an effort set after a model the agent refuses is saved for the one that stays (#3640)', async () => {
+    seedChat('s1', 'opus', 'high')
+    const refused = deferred<void>()
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      await refused.promise
+      throw new Error('refused')
+    })
+    const model = useAcpStore.getState().setConfigOption('s1', 'model', 'sonnet')
+    const effort = useAcpStore.getState().setConfigOption('s1', 'effort', 'low')
+    refused.resolve()
+    await expect(model).rejects.toThrow('refused')
+    await effort
+    await settleWrites()
+    expect(stored[RECORD_KEY]).toMatchObject({ modelValues: { opus: { effort: 'low' } } })
+  })
+
+  it('a permission mode the agent drops with the model is set again (#3640)', async () => {
+    seedChat('s1', 'opus', 'medium')
+    stored[RECORD_KEY] = { modelId: 'opus', configValues: { permission: 'bypass' } }
+    await useAcpStore.getState().setConfigOption('s1', 'permission', 'bypass')
+    // The agent goes back to its own mode with the model, and says so in its answer only.
+    vi.mocked(invoke).mockImplementationOnce(async () => {
+      wire.push('model=sonnet')
+      return [modelOption('sonnet'), effortOption('sonnet', 'medium'), permissionOption('default')]
+    })
+    await useAcpStore.getState().pickModel('s1', 'sonnet')
+    await vi.waitFor(() =>
+      expect(wire).toEqual(['permission=bypass', 'model=sonnet', 'permission=bypass'])
+    )
+  })
+
   it('an effort set while the model moves is not saved under either model', async () => {
     seedChat('s1', 'opus', 'high')
     vi.mocked(invoke).mockImplementation(async (_command: string, args?: unknown) => {

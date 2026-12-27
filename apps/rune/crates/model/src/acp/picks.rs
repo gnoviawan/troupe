@@ -133,7 +133,7 @@ impl State {
                 && category(option) == Some(MODEL_CATEGORY)
         });
         let agent_id = session.agent_id.clone();
-        let model_at_request = self.model_to_be(&session_id);
+        let models_at_request = self.models_to_be(&session_id);
         let model = value.as_str().filter(|_| is_model);
         let pick = PickOptions::saves(options.as_ref()).then(|| self.book.picks_on_the_way.send(&session_id, model));
         if pick.is_some() {
@@ -143,7 +143,7 @@ impl State {
         }
         fx.push(Effect::SetConfigOption {
             agent_id,
-            model_at_request,
+            models_at_request,
             session_id,
             config_id,
             value,
@@ -233,7 +233,7 @@ impl State {
                 config_id,
                 value,
                 pick,
-                model_at_request,
+                models_at_request,
                 is_model,
                 ..
             } => {
@@ -244,7 +244,7 @@ impl State {
                     config_id,
                     value,
                     persist: pick.is_some(),
-                    model_at_request,
+                    models_at_request,
                     is_model,
                 },
                 reply,
@@ -322,9 +322,11 @@ impl State {
                 option.get("id").and_then(Value::as_str) == Some(set.config_id.as_str())
                     && !matches!(category(option), Some(MODEL_CATEGORY | MODE_CATEGORY))
             });
-            if let Some(model) = set.model_at_request.filter(|model| !model.is_empty())
+            // The picks before this one are answered, so the agent set it on the chat's model of
+            // now. Another one than was picked or shown then came from the agent itself.
+            if let Some(model) = self.current_model(&set.session_id).filter(|model| !model.is_empty())
                 && scoped
-                && self.current_model(&set.session_id).as_deref() == Some(model.as_str())
+                && set.models_at_request.contains(&model)
             {
                 patch.insert("modelValues".into(), single(&model, values));
             }
@@ -379,6 +381,6 @@ struct ConfigOptionSet {
     config_id: String,
     value: Value,
     persist: bool,
-    model_at_request: Option<String>,
+    models_at_request: Vec<String>,
     is_model: bool,
 }

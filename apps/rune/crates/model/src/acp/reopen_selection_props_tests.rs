@@ -1,6 +1,8 @@
 //! A chat opened again keeps its own model (#3632, #3012), against an agent that opens chats on
 //! its defaults and refuses some commands. Options and saved picks arrive at any moment between.
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use proptest::prelude::*;
 use proptest::sample::Index;
 use proptest::test_runner::TestCaseError;
@@ -12,6 +14,8 @@ use crate::Ids;
 
 const MODELS: [&str; 3] = ["m1", "m2", "m3"];
 const EFFORTS: [&str; 2] = ["low", "high"];
+/// Whether it may act without asking: one for all of the agent's models.
+const MODES: [&str; 2] = ["ask", "auto"];
 const OPEN: u64 = 7;
 
 struct Counter(u32);
@@ -28,6 +32,7 @@ enum Step {
     /// The user picks a model, or an effort, in the chat.
     Model(usize),
     Effort(usize),
+    Mode(usize),
     /// A model is picked in another chat of the agent.
     Elsewhere(usize),
     /// The agent sends its options.
@@ -41,6 +46,7 @@ fn a_step() -> impl Strategy<Value = Step> {
     prop_oneof![
         1 => (0..MODELS.len()).prop_map(Step::Model),
         1 => (0..EFFORTS.len()).prop_map(Step::Effort),
+        1 => (0..MODES.len()).prop_map(Step::Mode),
         2 => (0..MODELS.len()).prop_map(Step::Elsewhere),
         3 => Just(Step::Update),
         1 => Just(Step::Refuse),
@@ -59,11 +65,13 @@ struct Case {
     /// How many of `MODELS` the agent still offers.
     offered: usize,
     saved: Option<usize>,
+    /// The agent goes back to its own mode when its model changes.
+    resets_mode: bool,
 }
 
 fn a_case() -> impl Strategy<Value = Case> {
-    (any::<bool>(), prop::bool::weighted(0.2), (0..MODELS.len(), 0..EFFORTS.len()), 2..=MODELS.len(), prop::option::of(0..MODELS.len())).prop_map(
-        |(native, running, own, offered, saved)| Case { native, running, own, offered: if running { MODELS.len() } else { offered }, saved },
+    (any::<bool>(), prop::bool::weighted(0.2), (0..MODELS.len(), 0..EFFORTS.len()), 2..=MODELS.len(), prop::option::of(0..MODELS.len()), any::<bool>()).prop_map(
+        |(native, running, own, offered, saved, resets_mode)| Case { native, running, own, offered: if running { MODELS.len() } else { offered }, saved, resets_mode },
     )
 }
 
@@ -78,6 +86,7 @@ struct World {
     case: Case,
     model: String,
     effort: String,
+    mode: String,
     saved: Value,
     replies: Vec<Reply>,
     refuse: bool,
@@ -88,6 +97,14 @@ struct World {
     picked: Option<String>,
     /// The effort the user picked since, not one that came with a model.
     picked_effort: Option<String>,
+    /// The mode the user picked last that the agent took.
+    picked_mode: Option<String>,
+    /// An answer came with a mode the agent had left since: the app can't tell which is newer.
+    outdated: bool,
+    /// The effort the user set last under each model, as the agent took it.
+    efforts: BTreeMap<String, String>,
+    /// Models that were picked in other chats, whose saved effort is not of this one.
+    elsewhere: BTreeSet<String>,
     /// Commands of the app itself that set something else than the user did.
     undoing: Vec<String>,
     /// The agent's model and effort when the open ended.
@@ -111,6 +128,7 @@ impl World {
             state: serde_json::from_value(value).expect("a state"),
             model: MODELS[case.own.0].into(),
             effort: EFFORTS[case.own.1].into(),
+            mode: MODES[0].into(),
             saved: case.saved.map_or(Value::Null, picked_elsewhere),
             case,
             replies: Vec::new(),
@@ -119,6 +137,10 @@ impl World {
             refused: false,
             picked: None,
             picked_effort: None,
+            picked_mode: None,
+            outdated: false,
+            efforts: BTreeMap::new(),
+            elsewhere: BTreeSet::new(),
             undoing: Vec::new(),
             opened: None,
         };
@@ -138,11 +160,12 @@ impl World {
 
     fn controls(&self, offered: usize) -> Value {
         let effort = select("effort", "thought_level", &self.effort, &EFFORTS);
+        let mode = select("mode", "mode", &self.mode, &MODES);
         if self.case.native {
             let list: Vec<Value> = MODELS[..offered].iter().map(|id| json!({ "modelId": id, "name": id })).collect();
-            return json!({ "models": { "currentModelId": self.model, "availableModels": list }, "configOptions": [effort] });
+            return json!({ "models": { "currentModelId": self.model, "availableModels": list }, "configOptions": [effort, mode] });
         }
-        json!({ "configOptions": [select("model", "model", &self.model, &MODELS[..offered]), effort] })
+        json!({ "configOptions": [select("model", "model", &self.model, &MODELS[..offered]), effort, mode] })
     }
 
     fn apply(&mut self, event: Event) {
@@ -164,6 +187,9 @@ impl World {
     fn set_model(&mut self, model: &str, persist: bool) {
         self.model = model.into();
         self.effort = EFFORTS[0].into();
+        if self.case.resets_mode {
+            self.mode = MODES[0].into();
+        }
         if persist {
             self.picked = Some(model.into());
             self.picked_effort = None;
@@ -181,7 +207,7 @@ impl World {
     fn carry_out(&mut self, effect: Effect) {
         match &effect {
             Effect::SetModel { model_id, pick: None, .. } => self.sends(model_id, true),
-            Effect::SetConfigOption { config_id, value, pick: None, .. } => {
+            Effect::SetConfigOption { config_id, value, pick: None, .. } if config_id != "mode" => {
                 self.sends(value.as_str().expect("a choice"), config_id == "model");
             }
             _ => {}
@@ -218,8 +244,16 @@ impl World {
                     let value = value.as_str().expect("a choice").to_owned();
                     if config_id == "model" {
                         self.set_model(&value, pick.is_some());
+                    } else if config_id == "mode" {
+                        self.mode.clone_from(&value);
+                        if pick.is_some() {
+                            self.picked_mode = Some(value);
+                        }
                     } else {
                         self.effort.clone_from(&value);
+                        if pick.is_some() {
+                            self.efforts.insert(self.model.clone(), value.clone());
+                        }
                         if pick.is_some() && run.is_none() {
                             self.picked_effort = Some(value);
                         }
@@ -257,6 +291,11 @@ impl World {
         let command = |reply: &Reply| matches!(reply, Reply::Event(event) if matches!(**event, Event::ControlSet(..) | Event::ControlFailed(..)));
         let first = self.replies.iter().position(command).filter(|_| command(&self.replies[which]));
         let which = first.unwrap_or(which);
+        if let Reply::Event(event) = &self.replies[which]
+            && let Event::ControlSet(_, Some(options)) = &**event
+        {
+            self.outdated |= options.iter().any(|option| option["id"] == "mode" && option["currentValue"] != self.mode.as_str());
+        }
         match self.replies.remove(which) {
             Reply::Event(event) => self.apply(*event),
             Reply::Update => self.update(),
@@ -270,7 +309,10 @@ impl World {
 
     fn step(&mut self, step: &Step) {
         match step {
-            Step::Elsewhere(at) => self.saved = merge_picks(&self.saved, &picked_elsewhere(*at)),
+            Step::Elsewhere(at) => {
+                self.elsewhere.insert(MODELS[*at].into());
+                self.saved = merge_picks(&self.saved, &picked_elsewhere(*at));
+            }
             Step::Answer(which) => {
                 if !self.replies.is_empty() {
                     self.answer(which.index(self.replies.len()));
@@ -289,9 +331,32 @@ impl World {
                 let pick = json!({ "setConfigOption": ["s1", "effort", EFFORTS[*at]] });
                 self.apply(serde_json::from_value(pick).expect("a pick"));
             }
+            Step::Mode(at) => {
+                self.touched = true;
+                let pick = json!({ "setConfigOption": ["s1", "mode", MODES[*at]] });
+                self.apply(serde_json::from_value(pick).expect("a pick"));
+            }
             Step::Update => self.update(),
             Step::Refuse => self.refuse = true,
         }
+    }
+
+    /// Each effort is saved for the model it was set under (#3640).
+    fn check_saved(&self) -> Result<(), TestCaseError> {
+        for (model, effort) in self.efforts.iter().filter(|(model, _)| !self.elsewhere.contains(*model)) {
+            prop_assert_eq!(self.saved_effort(model), Some(effort.as_str()), "for {}: {}", model, self.saved);
+        }
+        Ok(())
+    }
+
+    /// The mode the app takes the chat to be on.
+    fn shown_mode(&self) -> Option<&str> {
+        let options = self.state.sessions["s1"].rest["configOptions"].as_array()?;
+        options.iter().find(|option| option["id"] == "mode")?["currentValue"].as_str()
+    }
+
+    fn saved_effort(&self, model: &str) -> Option<&str> {
+        self.saved.pointer(&format!("/modelValues/{model}/effort"))?.as_str()
     }
 
     fn settle(&mut self) -> Result<(), TestCaseError> {
@@ -352,6 +417,14 @@ proptest! {
             world.step(step);
         }
         world.settle()?;
+        // All before another word from the agent, which would have the app look again.
+        // A model that was picked runs on the effort set for it last, else on the agent's default.
+        if world.picked.is_some() && !world.refused && world.elsewhere.is_empty() {
+            prop_assert_eq!(world.effort.as_str(), world.saved_effort(&world.model).unwrap_or(EFFORTS[0]), "{}", world.saved);
+        }
+        if let (Some(mode), false, false) = (&world.picked_mode, world.refused, world.outdated) {
+            prop_assert!(world.mode == *mode || world.shown_mode() != Some(&world.mode), "it stays on {}", world.mode);
+        }
         world.update();
         world.settle()?;
         if let Some(picked) = &world.picked {
@@ -361,6 +434,7 @@ proptest! {
         if let (Some(effort), false) = (&world.picked_effort, world.refused) {
             prop_assert_eq!(&world.effort, effort);
         }
+        world.check_saved()?;
         if !world.refused {
             prop_assert_eq!(world.undoing, Vec::<String>::new(), "sent after the user's pick");
         }
@@ -373,7 +447,7 @@ proptest! {
 /// effort isn't for that model.
 #[test]
 fn a_model_picked_during_the_restore_does_not_get_the_chats_values() {
-    let mut world = World::new(Case { native: true, running: false, own: (1, 1), offered: 3, saved: None });
+    let mut world = World::new(Case { native: true, running: false, own: (1, 1), offered: 3, saved: None, resets_mode: false });
     world.answer(0);
     world.answer(0);
     let answer = |world: &mut World, want: fn(&Event) -> bool| {
@@ -390,7 +464,7 @@ fn a_model_picked_during_the_restore_does_not_get_the_chats_values() {
 
 #[test]
 fn a_chat_that_is_removed_leaves_nothing_behind() {
-    let mut world = World::new(Case { native: false, running: false, own: (1, 1), offered: 3, saved: None });
+    let mut world = World::new(Case { native: false, running: false, own: (1, 1), offered: 3, saved: None, resets_mode: false });
     world.settle().expect("it comes to rest");
     assert!(world.state.book.reopened.contains("s1"));
     world.step(&Step::Effort(0));
@@ -398,4 +472,71 @@ fn a_chat_that_is_removed_leaves_nothing_behind() {
     world.state.drop_session_bookkeeping("s1", false);
     assert!(!world.state.book.reopened.contains("s1"));
     assert!(!world.state.book.picks_on_the_way.any("s1"));
+}
+
+/// m2 has a saved effort. It is picked, and the effort is set to low before the app sends the
+/// model: that is m1's then, and m2 gets its own (#3640). In a chat that was opened again only the
+/// pick itself brings it.
+#[test]
+fn an_effort_set_before_the_model_is_sent_is_not_the_new_models() {
+    let mut world = World::new(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.settle().expect("it comes to rest");
+    for step in [Step::Model(1), Step::Effort(1), Step::Model(0)] {
+        world.step(&step);
+        world.settle().expect("it comes to rest");
+    }
+    world.step(&Step::Model(1));
+    world.step(&Step::Effort(0));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m2", "high"));
+    assert_eq!((world.saved_effort("m1"), world.saved_effort("m2")), (Some("low"), Some("high")));
+}
+
+/// The user picks the model that the reopen is bringing back anyway, and then an effort. The model
+/// needs no sending by then, so the effort is for it and stays.
+#[test]
+fn an_effort_set_while_the_restore_brings_the_picked_model_stays() {
+    let mut world = World::new(Case { native: false, running: false, own: (1, 0), offered: 2, saved: None, resets_mode: false });
+    world.answer(0);
+    world.step(&Step::Elsewhere(1));
+    world.answer(0);
+    world.step(&Step::Model(1));
+    world.step(&Step::Effort(0));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m2", "low"));
+}
+
+/// m2 is picked twice, and an effort after that. The first pick is out already, so it is m2's.
+#[test]
+fn an_effort_set_after_a_model_is_picked_twice_stays() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    for step in [Step::Model(1), Step::Effort(1), Step::Model(0)] {
+        world.step(&step);
+        world.settle().expect("it comes to rest");
+    }
+    world.step(&Step::Model(1));
+    world.answer(0);
+    assert_eq!(world.model, "m2", "the first pick is out");
+    world.step(&Step::Model(1));
+    world.step(&Step::Effort(0));
+    let read = world.replies.iter().position(|reply| matches!(reply, Reply::Event(event) if matches!(**event, Event::ComposerOptionsRead(..))));
+    world.answer(read.expect("the second pick reads"));
+    world.settle().expect("it comes to rest");
+    assert_eq!((world.model.as_str(), world.effort.as_str()), ("m2", "low"));
+}
+
+/// The agent took the effort on m1, then stopped offering m1 and went to m3, which the app hears
+/// before the answer.
+#[test]
+fn an_effort_is_not_saved_for_a_model_the_agent_went_to_itself() {
+    let mut world = World::live(Case { native: false, running: false, own: (0, 0), offered: 3, saved: None, resets_mode: false });
+    world.step(&Step::Effort(1));
+    let Some(Reply::Event(taken)) = world.replies.pop() else { panic!("the effort is taken") };
+    let Event::ControlSet(effect, _) = *taken else { panic!("the effort is taken") };
+    let options = json!([select("model", "model", "m3", &["m2", "m3"]), select("effort", "thought_level", "low", &EFFORTS)]);
+    let update = json!({ "_onConfigOptionsUpdate": { "agentId": "agent-1", "sessionId": "s1", "configOptions": options } });
+    world.apply(serde_json::from_value(update).expect("an update"));
+    assert_eq!(world.state.current_model("s1").as_deref(), Some("m3"));
+    world.apply(Event::ControlSet(effect, None));
+    assert_eq!((world.saved_effort("m1"), world.saved_effort("m3")), (None, None), "{}", world.saved);
 }

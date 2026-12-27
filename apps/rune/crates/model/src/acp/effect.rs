@@ -134,9 +134,9 @@ pub enum Effect {
         /// The user picked it: it is saved for the agent and is the chat's own.
         #[serde(skip_serializing)]
         pick: Option<PickSeq>,
-        /// The model the session ran when the value was sent.
+        /// The models the session may run when the agent takes the value (`models_to_be`).
         #[serde(skip_serializing)]
-        model_at_request: Option<String>,
+        models_at_request: Vec<String>,
         #[serde(skip_serializing)]
         is_model: bool,
         #[serde(skip_serializing)]

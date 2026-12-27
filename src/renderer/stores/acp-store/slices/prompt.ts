@@ -46,9 +46,10 @@ import {
 } from '../../prompt-queue-orchestration'
 import { dropAgentPromptsInSession } from '../child-approvals'
 import {
+  type KeptFromPick,
   keepingUserPicks,
   latestModelPick,
-  modelOnTheWay,
+  modelsOnTheWay,
   modelValuesPatch,
   nextPickSeq,
   noteOwnPick,
@@ -71,8 +72,8 @@ import {
   newId,
   nextQueueId,
   plainLastError,
+  reapplyAfterPick,
   recoverPromptToQueue,
-  runHeldReapply,
   SWITCH_SPLICE_ID_PREFIX,
   sendingUserPick,
   sessionProjectId,
@@ -1160,13 +1161,16 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     const isModel = session.configOptions.some(
       (option) => option.id === configId && option.category === MODEL_CATEGORY
     )
-    // The model the value is set on, a pick on its way included: if it moved
-    // before the reply, the value's model is unknown.
-    const modelAtRequest = modelOnTheWay(sessionId) ?? currentSessionModel(session)
+    // The models the value may be set on: the last one picked, or one before it
+    // when the agent refuses that. On another one, which the agent went to by
+    // itself, the value's model is unknown.
+    const modelsAtRequest = [currentSessionModel(session), ...modelsOnTheWay(sessionId)]
     const send = async (): Promise<void> => {
       // A restore running on this chat leaves a user's own pick alone, also
       // while the agent hasn't answered it yet.
-      if (opts?.persist !== false) noteUserPick(sessionId, configId)
+      if (opts?.persist !== false) {
+        noteUserPick(sessionId, configId, modelsAtRequest[modelsAtRequest.length - 1])
+      }
       const response = await withAuthRetry(
         get,
         session.agentId,
@@ -1230,12 +1234,13 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
         const stored = typeof valueId === 'boolean' ? String(valueId) : valueId
         // A model pick is the record's model; a scoped value also belongs to
         // the model the session runs, so that model brings it back.
+        const model = currentSessionModel(get().sessions[sessionId])
         const patch = isModel
           ? { modelId: stored, configValues: { [configId]: stored } }
           : {
               configValues: { [configId]: stored },
-              ...(currentSessionModel(get().sessions[sessionId]) === modelAtRequest
-                ? modelValuesPatch(modelAtRequest, { [configId]: stored }, updated)
+              ...(modelsAtRequest.includes(model)
+                ? modelValuesPatch(model, { [configId]: stored }, updated)
                 : {})
             }
         if (opts?.persist !== false) {
@@ -1336,7 +1341,7 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
     if (!session) throw new Error(`unknown session ${sessionId}`)
     const seq = nextPickSeq()
     latestModelPick.set(sessionId, seq)
-    const run = async (kept: ReadonlySet<string>): Promise<void> => {
+    const run = async (kept: KeptFromPick): Promise<void> => {
       const configId = configIdForAgentId(get(), session.agentId)
       const restore =
         values ??
@@ -1346,7 +1351,10 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       if (latestModelPick.get(sessionId) !== seq) return
       const live = get().sessions[sessionId]
       if (!live) return
-      if (currentSessionModel(live) !== modelId) {
+      if (currentSessionModel(live) === modelId) {
+        for (const optionId of kept.early) kept.options.add(optionId)
+      } else {
+        kept.modelSent = true
         const modelOption = live.configOptions.find(
           (o) => o.category === MODEL_CATEGORY && isUsableConfigOption(o)
         )
@@ -1363,16 +1371,18 @@ export const createPromptSlice: StateCreator<AcpState, [], [], PromptSliceState>
       await applyOptionValues(get, sessionId, restore, {
         source: 'acp.pickModel',
         modelId,
-        kept,
+        kept: kept.options,
         superseded: () => latestModelPick.get(sessionId) !== seq
       })
     }
     try {
-      await keepingUserPicks(sessionId, run)
+      await keepingUserPicks(sessionId, modelId, run)
     } finally {
       if (latestModelPick.get(sessionId) === seq) {
         latestModelPick.delete(sessionId)
-        runHeldReapply(get, sessionId)
+        // The pick set its model's values, not the others: with the model the
+        // agent may have gone back to its own mode, and said so in its answer only.
+        reapplyAfterPick(get, sessionId)
       }
     }
   },

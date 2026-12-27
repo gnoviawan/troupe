@@ -312,20 +312,32 @@ export function pickOnTheWay(sessionId: SessionId): boolean {
   return picksOnTheWay.has(sessionId)
 }
 
-/** The model of the newest model pick on the way: the agent gets the picks in order. */
-export function modelOnTheWay(sessionId: SessionId): string | null {
-  const picks = [...(picksOnTheWay.get(sessionId) ?? [])].reverse()
-  return picks.find((pick) => pick.modelId)?.modelId ?? null
+/** The models of the picks on the way, in the order the agent gets them. */
+export function modelsOnTheWay(sessionId: SessionId): string[] {
+  return (picksOnTheWay.get(sessionId) ?? []).flatMap((pick) => pick.modelId ?? [])
 }
 
-/** Per running model pick, the options the user set since: it doesn't bring their saved values back. */
-const keptFromModelPicks = new Map<SessionId, Set<Set<string>>>()
+/**
+ * The options the user set while a model pick runs: it doesn't bring their
+ * saved values back. `early` ones were set before its model was sent, so on the
+ * model before it: they count only if the chat is on the picked model by
+ * itself by then. Rune: `Kind::Pick` in `restore.rs`.
+ */
+export interface KeptFromPick {
+  modelId: string
+  modelSent: boolean
+  options: Set<string>
+  early: Set<string>
+}
+
+const keptFromModelPicks = new Map<SessionId, Set<KeptFromPick>>()
 
 export async function keepingUserPicks(
   sessionId: SessionId,
-  run: (kept: ReadonlySet<string>) => Promise<void>
+  modelId: string,
+  run: (kept: KeptFromPick) => Promise<void>
 ): Promise<void> {
-  const kept = new Set<string>()
+  const kept: KeptFromPick = { modelId, modelSent: false, options: new Set(), early: new Set() }
   const running = keptFromModelPicks.get(sessionId) ?? new Set()
   keptFromModelPicks.set(sessionId, running.add(kept))
   try {
@@ -338,9 +350,15 @@ export async function keepingUserPicks(
   }
 }
 
-/** Note a user pick for the model picks and the reopen restore that run on the chat. */
-export function noteUserPick(sessionId: SessionId, optionId: string): void {
-  for (const kept of keptFromModelPicks.get(sessionId) ?? []) kept.add(optionId)
+/**
+ * Note a user pick for the model picks and the reopen restore that run on the
+ * chat; `modelId` is the model the agent sets it on.
+ */
+export function noteUserPick(sessionId: SessionId, optionId: string, modelId: string | null): void {
+  for (const kept of keptFromModelPicks.get(sessionId) ?? []) {
+    const early = !kept.modelSent && modelId !== kept.modelId
+    ;(early ? kept.early : kept.options).add(optionId)
+  }
   if (reopenRestores.get(sessionId) !== 'restoring') return
   const picks = restoreUserPicks.get(sessionId) ?? new Set<string>()
   picks.add(optionId)

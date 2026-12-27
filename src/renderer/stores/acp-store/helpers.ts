@@ -1925,6 +1925,13 @@ export function runHeldReapply(get: AcpGet, sessionId: SessionId): void {
   }
 }
 
+/** Look at the chat's saved options once more, after what else sets them now. */
+export function reapplyAfterPick(get: AcpGet, sessionId: SessionId): void {
+  if (!get().sessions[sessionId]) return
+  reapplyRerun.add(sessionId)
+  runHeldReapply(get, sessionId)
+}
+
 /**
  * `send` sends a pick of the user and notes its answer; `modelId` for a model
  * pick. A reapply asked for meanwhile runs after the chat's last pick.
