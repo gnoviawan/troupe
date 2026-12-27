@@ -66,6 +66,9 @@ data class SettingsUiState(
     /** The dictation language by name; null hides the row, on a phone with no recognizer. */
     val dictationLanguage: String? = null,
     val choosingDictationLanguage: Boolean = false,
+    /** Whether replies draw cards, a setting of the shown computer; null hides the row, with no computer to ask. */
+    val cards: Boolean? = null,
+    val cardsNotSaved: Boolean = false,
     /** "Allow plain LAN connections", stored in core:data's `ConnectionSettings`. */
     val allowCleartextDirect: Boolean = false,
     val version: String = "",
@@ -90,6 +93,8 @@ sealed interface SettingsEvent {
     data object OpenDictationLanguage : SettingsEvent
 
     data object CloseDictationLanguage : SettingsEvent
+
+    data class SetCards(val on: Boolean) : SettingsEvent
 
     data class AllowCleartextDirect(val allowed: Boolean) : SettingsEvent
 
@@ -152,6 +157,13 @@ object SettingsCopy {
 
     const val DICTATION = "Dictation"
     const val DICTATION_LANGUAGE = "Language"
+
+    const val CHATS = "Chats"
+    const val CARDS = "Cards in replies"
+    const val CARDS_DETAIL =
+        "Draw an agent's openui code blocks as cards, tables and controls. New chats are told how to write them. While this is off, they show as code."
+    const val CARDS_NOTE = "This applies to every device that uses this computer."
+    const val CARDS_NOT_SAVED = "The computer did not save this. Try again."
 
     const val NOTIFICATIONS = "Notifications"
     const val NOTIFY_NEEDS_YOU = "A chat needs you"

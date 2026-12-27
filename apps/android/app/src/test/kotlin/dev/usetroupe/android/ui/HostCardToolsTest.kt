@@ -63,29 +63,29 @@ class HostCardToolsTest {
     private var connected = true
     private var project: String? = "p1"
     private val tools = HostCardTools(
-        chat = { id -> HostCardTools.Target(CardToolsApi(host.http), project).takeIf { id == "c1" } },
+        chat = { id -> HostCardTools.Target(CardToolsApi(host.http), "c1", project).takeIf { id == "host/c1" } },
         connected = { connected },
     )
 
     private val args = buildJsonObject { put("title", "Fix it") }
-    private fun list() = CardCall("c1/m/0", "", "issues", "mcp__tracker__list", args, mutation = false)
-    private fun add() = CardCall("c1/m/0", "", "adds", "mcp__tracker__add", args, mutation = true)
+    private fun list() = CardCall("host/c1/m/0", "", "issues", "mcp__tracker__list", args, mutation = false)
+    private fun add() = CardCall("host/c1/m/0", "", "adds", "mcp__tracker__add", args, mutation = true)
 
     private suspend fun why(call: CardCall = add(), approved: Boolean = true): String =
-        (tools.call("c1", call, approved) as CardReply.Failed).why
+        (tools.call("host/c1", call, approved) as CardReply.Failed).why
 
     @Test
     fun `a tool that changes nothing runs at once, in the chat's own project`() = runTest {
-        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("c1", list(), approved = false))
+        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("host/c1", list(), approved = false))
         assertEquals(listOf("p1", "c1"), listOf("projectId", "chatId").map { host.asked.single().getValue(it).jsonPrimitive.content })
     }
 
     @Test
     fun `any other tool runs only once the reader allowed it`() = runTest {
-        assertEquals(CardReply.Asks, tools.call("c1", add(), approved = false))
+        assertEquals(CardReply.Asks, tools.call("host/c1", add(), approved = false))
         assertTrue(host.ran.isEmpty())
 
-        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("c1", add(), approved = true))
+        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("host/c1", add(), approved = true))
         assertEquals(listOf("mcp__tracker__add" to args), host.ran)
     }
 
@@ -107,7 +107,7 @@ class HostCardToolsTest {
     @Test
     fun `a read that lost its answer is asked once more`() = runTest {
         host.losesAnswers = 1
-        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("c1", list(), approved = false))
+        assertEquals(CardReply.Done(JsonPrimitive("ok")), tools.call("host/c1", list(), approved = false))
 
         host.losesAnswers = 5
         assertEquals("No answer came back.", why(list(), approved = false))
@@ -173,7 +173,7 @@ class HostCardToolsTest {
     @Test
     fun `an allowed call whose answer is too large is done`() = runTest {
         host.instead = host.refuses("MCP_RESULT_TOO_LARGE", "raw words")
-        assertTrue(tools.call("c1", add(), approved = true) is CardReply.Done)
+        assertTrue(tools.call("host/c1", add(), approved = true) is CardReply.Done)
         assertEquals("The answer is too large for a card.", why(list(), approved = false))
     }
 }

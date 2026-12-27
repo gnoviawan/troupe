@@ -23,6 +23,8 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import com.hrm.latex.parser.LatexParser
 import com.hrm.latex.parser.ParseDiagnostic
 import com.hrm.latex.parser.visitor.AccessibilityVisitor

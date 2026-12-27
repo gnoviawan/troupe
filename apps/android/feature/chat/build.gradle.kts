@@ -4,8 +4,8 @@ plugins {
 }
 
 dependencies {
-    // The engine of the cards in replies.
-    implementation(project(":core:cards"))
+    // The engine of the cards in replies; its types are in what the app hands a chat.
+    api(project(":core:cards"))
     // BackHandler for the new chat launcher, the actions sheet, select mode and the fullscreen table.
     implementation(libs.androidx.activity.compose)
     // FileProvider and ContextCompat for the composer's Camera tile.

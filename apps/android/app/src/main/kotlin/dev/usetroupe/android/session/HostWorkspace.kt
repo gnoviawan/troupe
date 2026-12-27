@@ -79,6 +79,12 @@ interface HostWorkspace {
     /** The project's tools for cards in replies (`POST /mcp-servers/call`); null where no host answers them. */
     val cardTools: CardToolsApi? get() = null
 
+    /** Whether replies draw their `openui` blocks as cards: one setting for every device of this computer. */
+    val cards: StateFlow<Boolean>
+
+    /** False when the computer did not save it. */
+    suspend fun setCards(on: Boolean): Boolean
+
     fun selectProject(projectId: ProjectId?)
 
     /** Re-reads what has no watch: the chat index, live agents and the agent catalog. */
@@ -217,6 +223,10 @@ class DomainWorkspace(
     override val github: GithubApi = HttpGithubApi(http)
     override val linkPreviews: LinkPreviewApi = LinkPreviewApi(http)
     override val cardTools: CardToolsApi = CardToolsApi(http)
+
+    override val cards: StateFlow<Boolean> get() = domain.settings.cards
+
+    override suspend fun setCards(on: Boolean): Boolean = domain.settings.setCards(on)
 
     override fun selectProject(projectId: ProjectId?) = domain.projects.select(projectId)
 

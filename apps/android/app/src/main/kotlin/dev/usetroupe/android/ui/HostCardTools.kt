@@ -20,15 +20,15 @@ import kotlinx.serialization.json.JsonObject
  * on the host, so one that lost its answer is asked once more.
  */
 class HostCardTools(private val chat: (String) -> Target?, private val connected: () -> Boolean) : CardTools {
-    /** Where a chat's calls go. [projectId] is null for a chat without a project. */
-    class Target(val api: CardToolsApi, val projectId: String?)
+    /** Where a chat's calls go: its own id on the host, and its project's, null for a chat without one. */
+    class Target(val api: CardToolsApi, val chatId: String, val projectId: String?)
 
     override suspend fun call(chat: String, call: CardCall, approved: Boolean): CardReply {
         val target = this.chat(chat) ?: return CardReply.Failed("This chat is not on the computer you are connected to.")
         val project = target.projectId ?: return CardReply.Failed("This chat has no project, so its cards have no tools.")
         val arguments = call.args as? JsonObject ?: return CardReply.Failed(INVALID)
         if (approved && !connected()) return CardReply.Failed("The computer is out of reach, so nothing was sent.")
-        suspend fun ask() = target.api.call(project, chat, call.tool, arguments, approved)
+        suspend fun ask() = target.api.call(project, target.chatId, call.tool, arguments, approved)
         val answer = withTimeoutOrNull(BUDGET_MS) {
             val first = ask()
             if (first == CardToolAnswer.Lost && !approved) ask() else first

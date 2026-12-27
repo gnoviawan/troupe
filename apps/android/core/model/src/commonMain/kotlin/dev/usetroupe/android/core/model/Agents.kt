@@ -247,3 +247,17 @@ data class StoreReadPayload(val key: String)
 /** `store_read` reply (`payloads.rs` `StoreReadReply`). Revision `0` means the key is absent. */
 @Serializable
 data class StoreReadReply(val value: JsonElement, val revision: Long, val clientInstanceId: String? = null)
+
+/**
+ * `store_write` request (`payloads.rs` `StoreWritePayload`). A shared key needs [baseRevision], the
+ * revision the value came from: the host merges what this write changed field by field.
+ */
+@Serializable
+data class StoreWritePayload(val key: String, val value: JsonElement, val baseRevision: Long? = null)
+
+/**
+ * `store_write` reply (`payloads.rs` `StoreDeviceWriteReply`, `StoreSharedWriteReply`). A shared
+ * key's has the [value] as it is stored now, [merged] with what others wrote.
+ */
+@Serializable
+data class StoreWriteReply(val revision: Long, val value: JsonElement? = null, val merged: Boolean? = null)
