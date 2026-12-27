@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.usetroupe.android.core.design.SectionLabel
 import dev.usetroupe.android.core.design.TroupeButton
@@ -169,13 +170,13 @@ private fun FirstDay(day: HomeBody.FirstDay, onEvent: (ShellEvent) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 64.dp, bottom = 40.dp)) {
         Text(
             "What should we work on?",
-            style = type.pageTitle,
+            style = type.pageTitle.copy(fontSize = 24.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp),
             color = colors.foreground,
             modifier = Modifier.padding(horizontal = TroupeLayout.TextEdge).semantics { heading() },
         )
         Text(
             "Agents run on ${day.computer ?: "your computer"}. You can lock the phone, they keep going. Open Troupe to see who needs you.",
-            style = type.body,
+            style = type.body.copy(lineHeight = 22.sp),
             color = colors.mutedForeground,
             modifier = Modifier.padding(start = TroupeLayout.TextEdge, end = TroupeLayout.TextEdge, top = 8.dp, bottom = 18.dp),
         )

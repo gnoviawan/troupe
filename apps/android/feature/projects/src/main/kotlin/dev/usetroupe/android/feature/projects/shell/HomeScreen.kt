@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -110,7 +111,9 @@ private fun AvatarButton(initials: String?, onClick: () -> Unit) {
                 .border(TroupeHairline.Thin, colors.popoverEdge, TroupeRadii.Full),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = initials.take(2), style = ShellText.pill, color = colors.foreground, maxLines = 1)
+            // The circle does not grow with the text size, so its two letters must not either.
+            val size = with(LocalDensity.current) { 12.dp.toSp() }
+            Text(text = initials.take(2), style = ShellText.pill.copy(fontSize = size, lineHeight = size), color = colors.foreground, maxLines = 1)
         }
     }
 }

@@ -161,7 +161,7 @@ class HomeViewModelTest {
         home.vm.answer("a", "r-a", allow = true)
         runCurrent()
         assertEquals("This phone is not allowed to answer.", home.chat("a").card?.problem)
-        assertEquals("only the chat is left", CardButton.Open("Review"), home.chat("a").card?.button)
+        assertEquals("only the chat is left", CardButton.Open("Review it"), home.chat("a").card?.button)
 
         home.ws.listAnswer = ListAnswer.Refused("The agent stopped.")
         home.vm.answer("a", "r-a", allow = true)
@@ -230,7 +230,7 @@ class HomeViewModelTest {
     fun aPhoneThatMayOnlyLookGetsNoAnswerButtons() = runTest(main.dispatcher) {
         val home = home(twoWait(ListAnswer.Done), LinkState.Connected(write = false))
         val card = home.chat("a").card
-        assertEquals(CardButton.Open("Review"), card?.button)
+        assertEquals(CardButton.Open("Review it"), card?.button)
         assertEquals(false, card?.canReject)
     }
 }
