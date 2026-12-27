@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 115, tested 40, todo 705.
+Progress on rows that aren't skipped: no property 3, partial 115, tested 41, todo 704.
 
 ## Rows
 
@@ -216,7 +216,7 @@ Progress on rows that aren't skipped: no property 3, partial 115, tested 40, tod
 | `874ce9ca8` | 2026-12-07 | #2491 | macos | needs review | todo |  |  | fix(macos): require macOS 13.3 (Ventura) in bundle and Homebrew cask (#2491) |
 | `1ab97e542` | 2026-12-07 | #2513 | accounts | in scope | partial | Making another Claude account the default in Rune renews the credentials of exactly the projects React restarts (none without a snapshot or when the default does not change; else every project without its own account), over random defaults, targets and project overrides (tested against React's setDefaultAccount). Whether the renewal comes before the host write: not covered by any test. The restart after the write, Codex and Antigravity, and the React dialogs: example tests only | `a_new_default_reaches_exactly_the_projects_that_follow_it` in `apps/rune/crates/app/src/settings_accounts_props_tests.rs` | fix(accounts): propagate default account changes to follower project chats (#2513) |
 | `e7ddce56c` | 2026-12-07 | #2494 | ssh | needs Rune check | todo |  |  | fix(ssh): leave SSH workspace on remaining React chat and tab openers (#2494) |
-| `72ab5a2d0` | 2026-12-07 | #2508 | acp | in scope | todo |  |  | fix(acp): recover session reopen cwd after worktree relocation (#2508) |
+| `72ab5a2d0` | 2026-12-07 | #2508 | acp | in scope | tested | a chat its agent moved opens where the agent has it only in the chat's own repository, with one more try; otherwise the first error stays | `a_moved_chat_opens_where_the_agent_has_it` in `src-tauri/src/acp/manager/reopen_props_tests.rs` | fix(acp): recover session reopen cwd after worktree relocation (#2508) |
 | `17e1fa6fc` | 2026-12-07 | #2492 | updater | needs Rune check | todo |  |  | fix(updater): prevent oversized update-ready toast height when mounted hidden (#2492) |
 | `b932dd9f1` | 2026-12-07 | #2496 | rune | in scope | todo |  |  | fix(rune): no console window and the Troupe icon for troupe-rune on Windows and macOS (#2496) |
 | `9ca183ebd` | 2026-12-07 | #2489 | desktop | in scope | todo |  |  | fix(desktop): rename a macOS bundle still named "Termul Manager.app" to Troupe.app (#2489) |
