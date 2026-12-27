@@ -168,9 +168,9 @@ class ReplyCardTest : CardsTestBase() {
     }
 
     @Test
-    fun `a drawing this app does not know says so once`() {
+    fun `a drawing with a group in it is drawn whole`() {
         show(fence("""root = Card([Svg([Circle(5, 5, 4), G([Line(0, 0, 9, 9)])], "0 0 10 10"), Text("Still here")])"""))
-        rule.onAllNodesWithText("cannot be drawn", substring = true).assertCountEquals(1)
+        rule.onAllNodesWithText("cannot be drawn", substring = true).assertCountEquals(0)
         sees("Still here")
     }
 
