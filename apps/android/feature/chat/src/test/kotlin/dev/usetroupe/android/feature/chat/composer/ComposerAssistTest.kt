@@ -82,7 +82,7 @@ class ComposerAssistTest {
 
     @Test
     fun `the filter finds an option's values by its name`() {
-        assertEquals(listOf("Low", "Medium", "High"), slash(typed("/effort")).rows.map { (it as SlashRow.Control).label })
+        assertEquals(listOf("Low", "Medium", "High", "Max"), slash(typed("/effort")).rows.map { (it as SlashRow.Control).label })
     }
 
     @Test
