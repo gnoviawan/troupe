@@ -67,6 +67,8 @@ internal class StepWindow(limit: Int = TURN_STEP_WINDOW) {
 
     fun showEarlier() {
         limit += TURN_STEP_PAGE
+        // Steps held back under a reader who scrolled up count too, or the tap would show nothing.
+        if (hidden != Int.MAX_VALUE) hidden = (hidden - TURN_STEP_PAGE).coerceAtLeast(0)
     }
 
     /**

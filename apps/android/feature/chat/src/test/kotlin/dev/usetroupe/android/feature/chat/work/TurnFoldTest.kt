@@ -116,6 +116,15 @@ class TurnFoldTest {
     }
 
     @Test
+    fun oneTapShowsEarlierStepsAfterTheListGrewUnderTheReader() {
+        val window = StepWindow()
+        assertEquals(20, window.hiddenSteps(count = 60, following = true))
+        assertEquals(20, window.hiddenSteps(count = 115, following = false))
+        window.showEarlier()
+        assertEquals(0, window.hiddenSteps(count = 115, following = false))
+    }
+
+    @Test
     fun aSettledTurnCanKeepItsLiveRows() {
         fun steps(asLive: Boolean) = (stepLines(live.items, active = false, asLive = asLive).single() as RunLine).members.single()
         assertTrue(steps(asLive = false) is FailedLine)

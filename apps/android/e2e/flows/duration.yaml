@@ -4,7 +4,8 @@
 #
 # Q6: a second turn, long enough to scroll. The reader scrolls up in it and its Working row stays
 # under the title bar (working-row.png). Its last step fails, and the turn folds to its reply all
-# the same (turn-folded.png); opened again, the failed step shows its card (turn-open.png).
+# the same (turn-folded.png); opened again, the failed step is in a red folded row (turn-open.png) that
+# opens to its card (run-open.png).
 appId: ${APP_ID}
 ---
 - runFlow: common/workspace.yaml
@@ -54,8 +55,13 @@ appId: ${APP_ID}
 - takeScreenshot: turn-folded
 - tapOn: "(?s).*1 step failed.*"
 - extendedWaitUntil:
+    visible: ".*, a step failed"
+    timeout: 10000
+- takeScreenshot: turn-open
+- tapOn: ".*, a step failed"
+- extendedWaitUntil:
     visible: "Failed, .*"
     timeout: 10000
 - assertVisible: "Ask Fake Longrun to fix"
-- takeScreenshot: turn-open
+- takeScreenshot: run-open
 - stopRecording
