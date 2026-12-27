@@ -256,7 +256,13 @@ class TranscriptRepository(
         } else {
             SwitchChain.keepEarlier(
                 current,
-                history.copy(agentId = agentId ?: history.agentId, fromCache = false, commands = history.commands ?: current.commands),
+                history.copy(
+                    agentId = agentId ?: history.agentId,
+                    fromCache = false,
+                    // Only the stream that follows ends this: the page may be older than the newest message.
+                    catchingUp = current.catchingUp,
+                    commands = history.commands ?: current.commands,
+                ),
             )
         }
         entry.state.value = merged.withHostActivity()
