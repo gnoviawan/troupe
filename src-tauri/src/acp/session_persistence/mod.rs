@@ -99,6 +99,9 @@ struct SessionRuntime {
     /// `with_ordered_sender` can wrap `enqueue_event` on the same thread.
     /// A non-reentrant mutex here deadlocks that path.
     send_lock: Arc<ReentrantMutex<()>>,
+    /// Set, under `send_lock`, with the command that ends the writer. It takes no
+    /// record from then on: one queued behind that command is never written.
+    closing: Arc<AtomicBool>,
     /// Cleared when the writer thread exits. Replaces tokio `Sender::is_closed`.
     alive: Arc<AtomicBool>,
     /// Latches the once-per-episode backpressure log.
@@ -341,6 +344,11 @@ enum WriterCommand {
 }
 
 impl WriterCommand {
+    /// The writer stops after it and takes nothing queued behind it.
+    fn ends_the_writer(&self) -> bool {
+        matches!(self, Self::Finalize(..) | Self::Shutdown(..) | Self::ShutdownInterrupted(..))
+    }
+
     /// Short description for drop logs — names the variant and, for
     /// record-carrying commands, the durable seq so a replay gap is
     /// attributable to specific records.
@@ -832,15 +840,18 @@ impl SessionPersistence {
         record.payload = normalize_durable_payload(&record.type_, payload);
         let session_id = record.session_id.clone();
         let runtime = self.runtime(&session_id)?;
+        let _order = runtime.send_lock.lock();
+        if runtime.closing.load(Ordering::Acquire) {
+            return Err(SessionPersistenceError::SessionNotFound);
+        }
         // The writer updates `last_commands` / `last_controls` once the record
         // is on disk (see `session_cache::AppendedLogDerived`).
-        let _order = runtime.send_lock.lock();
         Self::deliver(&runtime, &session_id, WriterCommand::Append(record))
     }
 
     /// Hold this session's send lock across a critical section that both
     /// assigns a sequence and enqueues it. `arg` is handed to `body`; when no
-    /// writer is installed `body` does not run and `arg` comes back as
+    /// writer is installed, or it is closing, `body` does not run and `arg` comes back as
     /// `Err(arg)` (the caller falls through to the pre-registration buffer).
     ///
     /// The lock is a `ReentrantMutex` because the section calls
@@ -851,11 +862,22 @@ impl SessionPersistence {
         arg: T,
         body: impl FnOnce(T) -> R,
     ) -> std::result::Result<R, T> {
-        let Ok(runtime) = self.runtime(session_id) else {
-            return Err(arg);
-        };
-        let _order = runtime.send_lock.lock();
-        Ok(body(arg))
+        loop {
+            let Ok(runtime) = self.runtime(session_id) else {
+                return Err(arg);
+            };
+            let _order = runtime.send_lock.lock();
+            if !runtime.closing.load(Ordering::Acquire) {
+                // It can't be replaced while the lock is held: that starts with
+                // the command that closes it.
+                return Ok(body(arg));
+            }
+            let current = self.runtime(session_id);
+            if current.is_ok_and(|current| Arc::ptr_eq(&current.closing, &runtime.closing)) {
+                return Err(arg);
+            }
+            // Another writer took its place since the lookup.
+        }
     }
 
     /// Fail when the session has no writer installed
@@ -913,6 +935,9 @@ impl SessionPersistence {
         command: WriterCommand,
     ) -> Result<()> {
         let _order = runtime.send_lock.lock();
+        if command.ends_the_writer() {
+            runtime.closing.store(true, Ordering::Release);
+        }
         Self::deliver(runtime, session_id, command)
     }
 
@@ -1190,7 +1215,10 @@ impl SessionPersistence {
                 .map_err(|_| SessionPersistenceError::WriterStopped)??;
         }
         self.persist_index().await?;
-        self.inner.sessions.lock().clear();
+        let closed = std::mem::take(&mut *self.inner.sessions.lock());
+        for session_id in closed.keys() {
+            self.persist_late_mark(session_id);
+        }
         Ok(())
     }
 
@@ -1399,6 +1427,25 @@ impl SessionPersistence {
             if still_current {
                 return;
             }
+        }
+    }
+
+    /// Write the head-ahead mark again once a session's writer is removed: one
+    /// set while it closed may have come too late for its last metadata write.
+    /// A mark set after the removal is written by its own call.
+    fn persist_late_mark(&self, session_id: &str) {
+        let Some(entry) = self.inner.catalog.lock().get(session_id).cloned() else {
+            return;
+        };
+        if !entry.lock().head_ahead_of_durable {
+            return;
+        }
+        if let Some(error) = self.persist_mark_inline(session_id, &entry) {
+            log::warn!(
+                "[acp-history] could not persist the head-ahead mark of a closed session \
+                 session_id={} error={error}",
+                crate::logging::redact_session_id(session_id)
+            );
         }
     }
 
@@ -2520,7 +2567,10 @@ impl SessionPersistence {
             // restore, so mark it `Closed` before persisting: resume hooks
             // must not chase a dead process (reopen still works via
             // `openHistorySession` → agent respawn). `Error` stays `Error`.
-            if metadata.status == PersistedSessionStatus::Active {
+            // Its last events may have reached clients and not the disk, and
+            // the allocator would give their seqs to others: a new epoch below.
+            let not_closed = metadata.status == PersistedSessionStatus::Active;
+            if not_closed {
                 metadata.status = PersistedSessionStatus::Closed;
                 dirty = true;
             }
@@ -2573,7 +2623,7 @@ impl SessionPersistence {
             // persist it. A write failure keeps the new epoch in memory only:
             // the next metadata write persists it, and a restart before that
             // simply mints another.
-            if metadata.log_epoch.is_none() || metadata.head_ahead_of_durable {
+            if metadata.log_epoch.is_none() || metadata.head_ahead_of_durable || not_closed {
                 let rotated = metadata.log_epoch.is_some();
                 metadata.log_epoch = Some(mint_log_epoch());
                 metadata.head_ahead_of_durable = false;
@@ -2586,7 +2636,7 @@ impl SessionPersistence {
                 } else if rotated {
                     log::info!(
                         "[acp-history] recover() rotated the log epoch of session_id={} \
-                         (its seq frontier had run ahead of the disk)",
+                         (its seq frontier had, or may have, run ahead of the disk)",
                         crate::logging::redact_session_id(&metadata.session_id)
                     );
                 }
@@ -2739,6 +2789,7 @@ impl SessionPersistence {
                 tx,
                 unhealthy,
                 send_lock: Arc::new(ReentrantMutex::new(())),
+                closing: Arc::new(AtomicBool::new(false)),
                 alive,
                 backpressured: Arc::new(AtomicBool::new(false)),
                 overflow: Arc::new(Mutex::new(VecDeque::new())),

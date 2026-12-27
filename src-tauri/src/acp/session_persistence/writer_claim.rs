@@ -184,6 +184,7 @@ impl SessionPersistence {
                 .insert(session_id.to_string(), message);
         }
         self.inner.sessions.lock().remove(session_id);
+        self.persist_late_mark(session_id);
         result?;
         self.persist_index().await
     }

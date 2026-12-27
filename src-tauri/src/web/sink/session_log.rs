@@ -997,6 +997,10 @@ impl WsRelaySink {
         let _ = persistence.with_ordered_sender(sid, (), |()| {
             self.flush_pre_registration_locked(&persistence, sid);
         });
+        // Still waiting, now for a session the catalog knows: see `publish_locked`.
+        if self.pre_registration_events.lock().contains_key(sid) {
+            persistence.note_head_ahead_of_durable(sid);
+        }
         // A turn end observed before registration stands under the persisted
         // epoch now: surfaces must read it there.
         self.refresh_chat_activity(sid);
