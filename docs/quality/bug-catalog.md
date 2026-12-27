@@ -28,7 +28,7 @@ Status, Property and Test are filled in by hand. Rerunning the script keeps them
   - skipped, no files: 2
   - skipped, CSS only: 1
 
-Progress on rows that aren't skipped: no property 3, partial 113, tested 37, todo 710.
+Progress on rows that aren't skipped: no property 3, partial 113, tested 39, todo 708.
 
 ## Rows
 
@@ -199,9 +199,9 @@ Progress on rows that aren't skipped: no property 3, partial 113, tested 37, tod
 | `c7c1a2348` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): free closed transcripts and wire auth and browser effects |
 | `af7ed3e88` | 2026-12-09 | #2604 | rune | in scope | todo |  |  | fix(rune): keep an empty chat's on-screen options when it starts again (#2604) |
 | `366340c55` | 2026-12-09 | #2598 | rune | in scope | todo |  |  | fix(rune): grant host-local auth on signed device sign-in (#2598) |
-| `c27dd8dc6` | 2026-12-09 | #2608 | rune | in scope | todo |  |  | fix(rune): move the caret by visual line before prompt history (#2608) |
+| `c27dd8dc6` | 2026-12-09 | #2608 | rune | in scope | tested | from any caret, in wrapped text with or without pills, an arrow walks the earlier prompts only when it could not go to another line | `the_arrows_walk_the_prompts_and_never_lose_the_draft` in `apps/rune/crates/app/src/composer_keys_props_tests.rs` | fix(rune): move the caret by visual line before prompt history (#2608) |
 | `8261d4181` | 2026-12-09 |  | rune | in scope | todo |  |  | fix(rune): flex-wrap rows that called row().wrap() |
-| `5cfb9ae53` | 2026-12-09 | #2569 | rune | in scope | todo |  |  | fix(rune): end prompt-history browse when a pill is inserted (#2569) |
+| `5cfb9ae53` | 2026-12-09 | #2569 | rune | in scope | tested | any edit, a pill and an undo too, ends the walk for good; without one, Down brings the draft back | `the_arrows_walk_the_prompts_and_never_lose_the_draft` in `apps/rune/crates/app/src/composer_keys_props_tests.rs` | fix(rune): end prompt-history browse when a pill is inserted (#2569) |
 | `e0998d224` | 2026-12-09 |  | rune | in scope | tested | Whatever is lost, refused or missed, and whenever a snapshot replaces the transcript: each message the user sent shows once, in the chat or its queue, runs at most once and in its order, a turn that runs shows as running, and in the end the chat is idle and every message has run unless it was refused or waits after a refusal | `a_message_shows_once_and_runs_once` in `apps/rune/crates/app/src/chat_snapshot_props_tests.rs` | fix(rune): install /ws snapshot events and reconcile lost prompts |
 | `277582675` | 2026-12-08 | #2565 | rune | in scope | todo |  |  | fix(rune): close a table Download menu when its row or chat leaves (#2565) |
 | `34db2ead4` | 2026-12-08 |  | rune | in scope | todo |  |  | fix(rune): send a platform name from the web client |

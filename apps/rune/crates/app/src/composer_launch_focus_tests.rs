@@ -13,8 +13,12 @@ fn launcher_at(size: (f32, f32)) -> Runtime<State> {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = Runtime::new(s, crate::view, size, rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    rt.state.agents_loaded(Some(serde_json::json!([{ "id": "cfg", "name": "A" }])));
-    rt.state.last_agent_loaded(Some(serde_json::json!({ "agentId": "cli-tool", "mode": "cli" })));
+    // Through an update, as the app loads them: the field draws again, now editable.
+    rt.update_if(|s, _| {
+        s.agents_loaded(Some(serde_json::json!([{ "id": "cfg", "name": "A" }])));
+        s.last_agent_loaded(Some(serde_json::json!({ "agentId": "cli-tool", "mode": "cli" })));
+        true
+    });
     rt.frame(0.05);
     if size.0 > 768.0 {
         crate::tests::tap(&mut rt, LAUNCHER);

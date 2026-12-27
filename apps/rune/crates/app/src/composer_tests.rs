@@ -153,9 +153,12 @@ fn return_in_the_launcher_starts_a_chat() {
     s.apply(client::ws::Output::Reply { call: 9, result: Ok(None) });
     let mut rt = rune::Runtime::new(s, crate::view, (1280.0, 800.0), rune::Env::new(true, 1.0));
     rt.frame(0.0);
-    rt.state
-        .agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
-    rt.state.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+    // Through an update, as the app loads them: the field draws again, now editable.
+    rt.update_if(|s, _| {
+        s.agents_loaded(Some(json!([{ "id": "cfg", "name": "Chat Scenario Agent" }])));
+        s.last_agent_loaded(Some(json!({ "agentId": "cli-tool", "mode": "cli" })));
+        true
+    });
     rt.frame(0.05);
     let root = rt
         .state
